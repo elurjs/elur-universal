@@ -116,7 +116,7 @@ afterAll(async () => {
     rmSync(appDir, { recursive: true, force: true });
 });
 
-// ── Helper: hacer request HTTP real ──
+// Helper: hacer request HTTP real
 async function fetchSsr(path: string): Promise<{ status: number; body: string; headers: Record<string, string | string[] | undefined> }> {
     const response = await fetch(`http://127.0.0.1:${serverPort}${path}`);
     const body = await response.text();
@@ -125,7 +125,7 @@ async function fetchSsr(path: string): Promise<{ status: number; body: string; h
     return { status: response.status, body, headers };
 }
 
-// ── Tests ──
+// Tests
 
 describe("SSR real con elur-kit + router universal", () => {
     it("scanRoutes escanea las páginas correctas", async () => {
@@ -234,7 +234,7 @@ describe("SSR real con elur-kit + router universal", () => {
     });
 });
 
-// ── Comparación directa: kit matchRoute vs universal resolveSSR ──
+// Comparación directa: kit matchRoute vs universal resolveSSR
 
 describe("Paridad SSR: kit matchRoute vs universal resolveSSR", () => {
     let scanned: { pages: PageRoute[]; api: unknown[] };

@@ -1,6 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────
 // Router Universal — Matcher (Capa 1, DOM-free)
-// ─────────────────────────────────────────────────────────────────────
 // Matching por especificidad: literal = 2, param = 1, wildcard = 0.
 // Sintaxis soportada (superset de elur-kit):
 //   ':param'        — param dinamico (captura como string)

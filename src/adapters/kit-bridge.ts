@@ -1,6 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────
 // Kit bridge — convierte ScannedRoutes de elur-kit a tabla universal
-// ─────────────────────────────────────────────────────────────────────
 // El file-based routing de Kit se convierte en generador de la tabla
 // universal en build time. Una sola tabla, un solo matcher.
 

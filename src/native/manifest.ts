@@ -1,13 +1,11 @@
-// ─────────────────────────────────────────────────────────────────────
 // Contrato de Módulos Nativos — §6.2 · CONTRATO CONGELADO v1
 // Diseño validado en papel (Phase 0); implementación: Phase 1/2 cuando
 // la app real necesite cámara/mapas. Cambios requieren ADR + bump ABI.
-// ─────────────────────────────────────────────────────────────────────
 
 /** Versión del ABI host ↔ módulo. */
 export const NATIVE_ABI_VERSION = 1;
 
-// ── Manifiesto del plugin (elur.plugin.json) ──
+// Manifiesto del plugin (elur.plugin.json)
 
 export type PluginManifest = {
     name: string;                                   // "elur.camera"
@@ -30,7 +28,7 @@ export type PermissionDecl = {
     web?: string;                                   // "mediaDevices"
 };
 
-// ── Definición del módulo (lado JS) — defineNativeModule() ──
+// Definición del módulo (lado JS) — defineNativeModule()
 
 export type CommandSpec = {
     input: Record<string, string>;                  // { quality: "number?", facing: "'front'|'back'?" }

@@ -14,7 +14,7 @@ import {
 import { compileRoutes, matchUrl } from "../../src/router/match";
 import type { RouteRecord } from "../../src/router/types";
 
-// ── Matcher real de elur-core (extraído del código fuente) ──
+// Matcher real de elur-core (extraído del código fuente)
 // Estas funciones son copias exactas de elur-core/src/elur/router.ts
 // No se importa el createRouter completo porque usa window/document.
 
@@ -129,7 +129,7 @@ function matchFlat(
     return best ? { route: best, params: bestParams } : undefined;
 }
 
-// ── Rutas compartidas (sintaxis compatible con ambos) ──
+// Rutas compartidas (sintaxis compatible con ambos)
 
 const coreRoutes: CoreRouteRecord[] = [
     { path: "/" },
@@ -152,7 +152,7 @@ const universalRoutes: RouteRecord[] = [
 const coreFlat = flattenRoutes(coreRoutes);
 const universalCompiled = compileRoutes(universalRoutes);
 
-// ── Tests de paridad ──
+// Tests de paridad
 
 describe("Paridad real: elur-core matcher vs router universal matcher", () => {
     const testUrls = [
@@ -240,7 +240,7 @@ describe("Paridad real: elur-core matcher vs router universal matcher", () => {
     });
 });
 
-// ── Paridad con rutas anidadas (children) de elur-core ──
+// Paridad con rutas anidadas (children) de elur-core
 
 describe("Paridad con rutas anidadas de elur-core", () => {
     const coreNested: CoreRouteRecord[] = [

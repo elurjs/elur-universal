@@ -81,7 +81,7 @@ describe("Integracion real con elur-kit", () => {
         expect(docsRoute?.optionalCatchAll).toBe(true);
     });
 
-    // ── Comparacion directa: kit matchRoute vs universal matchUrl ──
+    // Comparacion directa: kit matchRoute vs universal matchUrl
 
     const testUrls = [
         "/",
@@ -138,7 +138,7 @@ describe("Integracion real con elur-kit", () => {
         });
     }
 
-    // ── SSR resolver con rutas reales de kit ──
+    // SSR resolver con rutas reales de kit
 
     it("resolveSSR funciona con rutas escaneadas de kit", async () => {
         resetEntryCounter();

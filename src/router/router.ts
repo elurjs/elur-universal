@@ -1,6 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────
 // Router Universal — createRouter (Capa 1, DOM-free)
-// ─────────────────────────────────────────────────────────────────────
 // Pipeline: INTENT → RESOLVE → GUARDS → COMMIT
 // Pasos 1-4 son 100% portables y testeables en vitest/QuickJS/Hermes.
 // El adapter (Contrato A) y el executor (Contrato B) son enchufables.
@@ -20,7 +18,7 @@ import type {
 } from "./types";
 
 export type Router = {
-    // ── Estado (signals) ──
+    // Estado (signals)
     current: Signal<RouteMatch | null>;
     stack: Signal<RouteEntry[]>;
     params: Signal<Record<string, string | string[]>>;
@@ -30,22 +28,22 @@ export type Router = {
     activeTab: Signal<string | null>;
     restoredState: Signal<unknown>;
 
-    // ── Intenciones (mutan signals; nunca llaman al backend) ──
+    // Intenciones (mutan signals; nunca llaman al backend)
     push(url: string): Promise<boolean>;
     pop(): Promise<boolean>;
     replace(url: string): Promise<boolean>;
     setTab(tabId: string): void;
     back(): Promise<boolean>;
 
-    // ── stateSnapshot: guardar estado antes de salir ──
+    // stateSnapshot: guardar estado antes de salir
     saveState(snapshot: unknown): void;
 
-    // ── Utilidades ──
+    // Utilidades
     resolve(url: string): RouteMatch | undefined;
     isActive(path: string): boolean;
     beforeEach(guard: Guard): void;
 
-    // ── Adaptadores ──
+    // Adaptadores
     connect(adapter: HistoryAdapter): void;
     setExecutor(executor: NavExecutor): void;
     dispose(): void;
@@ -61,11 +59,11 @@ export function createRouter(config: RouterConfig): Router {
 
     let adapter: HistoryAdapter | null = null;
 
-    // ── Detach: entries preservados por tab (no destruidos) ──
+    // Detach: entries preservados por tab (no destruidos)
     // tabId → RouteEntry preservado con su stateSnapshot
     const detachedByTab = new Map<string, RouteEntry>();
 
-    // ── Inicializacion: si hay una ruta con shell, activarlo ──
+    // Inicializacion: si hay una ruta con shell, activarlo
     function activateShellForMatch(match: RouteMatch): void {
         const record = routes.find((r) => r.path === match.path);
         if (record?.shell) {
@@ -85,7 +83,7 @@ export function createRouter(config: RouterConfig): Router {
         }
     }
 
-    // ── Stack sintetico para deep links ──
+    // Stack sintetico para deep links
     function buildSyntheticStack(match: RouteMatch): RouteEntry[] {
         const record = routes.find((r) => r.path === match.path);
         if (!record?.parent) {
@@ -102,7 +100,7 @@ export function createRouter(config: RouterConfig): Router {
         return [...parentStack, createEntry(match)];
     }
 
-    // ── Pipeline de navegacion ──
+    // Pipeline de navegacion
     async function navigate(url: string, action: "push" | "replace"): Promise<boolean> {
         const generation = genCounter.next();
         const isStale = () => genCounter.isStale(generation);
@@ -159,7 +157,7 @@ export function createRouter(config: RouterConfig): Router {
         throw new Error(`[elur-router] Limite de redirects (${maxRedirects}) excedido`);
     }
 
-    // ── Commit: muta signals y notifica al adapter ──
+    // Commit: muta signals y notifica al adapter
     function commitNavigation(
         match: RouteMatch,
         action: "push" | "replace",
@@ -225,7 +223,7 @@ export function createRouter(config: RouterConfig): Router {
         }
     }
 
-    // ── API publica ──
+    // API publica
 
     async function push(url: string): Promise<boolean> {
         return navigate(url, "push");

@@ -1,4 +1,3 @@
-// ─────────────────────────────────────────────────────────────────────
 // Backend Android — lado JS del aplicador (Capa 4)
 // DOM-free: recibe DisplayOps del reconciler y los empuja al host object
 // `ElurBridge` que el runtime nativo (QuickJS-ng/Hermes vía JNI) registra
@@ -11,7 +10,6 @@
 //   nativo → JS:  __elurCallHandler(name)          — evento discreto
 //                 __elurCallHandlerWithString(n,v) — evento con payload (input)
 //                 __elurFlush()                    — pide flush pendiente
-// ─────────────────────────────────────────────────────────────────────
 
 import type { DisplayOp } from "../../transport/format";
 

@@ -1,4 +1,3 @@
-// ─────────────────────────────────────────────────────────────────────
 // ui`` — authoring API del IR (Capa 0)
 // Tagged template que produce IRDocument + registro de signals/handlers.
 // DOM-free obligatorio: corre en V8, QuickJS-ng y Hermes.
@@ -18,7 +17,6 @@
 // - Interpolación Signal en texto → template binding (parts + expressions).
 //
 // TODO Phase 1+: directivas (repeat, show), ui`` anidados, control flow.
-// ─────────────────────────────────────────────────────────────────────
 
 import type {
     Binding,
@@ -39,7 +37,7 @@ export type UIResult = {
     handlers: Record<string, (e?: unknown) => void>;
 };
 
-// ── Detección de Signal de @elurjs/core ({_value,_subs} + getter .value) ──
+// Detección de Signal de @elurjs/core ({_value,_subs} + getter .value)
 function isSignal(v: unknown): v is Signal<unknown> {
     return (
         typeof v === "object" && v !== null &&
@@ -65,12 +63,12 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
         return name;
     };
 
-    // ── Árbol en construcción ──
+    // Árbol en construcción
     const root: IRNode = { type: "column" };           // raíz sintética
     const stack: IRNode[] = [root];
     const cur = () => stack[stack.length - 1];
 
-    // ── Texto acumulado en el elemento actual ──
+    // Texto acumulado en el elemento actual
     // parts[i] = texto entre la interpolación i-1 y la i (convención tagged-template)
     let tParts: string[] = [""];
     let tExprs: Array<{ signal: string }> = [];
@@ -114,7 +112,7 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
         }
     };
 
-    // ── Escáner ──
+    // Escáner
     // mode: "text" | "tag"  (en tag se parsea nombre → attrs → '>' o '/>')
     let mode: "text" | "tag" = "text";
     let closing = false;
@@ -185,7 +183,7 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
                 continue;
             }
 
-            // ── dentro del tag ──
+            // dentro del tag
             if (attrState === "qval") {
                 if (ch === quote) { setAttr(attrLit); attrLit = ""; attrState = "none"; }
                 else attrLit += ch;
@@ -245,7 +243,7 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
             }
         }
 
-        // ── Interpolación: values[i] ocurre ENTRE strings[i] y strings[i+1] ──
+        // Interpolación: values[i] ocurre ENTRE strings[i] y strings[i+1]
         if (i < values.length) {
             const v = values[i];
             if (mode === "text") {

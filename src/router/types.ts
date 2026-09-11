@@ -1,14 +1,12 @@
-// ─────────────────────────────────────────────────────────────────────
 // Router Universal — tipos core (§12) · CONTRATO CONGELADO v1
 // DOM-free: cero imports de plataforma. Corre en V8, QuickJS-ng y Hermes.
-// ─────────────────────────────────────────────────────────────────────
 
 // ShellKind y TransitionSpec viven en sus contratos canónicos
 // (ir/schema y transport/format) — aquí solo se consumen.
 import type { ShellKind } from "../ir/schema";
 import type { TransitionSpec } from "../transport/format";
 
-// ── Tabla de rutas ──
+// Tabla de rutas
 
 export type ScreenModule = {
     default: unknown;
@@ -43,7 +41,7 @@ export type ShellDef = {
     tabs?: ShellTab[];
 };
 
-// ── Estado de navegación (signals) ──
+// Estado de navegación (signals)
 
 export type RouteMatch = {
     path: string;                                   // '/items/:id'  (patrón)
@@ -60,7 +58,7 @@ export type RouteEntry = {
     stateSnapshot?: unknown;                        // estado de pantalla preservado
 };
 
-// ── Payload de navegación SSR → cliente (elur-nav-state) ──
+// Payload de navegación SSR → cliente (elur-nav-state)
 // CONTRATO v1 (decisión M0.2): emitido por resolveSSR (§12); el cliente
 // lo hidrata con signals reactivas — deuda de Phase 1/2 (ver §20 v4.1).
 
@@ -80,7 +78,7 @@ export type NavStatePayload = {
     activeTab?: string;
 };
 
-// ── Contrato A — HistoryAdapter (la plataforma le HABLA al router) ──
+// Contrato A — HistoryAdapter (la plataforma le HABLA al router)
 
 export type HistoryIntent = {
     type: "push" | "back";
@@ -97,7 +95,7 @@ export interface HistoryAdapter {
     dispose(): void;
 }
 
-// ── Contrato B — NavExecutor (la plataforma OBEDECE al router) ──
+// Contrato B — NavExecutor (la plataforma OBEDECE al router)
 
 export interface NavExecutor {
     /** Aplicar una op de navegación semántica. */
@@ -111,7 +109,7 @@ export type NavOp =
     | { op: "nav-pop"; shellId: string; entryId: string; transition?: TransitionSpec }
     | { op: "nav-replace"; shellId: string; fromId: string; toId: string };
 
-// ── Configuración del router ──
+// Configuración del router
 
 export type RouterConfig = {
     routes: RouteRecord[];

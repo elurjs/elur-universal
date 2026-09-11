@@ -1,6 +1,4 @@
 // elurBridge.cpp — bridge JNI QuickJS-ng para Elur Universal (targets/android)
-// Port mínimo del PoC (QuickJS estático, sin Hermes/Skia).
-//
 // Contrato JS ↔ nativo:
 //   nativo → JS:  __elurCallHandler(name)           — evento discreto
 //                 __elurCallHandlerWithString(n, v) — evento con payload
@@ -33,9 +31,7 @@ static int g_flush_count = 0;
 static bool g_gc_enabled = false;
 static int g_gc_runs = 0;
 
-// ─────────────────────────────────────────────────────
 // JNI helper: get JNIEnv (attach if needed)
-// ─────────────────────────────────────────────────────
 static JNIEnv* get_env(bool& attached) {
     JNIEnv* env;
     attached = false;
@@ -60,9 +56,7 @@ static void drain_jobs() {
     while (JS_ExecutePendingJob(g_rt, &pctx) > 0) {}
 }
 
-// ─────────────────────────────────────────────────────
 // console.log → logcat
-// ─────────────────────────────────────────────────────
 static JSValue js_console_log(JSContext* ctx, JSValueConst this_val,
                                int argc, JSValueConst* argv) {
     for (int i = 0; i < argc; i++) {
@@ -75,9 +69,7 @@ static JSValue js_console_log(JSContext* ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
-// ─────────────────────────────────────────────────────
 // ElurBridge.flush(json) — JS → C++ → Kotlin applyDisplayList(String)
-// ─────────────────────────────────────────────────────
 static JSValue js_elur_flush(JSContext* ctx, JSValueConst this_val,
                              int argc, JSValueConst* argv) {
     if (argc < 1 || !JS_IsString(argv[0])) {
@@ -103,9 +95,7 @@ static JSValue js_elur_flush(JSContext* ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
-// ─────────────────────────────────────────────────────
 // ElurBridge.flushBinary(ArrayBuffer) — JS → C++ → Kotlin applyDisplayListBinary(byte[])
-// ─────────────────────────────────────────────────────
 static JSValue js_elur_flush_binary(JSContext* ctx, JSValueConst this_val,
                                       int argc, JSValueConst* argv) {
     if (argc < 1) {
@@ -134,10 +124,8 @@ static JSValue js_elur_flush_binary(JSContext* ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
-// ─────────────────────────────────────────────────────
 // init(renderer, signalsSource, appSource)
 // El bundle app (elurApp.js) ya incluye reconciler + ui + host + app.
-// ─────────────────────────────────────────────────────
 extern "C" JNIEXPORT void JNICALL
 Java_com_elur_universal_ElurBridge_init(JNIEnv* env, jobject thiz,
                                           jobject renderer,
@@ -196,9 +184,7 @@ Java_com_elur_universal_ElurBridge_init(JNIEnv* env, jobject thiz,
     drain_jobs();
 }
 
-// ─────────────────────────────────────────────────────
 // Kotlin → JS
-// ─────────────────────────────────────────────────────
 extern "C" JNIEXPORT void JNICALL
 Java_com_elur_universal_ElurBridge_callHandler(JNIEnv* env, jobject thiz, jstring name) {
     if (!g_ctx) return;

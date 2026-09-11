@@ -1,6 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────
 // Router Universal — Estado de navegacion (Capa 1, signals)
-// ─────────────────────────────────────────────────────────────────────
 // Signals DOM-free: current, stack, params, query, canPop.
 // Coherencia con la tesis del framework: granularidad fina, O(1) por cambio.
 

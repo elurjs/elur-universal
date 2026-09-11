@@ -18,7 +18,7 @@ function assertEq(actual, expected, msg) {
     else { results.failed++; results.log.push("FAIL: " + msg + " — expected " + JSON.stringify(expected) + ", got " + JSON.stringify(actual)); }
 }
 
-// ── Polyfill setImmediate para Hermes ──
+// Polyfill setImmediate para Hermes
 if (typeof globalThis.setImmediate === 'undefined') {
     var __imQueue = [];
     var __draining = false;
@@ -34,7 +34,7 @@ if (typeof globalThis.setImmediate === 'undefined') {
     globalThis.clearImmediate = function (id) { };
 }
 
-// ── Rutas ──
+// Rutas
 var routes = defineRoutes([
     { path: "/" },
     { path: "/items" },
@@ -51,9 +51,7 @@ router.connect(nullAdapter);
 
 function now() { return typeof Date.now === 'function' ? Date.now() : 0; }
 
-// ═══════════════════════════════════════════════════════════════════
 // STRESS 1: Navegación masiva — 1000 push + pop hasta vaciar
-// ═══════════════════════════════════════════════════════════════════
 async function stress1_massivePushPop() {
     var N = 1000;
     var t0 = now();
@@ -82,9 +80,7 @@ async function stress1_massivePushPop() {
     console.log("[stress1] " + N + " push + " + popCount + " pop en " + (now() - t0) + "ms, stackMax=" + stackMax);
 }
 
-// ═══════════════════════════════════════════════════════════════════
 // STRESS 2: Deep links masivos — 500 replace con stack sintético
-// ═══════════════════════════════════════════════════════════════════
 async function stress2_deepLinks() {
     var N = 500;
     var t0 = now();
@@ -97,9 +93,7 @@ async function stress2_deepLinks() {
     console.log("[stress2] " + N + " deep links en " + (now() - t0) + "ms");
 }
 
-// ═══════════════════════════════════════════════════════════════════
 // STRESS 3: Anti-race por generación
-// ═══════════════════════════════════════════════════════════════════
 async function stress3_antiRace() {
     var t0 = now();
 
@@ -119,9 +113,7 @@ async function stress3_antiRace() {
     console.log("[stress3] anti-race validado en " + (now() - t0) + "ms");
 }
 
-// ═══════════════════════════════════════════════════════════════════
 // STRESS 4: Memoria — push/pop alternado 500 veces
-// ═══════════════════════════════════════════════════════════════════
 async function stress4_memoryLeak() {
     var N = 500;
     var t0 = now();
@@ -144,9 +136,7 @@ async function stress4_memoryLeak() {
     console.log("[stress4] " + N + " push/pop alternados en " + (now() - t0) + "ms, stack=" + finalStack + " (init=" + initialStack + ")");
 }
 
-// ═══════════════════════════════════════════════════════════════════
 // STRESS 5: Redirects en cadena — 100 rutas inexistentes
-// ═══════════════════════════════════════════════════════════════════
 async function stress5_redirects() {
     var N = 100;
     var t0 = now();
@@ -158,9 +148,7 @@ async function stress5_redirects() {
     console.log("[stress5] " + N + " redirects en " + (now() - t0) + "ms");
 }
 
-// ═══════════════════════════════════════════════════════════════════
 // STRESS 6: Rutas anidadas — /items/:id/details con parent
-// ═══════════════════════════════════════════════════════════════════
 async function stress6_nestedRoutes() {
     var t0 = now();
 
@@ -180,9 +168,7 @@ async function stress6_nestedRoutes() {
     console.log("[stress6] rutas anidadas en " + (now() - t0) + "ms");
 }
 
-// ═══════════════════════════════════════════════════════════════════
 // STRESS 7: resolve() masivo — 1000 resolves sin navegar
-// ═══════════════════════════════════════════════════════════════════
 function stress7_resolveMassive() {
     var N = 1000;
     var t0 = now();
@@ -198,9 +184,7 @@ function stress7_resolveMassive() {
     console.log("[stress7] " + N + " resolve() en " + (now() - t0) + "ms");
 }
 
-// ═══════════════════════════════════════════════════════════════════
 // STRESS 8: isActive() masivo
-// ═══════════════════════════════════════════════════════════════════
 function stress8_isActiveMassive() {
     var N = 1000;
     var t0 = now();
@@ -217,9 +201,7 @@ function stress8_isActiveMassive() {
     console.log("[stress8] " + (N * 3) + " isActive() en " + (now() - t0) + "ms");
 }
 
-// ═══════════════════════════════════════════════════════════════════
 // STRESS 9: Navegación con patrones variados — 200 ciclos
-// ═══════════════════════════════════════════════════════════════════
 async function stress9_variedPatterns() {
     var N = 200;
     var t0 = now();
@@ -236,9 +218,7 @@ async function stress9_variedPatterns() {
     console.log("[stress9] " + N + " push con patrones variados en " + (now() - t0) + "ms");
 }
 
-// ═══════════════════════════════════════════════════════════════════
 // Ejecutar todo secuencialmente
-// ═══════════════════════════════════════════════════════════════════
 async function runAll() {
     console.log("=== Elur Router Universal — Stress Tests ===");
     console.log("");

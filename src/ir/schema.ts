@@ -1,7 +1,5 @@
-// ─────────────────────────────────────────────────────────────────────
 // IR — Capa 0 · CONTRATO CONGELADO v1
 // Spec: documento maestro A.4. Cambios requieren ADR + bump IR_VERSION.
-// ─────────────────────────────────────────────────────────────────────
 
 /** Versión del contrato IR. Bumpear con cada cambio de schema (ADR). */
 export const IR_VERSION = 1;
@@ -32,19 +30,19 @@ export type IRNode = {
     // Eventos como intención universal. Valor = ref a IRDocument.handlers (§3.3).
     events?: Record<string, EventBinding>;
 
-    // ── Solo platform-view (ecosistema de plugins, §6.2) ──
+    // Solo platform-view (ecosistema de plugins, §6.2)
     module?: string;                                    // ej. "elur.camera"
     view?: string;                                      // ej. "preview"
 
-    // ── Solo shell (nodo estructural de navegación, ADR-0011) ──
+    // Solo shell (nodo estructural de navegación, ADR-0011)
     shellKind?: ShellKind;
     shellId?: string;
     activeTab?: string;                                 // para shellKind: "tabs"
 
-    // ── Política de render (A.6.4) ──
+    // Política de render (A.6.4)
     renderPolicy?: RenderPolicy;
 
-    // ── Listas keyed — repeat() del core (A.6.4) ──
+    // Listas keyed — repeat() del core (A.6.4)
     list?: {
         items: Binding;                                 // signal/computed que retorna el array
         keyFn: string;                                  // ref a handler (key extractor)
@@ -52,10 +50,8 @@ export type IRNode = {
     };
 };
 
-// ─────────────────────────────────────────────────────────────────────
 // Vocabulario de nodos — las ~12 primitivas del MVP (§17 Fase 1).
 // Añadir un tipo nuevo requiere ADR + bump IR_VERSION.
-// ─────────────────────────────────────────────────────────────────────
 export type IRNodeType =
     | "column" | "row" | "text" | "button" | "image"
     | "text-input" | "switch" | "slider"
@@ -66,9 +62,7 @@ export type IRNodeType =
 export type ShellKind = "stack" | "tabs" | "drawer" | "split";
 export type RenderPolicy = "auto" | "custom" | "native";
 
-// ─────────────────────────────────────────────────────────────────────
 // Binding reactivo (inline en el nodo que lo consume)
-// ─────────────────────────────────────────────────────────────────────
 export type TextBinding = {
     binding: Binding;                                   // binding completo, inline (v3.5)
     initial: string;                                    // valor inicial calculado (SSR/hidratación)
@@ -83,9 +77,7 @@ export type Binding =
         expressions: Array<{ signal: string }>;         // partes dinámicas intercaladas
     };
 
-// ─────────────────────────────────────────────────────────────────────
 // Eventos y handlers
-// ─────────────────────────────────────────────────────────────────────
 export type EventBinding = {
     handler: string;                                    // ref a IRDocument.handlers[id]
     class?: "discrete" | "continuous";                  // discrete = entrega garantizada
@@ -99,11 +91,9 @@ export type HandlerDescriptor = {
     // worklet: corre en UI thread (Capa 6, Phase 1.5)
 };
 
-// ─────────────────────────────────────────────────────────────────────
 // Style — keys tipadas (decisión M0.2: autocompletado + compile-time),
 // serialización = solo props escritas (A.6.2). El set runtime valida
 // en el lado embebido mientras no exista el linter (Capa 7).
-// ─────────────────────────────────────────────────────────────────────
 export type StyleKey =
     // Dimensiones
     | "width" | "height" | "minWidth" | "maxWidth" | "minHeight" | "maxHeight"

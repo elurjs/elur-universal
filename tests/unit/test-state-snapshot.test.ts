@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createRouter, defineRoutes, defineShells, resetEntryCounter } from "../../src/router";
 
-// ── Adapter nulo para tests ──
+// Adapter nulo para tests
 function nullAdapter() {
     return {
         start: () => { },

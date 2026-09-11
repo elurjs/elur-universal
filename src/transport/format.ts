@@ -1,8 +1,6 @@
-// ─────────────────────────────────────────────────────────────────────
 // Display List — transporte binario · ABI CONGELADO v1
 // Spec: documento maestro A.5 + ADR-0008 (binario default, JSON = debug).
 // Cambios requieren ADR + bump DL_ABI_VERSION.
-// ─────────────────────────────────────────────────────────────────────
 //
 // Layout del frame (big-endian — decisión congelada: ya validado en PoC;
 // el decode es nativo, LE no aporta beneficio medible):
@@ -43,7 +41,6 @@
 // - JS no tiene TextEncoder en QuickJS/Hermes: el encoder JS de referencia
 //   usa la ruta utf8 manual; Phase 1 lo sustituye por encoder nativo
 //   (C++ u Host Object) — deuda medida P1-ENC, no cambia el ABI.
-// ─────────────────────────────────────────────────────────────────────
 
 export const DL_ABI_VERSION = 1;
 export const DL_MAGIC_HI = 0x45;   // 'E'
@@ -70,7 +67,7 @@ export enum OpCode {
     Layout = 17,                   // reservado — Yoga resuelto (path Skia, nativo)
 }
 
-// ── Ops (vista TS; el wire es lo de arriba) ──
+// Ops (vista TS; el wire es lo de arriba)
 
 import type { Style } from "../ir/schema";
 
@@ -107,9 +104,7 @@ export interface DisplayList {
     ops: DisplayOp[];
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // IdMap: string (IR) → number (Display List) — A.6.3
-// ─────────────────────────────────────────────────────────────────────
 export type IdMap = Map<string, number>;
 
 export function createIdMap(): IdMap {

@@ -1,6 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────
 // WebNavExecutor — Contrato B para SPA web
-// ─────────────────────────────────────────────────────────────────────
 // Aplicador puro de las ops nav-* al DOM.
 // Degradacion: nav-push → insert + View Transition (si disponible).
 // No decide rutas, no corre guards, no mantiene estado propio.

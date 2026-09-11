@@ -29,7 +29,7 @@ function assertEq(actual, expected, msg) {
     }
 }
 
-// ── Test routes ──
+// Test routes
 var routes = defineRoutes([
     { path: "/" },
     { path: "/items/:id" },
@@ -40,7 +40,7 @@ var routes = defineRoutes([
 
 var compiled = compileRoutes(routes);
 
-// ── Matcher tests ──
+// Matcher tests
 var match1 = matchUrl("/items/42", compiled);
 assert(match1 !== undefined, "matchUrl /items/42 should match");
 assertEq(match1.path, "/items/:id", "matchUrl path");
@@ -57,7 +57,7 @@ var match4 = matchUrl("/users/123/posts/456", compiled);
 assertEq(match4.params.userId, "123", "multi-param userId");
 assertEq(match4.params.postId, "456", "multi-param postId");
 
-// ── Router push/pop tests ──
+// Router push/pop tests
 resetEntryCounter();
 
 var routerRoutes = defineRoutes([
@@ -107,7 +107,7 @@ router.push("/items/42").then(function () {
                 router.push("/settings").then(function () {
                     assertEq(router.current.value.path, "/", "guard cancela navegacion");
 
-                    // ── Results ──
+                    // Results
                     console.log("\n=== QuickJS Parity Test Results ===");
                     console.log("Passed: " + passed);
                     console.log("Failed: " + failed);

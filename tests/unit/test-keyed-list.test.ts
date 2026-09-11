@@ -14,9 +14,7 @@ import { createReconciler } from "../../src/reconciler/reconciler";
 import type { IRDocument } from "../../src/ir/schema";
 import type { DisplayOp } from "../../src/transport/format";
 
-// ─────────────────────────────────────────────────────────────────────
 // Helpers
-// ─────────────────────────────────────────────────────────────────────
 
 function createListIR(): IRDocument {
     return {
@@ -61,9 +59,7 @@ function itemKey(item: any): string {
     return String(item.id);
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Tests
-// ─────────────────────────────────────────────────────────────────────
 
 describe("PoC 0.7.2 — Reconciler keyed diff", () => {
     it("Render inicial: N items → N create-node + N insert-child", () => {

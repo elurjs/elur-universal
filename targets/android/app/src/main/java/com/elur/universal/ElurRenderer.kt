@@ -47,7 +47,7 @@ class ElurRenderer(
             Choreographer.FrameCallback { frameTimeNanos ->
                 frameCallbackScheduled = false
 
-                // 0.9.3: Flush any pending JS ops before processing batches.
+                // Flush any pending JS ops before processing batches.
                 // This groups multiple handler calls into 1 flush per frame.
                 try {
                     bridge.flushPending()
@@ -144,7 +144,7 @@ class ElurRenderer(
     }
 
     /**
-     * 0.9.3: Schedule a frame callback to flush pending JS ops and apply batches. Called after
+     * Schedule a frame callback to flush pending JS ops and apply batches. Called after
      * handler invocations and after applyDisplayList.
      */
     fun scheduleFrameCallback() {

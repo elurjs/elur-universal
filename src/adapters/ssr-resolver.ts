@@ -1,6 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────
 // SSR resolver — usa router-core para resolver una request en servidor
-// ─────────────────────────────────────────────────────────────────────
 // 1. Kit recibe /items/42 → router-core resuelve match
 // 2. Guards (redirect → 302 real)
 // 3. Retorna el payload de navegacion para hidratacion

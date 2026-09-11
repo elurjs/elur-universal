@@ -5,9 +5,7 @@
 var signal = globalThis.signal;
 var effect = globalThis.effect;
 
-// ─────────────────────────────────────────────────────────────────────
 // Generar IR con N text nodes todos bound a un signal
-// ─────────────────────────────────────────────────────────────────────
 
 function makeIR(n) {
     var children = [];
@@ -32,9 +30,7 @@ function makeIR(n) {
     };
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Test con N ops
-// ─────────────────────────────────────────────────────────────────────
 
 function testN(n) {
     var sharedValue = signal("initial");
@@ -77,9 +73,7 @@ function testN(n) {
     return { n: n, initialOps: initialOps, updateOps: updateOps, stringifyMs: t2 - t1, jsonSize: jsonSize };
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Run
-// ─────────────────────────────────────────────────────────────────────
 
 console.log("=== PoC 0.8.5 — JSON transport stress test ===");
 var results = [];

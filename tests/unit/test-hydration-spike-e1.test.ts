@@ -102,7 +102,7 @@ describe("Spike E1: Hidratación real html`` → HTML semántico → signals sin
         container.remove();
     });
 
-    // ── Test 1: Pipeline completo SSR → hidratación → signal update ──
+    // Test 1: Pipeline completo SSR → hidratación → signal update
 
     it("SSR produce HTML con markers data-elur, hidratación adopta DOM existente", async () => {
         const count = signal(1);
@@ -133,7 +133,7 @@ describe("Spike E1: Hidratación real html`` → HTML semántico → signals sin
         handle.unmount();
     });
 
-    // ── Test 2: Cero nodos recreados (medido con MutationObserver) ──
+    // Test 2: Cero nodos recreados (medido con MutationObserver)
 
     it("MutationObserver: signal update produce cero nodos added/removed", async () => {
         const count = signal(1);
@@ -167,7 +167,7 @@ describe("Spike E1: Hidratación real html`` → HTML semántico → signals sin
         handle.unmount();
     });
 
-    // ── Test 3: Foco preservado después de hidratación ──
+    // Test 3: Foco preservado después de hidratación
 
     it("hidratación preserva foco en input existente", async () => {
         const value = signal("server-value");
@@ -195,7 +195,7 @@ describe("Spike E1: Hidratación real html`` → HTML semántico → signals sin
         handle.unmount();
     });
 
-    // ── Test 4: Eventos conectados después de hidratación ──
+    // Test 4: Eventos conectados después de hidratación
 
     it("hidratación conecta eventos a elementos SSR sin recrearlos", async () => {
         let clicks = 0;
@@ -224,7 +224,7 @@ describe("Spike E1: Hidratación real html`` → HTML semántico → signals sin
         handle.unmount();
     });
 
-    // ── Test 5: Múltiples signals reactivos en una página ──
+    // Test 5: Múltiples signals reactivos en una página
 
     it("múltiples signals reactivos en una página sin recrear nodos", async () => {
         const title = signal("Hello");
@@ -276,7 +276,7 @@ describe("Spike E1: Hidratación real html`` → HTML semántico → signals sin
         handle.unmount();
     });
 
-    // ── Test 6: Atributos reactivos sin recrear nodos ──
+    // Test 6: Atributos reactivos sin recrear nodos
 
     it("atributo reactivo se actualiza sin recrear el elemento", async () => {
         const isActive = signal(false);
@@ -312,7 +312,7 @@ describe("Spike E1: Hidratación real html`` → HTML semántico → signals sin
         handle.unmount();
     });
 
-    // ── Test 7: Pipeline completo con router universal ──
+    // Test 7: Pipeline completo con router universal
 
     it("router universal + html`` + SSR + hidratación: navegación sin re-render", async () => {
         // Simular una página de router que usa html`` con signals
@@ -356,7 +356,7 @@ describe("Spike E1: Hidratación real html`` → HTML semántico → signals sin
         handle.unmount();
     });
 
-    // ── Test 8: Medición formal con MutationObserver — 100 signal updates ──
+    // Test 8: Medición formal con MutationObserver — 100 signal updates
 
     it("100 signal updates consecutivos: cero nodos added/removed en total", async () => {
         const counter = signal(0);

@@ -1,6 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────
 // WebHistoryAdapter — Contrato A para SPA web
-// ─────────────────────────────────────────────────────────────────────
 // Traduce eventos del navegador (popstate) a intents del router.
 // Sincroniza history.pushState/replaceState en onCommit.
 // Scroll restoration via history.state.

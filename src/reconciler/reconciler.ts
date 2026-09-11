@@ -13,9 +13,7 @@ import { effect, type Signal } from "@elurjs/core/signals";
 import type { Binding, IRDocument, IRNode } from "../ir/schema";
 import { type DisplayOp, type IdMap, createIdMap, toId } from "../transport/format";
 
-// ─────────────────────────────────────────────────────────────────────
 // Tipos públicos
-// ─────────────────────────────────────────────────────────────────────
 
 export interface ReconcilerOptions {
     ir: IRDocument;
@@ -38,9 +36,7 @@ export interface ReconcilerHandle {
     moveNode: (nodeId: string, parentId: string, index: number) => void;
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Contexto interno del reconciler
-// ─────────────────────────────────────────────────────────────────────
 
 interface ReconcilerContext {
     signals: Record<string, Signal<unknown>>;
@@ -58,9 +54,7 @@ interface ReconcilerContext {
     listItemCounter: number;
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Funciones compartidas (antes duplicadas en web.ts y elurApp.js)
-// ─────────────────────────────────────────────────────────────────────
 
 /** Extrae todos los nombres de signals que aparecen en un Binding. */
 export function collectReferencedSignals(binding: Binding): string[] {
@@ -106,9 +100,7 @@ export function resolveText(
     return "";
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Keyed list diff — A.6.4
-// ─────────────────────────────────────────────────────────────────────
 
 interface ListDiffOp {
     type: "create" | "move" | "remove" | "noop";
@@ -271,9 +263,7 @@ function renderListItem(
     return actualId;
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Render — walk del IR → emite ops del Display List
-// ─────────────────────────────────────────────────────────────────────
 
 function renderNode(
     node: IRNode,
@@ -382,9 +372,7 @@ function renderNode(
     return id;
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Entry point
-// ─────────────────────────────────────────────────────────────────────
 
 export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
     const ctx: ReconcilerContext = {

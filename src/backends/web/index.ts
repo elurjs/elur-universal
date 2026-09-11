@@ -17,9 +17,7 @@ import { type DisplayOp, type IdMap } from "../../transport/format";
 import { createDisplayListBatcher } from "./batcher";
 import { createReconciler } from "../../reconciler/reconciler";
 
-// ─────────────────────────────────────────────────────────────────────
 // Tipos públicos
-// ─────────────────────────────────────────────────────────────────────
 
 export interface RenderOptions {
     container: HTMLElement;
@@ -30,18 +28,14 @@ export interface RenderOptions {
     keyFns?: Record<string, (item: any) => string>;
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Props CSS que no llevan "px"
-// ─────────────────────────────────────────────────────────────────────
 
 const UNITLESS_CSS = new Set([
     "flexGrow", "flexShrink", "opacity", "fontWeight",
     "lineHeight", "zIndex", "order", "zoom",
 ]);
 
-// ─────────────────────────────────────────────────────────────────────
 // Entry point — usa el reconciler compartido
-// ─────────────────────────────────────────────────────────────────────
 
 export function renderIR(options: RenderOptions) {
     const { container, ir } = options;
@@ -97,9 +91,7 @@ export function renderIR(options: RenderOptions) {
     };
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Mapeos (específicos del backend web)
-// ─────────────────────────────────────────────────────────────────────
 
 function mapType(type: string): string {
     const map: Record<string, string> = {
@@ -140,9 +132,7 @@ function applyStyle(el: HTMLElement, style: Style): void {
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Aplicador de ops — la única lógica específica del backend web
-// ─────────────────────────────────────────────────────────────────────
 
 function applyDisplayOp(
     op: DisplayOp,

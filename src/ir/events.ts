@@ -1,8 +1,6 @@
-// ─────────────────────────────────────────────────────────────────────
 // Vocabulario universal de eventos — §3.3 · CONTRATO CONGELADO v1
 // Nombres de intención, no de plataforma; cada backend mapea al nativo.
 // Añadir un evento requiere ADR (afecta a todos los backends).
-// ─────────────────────────────────────────────────────────────────────
 
 export type UniversalEvent =
     | "press"          // click + Enter/Espacio · touch-up-inside

@@ -1,6 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────
 // RequestAdapter — Contrato A para SSR (Elur Kit)
-// ─────────────────────────────────────────────────────────────────────
 // La request entrante ES un push inicial.
 // revert() nunca se llama (no hay URL visible en servidor).
 // Un redirect de guard se traduce a un 302 HTTP real (lo hace Kit).

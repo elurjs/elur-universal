@@ -10,9 +10,7 @@ import { signal } from "@elurjs/core/signals";
 import { renderIR } from "../../src/backends/web";
 import type { IRDocument } from "../../src/ir/schema";
 
-// ─────────────────────────────────────────────────────────────────────
 // Helpers
-// ─────────────────────────────────────────────────────────────────────
 
 function createListIR(): IRDocument {
     return {
@@ -64,9 +62,7 @@ function itemKey(item: any): string {
     return String(item.id);
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Tests
-// ─────────────────────────────────────────────────────────────────────
 
 describe("PoC 0.7.4 — Web keyed list", () => {
     beforeEach(() => {

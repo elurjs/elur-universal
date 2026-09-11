@@ -1,6 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────
 // Router Universal — Guards (Capa 1, DOM-free)
-// ─────────────────────────────────────────────────────────────────────
 // Cadena async: beforeEach globales + beforeEnter por ruta.
 // Anti-race por generacion: una navegacion nueva aborta la cadena anterior.
 // Timeout configurable → ElurError('unavailable').

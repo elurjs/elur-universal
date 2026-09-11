@@ -1,8 +1,6 @@
-// ─────────────────────────────────────────────────────────────────────
 // Router Universal — Tabla de rutas (§12) · CONTRATO v1
 // defineRoutes / defineShells: única fuente de verdad compartida por
 // todos los targets (web, Android, iOS, desktop).
-// ─────────────────────────────────────────────────────────────────────
 
 import type { RouteRecord, ShellDef } from "./types";
 

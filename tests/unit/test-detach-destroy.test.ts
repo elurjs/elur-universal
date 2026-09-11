@@ -13,9 +13,7 @@ import { describe, it, expect } from "vitest";
 import { renderIR } from "../../src/backends/web";
 import type { IRDocument } from "../../src/ir/schema";
 
-// ─────────────────────────────────────────────────────────────────────
 // Helper: crear un IR mínimo con un nodo detachable
-// ─────────────────────────────────────────────────────────────────────
 
 function createTestIR(): IRDocument {
     return {
@@ -62,9 +60,7 @@ function waitForFrames(n: number): Promise<void> {
     });
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Tests
-// ─────────────────────────────────────────────────────────────────────
 
 describe("PoC 0.6.2 — Detach vs destroy (ADR-0002)", () => {
     it("remove-child (detach): el nodo se remueve del DOM pero sigue en elementMap", async () => {

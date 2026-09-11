@@ -23,10 +23,8 @@ import { describe, it, expect } from "vitest";
 import { signal, effect, batch } from "@elurjs/core/signals";
 import type { DisplayOp } from "../../src/transport/format";
 
-// ─────────────────────────────────────────────────────────────────────
 // Batcher de test: acumula ops en pending, solo las aplica en flush().
 // Cuenta flushes — ADR-0002 exige 1 por frame.
-// ─────────────────────────────────────────────────────────────────────
 
 function createTestBatcher() {
     const applied: DisplayOp[] = [];
@@ -49,10 +47,8 @@ function createTestBatcher() {
     };
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Batcher auto-flush: reproduce el bug §9.3.
 // Cada emit() flushea inmediatamente — como el código original del bug.
-// ─────────────────────────────────────────────────────────────────────
 
 function createAutoFlushBatcher() {
     const applied: DisplayOp[] = [];
@@ -73,9 +69,7 @@ function createAutoFlushBatcher() {
     };
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Mini-reconciler simulado
-// ─────────────────────────────────────────────────────────────────────
 
 interface MiniIRNode {
     id: string;
@@ -125,13 +119,11 @@ function renderNodeSim(
     return id;
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Tests
-// ─────────────────────────────────────────────────────────────────────
 
 describe("PoC 0.6.1 — Transaction model (ADR-0002)", () => {
 
-    // ── Test 1: Bug §9.3 reproducido — auto-flush en cada emit ──
+    // Test 1: Bug §9.3 reproducido — auto-flush en cada emit
     // El bug original: el effect flushea inmediatamente al emitir.
     // Con un IR de 2 nodos (root + title con binding), el effect
     // del title ejecuta síncrono y flushea update-text por separado.
@@ -159,7 +151,7 @@ describe("PoC 0.6.1 — Transaction model (ADR-0002)", () => {
         expect(batcher.flushCount).not.toBe(1); // el bug: no es 1
     });
 
-    // ── Test 2: Render pass — emit separado de flush → 1 solo flush ──
+    // Test 2: Render pass — emit separado de flush → 1 solo flush
     // El mecanismo de ADR-0002: el effect emite a pendingOps (no flushea).
     // El reconciler llama flush() una vez al final del walk.
     // Resultado: 1 flush con todas las ops.
@@ -200,7 +192,7 @@ describe("PoC 0.6.1 — Transaction model (ADR-0002)", () => {
         expect(batcher.applied[3].op).toBe("insert-child");
     });
 
-    // ── Test 3: Update pass — cambiar signal fuera de batch → 1 flush ──
+    // Test 3: Update pass — cambiar signal fuera de batch → 1 flush
     it("Update pass: cambiar signal fuera de batch → effect dispara → 1 flush", () => {
         const count = signal(0);
         const signals = { count };
@@ -232,7 +224,7 @@ describe("PoC 0.6.1 — Transaction model (ADR-0002)", () => {
         expect(updateOps[0]).toEqual({ op: "update-text", id: 2, value: "42" });
     });
 
-    // ── Test 4: batch() agrupa múltiples escrituras → effects 1 vez ──
+    // Test 4: batch() agrupa múltiples escrituras → effects 1 vez
     // ADR-0002 / Q4: modelo híbrido. batch() agrupa escrituras en update pass.
     it("Update pass con batch(): 3 escrituras → effects disparan 1 vez, 1 flush", () => {
         const a = signal(0);
@@ -263,7 +255,7 @@ describe("PoC 0.6.1 — Transaction model (ADR-0002)", () => {
         expect(updateOps[2]).toEqual({ op: "update-text", id: 3, value: "30" });
     });
 
-    // ── Test 5: 100 cambios rápidos → 100 flushes, 0 dropeados ──
+    // Test 5: 100 cambios rápidos → 100 flushes, 0 dropeados
     it("100 cambios rápidos de signal → 100 flushes, 0 ops dropeadas", () => {
         const count = signal(0);
         const signals = { count };
@@ -292,7 +284,7 @@ describe("PoC 0.6.1 — Transaction model (ADR-0002)", () => {
         expect(lastUpdate).toEqual({ op: "update-text", id: 2, value: "100" });
     });
 
-    // ── Test 6: batch() NO difiere la primera ejecución del effect ──
+    // Test 6: batch() NO difiere la primera ejecución del effect
     // Hallazgo clave: batch() solo difiere notificaciones de signals,
     // no la primera ejecución de effect(). Esto confirma que batch()
     // NO es el mecanismo del render pass — solo del update pass.

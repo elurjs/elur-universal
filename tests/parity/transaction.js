@@ -32,9 +32,7 @@ function assertEq(actual, expected, msg) {
     assert(cond, detail);
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Batcher de test (síncrono, cuenta flushes)
-// ─────────────────────────────────────────────────────────────────────
 function createTestBatcher() {
     var applied = [];
     var pending = [];
@@ -53,9 +51,7 @@ function createTestBatcher() {
     };
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Mini-reconciler (mismo que el test de vitest)
-// ─────────────────────────────────────────────────────────────────────
 function renderNodeSim(node, parentId, index, signals, batcher, idMap) {
     var id = idMap.size + 1;
     idMap.set(node.id, id);
@@ -86,9 +82,7 @@ function renderNodeSim(node, parentId, index, signals, batcher, idMap) {
     return id;
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Tests (espejo de test-transaction-model.test.ts)
-// ─────────────────────────────────────────────────────────────────────
 
 function test1_renderPass_oneFlush() {
     var count = signal(0);
@@ -236,9 +230,7 @@ function test6_batchWithoutWritesNoExtraFlush() {
     assertEq(runs, 1, "Test 6: batch vacío no dispara effects extra");
 }
 
-// ─────────────────────────────────────────────────────────────────────
 // Ejecutar
-// ─────────────────────────────────────────────────────────────────────
 
 print("=== PoC 0.6.1 — Transaction model en QuickJS-ng ===");
 print("");
