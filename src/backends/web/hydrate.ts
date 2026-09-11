@@ -13,7 +13,7 @@
 import type { Signal } from "@elurjs/core/signals";
 import type { DisplayOp, IdMap } from "../../transport/format";
 import { createDisplayListBatcher } from "./batcher";
-import { replayCanvas } from "./index";
+import { applyNavTransition, replayCanvas } from "./index";
 import { createScreenHost } from "../../router/screen-host";
 import { createRouter, defineRoutes, resetEntryCounter } from "../../router";
 import { createWebHistoryAdapter } from "../../adapters/web-history";
@@ -107,6 +107,7 @@ function applyHydratingOp(
     elementMap: Map<number, HTMLElement>,
     handlers: Record<string, (e: Event) => void>,
     container: HTMLElement,
+    isHydrated?: () => boolean,
 ) {
     switch (op.op) {
         case "create-node": {
@@ -270,10 +271,15 @@ function applyHydratingOp(
             break;
         }
         // nav-*/layout: hints de transición/posición — el DOM ya posiciona.
-        case "nav-push": case "nav-pop": case "nav-replace": case "layout":
+        // nav-* sí anima post-hidratación (isHydrated()): durante el
+        // replay inicial animaría el contenido adoptado.
+        case "nav-push": case "nav-pop": case "nav-replace":
+            if (isHydrated?.()) applyNavTransition(op, elementMap);
+            break;
+        case "layout":
             break;
         case "batch-update":
-            for (const inner of op.ops) applyHydratingOp(inner, elementMap, handlers, container);
+            for (const inner of op.ops) applyHydratingOp(inner, elementMap, handlers, container, isHydrated);
             break;
     }
 }
@@ -314,18 +320,19 @@ export async function hydrateUniversal(opts: HydrateOptions): Promise<void> {
     });
 
     const elementMap = new Map<number, HTMLElement>();
-    const batcher = createDisplayListBatcher((op) =>
-        applyHydratingOp(op, elementMap, handlers as any, container));
-
     // Página no-universal (html`` de kit): en cliente equivale a
     // navegación de documento. Durante el replay inicial es no-op —
-    // kit ya sirvió esa página renderizada.
+    // kit ya sirvió esa página renderizada. El mismo flag gatea las
+    // transiciones nav-*: durante el replay el DOM ya está servido.
     let hydrated = false;
+    const isHydrated = () => hydrated;
     const onDelegate = (entry: { match: { url: string } }) => {
         if (hydrated && typeof location !== "undefined") {
             location.assign(entry.match.url);
         }
     };
+    const batcher = createDisplayListBatcher((op) =>
+        applyHydratingOp(op, elementMap, handlers as any, container, isHydrated));
 
     const host = createScreenHost({
         router,

@@ -13,7 +13,7 @@
 
 import { type Signal } from "@elurjs/core/signals";
 import type { IRDocument, Style } from "../../ir/schema";
-import { type DisplayOp, type IdMap } from "../../transport/format";
+import { type DisplayOp, type IdMap, type TransitionSpec } from "../../transport/format";
 import { createDisplayListBatcher } from "./batcher";
 import { createReconciler } from "../../reconciler/reconciler";
 
@@ -161,6 +161,55 @@ export function registerPlatformView(
 }
 
 const pvDefsById = new Map<number, PlatformViewDef>();
+
+// Transiciones de navegación (Phase 1.5 · WAAPI). Se anima la pantalla
+// entrante/revelada: cuando la op nav llega, la saliente ya está
+// detached → parallax de dos pantallas exige deferred-detach (diseño
+// en ADR-0013). `custom` busca en el registry por nombre.
+const customTransitions = new Map<string, (el: HTMLElement, navOp: string, dur?: number) => void>();
+
+/** Registra una transición custom (kind:"custom"; name). */
+export function registerTransition(
+    name: string,
+    fn: (el: HTMLElement, navOp: string, dur?: number) => void,
+): void {
+    customTransitions.set(name, fn);
+}
+
+/** Aplica la transición de una op nav-* al elemento de la pantalla
+ * entrante (último hijo del shell). kind:"none" → no-op. */
+export function applyNavTransition(
+    op: { op: string; shellId: string; transition?: TransitionSpec },
+    elementMap: Map<number, HTMLElement>,
+): void {
+    if (op.transition?.kind === "none") return;
+    const shellEl = [...elementMap.values()].find(
+        (e) => e.getAttribute("data-elur-type") === "shell",
+    );
+    const screen = shellEl?.lastElementChild as HTMLElement | null;
+    if (!screen || typeof screen.animate !== "function") return;
+    if (op.transition?.kind === "custom") {
+        const fn = customTransitions.get(op.transition.name);
+        if (fn) { fn(screen, op.op, op.transition.duration); return; }
+    }
+    const dur = op.transition?.kind === "custom"
+        ? (op.transition.duration ?? 250)
+        : 250;
+    const easing = "cubic-bezier(.32,.72,0,1)";
+    if (op.op === "nav-push") {
+        screen.animate(
+            [{ transform: "translateX(100%)", opacity: 0.98 }, { transform: "translateX(0)", opacity: 1 }],
+            { duration: dur, easing },
+        );
+    } else if (op.op === "nav-pop") {
+        screen.animate(
+            [{ transform: "translateX(-30%)" }, { transform: "translateX(0)" }],
+            { duration: dur, easing },
+        );
+    } else {
+        screen.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180 });
+    }
+}
 
 function mapEvent(event: string): string {
     // Vocabulario universal (Capa 0) → evento DOM real (Capa 4 web)
@@ -516,6 +565,10 @@ function applyDisplayOp(
             if (el) {
                 el.removeAttribute(`data-elur-event-${op.event}`);
             }
+            break;
+        }
+        case "nav-push": case "nav-pop": case "nav-replace": {
+            applyNavTransition(op, elementMap);
             break;
         }
     }

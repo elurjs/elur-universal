@@ -16,7 +16,7 @@ maestro §A.3.1.
 | ADR-0010 | iOS bridge: JNI vs Objective-C++ | Pendiente (requiere Mac) |
 | ADR-0011 | Nodo `shell` en el IR (navegación estructural) | Resuelto (v4.1) |
 | ADR-0012 | Ops semánticas nav-push/pop/replace en Display List | Resuelto (v4.1) |
-| ADR-0013 | Transiciones custom / swipe-back con worklets | Reservado (Phase 1.5) |
+| ADR-0013 | Transiciones de navegación (stack): `NavigateOptions.transition` → nav-* → WAAPI/ViewPropertyAnimator | Resuelto parcial (Phase 1.5 — swipe-back/parallax pendiente) |
 | ADR-0014 | `list.renderItem` admite factory por item | Resuelto (v4.1) |
 | ADR-0015 | Header versionado (magic+abi) en Display List binario | Resuelto (v4.1) |
 | ADR-0016 | Runtime Hermes V1 en Android: artifacts y jsi | Resuelto (Phase 1) |

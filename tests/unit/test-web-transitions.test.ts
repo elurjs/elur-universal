@@ -1,0 +1,104 @@
+// @vitest-environment jsdom
+// Transiciones de navegación web (Phase 1.5 · WAAPI).
+// La op nav-* anima la pantalla entrante/revelada: cuando llega, la
+// saliente ya está detached (parallax de dos pantallas = ADR-0013).
+
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { createWebApplier, registerTransition } from "../../src/backends/web";
+import type { DisplayOp } from "../../src/transport/format";
+
+function mountShellWithScreen() {
+    const container = document.createElement("div");
+    const applier = createWebApplier(container, {});
+    const ops: DisplayOp[] = [
+        { op: "create-node", id: 1, type: "shell" },
+        { op: "insert-child", parentId: 0, childId: 1, index: 0 },
+        { op: "create-node", id: 2, type: "column" },
+        { op: "insert-child", parentId: 1, childId: 2, index: 0 },
+    ];
+    for (const op of ops) applier.emit(op);
+    applier.flush();
+    const screen = applier.elementMap.get(2)!;
+    const animate = vi.fn();
+    (screen as any).animate = animate;
+    return { applier, container, screen, animate };
+}
+
+describe("transiciones nav-* en web", () => {
+    beforeEach(() => {
+        document.body.innerHTML = "";
+    });
+
+    it("nav-push sin transition → animación slide-in por defecto", () => {
+        const { applier, animate } = mountShellWithScreen();
+        applier.emit({ op: "nav-push", shellId: "shell-1", entryId: "entry-2" });
+        applier.flush();
+        expect(animate).toHaveBeenCalledTimes(1);
+        const [frames, timing] = animate.mock.calls[0];
+        expect(frames[0].transform).toContain("translateX(100%)");
+        expect(timing.duration).toBe(250);
+    });
+
+    it("nav-pop sin transition → animación desde la izquierda", () => {
+        const { applier, animate } = mountShellWithScreen();
+        applier.emit({ op: "nav-pop", shellId: "shell-1", entryId: "entry-1" });
+        applier.flush();
+        expect(animate).toHaveBeenCalledTimes(1);
+        const [frames] = animate.mock.calls[0];
+        expect(frames[0].transform).toContain("translateX(-30%)");
+    });
+
+    it("nav-replace → fade corto", () => {
+        const { applier, animate } = mountShellWithScreen();
+        applier.emit({ op: "nav-replace", shellId: "shell-1", fromId: "a", toId: "b" });
+        applier.flush();
+        expect(animate).toHaveBeenCalledTimes(1);
+        const [frames, timing] = animate.mock.calls[0];
+        expect(frames[0].opacity).toBe(0);
+        expect(timing.duration).toBe(180);
+    });
+
+    it("transition kind:none → sin animación", () => {
+        const { applier, animate } = mountShellWithScreen();
+        applier.emit({
+            op: "nav-push", shellId: "shell-1", entryId: "entry-2",
+            transition: { kind: "none" },
+        });
+        applier.flush();
+        expect(animate).not.toHaveBeenCalled();
+    });
+
+    it("transition custom registrada → usa el callback del registry", () => {
+        const custom = vi.fn();
+        registerTransition("mi-slide", custom);
+        const { applier, screen, animate } = mountShellWithScreen();
+        applier.emit({
+            op: "nav-push", shellId: "shell-1", entryId: "entry-2",
+            transition: { kind: "custom", name: "mi-slide", duration: 400 },
+        });
+        applier.flush();
+        expect(custom).toHaveBeenCalledTimes(1);
+        expect(custom.mock.calls[0][0]).toBe(screen);
+        expect(custom.mock.calls[0][1]).toBe("nav-push");
+        expect(custom.mock.calls[0][2]).toBe(400);
+        expect(animate).not.toHaveBeenCalled();
+    });
+
+    it("transition custom desconocida → fallback a system con su duration", () => {
+        const { applier, animate } = mountShellWithScreen();
+        applier.emit({
+            op: "nav-push", shellId: "shell-1", entryId: "entry-2",
+            transition: { kind: "custom", name: "no-existe", duration: 500 },
+        });
+        applier.flush();
+        expect(animate).toHaveBeenCalledTimes(1);
+        expect(animate.mock.calls[0][1].duration).toBe(500);
+    });
+
+    it("sin WAAPI (animate undefined) → no-op silencioso", () => {
+        const { applier, screen } = mountShellWithScreen();
+        delete (screen as any).animate;
+        applier.emit({ op: "nav-push", shellId: "shell-1", entryId: "entry-2" });
+        expect(() => applier.flush()).not.toThrow();
+    });
+});

@@ -239,4 +239,81 @@ describe("screen-host + router end-to-end (web)", () => {
 
         container.remove();
     });
+
+    it("push(url, {transition}) propaga la transición a la op nav-push", async () => {
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const { router, routes } = makeApp();
+        const handlers: Record<string, (e?: unknown) => void> = {};
+        const ops: any[] = [];
+        const host = createScreenHost({
+            router, routes,
+            shells: [{ id: "main", kind: "stack" }],
+            emit: (op) => ops.push(op),
+            handlers,
+        });
+
+        const tick = async () => {
+            await host.settled();
+            await new Promise((r) => setTimeout(r, 0));
+        };
+
+        await router.push("/");
+        await tick();
+        ops.length = 0;
+
+        await router.push("/d/7", { transition: { kind: "none" } });
+        await tick();
+        const pushOp = ops.find((o) => o.op === "nav-push");
+        expect(pushOp).toBeDefined();
+        expect(pushOp.transition).toEqual({ kind: "none" });
+
+        // La transición es de un solo uso: el siguiente push sin opts
+        // no hereda la anterior.
+        ops.length = 0;
+        await router.push("/", { transition: { kind: "custom", name: "x" } });
+        await tick();
+        await router.pop();
+        await tick();
+        const popOp = ops.find((o) => o.op === "nav-pop");
+        // pop sin opts → transition undefined (el custom era del push)
+        expect(popOp).toBeDefined();
+        expect(popOp.transition).toBeUndefined();
+
+        container.remove();
+        host.dispose();
+    });
+
+    it("back({transition}) propaga a nav-pop", async () => {
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const { router, routes } = makeApp();
+        const handlers: Record<string, (e?: unknown) => void> = {};
+        const ops: any[] = [];
+        const host = createScreenHost({
+            router, routes,
+            shells: [{ id: "main", kind: "stack" }],
+            emit: (op) => ops.push(op),
+            handlers,
+        });
+
+        const tick = async () => {
+            await host.settled();
+            await new Promise((r) => setTimeout(r, 0));
+        };
+
+        await router.push("/");
+        await router.push("/d/7");
+        await tick();
+        ops.length = 0;
+
+        await router.back({ transition: { kind: "system" } });
+        await tick();
+        const popOp = ops.find((o) => o.op === "nav-pop");
+        expect(popOp).toBeDefined();
+        expect(popOp.transition).toEqual({ kind: "system" });
+
+        container.remove();
+        host.dispose();
+    });
 });

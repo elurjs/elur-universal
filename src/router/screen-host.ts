@@ -215,15 +215,20 @@ export function createScreenHost(opts: {
         if (prev) detach(prev);           // detach: conserva vista+estado
         attach(inst, stack.length - 1);   // nueva top visible
 
+        // ADR-0013: la transición se toma en el punto de emisión — si la
+        // sync termina sin op nav (render fallido/top sin cambios) la
+        // pendiente se descarta en el próximo commit real.
+        const transition = router.takePendingTransition();
         if (!topEntry || tabSwitched) {
             emit({
                 op: "nav-replace", shellId: shellKey,
-                fromId: topEntry?.id ?? "", toId: top.id
+                fromId: topEntry?.id ?? "", toId: top.id,
+                transition,
             });
         } else if (stack.length < prevStackLen) {
-            emit({ op: "nav-pop", shellId: shellKey, entryId: top.id });
+            emit({ op: "nav-pop", shellId: shellKey, entryId: top.id, transition });
         } else {
-            emit({ op: "nav-push", shellId: shellKey, entryId: top.id });
+            emit({ op: "nav-push", shellId: shellKey, entryId: top.id, transition });
         }
         prevStackLen = stack.length;
         topEntry = top;

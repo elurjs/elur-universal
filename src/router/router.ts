@@ -7,6 +7,7 @@ import { type Signal } from "@elurjs/core/signals";
 import { compileRoutes, matchUrl } from "./match";
 import { runGuardChain, createGenerationCounter } from "./guards";
 import { createRouterState, createEntry, resetEntryCounter, type RouterState } from "./state";
+import type { TransitionSpec } from "../transport/format";
 import type {
     Guard,
     HistoryAdapter,
@@ -16,6 +17,12 @@ import type {
     RouterConfig,
     ShellDef,
 } from "./types";
+
+/** Opciones de navegación (ADR-0013): `transition` es un hint que el
+ * screen-host propaga a la op nav-*; el backend decide cómo animarla. */
+export type NavigateOptions = {
+    transition?: TransitionSpec;
+};
 
 export type Router = {
     // Estado (signals)
@@ -29,11 +36,18 @@ export type Router = {
     restoredState: Signal<unknown>;
 
     // Intenciones (mutan signals; nunca llaman al backend)
-    push(url: string): Promise<boolean>;
-    pop(): Promise<boolean>;
-    replace(url: string): Promise<boolean>;
+    push(url: string, opts?: NavigateOptions): Promise<boolean>;
+    pop(opts?: NavigateOptions): Promise<boolean>;
+    replace(url: string, opts?: NavigateOptions): Promise<boolean>;
     setTab(tabId: string): void;
-    back(): Promise<boolean>;
+    back(opts?: NavigateOptions): Promise<boolean>;
+
+    /**
+     * Consume la transición pendiente del último commit (ADR-0013).
+     * Efímera y un solo uso: el screen-host la toma al emitir nav-*;
+     * nunca viaja en NavStatePayload (la hidratación no replaya animaciones).
+     */
+    takePendingTransition(): TransitionSpec | undefined;
 
     // stateSnapshot: guardar estado antes de salir
     saveState(snapshot: unknown): void;
@@ -58,6 +72,17 @@ export function createRouter(config: RouterConfig): Router {
     const beforeEachGuards: Guard[] = [];
 
     let adapter: HistoryAdapter | null = null;
+
+    // Transición del último commit (ADR-0013): se escribe justo antes de
+    // mutar el stack y el screen-host la consume al emitir la op nav-*.
+    // No es signal — es un hint efímero, no estado reactivo.
+    let pendingTransition: TransitionSpec | undefined;
+
+    function takePendingTransition(): TransitionSpec | undefined {
+        const t = pendingTransition;
+        pendingTransition = undefined;
+        return t;
+    }
 
     // Detach: entries preservados por tab (no destruidos)
     // tabId → RouteEntry preservado con su stateSnapshot
@@ -121,7 +146,7 @@ export function createRouter(config: RouterConfig): Router {
     }
 
     // Pipeline de navegacion
-    async function navigate(url: string, action: "push" | "replace"): Promise<boolean> {
+    async function navigate(url: string, action: "push" | "replace", opts?: NavigateOptions): Promise<boolean> {
         const generation = genCounter.next();
         const isStale = () => genCounter.isStale(generation);
 
@@ -169,7 +194,7 @@ export function createRouter(config: RouterConfig): Router {
             }
 
             // 3. COMMIT — mutar signals
-            commitNavigation(match, action, isStale);
+            commitNavigation(match, action, isStale, opts);
             return true;
         }
 
@@ -182,9 +207,11 @@ export function createRouter(config: RouterConfig): Router {
         match: RouteMatch,
         action: "push" | "replace",
         isStale: () => boolean,
+        opts?: NavigateOptions,
     ): void {
         if (isStale()) return;
 
+        pendingTransition = opts?.transition;
         activateShellForMatch(match);
 
         if (action === "push") {
@@ -248,20 +275,21 @@ export function createRouter(config: RouterConfig): Router {
 
     // API publica
 
-    async function push(url: string): Promise<boolean> {
-        return navigate(url, "push");
+    async function push(url: string, opts?: NavigateOptions): Promise<boolean> {
+        return navigate(url, "push", opts);
     }
 
-    async function replace(url: string): Promise<boolean> {
-        return navigate(url, "replace");
+    async function replace(url: string, opts?: NavigateOptions): Promise<boolean> {
+        return navigate(url, "replace", opts);
     }
 
-    async function pop(): Promise<boolean> {
+    async function pop(opts?: NavigateOptions): Promise<boolean> {
         const currentStack = state.stack.value;
         if (currentStack.length <= 1) {
             return false;
         }
 
+        pendingTransition = opts?.transition;
         const newStack = currentStack.slice(0, -1);
         const newCurrent = newStack[newStack.length - 1];
 
@@ -276,14 +304,14 @@ export function createRouter(config: RouterConfig): Router {
         return true;
     }
 
-    async function back(): Promise<boolean> {
+    async function back(opts?: NavigateOptions): Promise<boolean> {
         // El back es un intent universal: pasa por canPop
         if (!state.canPop.value) {
             // No hay a donde volver → consumido (no-op)
             // En web: adapter.revert(url) lo llama el adapter si es un popstate
             return false;
         }
-        return pop();
+        return pop(opts);
     }
 
     function setTab(tabId: string): void {
@@ -399,6 +427,7 @@ export function createRouter(config: RouterConfig): Router {
         replace,
         setTab,
         back,
+        takePendingTransition,
         saveState,
         resolve,
         isActive,

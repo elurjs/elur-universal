@@ -295,16 +295,17 @@ class ElurRenderer(
                     val visible = buf.get().toInt() != 0
                     views[id]?.visibility = if (visible) View.VISIBLE else View.GONE
                 }
-                11, 12 -> { // OP_NAV_PUSH / OP_NAV_POP — hint semántico (ADR-0012)
+                11, 12 -> { // OP_NAV_PUSH / OP_NAV_POP (ADR-0013)
                     val shellLen = buf.getShort().toInt() and 0xFFFF
                     val shellBytes = ByteArray(shellLen)
                     buf.get(shellBytes)
                     val entryLen = buf.getShort().toInt() and 0xFFFF
                     val entryBytes = ByteArray(entryLen)
                     buf.get(entryBytes)
-                    buf.get() // transition code — system/none/custom (Phase 1.5)
-                    // sin animación aún: el stack físico ya se aplicó via
-                    // remove/insert-child en este mismo frame
+                    val transition = buf.get().toInt() // 0=system 1=none 2=custom
+                    // El stack físico ya se aplicó via remove/insert-child
+                    // en este mismo frame → animar la top revelada.
+                    if (transition != 1) applyNavTransition(opCode == 11)
                 }
                 13 -> { // OP_NAV_REPLACE — idem
                     buf.get(ByteArray(buf.getShort().toInt() and 0xFFFF)) // shellId
@@ -399,12 +400,41 @@ class ElurRenderer(
                     val v = views[op.getInt("id")]
                     v?.visibility = if (op.getBoolean("visible")) View.VISIBLE else View.GONE
                 }
+                "nav-push", "nav-pop" -> {
+                    // ADR-0013: el stack físico ya se aplicó en este batch;
+                    // animar la top revelada salvo transition kind=none.
+                    val kind = op.optJSONObject("transition")?.optString("kind") ?: "system"
+                    if (kind != "none") {
+                        applyNavTransition(op.getString("op") == "nav-push")
+                    }
+                }
             }
         }
 
         // El path JSON es debug: el layout lo emite el árbol Yoga C++
         // solo en el camino binario (flushOps). Los layouts llegan como
         // ops 17 en el frame binario.
+    }
+
+    /**
+     * Transición de navegación (ADR-0013): anima la screen entrante — último hijo del container
+     * (id=1 = shell). Push entra por la derecha, pop revela desde la izquierda. La saliente ya está
+     * detached cuando la op llega (parallax de dos pantallas = trabajo posterior).
+     */
+    private fun applyNavTransition(isPush: Boolean) {
+        val top =
+                if (container.childCount > 0) container.getChildAt(container.childCount - 1)
+                else null
+        top ?: return
+        val w =
+                if (container.width > 0) container.width.toFloat()
+                else container.resources.displayMetrics.widthPixels.toFloat()
+        top.translationX = if (isPush) w else -0.3f * w
+        top.animate()
+                .translationX(0f)
+                .setDuration(250)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
     }
 
     private fun createNode(id: Int, type: String) {

@@ -87,7 +87,7 @@ export type DisplayOp =
     | { op: "detach-event"; id: number; event: string }
     | { op: "nav-push"; shellId: string; entryId: string; transition?: TransitionSpec }
     | { op: "nav-pop"; shellId: string; entryId: string; transition?: TransitionSpec }
-    | { op: "nav-replace"; shellId: string; fromId: string; toId: string }
+    | { op: "nav-replace"; shellId: string; fromId: string; toId: string; transition?: TransitionSpec }
     | { op: "create-platform-view"; id: number; module: string; view: string; props?: Record<string, unknown> }
     | { op: "update-platform-view-props"; id: number; changedProps: Record<string, unknown> }
     | { op: "set-platform-view-visible"; id: number; visible: boolean }

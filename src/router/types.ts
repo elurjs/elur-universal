@@ -107,7 +107,7 @@ export interface NavExecutor {
 export type NavOp =
     | { op: "nav-push"; shellId: string; entryId: string; transition?: TransitionSpec }
     | { op: "nav-pop"; shellId: string; entryId: string; transition?: TransitionSpec }
-    | { op: "nav-replace"; shellId: string; fromId: string; toId: string };
+    | { op: "nav-replace"; shellId: string; fromId: string; toId: string; transition?: TransitionSpec };
 
 // Configuración del router
 
