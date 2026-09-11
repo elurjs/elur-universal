@@ -30,7 +30,7 @@ bun install
 bun run typecheck      # tsc --noEmit
 bun test               # vitest: node por defecto (fuerza DOM-free), jsdom por pragma
 bun run test:parity    # tests/parity + tests/stress en QuickJS-ng real (qjs)
-bun run gen:all        # signals + bundles → ES5 → HBC 96 (generated/)
+bun run gen:all        # signals + bundles → ES5 → HBC 99 (generated/)
 bun run gen:es5        # Babel preset-env (ie 11) sobre generated/*.js
 bun run gen:hbc        # hermesc -emit-binary -O sobre generated/*.es5.js
 bun run gen:bundle     # genérico: bun cli/gen-bundle.mjs <entry> <out> --expose a,b
@@ -82,7 +82,7 @@ Android: `cd targets/android && ./gradlew assembleDebug`
 
 - Fuente de autoría: **TypeScript**. Los motores embebidos consumen la salida
   ES5/HBC generada por `cli/gen-*.mjs` — nunca TS directo.
-- DOM-free obligatorio en `reconciler/`, `router/`, `engine/`, `transport/`:
+- DOM-free obligatorio en `ir/`, `reconciler/`, `router/`, `transport/`:
   violarlo rompe QuickJS/Hermes. Tests de paridad lo verifican.
 - APIs prohibidas en código embebido: `TextEncoder`, `TextDecoder`,
   `SharedArrayBuffer`, class fields, class expressions anónimas (Hermes).
