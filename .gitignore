@@ -1,0 +1,17 @@
+node_modules/
+dist/
+test-results/
+playwright-report/
+
+# Artefactos generados (salida de cli/gen-*)
+generated/
+targets/android/app/src/main/assets/*.hbc
+targets/android/app/src/main/assets/*.bundle.js
+
+# Android / Gradle
+targets/android/.gradle/
+targets/android/**/build/
+targets/android/local.properties
+
+*.log
+.DS_Store

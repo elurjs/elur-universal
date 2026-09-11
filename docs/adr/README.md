@@ -1,0 +1,18 @@
+# Registro de ADRs
+
+Los textos formales se redactan en Phase 1. Estado y evidencia: documento
+maestro §A.3.1.
+
+| ADR | Tema | Estado |
+| --- | --- | --- |
+| ADR-0002 | Modelo transaccional render/update + detach/destroy | Implementado y validado (v4.0) |
+| ADR-0003 | Reconciler único en Capa 3, backends = aplicadores puros | Implementado y validado (v4.0) |
+| ADR-0004 | Hermes prod / QuickJS-ng fallback | Confirmado (v4.0) |
+| ADR-0005 | Virtualización manual sobre FrameLayout | Resuelto |
+| ADR-0006 | Keyed diff con índices relativos | Resuelto |
+| ADR-0007 | Text input composition-safe, flujo usuario-driven | Resuelto |
+| ADR-0008 | Transporte binario default, JSON debug | Resuelto |
+| ADR-0009 | Platform Views default; Skia opt-in con promotion gate | Resuelto |
+| ADR-0010 | iOS bridge: JNI vs Objective-C++ | Pendiente (requiere Mac) |
+| ADR-0012 | Ops semánticas nav-push/pop/replace en Display List | Resuelto (v4.1) |
+| ADR-0013 | Transiciones custom / swipe-back con worklets | Reservado (Phase 1.5) |

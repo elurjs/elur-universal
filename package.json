@@ -1,0 +1,32 @@
+{
+  "name": "@elurjs/universal",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Elur Universal — un IR, un reconciler, backends puros. Web, Android (Platform Views / Skia opt-in), SSR. Futuro: iOS, desktop, embebidos.",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "gen:es5": "node cli/gen-es5.mjs",
+    "gen:hbc": "node cli/gen-hbc.mjs",
+    "test:parity": "node tests/parity/run.mjs",
+    "test:stress": "node tests/stress/run.mjs",
+    "test:e2e": "playwright test",
+    "build:android": "cd targets/android && ./gradlew assembleDebug"
+  },
+  "dependencies": {
+    "@elurjs/core": "^3.6.2",
+    "@elurjs/kit": "^2.4.6"
+  },
+  "devDependencies": {
+    "@babel/cli": "^7.29.7",
+    "@babel/core": "^7.29.7",
+    "@babel/preset-env": "^7.29.7",
+    "@playwright/test": "^1.62.1",
+    "@types/node": "^26.4.1",
+    "hermes-compiler": "^0.14.0-commitly-202510212209-3c184396e",
+    "jsdom": "^29.1.1",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.11"
+  }
+}
