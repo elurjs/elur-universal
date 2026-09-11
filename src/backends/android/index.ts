@@ -11,9 +11,13 @@
 //   nativo → JS:  __elurCallHandler(name)          — evento discreto
 //                 __elurCallHandlerWithString(n,v) — evento con payload (input)
 //                 __elurFlush()                    — pide flush pendiente
+//   frames:       ElurBridge.requestFrame() → nativo postea un callback de
+//                 Choreographer one-shot → __elurCallHandler("__elur_frame")
+//                 → tick del WorkletRunner (ADR-0025 MainThreadRunner).
 
 import type { DisplayOp } from "../../transport/format";
 import { encodeDisplayList } from "../../transport/format";
+import { createMainThreadRunner, setWorkletRunner } from "../../animations/runner";
 
 // Tipo del host object nativo (lo provee el .cpp — no es código nuestro)
 interface NativeBridge {
@@ -21,6 +25,8 @@ interface NativeBridge {
     flushBinary?(bytes: ArrayBuffer): void;
     /** P1-ENC: encode en C++ + apply directo — evita el ArrayBuffer JS. */
     flushOps?(frame: number, ops: DisplayOp[]): void;
+    /** ADR-0025: postea un frame callback nativo → __elur_frame. */
+    requestFrame?(): void;
 }
 
 declare const ElurBridge: NativeBridge;
@@ -41,6 +47,9 @@ export function createEmbeddedHost(
     let pending: DisplayOp[] = [];
     let frame = 0;
     let flushScheduled = false;
+    // Callbacks de frame pendientes (worklet runner) — el nativo despacha
+    // "__elur_frame" una vez por requestFrame; se re-suscriben por frame.
+    let frameCbs: Array<(now: number) => void> = [];
 
     const bridge = (): NativeBridge | undefined =>
         (globalThis as { ElurBridge?: NativeBridge }).ElurBridge;
@@ -76,10 +85,30 @@ export function createEmbeddedHost(
             }
         },
         dispatchEvent(handlerName, payload) {
+            if (handlerName === "__elur_frame") {
+                const cbs = frameCbs;
+                frameCbs = [];
+                const now = Date.now();
+                for (const cb of cbs) cb(now);
+                return;
+            }
             const fn = handlers[handlerName];
             if (fn) fn(payload);
         },
     };
+
+    // MainThreadRunner con frame source nativa: ElurBridge.requestFrame()
+    // → Choreographer one-shot → __elur_frame. Si el bridge no lo expone
+    // (runtime viejo), el runner queda sin instalar y animate() no-opea.
+    const b0 = bridge();
+    if (b0?.requestFrame) {
+        setWorkletRunner(
+            createMainThreadRunner((cb) => {
+                frameCbs.push(cb);
+                b0.requestFrame!();
+            }),
+        );
+    }
 
     // Puntos de entrada que el nativo invoca
     (globalThis as Record<string, unknown>).__elurCallHandler = (name: string) =>

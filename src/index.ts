@@ -11,7 +11,7 @@
  *           ./backends/web      → mutaciones DOM
  *           ./backends/android  → marshaling a ElurBridge (host nativo)
  *   Capa 5  ./layout        Yoga (Phase 1)
- *   Capa 6  ./animations    worklets (Phase 1.5)
+ *   Capa 6  ./animations    worklets + runners (ADR-0025)
  *   §6.2    ./native        defineNativeModule + plugin manifest
  *   §12     ./router        router universal (core + adapters)
  *           ./hydration     marcadores data-elur + hydrate()
@@ -32,6 +32,9 @@ export { createReconciler } from "./reconciler/reconciler";
 // Capa 4 — backends (lado JS del aplicador por plataforma)
 export { createEmbeddedHost } from "./backends/android";
 export type { EmbeddedHost } from "./backends/android";
+
+// Capa 6 — worklets (ADR-0025)
+export * from "./animations";
 
 // §12 — Router universal
 export * from "./router/types";

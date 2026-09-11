@@ -28,7 +28,18 @@ import type {
 } from "./schema";
 import { IR_VERSION } from "./schema";
 import { EVENT_DEFAULT_CLASS } from "./events";
+import { registerSignalName } from "./signal-names";
 import type { Signal } from "@elurjs/core/signals";
+
+// Detección estructural de Worklet (Capa 6) sin importarla — Capa 0 es la
+// base del grafo de dependencias. Basta {__isWorklet, fn} para despachar.
+function isWorkletValue(v: unknown): v is { fn: (e?: unknown) => void } {
+    return (
+        typeof v === "object" && v !== null &&
+        (v as { __isWorklet?: boolean }).__isWorklet === true &&
+        typeof (v as { fn?: unknown }).fn === "function"
+    );
+}
 
 export type UIResult = {
     document: IRDocument;
@@ -73,12 +84,14 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
     const regSignal = (sig: Signal<unknown>): string => {
         const name = `s${globalSN++}`;
         signals[name] = sig;
+        registerSignalName(sig, name);
         return name;
     };
-    const regHandler = (fn: (e?: unknown) => void): string => {
+    const regHandler = (fn: (e?: unknown) => void, kind: "js" | "worklet" = "js"): string => {
         const name = `h${globalHN++}`;
-        handlers[name] = fn;
-        docHandlers[name] = { kind: "js", name: fn.name || undefined };
+        const real = isWorkletValue(fn) ? fn.fn : fn;
+        handlers[name] = real;
+        docHandlers[name] = { kind, name: real.name || undefined };
         return name;
     };
 
@@ -161,11 +174,22 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
         } else if (attrName === "id") {
             n.id = String(v);
         } else if (attrName.startsWith("@")) {
-            const ev = attrName.slice(1);
-            const hId = regHandler(v as (e?: unknown) => void);
+            // @evento=${fn} → kind "js"; @evento.worklet=${fn|Worklet} →
+            // kind "worklet" + class "continuous" forzada (ADR-0025, §6.3.3:
+            // solo eventos continuous pueden consumirse en el contexto UI).
+            const raw = attrName.slice(1);
+            const dot = raw.indexOf(".");
+            const ev = dot === -1 ? raw : raw.slice(0, dot);
+            const asWorklet = dot !== -1 && raw.slice(dot + 1) === "worklet";
+            const hId = regHandler(
+                v as (e?: unknown) => void,
+                asWorklet ? "worklet" : "js",
+            );
             (n.events ??= {})[ev] = {
                 handler: hId,
-                class: (EVENT_DEFAULT_CLASS as Record<string, "discrete" | "continuous">)[ev] ?? "discrete",
+                class: asWorklet
+                    ? "continuous"
+                    : (EVENT_DEFAULT_CLASS as Record<string, "discrete" | "continuous">)[ev] ?? "discrete",
             };
         } else {
             (n.props ??= {})[attrName] = isSignal(v)

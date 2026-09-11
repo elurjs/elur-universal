@@ -2,7 +2,9 @@
 
 ## Estado
 
-Aceptado (contrato definido; runner de UI thread pendiente como fase nativa).
+Resuelto parcial (Phase 1.5, 2026-09-13): contrato + `MainThreadRunner`
+implementados; `UIThreadRunner` (mini-contexto QuickJS-ng en hilo UI)
+pendiente como fase nativa.
 
 ## Contexto
 
@@ -48,12 +50,14 @@ animate(drift, { duration: 300, easing: 'easeOut' });
 - `@evento.worklet=${fn}` — azúcar sobre `EventBinding` con
   `handler.kind: "worklet"`; exige `class: "continuous"` (los discretos
   siempre van al hilo principal — regla §6.3.3).
-- `animate` acepta `{ worklet: WorkletSpec, timing }` como variante del
-  AnimationSpec JSON — viaja por `update-props` sin cambiar el ABI,
-  igual que los keyframes de ADR-0023.
+- `animate(worklet, timing)` es la API standalone (§6.1 del doc). La
+  variante *prop* `animate=${{worklet, timing}}` queda diferida: su
+  consumidor real es el UIThreadRunner (el spec viaja por `update-props`
+  como JSON — sin ABI bump cuando aterrice).
 - `WorkletSpec` serializable: `{ src: string, capture: Record<string,
   string>, timing?: {...} }` — `src` = `fn.toString()` compilado a ES5
-  (QuickJS/Hermes lo re-evalúan), `capture` = nombre local → signal id.
+  (QuickJS/Hermes lo re-evalúan), `capture` = nombre local → nombre de
+  signal del registry (`ir/signal-names.ts` resuelve objeto → nombre).
 
 ### Runner pluggable (`WorkletRunner`)
 
@@ -84,6 +88,24 @@ runner:
   mini-contextos son su rol asignado, §5); Hermes sigue siendo el
   motor principal. El runner de UI thread es QuickJS-ng en ambos
   modos engine.
+
+### Notas de implementación (MainThreadRunner)
+
+- **Reloj**: el frame source es la única autoridad temporal — `startAt`
+  se fija en el primer tick con el timestamp del frame (rAF usa
+  time-origin, no epoch de `Date.now`; mezclarlos congela la animación).
+- **Frame source embebido**: `ElurBridge.requestFrame()` (QuickJS y
+  Hermes) → renderer postea un Choreographer one-shot →
+  `__elurCallHandler("__elur_frame")` → tick + `flushPending` en el
+  mismo vsync. El runner se re-suscribe por frame; sin animaciones
+  vivas no consume callbacks del host.
+- **`fn.toString()` en Hermes**: no devuelve source (compila a
+  bytecode) — `wk.src` es best-effort. No es limitación real: el doc
+  asigna los worklets a QuickJS-ng (§5) y `MainThreadRunner` usa el
+  closure vivo, nunca `src`. `src` solo importa para `UIThreadRunner`.
+- **SSR**: `animate()` sin runner instalado es no-op con un warn — la
+  animación es mejora visual, nunca bloquea el render; al hidratar
+  arranca con el valor SSR del signal.
 
 ### Signal sync (sin CESM en v1)
 

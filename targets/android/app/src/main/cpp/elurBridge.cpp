@@ -178,6 +178,21 @@ static JSValue js_elur_encode_ops(JSContext* ctx, JSValueConst this_val,
     return JS_NewArrayBufferCopy(ctx, w.bytes.data(), w.bytes.size());
 }
 
+// ElurBridge.requestFrame() — ADR-0025: el worklet runner pide el
+// próximo vsync; Kotlin postea un Choreographer one-shot que vuelve a
+// JS vía __elurCallHandler("__elur_frame").
+static JSValue js_elur_request_frame(JSContext* ctx, JSValueConst this_val,
+                                     int argc, JSValueConst* argv) {
+    bool attached;
+    JNIEnv* env = get_env(attached);
+    jclass cls = env->GetObjectClass(g_renderer);
+    jmethodID mid = env->GetMethodID(cls, "requestFrame", "()V");
+    if (mid) env->CallVoidMethod(g_renderer, mid);
+    env->DeleteLocalRef(cls);
+    if (attached) g_jvm->DetachCurrentThread();
+    return JS_UNDEFINED;
+}
+
 // init(renderer, signalsSource, appSource)
 // El bundle app (elurApp.js) ya incluye reconciler + ui + host + app.
 extern "C" JNIEXPORT void JNICALL
@@ -219,6 +234,8 @@ Java_com_elur_universal_ElurBridge_init(JNIEnv* env, jobject thiz,
         JS_NewCFunction(g_ctx, js_elur_flush_ops, "flushOps", 2));
     JS_SetPropertyStr(g_ctx, elurBridge, "encodeOps",
         JS_NewCFunction(g_ctx, js_elur_encode_ops, "encodeOps", 2));
+    JS_SetPropertyStr(g_ctx, elurBridge, "requestFrame",
+        JS_NewCFunction(g_ctx, js_elur_request_frame, "requestFrame", 0));
     JS_SetPropertyStr(g_ctx, global_obj, "ElurBridge", elurBridge);
     JS_FreeValue(g_ctx, global_obj);
 

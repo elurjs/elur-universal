@@ -111,6 +111,22 @@ describe.skipIf(!serverUp)("e2e :3417 (bundle real)", () => {
         expect(settle).toBeDefined();
     });
 
+    it("worklet conduce opacity por frame tras hidratar (ADR-0025)", async () => {
+        const { w } = await boot("/");
+        const el = [...w.document.querySelectorAll("[data-elur-type='text']")]
+            .find((h: any) => h.textContent?.includes("pulso por worklet"))!;
+        expect(el).toBeDefined();
+        const before = parseFloat(el.style.opacity);
+        expect(before).toBeCloseTo(0.4, 1);              // valor resuelto en SSR
+        // MainThreadRunner (rAF) conduce el worklet → opacity diverge de 0.4
+        // (ease-in-out 1200ms: a mitad de ciclo opacity ≈ 0.7)
+        await new Promise((r) => setTimeout(r, 700));
+        await raf(w); await raf(w);
+        const after = parseFloat(el.style.opacity);
+        expect(after).toBeGreaterThan(0.45);            // divergió del SSR
+        expect(after).toBeLessThanOrEqual(1);           // dentro del rango
+    });
+
     it("/about → delega a documento sin destruir la home", async () => {
         // location.assign no es espeable en jsdom (prop no configurable);
         // la llamada en sí la cubre el unitario de screen-host. Aquí se

@@ -195,6 +195,25 @@ static jsi::Value js_elur_encode_ops(
     return bufVal;
 }
 
+// ElurBridge.requestFrame() — ADR-0025: el worklet runner pide el
+// próximo vsync; Kotlin postea un Choreographer one-shot que vuelve a
+// JS vía __elurCallHandler("__elur_frame").
+static jsi::Value js_elur_request_frame(
+    jsi::Runtime& rt,
+    const jsi::Value& thisVal,
+    const jsi::Value* args,
+    size_t count
+) {
+    bool attached;
+    JNIEnv* env = get_env(attached);
+    jclass cls = env->GetObjectClass(g_renderer);
+    jmethodID mid = env->GetMethodID(cls, "requestFrame", "()V");
+    if (mid) env->CallVoidMethod(g_renderer, mid);
+    env->DeleteLocalRef(cls);
+    if (attached) g_jvm->DetachCurrentThread();
+    return jsi::Value::undefined();
+}
+
 // setImmediate(fn) — encola; se ejecuta en drain_jobs() tras la entrada JNI
 static jsi::Value js_set_immediate(
     jsi::Runtime& rt,
@@ -290,6 +309,8 @@ static void register_host_objects(jsi::Runtime& rt) {
         jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "flushOps"), 2, js_elur_flush_ops));
     elurBridge.setProperty(rt, "encodeOps",
         jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "encodeOps"), 2, js_elur_encode_ops));
+    elurBridge.setProperty(rt, "requestFrame",
+        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "requestFrame"), 0, js_elur_request_frame));
     rt.global().setProperty(rt, "ElurBridge", elurBridge);
     rt.global().setProperty(rt, "setImmediate",
         jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "setImmediate"), 1, js_set_immediate));

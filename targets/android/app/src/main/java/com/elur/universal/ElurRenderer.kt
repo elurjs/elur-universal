@@ -148,6 +148,27 @@ class ElurRenderer(
         }
     }
 
+    // ADR-0025: worklet frame source. ElurBridge.requestFrame() pide UN
+    // vsync; el callback re-entra a JS con "__elur_frame" (el runner hace
+    // tick y re-pide si quedan animaciones) y flushea las ops resultantes
+    // en el mismo frame.
+    private var workletFrameRequested = false
+
+    @Keep
+    fun requestFrame() {
+        if (workletFrameRequested) return
+        workletFrameRequested = true
+        Choreographer.getInstance().postFrameCallback {
+            workletFrameRequested = false
+            try {
+                bridge.callHandler("__elur_frame")
+                bridge.flushPending()
+            } catch (e: Exception) {
+                Log.e("ElurRenderer", "[requestFrame] tick error", e)
+            }
+        }
+    }
+
     fun benchmarkScrollTo(offsetPx: Int) {
         views.values
                 .filterIsInstance<android.widget.ScrollView>()

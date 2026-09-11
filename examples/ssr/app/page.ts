@@ -1,6 +1,7 @@
 import { signal, effect } from "@elurjs/core/signals";
 import { callAction } from "@elurjs/kit/action";
 import { ui, repeat } from "../../../src/ir/ui";
+import { worklet, animate } from "../../../src/animations";
 import type { CanvasCmd } from "../../../src/ir/schema";
 import type { Router } from "../../../src/router";
 
@@ -34,6 +35,14 @@ export default function Home({ data, router }: {
         hotWeight.value = hot ? "bold" : "normal";
     });
 
+    // Worklet (ADR-0025): pulso de opacity conducido por frame.
+    // En SSR no hay runner → no-op; al hidratar arranca con rAF.
+    const pulse = signal(0.4);
+    animate(
+        worklet((t) => { pulse.value = 0.4 + t * 0.6; }, { signals: { pulse } }),
+        { duration: 1200, iterations: -1, direction: "alternate", easing: "ease-in-out" },
+    );
+
     const add = async () => {
         const res = await callAction(
             "addItem",
@@ -55,6 +64,8 @@ export default function Home({ data, router }: {
                 <text>+1 (hidrata y sigue)</text>
             </button>
             <canvas width=${300} height=${100} draw=${drawing}/>
+            <text style=${{ opacity: pulse, color: "#7c3aed", fontSize: 13 }}>
+                pulso por worklet (ADR-0025)</text>
             <row style=${{ gap: 8 }}>
                 <text-input placeholder="nuevo item (server action)"
                     value=${draft}
