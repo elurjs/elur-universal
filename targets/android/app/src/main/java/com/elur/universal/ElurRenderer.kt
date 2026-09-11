@@ -31,6 +31,18 @@ class ElurRenderer(
         private val bridge: JsBridge = ElurBridge,
         private val benchmarkMode: Boolean = false
 ) {
+    /**
+     * Registry de platform views: "module:view" → factory. Los módulos nativos registran sus
+     * factories aquí (§6.2).
+     */
+    object PlatformViews {
+        private val factories = mutableMapOf<String, (android.content.Context) -> View>()
+        fun register(module: String, view: String, factory: (android.content.Context) -> View) {
+            factories["$module:$view"] = factory
+        }
+        fun create(module: String, view: String, ctx: android.content.Context): View? =
+                factories["$module:$view"]?.invoke(ctx)
+    }
     private val views = mutableMapOf<Int, View>()
     private val yogaNodes = mutableMapOf<Int, YogaNode>()
     private val handlers = mutableMapOf<Int, String>()
@@ -259,6 +271,44 @@ class ElurRenderer(
                     val eventLen = buf.getShort().toInt() and 0xFFFF
                     buf.get(ByteArray(eventLen)) // skip event name
                 }
+                14 -> { // OP_CREATE_PLATFORM_VIEW
+                    val id = buf.getInt()
+                    val moduleLen = buf.getShort().toInt() and 0xFFFF
+                    val moduleBytes = ByteArray(moduleLen)
+                    buf.get(moduleBytes)
+                    val viewLen = buf.getShort().toInt() and 0xFFFF
+                    val viewBytes = ByteArray(viewLen)
+                    buf.get(viewBytes)
+                    val propsLen = buf.getInt()
+                    val propsBytes = ByteArray(propsLen)
+                    buf.get(propsBytes)
+                    val propsJson = String(propsBytes, Charsets.UTF_8)
+                    createPlatformView(
+                            id,
+                            String(moduleBytes, Charsets.UTF_8),
+                            String(viewBytes, Charsets.UTF_8),
+                            if (propsJson.isEmpty()) null else JSONObject(propsJson)
+                    )
+                }
+                15 -> { // OP_UPDATE_PLATFORM_VIEW_PROPS
+                    val id = buf.getInt()
+                    val jsonLen = buf.getInt()
+                    val jsonBytes = ByteArray(jsonLen)
+                    buf.get(jsonBytes)
+                    val propsObj = JSONObject(String(jsonBytes, Charsets.UTF_8))
+                    val propsMap = mutableMapOf<String, Any>()
+                    val keys = propsObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        propsMap[k] = propsObj.get(k)
+                    }
+                    updateProps(id, propsMap)
+                }
+                16 -> { // OP_SET_PLATFORM_VIEW_VISIBLE
+                    val id = buf.getInt()
+                    val visible = buf.get().toInt() != 0
+                    views[id]?.visibility = if (visible) View.VISIBLE else View.GONE
+                }
             }
         }
 
@@ -322,6 +372,29 @@ class ElurRenderer(
                     moveChild(op.getInt("parentId"), op.getInt("childId"), op.getInt("index"))
                 }
                 "detach-event" -> detachEvent(op.getInt("id"), op.getString("event"))
+                "create-platform-view" -> {
+                    hasInsertChild = true
+                    createPlatformView(
+                            op.getInt("id"),
+                            op.getString("module"),
+                            op.getString("view"),
+                            op.optJSONObject("props")
+                    )
+                }
+                "update-platform-view-props" -> {
+                    val propsObj = op.getJSONObject("changedProps")
+                    val propsMap = mutableMapOf<String, Any>()
+                    val keys = propsObj.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        propsMap[key] = propsObj.get(key)
+                    }
+                    updateProps(op.getInt("id"), propsMap)
+                }
+                "set-platform-view-visible" -> {
+                    val v = views[op.getInt("id")]
+                    v?.visibility = if (op.getBoolean("visible")) View.VISIBLE else View.GONE
+                }
             }
         }
 
@@ -432,6 +505,27 @@ class ElurRenderer(
         }
     }
 
+    private fun createPlatformView(id: Int, module: String, view: String, props: JSONObject?) {
+        val yogaNode = YogaNodeFactory.create(yogaConfig)
+        val v = PlatformViews.create(module, view, container.context)
+        if (v == null) {
+            Log.e("ElurRenderer", "platform-view no registrado: $module:$view")
+            return
+        }
+        views[id] = v
+        yogaNodes[id] = yogaNode
+        // Props iniciales del create (mismo dispatch que updateProps)
+        if (props != null) {
+            val map = mutableMapOf<String, Any>()
+            val keys = props.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                map[k] = props.get(k)
+            }
+            updateProps(id, map)
+        }
+    }
+
     private fun updateText(id: Int, value: String) {
         (views[id] as? TextView)?.text = value
     }
@@ -459,6 +553,7 @@ class ElurRenderer(
                         (view as? android.widget.SeekBar)?.max =
                                 value.toString().toIntOrNull() ?: 100
                 "src" -> loadImage(view as? android.widget.ImageView, value.toString())
+                "url" -> (view as? android.webkit.WebView)?.loadUrl(value.toString())
             }
         }
     }

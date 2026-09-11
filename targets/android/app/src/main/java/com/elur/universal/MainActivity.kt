@@ -6,18 +6,21 @@ import android.widget.FrameLayout
 import com.facebook.soloader.SoLoader
 
 /**
- * Tracer bullet M0.6 — QuickJS-ng estático + Platform Views.
- * Evals: elurSignals.js + elurApp.js (reconciler + ui + host + counter).
+ * Tracer bullet M0.6 — QuickJS-ng estático + Platform Views. Evals: elurSignals.js + elurApp.js
+ * (reconciler + ui + host + counter).
  */
 class MainActivity : Activity() {
     private lateinit var renderer: ElurRenderer
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        SoLoader.init(this, false)   // requerido por Yoga antes de crear nodos
+        SoLoader.init(this, false) // requerido por Yoga antes de crear nodos
 
         val container = FrameLayout(this)
         setContentView(container)
+
+        // Platform views: "web:webview" → WebView real
+        ElurRenderer.PlatformViews.register("web", "webview") { ctx -> android.webkit.WebView(ctx) }
 
         renderer = ElurRenderer(container, ElurBridge)
 

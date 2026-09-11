@@ -275,8 +275,23 @@ function renderNode(
         ? toId(ctx.idMap, node.id)
         : toId(ctx.idMap, `auto-${ctx.idMap.size + 1}`);
 
-    // create-node
-    ctx.emit({ op: "create-node", id, type: node.type });
+    // platform-view resuelve módulo nativo por factory — op dedicada (ABI 14)
+    const isPlatformView = node.type === "platform-view";
+    if (isPlatformView) {
+        const { module, view, ...rest } = (node.props ?? {}) as Record<string, unknown>;
+        // solo estáticos no-binding al create; el resto llega por update-*-props
+        const statics = Object.fromEntries(
+            Object.entries(rest).filter(([, v]) => !(v && typeof v === "object" && "kind" in v)),
+        );
+        ctx.emit({
+            op: "create-platform-view", id,
+            module: String(module ?? ""),
+            view: String(view ?? ""),
+            props: statics,
+        });
+    } else {
+        ctx.emit({ op: "create-node", id, type: node.type });
+    }
 
     // Track parent para detach
     if (parentId !== undefined) {
@@ -292,6 +307,8 @@ function renderNode(
     if (node.props) {
         const staticProps: Record<string, unknown> = {};
         for (const [key, value] of Object.entries(node.props)) {
+            // module/view son selectores de factory, no props del view
+            if (isPlatformView && (key === "module" || key === "view")) continue;
             // Si es un binding, resolver al valor actual
             if (value && typeof value === "object" && "kind" in value) {
                 const binding = value as any;
@@ -307,7 +324,9 @@ function renderNode(
                             const s = ctx.signals[sigName];
                             if (s) {
                                 s.value; // suscribirse
-                                ctx.emit({ op: "update-props", id: nodeId, changedProps: { [propKey]: s.value } });
+                                ctx.emit(isPlatformView
+                                    ? { op: "update-platform-view-props", id: nodeId, changedProps: { [propKey]: s.value } }
+                                    : { op: "update-props", id: nodeId, changedProps: { [propKey]: s.value } });
                             }
                         });
                         ctx.disposes.push(dispose);
@@ -318,7 +337,9 @@ function renderNode(
             }
         }
         if (Object.keys(staticProps).length > 0) {
-            ctx.emit({ op: "update-props", id, changedProps: staticProps });
+            ctx.emit(isPlatformView
+                ? { op: "update-platform-view-props", id, changedProps: staticProps }
+                : { op: "update-props", id, changedProps: staticProps });
         }
     }
 

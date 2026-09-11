@@ -112,6 +112,35 @@ function mapType(type: string): string {
     return map[type] ?? "div";
 }
 
+// Registry de platform-views en web: module:view → { create, apply }.
+// El contrato de props lo define el módulo; `apply` lo mapea al DOM.
+// "web:webview" = iframe (espejo del WebView nativo de Android): url → src.
+interface PlatformViewDef {
+    create: () => HTMLElement;
+    apply?: (el: HTMLElement, props: Record<string, unknown>) => void;
+}
+const platformViews = new Map<string, PlatformViewDef>();
+platformViews.set("web:webview", {
+    create: () => {
+        const f = document.createElement("iframe");
+        f.style.border = "none";
+        return f;
+    },
+    apply: (el, props) => {
+        for (const [k, v] of Object.entries(props)) {
+            (el as any)[k === "url" ? "src" : k] = v;
+        }
+    },
+});
+
+export function registerPlatformView(
+    module: string, view: string, def: PlatformViewDef,
+) {
+    platformViews.set(`${module}:${view}`, def);
+}
+
+const pvDefsById = new Map<number, PlatformViewDef>();
+
 function mapEvent(event: string): string {
     // Vocabulario universal (Capa 0) → evento DOM real (Capa 4 web)
     const map: Record<string, string> = {
@@ -213,6 +242,33 @@ function applyDisplayOp(
                     }
                 }
             }
+            break;
+        }
+        case "create-platform-view": {
+            const def = platformViews.get(`${op.module}:${op.view}`);
+            const el = def ? def.create() : document.createElement("div");
+            el.setAttribute("data-elur-id", String(op.id));
+            el.setAttribute("data-elur-type", `platform-view:${op.module}/${op.view}`);
+            elementMap.set(op.id, el);
+            if (def) pvDefsById.set(op.id, def);
+            if (op.props) {
+                if (def?.apply) def.apply(el, op.props);
+                else for (const [k, v] of Object.entries(op.props)) (el as any)[k] = v;
+            }
+            break;
+        }
+        case "update-platform-view-props": {
+            const el = elementMap.get(op.id);
+            if (el) {
+                const def = pvDefsById.get(op.id);
+                if (def?.apply) def.apply(el, op.changedProps);
+                else for (const [k, v] of Object.entries(op.changedProps)) (el as any)[k] = v;
+            }
+            break;
+        }
+        case "set-platform-view-visible": {
+            const el = elementMap.get(op.id);
+            if (el) el.style.display = op.visible ? "" : "none";
             break;
         }
         case "insert-child": {

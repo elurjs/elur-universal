@@ -1,4 +1,5 @@
 // App activa para los targets — cambiar la re-exportación para otra demo.
 
 // export { createCounterApp as createApp } from "./counter/app";
-export { createControlsApp as createApp } from "./controls/app";
+// export { createControlsApp as createApp } from "./controls/app";
+export { createPlatformViewApp as createApp } from "./platformview/app";
