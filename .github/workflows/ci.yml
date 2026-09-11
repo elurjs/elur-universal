@@ -1,0 +1,62 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  QJS_VERSION: v0.16.2
+
+jobs:
+  core:
+    name: typecheck + unit + toolchain
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install deps
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Unit tests (vitest)
+        run: bun run test
+
+      - name: Toolchain — bundles → ES5 → HBC
+        run: bun run gen:all
+        # gen-hbc falla si hermesc no emite HBC 99 (match exacto del runtime)
+
+  parity:
+    name: parity QuickJS-ng
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install deps
+        run: bun install --frozen-lockfile
+
+      - name: Cache qjs
+        id: cache-qjs
+        uses: actions/cache@v4
+        with:
+          path: /tmp/quickjs-ng/build/qjs
+          key: qjs-${{ env.QJS_VERSION }}-${{ runner.os }}
+
+      - name: Build qjs (upstream ${{ env.QJS_VERSION }})
+        if: steps.cache-qjs.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch ${{ env.QJS_VERSION }} https://github.com/quickjs-ng/quickjs /tmp/quickjs-ng
+          cmake -S /tmp/quickjs-ng -B /tmp/quickjs-ng/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/quickjs-ng/build --target qjs_exe -j"$(nproc)"
+
+      - name: Generate embedded bundles
+        run: bun run gen:all
+
+      - name: Parity + stress tests
+        run: QJS_BIN=/tmp/quickjs-ng/build/qjs bun run test:parity

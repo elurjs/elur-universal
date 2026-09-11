@@ -33,8 +33,10 @@ const hbcMatch = versionOutput.match(/HBC bytecode version: (\d+)/);
 const hbcVersion = hbcMatch ? parseInt(hbcMatch[1], 10) : null;
 console.log(`[gen-hbc] hermesc HBC bytecode version: ${hbcVersion ?? "desconocida"}`);
 if (hbcVersion !== EXPECTED_HBC) {
-    console.error(`[gen-hbc] WARNING: se esperaba HBC v${EXPECTED_HBC}, got v${hbcVersion}`);
+    // Match exacto exigido por el runtime (BCProvider.cpp) — mismatch = artefactos rotos
+    console.error(`[gen-hbc] ERROR: se esperaba HBC v${EXPECTED_HBC}, got v${hbcVersion}`);
     console.error(`[gen-hbc] El runtime rechaza versiones != (match exacto). ¿libhermes.so de targets/ es v${hbcVersion}?`);
+    process.exit(1);
 }
 
 function compile(jsPath) {
