@@ -13,7 +13,7 @@ const handlers: Record<string, (e?: unknown) => void> =
 const host = createEmbeddedHost(handlers);
 
 if ("router" in app) {
-    createScreenHost({
+    const screenHost = createScreenHost({
         router: app.router,
         routes: app.routes,
         shells: app.shells,
@@ -21,6 +21,19 @@ if ("router" in app) {
         handlers,
     });
     handlers["__elur_back"] = () => { void app.router.back(); };
+    // Swipe-back nativo (ADR-0013): ElurShellView detecta el edge-drag y
+    // conduce translationX directo en Kotlin; JS solo monta el preview
+    // (popPreview → insert-child) y resuelve commit/cancel al soltar.
+    handlers["__elur_swipe_begin"] = () => { screenHost.popPreview(); };
+    handlers["__elur_swipe_commit"] = () => {
+        // Las pantallas ya están colocadas por el gesto — la transición
+        // nav-pop sería redundante. Si canPop veta, la previa quedó
+        // montada por popPreview: cancelarla para re-detach.
+        void app.router.back({ transition: { kind: "none" } }).then((ok) => {
+            if (!ok) screenHost.cancelPopPreview();
+        });
+    };
+    handlers["__elur_swipe_cancel"] = () => { screenHost.cancelPopPreview(); };
     // Deep link (ADR-0022): el host envía path+query; el synthetic
     // stack del router construye parent→top para rutas anidadas.
     handlers["__elur_deeplink"] = (url) => {

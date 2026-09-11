@@ -362,4 +362,72 @@ describe("screen-host + router end-to-end (web)", () => {
         container.remove();
         host.dispose();
     });
+
+    it("swipe-back nativo: handshake begin→preview, commit→back(none), cancel→re-detach", async () => {
+        // Réplica del wiring de targets/android/entry.ts — el renderer
+        // Kotlin llama estos handlers; aquí se fija su contrato.
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const { router, routes } = makeApp();
+        const handlers: Record<string, (e?: unknown) => void> = {};
+        const ops: any[] = [];
+        const host = createScreenHost({
+            router, routes,
+            shells: [{ id: "main", kind: "stack" }],
+            emit: (op) => ops.push(op),
+            handlers,
+        });
+        handlers["__elur_swipe_begin"] = () => { host.popPreview(); };
+        handlers["__elur_swipe_commit"] = () => {
+            void router.back({ transition: { kind: "none" } }).then((ok) => {
+                if (!ok) host.cancelPopPreview();
+            });
+        };
+        handlers["__elur_swipe_cancel"] = () => { host.cancelPopPreview(); };
+
+        const tick = async () => {
+            await host.settled();
+            await new Promise((r) => setTimeout(r, 0));
+        };
+
+        await router.push("/");
+        await router.push("/d/7");
+        await tick();
+
+        // begin → insert-child de la previa bajo la top, sin commit
+        ops.length = 0;
+        handlers["__elur_swipe_begin"]();
+        const ins = ops.find((o) => o.op === "insert-child");
+        expect(ins).toBeDefined();
+        expect(ops.some((o) => o.op === "nav-pop")).toBe(false);
+        expect(router.stack.value.length).toBe(2);      // stack intacto
+
+        // cancel → remove-child de la previa, stack sigue en 2
+        ops.length = 0;
+        handlers["__elur_swipe_cancel"]();
+        const rem = ops.find((o) => o.op === "remove-child");
+        expect(rem).toBeDefined();
+        expect(rem!.childId).toBe(ins!.childId);        // la misma previa
+        expect(router.stack.value.length).toBe(2);
+
+        // begin de nuevo + commit → back(none): top destruida; la op
+        // nav-pop viaja con kind:none (los backends no la animan)
+        handlers["__elur_swipe_begin"]();
+        ops.length = 0;
+        handlers["__elur_swipe_commit"]();
+        await tick();
+        const popOp2 = ops.find((o) => o.op === "nav-pop");
+        expect(popOp2?.transition).toEqual({ kind: "none" });
+        expect(ops.some((o) => o.op === "remove-child")).toBe(true);
+        expect(ops.some((o) => o.op === "delete-node")).toBe(true);
+        expect(router.stack.value.length).toBe(1);      // pop commiteado
+
+        // begin con stack=1 → popPreview null → ninguna op
+        ops.length = 0;
+        handlers["__elur_swipe_begin"]();
+        expect(ops.length).toBe(0);
+
+        container.remove();
+        host.dispose();
+    });
 });

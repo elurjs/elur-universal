@@ -3,9 +3,9 @@
 ## Estado
 
 Aceptado. Implementado: web WAAPI + Android ViewPropertyAnimator con
-parallax de dos pantallas + swipe-back interactivo (web). Pendiente:
-registry custom nativo, `transition` de nav-replace en el wire,
-swipe-back en Android (requiere OnBackPressed + touch tracking nativo).
+parallax de dos pantallas + swipe-back interactivo (web pointer-events,
+Android edge-drag nativo). Pendiente: registry custom nativo y
+`transition` de nav-replace en el wire.
 
 ## Contexto
 
@@ -105,9 +105,25 @@ screen-host — el router no commiteó nada durante el arrastre:
   consume aunque el nodo ya esté muerto en el IR.
 - Cableado: `hydrateUniversal` lo ata tras hidratar (shell adoptado);
   `targets/web/main.ts` tras el primer push (path no-SSR).
-- **Android**: queda nativo (edge-detection + OnBackPressed) — el API
-  de preview es la misma; el finger-following fluido sin round-trip por
-  frame necesita worklets (Capa 6) o interpolación nativa.
+- **Android** ✅: `ElurShellView` (FrameLayout del shell) intercepta el
+  edge-drag — `onInterceptTouchEvent` con zona de 24dp + slop horizontal
+  dominante. El driver vive en `ElurRenderer`: `onSwipeBegin` llama
+  `__elur_swipe_begin` → JS `popPreview()` monta la previa vía ops
+  normales (drenadas en el acto con `flushPending` + drain de batches —
+  `flushOps` aplica síncrono); `onSwipeMove` aplica `translationX`
+  directo a ambas Views **sin round-trip JS** (la interpolación nativa
+  que el doc pedía — no necesita worklets porque la conducción es
+  paramétrica, no lógica de usuario); `onSwipeEnd` settle con
+  ViewPropertyAnimator y después `__elur_swipe_commit`/`_cancel` →
+  `router.back({kind:"none"})` / `cancelPopPreview()`. Umbrales
+  idénticos a web (≥33% o flick ≥300px/s). Veto de `canPop`: el commit
+  se detecta posteado (si la top sigue montada tras aplicar las ops,
+  el gesto se revierte animado y JS limpia via `cancelPopPreview` al
+  resolver `back()=false`).
+- `detachedScreen` (Android) se limpia al final de cada batch aplicado:
+  "detachado en este batch" — el commit/cancel del swipe emite
+  `remove-child` sin op nav-* a continuación, y un resto stale
+  animaría la view equivocada en la próxima navegación.
 
 ## Alternativas descartadas
 

@@ -75,37 +75,45 @@ class ElurRenderer(
                     bridge.flushPending()
                 } catch (e: Exception) {}
 
-                if (pendingBatches.isEmpty()) return@FrameCallback
-
-                val t0 = System.nanoTime()
-                val mergedOps = org.json.JSONArray()
-                var frame = 0
-                for (json in pendingBatches) {
-                    val batch = JSONObject(json)
-                    frame = batch.optInt("frame", 0)
-                    val ops = batch.getJSONArray("ops")
-                    for (i in 0 until ops.length()) {
-                        mergedOps.put(ops.get(i))
-                    }
-                }
-                val t1 = System.nanoTime()
-                pendingBatches.clear()
-
-                Log.i(
-                        "ElurRenderer",
-                        "[applyDisplayList] merged ${mergedOps.length()} ops from frame=$frame"
-                )
-                applyOps(mergedOps)
-                val t2 = System.nanoTime()
-
-                val parseMs = (t1 - t0) / 1_000_000.0
-                val applyMs = (t2 - t1) / 1_000_000.0
-                val totalMs = (t2 - t0) / 1_000_000.0
-                Log.i(
-                        "ElurRenderer",
-                        "[perf] ops=${mergedOps.length()} parse=${String.format("%.2f", parseMs)}ms apply=${String.format("%.2f", applyMs)}ms total=${String.format("%.2f", totalMs)}ms"
-                )
+                drainPendingBatches()
             }
+
+    /**
+     * Mergea pendingBatches y aplica — usado por el frame callback y por el swipe-back (el preview
+     * debe montar sin esperar al vsync).
+     */
+    private fun drainPendingBatches() {
+        if (pendingBatches.isEmpty()) return
+
+        val t0 = System.nanoTime()
+        val mergedOps = org.json.JSONArray()
+        var frame = 0
+        for (json in pendingBatches) {
+            val batch = JSONObject(json)
+            frame = batch.optInt("frame", 0)
+            val ops = batch.getJSONArray("ops")
+            for (i in 0 until ops.length()) {
+                mergedOps.put(ops.get(i))
+            }
+        }
+        val t1 = System.nanoTime()
+        pendingBatches.clear()
+
+        Log.i(
+                "ElurRenderer",
+                "[applyDisplayList] merged ${mergedOps.length()} ops from frame=$frame"
+        )
+        applyOps(mergedOps)
+        val t2 = System.nanoTime()
+
+        val parseMs = (t1 - t0) / 1_000_000.0
+        val applyMs = (t2 - t1) / 1_000_000.0
+        val totalMs = (t2 - t0) / 1_000_000.0
+        Log.i(
+                "ElurRenderer",
+                "[perf] ops=${mergedOps.length()} parse=${String.format("%.2f", parseMs)}ms apply=${String.format("%.2f", applyMs)}ms total=${String.format("%.2f", totalMs)}ms"
+        )
+    }
 
     // JNI callback del árbol Yoga C++: mide una hoja (text, image,
     // text-input, switch, slider). Corre en el hilo JS durante
@@ -167,6 +175,133 @@ class ElurRenderer(
                 Log.e("ElurRenderer", "[requestFrame] tick error", e)
             }
         }
+    }
+
+    // Swipe-back interactivo (ADR-0013): ElurShellView detecta el
+    // edge-drag y conduce los translationX directo a las Views — sin
+    // round-trip JS por move. JS solo monta el preview (popPreview) al
+    // iniciar y resuelve commit/cancel tras el settle. Los ids no se
+    // usan: prev = penúltimo hijo del container (popPreview la inserta
+    // bajo la top), top = último.
+    private var swipeTop: View? = null
+    private var swipePrev: View? = null
+    private var swiping = false
+
+    fun onSwipeBegin() {
+        if (swiping) return
+        swiping = true
+        swipePrev = null
+        swipeTop =
+                if (container.childCount > 0) container.getChildAt(container.childCount - 1)
+                else null
+        bridge.callHandler("__elur_swipe_begin")
+        // popPreview() emite insert-child — drenar ya para que la previa
+        // exista antes del primer move (flushOps aplica síncrono; el
+        // fallback JSON pasa por pendingBatches → drain manual).
+        try {
+            bridge.flushPending()
+        } catch (e: Exception) {}
+        drainPendingBatches()
+        captureSwipePrev()
+    }
+
+    fun onSwipeMove(dx: Float) {
+        if (!swiping) return
+        captureSwipePrev()
+        val w = container.width.toFloat().coerceAtLeast(1f)
+        val d = dx.coerceIn(0f, w)
+        swipeTop?.translationX = d
+        swipePrev?.translationX = -0.3f * w * (1f - d / w)
+    }
+
+    fun onSwipeEnd(dx: Float, velocityX: Float, cancelled: Boolean) {
+        if (!swiping) return
+        swiping = false
+        val top = swipeTop
+        val prev = swipePrev
+        swipeTop = null
+        swipePrev = null
+        if (top == null) return
+        val w = container.width.toFloat().coerceAtLeast(1f)
+        val d = dx.coerceIn(0f, w)
+        // Mismos umbrales que el recognizer web: ≥33% del ancho o flick
+        // ≥0.3px/ms (=300px/s). Sin preview (stack=1) nunca hay commit.
+        val commit = !cancelled && prev != null && (d / w >= 0.33f || velocityX >= 300f)
+        val interp = android.view.animation.DecelerateInterpolator()
+        if (commit) {
+            top.animate().translationX(w).setDuration(180).setInterpolator(interp).start()
+            prev!!.animate()
+                    .translationX(0f)
+                    .setDuration(180)
+                    .setInterpolator(interp)
+                    .withEndAction {
+                        // Las pantallas ya están colocadas → back sin
+                        // transición; el top muere via ops (no se resetea
+                        // su transform — quedaría visible un frame).
+                        bridge.callHandler("__elur_swipe_commit")
+                        try {
+                            bridge.flushPending()
+                        } catch (e: Exception) {}
+                        drainPendingBatches()
+                        // back() es async — canPop puede vetar. El check
+                        // va posteado: en el path JSON las ops se aplican
+                        // via container.post y deben aterrizar antes.
+                        container.post {
+                            if (top.parent === container) {
+                                // Veto: revertir el gesto — top vuelve,
+                                // previa sale; JS limpia el estado via
+                                // cancelPopPreview (back resolvió false).
+                                top.animate()
+                                        .translationX(0f)
+                                        .setDuration(160)
+                                        .setInterpolator(interp)
+                                        .start()
+                                prev.animate()
+                                        .translationX(-0.3f * w)
+                                        .setDuration(160)
+                                        .setInterpolator(interp)
+                                        .withEndAction { prev.translationX = 0f }
+                                        .start()
+                            }
+                        }
+                    }
+                    .start()
+        } else {
+            val endAction = Runnable {
+                bridge.callHandler("__elur_swipe_cancel")
+                try {
+                    bridge.flushPending()
+                } catch (e: Exception) {}
+                drainPendingBatches()
+                // La previa ya salió del container via ops; reset seguro
+                // (invisible bajo la top, que volvió a 0).
+                prev?.translationX = 0f
+            }
+            if (prev != null) {
+                top.animate().translationX(0f).setDuration(180).setInterpolator(interp).start()
+                prev.animate()
+                        .translationX(-0.3f * w)
+                        .setDuration(180)
+                        .setInterpolator(interp)
+                        .withEndAction(endAction)
+                        .start()
+            } else {
+                // Sin preview montado (stack=1): top vuelve; el cancel en
+                // JS es no-op pero mantiene el handshake simétrico.
+                top.animate()
+                        .translationX(0f)
+                        .setDuration(180)
+                        .setInterpolator(interp)
+                        .withEndAction(endAction)
+                        .start()
+            }
+        }
+    }
+
+    private fun captureSwipePrev() {
+        if (swipePrev != null || swipeTop == null || container.childCount < 2) return
+        val candidate = container.getChildAt(container.childCount - 2)
+        if (candidate !== swipeTop) swipePrev = candidate
     }
 
     fun benchmarkScrollTo(offsetPx: Int) {
@@ -359,8 +494,10 @@ class ElurRenderer(
             )
         }
 
-        // El layout llega como ops `layout` en este mismo frame (árbol
-        // Yoga en C++, calculado en el hilo JS — fuera del UI thread).
+        // detachedScreen = "detachado en ESTE batch" — una op nav-* lo
+        // consume dentro del mismo paso; un remove-child sin nav-* (swipe
+        // commit/cancel) no debe filtrar la view a la próxima navegación.
+        detachedScreen = null
     }
 
     private fun applyOps(ops: org.json.JSONArray) {
@@ -441,6 +578,11 @@ class ElurRenderer(
         // El path JSON es debug: el layout lo emite el árbol Yoga C++
         // solo en el camino binario (flushOps). Los layouts llegan como
         // ops 17 en el frame binario.
+
+        // detachedScreen = "detachado en ESTE batch" — igual que en el
+        // path binario: un remove-child sin nav-* (swipe commit/cancel)
+        // no debe filtrar la view a la próxima navegación.
+        detachedScreen = null
     }
 
     /**

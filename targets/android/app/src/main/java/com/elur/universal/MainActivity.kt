@@ -2,7 +2,6 @@ package com.elur.universal
 
 import android.app.Activity
 import android.os.Bundle
-import android.widget.FrameLayout
 import com.facebook.soloader.SoLoader
 
 /**
@@ -69,13 +68,17 @@ class MainActivity : Activity() {
                             }
                 }
 
-        val container = FrameLayout(this)
+        // ElurShellView: edge-drag recognizer del swipe-back (ADR-0013)
+        // — intercepta drag desde el borde izquierdo y lo conduce via
+        // renderer (translationX directo, sin JS por move).
+        val container = ElurShellView(this)
         setContentView(container)
 
         // Platform views: "web:webview" → WebView real
         ElurRenderer.PlatformViews.register("web", "webview") { ctx -> android.webkit.WebView(ctx) }
 
         renderer = ElurRenderer(container, bridge!!.jsBridge)
+        container.swipeDriver = renderer
 
         val signalsSource = assets.open("elurSignals.js").bufferedReader().use { it.readText() }
         val appSource = assets.open(appAsset).bufferedReader().use { it.readText() }
