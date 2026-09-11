@@ -1,0 +1,60 @@
+#!/usr/bin/env bun
+// cli/elur.mjs — entrypoint del toolchain Elur Universal
+//
+//   bun cli/elur.mjs build --target web      → targets/web/dist/
+//   bun cli/elur.mjs build --target android  → generated/ + assets de targets/android
+//   bun cli/elur.mjs build --target android --apk → + gradle assembleDebug
+
+import { execFileSync, execSync } from "node:child_process";
+import { copyFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
+import { resolve, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const root = resolve(__dirname, "..");
+const args = process.argv.slice(2);
+
+const cmd = args[0];
+
+if (cmd !== "build") {
+    console.error(`uso: elur build --target web|android [--apk]`);
+    process.exit(1);
+}
+
+const target = args[args.indexOf("--target") + 1];
+const withApk = args.includes("--apk");
+
+const run = (cmd, ...a) =>
+    execFileSync(cmd, a.filter(Boolean), { cwd: root, stdio: "inherit" });
+
+if (target === "web") {
+    const dist = join(root, "targets/web/dist");
+    mkdirSync(dist, { recursive: true });
+    run("bun", "build", "targets/web/main.ts",
+        "--target=browser", "--format=iife",
+        `--outfile=${join(dist, "app.js")}`);
+    copyFileSync(join(root, "targets/web/index.html"), join(dist, "index.html"));
+    console.log(`[elur] web → ${dist}  (abre dist/index.html o sirve con un server)`);
+} else if (target === "android") {
+    const assets = join(root, "targets/android/app/src/main/assets");
+    mkdirSync(assets, { recursive: true });
+
+    // 1. signals + app bundle (reconciler + ui + host + counter en un solo IIFE)
+    run("bun", "cli/gen-signals.mjs");
+    run("bun", "cli/gen-bundle.mjs",
+        "targets/android/entry.ts", "generated/elurApp.js");
+
+    // 2. copiar a assets (el runtime embebido los evalúa como JS global)
+    for (const f of ["elurSignals.js", "elurApp.js"]) {
+        copyFileSync(join(root, "generated", f), join(assets, f));
+    }
+    console.log(`[elur] android → ${assets} (elurSignals.js, elurApp.js)`);
+
+    // 3. opcional: compilar el APK
+    if (withApk) {
+        execSync("./gradlew assembleDebug", { cwd: join(root, "targets/android"), stdio: "inherit" });
+    }
+} else {
+    console.error(`[elur] target desconocido: ${target} (web|android)`);
+    process.exit(1);
+}

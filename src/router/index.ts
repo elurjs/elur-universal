@@ -7,7 +7,6 @@ export { createRouterState, createEntry, resetEntryCounter } from "./state";
 export type {
     RouteRecord,
     ShellDef,
-    ShellKind,
     ShellTab,
     RouteMatch,
     RouteEntry,
@@ -17,9 +16,11 @@ export type {
     HistoryIntent,
     NavExecutor,
     NavOp,
-    TransitionSpec,
     RouterConfig,
     ScreenModule,
     NavStatePayload,
 } from "./types";
+// Canónicos: ShellKind vive en ir/schema, TransitionSpec en transport/format
+export type { ShellKind } from "../ir/schema";
+export type { TransitionSpec } from "../transport/format";
 export { NAV_STATE_VERSION } from "./types";

@@ -3,10 +3,12 @@ dist/
 test-results/
 playwright-report/
 
-# Artefactos generados (salida de cli/gen-*)
+# Artefactos generados (salida de cli/gen-* y elur build)
 generated/
+targets/web/dist/
 targets/android/app/src/main/assets/*.hbc
-targets/android/app/src/main/assets/*.bundle.js
+targets/android/app/src/main/assets/*.js
+targets/android/app/.cxx/
 
 # Android / Gradle
 targets/android/.gradle/

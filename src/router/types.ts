@@ -3,6 +3,11 @@
 // DOM-free: cero imports de plataforma. Corre en V8, QuickJS-ng y Hermes.
 // ─────────────────────────────────────────────────────────────────────
 
+// ShellKind y TransitionSpec viven en sus contratos canónicos
+// (ir/schema y transport/format) — aquí solo se consumen.
+import type { ShellKind } from "../ir/schema";
+import type { TransitionSpec } from "../transport/format";
+
 // ── Tabla de rutas ──
 
 export type ScreenModule = {
@@ -25,8 +30,6 @@ export type RouteRecord = {
     /** Catch-all opcional (equivalente a [[...slug]] de elur-kit). */
     optionalCatchAll?: boolean;
 };
-
-export type ShellKind = "stack" | "tabs" | "drawer" | "split";
 
 export type ShellTab = {
     id: string;
@@ -95,11 +98,6 @@ export interface HistoryAdapter {
 }
 
 // ── Contrato B — NavExecutor (la plataforma OBEDECE al router) ──
-
-export type TransitionSpec =
-    | { kind: "system" }                            // default: la del SO
-    | { kind: "none" }
-    | { kind: "custom"; name: string; duration?: number };  // Capa 6, Phase 1.5
 
 export interface NavExecutor {
     /** Aplicar una op de navegación semántica. */

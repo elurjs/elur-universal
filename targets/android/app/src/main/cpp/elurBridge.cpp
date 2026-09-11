@@ -1,0 +1,293 @@
+// elurBridge.cpp — bridge JNI QuickJS-ng para Elur Universal (targets/android)
+// Port mínimo del PoC (QuickJS estático, sin Hermes/Skia).
+//
+// Contrato JS ↔ nativo:
+//   nativo → JS:  __elurCallHandler(name)           — evento discreto
+//                 __elurCallHandlerWithString(n, v) — evento con payload
+//                 __elurFlush()                     — pide flush pendiente
+//   JS → nativo:  ElurBridge.flush(json)            — Display List JSON/frame
+//                 ElurBridge.flushBinary(bytes)     — Display List binario ABI v1
+
+#include <jni.h>
+#include <android/log.h>
+#include <cstring>
+#include <ctime>
+#include "quickjs.h"
+
+static double now_ms() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1000000.0;
+}
+
+#define TAG "elur-bridge"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
+
+static JavaVM* g_jvm = nullptr;
+static jobject g_renderer = nullptr;
+static JSRuntime* g_rt = nullptr;
+static JSContext* g_ctx = nullptr;
+static bool g_pending_flush = false;
+static int g_flush_count = 0;
+static bool g_gc_enabled = false;
+static int g_gc_runs = 0;
+
+// ─────────────────────────────────────────────────────
+// JNI helper: get JNIEnv (attach if needed)
+// ─────────────────────────────────────────────────────
+static JNIEnv* get_env(bool& attached) {
+    JNIEnv* env;
+    attached = false;
+    if (g_jvm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        g_jvm->AttachCurrentThread(&env, nullptr);
+        attached = true;
+    }
+    return env;
+}
+
+static void log_js_exception(JSContext* ctx, JSValueConst val, const char* what) {
+    JSValue exc = JS_GetException(ctx);
+    const char* err = JS_ToCString(ctx, exc);
+    LOGE("%s: %s", what, err ? err : "unknown");
+    JS_FreeCString(ctx, err);
+    JS_FreeValue(ctx, exc);
+    JS_FreeValue(ctx, val);
+}
+
+static void drain_jobs() {
+    JSContext* pctx;
+    while (JS_ExecutePendingJob(g_rt, &pctx) > 0) {}
+}
+
+// ─────────────────────────────────────────────────────
+// console.log → logcat
+// ─────────────────────────────────────────────────────
+static JSValue js_console_log(JSContext* ctx, JSValueConst this_val,
+                               int argc, JSValueConst* argv) {
+    for (int i = 0; i < argc; i++) {
+        const char* str = JS_ToCString(ctx, argv[i]);
+        if (str) {
+            LOGI("[js] %s", str);
+            JS_FreeCString(ctx, str);
+        }
+    }
+    return JS_UNDEFINED;
+}
+
+// ─────────────────────────────────────────────────────
+// ElurBridge.flush(json) — JS → C++ → Kotlin applyDisplayList(String)
+// ─────────────────────────────────────────────────────
+static JSValue js_elur_flush(JSContext* ctx, JSValueConst this_val,
+                             int argc, JSValueConst* argv) {
+    if (argc < 1 || !JS_IsString(argv[0])) {
+        return JS_ThrowTypeError(ctx, "flush(jsonString) expected string");
+    }
+    const char* json = JS_ToCString(ctx, argv[0]);
+    if (!json) return JS_EXCEPTION;
+
+    bool attached;
+    JNIEnv* env = get_env(attached);
+
+    jclass cls = env->GetObjectClass(g_renderer);
+    jmethodID mid = env->GetMethodID(cls, "applyDisplayList", "(Ljava/lang/String;)V");
+    if (mid) {
+        jstring jstr = env->NewStringUTF(json);
+        env->CallVoidMethod(g_renderer, mid, jstr);
+        env->DeleteLocalRef(jstr);
+    }
+    env->DeleteLocalRef(cls);
+    if (attached) g_jvm->DetachCurrentThread();
+
+    JS_FreeCString(ctx, json);
+    return JS_UNDEFINED;
+}
+
+// ─────────────────────────────────────────────────────
+// ElurBridge.flushBinary(ArrayBuffer) — JS → C++ → Kotlin applyDisplayListBinary(byte[])
+// ─────────────────────────────────────────────────────
+static JSValue js_elur_flush_binary(JSContext* ctx, JSValueConst this_val,
+                                      int argc, JSValueConst* argv) {
+    if (argc < 1) {
+        return JS_ThrowTypeError(ctx, "flushBinary(arrayBuffer) expected 1 arg");
+    }
+    size_t size;
+    uint8_t* data = JS_GetArrayBuffer(ctx, &size, argv[0]);
+    if (!data) {
+        return JS_ThrowTypeError(ctx, "flushBinary expected ArrayBuffer");
+    }
+
+    bool attached;
+    JNIEnv* env = get_env(attached);
+
+    jclass cls = env->GetObjectClass(g_renderer);
+    jmethodID mid = env->GetMethodID(cls, "applyDisplayListBinary", "([B)V");
+    if (mid) {
+        jbyteArray jarr = env->NewByteArray(size);
+        env->SetByteArrayRegion(jarr, 0, size, reinterpret_cast<jbyte*>(data));
+        env->CallVoidMethod(g_renderer, mid, jarr);
+        env->DeleteLocalRef(jarr);
+    }
+    env->DeleteLocalRef(cls);
+    if (attached) g_jvm->DetachCurrentThread();
+
+    return JS_UNDEFINED;
+}
+
+// ─────────────────────────────────────────────────────
+// init(renderer, signalsSource, appSource)
+// El bundle app (elurApp.js) ya incluye reconciler + ui + host + app.
+// ─────────────────────────────────────────────────────
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurBridge_init(JNIEnv* env, jobject thiz,
+                                          jobject renderer,
+                                          jstring signalsSource,
+                                          jstring appSource) {
+    LOGI("ElurBridge init");
+
+    env->GetJavaVM(&g_jvm);
+    g_renderer = env->NewGlobalRef(renderer);
+
+    g_rt = JS_NewRuntime();
+    if (!g_rt) { LOGE("Failed to create JSRuntime"); return; }
+    JS_SetMemoryLimit(g_rt, 8 * 1024 * 1024);
+    JS_SetMaxStackSize(g_rt, 2 * 1024 * 1024);
+
+    g_ctx = JS_NewContext(g_rt);
+    if (!g_ctx) {
+        LOGE("Failed to create JSContext");
+        JS_FreeRuntime(g_rt); g_rt = nullptr;
+        return;
+    }
+
+    // Host objects: console.log + ElurBridge.{flush,flushBinary}
+    JSValue global_obj = JS_GetGlobalObject(g_ctx);
+    JSValue console_obj = JS_NewObject(g_ctx);
+    JS_SetPropertyStr(g_ctx, console_obj, "log",
+        JS_NewCFunction(g_ctx, js_console_log, "log", 1));
+    JS_SetPropertyStr(g_ctx, global_obj, "console", console_obj);
+
+    JSValue elurBridge = JS_NewObject(g_ctx);
+    JS_SetPropertyStr(g_ctx, elurBridge, "flush",
+        JS_NewCFunction(g_ctx, js_elur_flush, "flush", 1));
+    JS_SetPropertyStr(g_ctx, elurBridge, "flushBinary",
+        JS_NewCFunction(g_ctx, js_elur_flush_binary, "flushBinary", 1));
+    JS_SetPropertyStr(g_ctx, global_obj, "ElurBridge", elurBridge);
+    JS_FreeValue(g_ctx, global_obj);
+
+    // 1. signals (expone signal/effect/batch/computed/… en globalThis)
+    const char* sig_src = env->GetStringUTFChars(signalsSource, nullptr);
+    double t0 = now_ms();
+    JSValue r = JS_Eval(g_ctx, sig_src, strlen(sig_src), "elurSignals.js", JS_EVAL_TYPE_GLOBAL);
+    double sig_ms = now_ms() - t0;
+    if (JS_IsException(r)) log_js_exception(g_ctx, r, "elurSignals eval");
+    else { LOGI("[perf] elurSignals eval: %.2f ms", sig_ms); JS_FreeValue(g_ctx, r); }
+    env->ReleaseStringUTFChars(signalsSource, sig_src);
+
+    // 2. app bundle (registra __elurCallHandler/__elurFlush + emite primer frame)
+    const char* app_src = env->GetStringUTFChars(appSource, nullptr);
+    t0 = now_ms();
+    r = JS_Eval(g_ctx, app_src, strlen(app_src), "elurApp.js", JS_EVAL_TYPE_GLOBAL);
+    double app_ms = now_ms() - t0;
+    if (JS_IsException(r)) log_js_exception(g_ctx, r, "elurApp eval");
+    else { LOGI("[perf] elurApp eval: %.2f ms", app_ms); JS_FreeValue(g_ctx, r); }
+    env->ReleaseStringUTFChars(appSource, app_src);
+
+    drain_jobs();
+}
+
+// ─────────────────────────────────────────────────────
+// Kotlin → JS
+// ─────────────────────────────────────────────────────
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurBridge_callHandler(JNIEnv* env, jobject thiz, jstring name) {
+    if (!g_ctx) return;
+    const char* handler_name = env->GetStringUTFChars(name, nullptr);
+
+    JSValue global = JS_GetGlobalObject(g_ctx);
+    JSValue call_fn = JS_GetPropertyStr(g_ctx, global, "__elurCallHandler");
+    JSValue arg = JS_NewString(g_ctx, handler_name);
+    JSValue ret = JS_Call(g_ctx, call_fn, JS_UNDEFINED, 1, &arg);
+    if (JS_IsException(ret)) log_js_exception(g_ctx, ret, "handler error");
+
+    JS_FreeValue(g_ctx, ret);
+    JS_FreeValue(g_ctx, arg);
+    JS_FreeValue(g_ctx, call_fn);
+    JS_FreeValue(g_ctx, global);
+    drain_jobs();
+    env->ReleaseStringUTFChars(name, handler_name);
+
+    g_pending_flush = true;
+    g_flush_count++;
+    if (g_gc_enabled && g_flush_count % 60 == 0) { JS_RunGC(g_rt); g_gc_runs++; }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurBridge_callHandlerWithString(JNIEnv* env, jobject thiz,
+                                                           jstring name, jstring value) {
+    if (!g_ctx) return;
+    const char* handler_name = env->GetStringUTFChars(name, nullptr);
+    const char* str_value = env->GetStringUTFChars(value, nullptr);
+
+    JSValue global = JS_GetGlobalObject(g_ctx);
+    JSValue call_fn = JS_GetPropertyStr(g_ctx, global, "__elurCallHandlerWithString");
+    JSValue args[2] = { JS_NewString(g_ctx, handler_name), JS_NewString(g_ctx, str_value) };
+    JSValue ret = JS_Call(g_ctx, call_fn, JS_UNDEFINED, 2, args);
+    if (JS_IsException(ret)) log_js_exception(g_ctx, ret, "handler error");
+
+    JS_FreeValue(g_ctx, ret);
+    JS_FreeValue(g_ctx, args[0]);
+    JS_FreeValue(g_ctx, args[1]);
+    JS_FreeValue(g_ctx, call_fn);
+    JS_FreeValue(g_ctx, global);
+    drain_jobs();
+    env->ReleaseStringUTFChars(name, handler_name);
+    env->ReleaseStringUTFChars(value, str_value);
+
+    g_pending_flush = true;
+    g_flush_count++;
+    if (g_gc_enabled && g_flush_count % 60 == 0) { JS_RunGC(g_rt); g_gc_runs++; }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurBridge_flushPending(JNIEnv* env, jobject thiz) {
+    if (!g_ctx || !g_pending_flush) return;
+    g_pending_flush = false;
+
+    JSValue global = JS_GetGlobalObject(g_ctx);
+    JSValue flush_fn = JS_GetPropertyStr(g_ctx, global, "__elurFlush");
+    JSValue ret = JS_Call(g_ctx, flush_fn, JS_UNDEFINED, 0, nullptr);
+    if (JS_IsException(ret)) log_js_exception(g_ctx, ret, "flush error");
+
+    JS_FreeValue(g_ctx, ret);
+    JS_FreeValue(g_ctx, flush_fn);
+    JS_FreeValue(g_ctx, global);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurBridge_flush(JNIEnv* env, jobject thiz) {
+    // Flush forzado (independiente de g_pending_flush)
+    if (!g_ctx) return;
+    JSValue global = JS_GetGlobalObject(g_ctx);
+    JSValue flush_fn = JS_GetPropertyStr(g_ctx, global, "__elurFlush");
+    JSValue ret = JS_Call(g_ctx, flush_fn, JS_UNDEFINED, 0, nullptr);
+    if (JS_IsException(ret)) log_js_exception(g_ctx, ret, "flush error");
+    JS_FreeValue(g_ctx, ret);
+    JS_FreeValue(g_ctx, flush_fn);
+    JS_FreeValue(g_ctx, global);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurBridge_setGcEnabled(JNIEnv* env, jobject thiz, jboolean enabled) {
+    g_gc_enabled = enabled;
+    g_flush_count = 0;
+    g_gc_runs = 0;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurBridge_destroy(JNIEnv* env, jobject thiz) {
+    LOGI("ElurBridge destroy");
+    if (g_ctx) { JS_FreeContext(g_ctx); g_ctx = nullptr; }
+    if (g_rt) { JS_FreeRuntime(g_rt); g_rt = nullptr; }
+    if (g_renderer) { env->DeleteGlobalRef(g_renderer); g_renderer = nullptr; }
+}

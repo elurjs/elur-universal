@@ -1,0 +1,272 @@
+// ─────────────────────────────────────────────────────────────────────
+// ui`` — authoring API del IR (Capa 0)
+// Tagged template que produce IRDocument + registro de signals/handlers.
+// DOM-free obligatorio: corre en V8, QuickJS-ng y Hermes.
+//
+// Soporte MVP (tracer bullet):
+//   ui`<column style=${{gap:12}}>
+//        <text as="h1">Contador: ${count}</text>
+//        <button @press=${inc}><text>+</text></button>
+//      </column>`
+//
+// - Tags = IRNodeType directo (column, row, text, button, text-input…).
+// - Atributos: name="lit" | name=${value} (Signal → Binding) | name → true.
+// - style=${{...}} → node.style (StyleKey tipado).
+// - @event=${fn} → events + handler registrado (kind "js").
+// - Texto → child { type:"text", text: string | TextBinding }.
+//   En nodos `text` se hoista a node.text.
+// - Interpolación Signal en texto → template binding (parts + expressions).
+//
+// TODO Phase 1+: directivas (repeat, show), ui`` anidados, control flow.
+// ─────────────────────────────────────────────────────────────────────
+
+import type {
+    Binding,
+    HandlerDescriptor,
+    IRDocument,
+    IRNode,
+    IRNodeType,
+} from "./schema";
+import { IR_VERSION } from "./schema";
+import { EVENT_DEFAULT_CLASS } from "./events";
+import type { Signal } from "@elurjs/core/signals";
+
+export type UIResult = {
+    document: IRDocument;
+    /** Signals referenciados por nombre (Binding.signal → este mapa). */
+    signals: Record<string, Signal<unknown>>;
+    /** Handlers por nombre (el backend/engine despacha eventos por nombre). */
+    handlers: Record<string, (e?: unknown) => void>;
+};
+
+// ── Detección de Signal de @elurjs/core ({_value,_subs} + getter .value) ──
+function isSignal(v: unknown): v is Signal<unknown> {
+    return (
+        typeof v === "object" && v !== null &&
+        "_value" in v && "_subs" in v && "value" in v
+    );
+}
+
+export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResult {
+    const signals: Record<string, Signal<unknown>> = {};
+    const handlers: Record<string, (e?: unknown) => void> = {};
+    const docHandlers: Record<string, HandlerDescriptor> = {};
+    let sigN = 0, hN = 0;
+
+    const regSignal = (sig: Signal<unknown>): string => {
+        const name = `s${sigN++}`;
+        signals[name] = sig;
+        return name;
+    };
+    const regHandler = (fn: (e?: unknown) => void): string => {
+        const name = `h${hN++}`;
+        handlers[name] = fn;
+        docHandlers[name] = { kind: "js", name: fn.name || undefined };
+        return name;
+    };
+
+    // ── Árbol en construcción ──
+    const root: IRNode = { type: "column" };           // raíz sintética
+    const stack: IRNode[] = [root];
+    const cur = () => stack[stack.length - 1];
+
+    // ── Texto acumulado en el elemento actual ──
+    // parts[i] = texto entre la interpolación i-1 y la i (convención tagged-template)
+    let tParts: string[] = [""];
+    let tExprs: Array<{ signal: string }> = [];
+
+    const addTextChunk = (s: string) => {
+        tParts[tParts.length - 1] += s;
+    };
+
+    const addSignalExpr = (sig: Signal<unknown>) => {
+        tExprs.push({ signal: regSignal(sig) });
+        tParts.push("");
+    };
+
+    const resetText = () => { tParts = [""]; tExprs = []; };
+
+    const flushText = () => {
+        const hasDyn = tExprs.length > 0;
+        const staticText = tParts.join("").trim();
+        if (!hasDyn && staticText === "") { resetText(); return; }
+
+        const node: IRNode = { type: "text" };
+        if (hasDyn) {
+            const parts = tParts.slice();
+            while (parts.length < tExprs.length + 1) parts.push("");
+            node.text = {
+                binding: { kind: "template", parts, expressions: tExprs },
+                initial: staticText,
+            };
+        } else {
+            node.text = staticText;
+        }
+        (cur().children ??= []).push(node);
+        resetText();
+    };
+
+    // <text>x</text> con hijo text único → hoist a node.text (shape del IR validado)
+    const hoistText = (n: IRNode) => {
+        if (n.type === "text" && n.children?.length === 1 && n.children[0].type === "text") {
+            n.text = n.children[0].text;
+            delete n.children;
+        }
+    };
+
+    // ── Escáner ──
+    // mode: "text" | "tag"  (en tag se parsea nombre → attrs → '>' o '/>')
+    let mode: "text" | "tag" = "text";
+    let closing = false;
+    let name = "";              // tag name o attr name en curso
+    let node: IRNode | null = null;
+    let attrName = "";
+    let attrState: "none" | "name" | "eq" | "qval" = "none";
+    let quote = "";
+    let attrLit = "";
+
+    const setAttr = (v: unknown) => {
+        const n = node as IRNode;
+        if (attrName === "style") {
+            n.style = v as IRNode["style"];
+        } else if (attrName === "id") {
+            n.id = String(v);
+        } else if (attrName.startsWith("@")) {
+            const ev = attrName.slice(1);
+            const hId = regHandler(v as (e?: unknown) => void);
+            (n.events ??= {})[ev] = {
+                handler: hId,
+                class: (EVENT_DEFAULT_CLASS as Record<string, "discrete" | "continuous">)[ev] ?? "discrete",
+            };
+        } else {
+            (n.props ??= {})[attrName] = isSignal(v)
+                ? ({ kind: "signal", signal: regSignal(v) } satisfies Binding)
+                : v;
+        }
+        attrName = ""; attrState = "none";
+    };
+
+    const commitTag = () => {
+        const n = node as IRNode;
+        if (closing) {
+            // </name>: cierra el tope del stack (nombre ignorado — MVP)
+            flushText();
+            const closed = stack.pop();
+            if (closed && closed !== root) hoistText(closed);
+        } else {
+            (cur().children ??= []).push(n);
+            if (name.endsWith("/")) n.type = name.slice(0, -1) as IRNodeType;
+            stack.push(n);
+        }
+        mode = "text"; name = ""; node = null; closing = false;
+    };
+
+    const commitSelfClose = () => {
+        const n = node as IRNode;
+        (cur().children ??= []).push(n);
+        hoistText(n);
+        mode = "text"; name = ""; node = null;
+    };
+
+    for (let i = 0; i < strings.length; i++) {
+        const s = strings[i];
+        for (let j = 0; j < s.length; j++) {
+            const ch = s[j];
+
+            if (mode === "text") {
+                if (ch === "<") {
+                    flushText();
+                    mode = "tag"; closing = false; name = "";
+                    // ¿'</name>'?
+                    if (s[j + 1] === "/") { closing = true; j++; }
+                } else {
+                    addTextChunk(ch);
+                }
+                continue;
+            }
+
+            // ── dentro del tag ──
+            if (attrState === "qval") {
+                if (ch === quote) { setAttr(attrLit); attrLit = ""; attrState = "none"; }
+                else attrLit += ch;
+                continue;
+            }
+
+            if (closing) {
+                // dentro de '</name>': consumir hasta '>'
+                if (ch === ">") commitTag();
+                continue;
+            }
+
+            if (node === null) {
+                // parseando nombre del tag
+                if (ch === ">") {
+                    node = { type: name as IRNodeType };
+                    name = "";
+                    commitTag();
+                } else if (ch === "/" && s[j + 1] === ">") {
+                    node = { type: name as IRNodeType };
+                    name = "";
+                    commitSelfClose();
+                    j++;
+                } else if (/\s/.test(ch)) {
+                    node = { type: name as IRNodeType };
+                    name = "";
+                } else {
+                    name += ch;
+                }
+                continue;
+            }
+
+            // attrs del tag abierto
+            if (ch === ">") {
+                if (attrState === "name" && attrName) setAttr(true);
+                commitTag();
+            } else if (ch === "/" && s[j + 1] === ">") {
+                if (attrState === "name" && attrName) setAttr(true);
+                commitSelfClose();
+                j++;
+            } else if (attrState === "none") {
+                if (/\s/.test(ch)) continue;
+                attrName = String(ch);
+                attrState = "name";
+            } else if (attrState === "name") {
+                if (ch === "=") {
+                    attrState = "eq";
+                } else if (/\s/.test(ch)) {
+                    setAttr(true);          // atributo booleano
+                } else {
+                    attrName += ch;
+                }
+            } else if (attrState === "eq") {
+                if (/\s/.test(ch)) continue;
+                if (ch === '"' || ch === "'") { quote = ch; attrState = "qval"; attrLit = ""; }
+                // si no es comilla → interpolación (llega como values[i] al fin del part)
+            }
+        }
+
+        // ── Interpolación: values[i] ocurre ENTRE strings[i] y strings[i+1] ──
+        if (i < values.length) {
+            const v = values[i];
+            if (mode === "text") {
+                if (isSignal(v)) addSignalExpr(v);
+                else addTextChunk(String(v ?? ""));
+            } else if (attrState === "eq") {
+                setAttr(v);
+            }
+            // interpolaciones en otras posiciones (tag name…) → no soportadas en MVP
+        }
+    }
+
+    if (stack.length !== 1) {
+        throw new Error(`[elur-ui] ${stack.length - 1} tag(s) sin cerrar`);
+    }
+
+    const doc: IRDocument = {
+        irVersion: IR_VERSION,
+        root: root.children?.[0] ?? { type: "column" },
+        handlers: docHandlers,
+    };
+
+    return { document: doc, signals, handlers };
+}

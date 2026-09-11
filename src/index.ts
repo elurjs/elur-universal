@@ -15,4 +15,21 @@
  *   §12     ./router        router universal (core + adapters)
  *           ./hydration     marcadores data-elur + hydrate()
  */
-export {};
+// Capa 0 — IR + authoring
+export * from "./ir/schema";
+export * from "./ir/events";
+export { ui } from "./ir/ui";
+export type { UIResult } from "./ir/ui";
+
+// Capa 2/3 — transporte + reconciler + host embebido
+export * from "./transport/format";
+export { createReconciler } from "./reconciler/reconciler";
+export { createEmbeddedHost } from "./engine/host";
+export type { EmbeddedHost } from "./engine/host";
+
+// §12 — Router universal
+export * from "./router/types";
+export { defineRoutes, defineShells } from "./router/table";
+
+// §6.2 — Módulos nativos
+export * from "./native/manifest";

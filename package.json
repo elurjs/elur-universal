@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "description": "Elur Universal — un IR, un reconciler, backends puros. Web, Android (Platform Views / Skia opt-in), SSR. Futuro: iOS, desktop, embebidos.",
+  "description": "Elur Universal \u2014 un IR, un reconciler, backends puros. Web, Android (Platform Views / Skia opt-in), SSR. Futuro: iOS, desktop, embebidos.",
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
@@ -12,10 +12,11 @@
     "test:parity": "bun cli/run-parity.mjs",
     "test:stress": "bun cli/run-parity.mjs",
     "test:e2e": "playwright test",
-    "build:android": "cd targets/android && ./gradlew assembleDebug",
+    "build:android": "bun cli/elur.mjs build --target android --apk",
     "gen:signals": "bun cli/gen-signals.mjs",
     "gen:bundle": "bun cli/gen-bundle.mjs",
-    "gen:all": "bun cli/gen-signals.mjs && bun cli/gen-bundle.mjs src/router/index.ts generated/elurRouter.js --expose createRouter,defineRoutes,defineShells,matchUrl,compileRoutes,resolve,resetEntryCounter && bun cli/gen-bundle.mjs src/reconciler/reconciler.ts generated/elurReconciler.js --expose createReconciler,resolveText,collectReferencedSignals && bun run gen:es5 && bun run gen:hbc"
+    "gen:all": "bun cli/gen-signals.mjs && bun cli/gen-bundle.mjs src/router/index.ts generated/elurRouter.js --expose createRouter,defineRoutes,defineShells,matchUrl,compileRoutes,resolve,resetEntryCounter && bun cli/gen-bundle.mjs src/reconciler/reconciler.ts generated/elurReconciler.js --expose createReconciler,resolveText,collectReferencedSignals && bun run gen:es5 && bun run gen:hbc",
+    "build:web": "bun cli/elur.mjs build --target web"
   },
   "dependencies": {
     "@elurjs/core": "^3.6.2",
