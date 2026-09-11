@@ -252,11 +252,16 @@ function slideOutgoing(
     outgoing.style.inset = "0";
     outgoing.style.zIndex = "2";
     outgoing.style.pointerEvents = "none";
+    // Sin fill:forwards — el fill persistiría sobre el elemento incluso
+    // tras limpiar style.transform, y al re-attachar esta pantalla
+    // quedaría corrida (bug: pop dejaba la entrante a -30%). La limpieza
+    // corre en el mismo microtask que finished → sin flash visual.
     const anim = outgoing.animate(
         [{ transform: "translateX(0)" }, { transform: `translateX(${to})` }],
-        { duration: dur, easing, fill: "forwards" },
+        { duration: dur, easing },
     );
     anim.finished.catch(() => { }).then(() => {
+        anim.cancel(); // libera el efecto de animación sobre el elemento
         outgoing.remove();
         outgoing.style.position = "";
         outgoing.style.inset = "";

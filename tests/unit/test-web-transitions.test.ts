@@ -110,8 +110,8 @@ describe("transiciones nav-* en web", () => {
         const shell = applier.elementMap.get(1)!;
         const a = applier.elementMap.get(2)!;
         const b = applier.elementMap.get(3)!;
-        const aAnim = vi.fn(() => ({ finished: Promise.resolve() }));
-        const bAnim = vi.fn(() => ({ finished: Promise.resolve() }));
+        const aAnim = vi.fn(() => ({ finished: Promise.resolve(), cancel: vi.fn() }));
+        const bAnim = vi.fn(() => ({ finished: Promise.resolve(), cancel: vi.fn() }));
         (a as any).animate = aAnim;
         (b as any).animate = bAnim;
 
@@ -129,6 +129,45 @@ describe("transiciones nav-* en web", () => {
         // B animado desde la derecha
         const bFrames = (bAnim.mock.calls as unknown as [Array<Record<string, string>>][])[0][0];
         expect(bFrames[0]?.transform).toContain("translateX(100%)");
+    });
+
+    it("parallax: el saliente no conserva fill ni transform al re-attachar", async () => {
+        const container = document.createElement("div");
+        const applier = createWebApplier(container, {});
+        for (const op of [
+            { op: "create-node", id: 1, type: "shell" },
+            { op: "insert-child", parentId: 0, childId: 1, index: 0 },
+            { op: "create-node", id: 2, type: "column" },
+            { op: "insert-child", parentId: 1, childId: 2, index: 0 },
+            { op: "create-node", id: 3, type: "column" },
+        ] as DisplayOp[]) applier.emit(op);
+        applier.flush();
+        const a = applier.elementMap.get(2)!;
+        const cancel = vi.fn();
+        let resolveFinished!: () => void;
+        const finished = new Promise<void>((r) => { resolveFinished = r; });
+        const aAnim = vi.fn(() => ({ finished, cancel }));
+        (a as any).animate = aAnim;
+        (applier.elementMap.get(3) as any).animate =
+            vi.fn(() => ({ finished: Promise.resolve(), cancel: vi.fn() }));
+
+        applier.emit({ op: "remove-child", parentId: 1, childId: 2 });
+        applier.emit({ op: "insert-child", parentId: 1, childId: 3, index: 0 });
+        applier.emit({ op: "nav-push", shellId: "shell-1", entryId: "entry-2" });
+        applier.flush();
+
+        // Sin fill:forwards — persistiría el translateX(-30%) sobre el
+        // elemento vivo y corrompería su re-attach en un pop posterior.
+        const aOpts = (aAnim.mock.calls as unknown as [unknown, Record<string, unknown>][])[0][1];
+        expect(aOpts.fill).toBeUndefined();
+
+        resolveFinished();
+        await finished;
+        await Promise.resolve();
+        expect(cancel).toHaveBeenCalledTimes(1); // libera el efecto WAAPI
+        expect(a.parentNode).toBeNull();         // retirado del DOM
+        expect(a.style.transform).toBe("");
+        expect(a.style.position).toBe("");
     });
 
     it("nav-push sin detach previo → solo anima la entrante (primer mount)", () => {
