@@ -7,6 +7,7 @@ on:
 
 env:
   QJS_VERSION: v0.16.2
+  HERMES_REF: 260318099.0.0-stable
 
 jobs:
   core:
@@ -59,4 +60,38 @@ jobs:
         run: bun run gen:all
 
       - name: Parity + stress tests
-        run: QJS_BIN=/tmp/quickjs-ng/build/qjs bun run test:parity
+        run: QJS_BIN=/tmp/quickjs-ng/build/qjs bun cli/run-parity.mjs --engine qjs --no-gen
+
+  parity-hermes:
+    name: parity Hermes V1 (hbc 99)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install deps
+        run: bun install --frozen-lockfile
+
+      - name: Cache hermes CLI
+        id: cache-hermes
+        uses: actions/cache@v4
+        with:
+          path: /tmp/hermes/build/bin
+          key: hermes-cli-${{ env.HERMES_REF }}-${{ runner.os }}
+
+      - name: Build hermes CLI (${{ env.HERMES_REF }}, HBC 99)
+        if: steps.cache-hermes.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch ${{ env.HERMES_REF }} https://github.com/facebook/hermes /tmp/hermes
+          cmake -S /tmp/hermes -B /tmp/hermes/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/hermes/build --target hermes hermesc -j"$(nproc)"
+
+      - name: Generate embedded bundles
+        run: bun run gen:all
+
+      - name: Parity + stress tests (bytecode HBC 99)
+        run: >
+          HERMES_BIN=/tmp/hermes/build/bin/hermes
+          HERMESC_BIN=/tmp/hermes/build/bin/hermesc
+          bun cli/run-parity.mjs --engine hermes --no-gen
