@@ -205,6 +205,91 @@ function materializeShell(
     el.appendChild(nav);
 }
 
+/** Replay del draw-list de `canvas` (ADR-0020): cada comando lleva su
+ * pintura; sin estado ambiente. getContext puede devolver null (jsdom
+ * sin node-canvas) — entonces se omite el replay sin error. */
+export function replayCanvas(canvas: HTMLCanvasElement, cmds: unknown): void {
+    if (!Array.isArray(cmds)) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    for (const raw of cmds) {
+        const c = raw as import("../../ir/schema").CanvasCmd;
+        switch (c.op) {
+            case "clear": {
+                if (c.color) {
+                    ctx.save();
+                    ctx.fillStyle = c.color;
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    ctx.restore();
+                } else {
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                }
+                break;
+            }
+            case "rect": {
+                if (c.fill) {
+                    ctx.fillStyle = c.fill;
+                    if (c.radius && "roundRect" in ctx) {
+                        ctx.beginPath();
+                        (ctx as CanvasRenderingContext2D & { roundRect: (x: number, y: number, w: number, h: number, r: number) => void }).roundRect(c.x, c.y, c.w, c.h, c.radius);
+                        ctx.fill();
+                    } else {
+                        ctx.fillRect(c.x, c.y, c.w, c.h);
+                    }
+                }
+                if (c.stroke) {
+                    ctx.strokeStyle = c.stroke;
+                    ctx.lineWidth = c.lineWidth ?? 1;
+                    ctx.strokeRect(c.x, c.y, c.w, c.h);
+                }
+                break;
+            }
+            case "circle": {
+                ctx.beginPath();
+                ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
+                if (c.fill) { ctx.fillStyle = c.fill; ctx.fill(); }
+                if (c.stroke) {
+                    ctx.strokeStyle = c.stroke;
+                    ctx.lineWidth = c.lineWidth ?? 1;
+                    ctx.stroke();
+                }
+                break;
+            }
+            case "line": {
+                ctx.beginPath();
+                ctx.moveTo(c.x1, c.y1);
+                ctx.lineTo(c.x2, c.y2);
+                ctx.strokeStyle = c.stroke ?? "#000";
+                ctx.lineWidth = c.lineWidth ?? 1;
+                ctx.stroke();
+                break;
+            }
+            case "path": {
+                const p = new Path2D(c.d);
+                if (c.fill) { ctx.fillStyle = c.fill; ctx.fill(p); }
+                if (c.stroke) {
+                    ctx.strokeStyle = c.stroke;
+                    ctx.lineWidth = c.lineWidth ?? 1;
+                    ctx.stroke(p);
+                }
+                break;
+            }
+            case "text": {
+                ctx.fillStyle = c.color ?? "#000";
+                ctx.font = `${c.size ?? 14}px ${c.font ?? "sans-serif"}`;
+                ctx.textAlign = c.align ?? "left";
+                ctx.fillText(c.text, c.x, c.y);
+                break;
+            }
+            case "save": ctx.save(); break;
+            case "restore": ctx.restore(); break;
+            case "translate": ctx.translate(c.x, c.y); break;
+            case "rotate": ctx.rotate((c.deg * Math.PI) / 180); break;
+            case "scale": ctx.scale(c.x, c.y ?? c.x); break;
+        }
+    }
+}
+
 function applyStyle(el: HTMLElement, style: Style): void {
     for (const [key, value] of Object.entries(style)) {
         if (value == null) continue;
@@ -304,6 +389,8 @@ function applyDisplayOp(
                 for (const [key, value] of Object.entries(op.changedProps)) {
                     if (key === "as") {
                         // ya aplicado arriba (swap de tag)
+                    } else if (key === "draw" && el instanceof HTMLCanvasElement) {
+                        replayCanvas(el, value);
                     } else if (key === "shell") {
                         materializeShell(el, value as { kind?: string; tabs?: Array<{ id: string; label: string }> }, handlers);
                     } else if (key === "placeholder") {

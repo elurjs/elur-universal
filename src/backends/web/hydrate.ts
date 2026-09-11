@@ -13,6 +13,7 @@
 import type { Signal } from "@elurjs/core/signals";
 import type { DisplayOp, IdMap } from "../../transport/format";
 import { createDisplayListBatcher } from "./batcher";
+import { replayCanvas } from "./index";
 import { createScreenHost } from "../../router/screen-host";
 import { createRouter, defineRoutes, resetEntryCounter } from "../../router";
 import { createWebHistoryAdapter } from "../../adapters/web-history";
@@ -171,6 +172,8 @@ function applyHydratingOp(
             for (const [key, value] of Object.entries(op.changedProps)) {
                 if (key === "as") {
                     // aplicado arriba
+                } else if (key === "draw" && el instanceof HTMLCanvasElement) {
+                    replayCanvas(el, value);
                 } else if (key === "shell") {
                     materializeShell(el, value as any, handlers);
                 } else if (key === "placeholder") {

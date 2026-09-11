@@ -126,6 +126,27 @@ export type Style = {
     [K in StyleKey]?: number | string;
 };
 
+// Vocabulario de dibujo de `canvas` (ADR-0020): lista serializable
+// (JSON en update-props — no requiere cambio de ABI). Replay 1:1 en
+// CanvasRenderingContext2D (web), android.graphics.Canvas (Platform
+// Views) y Skia (opt-in, renderer del árbol completo — gate propio).
+//
+// CONTRATO: cada comando lleva su pintura (fill/stroke/lineWidth) —
+// sin estado ambiente entre comandos, replay determinista. save/
+// restore y transforms sí mutan el estado del contexto (son la forma
+// de componer transformaciones sin exponer matrices).
+export type CanvasCmd =
+    | { op: "clear"; color?: string }                 // fondo entero
+    | { op: "rect"; x: number; y: number; w: number; h: number; radius?: number; fill?: string; stroke?: string; lineWidth?: number }
+    | { op: "circle"; x: number; y: number; r: number; fill?: string; stroke?: string; lineWidth?: number }
+    | { op: "line"; x1: number; y1: number; x2: number; y2: number; stroke?: string; lineWidth?: number }
+    | { op: "path"; d: string; fill?: string; stroke?: string; lineWidth?: number }  // d = SVG path data
+    | { op: "text"; text: string; x: number; y: number; color?: string; size?: number; font?: string; align?: "left" | "center" | "right" }
+    | { op: "save" } | { op: "restore" }
+    | { op: "translate"; x: number; y: number }
+    | { op: "rotate"; deg: number }                   // grados (no rad)
+    | { op: "scale"; x: number; y?: number };
+
 /** Validación runtime en el lado embebido (stand-in del linter de Capa 7). */
 export const STRICT_FLEXBOX_KEYS: ReadonlySet<string> = new Set<string>([
     "width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight",

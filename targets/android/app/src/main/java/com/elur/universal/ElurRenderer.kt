@@ -451,7 +451,7 @@ class ElurRenderer(
                     "slider" -> android.widget.SeekBar(container.context)
                     "image" -> android.widget.ImageView(container.context)
                     "list" -> FrameLayout(container.context)
-                    "canvas" -> FrameLayout(container.context) // Skia path: Phase 1 (ADR-0009)
+                    "canvas" -> ElurCanvasView(container.context) // draw-list (ADR-0020)
                     "scroll-view" ->
                             android.widget.ScrollView(container.context).apply {
                                 isFillViewport = true
@@ -610,6 +610,11 @@ class ElurRenderer(
                                 value.toString().toIntOrNull() ?: 100
                 "src" -> loadImage(view as? android.widget.ImageView, value.toString())
                 "url" -> (view as? android.webkit.WebView)?.loadUrl(value.toString())
+                "draw" ->
+                        (view as? ElurCanvasView)?.let {
+                            // draw-list (ADR-0020): JSONArray de comandos
+                            if (value is org.json.JSONArray) it.setCommands(value)
+                        }
                 "shell" -> materializeShell(value)
             }
         }

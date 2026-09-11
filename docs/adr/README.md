@@ -23,3 +23,4 @@ maestro §A.3.1.
 | ADR-0017 | Encoder nativo del Display List (flushOps/encodeOps) | Resuelto (Phase 1) |
 | ADR-0018 | Árbol Yoga único en C++ (P1-TREE, op 17 en uso) | Resuelto (Phase 1) |
 | ADR-0019 | SSR universal + hidratación por data-elur-id | Resuelto (Phase 1 · §1.5) |
+| ADR-0020 | canvas draw-list serializable (Skia opt-in) | Resuelto (Phase 1 · §1.2) |
