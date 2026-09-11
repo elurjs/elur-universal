@@ -66,7 +66,26 @@ interface ReconcilerContext {
     listState: Map<number, { keys: string[]; keyToId: Map<string, number> }>;
     /** Contador de IDs para items de listas */
     listItemCounter: number;
+    /** Animaciones worklet vivas por nodo — cancelan en destroy/dispose. */
+    workletAnims: Map<number, { cancel(): void }>;
 }
+
+// Driver de worklets inyectado por animations/ (ADR-0025) — reconciler
+// no puede importar Capa 6. El prop `animate={{worklet, timing}}` no
+// cruza el wire: un Worklet no es JSON-serializable; el reconciler lo
+// conduce localmente y lo ata al ciclo de vida del nodo.
+export type WorkletDriverFn = (
+    wk: unknown, timing?: unknown,
+) => { cancel(): void; finished?: Promise<void> } | undefined;
+let workletDriver: WorkletDriverFn | undefined;
+export function setWorkletDriver(d: WorkletDriverFn | undefined): void {
+    workletDriver = d;
+}
+
+const isWorkletAnimate = (v: unknown): v is { worklet: unknown; timing?: unknown } =>
+    typeof v === "object" && v !== null &&
+    typeof (v as { worklet?: unknown }).worklet === "object" &&
+    (v as { worklet: { __isWorklet?: boolean } }).worklet.__isWorklet === true;
 
 // Funciones compartidas (antes duplicadas en web.ts y elurApp.js)
 
@@ -398,6 +417,16 @@ function renderNode(
                         ctx.disposes.push(dispose);
                     }
                 }
+            } else if (key === "animate" && isWorkletAnimate(value)) {
+                // ADR-0025: {worklet, timing} se conduce local con el
+                // runner instalado; nunca se emite por update-props.
+                const handle = workletDriver?.(value.worklet, value.timing);
+                if (handle) {
+                    // finished rechaza en cancel — el reconciler posee el
+                    // handle, nadie más observa la promesa.
+                    handle.finished?.catch(() => { });
+                    ctx.workletAnims.set(id, handle);
+                }
             } else {
                 staticProps[key] = value;
             }
@@ -473,6 +502,7 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         idPrefix: options.idPrefix ?? "",
         listState: new Map(),
         listItemCounter: 1000, // IDs de items empiezan en 1000 para no chocar con IDs del IR
+        workletAnims: new Map(),
     };
 
     // Render pass: walk del IR. Los effects se registran y emiten,
@@ -487,6 +517,8 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         dispose: () => {
             for (const d of ctx.disposes) d();
             ctx.disposes.length = 0;
+            for (const h of ctx.workletAnims.values()) h.cancel();
+            ctx.workletAnims.clear();
         },
 
         detachFromParent: (nodeId: string) => {
@@ -509,6 +541,8 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         destroyNode: (nodeId: string) => {
             const id = ctx.idMap.get(ctx.idPrefix + nodeId);
             if (id !== undefined) {
+                ctx.workletAnims.get(id)?.cancel();
+                ctx.workletAnims.delete(id);
                 ctx.emit({ op: "delete-node", id });
             }
         },

@@ -97,5 +97,26 @@ h(4);
 pump(16);
 assert(got.length === 2 && got[1] === 4, "coalesce: siguiente frame entrega de nuevo");
 
+// animate={worklet,timing}: el reconciler lo conduce local (el driver se
+// instala manual — en la app lo hace el import del módulo animations)
+setWorkletDriver(function (wk, t) { return animate(wk, t); });
+var sx = signal(0);
+var wk5 = worklet(function (t) { sx.value = t; }, { signals: { sx: sx } });
+var ops5 = [];
+createReconciler({
+    ir: {
+        version: 4,
+        root: { type: "box", props: { animate: { worklet: wk5, timing: { duration: 100 } } } },
+        handlers: {},
+    },
+    signals: { sx: sx },
+    emit: function (op) { ops5.push(op); },
+});
+var conAnim = ops5.filter(function (o) { return o.op === "update-props"; })
+    .some(function (o) { return o.changedProps && "animate" in o.changedProps; });
+assert(!conAnim, "animate worklet NO viaja por update-props");
+pump(16); pump(16);
+assert(sx.value > 0, "animate prop: worklet conduciendo tras mount");
+
 console.log("[parity] worklet: " + passed + " passed, " + failed + " failed");
 if (failed > 0) { throw new Error("parity failed"); }

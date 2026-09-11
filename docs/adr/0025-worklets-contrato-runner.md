@@ -59,10 +59,17 @@ animate(drift, { duration: 300, easing: 'easeOut' });
   el evento nunca se pierde). El payload en `MainThreadRunner` es el
   evento nativo tal cual (mismo contexto); `UIThreadRunner` marshaleará
   un payload saneado.
-- `animate(worklet, timing)` es la API standalone (§6.1 del doc). La
-  variante *prop* `animate=${{worklet, timing}}` queda diferida: su
-  consumidor real es el UIThreadRunner (el spec viaja por `update-props`
-  como JSON — sin ABI bump cuando aterrice).
+- `animate(worklet, timing)` es la API standalone (§6.1 del doc).
+- `animate=${{worklet, timing}}` como **prop** — el reconciler detecta
+  la forma estructuralmente (`__isWorklet`), la conduce con el runner
+  instalado via `workletDriver` inyectado (misma razón de capas:
+  reconciler no importa Capa 6) y **nunca la emite por `update-props`**
+  — un Worklet no es JSON. Ciclo de vida: arranca al crear el nodo,
+  cancela en `destroyNode`/`dispose` (el `.finished` rechazado se
+  absorbe internamente — nadie más observa el handle). El spec
+  serializable `{src, capture, timing}` por wire queda para
+  `UIThreadRunner` — cuando el worklet deba evaluarse en el contexto
+  UI remoto, ahí sí viaja como JSON (sin ABI bump).
 - `withSpring(signal, to, config)` — segundo driver del contrato:
   física por frame (semi-implicit Euler, `dt` real del frame source
   con clamp de 64ms) sobre un signal numérico. El signal alimenta los

@@ -11,6 +11,7 @@ import {
     worklet, isWorklet, animate, withSpring, createMainThreadRunner,
     setWorkletRunner, toWorkletSpec,
 } from "../../src/animations";
+import type { DisplayOp } from "../../src/transport/format";
 import type { Worklet } from "../../src/animations";
 
 /** Frame source manual: pump() dispara un tick con `now` controlado. */
@@ -234,5 +235,61 @@ describe("@evento.worklet (ui``)", () => {
         const h = handlers[ir.root.events!.press.handler];
         h(); h();
         expect(n).toBe(2);
+    });
+});
+
+describe("animate={{worklet, timing}} (ADR-0025)", () => {
+    it("el prop conduce el worklet local y no cruza el wire", () => {
+        const frames = manualFrames();
+        setWorkletRunner(createMainThreadRunner(frames.request));
+        try {
+            const x = signal(0);
+            const wk = worklet((t) => { x.value = t; }, { signals: { x } });
+            const ops: DisplayOp[] = [];
+            const { document: ir, signals } =
+                ui`<box animate=${{ worklet: wk, timing: { duration: 100 } }}/>`;
+            const rec = createReconciler({ ir, signals, emit: (op: DisplayOp) => ops.push(op) } as never);
+            // el prop NO viaja: ningún update-props lleva el Worklet
+            const up = ops.filter((o) => o.op === "update-props");
+            expect(up.every((o: any) => !("animate" in (o.changedProps ?? {})))).toBe(true);
+            frames.pump(16); frames.pump(16);
+            expect(x.value).toBeGreaterThan(0);          // conduciendo
+            rec.dispose();
+            frames.pump(16); frames.pump(16);
+            const frozen = x.value;
+            frames.pump(16); frames.pump(16);
+            expect(x.value).toBe(frozen);                // dispose canceló
+        } finally {
+            setWorkletRunner(undefined);
+        }
+    });
+
+    it("destroyNode cancela la animación del nodo", () => {
+        const frames = manualFrames();
+        setWorkletRunner(createMainThreadRunner(frames.request));
+        try {
+            const x = signal(0);
+            const wk = worklet((t) => { x.value = t; });
+            const { document: ir, signals } =
+                ui`<box animate=${{ worklet: wk, timing: { duration: 1000 } }}/>`;
+            const rec = createReconciler({ ir, signals, emit: () => { } } as never);
+            frames.pump(16); frames.pump(16);
+            expect(x.value).toBeGreaterThan(0);
+            rec.destroyNode(String(ir.root.id ?? "auto-1"));
+            const frozen = x.value;
+            frames.pump(16); frames.pump(16);
+            expect(x.value).toBe(frozen);
+        } finally {
+            setWorkletRunner(undefined);
+        }
+    });
+
+    it("AnimationSpec normal (keyframes) sigue viajando por update-props", () => {
+        const spec = { keyframes: [{ opacity: 0 }, { opacity: 1 }], duration: 200 };
+        const { document: ir, signals } = ui`<box animate=${spec}/>`;
+        const ops: DisplayOp[] = [];
+        createReconciler({ ir, signals, emit: (op: DisplayOp) => ops.push(op) } as never);
+        const up = ops.find((o) => o.op === "update-props") as any;
+        expect(up?.changedProps?.animate).toBe(spec);
     });
 });
