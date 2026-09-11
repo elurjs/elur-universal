@@ -4,7 +4,7 @@
 import type { Signal } from "@elurjs/core/signals";
 
 /** Versión del contrato IR. Bumpear con cada cambio de schema (ADR). */
-export const IR_VERSION = 2;
+export const IR_VERSION = 3;
 
 export type IRDocument = {
     irVersion: number;                                  // siempre presente; == IR_VERSION
@@ -146,6 +146,15 @@ export type CanvasCmd =
     | { op: "translate"; x: number; y: number }
     | { op: "rotate"; deg: number }                   // grados (no rad)
     | { op: "scale"; x: number; y?: number };
+
+// Props de text-input (ADR-0021) — vocabulario neutral de intención:
+// cada backend mapea al atributo/flag nativo (type+inputmode en web,
+// InputType/imeOptions/autofillHints en Android).
+export type KeyboardType =
+    | "default" | "email" | "number" | "decimal" | "phone" | "url" | "password";
+export type EnterKey = "done" | "go" | "next" | "search" | "send";
+/** `selection` = write-only: fija caret/rango programáticamente. */
+export type SelectionRange = { start: number; end: number };
 
 /** Validación runtime en el lado embebido (stand-in del linter de Capa 7). */
 export const STRICT_FLEXBOX_KEYS: ReadonlySet<string> = new Set<string>([

@@ -2,6 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { signal } from "@elurjs/core/signals";
 import { ui } from "../../src/ir/ui";
+import { IR_VERSION } from "../../src/ir/schema";
 import { createReconciler } from "../../src/reconciler/reconciler";
 import type { DisplayOp } from "../../src/transport/format";
 
@@ -17,7 +18,7 @@ describe("ui`` template → IRDocument", () => {
             </column>
         `;
 
-        expect(document.irVersion).toBe(2);
+        expect(document.irVersion).toBe(IR_VERSION);
         expect(document.root.type).toBe("column");
         expect(document.root.style).toEqual({ gap: 12, padding: 16 });
 

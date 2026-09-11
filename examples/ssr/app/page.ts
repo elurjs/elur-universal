@@ -47,7 +47,9 @@ export default function Home({ data, router }: {
             <row style=${{ gap: 8 }}>
                 <text-input placeholder="nuevo item (server action)"
                     value=${draft}
-                    @input=${(e: any) => { draft.value = e?.target?.value ?? ""; }}/>
+                    enterkey="send" maxlength=${40}
+                    @input=${(e: any) => { draft.value = e?.target?.value ?? e ?? ""; }}
+                    @select=${(e: any) => { /* ADR-0021: {start,end} */ }}/>
                 <button @press=${add}><text>Añadir</text></button>
             </row>
             <column>${repeat({

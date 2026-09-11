@@ -14,6 +14,7 @@ export type UniversalEvent =
     | "scroll"         // scroll continuo (continuous)
     | "input"          // texto por keystroke (IME composition-safe, ADR-0007)
     | "change"         // valor confirmado (blur/enter/toggle)
+    | "select"         // selección de texto cambió — payload "start,end" (ADR-0021)
     | "submit";        // submit de formulario / acción principal
 
 /** Clase por defecto si EventBinding.class no se declara. */
@@ -29,5 +30,6 @@ export const EVENT_DEFAULT_CLASS: Record<UniversalEvent, "discrete" | "continuou
     scroll: "continuous",
     input: "continuous",
     change: "discrete",
+    select: "discrete",
     submit: "discrete",
 };

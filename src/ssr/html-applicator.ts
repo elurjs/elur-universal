@@ -143,6 +143,18 @@ export function createHtmlApplicator() {
                     } else if (k === "value") {
                         // input/textarea: atributo value (estado inicial SSR)
                         n.attrs["value"] = String(v ?? "");
+                    } else if (k === "keyboard") {
+                        // ADR-0021: intención → type + inputmode semánticos
+                        const t: Record<string, string> = { email: "email", number: "number", decimal: "text", phone: "tel", url: "url", password: "password" };
+                        n.attrs["type"] = t[String(v)] ?? "text";
+                        const im: Record<string, string> = { decimal: "decimal", number: "numeric", phone: "tel", email: "email", url: "url" };
+                        if (im[String(v)]) n.attrs["inputmode"] = im[String(v)];
+                    } else if (k === "autocomplete") {
+                        n.attrs["autocomplete"] = String(v);
+                    } else if (k === "enterkey") {
+                        n.attrs["enterkeyhint"] = String(v);
+                    } else if (k === "maxlength") {
+                        n.attrs["maxlength"] = String(v);
                     } else if (v == null) {
                         delete n.attrs[k];
                     } else if (typeof v === "boolean") {

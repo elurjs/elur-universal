@@ -171,6 +171,7 @@ function mapEvent(event: string): string {
         blur: "blur",
         input: "input",
         contextMenu: "contextmenu",
+        select: "select",
         pan: "pointerdown", // simplificado para la PoC
     };
     return map[event] ?? event;
@@ -391,6 +392,24 @@ function applyDisplayOp(
                         // ya aplicado arriba (swap de tag)
                     } else if (key === "draw" && el instanceof HTMLCanvasElement) {
                         replayCanvas(el, value);
+                    } else if (key === "keyboard" && el instanceof HTMLInputElement) {
+                        // ADR-0021: intención → type + inputmode
+                        const t = { email: "email", number: "number", decimal: "text", phone: "tel", url: "url", password: "password", default: "text" } as Record<string, string>;
+                        el.type = t[String(value)] ?? "text";
+                        const im = { decimal: "decimal", number: "numeric", phone: "tel", email: "email", url: "url" } as Record<string, string>;
+                        if (im[String(value)]) el.setAttribute("inputmode", im[String(value)]);
+                        else el.removeAttribute("inputmode");
+                    } else if (key === "autocomplete" && el instanceof HTMLInputElement) {
+                        el.setAttribute("autocomplete", String(value));
+                    } else if (key === "enterkey" && el instanceof HTMLInputElement) {
+                        el.setAttribute("enterkeyhint", String(value));
+                    } else if (key === "maxlength" && el instanceof HTMLInputElement) {
+                        el.maxLength = Number(value) || -1;
+                    } else if (key === "selection" && el instanceof HTMLInputElement) {
+                        const sel = value as { start?: number; end?: number } | null;
+                        if (sel && typeof sel.start === "number") {
+                            el.setSelectionRange(sel.start, sel.end ?? sel.start);
+                        }
                     } else if (key === "shell") {
                         materializeShell(el, value as { kind?: string; tabs?: Array<{ id: string; label: string }> }, handlers);
                     } else if (key === "placeholder") {

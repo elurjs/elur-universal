@@ -441,7 +441,7 @@ class ElurRenderer(
                     "text" -> TextView(container.context).apply { textSize = 24f }
                     "button" -> Button(container.context)
                     "text-input" ->
-                            EditText(container.context).apply {
+                            ElurEditText(container.context).apply {
                                 textSize = 16f
                                 // Guard contra loop infinito: cuando JS envía update-props(value),
                                 // no queremos re-disparar onInput
@@ -614,6 +614,79 @@ class ElurRenderer(
                         (view as? ElurCanvasView)?.let {
                             // draw-list (ADR-0020): JSONArray de comandos
                             if (value is org.json.JSONArray) it.setCommands(value)
+                        }
+                "keyboard" ->
+                        (view as? EditText)?.inputType =
+                                when (value.toString()) {
+                                    // ADR-0021: intención → InputType flags
+                                    "email" ->
+                                            android.text.InputType.TYPE_CLASS_TEXT or
+                                                    android.text.InputType
+                                                            .TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                                    "number" -> android.text.InputType.TYPE_CLASS_NUMBER
+                                    "decimal" ->
+                                            android.text.InputType.TYPE_CLASS_NUMBER or
+                                                    android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                                    "phone" -> android.text.InputType.TYPE_CLASS_PHONE
+                                    "url" ->
+                                            android.text.InputType.TYPE_CLASS_TEXT or
+                                                    android.text.InputType.TYPE_TEXT_VARIATION_URI
+                                    "password" ->
+                                            android.text.InputType.TYPE_CLASS_TEXT or
+                                                    android.text.InputType
+                                                            .TYPE_TEXT_VARIATION_PASSWORD
+                                    else -> android.text.InputType.TYPE_CLASS_TEXT
+                                }
+                "autocomplete" ->
+                        (view as? EditText)?.let { et ->
+                            // ADR-0021: token → autofillHints (off/none desactiva)
+                            val token = value.toString()
+                            if (token == "off" || token == "none") {
+                                et.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+                            } else {
+                                et.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+                                et.setAutofillHints(
+                                        when (token) {
+                                            "email" -> View.AUTOFILL_HINT_EMAIL_ADDRESS
+                                            "username" -> View.AUTOFILL_HINT_USERNAME
+                                            "current-password", "password" ->
+                                                    View.AUTOFILL_HINT_PASSWORD
+                                            "tel", "phone" -> View.AUTOFILL_HINT_PHONE
+                                            "name" -> View.AUTOFILL_HINT_NAME
+                                            "postal-address", "postalAddress" ->
+                                                    View.AUTOFILL_HINT_POSTAL_ADDRESS
+                                            else -> token
+                                        }
+                                )
+                            }
+                        }
+                "enterkey" ->
+                        (view as? EditText)?.imeOptions =
+                                when (value.toString()) {
+                                    // ADR-0021: intención → IME_ACTION
+                                    "go" -> android.view.inputmethod.EditorInfo.IME_ACTION_GO
+                                    "next" -> android.view.inputmethod.EditorInfo.IME_ACTION_NEXT
+                                    "search" ->
+                                            android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                                    "send" -> android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+                                    else -> android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                                }
+                "maxlength" ->
+                        (view as? EditText)?.filters =
+                                arrayOf(
+                                        android.text.InputFilter.LengthFilter(
+                                                value.toString().toIntOrNull() ?: Int.MAX_VALUE
+                                        )
+                                )
+                "selection" ->
+                        (view as? EditText)?.let { et ->
+                            // ADR-0021 write-only: {"start":n,"end":m}
+                            (value as? org.json.JSONObject)?.let { sel ->
+                                et.setSelection(
+                                        sel.optInt("start"),
+                                        sel.optInt("end", sel.optInt("start"))
+                                )
+                            }
                         }
                 "shell" -> materializeShell(value)
             }
@@ -791,6 +864,13 @@ class ElurRenderer(
                 val sw = views[id] as? android.widget.Switch ?: return
                 sw.setOnCheckedChangeListener { _, isChecked ->
                     bridge.callHandlerWithString(handler, isChecked.toString())
+                    scheduleFrameCallback()
+                }
+            }
+            "select" -> {
+                // ADR-0021: selección de texto → payload "start,end"
+                (views[id] as? ElurEditText)?.onSelect = { payload ->
+                    bridge.callHandlerWithString(handler, payload)
                     scheduleFrameCallback()
                 }
             }
