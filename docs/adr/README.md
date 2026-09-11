@@ -27,3 +27,4 @@ maestro §A.3.1.
 | ADR-0021 | text-input completo + evento `select` | Resuelto (Phase 1 · §1.3) |
 | ADR-0022 | deep links: `__elur_deeplink` → router.push | Resuelto (Phase 1 · §1.3) |
 | ADR-0023 | prop `animate` declarativo serializable → WAAPI/ViewPropertyAnimator | Resuelto parcial (Phase 1.5 — exit/worklets pendiente) |
+| ADR-0024 | estilos reactivos por clave + vocabulario `StyleKey` expandido | Resuelto (Phase 1 · IR_VERSION 4) |

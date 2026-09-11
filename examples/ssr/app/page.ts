@@ -24,6 +24,16 @@ export default function Home({ data, router }: {
         ];
     });
 
+    // Estilo reactivo (ADR-0024): color+peso del contador bound a un
+    // signal derivado — update-style parcial por clave al cruzar el umbral.
+    const hotColor = signal("#0f172a");
+    const hotWeight = signal("normal");
+    effect(() => {
+        const hot = count.value >= 3;
+        hotColor.value = hot ? "#e11d48" : "#0f172a";
+        hotWeight.value = hot ? "bold" : "normal";
+    });
+
     const add = async () => {
         const res = await callAction(
             "addItem",
@@ -39,7 +49,8 @@ export default function Home({ data, router }: {
     return ui`
         <column style=${{ padding: 24, gap: 12 }}>
             <text as="h1">Elur SSR universal</text>
-            <text>Contador: ${count}</text>
+            <text style=${{ color: hotColor, fontWeight: hotWeight, fontSize: 18 }}>
+                Contador: ${count} (≥3 → rojo/bold reactivo)</text>
             <button @press=${() => { count.value++; }}>
                 <text>+1 (hidrata y sigue)</text>
             </button>

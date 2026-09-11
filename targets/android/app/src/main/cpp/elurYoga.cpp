@@ -229,6 +229,28 @@ void yogaSetStyle(
             n, str == "absolute" ? YGPositionTypeAbsolute : YGPositionTypeRelative);
     } else if (key == "top" || key == "bottom" || key == "left" || key == "right") {
         YGNodeStyleSetPosition(n, edgeOf(key), v);
+    } else if (key == "flexWrap") {
+        YGNodeStyleSetFlexWrap(n, str == "wrap" ? YGWrapWrap : YGWrapNoWrap);
+    } else if (key == "alignSelf") {
+        if (str == "center") YGNodeStyleSetAlignSelf(n, YGAlignCenter);
+        else if (str == "flex-start") YGNodeStyleSetAlignSelf(n, YGAlignFlexStart);
+        else if (str == "flex-end") YGNodeStyleSetAlignSelf(n, YGAlignFlexEnd);
+        else if (str == "stretch") YGNodeStyleSetAlignSelf(n, YGAlignStretch);
+        else if (str == "baseline") YGNodeStyleSetAlignSelf(n, YGAlignBaseline);
+    } else if (key == "flexBasis") {
+        YGNodeStyleSetFlexBasis(n, v);
+    } else if (key == "minWidth") {
+        YGNodeStyleSetMinWidth(n, v);
+    } else if (key == "maxWidth") {
+        YGNodeStyleSetMaxWidth(n, v);
+    } else if (key == "minHeight") {
+        YGNodeStyleSetMinHeight(n, v);
+    } else if (key == "maxHeight") {
+        YGNodeStyleSetMaxHeight(n, v);
+    } else if (key == "display") {
+        // "none" colapsa el nodo del layout (GONE visual va en Kotlin)
+        YGNodeStyleSetDisplay(
+            n, str == "none" ? YGDisplayNone : YGDisplayFlex);
     } else {
         return;  // estilo visual (color, fontSize…) — no afecta layout
     }

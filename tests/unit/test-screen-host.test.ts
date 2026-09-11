@@ -324,7 +324,7 @@ describe("screen-host + router end-to-end (web)", () => {
         await tick();
         // Entry destruido al pop → el nuevo factory recibe… undefined
         // (el snapshot vivía en el entry anterior, no en la URL).
-        expect(seen.at(-1)).toBeUndefined();
+        expect(seen[seen.length - 1]).toBeUndefined();
 
         container.remove();
         host.dispose();

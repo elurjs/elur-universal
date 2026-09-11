@@ -124,11 +124,11 @@ describe("transiciones nav-* en web", () => {
         // A re-insertado como overlay absoluto + animado hacia -30%
         expect(a.parentNode).toBe(shell);
         expect(a.style.position).toBe("absolute");
-        const [aFrames] = aAnim.mock.calls[0];
-        expect(aFrames[1].transform).toContain("translateX(-30%)");
+        const aFrames = (aAnim.mock.calls as unknown as [Array<Record<string, string>>][])[0][0];
+        expect(aFrames[1]?.transform).toContain("translateX(-30%)");
         // B animado desde la derecha
-        const [bFrames] = bAnim.mock.calls[0];
-        expect(bFrames[0].transform).toContain("translateX(100%)");
+        const bFrames = (bAnim.mock.calls as unknown as [Array<Record<string, string>>][])[0][0];
+        expect(bFrames[0]?.transform).toContain("translateX(100%)");
     });
 
     it("nav-push sin detach previo → solo anima la entrante (primer mount)", () => {

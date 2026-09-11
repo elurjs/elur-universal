@@ -145,7 +145,19 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
     const setAttr = (v: unknown) => {
         const n = node as IRNode;
         if (attrName === "style") {
-            n.style = v as IRNode["style"];
+            // Per-key signals: style=${{ color: sig }} → binding por
+            // clave (update-style reactivo parcial — igual que props).
+            if (v && typeof v === "object" && !isSignal(v)) {
+                const out: Record<string, unknown> = {};
+                for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+                    out[k] = isSignal(val)
+                        ? ({ kind: "signal", signal: regSignal(val) } satisfies Binding)
+                        : val;
+                }
+                n.style = out as IRNode["style"];
+            } else {
+                n.style = v as IRNode["style"];
+            }
         } else if (attrName === "id") {
             n.id = String(v);
         } else if (attrName.startsWith("@")) {

@@ -636,7 +636,8 @@ class ElurRenderer(
     }
 
     private fun updateText(id: Int, value: String) {
-        (views[id] as? TextView)?.text = value
+        val tv = views[id] as? TextView ?: return
+        tv.text = textTransforms[id]?.let { applyTransform(value, it) } ?: value
     }
 
     private fun updateProps(id: Int, props: Map<String, Any>) {
@@ -830,47 +831,171 @@ class ElurRenderer(
     // Las props geométricas (flex*, padding, margin, width…) ya no se
     // aplican aquí: las procesa el árbol Yoga en C++ observando la op
     // update-style. Este método solo aplica estilos visuales al View.
+    // ADR-0024: colores llegan como Number empaquetado o string CSS
+    // ("#rgb"/"#rrggbb"/"#aarrggbb"/nombre). parseColor cubre ambos.
+    private fun parseElurColor(value: Any?, fallback: Int): Int {
+        return when (value) {
+            is Number -> value.toInt()
+            is String ->
+                    try {
+                        android.graphics.Color.parseColor(value)
+                    } catch (e: IllegalArgumentException) {
+                        fallback
+                    }
+            else -> fallback
+        }
+    }
+
     private fun updateStyle(id: Int, style: Map<String, Any>) {
         val view = views[id] ?: return
+        val density = container.context.resources.displayMetrics.density
         for ((key, value) in style) {
             when (key) {
                 "backgroundColor" -> {
-                    val color = (value as? Number)?.toInt() ?: 0xFF000000.toInt()
-                    view.setBackgroundColor(color)
+                    applyBackground(view, style)
                 }
                 "color" -> {
-                    val color = (value as? Number)?.toInt() ?: 0xFF000000.toInt()
+                    val color = parseElurColor(value, 0xFF000000.toInt())
                     when (view) {
                         is TextView -> view.setTextColor(color)
                         is Button -> view.setTextColor(color)
                     }
                 }
                 "fontSize" -> {
-                    val size = (value as? Number)?.toFloat() ?: 14f
+                    val size =
+                            (value as? Number)?.toFloat()
+                                    ?: value.toString().replace("px", "").toFloatOrNull() ?: 14f
                     when (view) {
                         is TextView -> view.textSize = size
                         is Button -> view.textSize = size
                     }
                 }
-                "borderRadius" -> {
-                    // Will be applied together with backgroundColor via GradientDrawable
-                    applyRoundedBackground(view, style)
+                "fontWeight" -> {
+                    val bold =
+                            value.toString() == "bold" ||
+                                    (value as? Number)?.toInt()?.let { it >= 600 } == true
+                    (view as? TextView)?.setTypeface(
+                            view.typeface,
+                            if (bold) android.graphics.Typeface.BOLD
+                            else android.graphics.Typeface.NORMAL
+                    )
+                }
+                "fontStyle" -> {
+                    val italic = value.toString() == "italic"
+                    (view as? TextView)?.setTypeface(
+                            view.typeface,
+                            if (italic) android.graphics.Typeface.ITALIC
+                            else android.graphics.Typeface.NORMAL
+                    )
+                }
+                "fontFamily" -> {
+                    (view as? TextView)?.typeface =
+                            android.graphics.Typeface.create(
+                                    value.toString(),
+                                    view.typeface?.style ?: android.graphics.Typeface.NORMAL
+                            )
+                }
+                "textAlign" -> {
+                    val g =
+                            when (value.toString()) {
+                                "center" -> android.view.Gravity.CENTER_HORIZONTAL
+                                "right", "end" -> android.view.Gravity.END
+                                else -> android.view.Gravity.START
+                            }
+                    (view as? TextView)?.gravity = g
+                }
+                "textDecoration" -> {
+                    val flags =
+                            when (value.toString()) {
+                                "underline" -> android.graphics.Paint.UNDERLINE_TEXT_FLAG
+                                "line-through" -> android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
+                                else -> 0
+                            }
+                    (view as? TextView)?.let {
+                        it.paintFlags =
+                                (it.paintFlags and
+                                        (android.graphics.Paint.UNDERLINE_TEXT_FLAG or
+                                                        android.graphics.Paint
+                                                                .STRIKE_THRU_TEXT_FLAG)
+                                                .inv()) or flags
+                    }
+                }
+                "lineHeight" -> {
+                    // unitless → multiplicador (misma semántica que CSS)
+                    (view as? TextView)?.setLineSpacing(0f, (value as? Number)?.toFloat() ?: 1f)
+                }
+                "textTransform" -> {
+                    textTransforms[id] = value.toString()
+                    // re-aplicar sobre el texto actual
+                    (view as? TextView)?.let {
+                        it.text = applyTransform(it.text.toString(), value.toString())
+                    }
+                }
+                "borderRadius", "borderWidth", "borderColor" -> {
+                    // Se aplican juntos con backgroundColor via GradientDrawable
+                    applyBackground(view, style)
                 }
                 "opacity" -> {
-                    val opacity = (value as? Number)?.toFloat() ?: 1f
+                    val opacity =
+                            (value as? Number)?.toFloat() ?: value.toString().toFloatOrNull() ?: 1f
                     view.alpha = opacity
+                }
+                "display" -> {
+                    view.visibility = if (value.toString() == "none") View.GONE else View.VISIBLE
+                }
+                "overflow" -> {
+                    val clip = value.toString() == "hidden"
+                    (view as? ViewGroup)?.let {
+                        it.clipChildren = clip
+                        it.clipToPadding = clip
+                    }
+                }
+                "boxShadow" -> {
+                    // Aproximación: elevation = max(blur, offsetY) del string
+                    // CSS "0 2px 8px rgba(...)" → dp. Sombras con color real
+                    // requieren outline provider — fuera del vocabulario MVP.
+                    val nums =
+                            Regex("-?\\d+(\\.\\d+)?px?")
+                                    .findAll(value.toString())
+                                    .map { it.value.replace("px", "").toFloat() }
+                                    .toList()
+                    view.elevation = (nums.maxOrNull() ?: 0f) * density
+                }
+                "objectFit" -> {
+                    (view as? android.widget.ImageView)?.scaleType =
+                            when (value.toString()) {
+                                "cover" -> android.widget.ImageView.ScaleType.CENTER_CROP
+                                "contain" -> android.widget.ImageView.ScaleType.FIT_CENTER
+                                "fill" -> android.widget.ImageView.ScaleType.FIT_XY
+                                else -> android.widget.ImageView.ScaleType.FIT_CENTER
+                            }
                 }
             }
         }
     }
 
-    private fun applyRoundedBackground(view: View, style: Map<String, Any>) {
-        val bgColor = (style["backgroundColor"] as? Number)?.toInt() ?: 0xFF000000.toInt()
-        val radius = (style["borderRadius"] as? Number)?.toFloat() ?: 0f
+    private val textTransforms = mutableMapOf<Int, String>()
+
+    private fun applyTransform(text: String, transform: String): String {
+        return when (transform) {
+            "uppercase" -> text.uppercase()
+            "lowercase" -> text.lowercase()
+            "capitalize" ->
+                    text.split(" ").joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
+            else -> text
+        }
+    }
+
+    private fun applyBackground(view: View, style: Map<String, Any>) {
         val density = container.context.resources.displayMetrics.density
+        val bgColor = parseElurColor(style["backgroundColor"], 0)
+        val radius = (style["borderRadius"] as? Number)?.toFloat() ?: 0f
+        val bWidth = (style["borderWidth"] as? Number)?.toFloat() ?: 0f
+        val bColor = parseElurColor(style["borderColor"], 0)
         val drawable = GradientDrawable()
         drawable.setColor(bgColor)
         drawable.cornerRadius = radius * density
+        if (bWidth > 0f) drawable.setStroke((bWidth * density).toInt(), bColor)
         view.background = drawable
     }
 

@@ -10,7 +10,7 @@
 // El backend decide qué hacer con cada op.
 
 import { effect, type Signal } from "@elurjs/core/signals";
-import type { Binding, IRDocument, IRNode } from "../ir/schema";
+import type { Binding, IRDocument, IRNode, Style } from "../ir/schema";
 import { type DisplayOp, type IdMap, createIdMap, toId } from "../transport/format";
 
 // Tipos públicos
@@ -334,9 +334,39 @@ function renderNode(
         ctx.nodeParents.set(id, parentId);
     }
 
-    // Estilo
+    // Estilo — valores con binding {kind:"signal"} → update-style
+    // reactivo parcial por clave (mismo mecanismo que props, §ADR-0023
+    // extiende la semántica: cualquier StyleKey puede ser reactiva).
     if (node.style) {
-        ctx.emit({ op: "update-style", id, style: node.style });
+        const staticStyle: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(node.style)) {
+            const b = value as { kind?: string; signal?: string } | null;
+            if (b && typeof b === "object" && b.kind === "signal" && b.signal) {
+                const sig = ctx.signals[b.signal];
+                if (sig) {
+                    staticStyle[key] = sig.value;
+                    const sigName = b.signal;
+                    const styleKey = key;
+                    const nodeId = id;
+                    const dispose = effect(() => {
+                        const s = ctx.signals[sigName];
+                        if (s) {
+                            s.value; // suscribirse
+                            ctx.emit({
+                                op: "update-style", id: nodeId,
+                                style: { [styleKey]: s.value } as Style,
+                            });
+                        }
+                    });
+                    ctx.disposes.push(dispose);
+                }
+            } else {
+                staticStyle[key] = value;
+            }
+        }
+        if (Object.keys(staticStyle).length > 0) {
+            ctx.emit({ op: "update-style", id, style: staticStyle as Style });
+        }
     }
 
     // Props (placeholder, value, etc.) — soporte para text-input y otros

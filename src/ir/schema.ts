@@ -4,7 +4,7 @@
 import type { Signal } from "@elurjs/core/signals";
 
 /** Versión del contrato IR. Bumpear con cada cambio de schema (ADR). */
-export const IR_VERSION = 3;
+export const IR_VERSION = 4;
 
 export type IRDocument = {
     irVersion: number;                                  // siempre presente; == IR_VERSION
@@ -22,7 +22,7 @@ export type IRNode = {
     props?: Record<string, unknown | Binding>;
 
     // Estilo portable strict-flexbox. Solo props escritas; el backend resuelve shorthands (A.6.2).
-    style?: Style;
+    style?: StyleInput;
 
     children?: IRNode[];
 
@@ -107,6 +107,15 @@ export type HandlerDescriptor = {
 // Style — keys tipadas (decisión M0.2: autocompletado + compile-time),
 // serialización = solo props escritas (A.6.2). El set runtime valida
 // en el lado embebido mientras no exista el linter (Capa 7).
+// ADR-0024: el vocabulario crece con las claves ya implementadas en los
+// backends (opacity, position+edges, display, overflow, fontFamily,
+// fontStyle, textTransform, boxShadow, objectFit). Unidades: number =
+// unidad lógica (px web / dp Android, density-aware en Yoga); string =
+// valor CSS en web y, para claves de color, Color.parseColor en Android
+// ("#rgb"/"#rrggbb"/"#aarrggbb"/nombres). boxShadow: web pasa el string
+// tal cual; Android aproxima elevation con blur/max-offset del string.
+// Keys no implementadas por un backend se ignoran (contrato best-effort
+// visual — el layout nunca depende de una clave visual).
 export type StyleKey =
     // Dimensiones
     | "width" | "height" | "minWidth" | "maxWidth" | "minHeight" | "maxHeight"
@@ -116,14 +125,28 @@ export type StyleKey =
     // Spacing
     | "padding" | "paddingTop" | "paddingRight" | "paddingBottom" | "paddingLeft"
     | "margin" | "marginTop" | "marginRight" | "marginBottom" | "marginLeft"
+    // Posición y apilado
+    | "position" | "top" | "right" | "bottom" | "left" | "zIndex"
+    | "display" | "overflow"
     // Texto y color
     | "color" | "backgroundColor" | "fontSize" | "fontWeight" | "lineHeight"
-    | "textAlign" | "textDecoration" | "letterSpacing"
+    | "fontFamily" | "fontStyle" | "textTransform" | "textAlign"
+    | "textDecoration" | "letterSpacing"
+    // Visual
+    | "opacity" | "boxShadow" | "objectFit"
     // Bordes
     | "borderRadius" | "borderWidth" | "borderColor" | "borderStyle";
 
 export type Style = {
     [K in StyleKey]?: number | string;
+};
+
+// Forma de autoría en IRNode.style: además de valores resueltos, cada
+// clave admite un Binding {kind:"signal"} — el reconciler suscribe el
+// signal y emite update-style parcial por clave (ADR-0024). Los ops en
+// el wire siempre llevan Style resuelto (número/string), nunca bindings.
+export type StyleInput = {
+    [K in StyleKey]?: number | string | Binding;
 };
 
 // Vocabulario de dibujo de `canvas` (ADR-0020): lista serializable
@@ -163,7 +186,11 @@ export const STRICT_FLEXBOX_KEYS: ReadonlySet<string> = new Set<string>([
     "flexGrow", "flexShrink", "flexBasis", "gap", "rowGap", "columnGap",
     "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
     "margin", "marginTop", "marginRight", "marginBottom", "marginLeft",
+    "position", "top", "right", "bottom", "left", "zIndex",
+    "display", "overflow",
     "color", "backgroundColor", "fontSize", "fontWeight", "lineHeight",
-    "textAlign", "textDecoration", "letterSpacing",
+    "fontFamily", "fontStyle", "textTransform", "textAlign",
+    "textDecoration", "letterSpacing",
+    "opacity", "boxShadow", "objectFit",
     "borderRadius", "borderWidth", "borderColor", "borderStyle",
 ]);
