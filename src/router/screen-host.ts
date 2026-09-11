@@ -74,7 +74,13 @@ export function createScreenHost(opts: {
     async function renderEntry(entry: RouteEntry): Promise<ScreenInst | null> {
         const record = routes.find((r) => r.path === entry.match.path);
         const loader = record?.component;
-        if (!loader) return null;
+        if (!loader) {
+            if (typeof console !== "undefined") {
+                console.error(
+                    `[screen-host] ruta sin component: ${entry.match.path}`);
+            }
+            return null;
+        }
         const mod = await loader();
         const factory = mod.default as (ctx: ScreenCtx) => UIResult;
         const ctx: ScreenCtx = {

@@ -10,8 +10,10 @@ import type { ScreenCtx } from "../../src/router/screen-host";
 function makeApp() {
     const routes = defineRoutes([
         { path: "/", shell: "main", component: async () => ({ default: home }) },
-        { path: "/d/:id", shell: "main", parent: "/",
-          component: async () => ({ default: detail }) },
+        {
+            path: "/d/:id", shell: "main", parent: "/",
+            component: async () => ({ default: detail })
+        },
     ]);
     const shells = defineShells([{ id: "main", kind: "stack" }]);
     const router = createRouter({ routes, shells });
@@ -84,5 +86,54 @@ describe("screen-host + router end-to-end (web)", () => {
         await new Promise((r) => setTimeout(r, 0));
         await raf(); await raf();
         expect(container.textContent).toContain("Detalle 99");
+    });
+
+    it("push a ruta cuyo parent es redirect: el parent visible se preserva", async () => {
+        // "/detail" tiene parent "/" y "/" → redirect "/home2": el top
+        // ya ES el parent resuelto → append (no synthetic rebuild) y al
+        // volver se re-attacha la MISMA instancia con su estado.
+        const homeState = signal(5);
+        const routes = defineRoutes([
+            { path: "/", redirect: "/home2" },
+            {
+                path: "/home2", shell: "main", component: async () => ({
+                    default: (ctx: ScreenCtx) => ui`
+                    <column><text>Casa ${homeState}</text>
+                        <button @press=${() => void ctx.router.push("/detail")}>
+                            <text>ir</text></button>
+                    </column>`,
+                })
+            },
+            {
+                path: "/detail", shell: "main", parent: "/",
+                component: async () => ({
+                    default: () => ui`<column><text>Det</text></column>`,
+                })
+            },
+        ]);
+        const router = createRouter({
+            routes, shells: defineShells([{ id: "main", kind: "stack" }]),
+        });
+        const container = document.createElement("div");
+        const handlers: Record<string, (e?: unknown) => void> = {};
+        const applier = createWebApplier(container, handlers);
+        createScreenHost({ router, routes, emit: applier.emit, handlers });
+
+        await router.push("/");
+        await new Promise((r) => setTimeout(r, 0));
+        await raf(); await raf();
+        expect(container.textContent).toContain("Casa 5");
+
+        await router.push("/detail");
+        await new Promise((r) => setTimeout(r, 0));
+        await raf(); await raf();
+        expect(container.textContent).toContain("Det");
+
+        await router.pop();
+        await new Promise((r) => setTimeout(r, 0));
+        await raf(); await raf();
+        // La misma instancia re-attachada — no re-render (Casa 5 intacto)
+        expect(container.textContent).toContain("Casa 5");
+        expect(container.textContent).not.toContain("Det");
     });
 });

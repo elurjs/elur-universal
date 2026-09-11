@@ -90,14 +90,28 @@ export function createRouter(config: RouterConfig): Router {
             return [createEntry(match)];
         }
 
-        // Resolver el parent recursivamente
+        // Resolver el parent recursivamente (+ redirects: un parent que es
+        // ruta redirect-only no puede materializarse — sin component).
         const parentMatch = matchUrl(record.parent, compiled);
         if (!parentMatch) {
             return [createEntry(match)];
         }
 
-        const parentStack = buildSyntheticStack(parentMatch);
+        const parentStack = buildSyntheticStack(resolveMatchRedirects(parentMatch));
         return [...parentStack, createEntry(match)];
+    }
+
+    /** Sigue la cadena de redirects de un match hasta la ruta real. */
+    function resolveMatchRedirects(match: RouteMatch): RouteMatch {
+        let m = match;
+        for (let i = 0; i < maxRedirects; i++) {
+            const rec = routes.find((r) => r.path === m.path);
+            if (!rec?.redirect) return m;
+            const next = matchUrl(rec.redirect, compiled);
+            if (!next) return m;
+            m = next;
+        }
+        return m;
     }
 
     // Pipeline de navegacion
@@ -176,7 +190,13 @@ export function createRouter(config: RouterConfig): Router {
             // - Stack vacio (cold start / deep link)
             // - El top del stack no es el parent (venimos de otra rama)
             if (record?.parent) {
-                const parentMatch = matchUrl(record.parent, compiled);
+                const parentMatchRaw = matchUrl(record.parent, compiled);
+                // El top "es" el parent también cuando el parent es un
+                // redirect a la ruta del top ("/" → "/inbox"): appendar
+                // preserva el entry visible y su estado.
+                const parentMatch = parentMatchRaw
+                    ? resolveMatchRedirects(parentMatchRaw)
+                    : null;
                 const topIsParent = currentStack.length > 0 &&
                     currentStack[currentStack.length - 1].match.path === parentMatch?.path;
                 if (currentStack.length === 0 || !topIsParent) {
