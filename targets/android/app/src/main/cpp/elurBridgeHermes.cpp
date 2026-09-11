@@ -21,9 +21,15 @@
 
 using namespace facebook;
 
+#include "dlEncoder.h"
+#include "elurYoga.h"
+
 // P1-ENC: encoder nativo del Display List (byte-exacto al encoder JS)
-std::vector<uint8_t> elurEncodeFrameJsi(
-    jsi::Runtime& rt, int32_t frame, const jsi::Array& ops);
+void elurEncodeFrameJsi(
+    jsi::Runtime& rt, int32_t frame, const jsi::Array& ops, elur::DLBuf& out);
+// P1-TREE: observa ops → árbol Yoga C++ y emite ops layout (ABI 17)
+void elurYogaObserveAndLayoutJsi(
+    jsi::Runtime& rt, const jsi::Array& ops, elur::DLBuf& buf);
 
 static double now_ms() {
     struct timespec ts;
@@ -156,10 +162,12 @@ static jsi::Value js_elur_flush_ops(
             || !args[1].isObject() || !args[1].asObject(rt).isArray(rt)) {
         throw jsi::JSError(rt, "flushOps(frame, ops) expected (number, array)");
     }
-    auto bytes = elurEncodeFrameJsi(
+    elur::DLBuf w;
+    elurEncodeFrameJsi(
         rt, static_cast<int32_t>(args[0].asNumber()),
-        args[1].asObject(rt).asArray(rt));
-    send_binary_to_kotlin(bytes.data(), bytes.size());
+        args[1].asObject(rt).asArray(rt), w);
+    elurYogaObserveAndLayoutJsi(rt, args[1].asObject(rt).asArray(rt), w);
+    send_binary_to_kotlin(w.bytes.data(), w.bytes.size());
     return jsi::Value::undefined();
 }
 
@@ -175,14 +183,15 @@ static jsi::Value js_elur_encode_ops(
             || !args[1].isObject() || !args[1].asObject(rt).isArray(rt)) {
         throw jsi::JSError(rt, "encodeOps(frame, ops) expected (number, array)");
     }
-    auto bytes = elurEncodeFrameJsi(
+    elur::DLBuf w;
+    elurEncodeFrameJsi(
         rt, static_cast<int32_t>(args[0].asNumber()),
-        args[1].asObject(rt).asArray(rt));
+        args[1].asObject(rt).asArray(rt), w);
 
     auto ctor = rt.global().getPropertyAsFunction(rt, "ArrayBuffer");
-    auto bufVal = ctor.callAsConstructor(rt, static_cast<double>(bytes.size()));
+    auto bufVal = ctor.callAsConstructor(rt, static_cast<double>(w.bytes.size()));
     auto buf = bufVal.asObject(rt).getArrayBuffer(rt);
-    std::memcpy(buf.data(rt), bytes.data(), bytes.size());
+    std::memcpy(buf.data(rt), w.bytes.data(), w.bytes.size());
     return bufVal;
 }
 
@@ -289,6 +298,7 @@ static void register_host_objects(jsi::Runtime& rt) {
 static bool init_runtime(JNIEnv* env, jobject renderer) {
     env->GetJavaVM(&g_jvm);
     g_renderer = env->NewGlobalRef(renderer);
+    elur::yogaInit(g_jvm, g_renderer);
 
     g_runtime = facebook::hermes::makeHermesRuntime();
     if (!g_runtime) {
@@ -452,9 +462,18 @@ Java_com_elur_universal_ElurBridgeHermes_setGcEnabled(JNIEnv* env, jobject thiz,
     g_gc_runs = 0;
 }
 
+// P1-TREE: Kotlin reporta el viewport (px + density); layout se emite
+// desde el módulo nativo cuando el árbol está dirty.
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurBridgeHermes_setViewport(JNIEnv* env, jobject thiz,
+        jfloat w, jfloat h, jfloat density) {
+    elur::yogaSetViewport(w, h, density);
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_elur_universal_ElurBridgeHermes_destroy(JNIEnv* env, jobject thiz) {
     LOGI("ElurBridgeHermes destroy");
     g_runtime.reset();
+    elur::yogaReset();
     if (g_renderer) { env->DeleteGlobalRef(g_renderer); g_renderer = nullptr; }
 }

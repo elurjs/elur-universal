@@ -13,8 +13,13 @@
 #include <vector>
 #include "quickjs.h"
 
+#include "dlEncoder.h"
+#include "elurYoga.h"
+
 // P1-ENC: encoder nativo del Display List (byte-exacto al encoder JS)
-std::vector<uint8_t> elurEncodeFrameQjs(JSContext* ctx, int32_t frame, JSValueConst ops);
+void elurEncodeFrameQjs(JSContext* ctx, int32_t frame, JSValueConst ops, elur::DLBuf& out);
+// P1-TREE: observa ops → árbol Yoga C++ y emite ops layout (ABI 17)
+void elurYogaObserveAndLayoutQjs(JSContext* ctx, JSValueConst ops, elur::DLBuf& buf);
 
 static double now_ms() {
     struct timespec ts;
@@ -152,8 +157,10 @@ static JSValue js_elur_flush_ops(JSContext* ctx, JSValueConst this_val,
     }
     int32_t frame;
     JS_ToInt32(ctx, &frame, argv[0]);
-    auto bytes = elurEncodeFrameQjs(ctx, frame, argv[1]);
-    send_binary_to_kotlin(bytes.data(), bytes.size());
+    elur::DLBuf w;
+    elurEncodeFrameQjs(ctx, frame, argv[1], w);
+    elurYogaObserveAndLayoutQjs(ctx, argv[1], w);
+    send_binary_to_kotlin(w.bytes.data(), w.bytes.size());
     return JS_UNDEFINED;
 }
 
@@ -166,8 +173,9 @@ static JSValue js_elur_encode_ops(JSContext* ctx, JSValueConst this_val,
     }
     int32_t frame;
     JS_ToInt32(ctx, &frame, argv[0]);
-    auto bytes = elurEncodeFrameQjs(ctx, frame, argv[1]);
-    return JS_NewArrayBufferCopy(ctx, bytes.data(), bytes.size());
+    elur::DLBuf w;
+    elurEncodeFrameQjs(ctx, frame, argv[1], w);
+    return JS_NewArrayBufferCopy(ctx, w.bytes.data(), w.bytes.size());
 }
 
 // init(renderer, signalsSource, appSource)
@@ -181,6 +189,7 @@ Java_com_elur_universal_ElurBridge_init(JNIEnv* env, jobject thiz,
 
     env->GetJavaVM(&g_jvm);
     g_renderer = env->NewGlobalRef(renderer);
+    elur::yogaInit(g_jvm, g_renderer);
 
     g_rt = JS_NewRuntime();
     if (!g_rt) { LOGE("Failed to create JSRuntime"); return; }
@@ -313,6 +322,14 @@ Java_com_elur_universal_ElurBridge_flush(JNIEnv* env, jobject thiz) {
     JS_FreeValue(g_ctx, global);
 }
 
+// P1-TREE: Kotlin reporta el viewport (px reales + density). El árbol
+// Yoga es nativo: si hay dirty, el layout se emite aquí mismo.
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurBridge_setViewport(JNIEnv* env, jobject thiz,
+        jfloat w, jfloat h, jfloat density) {
+    elur::yogaSetViewport(w, h, density);
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_elur_universal_ElurBridge_setGcEnabled(JNIEnv* env, jobject thiz, jboolean enabled) {
     g_gc_enabled = enabled;
@@ -325,5 +342,6 @@ Java_com_elur_universal_ElurBridge_destroy(JNIEnv* env, jobject thiz) {
     LOGI("ElurBridge destroy");
     if (g_ctx) { JS_FreeContext(g_ctx); g_ctx = nullptr; }
     if (g_rt) { JS_FreeRuntime(g_rt); g_rt = nullptr; }
+    elur::yogaReset();
     if (g_renderer) { env->DeleteGlobalRef(g_renderer); g_renderer = nullptr; }
 }

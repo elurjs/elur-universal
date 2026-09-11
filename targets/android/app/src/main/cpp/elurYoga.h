@@ -1,0 +1,42 @@
+// elurYoga.h — árbol Yoga único en C++ (P1-TREE, ADR-0018)
+// Fuente de verdad del layout: YGNodeRef por id, mantenido por los bridges
+// observando el stream de ops en flushOps. calculateLayout corre en el
+// hilo JS (fuera del UI thread); los resultados se emiten como ops
+// `layout` (ABI 17) que Kotlin aplica — y el path Skia consumirá nativo.
+// Engine-agnostic: solo JNI + Yoga C API.
+
+#pragma once
+
+#include <jni.h>
+#include <string>
+#include "dlEncoder.h"
+
+namespace elur {
+
+// Inicializa el módulo (llamado una vez por init del bridge).
+void yogaInit(JavaVM* jvm, jobject renderer);
+
+// Libera todo el árbol y el renderer (reset entre inits).
+void yogaReset();
+
+// Mirror de ops del Display List sobre el árbol.
+void yogaCreateNode(int id, const std::string& type);
+void yogaInsertChild(int parentId, int childId, int index);
+void yogaRemoveChild(int parentId, int childId);
+void yogaMoveChild(int parentId, int childId, int index);
+void yogaDeleteNode(int id);
+// style entry: value es num×density si isNum, o string a resolver.
+void yogaSetStyle(int id, const std::string& key, double num, const std::string& str, bool isNum);
+
+// Viewport reportado por Kotlin (px reales). Marca dirty y, si hay
+// cambios pendientes, calcula y emite layout ops directo al renderer.
+void yogaSetViewport(float w, float h, float density);
+
+// Si el árbol está dirty y hay viewport: calculateLayout y append de
+// ops `layout` al buffer. Devuelve cuántos ops emitió.
+int yogaLayoutIfDirty(DLBuf& out);
+
+// Emite los layout ops calculados como un frame propio al renderer.
+void yogaFlushLayoutFrame();
+
+}  // namespace elur

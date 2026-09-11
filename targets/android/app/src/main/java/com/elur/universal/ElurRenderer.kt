@@ -1,5 +1,8 @@
 package com.elur.universal
 
+// P1-TREE (ADR-0018): el árbol Yoga vive en C++ (elurYoga.cpp) — este
+// renderer solo crea Views, mide hojas y aplica ops `layout` (x,y,w,h
+// relativos al padre → LayoutParams absolutos via margins).
 import android.graphics.drawable.GradientDrawable
 import android.util.Log
 import android.view.Choreographer
@@ -10,18 +13,6 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.annotation.Keep
-import com.facebook.yoga.YogaAlign
-import com.facebook.yoga.YogaConfigFactory
-import com.facebook.yoga.YogaEdge
-import com.facebook.yoga.YogaFlexDirection
-import com.facebook.yoga.YogaGutter
-import com.facebook.yoga.YogaJustify
-import com.facebook.yoga.YogaMeasureFunction
-import com.facebook.yoga.YogaMeasureMode
-import com.facebook.yoga.YogaMeasureOutput
-import com.facebook.yoga.YogaNode
-import com.facebook.yoga.YogaNodeFactory
-import com.facebook.yoga.YogaPositionType
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.json.JSONObject
@@ -44,11 +35,26 @@ class ElurRenderer(
                 factories["$module:$view"]?.invoke(ctx)
     }
     private val views = mutableMapOf<Int, View>()
-    private val yogaNodes = mutableMapOf<Int, YogaNode>()
     private val handlers = mutableMapOf<Int, String>()
     private val focusHandlers = mutableMapOf<Int, Pair<String?, String?>>()
-    private val yogaConfig = YogaConfigFactory.create()
-    private var rootYogaNode: YogaNode? = null
+
+    init {
+        // P1-TREE: el árbol Yoga C++ necesita el viewport real. Se reporta
+        // al primer layout y en cada resize (rotation, split-screen…).
+        val reportViewport = {
+            val w = container.width
+            val h = container.height
+            if (w > 0 && h > 0) {
+                bridge.setViewport(
+                        w.toFloat(),
+                        h.toFloat(),
+                        container.resources.displayMetrics.density
+                )
+            }
+        }
+        container.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> reportViewport() }
+        container.post { reportViewport() }
+    }
 
     // Deferred render: batch multiple applyDisplayList calls into one VSync-aligned frame
     private val pendingBatches = mutableListOf<String>()
@@ -95,54 +101,26 @@ class ElurRenderer(
                 )
             }
 
-    private val measureFunction =
-            YogaMeasureFunction { node, width, widthMode, height, heightMode ->
-                val entry = yogaNodes.entries.find { it.value === node }
-                val view = entry?.let { views[it.key] }
-                if (view == null || view === container) {
-                    return@YogaMeasureFunction YogaMeasureOutput.make(0f, 0f)
+    // JNI callback del árbol Yoga C++: mide una hoja (text, image,
+    // text-input, switch, slider). Corre en el hilo JS durante
+    // YGNodeCalculateLayout — view.measure no exige UI thread.
+    // Packs: (measuredWidth << 32) | measuredHeight
+    @Keep
+    fun measureNode(id: Int, w: Float, wMode: Int, h: Float, hMode: Int): Long {
+        val view = views[id] ?: return 0L
+        if (view === container) return 0L
+        fun spec(v: Float, m: Int): Int =
+                when (m) {
+                    1 -> // YGMeasureModeExactly
+                    View.MeasureSpec.makeMeasureSpec(v.toInt(), View.MeasureSpec.EXACTLY)
+                    2 -> // YGMeasureModeAtMost
+                    View.MeasureSpec.makeMeasureSpec(v.toInt(), View.MeasureSpec.AT_MOST)
+                    else -> View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
                 }
-
-                val specWidth =
-                        when (widthMode) {
-                            YogaMeasureMode.EXACTLY ->
-                                    View.MeasureSpec.makeMeasureSpec(
-                                            width.toInt(),
-                                            View.MeasureSpec.EXACTLY
-                                    )
-                            YogaMeasureMode.AT_MOST ->
-                                    View.MeasureSpec.makeMeasureSpec(
-                                            width.toInt(),
-                                            View.MeasureSpec.AT_MOST
-                                    )
-                            else ->
-                                    View.MeasureSpec.makeMeasureSpec(
-                                            0,
-                                            View.MeasureSpec.UNSPECIFIED
-                                    )
-                        }
-                val specHeight =
-                        when (heightMode) {
-                            YogaMeasureMode.EXACTLY ->
-                                    View.MeasureSpec.makeMeasureSpec(
-                                            height.toInt(),
-                                            View.MeasureSpec.EXACTLY
-                                    )
-                            YogaMeasureMode.AT_MOST ->
-                                    View.MeasureSpec.makeMeasureSpec(
-                                            height.toInt(),
-                                            View.MeasureSpec.AT_MOST
-                                    )
-                            else ->
-                                    View.MeasureSpec.makeMeasureSpec(
-                                            0,
-                                            View.MeasureSpec.UNSPECIFIED
-                                    )
-                        }
-
-                view.measure(specWidth, specHeight)
-                YogaMeasureOutput.make(view.measuredWidth.toFloat(), view.measuredHeight.toFloat())
-            }
+        view.measure(spec(w, wMode), spec(h, hMode))
+        return (view.measuredWidth.toLong() shl 32) or
+                (view.measuredHeight.toLong() and 0xffffffffL)
+    }
 
     @Keep
     fun applyDisplayList(json: String) {
@@ -172,7 +150,7 @@ class ElurRenderer(
     }
 
     fun getViewCount(): Int = views.size
-    fun getYogaCount(): Int = yogaNodes.size
+    fun getYogaCount(): Int = views.size
 
     @Keep
     fun applyDisplayListBinary(data: ByteArray) {
@@ -333,12 +311,13 @@ class ElurRenderer(
                     buf.get(ByteArray(buf.getShort().toInt() and 0xFFFF)) // fromId
                     buf.get(ByteArray(buf.getShort().toInt() and 0xFFFF)) // toId
                 }
-                17 -> { // OP_LAYOUT — reservado (resultados Yoga, path Skia)
-                    buf.getInt() // id
-                    buf.getFloat()
-                    buf.getFloat()
-                    buf.getFloat()
-                    buf.getFloat()
+                17 -> { // OP_LAYOUT — resultados del árbol Yoga C++ (P1-TREE)
+                    val id = buf.getInt()
+                    val x = buf.getFloat()
+                    val y = buf.getFloat()
+                    val w = buf.getFloat()
+                    val h = buf.getFloat()
+                    applyLayout(id, x, y, w, h)
                 }
             }
         }
@@ -352,12 +331,11 @@ class ElurRenderer(
             )
         }
 
-        // Schedule layout after binary apply
-        calculateAndApplyLayout()
+        // El layout llega como ops `layout` en este mismo frame (árbol
+        // Yoga en C++, calculado en el hilo JS — fuera del UI thread).
     }
 
     private fun applyOps(ops: org.json.JSONArray) {
-        var hasInsertChild = false
 
         for (i in 0 until ops.length()) {
             val op = ops.getJSONObject(i)
@@ -385,26 +363,21 @@ class ElurRenderer(
                     updateStyle(op.getInt("id"), styleMap)
                 }
                 "insert-child" -> {
-                    hasInsertChild = true
                     insertChild(op.getInt("parentId"), op.getInt("childId"), op.getInt("index"))
                 }
                 "attach-event" ->
                         attachEvent(op.getInt("id"), op.getString("event"), op.getString("handler"))
                 "delete-node" -> {
-                    hasInsertChild = true
                     deleteNode(op.getInt("id"))
                 }
                 "remove-child" -> {
-                    hasInsertChild = true
                     removeChild(op.getInt("parentId"), op.getInt("childId"))
                 }
                 "move-child" -> {
-                    hasInsertChild = true
                     moveChild(op.getInt("parentId"), op.getInt("childId"), op.getInt("index"))
                 }
                 "detach-event" -> detachEvent(op.getInt("id"), op.getString("event"))
                 "create-platform-view" -> {
-                    hasInsertChild = true
                     createPlatformView(
                             op.getInt("id"),
                             op.getString("module"),
@@ -429,25 +402,14 @@ class ElurRenderer(
             }
         }
 
-        // Only calculate layout when the tree structure changed
-        if (hasInsertChild) {
-            calculateAndApplyLayout()
-        }
+        // El path JSON es debug: el layout lo emite el árbol Yoga C++
+        // solo en el camino binario (flushOps). Los layouts llegan como
+        // ops 17 en el frame binario.
     }
 
     private fun createNode(id: Int, type: String) {
-        val yogaNode = YogaNodeFactory.create(yogaConfig)
-
-        // Implicit flex direction from type
-        when (type) {
-            "column" -> yogaNode.setFlexDirection(YogaFlexDirection.COLUMN)
-            "row" -> yogaNode.setFlexDirection(YogaFlexDirection.ROW)
-        }
-
         if (id == 1) {
             views[id] = container
-            rootYogaNode = yogaNode
-            yogaNodes[id] = yogaNode
             return
         }
 
@@ -523,17 +485,8 @@ class ElurRenderer(
                     else -> TextView(container.context)
                 }
         views[id] = view
-        yogaNodes[id] = yogaNode
-
-        // Set measure function only on true leaf nodes (no children expected)
-        if (type == "text" ||
-                        type == "image" ||
-                        type == "text-input" ||
-                        type == "switch" ||
-                        type == "slider"
-        ) {
-            yogaNode.setMeasureFunction(measureFunction)
-        }
+        // Las hojas (text, image, text-input, switch, slider) se miden
+        // via measureNode() — callback JNI del árbol Yoga C++ (P1-TREE).
     }
 
     /**
@@ -611,14 +564,12 @@ class ElurRenderer(
             }
 
     private fun createPlatformView(id: Int, module: String, view: String, props: JSONObject?) {
-        val yogaNode = YogaNodeFactory.create(yogaConfig)
         val v = PlatformViews.create(module, view, container.context)
         if (v == null) {
             Log.e("ElurRenderer", "platform-view no registrado: $module:$view")
             return
         }
         views[id] = v
-        yogaNodes[id] = yogaNode
         // Props iniciales del create (mismo dispatch que updateProps)
         if (props != null) {
             val map = mutableMapOf<String, Any>()
@@ -664,86 +615,10 @@ class ElurRenderer(
         }
     }
 
+    // Las props geométricas (flex*, padding, margin, width…) ya no se
+    // aplican aquí: las procesa el árbol Yoga en C++ observando la op
+    // update-style. Este método solo aplica estilos visuales al View.
     private fun updateStyle(id: Int, style: Map<String, Any>) {
-        val node = yogaNodes[id] ?: return
-        val density = container.context.resources.displayMetrics.density
-
-        for ((key, value) in style) {
-            val numValue =
-                    when (value) {
-                        is Number -> value.toFloat() * density
-                        is String -> value.toFloatOrNull() ?: 0f
-                        else -> 0f
-                    }
-            when (key) {
-                "flexDirection" -> {
-                    when (value) {
-                        "column" -> node.setFlexDirection(YogaFlexDirection.COLUMN)
-                        "row" -> node.setFlexDirection(YogaFlexDirection.ROW)
-                    }
-                }
-                "justifyContent" -> {
-                    when (value) {
-                        "center" -> node.setJustifyContent(YogaJustify.CENTER)
-                        "flex-start" -> node.setJustifyContent(YogaJustify.FLEX_START)
-                        "flex-end" -> node.setJustifyContent(YogaJustify.FLEX_END)
-                        "space-between" -> node.setJustifyContent(YogaJustify.SPACE_BETWEEN)
-                        "space-around" -> node.setJustifyContent(YogaJustify.SPACE_AROUND)
-                    }
-                }
-                "alignItems" -> {
-                    when (value) {
-                        "center" -> node.setAlignItems(YogaAlign.CENTER)
-                        "flex-start" -> node.setAlignItems(YogaAlign.FLEX_START)
-                        "flex-end" -> node.setAlignItems(YogaAlign.FLEX_END)
-                        "stretch" -> node.setAlignItems(YogaAlign.STRETCH)
-                    }
-                }
-                "gap" -> node.setGap(YogaGutter.ALL, numValue)
-                "rowGap" -> node.setGap(YogaGutter.ROW, numValue)
-                "columnGap" -> node.setGap(YogaGutter.COLUMN, numValue)
-                "padding" -> node.setPadding(YogaEdge.ALL, numValue)
-                "paddingTop" -> node.setPadding(YogaEdge.TOP, numValue)
-                "paddingRight" -> node.setPadding(YogaEdge.RIGHT, numValue)
-                "paddingBottom" -> node.setPadding(YogaEdge.BOTTOM, numValue)
-                "paddingLeft" -> node.setPadding(YogaEdge.LEFT, numValue)
-                "margin" -> node.setMargin(YogaEdge.ALL, numValue)
-                "marginTop" -> node.setMargin(YogaEdge.TOP, numValue)
-                "marginRight" -> node.setMargin(YogaEdge.RIGHT, numValue)
-                "marginBottom" -> node.setMargin(YogaEdge.BOTTOM, numValue)
-                "marginLeft" -> node.setMargin(YogaEdge.LEFT, numValue)
-                "width" -> node.setWidth(numValue)
-                "height" -> {
-                    node.setHeight(numValue)
-                    // ScrollView children need explicit LayoutParams height
-                    val view = views[id]
-                    if (view != null) {
-                        val parent = view.parent
-                        if (parent is android.widget.ScrollView) {
-                            view.layoutParams =
-                                    android.widget.FrameLayout.LayoutParams(
-                                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                                            numValue.toInt()
-                                    )
-                        }
-                    }
-                }
-                "flexGrow" -> node.setFlexGrow(numValue)
-                "flexShrink" -> node.setFlexShrink(numValue)
-                "position" -> {
-                    when (value) {
-                        "absolute" -> node.setPositionType(YogaPositionType.ABSOLUTE)
-                        "relative" -> node.setPositionType(YogaPositionType.RELATIVE)
-                    }
-                }
-                "top" -> node.setPosition(YogaEdge.TOP, numValue)
-                "bottom" -> node.setPosition(YogaEdge.BOTTOM, numValue)
-                "left" -> node.setPosition(YogaEdge.LEFT, numValue)
-                "right" -> node.setPosition(YogaEdge.RIGHT, numValue)
-            }
-        }
-
-        // Apply visual styles to the native View (not just Yoga layout)
         val view = views[id] ?: return
         for ((key, value) in style) {
             when (key) {
@@ -790,27 +665,15 @@ class ElurRenderer(
     private fun insertChild(parentId: Int, childId: Int, index: Int) {
         val parent = views[parentId]
         val child = views[childId] ?: return
-        val parentNode = yogaNodes[parentId]
-        val childNode = yogaNodes[childId]
 
         // Button special case: text child becomes button label, not a separate view
         if (parent is Button) {
             val text = (child as? TextView)?.text?.toString() ?: ""
             parent.text = text
-            // Remove from yogaNodes so applyYogaLayoutRecursive skips it
-            yogaNodes.remove(childId)
-            // Button has no Yoga children now — set measure function so Yoga can size it
-            parentNode?.setMeasureFunction(measureFunction)
             return
         }
 
-        // Yoga tree — clamp: el índice es semántico (posición en el stack);
-        // los hijos detached no ocupan slot, así que puede exceder childCount.
-        if (parentNode != null && childNode != null) {
-            parentNode.addChildAt(childNode, minOf(index, parentNode.childCount))
-        }
-
-        // View tree — add to ViewGroup
+        // View tree — add to ViewGroup (el árbol Yoga C++ se espeja solo)
         val group = parent as? ViewGroup ?: return
         if (child.parent != null) return
 
@@ -960,57 +823,21 @@ class ElurRenderer(
 
     private fun deleteNode(id: Int) {
         val view = views[id]
-        val yogaNode = yogaNodes[id]
+        // ADR-0002: destroy libera el nodo (detach no) — el árbol Yoga
+        // C++ hace YGNodeFree en su propio mirror del stream de ops.
 
-        // Remove from Yoga tree
-        if (yogaNode != null) {
-            val parent = yogaNode.owner
-            if (parent != null) {
-                for (i in 0 until parent.childCount) {
-                    if (parent.getChildAt(i) === yogaNode) {
-                        parent.removeChildAt(i)
-                        break
-                    }
-                }
-            }
-            // Remove all children before resetting (Yoga crashes if reset with children)
-            while (yogaNode.childCount > 0) {
-                yogaNode.removeChildAt(0)
-            }
-            // ADR-0002: destroy frees the Yoga node (detach does NOT).
-            // Yoga 2.0.1 no tiene free() — la memoria nativa se libera via
-            // YogaNodeJNIFinalizer cuando el objeto Java se GC'a. reset()
-            // limpia el estado del nodo para acelerar la recolección.
-            yogaNode.reset()
-        }
-
-        // Remove from View tree
         if (view != null && view !== container) {
             (view.parent as? ViewGroup)?.removeView(view)
         }
 
         views.remove(id)
-        yogaNodes.remove(id)
         handlers.remove(id)
     }
 
     private fun removeChild(parentId: Int, childId: Int) {
         val parent = views[parentId]
         val child = views[childId]
-        val parentNode = yogaNodes[parentId]
-        val childNode = yogaNodes[childId]
 
-        // Yoga tree
-        if (parentNode != null && childNode != null) {
-            for (i in 0 until parentNode.childCount) {
-                if (parentNode.getChildAt(i) === childNode) {
-                    parentNode.removeChildAt(i)
-                    break
-                }
-            }
-        }
-
-        // View tree
         if (parent is ViewGroup && child != null) {
             parent.removeView(child)
         }
@@ -1019,19 +846,6 @@ class ElurRenderer(
     private fun moveChild(parentId: Int, childId: Int, index: Int) {
         val parent = views[parentId]
         val child = views[childId]
-        val parentNode = yogaNodes[parentId]
-        val childNode = yogaNodes[childId]
-
-        // Yoga tree: remove and re-insert at new index
-        if (parentNode != null && childNode != null) {
-            for (i in 0 until parentNode.childCount) {
-                if (parentNode.getChildAt(i) === childNode) {
-                    parentNode.removeChildAt(i)
-                    break
-                }
-            }
-            parentNode.addChildAt(childNode, minOf(index, parentNode.childCount))
-        }
 
         // View tree: remove and re-add at new index
         if (parent is ViewGroup && child != null) {
@@ -1040,77 +854,31 @@ class ElurRenderer(
         }
     }
 
-    private fun calculateAndApplyLayout() {
-        val root = rootYogaNode ?: return
-        val width = container.width.toFloat()
-        val height = container.height.toFloat()
+    // OP_LAYOUT (17): posición absoluta calculada por el árbol Yoga C++
+    // (hilo JS). x,y son relativos al padre → LayoutParams margins.
+    private fun applyLayout(id: Int, x: Float, y: Float, w: Float, h: Float) {
+        val view = views[id] ?: return
+        if (view === container) return
 
-        // If container not laid out yet, use screen size
-        val w =
-                if (width > 0) width
-                else container.context.resources.displayMetrics.widthPixels.toFloat()
-        val h =
-                if (height > 0) height
-                else container.context.resources.displayMetrics.heightPixels.toFloat()
-
-        root.calculateLayout(w, h)
-        Log.i("ElurRenderer", "[Yoga] calculateLayout($w, $h)")
-
-        applyYogaLayoutRecursive(root, 0f, 0f)
-
-        // After layout, request layout on any ScrollView so it re-measures
-        // its child with the updated LayoutParams height
-        for (view in views.values) {
-            if (view is android.widget.ScrollView) {
-                view.requestLayout()
-            }
-        }
-    }
-
-    private fun applyYogaLayoutRecursive(node: YogaNode, parentX: Float, parentY: Float) {
-        val x = parentX + node.layoutX
-        val y = parentY + node.layoutY
-        val w = node.layoutWidth
-        val h = node.layoutHeight
-
-        // Find the view for this yoga node
-        val entry = yogaNodes.entries.find { it.value === node }
-        val view = entry?.let { views[it.key] }
-
-        if (view != null && view !== container) {
-            // ScrollView children: set explicit height for scroll range
-            val parent = view.parent
-            if (parent is android.widget.ScrollView) {
-                val lp =
-                        view.layoutParams as? android.widget.FrameLayout.LayoutParams
-                                ?: android.widget.FrameLayout.LayoutParams(w.toInt(), h.toInt())
-                lp.width = android.widget.FrameLayout.LayoutParams.MATCH_PARENT
-                lp.height = h.toInt()
-                view.layoutParams = lp
-                // Force minimum height so ScrollView can scroll
-                view.setMinimumHeight(h.toInt())
-                Log.i(
-                        "ElurRenderer",
-                        "[Yoga] view=${entry.key} x=$x y=$y w=$w h=$h (ScrollView child)"
-                )
-            } else {
-                val params =
-                        view.layoutParams as? FrameLayout.LayoutParams
-                                ?: FrameLayout.LayoutParams(w.toInt(), h.toInt())
-                params.width = w.toInt()
-                params.height = h.toInt()
-                // Margins are RELATIVE to the parent view, not absolute.
-                // node.layoutX/layoutY are relative to the yoga parent,
-                // which matches the view parent.
-                params.leftMargin = node.layoutX.toInt()
-                params.topMargin = node.layoutY.toInt()
-                view.layoutParams = params
-                Log.i("ElurRenderer", "[Yoga] view=${entry.key} x=$x y=$y w=$w h=$h")
-            }
-        }
-
-        for (i in 0 until node.childCount) {
-            applyYogaLayoutRecursive(node.getChildAt(i), x, y)
+        val parent = view.parent
+        if (parent is android.widget.ScrollView) {
+            // hijo de ScrollView: alto explícito para el rango de scroll
+            val lp =
+                    view.layoutParams as? android.widget.FrameLayout.LayoutParams
+                            ?: android.widget.FrameLayout.LayoutParams(w.toInt(), h.toInt())
+            lp.width = android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+            lp.height = h.toInt()
+            view.layoutParams = lp
+            view.setMinimumHeight(h.toInt())
+        } else {
+            val params =
+                    view.layoutParams as? FrameLayout.LayoutParams
+                            ?: FrameLayout.LayoutParams(w.toInt(), h.toInt())
+            params.width = w.toInt()
+            params.height = h.toInt()
+            params.leftMargin = x.toInt()
+            params.topMargin = y.toInt()
+            view.layoutParams = params
         }
     }
 }

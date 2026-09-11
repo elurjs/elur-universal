@@ -1,0 +1,288 @@
+// elurYoga.cpp — árbol Yoga único en C++ (P1-TREE)
+// Reemplaza el árbol Yoga Java de ElurRenderer: un YGNodeRef por id,
+// medición de hojas via JNI a Kotlin (view.measure), layout fuera del
+// UI thread. Emite ops `layout` (ABI 17) — Kotlin las aplica como
+// LayoutParams absolutos; el path Skia los consumirá directo nativo.
+
+#include "elurYoga.h"
+#include <android/log.h>
+#include <unordered_map>
+#include <vector>
+#include "yoga/Yoga.h"
+
+#define LOG_TAG "elur-yoga"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+
+namespace elur {
+
+namespace {
+
+struct Entry {
+    YGNodeRef node;
+    std::string type;
+};
+
+std::unordered_map<int, Entry> g_nodes;
+YGNodeRef g_root = nullptr;
+YGConfigRef g_config = nullptr;
+JavaVM* g_jvm = nullptr;
+jobject g_renderer = nullptr;
+jmethodID g_measureMid = nullptr;
+float g_vpW = 0, g_vpH = 0, g_density = 1;
+bool g_dirty = false;
+bool g_hasViewport = false;
+
+JNIEnv* getEnv(bool& attached) {
+    attached = false;
+    JNIEnv* env = nullptr;
+    if (g_jvm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        g_jvm->AttachCurrentThread(&env, nullptr);
+        attached = true;
+    }
+    return env;
+}
+
+// MeasureFunc de hojas → Kotlin measureNode(id, w, wMode, h, hMode) → long
+// (width<<32 | height en bits de int). Corre en el hilo JS durante
+// calculateLayout — view.measure() no exige UI thread.
+YGSize measureLeaf(YGNodeRef node, float w, YGMeasureMode wMode, float h, YGMeasureMode hMode) {
+    if (!g_renderer || !g_measureMid) return {0, 0};
+    int id = static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(node)));
+    if (id == 0) return {0, 0};
+
+    bool attached;
+    JNIEnv* env = getEnv(attached);
+    jlong packed = env->CallLongMethod(
+        g_renderer, g_measureMid, id, w, static_cast<jint>(wMode), h,
+        static_cast<jint>(hMode));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        if (attached) g_jvm->DetachCurrentThread();
+        return {0, 0};
+    }
+    if (attached) g_jvm->DetachCurrentThread();
+    YGSize out;
+    out.width = static_cast<float>(static_cast<int32_t>(packed >> 32));
+    out.height = static_cast<float>(static_cast<int32_t>(packed & 0xffffffffLL));
+    return out;
+}
+
+bool isLeafType(const std::string& type) {
+    return type == "text" || type == "image" || type == "text-input"
+        || type == "switch" || type == "slider";
+}
+
+YGEdge edgeOf(const std::string& suffix) {
+    if (suffix.empty()) return YGEdgeAll;
+    if (suffix == "Top" || suffix == "top") return YGEdgeTop;
+    if (suffix == "Right" || suffix == "right") return YGEdgeRight;
+    if (suffix == "Bottom" || suffix == "bottom") return YGEdgeBottom;
+    return YGEdgeLeft;
+}
+
+// DFS: emite ops layout con coordenadas relativas al padre (layoutX/Y)
+// — mismo contrato que applyYogaLayoutRecursive en Kotlin.
+void emitLayout(YGNodeRef node, int id, DLBuf& out, int& count) {
+    out.u8(static_cast<uint8_t>(DLOp::Layout));
+    out.i32(id);
+    out.f32(YGNodeLayoutGetLeft(node));
+    out.f32(YGNodeLayoutGetTop(node));
+    out.f32(YGNodeLayoutGetWidth(node));
+    out.f32(YGNodeLayoutGetHeight(node));
+    count++;
+    for (uint32_t i = 0; i < YGNodeGetChildCount(node); i++) {
+        YGNodeRef child = YGNodeGetChild(node, i);
+        int cid = static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(child)));
+        emitLayout(child, cid, out, count);
+    }
+}
+
+}  // namespace
+
+void yogaInit(JavaVM* jvm, jobject renderer) {
+    g_jvm = jvm;
+    yogaReset();
+    bool attached;
+    JNIEnv* env = getEnv(attached);
+    if (g_renderer) env->DeleteGlobalRef(g_renderer);
+    g_renderer = env->NewGlobalRef(renderer);
+    jclass cls = env->GetObjectClass(g_renderer);
+    g_measureMid = env->GetMethodID(cls, "measureNode", "(IFIFI)J");
+    env->DeleteLocalRef(cls);
+    if (attached) g_jvm->DetachCurrentThread();
+
+    if (!g_config) g_config = YGConfigNew();
+}
+
+void yogaReset() {
+    for (auto& [id, e] : g_nodes) YGNodeFree(e.node);
+    g_nodes.clear();
+    g_root = nullptr;
+    g_dirty = false;
+    if (g_renderer && g_jvm) {
+        bool attached;
+        JNIEnv* env = getEnv(attached);
+        env->DeleteGlobalRef(g_renderer);
+        g_renderer = nullptr;
+        if (attached) g_jvm->DetachCurrentThread();
+    }
+}
+
+void yogaCreateNode(int id, const std::string& type) {
+    YGNodeRef node = YGNodeNewWithConfig(g_config);
+    if (type == "column") YGNodeStyleSetFlexDirection(node, YGFlexDirectionColumn);
+    else if (type == "row") YGNodeStyleSetFlexDirection(node, YGFlexDirectionRow);
+    if (isLeafType(type)) {
+        YGNodeSetMeasureFunc(node, measureLeaf);
+    }
+    g_nodes[id] = {node, type};
+    YGNodeSetContext(node, reinterpret_cast<void*>(static_cast<intptr_t>(id)));
+    if (g_root == nullptr) g_root = node;
+    g_dirty = true;
+}
+
+void yogaInsertChild(int parentId, int childId, int index) {
+    auto p = g_nodes.find(parentId);
+    auto c = g_nodes.find(childId);
+    if (p == g_nodes.end() || c == g_nodes.end()) return;
+    // button absorbe el hijo text como label (mismo caso que Kotlin):
+    // no entra al árbol; el padre pasa a medirse como hoja.
+    if (p->second.type == "button") {
+        YGNodeSetMeasureFunc(p->second.node, measureLeaf);
+        return;
+    }
+    uint32_t count = YGNodeGetChildCount(p->second.node);
+    YGNodeInsertChild(p->second.node, c->second.node,
+                      static_cast<uint32_t>(index) > count ? count : static_cast<uint32_t>(index));
+    g_dirty = true;
+}
+
+void yogaRemoveChild(int parentId, int childId) {
+    auto p = g_nodes.find(parentId);
+    auto c = g_nodes.find(childId);
+    if (p == g_nodes.end() || c == g_nodes.end()) return;
+    YGNodeRemoveChild(p->second.node, c->second.node);
+    g_dirty = true;
+}
+
+void yogaMoveChild(int parentId, int childId, int index) {
+    yogaRemoveChild(parentId, childId);
+    yogaInsertChild(parentId, childId, index);
+}
+
+void yogaDeleteNode(int id) {
+    auto it = g_nodes.find(id);
+    if (it == g_nodes.end()) return;
+    YGNodeRef node = it->second.node;
+    if (YGNodeRef owner = YGNodeGetOwner(node)) YGNodeRemoveChild(owner, node);
+    // destroy libera el nodo (detach no). Hijos: detach primero, luego free.
+    while (YGNodeGetChildCount(node) > 0) {
+        YGNodeRemoveChild(node, YGNodeGetChild(node, 0));
+    }
+    YGNodeFree(node);
+    g_nodes.erase(it);
+    if (g_root == node) g_root = nullptr;
+    g_dirty = true;
+}
+
+void yogaSetStyle(
+    int id, const std::string& key, double num, const std::string& str, bool isNum) {
+    auto it = g_nodes.find(id);
+    if (it == g_nodes.end()) return;
+    YGNodeRef n = it->second.node;
+    float v = static_cast<float>(num) * g_density;
+
+    if (key == "flexDirection") {
+        if (str == "column") YGNodeStyleSetFlexDirection(n, YGFlexDirectionColumn);
+        else if (str == "row") YGNodeStyleSetFlexDirection(n, YGFlexDirectionRow);
+    } else if (key == "justifyContent") {
+        if (str == "center") YGNodeStyleSetJustifyContent(n, YGJustifyCenter);
+        else if (str == "flex-start") YGNodeStyleSetJustifyContent(n, YGJustifyFlexStart);
+        else if (str == "flex-end") YGNodeStyleSetJustifyContent(n, YGJustifyFlexEnd);
+        else if (str == "space-between") YGNodeStyleSetJustifyContent(n, YGJustifySpaceBetween);
+        else if (str == "space-around") YGNodeStyleSetJustifyContent(n, YGJustifySpaceAround);
+    } else if (key == "alignItems") {
+        if (str == "center") YGNodeStyleSetAlignItems(n, YGAlignCenter);
+        else if (str == "flex-start") YGNodeStyleSetAlignItems(n, YGAlignFlexStart);
+        else if (str == "flex-end") YGNodeStyleSetAlignItems(n, YGAlignFlexEnd);
+        else if (str == "stretch") YGNodeStyleSetAlignItems(n, YGAlignStretch);
+    } else if (key == "gap") {
+        YGNodeStyleSetGap(n, YGGutterAll, v);
+    } else if (key == "rowGap") {
+        YGNodeStyleSetGap(n, YGGutterRow, v);
+    } else if (key == "columnGap") {
+        YGNodeStyleSetGap(n, YGGutterColumn, v);
+    } else if (key.rfind("padding", 0) == 0) {
+        YGNodeStyleSetPadding(n, edgeOf(key.substr(7)), v);
+    } else if (key.rfind("margin", 0) == 0) {
+        YGNodeStyleSetMargin(n, edgeOf(key.substr(6)), v);
+    } else if (key == "width") {
+        YGNodeStyleSetWidth(n, v);
+    } else if (key == "height") {
+        YGNodeStyleSetHeight(n, v);
+    } else if (key == "flexGrow") {
+        YGNodeStyleSetFlexGrow(n, static_cast<float>(num));  // unitless — sin density
+    } else if (key == "flexShrink") {
+        YGNodeStyleSetFlexShrink(n, static_cast<float>(num));
+    } else if (key == "position") {
+        YGNodeStyleSetPositionType(
+            n, str == "absolute" ? YGPositionTypeAbsolute : YGPositionTypeRelative);
+    } else if (key == "top" || key == "bottom" || key == "left" || key == "right") {
+        YGNodeStyleSetPosition(n, edgeOf(key), v);
+    } else {
+        return;  // estilo visual (color, fontSize…) — no afecta layout
+    }
+    g_dirty = true;
+}
+
+void yogaSetViewport(float w, float h, float density) {
+    g_vpW = w; g_vpH = h; g_density = density;
+    g_hasViewport = true;
+    g_dirty = true;
+    // resize del viewport: la app puede no tener ops pendientes —
+    // el árbol es nativo, emitimos el frame de layout directo.
+    yogaFlushLayoutFrame();
+}
+
+int yogaLayoutIfDirty(DLBuf& out) {
+    if (!g_dirty || !g_hasViewport || !g_root) return 0;
+    g_dirty = false;
+    YGNodeStyleSetWidth(g_root, g_vpW);
+    YGNodeStyleSetHeight(g_root, g_vpH);
+    YGNodeCalculateLayout(g_root, g_vpW, g_vpH, YGDirectionLTR);
+    int count = 0;
+    for (uint32_t i = 0; i < YGNodeGetChildCount(g_root); i++) {
+        YGNodeRef child = YGNodeGetChild(g_root, i);
+        int cid = static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(child)));
+        emitLayout(child, cid, out, count);
+    }
+    return count;
+}
+
+void yogaFlushLayoutFrame() {
+    if (!g_dirty) return;
+    DLBuf w;
+    int layoutOps = yogaLayoutIfDirty(w);
+    if (layoutOps == 0) return;
+    DLBuf frame;
+    frame.header(0, layoutOps);   // frame=0 — layout-only
+    frame.bytes.insert(frame.bytes.end(), w.bytes.begin(), w.bytes.end());
+
+    if (!g_renderer) return;
+    bool attached;
+    JNIEnv* env = getEnv(attached);
+    jclass cls = env->GetObjectClass(g_renderer);
+    jmethodID mid = env->GetMethodID(cls, "applyDisplayListBinary", "([B)V");
+    if (mid) {
+        jbyteArray jarr = env->NewByteArray(frame.bytes.size());
+        env->SetByteArrayRegion(
+            jarr, 0, frame.bytes.size(),
+            reinterpret_cast<const jbyte*>(frame.bytes.data()));
+        env->CallVoidMethod(g_renderer, mid, jarr);
+        env->DeleteLocalRef(jarr);
+    }
+    env->DeleteLocalRef(cls);
+    if (attached) g_jvm->DetachCurrentThread();
+}
+
+}  // namespace elur

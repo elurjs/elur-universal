@@ -59,6 +59,19 @@ public:
         u8(DL_MAGIC_HI); u8(DL_MAGIC_LO); u8(DL_ABI_VERSION); u8(0);
         i32(frame); i32(opCount);
     }
+    // opCount ocupa bytes 8..11 — el encoder lo escribe antes de que el
+    // árbol Yoga emita sus ops `layout`; los que llegan después se suman.
+    void addOpCount(int32_t extra) {
+        uint32_t cur = (static_cast<uint32_t>(bytes[8]) << 24)
+                     | (static_cast<uint32_t>(bytes[9]) << 16)
+                     | (static_cast<uint32_t>(bytes[10]) << 8)
+                     | static_cast<uint32_t>(bytes[11]);
+        cur += static_cast<uint32_t>(extra);
+        bytes[8]  = static_cast<uint8_t>((cur >> 24) & 0xff);
+        bytes[9]  = static_cast<uint8_t>((cur >> 16) & 0xff);
+        bytes[10] = static_cast<uint8_t>((cur >> 8) & 0xff);
+        bytes[11] = static_cast<uint8_t>(cur & 0xff);
+    }
 };
 
 }  // namespace elur

@@ -7,6 +7,7 @@
 #include <jsi/jsi.h>
 #include <string>
 #include "dlEncoder.h"
+#include "elurYoga.h"
 
 using namespace facebook;
 
@@ -150,13 +151,71 @@ static int32_t countOpsJsi(jsi::Runtime& rt, const jsi::Array& ops) {
     return n;
 }
 
+// P1-TREE: el árbol Yoga observa el stream de ops (estructura + style).
+static void yogaObserveOpJsi(jsi::Runtime& rt, const jsi::Object& op) {
+    const std::string kind = propStr(rt, op, "op");
+    if (kind == "create-node") {
+        yogaCreateNode(propI32(rt, op, "id"), propStr(rt, op, "type"));
+    } else if (kind == "create-platform-view") {
+        yogaCreateNode(propI32(rt, op, "id"), "platform-view");
+    } else if (kind == "insert-child") {
+        yogaInsertChild(propI32(rt, op, "parentId"), propI32(rt, op, "childId"),
+                        propI32(rt, op, "index"));
+    } else if (kind == "remove-child") {
+        yogaRemoveChild(propI32(rt, op, "parentId"), propI32(rt, op, "childId"));
+    } else if (kind == "move-child") {
+        yogaMoveChild(propI32(rt, op, "parentId"), propI32(rt, op, "childId"),
+                      propI32(rt, op, "index"));
+    } else if (kind == "delete-node") {
+        yogaDeleteNode(propI32(rt, op, "id"));
+    } else if (kind == "update-style") {
+        int id = propI32(rt, op, "id");
+        auto s = op.getProperty(rt, "style");
+        if (!s.isObject()) return;
+        auto so = s.asObject(rt);
+        auto names = so.getPropertyNames(rt);
+        size_t n = names.size(rt);
+        for (size_t i = 0; i < n; i++) {
+            auto kv = names.getValueAtIndex(rt, i);
+            if (!kv.isString()) continue;
+            std::string key = kv.asString(rt).utf8(rt);
+            auto val = so.getProperty(rt, key.c_str());
+            if (val.isNumber()) {
+                yogaSetStyle(id, key, val.asNumber(), "", true);
+            } else if (val.isString()) {
+                yogaSetStyle(id, key, 0, val.asString(rt).utf8(rt), false);
+            }
+        }
+    } else if (kind == "batch-update") {
+        auto inner = op.getProperty(rt, "ops");
+        if (inner.isObject() && inner.asObject(rt).isArray(rt)) {
+            auto arr = inner.asObject(rt).asArray(rt);
+            size_t n = arr.size(rt);
+            for (size_t i = 0; i < n; i++) {
+                auto v = arr.getValueAtIndex(rt, i);
+                if (v.isObject()) yogaObserveOpJsi(rt, v.asObject(rt));
+            }
+        }
+    }
+}
+
 }  // namespace elur
 
 // API pública del encoder jsi — usada por elurBridgeHermes.
-std::vector<uint8_t> elurEncodeFrameJsi(
-    jsi::Runtime& rt, int32_t frame, const jsi::Array& ops) {
-    elur::DLBuf w;
+void elurEncodeFrameJsi(
+    jsi::Runtime& rt, int32_t frame, const jsi::Array& ops, elur::DLBuf& w) {
     w.header(frame, elur::countOpsJsi(rt, ops));
     elur::encodeOpsJsi(rt, ops, w);
-    return std::move(w.bytes);
+}
+
+// Observa ops → árbol Yoga C++ y, si dirty + viewport, emite ops layout
+// al final del frame (P1-TREE).
+void elurYogaObserveAndLayoutJsi(
+    jsi::Runtime& rt, const jsi::Array& ops, elur::DLBuf& buf) {
+    size_t n = ops.size(rt);
+    for (size_t i = 0; i < n; i++) {
+        auto v = ops.getValueAtIndex(rt, i);
+        if (v.isObject()) elur::yogaObserveOpJsi(rt, v.asObject(rt));
+    }
+    buf.addOpCount(elur::yogaLayoutIfDirty(buf));
 }

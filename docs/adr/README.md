@@ -21,3 +21,4 @@ maestro §A.3.1.
 | ADR-0015 | Header versionado (magic+abi) en Display List binario | Resuelto (v4.1) |
 | ADR-0016 | Runtime Hermes V1 en Android: artifacts y jsi | Resuelto (Phase 1) |
 | ADR-0017 | Encoder nativo del Display List (flushOps/encodeOps) | Resuelto (Phase 1) |
+| ADR-0018 | Árbol Yoga único en C++ (P1-TREE, op 17 en uso) | Resuelto (Phase 1) |

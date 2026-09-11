@@ -24,8 +24,15 @@ target_compile_definitions(quickjs PRIVATE _GNU_SOURCE)
 # El runtime embebido no usa std/os modules
 target_compile_definitions(quickjs PRIVATE QJS_DISABLE_DEBUGGER)
 
-add_library(elur-bridge SHARED elurBridge.cpp dlEncoderQjs.cpp)
-target_link_libraries(elur-bridge PRIVATE quickjs log)
+# yogacore vendored (yoga 2.0.1) — árbol de layout único en C++ (P1-TREE)
+file(GLOB YOGA_SOURCES yoga/*.cpp yoga/event/*.cpp)
+add_library(yogacore STATIC ${YOGA_SOURCES})
+target_include_directories(yogacore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(yogacore PRIVATE -fexceptions -frtti)
+set_target_properties(yogacore PROPERTIES CXX_STANDARD 17)
+
+add_library(elur-bridge SHARED elurBridge.cpp dlEncoderQjs.cpp elurYoga.cpp)
+target_link_libraries(elur-bridge PRIVATE quickjs yogacore log)
 
 # Hermes V1 (libhermesvm.so, HBC 99 — matchea hermesc 260318099.0.2) vendorizado
 # en hermes-libs/<abi>/ desde com.facebook.hermes:hermes-android 260318099.0.2.
@@ -44,11 +51,11 @@ if(EXISTS "${HERMES_LIBS_DIR}/libhermesvm.so")
     target_compile_options(jsi PRIVATE -Wno-non-virtual-dtor -fexceptions -frtti)
     set_target_properties(jsi PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 
-    add_library(elur-bridge-hermes SHARED elurBridgeHermes.cpp dlEncoderJsi.cpp)
+    add_library(elur-bridge-hermes SHARED elurBridgeHermes.cpp dlEncoderJsi.cpp elurYoga.cpp)
     target_include_directories(elur-bridge-hermes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/hermes-libs/include)
     target_compile_options(elur-bridge-hermes PRIVATE -fexceptions -frtti)
     set_target_properties(elur-bridge-hermes PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
-    target_link_libraries(elur-bridge-hermes PRIVATE hermesvm jsi log)
+    target_link_libraries(elur-bridge-hermes PRIVATE hermesvm jsi yogacore log)
     message(STATUS "Hermes V1 found for ${ANDROID_ABI} — building elur-bridge-hermes")
 else()
     message(STATUS "Hermes V1 not found for ${ANDROID_ABI} — skipping elur-bridge-hermes")

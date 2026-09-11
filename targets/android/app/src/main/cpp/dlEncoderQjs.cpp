@@ -5,6 +5,7 @@
 #include <string>
 #include "quickjs.h"
 #include "dlEncoder.h"
+#include "elurYoga.h"
 
 namespace elur {
 
@@ -185,13 +186,88 @@ static int32_t countOpsQjs(JSContext* ctx, JSValueConst ops) {
     return n;
 }
 
+// P1-TREE: el árbol Yoga observa el stream de ops (estructura + style).
+static void yogaObserveOpQjs(JSContext* ctx, JSValueConst op) {
+    const std::string kind = propStr(ctx, op, "op");
+    if (kind == "create-node") {
+        yogaCreateNode(propI32(ctx, op, "id"), propStr(ctx, op, "type"));
+    } else if (kind == "create-platform-view") {
+        yogaCreateNode(propI32(ctx, op, "id"), "platform-view");
+    } else if (kind == "insert-child") {
+        yogaInsertChild(propI32(ctx, op, "parentId"), propI32(ctx, op, "childId"),
+                        propI32(ctx, op, "index"));
+    } else if (kind == "remove-child") {
+        yogaRemoveChild(propI32(ctx, op, "parentId"), propI32(ctx, op, "childId"));
+    } else if (kind == "move-child") {
+        yogaMoveChild(propI32(ctx, op, "parentId"), propI32(ctx, op, "childId"),
+                      propI32(ctx, op, "index"));
+    } else if (kind == "delete-node") {
+        yogaDeleteNode(propI32(ctx, op, "id"));
+    } else if (kind == "update-style") {
+        int id = propI32(ctx, op, "id");
+        JSValue style = JS_GetPropertyStr(ctx, op, "style");
+        if (JS_IsObject(style)) {
+            JSPropertyEnum* props = nullptr;
+            uint32_t plen = 0;
+            if (JS_GetOwnPropertyNames(
+                    ctx, &props, &plen, style, JS_GPN_STRING_MASK) == 0) {
+                for (uint32_t i = 0; i < plen; i++) {
+                    JSValue key = JS_AtomToValue(ctx, props[i].atom);
+                    const char* ks = JS_ToCString(ctx, key);
+                    JSValue val = JS_GetProperty(ctx, style, props[i].atom);
+                    if (JS_IsNumber(val)) {
+                        double d = 0;
+                        JS_ToFloat64(ctx, &d, val);
+                        yogaSetStyle(id, ks ? ks : "", d, "", true);
+                    } else if (JS_IsString(val)) {
+                        const char* vs = JS_ToCString(ctx, val);
+                        yogaSetStyle(id, ks ? ks : "", 0, vs ? vs : "", false);
+                        JS_FreeCString(ctx, vs);
+                    }
+                    JS_FreeValue(ctx, val);
+                    JS_FreeCString(ctx, ks);
+                    JS_FreeValue(ctx, key);
+                }
+                JS_FreePropertyEnum(ctx, props, plen);
+            }
+        }
+        JS_FreeValue(ctx, style);
+    } else if (kind == "batch-update") {
+        JSValue inner = JS_GetPropertyStr(ctx, op, "ops");
+        if (JS_IsArray(inner)) {
+            JSValue lv = JS_GetPropertyStr(ctx, inner, "length");
+            int64_t n = 0;
+            JS_ToInt64(ctx, &n, lv);
+            JS_FreeValue(ctx, lv);
+            for (int64_t i = 0; i < n; i++) {
+                JSValue v = JS_GetPropertyUint32(ctx, inner, static_cast<uint32_t>(i));
+                if (JS_IsObject(v)) yogaObserveOpQjs(ctx, v);
+                JS_FreeValue(ctx, v);
+            }
+        }
+        JS_FreeValue(ctx, inner);
+    }
+}
+
 }  // namespace elur
 
 // API pública del encoder quickjs — usada por elurBridge.cpp.
-std::vector<uint8_t> elurEncodeFrameQjs(
-    JSContext* ctx, int32_t frame, JSValueConst ops) {
-    elur::DLBuf w;
+void elurEncodeFrameQjs(JSContext* ctx, int32_t frame, JSValueConst ops, elur::DLBuf& w) {
     w.header(frame, elur::countOpsQjs(ctx, ops));
     elur::encodeOpsQjs(ctx, ops, w);
-    return std::move(w.bytes);
+}
+
+// Observa ops → árbol Yoga C++ y, si dirty + viewport, emite ops layout
+// al final del frame (P1-TREE).
+void elurYogaObserveAndLayoutQjs(JSContext* ctx, JSValueConst ops, elur::DLBuf& buf) {
+    JSValue lv = JS_GetPropertyStr(ctx, ops, "length");
+    int64_t n = 0;
+    JS_ToInt64(ctx, &n, lv);
+    JS_FreeValue(ctx, lv);
+    for (int64_t i = 0; i < n; i++) {
+        JSValue v = JS_GetPropertyUint32(ctx, ops, static_cast<uint32_t>(i));
+        if (JS_IsObject(v)) elur::yogaObserveOpQjs(ctx, v);
+        JS_FreeValue(ctx, v);
+    }
+    buf.addOpCount(elur::yogaLayoutIfDirty(buf));
 }

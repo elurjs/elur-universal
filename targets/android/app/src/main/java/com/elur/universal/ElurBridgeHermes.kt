@@ -9,6 +9,7 @@ object ElurBridgeHermes : JsBridge {
     override external fun flushPending()
     external fun flush()
     external fun setGcEnabled(enabled: Boolean)
+    override external fun setViewport(w: Float, h: Float, density: Float)
 
     init {
         System.loadLibrary("elur-bridge-hermes")
