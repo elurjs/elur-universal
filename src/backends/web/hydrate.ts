@@ -175,6 +175,12 @@ function applyHydratingOp(
                     // aplicado arriba
                 } else if (key === "draw" && el instanceof HTMLCanvasElement) {
                     replayCanvas(el, value);
+                } else if (key === "label") {
+                    if (el instanceof HTMLImageElement) el.alt = String(value);
+                    else el.setAttribute("aria-label", String(value));
+                } else if (key === "accessible") {
+                    if (value === false || value === "false") el.setAttribute("aria-hidden", "true");
+                    else el.removeAttribute("aria-hidden");
                 } else if (key === "keyboard" && el instanceof HTMLInputElement) {
                     const t = { email: "email", number: "number", decimal: "text", phone: "tel", url: "url", password: "password", default: "text" } as Record<string, string>;
                     el.type = t[String(value)] ?? "text";

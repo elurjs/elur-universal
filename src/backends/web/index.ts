@@ -392,6 +392,14 @@ function applyDisplayOp(
                         // ya aplicado arriba (swap de tag)
                     } else if (key === "draw" && el instanceof HTMLCanvasElement) {
                         replayCanvas(el, value);
+                    } else if (key === "label") {
+                        // §1.4 accesibilidad: label → alt (img) / aria-label
+                        if (el instanceof HTMLImageElement) el.alt = String(value);
+                        else el.setAttribute("aria-label", String(value));
+                    } else if (key === "accessible") {
+                        // accessible=false → fuera del árbol a11y
+                        if (value === false || value === "false") el.setAttribute("aria-hidden", "true");
+                        else el.removeAttribute("aria-hidden");
                     } else if (key === "keyboard" && el instanceof HTMLInputElement) {
                         // ADR-0021: intención → type + inputmode
                         const t = { email: "email", number: "number", decimal: "text", phone: "tel", url: "url", password: "password", default: "text" } as Record<string, string>;

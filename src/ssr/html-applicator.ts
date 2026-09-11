@@ -155,6 +155,13 @@ export function createHtmlApplicator() {
                         n.attrs["enterkeyhint"] = String(v);
                     } else if (k === "maxlength") {
                         n.attrs["maxlength"] = String(v);
+                    } else if (k === "label") {
+                        // §1.4 accesibilidad: img→alt, resto→aria-label
+                        if (n.type === "image") n.attrs["alt"] = String(v);
+                        else n.attrs["aria-label"] = String(v);
+                    } else if (k === "accessible") {
+                        if (v === false || v === "false") n.attrs["aria-hidden"] = "true";
+                        else delete n.attrs["aria-hidden"];
                     } else if (v == null) {
                         delete n.attrs[k];
                     } else if (typeof v === "boolean") {

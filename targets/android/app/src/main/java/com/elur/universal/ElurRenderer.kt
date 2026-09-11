@@ -688,6 +688,16 @@ class ElurRenderer(
                                 )
                             }
                         }
+                "label" -> {
+                    // §1.4 accesibilidad → contentDescription (TalkBack)
+                    view.contentDescription = value.toString()
+                }
+                "accessible" -> {
+                    // §1.4: false → fuera del árbol a11y
+                    view.importantForAccessibility =
+                            if (value.toString() == "false") View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                            else View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                }
                 "shell" -> materializeShell(value)
             }
         }
