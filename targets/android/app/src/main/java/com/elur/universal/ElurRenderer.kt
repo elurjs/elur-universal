@@ -36,6 +36,8 @@ class ElurRenderer(
     }
     private val views = mutableMapOf<Int, View>()
     private val handlers = mutableMapOf<Int, String>()
+    private val imageExecutor = java.util.concurrent.Executors.newCachedThreadPool()
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val focusHandlers = mutableMapOf<Int, Pair<String?, String?>>()
 
     init {
@@ -891,8 +893,7 @@ class ElurRenderer(
                             android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                     )
                 }
-                src.startsWith("http") ->
-                        Log.w("ElurRenderer", "image src remoto no soportado aún: $src")
+                src.startsWith("http") -> loadRemoteImage(view, src)
                 else -> {
                     val bmp =
                             android.graphics.BitmapFactory.decodeStream(
@@ -903,6 +904,27 @@ class ElurRenderer(
             }
         } catch (e: Exception) {
             Log.e("ElurRenderer", "image load failed: $src", e)
+        }
+    }
+
+    /**
+     * Fetch http(s) en background + decode → bitmap en main thread. `tag` guarda el src pedido: si
+     * el view recibe otro src mientras carga (reconciler update), el bitmap tardío se descarta.
+     */
+    private fun loadRemoteImage(view: android.widget.ImageView, src: String) {
+        view.tag = src
+        imageExecutor.execute {
+            try {
+                val conn = java.net.URL(src).openConnection() as java.net.HttpURLConnection
+                conn.connectTimeout = 10_000
+                conn.readTimeout = 10_000
+                conn.instanceFollowRedirects = true
+                val bmp = conn.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
+                conn.disconnect()
+                mainHandler.post { if (view.tag === src) view.setImageBitmap(bmp) }
+            } catch (e: Exception) {
+                Log.e("ElurRenderer", "remote image failed: $src", e)
+            }
         }
     }
 
