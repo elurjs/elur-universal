@@ -4,7 +4,7 @@
 // ops idénticas. Valida header, orden de ops y payloads por opcode.
 
 import { describe, it, expect } from "vitest";
-import { encodeDisplayList, type DisplayOp } from "../../src/transport/format";
+import { encodeDisplayList, DL_ABI_VERSION, type DisplayOp } from "../../src/transport/format";
 
 // ── Decoder de referencia (spec A.5, solo para tests) ──────────────
 
@@ -32,12 +32,16 @@ function makeReader(buf: ArrayBuffer) {
 }
 
 describe("encodeDisplayList (ABI v1)", () => {
-    it("header ABI v1 congelado: frame + opCount (8B, sin magic)", () => {
+    it("header ABI v2: magic EL + abiVersion + flags + frame + opCount", () => {
         const buf = encodeDisplayList({ frame: 7, ops: [] });
         const r = makeReader(buf);
-        expect(r.i32()).toBe(7);    // frame
-        expect(r.i32()).toBe(0);    // opCount
-        expect(buf.byteLength).toBe(8);
+        expect(r.u8()).toBe(0x45);            // 'E'
+        expect(r.u8()).toBe(0x4c);            // 'L'
+        expect(r.u8()).toBe(DL_ABI_VERSION);  // 2
+        expect(r.u8()).toBe(0);               // flags
+        expect(r.i32()).toBe(7);              // frame
+        expect(r.i32()).toBe(0);              // opCount
+        expect(buf.byteLength).toBe(12);
     });
 
     it("ops estructurales + strings round-trip", () => {
@@ -60,6 +64,7 @@ describe("encodeDisplayList (ABI v1)", () => {
         ];
         const buf = encodeDisplayList({ frame: 3, ops });
         const r = makeReader(buf);
+        r.u8(); r.u8(); r.u8(); r.u8();       // header magic+abi+flags
         expect(r.i32()).toBe(3);
         expect(r.i32()).toBe(ops.length);
 
@@ -109,7 +114,7 @@ describe("encodeDisplayList (ABI v1)", () => {
             ],
         });
         const r = makeReader(buf);
-        r.i32(); // frame
+        r.u8(); r.u8(); r.u8(); r.u8(); r.i32(); // header 12B
         expect(r.i32()).toBe(3); // 2 expandidos + 1
         expect(r.u8()).toBe(8); expect(r.i32()).toBe(1);
         expect(r.u8()).toBe(8); expect(r.i32()).toBe(2);

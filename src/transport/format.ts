@@ -2,16 +2,18 @@
 // Spec: documento maestro A.5 + ADR-0008 (binario default, JSON = debug).
 // Cambios requieren ADR + bump DL_ABI_VERSION.
 //
-// Layout del frame (big-endian — decisión congelada: validado en PoC
-// binarySpikeApp.js + applyDisplayListBinary; §6.7 del documento):
+// Layout del frame (big-endian — ABI v2, ADR-0015):
 //
+//   u8   magic 'E' (0x45)
+//   u8   magic 'L' (0x4C)
+//   u8   abiVersion  (== DL_ABI_VERSION — el decoder rechaza mismatch)
+//   u8   flags       (reservado; 0)
 //   i32  frame       (número de frame monotónico)
 //   i32  opCount
 //   ops[opCount]     cada op: u8 opcode + payload
 //
-// NOTA: NO hay magic ni abiVersion en el wire — la versión del ABI vive
-// en el código (DL_ABI_VERSION). Un header con magic/abi sería un cambio
-// de formato → ADR nuevo + DL_ABI_VERSION bump.
+// v1 (8B, sin magic) quedó reemplazada: el header versionado protege
+// contra corrupción silenciosa y version-skew en escenarios OTA.
 //
 // Payloads por opcode:
 //   1  create-node    i32 id · u16 len · utf8 type
@@ -42,8 +44,10 @@
 //   usa la ruta utf8 manual; Phase 1 lo sustituye por encoder nativo
 //   (C++ u Host Object) — deuda medida P1-ENC, no cambia el ABI.
 
-export const DL_ABI_VERSION = 1;
-export const DL_HEADER_SIZE = 8;   // i32 frame + i32 opCount
+export const DL_ABI_VERSION = 2;   // ADR-0015: header versionado
+export const DL_MAGIC_HI = 0x45;   // 'E'
+export const DL_MAGIC_LO = 0x4c;   // 'L'
+export const DL_HEADER_SIZE = 12;  // magic(2) + abi(1) + flags(1) + i32 frame + i32 count
 
 export enum OpCode {
     CreateNode = 1,
@@ -245,9 +249,13 @@ function encodeOp(op: DisplayOp, w: ReturnType<typeof createWriter>) {
     }
 }
 
-/** Encodes un DisplayList al wire ABI v1 (header 8B: frame + opCount). */
+/** Encodes un DisplayList al wire ABI v2 (header 12B versionado). */
 export function encodeDisplayList(list: DisplayList): ArrayBuffer {
     const w = createWriter();
+    w.u8(DL_MAGIC_HI);
+    w.u8(DL_MAGIC_LO);
+    w.u8(DL_ABI_VERSION);
+    w.u8(0);                                    // flags
     w.i32(list.frame);
     // opCount: batch-update se expande — contar ops reales primero
     let opCount = 0;
