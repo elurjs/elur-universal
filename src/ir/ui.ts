@@ -24,6 +24,7 @@ import type {
     IRDocument,
     IRNode,
     IRNodeType,
+    ListItemFactory,
 } from "./schema";
 import { IR_VERSION } from "./schema";
 import { EVENT_DEFAULT_CLASS } from "./events";
@@ -35,6 +36,8 @@ export type UIResult = {
     signals: Record<string, Signal<unknown>>;
     /** Handlers por nombre (el backend/engine despacha eventos por nombre). */
     handlers: Record<string, (e?: unknown) => void>;
+    /** Extractores de key para listas `repeat` (reconciler options.keyFns). */
+    keyFns?: Record<string, (item: any) => string>;
 };
 
 // Detección de Signal de @elurjs/core ({_value,_subs} + getter .value)
@@ -45,19 +48,21 @@ function isSignal(v: unknown): v is Signal<unknown> {
     );
 }
 
-// Contadores: sN local por template (signals van al reconciler de su
-// pantalla); hN GLOBAL — los handlers se despachan por nombre en el host
-// compartido y no pueden colisionar entre pantallas.
+// Contadores GLOBALES: los nombres de signals y handlers deben ser únicos
+// entre TODOS los templates — un screen puede mergear results de repeat()
+// y el host comparte el registry de handlers entre pantallas.
 let globalHN = 0;
+let globalSN = 0;
+let globalKN = 0;
 
 export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResult {
     const signals: Record<string, Signal<unknown>> = {};
     const handlers: Record<string, (e?: unknown) => void> = {};
+    const keyFns: Record<string, (item: any) => string> = {};
     const docHandlers: Record<string, HandlerDescriptor> = {};
-    let sigN = 0;
 
     const regSignal = (sig: Signal<unknown>): string => {
-        const name = `s${sigN++}`;
+        const name = `s${globalSN++}`;
         signals[name] = sig;
         return name;
     };
@@ -252,8 +257,28 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
         if (i < values.length) {
             const v = values[i];
             if (mode === "text") {
-                if (isSignal(v)) addSignalExpr(v);
-                else addTextChunk(String(v ?? ""));
+                if (isSignal(v)) {
+                    addSignalExpr(v);
+                } else if (
+                    v && typeof v === "object" &&
+                    typeof (v as IRNode).type === "string"
+                ) {
+                    // Nodo interpolado como hijo (repeat(), fragmentos)
+                    flushText();
+                    const child = v as IRNode & { __repeat?: RepeatMeta };
+                    if (child.__repeat) {
+                        const meta = child.__repeat;
+                        child.list!.items = {
+                            kind: "signal",
+                            signal: regSignal(meta.items),
+                        };
+                        keyFns[child.list!.keyFn] = meta.keyFn;
+                        delete child.__repeat;
+                    }
+                    (cur().children ??= []).push(child);
+                } else {
+                    addTextChunk(String(v ?? ""));
+                }
             } else if (attrState === "eq") {
                 setAttr(v);
             }
@@ -271,5 +296,41 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
         handlers: docHandlers,
     };
 
-    return { document: doc, signals, handlers };
+    return {
+        document: doc,
+        signals,
+        handlers,
+        keyFns: Object.keys(keyFns).length > 0 ? keyFns : undefined,
+    };
+}
+
+// ── repeat() — directiva keyed-list (A.6.4, ADR-0014) ──────────────
+// Uso:
+//   <scroll-view>${repeat({ items: tasks, key: t => String(t.id),
+//       render: (t) => ui`<row><text>${t.title}</text>
+//           <button @press=${() => del(t)}>…</button></row>` })}
+//   </scroll-view>
+// render se invoca POR ITEM en tiempo de reconcile — cada fila tiene sus
+// propios handlers/signals que cierran sobre el item real.
+
+type RepeatMeta = {
+    items: Signal<unknown>;
+    keyFn: (item: any) => string;
+};
+
+export function repeat<T>(opts: {
+    items: Signal<T[]>;
+    key: (item: T) => string;
+    render: (item: T) => UIResult;
+}): IRNode {
+    const node: IRNode & { __repeat?: RepeatMeta } = {
+        type: "list",
+        list: {
+            items: { kind: "signal", signal: "" },   // se rellena al insertar
+            keyFn: `k${globalKN++}`,
+            renderItem: opts.render as ListItemFactory,
+        },
+    };
+    node.__repeat = { items: opts.items as Signal<unknown>, keyFn: opts.key };
+    return node;
 }

@@ -18,7 +18,7 @@ import type { DisplayOp } from "../../src/transport/format";
 
 function createListIR(): IRDocument {
     return {
-        irVersion: 1,
+        irVersion: 2,
         root: {
             id: "root",
             type: "column",

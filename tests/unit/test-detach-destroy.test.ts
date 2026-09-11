@@ -17,7 +17,7 @@ import type { IRDocument } from "../../src/ir/schema";
 
 function createTestIR(): IRDocument {
     return {
-        irVersion: 1,
+        irVersion: 2,
         root: {
             id: "root",
             type: "column",

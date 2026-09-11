@@ -7,7 +7,7 @@ import irJson from "../fixtures/counter.ir.json";
 describe("IR Parsing", () => {
     it("parses counter.ir.json with correct irVersion", () => {
         const ir = irJson as unknown as IRDocument;
-        expect(ir.irVersion).toBe(1);
+        expect(ir.irVersion).toBe(2);
     });
 
     it("has root node of type column", () => {

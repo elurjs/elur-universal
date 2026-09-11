@@ -101,6 +101,8 @@ export function createScreenHost(opts: {
             emit,
             idMap,
             idPrefix: entry.id + ":",
+            handlers,
+            keyFns: uiResult.keyFns,
         });
         const rootKey = uiResult.document.root.id
             ? entry.id + ":" + uiResult.document.root.id

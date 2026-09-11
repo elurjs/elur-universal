@@ -17,3 +17,4 @@ maestro §A.3.1.
 | ADR-0011 | Nodo `shell` en el IR (navegación estructural) | Resuelto (v4.1) |
 | ADR-0012 | Ops semánticas nav-push/pop/replace en Display List | Resuelto (v4.1) |
 | ADR-0013 | Transiciones custom / swipe-back con worklets | Reservado (Phase 1.5) |
+| ADR-0014 | `list.renderItem` admite factory por item | Resuelto (v4.1) |

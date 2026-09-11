@@ -21,6 +21,9 @@ export interface ReconcilerOptions {
     emit: (op: DisplayOp) => void;
     /** Funciones extractoras de keys para listas keyed */
     keyFns?: Record<string, (item: any) => string>;
+    /** Registry compartido de handlers — las listas con renderItem-factory
+     *  (ADR-0014) mergean los handlers de cada fila aquí. */
+    handlers?: Record<string, (e?: unknown) => void>;
     /** IdMap compartido (multi-pantalla: ScreenHost). Default: uno nuevo. */
     idMap?: IdMap;
     /** Prefijo de las claves string en el idMap — evita colisiones de ids
@@ -55,6 +58,8 @@ interface ReconcilerContext {
     disposes: Array<() => void>;
     /** keyFn handlers: extraen key de un item */
     keyFns: Record<string, (item: any) => string>;
+    /** registry compartido de handlers (list-factory mergea por fila) */
+    handlers?: Record<string, (e?: unknown) => void>;
     /** prefijo de claves en idMap (ScreenHost: entryId) */
     idPrefix: string;
     /** Estado de listas: listId → keys actuales en orden */
@@ -240,36 +245,58 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
     ctx.disposes.push(dispose);
 }
 
-/** Renderiza un item de lista usando el template. Retorna el ID real del nodo. */
+/** Renderiza un item de lista. Dos modos (ADR-0014):
+ *  - IRNode template: merge de itemSignals (campos → signals por nombre).
+ *  - factory(item) → UIResult: cada fila renderiza su propio ui`` — sus
+ *    signals se mergean al scope y sus handlers al registry compartido,
+ *    así un @press de la fila cierra sobre el item real.
+ *  Retorna el ID real del nodo raíz del item. */
 function renderListItem(
-    template: IRNode,
+    template: IRNode | ((item: unknown) => {
+        document: IRDocument;
+        signals: Record<string, Signal<unknown>>;
+        handlers: Record<string, (e?: unknown) => void>;
+    }),
     itemTempId: number,
     parentId: number,
     index: number,
     item: any,
     ctx: ReconcilerContext,
 ): number {
-    // Crear signals de item en un scope temporal
-    const itemSignals: Record<string, Signal<unknown>> = {};
-    if (item && typeof item === "object") {
-        for (const [key, value] of Object.entries(item)) {
-            itemSignals[key] = { value } as Signal<unknown>;
+    const savedSignals = ctx.signals;
+
+    let root: IRNode;
+    if (typeof template === "function") {
+        const result = template(item);
+        ctx.signals = { ...ctx.signals, ...result.signals };
+        if (ctx.handlers) Object.assign(ctx.handlers, result.handlers);
+        root = result.document.root;
+    } else {
+        // itemSignals: campos del item → signals por nombre (los signals
+        // reales dentro del item pasan directo — updates por campo fluyen)
+        const itemSignals: Record<string, Signal<unknown>> = {};
+        if (item && typeof item === "object") {
+            for (const [key, value] of Object.entries(item)) {
+                itemSignals[key] = isSignalLike(value)
+                    ? (value as Signal<unknown>)
+                    : ({ value } as Signal<unknown>);
+            }
         }
+        ctx.signals = { ...ctx.signals, ...itemSignals };
+        root = template;
     }
 
-    // Merge temporal: los signals del item sobrescriben los globales
-    const savedSignals = ctx.signals;
-    const mergedSignals = { ...ctx.signals, ...itemSignals };
-    ctx.signals = mergedSignals;
-
-    // Renderizar el template — renderNode asigna el ID real via toId()
-    const templateWithId: IRNode = { ...template, id: template.id ?? `item-${itemTempId}` };
-    const actualId = renderNode(templateWithId, parentId, index, ctx);
-
-    // Restaurar signals
+    const rootWithId: IRNode = { ...root, id: root.id ?? `item-${itemTempId}` };
+    const actualId = renderNode(rootWithId, parentId, index, ctx);
     ctx.signals = savedSignals;
-
     return actualId;
+}
+
+function isSignalLike(v: unknown): v is Signal<unknown> {
+    return (
+        typeof v === "object" && v !== null &&
+        "_value" in v && "_subs" in v && "value" in v
+    );
 }
 
 // Render — walk del IR → emite ops del Display List
@@ -412,6 +439,7 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         nodeParents: new Map(),
         disposes: [],
         keyFns: options.keyFns ?? {},
+        handlers: options.handlers,
         idPrefix: options.idPrefix ?? "",
         listState: new Map(),
         listItemCounter: 1000, // IDs de items empiezan en 1000 para no chocar con IDs del IR

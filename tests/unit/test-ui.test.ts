@@ -17,7 +17,7 @@ describe("ui`` template → IRDocument", () => {
             </column>
         `;
 
-        expect(document.irVersion).toBe(1);
+        expect(document.irVersion).toBe(2);
         expect(document.root.type).toBe("column");
         expect(document.root.style).toEqual({ gap: 12, padding: 16 });
 

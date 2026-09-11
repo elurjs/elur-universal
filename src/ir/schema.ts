@@ -1,8 +1,10 @@
 // IR — Capa 0 · CONTRATO CONGELADO v1
 // Spec: documento maestro A.4. Cambios requieren ADR + bump IR_VERSION.
 
+import type { Signal } from "@elurjs/core/signals";
+
 /** Versión del contrato IR. Bumpear con cada cambio de schema (ADR). */
-export const IR_VERSION = 1;
+export const IR_VERSION = 2;
 
 export type IRDocument = {
     irVersion: number;                                  // siempre presente; == IR_VERSION
@@ -46,8 +48,19 @@ export type IRNode = {
     list?: {
         items: Binding;                                 // signal/computed que retorna el array
         keyFn: string;                                  // ref a handler (key extractor)
-        renderItem: IRNode;                             // template del item
+        /** Template estático (itemSignals merge) o factory por item
+         *  (ADR-0014: cada item produce su propio UIResult → sus handlers
+         *  y signals cierran sobre el item real). */
+        renderItem: IRNode | ListItemFactory;
     };
+};
+
+/** Factory por item de lista (ADR-0014). Estructuralmente idéntica al
+ *  resultado de ui`` — no importamos UIResult para evitar ciclo con ui.ts. */
+export type ListItemFactory = (item: unknown) => {
+    document: IRDocument;
+    signals: Record<string, Signal<unknown>>;
+    handlers: Record<string, (e?: unknown) => void>;
 };
 
 // Vocabulario de nodos — las ~12 primitivas del MVP (§17 Fase 1).
