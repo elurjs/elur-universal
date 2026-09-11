@@ -78,6 +78,39 @@ describe.skipIf(!serverUp)("e2e :3417 (bundle real)", () => {
         expect(slide).toBeDefined();
     });
 
+    it("swipe-back: edge-drag conduce ambas pantallas y hace pop", async () => {
+        const { w, animateCalls } = await boot("/");
+        // push a /items/42 primero — el gesto necesita stack ≥ 2
+        const nav = [...w.document.querySelectorAll("button")]
+            .find((b: any) => b.textContent.includes("item 42"))!;
+        nav.click();
+        await new Promise((r) => setTimeout(r, 10));
+        await raf(w); await raf(w);
+        expect(w.document.body.textContent).toContain("Item 42");
+
+        const shell = w.document.querySelector("[data-elur-type='shell']")!;
+        Object.defineProperty(shell, "clientWidth", { value: 400, configurable: true });
+        const fire = (type: string, clientX: number) => {
+            const e = new w.Event(type, { bubbles: true });
+            e.clientX = clientX; e.pointerId = 1;
+            shell.dispatchEvent(e);
+        };
+        fire("pointerdown", 8);
+        fire("pointermove", 250);   // >33% de 400
+        fire("pointerup", 250);
+        await new Promise((r) => setTimeout(r, 30));
+        await raf(w); await raf(w);
+        await new Promise((r) => setTimeout(r, 250));  // settle + commit
+        await raf(w); await raf(w);
+        // pop commiteado: home visible de nuevo, item42 destruido
+        expect(w.document.body.textContent).toContain("Contador");
+        expect(w.document.body.textContent).not.toContain("Item 42");
+        // el settle usó WAAPI sobre la top (drag→rest)
+        const settle = animateCalls.find((c) =>
+            String(c.args[0]?.[0]?.transform ?? "").includes("translateX"));
+        expect(settle).toBeDefined();
+    });
+
     it("/about → delega a documento sin destruir la home", async () => {
         // location.assign no es espeable en jsdom (prop no configurable);
         // la llamada en sí la cubre el unitario de screen-host. Aquí se

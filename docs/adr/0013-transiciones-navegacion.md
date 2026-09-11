@@ -3,8 +3,9 @@
 ## Estado
 
 Aceptado. Implementado: web WAAPI + Android ViewPropertyAnimator con
-parallax de dos pantallas. Pendiente: swipe-back gesture-driven,
-registry custom nativo, `transition` de nav-replace en el wire.
+parallax de dos pantallas + swipe-back interactivo (web). Pendiente:
+registry custom nativo, `transition` de nav-replace en el wire,
+swipe-back en Android (requiere OnBackPressed + touch tracking nativo).
 
 ## Contexto
 
@@ -80,6 +81,33 @@ permanece durante la transición (mismo patrón que `animate-exit`).
   trabajo posterior (el wire no transporta `name`/`duration` — ampliarlo
   requeriría bump de `DL_ABI_VERSION`).
 - **Sin WAAPI** (`element.animate` ausente): no-op silencioso.
+
+### 6. Swipe-back interactivo (web)
+
+El gesto es un reconocedor en el shell + una API de preview en el
+screen-host — el router no commiteó nada durante el arrastre:
+
+- `host.popPreview()`: monta la entry previa del stack **bajo** la top
+  (`insert-child` con índice `attachedCount-1` — los detached no ocupan
+  posición entre los hijos del shell) y devuelve `{prevId, topId}`.
+- `host.cancelPopPreview()`: re-detach de la previa (gesto abortado).
+- El backend (`attachSwipeBack` en `backends/web`) escucha pointer
+  events en el shell: `pointerdown` dentro de 24 px del borde izquierdo
+  → `begin()`; `pointermove` → transforms inline sobre ambas (top a
+  `translateX(dx px)`, prev parallax `-30%→0`); `pointerup` → commit si
+  progreso ≥33% o flick ≥0.3 px/ms — settle animado WAAPI + `commit()`
+  (`router.back({transition:none})` — las pantallas ya están en sitio);
+  si no → vuelta atrás animada + `cancel()`.
+- Los transforms del gesto son inline-style directo — input continuo,
+  no estado; igual que el scroll. El commit intercambia el stack real.
+- `destroy()` emite `remove-child` antes de `delete-node`: el saliente
+  de un pop queda trackeado como detached y el parallax/overlay lo
+  consume aunque el nodo ya esté muerto en el IR.
+- Cableado: `hydrateUniversal` lo ata tras hidratar (shell adoptado);
+  `targets/web/main.ts` tras el primer push (path no-SSR).
+- **Android**: queda nativo (edge-detection + OnBackPressed) — el API
+  de preview es la misma; el finger-following fluido sin round-trip por
+  frame necesita worklets (Capa 6) o interpolación nativa.
 
 ## Alternativas descartadas
 

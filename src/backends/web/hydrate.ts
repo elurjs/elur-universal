@@ -13,7 +13,7 @@
 import type { Signal } from "@elurjs/core/signals";
 import type { DisplayOp, IdMap } from "../../transport/format";
 import { createDisplayListBatcher } from "./batcher";
-import { applyNavTransition, playAnimation, playExitAnimation, replayCanvas, trackDetachedScreen } from "./index";
+import { applyNavTransition, attachSwipeBack, playAnimation, playExitAnimation, replayCanvas, trackDetachedScreen } from "./index";
 import { createScreenHost } from "../../router/screen-host";
 import { createRouter, defineRoutes, resetEntryCounter } from "../../router";
 import { createWebHistoryAdapter } from "../../adapters/web-history";
@@ -367,6 +367,22 @@ export async function hydrateUniversal(opts: HydrateOptions): Promise<void> {
         onDelegate,
     });
 
+    // Swipe-back interactivo (ADR-0013): el recognizer vive en el shell
+    // (adoptado del HTML SSR); begin/cancel son preview ops del host,
+    // commit = router.back con transition none (el gesto ya colocó las
+    // pantallas). Se ata al final de hydrate: el shell existe ya en el
+    // elementMap y el gesto no puede dispararse antes.
+    const wireSwipeBack = () => {
+        const shellEl = container.querySelector<HTMLElement>("[data-elur-type='shell']");
+        if (shellEl) {
+            attachSwipeBack(shellEl, {
+                begin: () => host.popPreview(),
+                commit: () => { void router.back({ transition: { kind: "none" } }); },
+                cancel: () => host.cancelPopPreview(),
+            }, elementMap);
+        }
+    };
+
     if (!nav || !nav.current) {
         // Sin payload SSR → render normal client-side (degradado):
         // el push a la URL actual monta la pantalla fresca.
@@ -376,6 +392,7 @@ export async function hydrateUniversal(opts: HydrateOptions): Promise<void> {
         await host.settled();
         batcher.flushSync();
         hydrated = true;
+        wireSwipeBack();
         return;
     }
 
@@ -394,4 +411,5 @@ export async function hydrateUniversal(opts: HydrateOptions): Promise<void> {
     history.endHydration();
     batcher.flushSync();
     hydrated = true;
+    wireSwipeBack();
 }

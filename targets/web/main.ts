@@ -1,7 +1,7 @@
 // Entry web — si la app expone router (routed), monta el ScreenHost +
 // el history adapter (Contrato A); si no, renderIR directo.
 
-import { renderIR, createWebApplier } from "../../src/backends/web";
+import { renderIR, createWebApplier, attachSwipeBack } from "../../src/backends/web";
 import { createWebHistoryAdapter } from "../../src/adapters/web-history";
 import { createScreenHost } from "../../src/router/screen-host";
 import { createApp } from "../../examples/app";
@@ -12,7 +12,7 @@ const container = document.getElementById("root")!;
 if ("router" in app) {
     const handlers: Record<string, (e?: unknown) => void> = {};
     const applier = createWebApplier(container, handlers);
-    createScreenHost({
+    const host = createScreenHost({
         router: app.router,
         routes: app.routes,
         shells: app.shells,
@@ -20,7 +20,17 @@ if ("router" in app) {
         handlers,
     });
     app.router.connect(createWebHistoryAdapter());
-    void app.router.push(location.pathname);
+    void app.router.push(location.pathname).then(() => {
+        // Swipe-back (ADR-0013): el shell existe tras el primer render.
+        const shellEl = container.querySelector<HTMLElement>("[data-elur-type='shell']");
+        if (shellEl) {
+            attachSwipeBack(shellEl, {
+                begin: () => host.popPreview(),
+                commit: () => { void app.router.back({ transition: { kind: "none" } }); },
+                cancel: () => host.cancelPopPreview(),
+            }, applier.elementMap);
+        }
+    });
 } else {
     renderIR({
         container,

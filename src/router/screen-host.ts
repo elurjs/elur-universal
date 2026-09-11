@@ -169,10 +169,17 @@ export function createScreenHost(opts: {
         return { entry, reconciler, rootId };
     }
 
+    // Entries con pantalla actualmente montada en el shell (hijos DOM).
+    // El preview de pop necesita el índice "bajo la top" entre los hijos
+    // reales — no el índice de stack (los detached no ocupan posición).
+    const attachedIds = new Set<string>();
+
     function attach(inst: ScreenInst, index: number) {
+        attachedIds.add(inst.entry.id);
         emit({ op: "insert-child", parentId: shellId, childId: inst.rootId, index });
     }
     function detach(inst: ScreenInst) {
+        attachedIds.delete(inst.entry.id);
         emit({ op: "remove-child", parentId: shellId, childId: inst.rootId });
     }
     function destroy(inst: ScreenInst) {
@@ -260,6 +267,34 @@ export function createScreenHost(opts: {
         /** Resuelve cuando no quedan renderEntry en vuelo. */
         async settled() {
             while (pending.size) await Promise.all([...pending]);
+        },
+        /** Preview interactivo de pop (swipe-back, ADR-0013): monta la
+         * entry previa bajo la top SIN commitear la navegación. El
+         * backend conduce los transforms del gesto; commit = caller
+         * invoca `router.back({transition:{kind:"none"}})` — las
+         * pantallas ya están colocadas — y cancel = cancelPopPreview.
+         * null si no hay previa montable (stack < 2 o sin instancia). */
+        popPreview(): { prevId: number; topId: number } | null {
+            const stack = router.stack.value;
+            const prevEntry = stack[stack.length - 2];
+            const topE = stack[stack.length - 1];
+            if (!prevEntry || !topE) return null;
+            const prev = instances.get(prevEntry.id);
+            const top = instances.get(topE.id);
+            if (!prev || !top) return null;
+            emit({
+                op: "insert-child", parentId: shellId, childId: prev.rootId,
+                index: Math.max(attachedIds.size - 1, 0),
+            });
+            attachedIds.add(prevEntry.id);
+            return { prevId: prev.rootId, topId: top.rootId };
+        },
+        /** Gesto abortado: re-detach de la previa (sigue viva). */
+        cancelPopPreview(): void {
+            const stack = router.stack.value;
+            const prevEntry = stack[stack.length - 2];
+            const prev = prevEntry ? instances.get(prevEntry.id) : undefined;
+            if (prev) detach(prev);
         },
     };
 }

@@ -184,6 +184,106 @@ export function registerTransition(
     customTransitions.set(name, fn);
 }
 
+/** Swipe-back interactivo (ADR-0013): edge-drag desde el borde izquierdo
+ * del shell conduce las DOS pantallas — la previa montada por
+ * hooks.begin() (popPreview del screen-host: ops de preview, sin commit
+ * de router) y la top. Al soltar: progress ≥33% o flick rápido →
+ * settle animado + commit() (router.back con transition none); si no →
+ * vuelta a posición + cancel() (re-detach de la previa).
+ * Los transforms del gesto son inline (el gesto es input, no estado —
+ * igual que el scroll); el commit intercambia el stack real. */
+export interface SwipeBackHooks {
+    begin(): { prevId: number; topId: number } | null;
+    commit(): void;
+    cancel(): void;
+}
+
+const SWIPE_EDGE_PX = 24;
+const SWIPE_COMMIT_RATIO = 0.33;
+const SWIPE_FLICK_PX_MS = 0.3;
+
+export function attachSwipeBack(
+    shell: HTMLElement,
+    hooks: SwipeBackHooks,
+    elementMap: Map<number, HTMLElement>,
+): void {
+    let prev: HTMLElement | null = null;
+    let top: HTMLElement | null = null;
+    let active = false;
+    let startX = 0;
+    let lastX = 0;
+    let lastT = 0;
+
+    shell.addEventListener("pointerdown", (e) => {
+        const pe = e as PointerEvent;
+        if (active || pe.clientX > SWIPE_EDGE_PX || pe.isPrimary === false) return;
+        const ids = hooks.begin();
+        if (!ids) return;
+        prev = elementMap.get(ids.prevId) ?? null;
+        top = elementMap.get(ids.topId) ?? null;
+        if (!prev || !top) { hooks.cancel(); return; }
+        active = true;
+        startX = lastX = pe.clientX;
+        lastT = pe.timeStamp;
+        try { shell.setPointerCapture(pe.pointerId); } catch { /* jsdom */ }
+        prev.style.transform = "translateX(-30%)";
+    });
+
+    shell.addEventListener("pointermove", (e) => {
+        const pe = e as PointerEvent;
+        if (!active || !prev || !top) return;
+        const w = shell.clientWidth || shell.getBoundingClientRect().width || 1;
+        const dx = Math.max(0, pe.clientX - startX);
+        const t = Math.min(dx / w, 1);
+        lastX = pe.clientX;
+        lastT = pe.timeStamp;
+        top.style.transform = `translateX(${dx}px)`;
+        prev.style.transform = `translateX(${-30 + 30 * t}%)`;
+    });
+
+    const finish = (e: Event, isCancel: boolean) => {
+        const pe = e as PointerEvent;
+        if (!active || !prev || !top) return;
+        active = false;
+        const w = shell.clientWidth || shell.getBoundingClientRect().width || 1;
+        const dx = Math.max(0, (pe.clientX ?? lastX) - startX);
+        const t = Math.min(dx / w, 1);
+        const dt = Math.max(pe.timeStamp - lastT, 1);
+        const vx = Math.abs(pe.clientX - lastX) / dt;
+        const doCommit = !isCancel && (t >= SWIPE_COMMIT_RATIO || vx >= SWIPE_FLICK_PX_MS);
+        const p = prev, tp = top;
+        prev = null; top = null;
+
+        const done = () => {
+            p.style.transform = "";
+            if (doCommit) {
+                // top muere por delete-node al commitear — limpiar su
+                // transform aquí la haría reaparecer un frame a x=0.
+                hooks.commit();
+            } else {
+                tp.style.transform = "";
+                hooks.cancel();
+            }
+        };
+        if (typeof tp.animate === "function") {
+            const rest = doCommit ? w : 0;
+            const a = tp.animate(
+                [{ transform: `translateX(${dx}px)` }, { transform: `translateX(${rest}px)` }],
+                { duration: 180, easing: "ease-out" },
+            );
+            p.animate(
+                [{ transform: p.style.transform }, { transform: doCommit ? "translateX(0%)" : "translateX(-30%)" }],
+                { duration: 180, easing: "ease-out" },
+            );
+            a.finished.catch(() => { }).then(done);
+        } else {
+            done();
+        }
+    };
+    shell.addEventListener("pointerup", (e) => finish(e, false));
+    shell.addEventListener("pointercancel", (e) => finish(e, true));
+}
+
 /** Aplica la transición de una op nav-* a la pantalla entrante
  * (último hijo del shell) y, si el frame detachó la saliente, parallax
  * de dos pantallas (ADR-0013): el saliente se re-inserta como overlay
