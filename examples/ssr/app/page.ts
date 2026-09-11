@@ -55,7 +55,7 @@ export default function Home({ data, router }: {
             <column>${repeat({
         items: list,
         key: (i: string) => i,
-        render: (i: string) => ui`<row><text>• ${i}</text></row>`,
+        render: (i: string) => ui`<row animate=${{ keyframes: [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }], duration: 200, easing: "ease-out" }}><text>• ${i}</text></row>`,
     })}</column>
             <button @press=${() => router.push("/items/42")}>
                 <text>Ir a item 42 →</text>

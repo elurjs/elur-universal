@@ -729,8 +729,76 @@ class ElurRenderer(
                             else View.IMPORTANT_FOR_ACCESSIBILITY_YES
                 }
                 "shell" -> materializeShell(value)
+                "animate" ->
+                        // ADR-0023: animación declarativa → ViewPropertyAnimator.
+                        (value as? org.json.JSONObject)?.let { playAnimation(view, it) }
             }
         }
+    }
+
+    /**
+     * AnimationSpec (ADR-0023) → ViewPropertyAnimator. Se anima first→last keyframe sobre las props
+     * soportadas (alpha, translationX/Y, scaleX/Y, rotation). Keyframes intermedios, iterations y
+     * fill se ignoran — el spec completo WAAPI requiere worklets (Phase 1.5).
+     */
+    private fun playAnimation(view: View, spec: org.json.JSONObject) {
+        val keyframes = spec.optJSONArray("keyframes") ?: return
+        if (keyframes.length() == 0) return
+        val first = keyframes.optJSONObject(0)
+        val last = keyframes.optJSONObject(keyframes.length() - 1) ?: return
+        val density = view.resources.displayMetrics.density
+
+        fun px(v: Any?): Float? =
+                when (v) {
+                    is Number -> v.toFloat() * density
+                    is String -> v.removeSuffix("px").toFloatOrNull()?.times(density)
+                    else -> null
+                }
+
+        // Valores iniciales del primer keyframe
+        first?.let { f ->
+            px(f.opt("translationX"))?.let { view.translationX = it }
+            px(f.opt("translationY"))?.let { view.translationY = it }
+            f.optDouble("scaleX", Double.NaN).takeIf { !it.isNaN() }?.let {
+                view.scaleX = it.toFloat()
+            }
+            f.optDouble("scaleY", Double.NaN).takeIf { !it.isNaN() }?.let {
+                view.scaleY = it.toFloat()
+            }
+            f.optDouble("opacity", Double.NaN).takeIf { !it.isNaN() }?.let {
+                view.alpha = it.toFloat()
+            }
+            f.optDouble("rotation", Double.NaN).takeIf { !it.isNaN() }?.let {
+                view.rotation = it.toFloat()
+            }
+        }
+
+        val anim = view.animate()
+        px(last.opt("translationX"))?.let { anim.translationX(it) }
+        px(last.opt("translationY"))?.let { anim.translationY(it) }
+        last.optDouble("scaleX", Double.NaN).takeIf { !it.isNaN() }?.let {
+            anim.scaleX(it.toFloat())
+        }
+        last.optDouble("scaleY", Double.NaN).takeIf { !it.isNaN() }?.let {
+            anim.scaleY(it.toFloat())
+        }
+        last.optDouble("opacity", Double.NaN).takeIf { !it.isNaN() }?.let {
+            anim.alpha(it.toFloat())
+        }
+        last.optDouble("rotation", Double.NaN).takeIf { !it.isNaN() }?.let {
+            anim.rotation(it.toFloat())
+        }
+        anim.setDuration(spec.optLong("duration", 300))
+                .setStartDelay(spec.optLong("delay", 0))
+                .setInterpolator(
+                        when (spec.optString("easing")) {
+                            "linear" -> android.view.animation.LinearInterpolator()
+                            "ease-in" -> android.view.animation.AccelerateInterpolator()
+                            "ease-out", "ease" -> android.view.animation.DecelerateInterpolator()
+                            else -> android.view.animation.DecelerateInterpolator()
+                        }
+                )
+                .start()
     }
 
     // Las props geométricas (flex*, padding, margin, width…) ya no se

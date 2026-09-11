@@ -26,3 +26,4 @@ maestro §A.3.1.
 | ADR-0020 | canvas draw-list serializable (Skia opt-in) | Resuelto (Phase 1 · §1.2) |
 | ADR-0021 | text-input completo + evento `select` | Resuelto (Phase 1 · §1.3) |
 | ADR-0022 | deep links: `__elur_deeplink` → router.push | Resuelto (Phase 1 · §1.3) |
+| ADR-0023 | prop `animate` declarativo serializable → WAAPI/ViewPropertyAnimator | Resuelto parcial (Phase 1.5 — exit/worklets pendiente) |

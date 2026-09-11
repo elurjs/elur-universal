@@ -13,7 +13,7 @@
 import type { Signal } from "@elurjs/core/signals";
 import type { DisplayOp, IdMap } from "../../transport/format";
 import { createDisplayListBatcher } from "./batcher";
-import { applyNavTransition, replayCanvas } from "./index";
+import { applyNavTransition, playAnimation, replayCanvas } from "./index";
 import { createScreenHost } from "../../router/screen-host";
 import { createRouter, defineRoutes, resetEntryCounter } from "../../router";
 import { createWebHistoryAdapter } from "../../adapters/web-history";
@@ -176,6 +176,11 @@ function applyHydratingOp(
                     // aplicado arriba
                 } else if (key === "draw" && el instanceof HTMLCanvasElement) {
                     replayCanvas(el, value);
+                } else if (key === "animate") {
+                    // ADR-0023: animación declarativa → WAAPI (también
+                    // durante adopción — un animate estático del SSR se
+                    // reproduce una vez al hidratar, igual que al montar).
+                    playAnimation(el, value);
                 } else if (key === "label") {
                     if (el instanceof HTMLImageElement) el.alt = String(value);
                     else el.setAttribute("aria-label", String(value));

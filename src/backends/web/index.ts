@@ -258,6 +258,42 @@ function materializeShell(
 /** Replay del draw-list de `canvas` (ADR-0020): cada comando lleva su
  * pintura; sin estado ambiente. getContext puede devolver null (jsdom
  * sin node-canvas) — entonces se omite el replay sin error. */
+/**
+ * Spec de animación declarativa (ADR-0023) — prop `animate`, JSON-
+ * serializable (cruza el wire como changedProps, sin cambiar el ABI).
+ * Keyframes estilo WAAPI; `iterations: -1` = infinito (JSON no lleva
+ * Infinity). El spec bound a un signal re-emite update-props → replay.
+ */
+export type AnimationSpec = {
+    keyframes: Array<Record<string, string | number>>;
+    duration?: number;
+    delay?: number;
+    easing?: string;
+    iterations?: number;
+    fill?: "none" | "forwards" | "backwards" | "both";
+    direction?: "normal" | "reverse" | "alternate" | "alternate-reverse";
+};
+
+/** Reproduce un AnimationSpec sobre el elemento vía WAAPI. Sin WAAPI →
+ * no-op. Una animación previa del mismo elemento se cancela (replay
+ * reactivo: el último spec gana). */
+export function playAnimation(el: HTMLElement, spec: unknown): void {
+    if (typeof el.animate !== "function") return;
+    const s = spec as AnimationSpec | null | undefined;
+    if (!s || !Array.isArray(s.keyframes) || s.keyframes.length === 0) return;
+    if (typeof el.getAnimations === "function") {
+        for (const a of el.getAnimations()) a.cancel();
+    }
+    el.animate(s.keyframes as Keyframe[], {
+        duration: s.duration ?? 300,
+        delay: s.delay ?? 0,
+        easing: s.easing ?? "ease",
+        iterations: s.iterations === -1 ? Infinity : (s.iterations ?? 1),
+        fill: s.fill ?? "none",
+        direction: s.direction ?? "normal",
+    });
+}
+
 export function replayCanvas(canvas: HTMLCanvasElement, cmds: unknown): void {
     if (!Array.isArray(cmds)) return;
     const ctx = canvas.getContext("2d");
@@ -441,6 +477,9 @@ function applyDisplayOp(
                         // ya aplicado arriba (swap de tag)
                     } else if (key === "draw" && el instanceof HTMLCanvasElement) {
                         replayCanvas(el, value);
+                    } else if (key === "animate") {
+                        // ADR-0023: animación declarativa → WAAPI
+                        playAnimation(el, value);
                     } else if (key === "label") {
                         // §1.4 accesibilidad: label → alt (img) / aria-label
                         if (el instanceof HTMLImageElement) el.alt = String(value);
