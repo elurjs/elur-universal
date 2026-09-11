@@ -5,16 +5,24 @@ Framework único (no monorepo de paquetes). Todo el código productivo vive en
 
 ## Comandos
 
+Package manager: **bun** (npm falla aquí — bug de arborist con peers de vitest).
+
 ```bash
-npm install
-npm run typecheck      # tsc --noEmit
-npm test               # vitest (unit, jsdom)
-npm run test:parity    # mismos tests en QuickJS-ng real
-npm run test:stress    # estrés (ops, heap, navegación)
-npm run test:e2e       # Playwright (Chromium)
-npm run gen:es5        # TS/ESNext → ES5 (Babel) para motores embebidos
-npm run gen:hbc        # ES5 → HBC 96 (hermesc) para Hermes
+bun install
+bun run typecheck      # tsc --noEmit
+bun test               # vitest: node por defecto (fuerza DOM-free), jsdom por pragma
+bun run test:parity    # tests/parity + tests/stress en QuickJS-ng real (qjs)
+bun run gen:all        # signals + bundles → ES5 → HBC 96 (generated/)
+bun run gen:es5        # Babel preset-env (ie 11) sobre generated/*.js
+bun run gen:hbc        # hermesc -emit-binary -O sobre generated/*.es5.js
+bun run gen:bundle     # genérico: bun cli/gen-bundle.mjs <entry> <out> --expose a,b
 ```
+
+`QJS_BIN` env apunta al binario qjs; por defecto busca `../quickjs-ng/build/qjs`
+(el clone de referencia upstream v0.16.2, compilar con `cmake -B build &&
+cmake --build build`). `hermesc` viene de `hermes-compiler` npm — pin
+`0.14.0-commitly-20251021` = **HBC 96** (main upstream ya emite HBC 99;
+bump de la dep = cambio de ABI → requiere ADR).
 
 Android: `cd targets/android && ./gradlew assembleDebug`
 (la task `compileHermesBytecode` corre `gen:hbc` como parte del build).

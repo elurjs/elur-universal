@@ -1,0 +1,40 @@
+// cli/gen-es5.mjs
+// JS moderno → ES5 via Babel preset-env (targets ie 11).
+// Paso previo obligatorio antes de hermesc: el parser de Hermes acepta ES5.
+//
+// Uso: bun cli/gen-es5.mjs <in.js> <out.js>
+//      bun cli/gen-es5.mjs --dir generated/    (todos los .js)
+
+import { readFileSync, writeFileSync, readdirSync } from "node:fs";
+import { resolve, dirname, join, extname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const root = resolve(__dirname, "..");
+
+const [, , input, output] = process.argv;
+
+async function transform(inPath, outPath) {
+    const babel = await import("@babel/core");
+    const src = readFileSync(inPath, "utf-8");
+    const result = babel.transformSync(src, {
+        presets: [["@babel/preset-env", { targets: "ie 11", modules: false }]],
+        filename: inPath,
+    });
+    writeFileSync(outPath, result.code, "utf-8");
+    console.log(`[gen-es5] ${inPath} → ${outPath} (${src.length} → ${result.code.length} bytes)`);
+}
+
+if (input === "--dir") {
+    const dir = resolve(root, output);
+    for (const f of readdirSync(dir)) {
+        if (extname(f) === ".js" && !f.endsWith(".es5.js")) {
+            await transform(join(dir, f), join(dir, f.replace(/\.js$/, ".es5.js")));
+        }
+    }
+} else if (input && output) {
+    await transform(resolve(root, input), resolve(root, output));
+} else {
+    console.error("uso: bun cli/gen-es5.mjs <in.js> <out.js>  |  --dir generated/");
+    process.exit(1);
+}
