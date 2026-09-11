@@ -53,6 +53,7 @@ android {
 
 dependencies {
     implementation("com.facebook.yoga:yoga:2.0.1")
+    implementation("com.facebook.soloader:soloader:0.10.5")
     implementation("androidx.annotation:annotation:1.9.1")
     testImplementation(libs.junit)
 }

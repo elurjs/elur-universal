@@ -16,6 +16,8 @@ bun run gen:all        # signals + bundles → ES5 → HBC 96 (generated/)
 bun run gen:es5        # Babel preset-env (ie 11) sobre generated/*.js
 bun run gen:hbc        # hermesc -emit-binary -O sobre generated/*.es5.js
 bun run gen:bundle     # genérico: bun cli/gen-bundle.mjs <entry> <out> --expose a,b
+bun run build:web      # elur build --target web → targets/web/dist/
+bun run build:android  # elur build --target android --apk → assets + APK
 ```
 
 `QJS_BIN` env apunta al binario qjs; por defecto busca `../quickjs-ng/build/qjs`

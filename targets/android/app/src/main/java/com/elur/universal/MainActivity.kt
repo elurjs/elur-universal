@@ -3,6 +3,7 @@ package com.elur.universal
 import android.app.Activity
 import android.os.Bundle
 import android.widget.FrameLayout
+import com.facebook.soloader.SoLoader
 
 /**
  * Tracer bullet M0.6 — QuickJS-ng estático + Platform Views.
@@ -13,6 +14,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SoLoader.init(this, false)   // requerido por Yoga antes de crear nodos
 
         val container = FrameLayout(this)
         setContentView(container)
