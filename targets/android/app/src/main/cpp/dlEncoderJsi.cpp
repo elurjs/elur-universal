@@ -1,0 +1,162 @@
+// dlEncoderJsi.cpp — walker jsi del Display List binario (ABI v2)
+// Equivalente byte-exacto a encodeDisplayList() de src/transport/format.ts.
+// JSON de style/props via la propia JSON.stringify del runtime — no puede
+// divergir del path JS.
+
+#include <hermes/hermes.h>
+#include <jsi/jsi.h>
+#include <string>
+#include "dlEncoder.h"
+
+using namespace facebook;
+
+namespace elur {
+
+static inline std::string propStr(jsi::Runtime& rt, const jsi::Object& o, const char* name) {
+    auto v = o.getProperty(rt, name);
+    return v.isString() ? v.asString(rt).utf8(rt) : std::string();
+}
+
+static inline int32_t propI32(jsi::Runtime& rt, const jsi::Object& o, const char* name) {
+    auto v = o.getProperty(rt, name);
+    return v.isNumber() ? static_cast<int32_t>(v.asNumber()) : 0;
+}
+
+static inline bool propBool(jsi::Runtime& rt, const jsi::Object& o, const char* name) {
+    auto v = o.getProperty(rt, name);
+    return v.isBool() ? v.getBool() : false;
+}
+
+// JSON.stringify(v) via el propio runtime — bytes idénticos al encoder JS.
+static std::string jsonStringify(jsi::Runtime& rt, const jsi::Value& v) {
+    auto json = rt.global().getPropertyAsObject(rt, "JSON");
+    auto stringify = json.getPropertyAsFunction(rt, "stringify");
+    auto r = stringify.call(rt, v);
+    return r.isString() ? r.asString(rt).utf8(rt) : std::string();
+}
+
+// TransitionSpec.kind → u8 (system=0, none=1, custom=2)
+static uint8_t transitionCode(jsi::Runtime& rt, const jsi::Object& op) {
+    auto t = op.getProperty(rt, "transition");
+    if (!t.isObject()) return 0;
+    auto kind = propStr(rt, t.asObject(rt), "kind");
+    if (kind == "none") return 1;
+    if (kind == "custom") return 2;
+    return 0;
+}
+
+// Expande batch-update (igual que el encoder JS: op contenedora no viaja).
+static void encodeOpJsi(jsi::Runtime& rt, const jsi::Object& op, DLBuf& w);
+
+static void encodeOpsJsi(jsi::Runtime& rt, const jsi::Array& ops, DLBuf& w) {
+    size_t n = ops.size(rt);
+    for (size_t i = 0; i < n; i++) {
+        auto v = ops.getValueAtIndex(rt, i);
+        if (v.isObject()) encodeOpJsi(rt, v.asObject(rt), w);
+    }
+}
+
+static void encodeOpJsi(jsi::Runtime& rt, const jsi::Object& op, DLBuf& w) {
+    const std::string kind = propStr(rt, op, "op");
+    auto prop = [&](const char* name) { return op.getProperty(rt, name); };
+
+    if (kind == "create-node") {
+        w.u8(static_cast<uint8_t>(DLOp::CreateNode));
+        w.i32(propI32(rt, op, "id")); w.str16(propStr(rt, op, "type"));
+    } else if (kind == "update-text") {
+        w.u8(static_cast<uint8_t>(DLOp::UpdateText));
+        w.i32(propI32(rt, op, "id")); w.str32(propStr(rt, op, "value"));
+    } else if (kind == "update-style") {
+        w.u8(static_cast<uint8_t>(DLOp::UpdateStyle));
+        w.i32(propI32(rt, op, "id")); w.str32(jsonStringify(rt, prop("style")));
+    } else if (kind == "update-props") {
+        w.u8(static_cast<uint8_t>(DLOp::UpdateProps));
+        w.i32(propI32(rt, op, "id")); w.str32(jsonStringify(rt, prop("changedProps")));
+    } else if (kind == "insert-child") {
+        w.u8(static_cast<uint8_t>(DLOp::InsertChild));
+        w.i32(propI32(rt, op, "parentId"));
+        w.i32(propI32(rt, op, "childId")); w.i32(propI32(rt, op, "index"));
+    } else if (kind == "remove-child") {
+        w.u8(static_cast<uint8_t>(DLOp::RemoveChild));
+        w.i32(propI32(rt, op, "parentId")); w.i32(propI32(rt, op, "childId"));
+    } else if (kind == "move-child") {
+        w.u8(static_cast<uint8_t>(DLOp::MoveChild));
+        w.i32(propI32(rt, op, "parentId"));
+        w.i32(propI32(rt, op, "childId")); w.i32(propI32(rt, op, "index"));
+    } else if (kind == "delete-node") {
+        w.u8(static_cast<uint8_t>(DLOp::DeleteNode)); w.i32(propI32(rt, op, "id"));
+    } else if (kind == "attach-event") {
+        w.u8(static_cast<uint8_t>(DLOp::AttachEvent));
+        w.i32(propI32(rt, op, "id"));
+        w.str16(propStr(rt, op, "event")); w.str16(propStr(rt, op, "handler"));
+    } else if (kind == "detach-event") {
+        w.u8(static_cast<uint8_t>(DLOp::DetachEvent));
+        w.i32(propI32(rt, op, "id")); w.str16(propStr(rt, op, "event"));
+    } else if (kind == "nav-push") {
+        w.u8(static_cast<uint8_t>(DLOp::NavPush));
+        w.str16(propStr(rt, op, "shellId")); w.str16(propStr(rt, op, "entryId"));
+        w.u8(transitionCode(rt, op));
+    } else if (kind == "nav-pop") {
+        w.u8(static_cast<uint8_t>(DLOp::NavPop));
+        w.str16(propStr(rt, op, "shellId")); w.str16(propStr(rt, op, "entryId"));
+        w.u8(transitionCode(rt, op));
+    } else if (kind == "nav-replace") {
+        w.u8(static_cast<uint8_t>(DLOp::NavReplace));
+        w.str16(propStr(rt, op, "shellId"));
+        w.str16(propStr(rt, op, "fromId")); w.str16(propStr(rt, op, "toId"));
+    } else if (kind == "create-platform-view") {
+        w.u8(static_cast<uint8_t>(DLOp::CreatePlatformView));
+        w.i32(propI32(rt, op, "id"));
+        w.str16(propStr(rt, op, "module")); w.str16(propStr(rt, op, "view"));
+        auto props = prop("props");
+        w.str32(props.isObject() ? jsonStringify(rt, props) : std::string());
+    } else if (kind == "update-platform-view-props") {
+        w.u8(static_cast<uint8_t>(DLOp::UpdatePlatformViewProps));
+        w.i32(propI32(rt, op, "id")); w.str32(jsonStringify(rt, prop("changedProps")));
+    } else if (kind == "set-platform-view-visible") {
+        w.u8(static_cast<uint8_t>(DLOp::SetPlatformViewVisible));
+        w.i32(propI32(rt, op, "id")); w.u8(propBool(rt, op, "visible") ? 1 : 0);
+    } else if (kind == "layout") {
+        w.u8(static_cast<uint8_t>(DLOp::Layout));
+        w.i32(propI32(rt, op, "id"));
+        for (const char* f : {"x", "y", "w", "h"}) {
+            auto v = prop(f);
+            w.f32(v.isNumber() ? static_cast<float>(v.asNumber()) : 0.f);
+        }
+    } else if (kind == "batch-update") {
+        auto inner = prop("ops");
+        if (inner.isObject() && inner.asObject(rt).isArray(rt)) {
+            encodeOpsJsi(rt, inner.asObject(rt).asArray(rt), w);
+        }
+    }
+}
+
+// Cuenta ops reales tras expandir batch-update (header opCount).
+static int32_t countOpsJsi(jsi::Runtime& rt, const jsi::Array& ops) {
+    int32_t n = 0;
+    size_t size = ops.size(rt);
+    for (size_t i = 0; i < size; i++) {
+        auto v = ops.getValueAtIndex(rt, i);
+        if (!v.isObject()) continue;
+        auto o = v.asObject(rt);
+        if (propStr(rt, o, "op") == "batch-update") {
+            auto inner = o.getProperty(rt, "ops");
+            n += inner.isObject() && inner.asObject(rt).isArray(rt)
+                ? static_cast<int32_t>(inner.asObject(rt).asArray(rt).size(rt)) : 0;
+        } else {
+            n++;
+        }
+    }
+    return n;
+}
+
+}  // namespace elur
+
+// API pública del encoder jsi — usada por elurBridgeHermes.
+std::vector<uint8_t> elurEncodeFrameJsi(
+    jsi::Runtime& rt, int32_t frame, const jsi::Array& ops) {
+    elur::DLBuf w;
+    w.header(frame, elur::countOpsJsi(rt, ops));
+    elur::encodeOpsJsi(rt, ops, w);
+    return std::move(w.bytes);
+}

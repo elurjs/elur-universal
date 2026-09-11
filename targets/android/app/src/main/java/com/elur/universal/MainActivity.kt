@@ -50,9 +50,14 @@ class MainActivity : Activity() {
                 .isAppearanceLightStatusBars = true
 
         val engine = intent.getStringExtra("engine") ?: "quickjs"
+        // appAsset extra permite cargar bundles de verificación (p.ej.
+        // elurEncParity.js para P1-ENC) sin tocar el runtime.
+        val appAsset = intent.getStringExtra("appAsset") ?: "elurApp.js"
         bridge =
                 when {
                     engine != "hermes" -> EngineBridge.QuickJS
+                    // .hbc solo para el bundle de producción; appAsset custom → source
+                    appAsset != "elurApp.js" -> EngineBridge.Hermes
                     else ->
                             try {
                                 val signalsBc =
@@ -73,7 +78,7 @@ class MainActivity : Activity() {
         renderer = ElurRenderer(container, bridge!!.jsBridge)
 
         val signalsSource = assets.open("elurSignals.js").bufferedReader().use { it.readText() }
-        val appSource = assets.open("elurApp.js").bufferedReader().use { it.readText() }
+        val appSource = assets.open(appAsset).bufferedReader().use { it.readText() }
 
         bridge!!.init(renderer, signalsSource, appSource)
     }

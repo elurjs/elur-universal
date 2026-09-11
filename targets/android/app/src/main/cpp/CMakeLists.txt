@@ -24,7 +24,7 @@ target_compile_definitions(quickjs PRIVATE _GNU_SOURCE)
 # El runtime embebido no usa std/os modules
 target_compile_definitions(quickjs PRIVATE QJS_DISABLE_DEBUGGER)
 
-add_library(elur-bridge SHARED elurBridge.cpp)
+add_library(elur-bridge SHARED elurBridge.cpp dlEncoderQjs.cpp)
 target_link_libraries(elur-bridge PRIVATE quickjs log)
 
 # Hermes V1 (libhermesvm.so, HBC 99 — matchea hermesc 260318099.0.2) vendorizado
@@ -44,7 +44,7 @@ if(EXISTS "${HERMES_LIBS_DIR}/libhermesvm.so")
     target_compile_options(jsi PRIVATE -Wno-non-virtual-dtor -fexceptions -frtti)
     set_target_properties(jsi PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 
-    add_library(elur-bridge-hermes SHARED elurBridgeHermes.cpp)
+    add_library(elur-bridge-hermes SHARED elurBridgeHermes.cpp dlEncoderJsi.cpp)
     target_include_directories(elur-bridge-hermes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/hermes-libs/include)
     target_compile_options(elur-bridge-hermes PRIVATE -fexceptions -frtti)
     set_target_properties(elur-bridge-hermes PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)

@@ -10,7 +10,11 @@
 #include <android/log.h>
 #include <cstring>
 #include <ctime>
+#include <vector>
 #include "quickjs.h"
+
+// P1-ENC: encoder nativo del Display List (byte-exacto al encoder JS)
+std::vector<uint8_t> elurEncodeFrameQjs(JSContext* ctx, int32_t frame, JSValueConst ops);
 
 static double now_ms() {
     struct timespec ts;
@@ -124,6 +128,48 @@ static JSValue js_elur_flush_binary(JSContext* ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
+static void send_binary_to_kotlin(const uint8_t* data, size_t size) {
+    bool attached;
+    JNIEnv* env = get_env(attached);
+    jclass cls = env->GetObjectClass(g_renderer);
+    jmethodID mid = env->GetMethodID(cls, "applyDisplayListBinary", "([B)V");
+    if (mid) {
+        jbyteArray jarr = env->NewByteArray(size);
+        env->SetByteArrayRegion(jarr, 0, size, reinterpret_cast<const jbyte*>(data));
+        env->CallVoidMethod(g_renderer, mid, jarr);
+        env->DeleteLocalRef(jarr);
+    }
+    env->DeleteLocalRef(cls);
+    if (attached) g_jvm->DetachCurrentThread();
+}
+
+// ElurBridge.flushOps(frame, ops) — P1-ENC: encode nativo + apply en un
+// solo cruce (sin ArrayBuffer JS intermedio). Byte-exacto a format.ts.
+static JSValue js_elur_flush_ops(JSContext* ctx, JSValueConst this_val,
+                                 int argc, JSValueConst* argv) {
+    if (argc < 2 || !JS_IsArray(argv[1])) {
+        return JS_ThrowTypeError(ctx, "flushOps(frame, ops) expected (int, array)");
+    }
+    int32_t frame;
+    JS_ToInt32(ctx, &frame, argv[0]);
+    auto bytes = elurEncodeFrameQjs(ctx, frame, argv[1]);
+    send_binary_to_kotlin(bytes.data(), bytes.size());
+    return JS_UNDEFINED;
+}
+
+// ElurBridge.encodeOps(frame, ops) → ArrayBuffer — hook de verificación
+// (paridad byte-exacta contra el encoder JS, tests/device/enc-parity).
+static JSValue js_elur_encode_ops(JSContext* ctx, JSValueConst this_val,
+                                  int argc, JSValueConst* argv) {
+    if (argc < 2 || !JS_IsArray(argv[1])) {
+        return JS_ThrowTypeError(ctx, "encodeOps(frame, ops) expected (int, array)");
+    }
+    int32_t frame;
+    JS_ToInt32(ctx, &frame, argv[0]);
+    auto bytes = elurEncodeFrameQjs(ctx, frame, argv[1]);
+    return JS_NewArrayBufferCopy(ctx, bytes.data(), bytes.size());
+}
+
 // init(renderer, signalsSource, appSource)
 // El bundle app (elurApp.js) ya incluye reconciler + ui + host + app.
 extern "C" JNIEXPORT void JNICALL
@@ -160,6 +206,10 @@ Java_com_elur_universal_ElurBridge_init(JNIEnv* env, jobject thiz,
         JS_NewCFunction(g_ctx, js_elur_flush, "flush", 1));
     JS_SetPropertyStr(g_ctx, elurBridge, "flushBinary",
         JS_NewCFunction(g_ctx, js_elur_flush_binary, "flushBinary", 1));
+    JS_SetPropertyStr(g_ctx, elurBridge, "flushOps",
+        JS_NewCFunction(g_ctx, js_elur_flush_ops, "flushOps", 2));
+    JS_SetPropertyStr(g_ctx, elurBridge, "encodeOps",
+        JS_NewCFunction(g_ctx, js_elur_encode_ops, "encodeOps", 2));
     JS_SetPropertyStr(g_ctx, global_obj, "ElurBridge", elurBridge);
     JS_FreeValue(g_ctx, global_obj);
 

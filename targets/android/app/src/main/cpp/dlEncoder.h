@@ -1,0 +1,64 @@
+// dlEncoder.h — writer del Display List binario (ABI v2, ADR-0015)
+// Núcleo compartido por los dos engines: cada bridge implementa el walker
+// (jsi en elurBridgeHermes, quickjs en elurBridge) y este buffer emite los
+// mismos bytes que encodeDisplayList() de src/transport/format.ts.
+// La paridad byte-exacta se verifica on-device via ElurBridge.encodeOps.
+
+#pragma once
+
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace elur {
+
+enum class DLOp : uint8_t {
+    CreateNode = 1, UpdateText = 2, UpdateStyle = 3, UpdateProps = 4,
+    InsertChild = 5, RemoveChild = 6, MoveChild = 7, DeleteNode = 8,
+    AttachEvent = 9, DetachEvent = 10,
+    NavPush = 11, NavPop = 12, NavReplace = 13,
+    CreatePlatformView = 14, UpdatePlatformViewProps = 15,
+    SetPlatformViewVisible = 16, Layout = 17,
+};
+
+constexpr uint8_t DL_ABI_VERSION = 2;
+constexpr uint8_t DL_MAGIC_HI = 0x45;  // 'E'
+constexpr uint8_t DL_MAGIC_LO = 0x4c;  // 'L'
+
+class DLBuf {
+public:
+    std::vector<uint8_t> bytes;
+
+    void u8(uint32_t v) { bytes.push_back(static_cast<uint8_t>(v & 0xff)); }
+    void u16(uint32_t v) {
+        bytes.push_back(static_cast<uint8_t>((v >> 8) & 0xff));
+        bytes.push_back(static_cast<uint8_t>(v & 0xff));
+    }
+    void i32(int32_t v) {
+        uint32_t u = static_cast<uint32_t>(v);
+        bytes.push_back(static_cast<uint8_t>((u >> 24) & 0xff));
+        bytes.push_back(static_cast<uint8_t>((u >> 16) & 0xff));
+        bytes.push_back(static_cast<uint8_t>((u >> 8) & 0xff));
+        bytes.push_back(static_cast<uint8_t>(u & 0xff));
+    }
+    void f32(float v) {
+        uint32_t u;
+        std::memcpy(&u, &v, 4);
+        i32(static_cast<int32_t>(u));
+    }
+    void str16(const std::string& s) {
+        u16(static_cast<uint32_t>(s.size()));
+        bytes.insert(bytes.end(), s.begin(), s.end());
+    }
+    void str32(const std::string& s) {
+        i32(static_cast<int32_t>(s.size()));
+        bytes.insert(bytes.end(), s.begin(), s.end());
+    }
+    void header(int32_t frame, int32_t opCount) {
+        u8(DL_MAGIC_HI); u8(DL_MAGIC_LO); u8(DL_ABI_VERSION); u8(0);
+        i32(frame); i32(opCount);
+    }
+};
+
+}  // namespace elur

@@ -41,8 +41,9 @@
 // - Strings cortos (type, event, handler, shellId, entryId, module, view)
 //   usan u16; payloads largos (value, json) usan i32.
 // - JS no tiene TextEncoder en QuickJS/Hermes: el encoder JS de referencia
-//   usa la ruta utf8 manual; Phase 1 lo sustituye por encoder nativo
-//   (C++ u Host Object) — deuda medida P1-ENC, no cambia el ABI.
+//   usa la ruta utf8 manual. En Android el camino de producción es el
+//   encoder nativo (P1-ENC, ADR-0017: ElurBridge.flushOps/encodeOps) —
+//   byte-exacto con esta implementación, verificado en enc-parity.
 
 export const DL_ABI_VERSION = 2;   // ADR-0015: header versionado
 export const DL_MAGIC_HI = 0x45;   // 'E'

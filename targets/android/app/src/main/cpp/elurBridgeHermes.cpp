@@ -21,6 +21,10 @@
 
 using namespace facebook;
 
+// P1-ENC: encoder nativo del Display List (byte-exacto al encoder JS)
+std::vector<uint8_t> elurEncodeFrameJsi(
+    jsi::Runtime& rt, int32_t frame, const jsi::Array& ops);
+
 static double now_ms() {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -125,6 +129,63 @@ static jsi::Value js_elur_flush_binary(
     return jsi::Value::undefined();
 }
 
+static void send_binary_to_kotlin(const uint8_t* data, size_t size) {
+    bool attached;
+    JNIEnv* env = get_env(attached);
+    jclass cls = env->GetObjectClass(g_renderer);
+    jmethodID mid = env->GetMethodID(cls, "applyDisplayListBinary", "([B)V");
+    if (mid) {
+        jbyteArray jarr = env->NewByteArray(size);
+        env->SetByteArrayRegion(jarr, 0, size, reinterpret_cast<const jbyte*>(data));
+        env->CallVoidMethod(g_renderer, mid, jarr);
+        env->DeleteLocalRef(jarr);
+    }
+    env->DeleteLocalRef(cls);
+    if (attached) g_jvm->DetachCurrentThread();
+}
+
+// ElurBridge.flushOps(frame, ops) — P1-ENC: encode nativo + apply en un
+// solo cruce (sin ArrayBuffer JS intermedio). Byte-exacto a format.ts.
+static jsi::Value js_elur_flush_ops(
+    jsi::Runtime& rt,
+    const jsi::Value& thisVal,
+    const jsi::Value* args,
+    size_t count
+) {
+    if (count < 2 || !args[0].isNumber()
+            || !args[1].isObject() || !args[1].asObject(rt).isArray(rt)) {
+        throw jsi::JSError(rt, "flushOps(frame, ops) expected (number, array)");
+    }
+    auto bytes = elurEncodeFrameJsi(
+        rt, static_cast<int32_t>(args[0].asNumber()),
+        args[1].asObject(rt).asArray(rt));
+    send_binary_to_kotlin(bytes.data(), bytes.size());
+    return jsi::Value::undefined();
+}
+
+// ElurBridge.encodeOps(frame, ops) → ArrayBuffer — hook de verificación
+// (paridad byte-exacta contra el encoder JS, tests/device/enc-parity).
+static jsi::Value js_elur_encode_ops(
+    jsi::Runtime& rt,
+    const jsi::Value& thisVal,
+    const jsi::Value* args,
+    size_t count
+) {
+    if (count < 2 || !args[0].isNumber()
+            || !args[1].isObject() || !args[1].asObject(rt).isArray(rt)) {
+        throw jsi::JSError(rt, "encodeOps(frame, ops) expected (number, array)");
+    }
+    auto bytes = elurEncodeFrameJsi(
+        rt, static_cast<int32_t>(args[0].asNumber()),
+        args[1].asObject(rt).asArray(rt));
+
+    auto ctor = rt.global().getPropertyAsFunction(rt, "ArrayBuffer");
+    auto bufVal = ctor.callAsConstructor(rt, static_cast<double>(bytes.size()));
+    auto buf = bufVal.asObject(rt).getArrayBuffer(rt);
+    std::memcpy(buf.data(rt), bytes.data(), bytes.size());
+    return bufVal;
+}
+
 // setImmediate(fn) — encola; se ejecuta en drain_jobs() tras la entrada JNI
 static jsi::Value js_set_immediate(
     jsi::Runtime& rt,
@@ -216,6 +277,10 @@ static void register_host_objects(jsi::Runtime& rt) {
         jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "flush"), 1, js_elur_flush));
     elurBridge.setProperty(rt, "flushBinary",
         jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "flushBinary"), 1, js_elur_flush_binary));
+    elurBridge.setProperty(rt, "flushOps",
+        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "flushOps"), 2, js_elur_flush_ops));
+    elurBridge.setProperty(rt, "encodeOps",
+        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "encodeOps"), 2, js_elur_encode_ops));
     rt.global().setProperty(rt, "ElurBridge", elurBridge);
     rt.global().setProperty(rt, "setImmediate",
         jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "setImmediate"), 1, js_set_immediate));

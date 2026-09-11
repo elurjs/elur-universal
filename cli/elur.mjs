@@ -43,12 +43,16 @@ if (target === "web") {
     run("bun", "cli/gen-signals.mjs");
     run("bun", "cli/gen-bundle.mjs",
         "targets/android/entry.ts", "generated/elurApp.js");
+    // bundle de verificación on-device (P1-ENC): se carga con
+    // am start -e appAsset elurEncParity.js
+    run("bun", "cli/gen-bundle.mjs",
+        "tests/device/enc-parity.ts", "generated/elurEncParity.js");
 
     // 2. copiar a assets (el runtime embebido los evalúa como JS global)
-    for (const f of ["elurSignals.js", "elurApp.js"]) {
+    for (const f of ["elurSignals.js", "elurApp.js", "elurEncParity.js"]) {
         copyFileSync(join(root, "generated", f), join(assets, f));
     }
-    console.log(`[elur] android → ${assets} (elurSignals.js, elurApp.js)`);
+    console.log(`[elur] android → ${assets} (elurSignals.js, elurApp.js, elurEncParity.js)`);
 
     // 3. HBC para el engine Hermes (ADR-0016): ES5 → bytecode v99.
     //    Si hermesc falla (dep sin instalar) seguimos — MainActivity

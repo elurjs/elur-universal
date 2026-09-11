@@ -6,7 +6,8 @@
 //
 // Contrato con el lado nativo (elurBridge.cpp):
 //   JS → nativo:  ElurBridge.flush(json)        — Display List JSON por frame
-//                 ElurBridge.flushBinary(bytes) — Display List binario (ABI v1)
+//                 ElurBridge.flushBinary(bytes) — Display List binario (ABI v2)
+//                 ElurBridge.flushOps(f, ops)   — P1-ENC: encode nativo + apply
 //   nativo → JS:  __elurCallHandler(name)          — evento discreto
 //                 __elurCallHandlerWithString(n,v) — evento con payload (input)
 //                 __elurFlush()                    — pide flush pendiente
@@ -18,6 +19,8 @@ import { encodeDisplayList } from "../../transport/format";
 interface NativeBridge {
     flush(json: string): void;
     flushBinary?(bytes: ArrayBuffer): void;
+    /** P1-ENC: encode en C++ + apply directo — evita el ArrayBuffer JS. */
+    flushOps?(frame: number, ops: DisplayOp[]): void;
 }
 
 declare const ElurBridge: NativeBridge;
@@ -62,8 +65,11 @@ export function createEmbeddedHost(
             const ops = pending;
             pending = [];
             const b = bridge();
-            // Binario ABI v1 default (ADR-0008); JSON = fallback/debug.
-            if (b?.flushBinary) {
+            // Binario ABI v2 default (ADR-0008/0015). P1-ENC: si el bridge
+            // expone flushOps, encode+apply en C++ sin ArrayBuffer intermedio.
+            if (b?.flushOps) {
+                b.flushOps(frame, ops);
+            } else if (b?.flushBinary) {
                 b.flushBinary(encodeDisplayList({ frame, ops }));
             } else {
                 b?.flush(JSON.stringify({ frame, ops }));
