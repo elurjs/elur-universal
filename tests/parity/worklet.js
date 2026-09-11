@@ -85,5 +85,17 @@ assert(x.value === 100, "spring reposa exacto en el destino");
 assert(max > 100, "spring hace overshoot (damping sub-crítico)");
 assert(pendingCb === null, "spring deja de pedir frames al reposar");
 
+// coalesceContinuous (§6.3.3): eventos del mismo frame → último payload,
+// una entrega por frame en el tick del runner
+var got = [];
+var h = coalesceContinuous(function (p) { got.push(p); });
+h(1); h(2); h(3);
+assert(got.length === 0, "coalesce: sin entrega hasta el frame");
+pump(16);
+assert(got.length === 1 && got[0] === 3, "coalesce: una entrega, último gana");
+h(4);
+pump(16);
+assert(got.length === 2 && got[1] === 4, "coalesce: siguiente frame entrega de nuevo");
+
 console.log("[parity] worklet: " + passed + " passed, " + failed + " failed");
 if (failed > 0) { throw new Error("parity failed"); }

@@ -193,12 +193,46 @@ describe("@evento.worklet (ui``)", () => {
         expect(ir.handlers![ev.handler].kind).toBe("js");
     });
 
-    it("worklet handler despacha con payload (MainThreadRunner semantics)", () => {
-        let got: unknown = null;
-        const wk = worklet((p) => { got = p; });
-        const { document: ir, handlers } = ui`<scroll-view @scroll.worklet=${wk}/>`;
-        const name = ir.root.events!.scroll.handler;
-        handlers[name]("42");
-        expect(got).toBe("42");
+    it("worklet handler entrega en el próximo frame, no inmediato (§6.3.3)", () => {
+        const frames = manualFrames();
+        setWorkletRunner(createMainThreadRunner(frames.request));
+        try {
+            let got: unknown = null;
+            const wk = worklet((p) => { got = p; });
+            const { document: ir, handlers } = ui`<scroll-view @scroll.worklet=${wk}/>`;
+            handlers[ir.root.events!.scroll.handler]("42");
+            expect(got).toBeNull();              // coalesced — espera frame
+            frames.pump(16);
+            expect(got).toBe("42");
+        } finally {
+            setWorkletRunner(undefined);
+        }
+    });
+
+    it("ráfaga de eventos continuous colapsa al último payload por frame", () => {
+        const frames = manualFrames();
+        setWorkletRunner(createMainThreadRunner(frames.request));
+        try {
+            const calls: unknown[] = [];
+            const wk = worklet((p) => { calls.push(p); });
+            const { document: ir, handlers } = ui`<scroll-view @scroll.worklet=${wk}/>`;
+            const h = handlers[ir.root.events!.scroll.handler];
+            h(1); h(2); h(3);                    // 3 eventos, mismo frame
+            frames.pump(16);
+            expect(calls).toEqual([3]);          // una entrega, último gana
+            h(4);
+            frames.pump(16);
+            expect(calls).toEqual([3, 4]);
+        } finally {
+            setWorkletRunner(undefined);
+        }
+    });
+
+    it("handler js no se coalesce — entrega inmediata", () => {
+        let n = 0;
+        const { document: ir, handlers } = ui`<button @press=${() => { n++; }}/>`;
+        const h = handlers[ir.root.events!.press.handler];
+        h(); h();
+        expect(n).toBe(2);
     });
 });

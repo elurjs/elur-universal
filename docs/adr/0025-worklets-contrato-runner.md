@@ -49,7 +49,16 @@ animate(drift, { duration: 300, easing: 'easeOut' });
   convención + test; la validación estática llega con el linter.
 - `@evento.worklet=${fn}` — azúcar sobre `EventBinding` con
   `handler.kind: "worklet"`; exige `class: "continuous"` (los discretos
-  siempre van al hilo principal — regla §6.3.3).
+  siempre van al hilo principal — regla §6.3.3). Entrega: los eventos
+  del handler se **coalescen por frame** (`coalesceContinuous` — último
+  payload gana, una entrega por tick via `runner.schedule`), no uno por
+  evento DOM/nativo. La envoltura la aplica `regHandler` cuando
+  `kind==="worklet"` via `setContinuousWrapper` — hook inyectado porque
+  `ir/` no puede importar `animations/` (dirección de capas). Sin
+  animations cargado o sin runner → entrega directa (fallback honesto:
+  el evento nunca se pierde). El payload en `MainThreadRunner` es el
+  evento nativo tal cual (mismo contexto); `UIThreadRunner` marshaleará
+  un payload saneado.
 - `animate(worklet, timing)` es la API standalone (§6.1 del doc). La
   variante *prop* `animate=${{worklet, timing}}` queda diferida: su
   consumidor real es el UIThreadRunner (el spec viaja por `update-props`
@@ -75,7 +84,12 @@ runner:
 
 | Runner | Dónde corre | Estado |
 | --- | --- | --- |
-| `MainThreadRunner` | El contexto JS principal, driver rAF/frame | v1 — todas las plataformas; drivers `animate` + `spring` |
+| `MainThreadRunner` | El contexto JS principal, driver rAF/frame | v1 — todas las plataformas; drivers `animate` + `spring` + `schedule` |
+
+`WorkletRunner.schedule(cb)` es el tercer método del contrato: one-shot
+al próximo tick, drenado antes que los drivers — canal de §6.3.3 para
+los eventos continuous coalescidos. `UIThreadRunner` lo implementa sobre
+el frame loop del hilo UI.
 | `UIThreadRunner` | Mini-contexto QuickJS-ng en hilo UI | fase nativa posterior |
 | `WAARunner` (web) | WAAPI cuando el worklet es reducible a keyframes | optimización posterior |
 

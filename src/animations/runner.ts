@@ -42,6 +42,12 @@ export type SpringConfig = {
 export interface WorkletRunner {
     animate(wk: Worklet, timing?: WorkletTiming): AnimationHandle;
     spring(target: Signal<number>, to: number, config?: SpringConfig): AnimationHandle;
+    /**
+     * One-shot: `cb` corre en el próximo tick del frame source, antes de
+     * los drivers de animación. Es el canal de §6.3.3: los eventos
+     * continuous coalescidos se entregan aquí — un flush por frame.
+     */
+    schedule(cb: () => void): void;
 }
 
 type EasingFn = (t: number) => number;
@@ -82,10 +88,21 @@ export function createMainThreadRunner(
     };
 
     const active = new Set<Active>();
+    const queued: Array<() => void> = [];
     let frameRequested = false;
+
+    const requestIfIdle = () => {
+        if (!frameRequested) {
+            frameRequested = true;
+            requestFrame(tick);
+        }
+    };
 
     const tick = (t: number) => {
         frameRequested = false;
+        // Entregas continuous coalescidas — antes de los drivers para que
+        // sus writes viajen en el mismo batch del frame.
+        while (queued.length > 0) queued.shift()!();
         // Copia: step() puede cancelar (muta `active`) durante la iteración.
         for (const a of [...active]) {
             if (a.cancelled) continue;
@@ -97,10 +114,7 @@ export function createMainThreadRunner(
                 a.resolve();
             }
         }
-        if (active.size > 0 && !frameRequested) {
-            frameRequested = true;
-            requestFrame(tick);
-        }
+        if (active.size > 0 || queued.length > 0) requestIfIdle();
     };
 
     const track = (a: Active): AnimationHandle => {
@@ -111,10 +125,7 @@ export function createMainThreadRunner(
             a.reject = rej;
         });
         active.add(a);
-        if (!frameRequested) {
-            frameRequested = true;
-            requestFrame(tick);
-        }
+        requestIfIdle();
         return {
             finished,
             cancel() {
@@ -183,6 +194,11 @@ export function createMainThreadRunner(
                 },
             });
         },
+
+        schedule(cb) {
+            queued.push(cb);
+            requestIfIdle();
+        },
     };
 }
 
@@ -206,6 +222,35 @@ export function getWorkletRunner(): WorkletRunner | undefined {
         return currentRunner;
     }
     return undefined;
+}
+
+/**
+ * Envuelve un handler continuous (§6.3.3): los eventos del mismo frame
+ * colapsan al último payload y se entregan una sola vez en el próximo
+ * tick del runner — el worklet corre a lo sumo 1 vez/frame. Sin runner
+ * instalado → entrega directa (el evento nunca se pierde).
+ * UIThreadRunner entregará estos eventos en el contexto UI sin cruzar
+ * el bridge; el contrato del handler no cambia.
+ */
+export function coalesceContinuous(
+    fn: (e?: unknown) => void,
+): (e?: unknown) => void {
+    let pending: unknown;
+    let scheduled = false;
+    return (e?: unknown) => {
+        pending = e;
+        if (scheduled) return;
+        const runner = getWorkletRunner();
+        if (!runner) {
+            fn(e);
+            return;
+        }
+        scheduled = true;
+        runner.schedule(() => {
+            scheduled = false;
+            fn(pending);
+        });
+    };
 }
 
 const noRunner = (): undefined => {

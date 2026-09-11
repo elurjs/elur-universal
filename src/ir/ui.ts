@@ -75,6 +75,16 @@ let globalHN = 0;
 let globalSN = 0;
 let globalKN = 0;
 
+// Envoltura de handlers continuous (§6.3.3): la instala animations/
+// (coalesceContinuous) — ir/ no puede importar capas superiores. Si
+// nadie la instala, los handlers .worklet se entregan directos.
+let continuousWrap: ((fn: (e?: unknown) => void) => (e?: unknown) => void) | undefined;
+export function setContinuousWrapper(
+    w: ((fn: (e?: unknown) => void) => (e?: unknown) => void) | undefined,
+): void {
+    continuousWrap = w;
+}
+
 export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResult {
     const signals: Record<string, Signal<unknown>> = {};
     const handlers: Record<string, (e?: unknown) => void> = {};
@@ -90,7 +100,7 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
     const regHandler = (fn: (e?: unknown) => void, kind: "js" | "worklet" = "js"): string => {
         const name = `h${globalHN++}`;
         const real = isWorkletValue(fn) ? fn.fn : fn;
-        handlers[name] = real;
+        handlers[name] = kind === "worklet" && continuousWrap ? continuousWrap(real) : real;
         docHandlers[name] = { kind, name: real.name || undefined };
         return name;
     };
