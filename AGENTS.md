@@ -21,8 +21,9 @@ bun run gen:bundle     # genérico: bun cli/gen-bundle.mjs <entry> <out> --expos
 `QJS_BIN` env apunta al binario qjs; por defecto busca `../quickjs-ng/build/qjs`
 (el clone de referencia upstream v0.16.2, compilar con `cmake -B build &&
 cmake --build build`). `hermesc` viene de `hermes-compiler` npm — pin
-`0.14.0-commitly-20251021` = **HBC 96** (main upstream ya emite HBC 99;
-bump de la dep = cambio de ABI → requiere ADR).
+`latest-v1` = Hermes 1.0.0, **HBC 99**. El runtime exige match exacto de
+versión (BCProvider.cpp) — `libhermes.so` de `targets/android` debe ser
+HBC 99 también (Phase 1). Bump de la dep = cambio de ABI → ADR obligatorio.
 
 Android: `cd targets/android && ./gradlew assembleDebug`
 (la task `compileHermesBytecode` corre `gen:hbc` como parte del build).

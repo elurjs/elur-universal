@@ -14,7 +14,7 @@
         "@babel/preset-env": "^8.0.5",
         "@playwright/test": "^1.62.1",
         "@types/node": "^26.4.1",
-        "hermes-compiler": "^0.14.0-commitly-202510212209-3c184396e",
+        "hermes-compiler": "^260318099.0.2",
         "jsdom": "^29.1.1",
         "typescript": "^7.0.2",
         "vitest": "^4.1.11",
@@ -466,7 +466,7 @@
 
     "glob-parent": ["glob-parent@5.1.2", "", { "dependencies": { "is-glob": "^4.0.1" } }, "sha512-AOIgSQCepiJYwP3ARnGx+5VnTu2HBYdzbGP45eLw1vr3zB3vZLeyed1sC9hnbcOc9/SrMyM5RPQrkGz4aS9Zow=="],
 
-    "hermes-compiler": ["hermes-compiler@0.14.1", "", {}, "sha512-+RPPQlayoZ9n6/KXKt5SFILWXCGJ/LV5d24L5smXrvTDrPS4L6dSctPczXauuvzFP3QEJbD1YO7Z3Ra4a+4IhA=="],
+    "hermes-compiler": ["hermes-compiler@260318099.0.2", "", {}, "sha512-/tNP8FpeKs2Dsbc00kMcE8+E0KCZm0vApkKqblQNyV+3XIcF8vXNMn9OGAna49+mmqsDja0NFUzbWeRxdtuGXg=="],
 
     "html-encoding-sniffer": ["html-encoding-sniffer@6.0.0", "", { "dependencies": { "@exodus/bytes": "^1.6.0" } }, "sha512-CV9TW3Y3f8/wT0BRFc1/KAVQ3TUHiXmaAb6VW9vtiMFf7SLoMd1PdAc4W3KFOFETBJUb90KatHqlsZMWV+R9Gg=="],
 

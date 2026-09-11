@@ -1,9 +1,11 @@
 // cli/gen-hbc.mjs
 // ES5 → bytecode Hermes (.hbc) via hermesc (paquete hermes-compiler).
 //
-// HBC esperado: 96 (RN 0.82.x). El pin en package.json es
-// hermes-compiler@0.14.0-commitly-202510212209 — main de facebook/hermes
-// ya emite HBC 99; bump de versión = cambio de ABI del runtime (ADR pendiente).
+// HBC esperado: 99 (hermes-compiler@latest-v1 = "Hermes 1.0.0").
+// OJO: el runtime exige MATCH EXACTO de versión — BCProvider.cpp rechaza
+// cualquier header->version != BYTECODE_VERSION. libhermes.so en
+// targets/android debe ser HBC 99 (RN más reciente o build propio del
+// clone ../hermes). Cambio de versión = cambio de ABI → ADR obligatorio.
 //
 // Uso:
 //   bun cli/gen-hbc.mjs generated/elurSignals.es5.js
@@ -18,7 +20,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
 
 const HERMESC = join(root, "node_modules", "hermes-compiler", "hermesc", "linux64-bin", "hermesc");
-const EXPECTED_HBC = 96;
+const EXPECTED_HBC = parseInt(process.env.ELUR_HBC_VERSION ?? "99", 10);
 
 if (!existsSync(HERMESC)) {
     console.error(`[gen-hbc] hermesc no encontrado en ${HERMESC}`);
@@ -31,7 +33,8 @@ const hbcMatch = versionOutput.match(/HBC bytecode version: (\d+)/);
 const hbcVersion = hbcMatch ? parseInt(hbcMatch[1], 10) : null;
 console.log(`[gen-hbc] hermesc HBC bytecode version: ${hbcVersion ?? "desconocida"}`);
 if (hbcVersion !== EXPECTED_HBC) {
-    console.error(`[gen-hbc] WARNING: se esperaba HBC v${EXPECTED_HBC} (runtime RN 0.82.x), got v${hbcVersion}`);
+    console.error(`[gen-hbc] WARNING: se esperaba HBC v${EXPECTED_HBC}, got v${hbcVersion}`);
+    console.error(`[gen-hbc] El runtime rechaza versiones != (match exacto). ¿libhermes.so de targets/ es v${hbcVersion}?`);
 }
 
 function compile(jsPath) {
