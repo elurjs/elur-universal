@@ -698,9 +698,10 @@ class ElurRenderer(
             return
         }
 
-        // Yoga tree
+        // Yoga tree — clamp: el índice es semántico (posición en el stack);
+        // los hijos detached no ocupan slot, así que puede exceder childCount.
         if (parentNode != null && childNode != null) {
-            parentNode.addChildAt(childNode, index)
+            parentNode.addChildAt(childNode, minOf(index, parentNode.childCount))
         }
 
         // View tree — add to ViewGroup

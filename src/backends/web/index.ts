@@ -91,6 +91,27 @@ export function renderIR(options: RenderOptions) {
     };
 }
 
+/**
+ * Aplicador de bajo nivel: recibe ops continuas (p.ej. del ScreenHost con
+ * router) y las aplica al DOM via batcher. `handlers` es un registry
+ * compartido — el host puede mergear handlers de nuevas pantallas después.
+ */
+export function createWebApplier(
+    container: HTMLElement,
+    handlers: Record<string, (e?: unknown) => void>,
+) {
+    const elementMap = new Map<number, HTMLElement>();
+    const batcher = createDisplayListBatcher((op) => {
+        applyDisplayOp(op, elementMap, handlers, container);
+    });
+    return {
+        emit: (op: DisplayOp) => batcher.emit(op),
+        flush: () => batcher.flushSync(),
+        elementMap,
+        destroy: () => batcher.destroy(),
+    };
+}
+
 // Mapeos (específicos del backend web)
 
 function mapType(type: string): string {

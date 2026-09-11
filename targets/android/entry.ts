@@ -1,19 +1,32 @@
-// targets/android/entry.ts — entry embebido (se bundla a generated/elurApp.js)
-// Evals en QuickJS-ng/Hermes: signals ya están en globalThis via elurSignals.js.
+// Entry Android — corre dentro de QuickJS-ng vía elurApp.js.
+// App routed → router + ScreenHost (emit→ElurBridge); app simple → reconciler.
+// "__elur_back" es el handler reservado que el host nativo invoca para hw back.
 
 import { createReconciler } from "../../src/reconciler/reconciler";
 import { createEmbeddedHost } from "../../src/backends/android";
+import { createScreenHost } from "../../src/router/screen-host";
 import { createApp } from "../../examples/app";
 
 const app = createApp();
-const host = createEmbeddedHost(app.handlers);
+const handlers: Record<string, (e?: unknown) => void> =
+    "handlers" in app ? app.handlers : {};
+const host = createEmbeddedHost(handlers);
 
-createReconciler({
-    ir: app.document,
-    signals: app.signals,
-    emit: host.emit,
-    keyFns: {},
-});
+if ("router" in app) {
+    createScreenHost({
+        router: app.router,
+        routes: app.routes,
+        emit: host.emit,
+        handlers,
+    });
+    handlers["__elur_back"] = () => { void app.router.back(); };
+    void app.router.push("/");
+} else {
+    createReconciler({
+        ir: app.document,
+        signals: app.signals,
+        emit: host.emit,
+    });
+}
 
-// Primer frame
 host.flush();

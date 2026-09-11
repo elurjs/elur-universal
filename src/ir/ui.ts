@@ -45,11 +45,16 @@ function isSignal(v: unknown): v is Signal<unknown> {
     );
 }
 
+// Contadores: sN local por template (signals van al reconciler de su
+// pantalla); hN GLOBAL — los handlers se despachan por nombre en el host
+// compartido y no pueden colisionar entre pantallas.
+let globalHN = 0;
+
 export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResult {
     const signals: Record<string, Signal<unknown>> = {};
     const handlers: Record<string, (e?: unknown) => void> = {};
     const docHandlers: Record<string, HandlerDescriptor> = {};
-    let sigN = 0, hN = 0;
+    let sigN = 0;
 
     const regSignal = (sig: Signal<unknown>): string => {
         const name = `s${sigN++}`;
@@ -57,7 +62,7 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
         return name;
     };
     const regHandler = (fn: (e?: unknown) => void): string => {
-        const name = `h${hN++}`;
+        const name = `h${globalHN++}`;
         handlers[name] = fn;
         docHandlers[name] = { kind: "js", name: fn.name || undefined };
         return name;

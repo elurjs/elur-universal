@@ -1,5 +1,6 @@
 // Router Universal — exports públicos (DOM-free)
 export { createRouter, type Router } from "./router";
+export { createScreenHost } from "./screen-host";
 export { defineRoutes, defineShells } from "./table";
 export { resolve, matchUrl, compileRoutes, parseQuery, splitUrl } from "./match";
 export { runGuardChain, createGenerationCounter } from "./guards";

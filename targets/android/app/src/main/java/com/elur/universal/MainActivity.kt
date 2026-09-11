@@ -30,6 +30,11 @@ class MainActivity : Activity() {
         ElurBridge.init(renderer, signalsSource, appSource)
     }
 
+    @Deprecated("Shell mínimo — el back real lo materializa el shell nativo (Phase 1)")
+    override fun onBackPressed() {
+        ElurBridge.callHandler("__elur_back")
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         ElurBridge.destroy()

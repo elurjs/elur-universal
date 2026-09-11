@@ -2,4 +2,5 @@
 
 // export { createCounterApp as createApp } from "./counter/app";
 // export { createControlsApp as createApp } from "./controls/app";
-export { createPlatformViewApp as createApp } from "./platformview/app";
+// export { createPlatformViewApp as createApp } from "./platformview/app";
+export { createNavApp as createApp } from "./navdemo/app";

@@ -36,6 +36,7 @@ export function createEmbeddedHost(
 ): EmbeddedHost {
     let pending: DisplayOp[] = [];
     let frame = 0;
+    let flushScheduled = false;
 
     const bridge = (): NativeBridge | undefined =>
         (globalThis as { ElurBridge?: NativeBridge }).ElurBridge;
@@ -43,6 +44,16 @@ export function createEmbeddedHost(
     const host: EmbeddedHost = {
         emit(op) {
             pending.push(op);
+            // Auto-flush por microtask: ops que llegan sin evento nativo
+            // (p.ej. resolución async de un component de ruta) se envían
+            // solas; los emits síncronos se agrupan en un frame.
+            if (!flushScheduled) {
+                flushScheduled = true;
+                Promise.resolve().then(() => {
+                    flushScheduled = false;
+                    host.flush();
+                });
+            }
         },
         flush() {
             if (pending.length === 0) return;

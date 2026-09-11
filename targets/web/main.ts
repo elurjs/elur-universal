@@ -1,13 +1,30 @@
-// targets/web/main.ts — entry web (se bundla a targets/web/dist/app.js)
+// Entry web — si la app expone router (routed), monta el ScreenHost +
+// el history adapter (Contrato A); si no, renderIR directo.
 
-import { renderIR } from "../../src/backends/web";
+import { renderIR, createWebApplier } from "../../src/backends/web";
+import { createWebHistoryAdapter } from "../../src/adapters/web-history";
+import { createScreenHost } from "../../src/router/screen-host";
 import { createApp } from "../../examples/app";
 
 const app = createApp();
+const container = document.getElementById("app")!;
 
-renderIR({
-    container: document.getElementById("root") as HTMLElement,
-    ir: app.document,
-    signals: app.signals,
-    handlers: app.handlers,
-});
+if ("router" in app) {
+    const handlers: Record<string, (e?: unknown) => void> = {};
+    const applier = createWebApplier(container, handlers);
+    createScreenHost({
+        router: app.router,
+        routes: app.routes,
+        emit: applier.emit,
+        handlers,
+    });
+    app.router.connect(createWebHistoryAdapter());
+    void app.router.push(location.pathname);
+} else {
+    renderIR({
+        container,
+        ir: app.document,
+        signals: app.signals,
+        handlers: app.handlers,
+    });
+}

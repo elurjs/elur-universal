@@ -21,6 +21,11 @@ export interface ReconcilerOptions {
     emit: (op: DisplayOp) => void;
     /** Funciones extractoras de keys para listas keyed */
     keyFns?: Record<string, (item: any) => string>;
+    /** IdMap compartido (multi-pantalla: ScreenHost). Default: uno nuevo. */
+    idMap?: IdMap;
+    /** Prefijo de las claves string en el idMap — evita colisiones de ids
+     *  user-authored entre pantallas que comparten el map. */
+    idPrefix?: string;
 }
 
 export interface ReconcilerHandle {
@@ -34,6 +39,8 @@ export interface ReconcilerHandle {
     destroyNode: (nodeId: string) => void;
     /** Mover un nodo dentro de su padre a un nuevo índice (emit move-child). */
     moveNode: (nodeId: string, parentId: string, index: number) => void;
+    /** Dispose de todos los effects (al destruir la pantalla/subárbol). */
+    dispose: () => void;
 }
 
 // Contexto interno del reconciler
@@ -48,6 +55,8 @@ interface ReconcilerContext {
     disposes: Array<() => void>;
     /** keyFn handlers: extraen key de un item */
     keyFns: Record<string, (item: any) => string>;
+    /** prefijo de claves en idMap (ScreenHost: entryId) */
+    idPrefix: string;
     /** Estado de listas: listId → keys actuales en orden */
     listState: Map<number, { keys: string[]; keyToId: Map<string, number> }>;
     /** Contador de IDs para items de listas */
@@ -272,7 +281,7 @@ function renderNode(
     ctx: ReconcilerContext,
 ): number {
     const id = node.id
-        ? toId(ctx.idMap, node.id)
+        ? toId(ctx.idMap, ctx.idPrefix + node.id)
         : toId(ctx.idMap, `auto-${ctx.idMap.size + 1}`);
 
     // platform-view resuelve módulo nativo por factory — op dedicada (ABI 14)
@@ -399,10 +408,11 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
     const ctx: ReconcilerContext = {
         signals: options.signals,
         emit: options.emit,
-        idMap: createIdMap(),
+        idMap: options.idMap ?? createIdMap(),
         nodeParents: new Map(),
         disposes: [],
         keyFns: options.keyFns ?? {},
+        idPrefix: options.idPrefix ?? "",
         listState: new Map(),
         listItemCounter: 1000, // IDs de items empiezan en 1000 para no chocar con IDs del IR
     };
@@ -416,8 +426,13 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
     return {
         idMap: ctx.idMap,
 
+        dispose: () => {
+            for (const d of ctx.disposes) d();
+            ctx.disposes.length = 0;
+        },
+
         detachFromParent: (nodeId: string) => {
-            const id = ctx.idMap.get(nodeId);
+            const id = ctx.idMap.get(ctx.idPrefix + nodeId);
             if (id === undefined) return;
             const parentId = ctx.nodeParents.get(id);
             if (parentId !== undefined) {
@@ -426,23 +441,23 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         },
 
         attachToParent: (nodeId: string, parentId: string, index: number) => {
-            const id = ctx.idMap.get(nodeId);
-            const pid = ctx.idMap.get(parentId);
+            const id = ctx.idMap.get(ctx.idPrefix + nodeId);
+            const pid = ctx.idMap.get(ctx.idPrefix + parentId);
             if (id !== undefined && pid !== undefined) {
                 ctx.emit({ op: "insert-child", parentId: pid, childId: id, index });
             }
         },
 
         destroyNode: (nodeId: string) => {
-            const id = ctx.idMap.get(nodeId);
+            const id = ctx.idMap.get(ctx.idPrefix + nodeId);
             if (id !== undefined) {
                 ctx.emit({ op: "delete-node", id });
             }
         },
 
         moveNode: (nodeId: string, parentId: string, index: number) => {
-            const id = ctx.idMap.get(nodeId);
-            const pid = ctx.idMap.get(parentId);
+            const id = ctx.idMap.get(ctx.idPrefix + nodeId);
+            const pid = ctx.idMap.get(ctx.idPrefix + parentId);
             if (id !== undefined && pid !== undefined) {
                 ctx.emit({ op: "move-child", parentId: pid, childId: id, index });
             }
