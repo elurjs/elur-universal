@@ -2,6 +2,7 @@ package com.elur.universal
 
 object ElurBridgeHermes : JsBridge {
     external fun init(renderer: Any, signalsSource: String, appSource: String)
+    external fun initBytecode(renderer: Any, signalsBc: ByteArray, appBc: ByteArray)
     external fun destroy()
     override external fun callHandler(name: String)
     override external fun callHandlerWithString(name: String, value: String)

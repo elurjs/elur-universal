@@ -48,8 +48,9 @@ ABI → ADR obligatorio.
 
 Android: `cd targets/android && ./gradlew assembleDebug`. El engine se
 elige con el extra `engine` del intent: `am start -e engine hermes`
-(default `quickjs`). La evaluación `.hbc` queda pendiente de la task
-`compileHermesBytecode` (hoy el bridge Hermes evalúa source JS).
+(default `quickjs`). `elur build --target android` emite además
+`elurSignals.hbc`/`elurApp.hbc` (HBC 99) a assets — Hermes los evalúa
+directo (fallback a source JS si no existen).
 
 ## Reglas de trabajo (obligatorias)
 

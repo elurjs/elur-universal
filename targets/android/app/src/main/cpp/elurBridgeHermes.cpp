@@ -6,9 +6,9 @@
 //   JS → nativo:  ElurBridge.flush(json)            — Display List JSON/frame
 //                 ElurBridge.flushBinary(bytes)     — Display List binario ABI v2
 //
-// Runtime: libhermesvm.so (hermes-android 260318099.0.2, HBC 99 — ver AGENTS.md)
-// + libjsi.so de react-android 0.82.1. La evaluación de source JS se conserva
-// como camino; la carga de .hbc queda para compileHermesBytecode (pendiente).
+// Runtime: libhermesvm.so (hermes-android 260318099.0.2, HBC 99 — ADR-0016)
+// + libjsi.so propio (jsi.cpp de hermes 260318099.0.0-stable).
+// init() evalúa source JS; initBytecode() evalúa .hbc (HBC 99).
 
 #include <jni.h>
 #include <android/log.h>
@@ -179,25 +179,33 @@ static bool evalSource(
     }
 }
 
-// init(renderer, signalsSource, appSource)
-// El bundle app (elurApp.js) ya incluye reconciler + ui + host + app.
-extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_init(JNIEnv* env, jobject thiz,
-                                                jobject renderer,
-                                                jstring signalsSource,
-                                                jstring appSource) {
-    LOGI("ElurBridgeHermes init");
-
-    env->GetJavaVM(&g_jvm);
-    g_renderer = env->NewGlobalRef(renderer);
-
-    g_runtime = facebook::hermes::makeHermesRuntime();
-    if (!g_runtime) {
-        LOGE("Failed to create HermesRuntime");
-        return;
+// evalBytecode: Hermes detecta HBC por el magic 0xC61FBC03 al inicio del
+// buffer — mismo camino que source, sin parseo. Versión debe matchear el
+// runtime (HBC 99, ADR-0016) o aborta en BCProvider.
+static bool evalBytecode(
+    jsi::Runtime& rt,
+    const uint8_t* data,
+    size_t length,
+    const char* filename,
+    const char* label
+) {
+    double t0 = now_ms();
+    try {
+        auto buf = std::make_unique<jsi::StringBuffer>(
+            std::string(reinterpret_cast<const char*>(data), length));
+        rt.evaluateJavaScript(std::move(buf), filename);
+        LOGI("[perf] %s hbc-eval: %.2f ms (%zu bytes)", label, now_ms() - t0, length);
+        return true;
+    } catch (const jsi::JSError& e) {
+        LOGE("%s bytecode error: %s", label, e.getMessage().c_str());
+        return false;
+    } catch (const std::exception& e) {
+        LOGE("%s bytecode error: %s", label, e.what());
+        return false;
     }
-    auto& rt = *g_runtime;
+}
 
+static void register_host_objects(jsi::Runtime& rt) {
     auto console = jsi::Object(rt);
     console.setProperty(rt, "log",
         jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "log"), 1, js_console_log));
@@ -211,6 +219,31 @@ Java_com_elur_universal_ElurBridgeHermes_init(JNIEnv* env, jobject thiz,
     rt.global().setProperty(rt, "ElurBridge", elurBridge);
     rt.global().setProperty(rt, "setImmediate",
         jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "setImmediate"), 1, js_set_immediate));
+}
+
+static bool init_runtime(JNIEnv* env, jobject renderer) {
+    env->GetJavaVM(&g_jvm);
+    g_renderer = env->NewGlobalRef(renderer);
+
+    g_runtime = facebook::hermes::makeHermesRuntime();
+    if (!g_runtime) {
+        LOGE("Failed to create HermesRuntime");
+        return false;
+    }
+    register_host_objects(*g_runtime);
+    return true;
+}
+
+// init(renderer, signalsSource, appSource)
+// El bundle app (elurApp.js) ya incluye reconciler + ui + host + app.
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurBridgeHermes_init(JNIEnv* env, jobject thiz,
+                                                jobject renderer,
+                                                jstring signalsSource,
+                                                jstring appSource) {
+    LOGI("ElurBridgeHermes init (source)");
+    if (!init_runtime(env, renderer)) return;
+    auto& rt = *g_runtime;
 
     const char* sig_src = env->GetStringUTFChars(signalsSource, nullptr);
     evalSource(rt, sig_src, strlen(sig_src), "elurSignals.js", "elurSignals");
@@ -221,6 +254,30 @@ Java_com_elur_universal_ElurBridgeHermes_init(JNIEnv* env, jobject thiz,
     evalSource(rt, app_src, strlen(app_src), "elurApp.js", "elurApp");
     LOGI("[perf] total app init: %.2f ms", now_ms() - t0);
     env->ReleaseStringUTFChars(appSource, app_src);
+    drain_jobs();
+}
+
+// initBytecode(renderer, signalsBc, appBc) — camino .hbc (HBC 99, ADR-0016)
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurBridgeHermes_initBytecode(JNIEnv* env, jobject thiz,
+                                                        jobject renderer,
+                                                        jbyteArray signalsBc,
+                                                        jbyteArray appBc) {
+    LOGI("ElurBridgeHermes init (hbc)");
+    if (!init_runtime(env, renderer)) return;
+    auto& rt = *g_runtime;
+
+    jbyte* sig_data = env->GetByteArrayElements(signalsBc, nullptr);
+    jsize sig_len = env->GetArrayLength(signalsBc);
+    evalBytecode(rt, reinterpret_cast<uint8_t*>(sig_data), sig_len, "elurSignals.hbc", "elurSignals");
+    env->ReleaseByteArrayElements(signalsBc, sig_data, JNI_ABORT);
+
+    jbyte* app_data = env->GetByteArrayElements(appBc, nullptr);
+    jsize app_len = env->GetArrayLength(appBc);
+    double t0 = now_ms();
+    evalBytecode(rt, reinterpret_cast<uint8_t*>(app_data), app_len, "elurApp.hbc", "elurApp");
+    LOGI("[perf] total app init: %.2f ms", now_ms() - t0);
+    env->ReleaseByteArrayElements(appBc, app_data, JNI_ABORT);
     drain_jobs();
 }
 

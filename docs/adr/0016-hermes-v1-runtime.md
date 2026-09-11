@@ -67,6 +67,12 @@ Interacción real: switch → `callHandler` → reconciler → `flushBinary`
 
 ## Pendiente
 
-- `compileHermesBytecode` + eval `.hbc` (hoy evalúa source; HBC 99 ya
-  está generado en `generated/*.es5.hbc`).
 - Hardening: persistencia de estado de ruta, stress de listas.
+
+## Actualización — camino `.hbc` implementado
+
+`elur build --target android` ahora emite `elurSignals.hbc`/`elurApp.hbc`
+(gen-es5 → gen-hbc, HBC 99) a assets. `ElurBridgeHermes.initBytecode`
+evalúa bytecode directo (Hermes detecta el magic 0xC61FBC03);
+MainActivity usa `.hbc` si existe, source si no. Medición (mismo
+emulador): signals 22→0.17 ms, app 188→99 ms de eval.

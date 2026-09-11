@@ -3,9 +3,9 @@
 //
 // HBC esperado: 99 (hermes-compiler@latest-v1 = "Hermes 1.0.0").
 // OJO: el runtime exige MATCH EXACTO de versión — BCProvider.cpp rechaza
-// cualquier header->version != BYTECODE_VERSION. libhermes.so en
-// targets/android debe ser HBC 99 (RN más reciente o build propio del
-// clone ../hermes). Cambio de versión = cambio de ABI → ADR obligatorio.
+// cualquier header->version != BYTECODE_VERSION. libhermesvm.so en
+// targets/android (hermes-android@260318099.0.2, ADR-0016) es HBC 99.
+// Cambio de versión = cambio de ABI → ADR obligatorio.
 //
 // Uso:
 //   bun cli/gen-hbc.mjs generated/elurSignals.es5.js

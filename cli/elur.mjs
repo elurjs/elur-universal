@@ -50,6 +50,20 @@ if (target === "web") {
     }
     console.log(`[elur] android → ${assets} (elurSignals.js, elurApp.js)`);
 
+    // 3. HBC para el engine Hermes (ADR-0016): ES5 → bytecode v99.
+    //    Si hermesc falla (dep sin instalar) seguimos — MainActivity
+    //    hace fallback a source JS cuando no hay .hbc.
+    try {
+        for (const b of ["elurSignals", "elurApp"]) {
+            run("bun", "cli/gen-es5.mjs", `generated/${b}.js`, `generated/${b}.es5.js`);
+            run("bun", "cli/gen-hbc.mjs", `generated/${b}.es5.js`);
+            copyFileSync(join(root, "generated", `${b}.es5.hbc`), join(assets, `${b}.hbc`));
+        }
+        console.log(`[elur] android → ${assets} (elurSignals.hbc, elurApp.hbc — HBC 99)`);
+    } catch (e) {
+        console.warn(`[elur] gen:hbc omitido (${e.message?.split("\n")[0]}) — Hermes usará source JS`);
+    }
+
     // 3. opcional: compilar el APK
     if (withApk) {
         execSync("./gradlew assembleDebug", { cwd: join(root, "targets/android"), stdio: "inherit" });

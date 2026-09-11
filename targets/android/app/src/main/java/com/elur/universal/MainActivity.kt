@@ -28,6 +28,14 @@ class MainActivity : Activity() {
                     ElurBridgeHermes.init(renderer, signalsSource, appSource)
             override fun destroy() = ElurBridgeHermes.destroy()
         }
+
+        /** Camino .hbc: evalúa bytecode si los assets existen (ADR-0016) */
+        class HermesHbc(private val signalsBc: ByteArray, private val appBc: ByteArray) :
+                EngineBridge(ElurBridgeHermes) {
+            override fun init(renderer: Any, signalsSource: String, appSource: String) =
+                    ElurBridgeHermes.initBytecode(renderer, signalsBc, appBc)
+            override fun destroy() = ElurBridgeHermes.destroy()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,7 +50,19 @@ class MainActivity : Activity() {
                 .isAppearanceLightStatusBars = true
 
         val engine = intent.getStringExtra("engine") ?: "quickjs"
-        bridge = if (engine == "hermes") EngineBridge.Hermes else EngineBridge.QuickJS
+        bridge =
+                when {
+                    engine != "hermes" -> EngineBridge.QuickJS
+                    else ->
+                            try {
+                                val signalsBc =
+                                        assets.open("elurSignals.hbc").use { it.readBytes() }
+                                val appBc = assets.open("elurApp.hbc").use { it.readBytes() }
+                                EngineBridge.HermesHbc(signalsBc, appBc)
+                            } catch (e: Exception) {
+                                EngineBridge.Hermes
+                            }
+                }
 
         val container = FrameLayout(this)
         setContentView(container)
