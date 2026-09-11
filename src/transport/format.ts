@@ -117,3 +117,150 @@ export function toId(map: IdMap, irId: string): number {
     }
     return map.get(irId) as number;
 }
+
+// ── Encoder binario (ABI v1) ───────────────────────────────────────
+// DOM-free y ES5-safe: utf8 manual (no TextEncoder — no existe en
+// QuickJS/Hermes) y escritura big-endian por bytes (sin DataView en
+// los paths críticos — arrays de bytes + Uint8Array al final).
+
+/** utf8 encode manual — soporta surrogate pairs. */
+function utf8Bytes(s: string): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i);
+        if (c < 0x80) {
+            out.push(c);
+        } else if (c < 0x800) {
+            out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+        } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+            const c2 = s.charCodeAt(++i);
+            const cp = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00);
+            out.push(
+                0xf0 | (cp >> 18),
+                0x80 | ((cp >> 12) & 63),
+                0x80 | ((cp >> 6) & 63),
+                0x80 | (cp & 63),
+            );
+        } else {
+            out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+        }
+    }
+    return out;
+}
+
+function createWriter() {
+    const bytes: number[] = [];
+    return {
+        bytes,
+        u8(v: number) {
+            bytes.push(v & 0xff);
+        },
+        u16(v: number) {
+            bytes.push((v >>> 8) & 0xff, v & 0xff);
+        },
+        i32(v: number) {
+            bytes.push(
+                (v >>> 24) & 0xff, (v >>> 16) & 0xff,
+                (v >>> 8) & 0xff, v & 0xff,
+            );
+        },
+        /** u16 len + utf8 payload */
+        str16(s: string) {
+            const b = utf8Bytes(s);
+            this.u16(b.length);
+            for (const byte of b) bytes.push(byte);
+        },
+        /** i32 len + utf8 payload */
+        str32(s: string) {
+            const b = utf8Bytes(s);
+            this.i32(b.length);
+            for (const byte of b) bytes.push(byte);
+        },
+    };
+}
+
+function transitionCode(t?: TransitionSpec): number {
+    if (!t || t.kind === "system") return TransitionCode.System;
+    if (t.kind === "none") return TransitionCode.None;
+    return TransitionCode.Custom;
+}
+
+function encodeOp(op: DisplayOp, w: ReturnType<typeof createWriter>) {
+    switch (op.op) {
+        case "create-node":
+            w.u8(OpCode.CreateNode); w.i32(op.id); w.str16(op.type); break;
+        case "update-text":
+            w.u8(OpCode.UpdateText); w.i32(op.id); w.str32(op.value); break;
+        case "update-style":
+            w.u8(OpCode.UpdateStyle); w.i32(op.id);
+            w.str32(JSON.stringify(op.style)); break;
+        case "update-props":
+            w.u8(OpCode.UpdateProps); w.i32(op.id);
+            w.str32(JSON.stringify(op.changedProps)); break;
+        case "insert-child":
+            w.u8(OpCode.InsertChild);
+            w.i32(op.parentId); w.i32(op.childId); w.i32(op.index); break;
+        case "remove-child":
+            w.u8(OpCode.RemoveChild); w.i32(op.parentId); w.i32(op.childId); break;
+        case "move-child":
+            w.u8(OpCode.MoveChild);
+            w.i32(op.parentId); w.i32(op.childId); w.i32(op.index); break;
+        case "delete-node":
+            w.u8(OpCode.DeleteNode); w.i32(op.id); break;
+        case "attach-event":
+            w.u8(OpCode.AttachEvent); w.i32(op.id);
+            w.str16(op.event); w.str16(op.handler); break;
+        case "detach-event":
+            w.u8(OpCode.DetachEvent); w.i32(op.id); w.str16(op.event); break;
+        case "nav-push":
+            w.u8(OpCode.NavPush); w.str16(op.shellId); w.str16(op.entryId);
+            w.u8(transitionCode(op.transition)); break;
+        case "nav-pop":
+            w.u8(OpCode.NavPop); w.str16(op.shellId); w.str16(op.entryId);
+            w.u8(transitionCode(op.transition)); break;
+        case "nav-replace":
+            w.u8(OpCode.NavReplace); w.str16(op.shellId);
+            w.str16(op.fromId); w.str16(op.toId); break;
+        case "create-platform-view":
+            w.u8(OpCode.CreatePlatformView); w.i32(op.id);
+            w.str16(op.module); w.str16(op.view);
+            w.str32(op.props ? JSON.stringify(op.props) : ""); break;
+        case "update-platform-view-props":
+            w.u8(OpCode.UpdatePlatformViewProps); w.i32(op.id);
+            w.str32(JSON.stringify(op.changedProps)); break;
+        case "set-platform-view-visible":
+            w.u8(OpCode.SetPlatformViewVisible); w.i32(op.id);
+            w.u8(op.visible ? 1 : 0); break;
+        case "layout":
+            w.u8(OpCode.Layout); w.i32(op.id);
+            // f32 big-endian manual via DataView sobre un scratch buffer
+            for (const f of [op.x, op.y, op.w, op.h]) {
+                const scratch = new DataView(new ArrayBuffer(4));
+                scratch.setFloat32(0, f, false);
+                for (let i = 0; i < 4; i++) w.u8(scratch.getUint8(i));
+            }
+            break;
+        case "batch-update":
+            // contenedor JS-side — se expande, no viaja como op al wire
+            for (const inner of op.ops) encodeOp(inner, w);
+            break;
+    }
+}
+
+/** Encodes un DisplayList al wire ABI v1 (12B header + ops). */
+export function encodeDisplayList(list: DisplayList): ArrayBuffer {
+    const w = createWriter();
+    w.u8(DL_MAGIC_HI);
+    w.u8(DL_MAGIC_LO);
+    w.u8(DL_ABI_VERSION);
+    w.u8(0);                                    // flags
+    w.i32(list.frame);
+    // opCount: batch-update se expande — contar ops reales primero
+    let opCount = 0;
+    for (const op of list.ops) {
+        opCount += op.op === "batch-update" ? op.ops.length : 1;
+    }
+    w.i32(opCount);
+    for (const op of list.ops) encodeOp(op, w);
+    return new Uint8Array(w.bytes).buffer;
+}

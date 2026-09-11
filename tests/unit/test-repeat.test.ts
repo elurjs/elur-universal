@@ -17,16 +17,16 @@ function makeList(tasks: ReturnType<typeof signal<Task[]>>) {
     const result = ui`
         <column id="root">
             ${repeat({
-                items: tasks,
-                key: (t) => String(t.id),
-                render: (t) => ui`
+        items: tasks,
+        key: (t) => String(t.id),
+        render: (t) => ui`
                     <row>
                         <text>${t.title}</text>
                         <button @press=${() => { seen.push(t.title); }}>
                             <text>sel</text>
                         </button>
                     </row>`,
-            })}
+    })}
         </column>`;
     return { result, seen };
 }
@@ -39,7 +39,9 @@ describe("repeat()", () => {
         expect(list.type).toBe("list");
         expect(typeof list.list!.renderItem).toBe("function");
         // items binding apunta a un signal registrado en el result
-        const sigName = list.list!.items.signal!;
+        const items = list.list!.items;
+        const sigName = items.kind === "signal" || items.kind === "computed"
+            ? items.signal! : "";
         expect(result.signals[sigName]).toBe(tasks);
         // keyFn registrada
         expect(result.keyFns![list.list!.keyFn]).toBeTypeOf("function");

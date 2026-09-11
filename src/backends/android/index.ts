@@ -12,6 +12,7 @@
 //                 __elurFlush()                    — pide flush pendiente
 
 import type { DisplayOp } from "../../transport/format";
+import { encodeDisplayList } from "../../transport/format";
 
 // Tipo del host object nativo (lo provee el .cpp — no es código nuestro)
 interface NativeBridge {
@@ -60,7 +61,13 @@ export function createEmbeddedHost(
             frame++;
             const ops = pending;
             pending = [];
-            bridge()?.flush(JSON.stringify({ frame, ops }));
+            const b = bridge();
+            // Binario ABI v1 default (ADR-0008); JSON = fallback/debug.
+            if (b?.flushBinary) {
+                b.flushBinary(encodeDisplayList({ frame, ops }));
+            } else {
+                b?.flush(JSON.stringify({ frame, ops }));
+            }
         },
         dispatchEvent(handlerName, payload) {
             const fn = handlers[handlerName];

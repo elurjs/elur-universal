@@ -28,7 +28,7 @@ if (!QJS) {
 console.log(`[parity] qjs: ${QJS}`);
 
 // Bundles que todos los scripts ven en globalThis via -I
-const INCLUDES = ["elurSignals.js", "elurRouter.js", "elurReconciler.js", "elurUi.js"]
+const INCLUDES = ["elurSignals.js", "elurRouter.js", "elurReconciler.js", "elurUi.js", "elurTransport.js"]
     .map((f) => join(GEN, f))
     .filter(existsSync)
     .flatMap((p) => ["-I", p]);

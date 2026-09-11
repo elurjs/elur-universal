@@ -179,7 +179,13 @@ class ElurRenderer(
         val t0 = System.nanoTime()
         val buf = ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN)
 
-        // Header: frame(4) + opCount(4)
+        // Header ABI v1: 'E','L', abiVersion, flags, frame(i32), opCount(i32)
+        val magicHi = buf.get().toInt() and 0xFF
+        val magicLo = buf.get().toInt() and 0xFF
+        val abiVersion = buf.get().toInt() and 0xFF
+        buf.get() // flags — reservado
+        require(magicHi == 0x45 && magicLo == 0x4C) { "display list: magic inválido" }
+        require(abiVersion == 1) { "display list: abiVersion=$abiVersion != 1" }
         val frame = buf.getInt()
         val opCount = buf.getInt()
 
@@ -308,6 +314,29 @@ class ElurRenderer(
                     val id = buf.getInt()
                     val visible = buf.get().toInt() != 0
                     views[id]?.visibility = if (visible) View.VISIBLE else View.GONE
+                }
+                11, 12 -> { // OP_NAV_PUSH / OP_NAV_POP — hint semántico (ADR-0012)
+                    val shellLen = buf.getShort().toInt() and 0xFFFF
+                    val shellBytes = ByteArray(shellLen)
+                    buf.get(shellBytes)
+                    val entryLen = buf.getShort().toInt() and 0xFFFF
+                    val entryBytes = ByteArray(entryLen)
+                    buf.get(entryBytes)
+                    buf.get() // transition code — system/none/custom (Phase 1.5)
+                    // sin animación aún: el stack físico ya se aplicó via
+                    // remove/insert-child en este mismo frame
+                }
+                13 -> { // OP_NAV_REPLACE — idem
+                    buf.get(ByteArray(buf.getShort().toInt() and 0xFFFF)) // shellId
+                    buf.get(ByteArray(buf.getShort().toInt() and 0xFFFF)) // fromId
+                    buf.get(ByteArray(buf.getShort().toInt() and 0xFFFF)) // toId
+                }
+                17 -> { // OP_LAYOUT — reservado (resultados Yoga, path Skia)
+                    buf.getInt() // id
+                    buf.getFloat()
+                    buf.getFloat()
+                    buf.getFloat()
+                    buf.getFloat()
                 }
             }
         }
