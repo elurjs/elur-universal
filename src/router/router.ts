@@ -1,0 +1,392 @@
+// ─────────────────────────────────────────────────────────────────────
+// Router Universal — createRouter (Capa 1, DOM-free)
+// ─────────────────────────────────────────────────────────────────────
+// Pipeline: INTENT → RESOLVE → GUARDS → COMMIT
+// Pasos 1-4 son 100% portables y testeables en vitest/QuickJS/Hermes.
+// El adapter (Contrato A) y el executor (Contrato B) son enchufables.
+
+import { type Signal } from "@elurjs/core/signals";
+import { compileRoutes, matchUrl } from "./match";
+import { runGuardChain, createGenerationCounter } from "./guards";
+import { createRouterState, createEntry, resetEntryCounter, type RouterState } from "./state";
+import type {
+    Guard,
+    HistoryAdapter,
+    NavExecutor,
+    RouteEntry,
+    RouteMatch,
+    RouterConfig,
+    ShellDef,
+} from "./types";
+
+export type Router = {
+    // ── Estado (signals) ──
+    current: Signal<RouteMatch | null>;
+    stack: Signal<RouteEntry[]>;
+    params: Signal<Record<string, string | string[]>>;
+    query: Signal<Record<string, string>>;
+    canPop: Signal<boolean>;
+    activeShell: Signal<string | null>;
+    activeTab: Signal<string | null>;
+    restoredState: Signal<unknown>;
+
+    // ── Intenciones (mutan signals; nunca llaman al backend) ──
+    push(url: string): Promise<boolean>;
+    pop(): Promise<boolean>;
+    replace(url: string): Promise<boolean>;
+    setTab(tabId: string): void;
+    back(): Promise<boolean>;
+
+    // ── stateSnapshot: guardar estado antes de salir ──
+    saveState(snapshot: unknown): void;
+
+    // ── Utilidades ──
+    resolve(url: string): RouteMatch | undefined;
+    isActive(path: string): boolean;
+    beforeEach(guard: Guard): void;
+
+    // ── Adaptadores ──
+    connect(adapter: HistoryAdapter): void;
+    setExecutor(executor: NavExecutor): void;
+    dispose(): void;
+};
+
+export function createRouter(config: RouterConfig): Router {
+    const { routes, shells = [], guardTimeout = 5000, maxRedirects = 10 } = config;
+    const compiled = compileRoutes(routes);
+    const shellsById = new Map<string, ShellDef>(shells.map((s) => [s.id, s]));
+    const state: RouterState = createRouterState();
+    const genCounter = createGenerationCounter();
+    const beforeEachGuards: Guard[] = [];
+
+    let adapter: HistoryAdapter | null = null;
+
+    // ── Detach: entries preservados por tab (no destruidos) ──
+    // tabId → RouteEntry preservado con su stateSnapshot
+    const detachedByTab = new Map<string, RouteEntry>();
+
+    // ── Inicializacion: si hay una ruta con shell, activarlo ──
+    function activateShellForMatch(match: RouteMatch): void {
+        const record = routes.find((r) => r.path === match.path);
+        if (record?.shell) {
+            state.activeShell.value = record.shell;
+            // Si el shell es tabs, activar el tab correspondiente a la ruta
+            const shell = shellsById.get(record.shell);
+            if (shell?.kind === "tabs" && shell.tabs && shell.tabs.length > 0) {
+                // Mapear ruta → tab: si la ruta es /items, el tab es "items"
+                const pathSeg = match.url.split("/").filter(Boolean)[0];
+                const matchingTab = shell.tabs.find((t) => t.id === pathSeg);
+                if (matchingTab) {
+                    state.activeTab.value = matchingTab.id;
+                } else if (!state.activeTab.value) {
+                    state.activeTab.value = shell.tabs[0].id;
+                }
+            }
+        }
+    }
+
+    // ── Stack sintetico para deep links ──
+    function buildSyntheticStack(match: RouteMatch): RouteEntry[] {
+        const record = routes.find((r) => r.path === match.path);
+        if (!record?.parent) {
+            return [createEntry(match)];
+        }
+
+        // Resolver el parent recursivamente
+        const parentMatch = matchUrl(record.parent, compiled);
+        if (!parentMatch) {
+            return [createEntry(match)];
+        }
+
+        const parentStack = buildSyntheticStack(parentMatch);
+        return [...parentStack, createEntry(match)];
+    }
+
+    // ── Pipeline de navegacion ──
+    async function navigate(url: string, action: "push" | "replace"): Promise<boolean> {
+        const generation = genCounter.next();
+        const isStale = () => genCounter.isStale(generation);
+
+        let currentUrl = url;
+        let redirectCount = 0;
+
+        // Bucle de redirects (con limite)
+        while (redirectCount < maxRedirects) {
+            // 1. RESOLVE
+            const match = matchUrl(currentUrl, compiled);
+            if (!match) {
+                // No match → no-op
+                return false;
+            }
+
+            const record = routes.find((r) => r.path === match.path);
+
+            // Redirect declarativo en la tabla
+            if (record?.redirect) {
+                currentUrl = record.redirect;
+                redirectCount++;
+                continue;
+            }
+
+            // 2. GUARDS
+            const guardResult = await runGuardChain(
+                beforeEachGuards,
+                record,
+                { to: match, from: state.current.value, generation, isStale },
+                guardTimeout,
+            );
+
+            if (guardResult.kind === "cancel") {
+                // Si venia de popstate/hw back: adapter.revert()
+                if (adapter && action === "push") {
+                    // No revert en push directo; solo en back interceptado
+                }
+                return false;
+            }
+
+            if (guardResult.kind === "redirect") {
+                currentUrl = guardResult.url;
+                redirectCount++;
+                continue;
+            }
+
+            // 3. COMMIT — mutar signals
+            commitNavigation(match, action, isStale);
+            return true;
+        }
+
+        // Limite de redirects excedido
+        throw new Error(`[elur-router] Limite de redirects (${maxRedirects}) excedido`);
+    }
+
+    // ── Commit: muta signals y notifica al adapter ──
+    function commitNavigation(
+        match: RouteMatch,
+        action: "push" | "replace",
+        isStale: () => boolean,
+    ): void {
+        if (isStale()) return;
+
+        activateShellForMatch(match);
+
+        if (action === "push") {
+            const newEntry = createEntry(match);
+            const currentStack = state.stack.value;
+            const record = routes.find((r) => r.path === match.path);
+
+            // Si la ruta tiene parent, construir stack sintetico:
+            // - Stack vacio (cold start / deep link)
+            // - El top del stack no es el parent (venimos de otra rama)
+            if (record?.parent) {
+                const parentMatch = matchUrl(record.parent, compiled);
+                const topIsParent = currentStack.length > 0 &&
+                    currentStack[currentStack.length - 1].match.path === parentMatch?.path;
+                if (currentStack.length === 0 || !topIsParent) {
+                    const synthStack = buildSyntheticStack(match);
+                    state.stack.value = synthStack;
+                } else {
+                    state.stack.value = [...currentStack, newEntry];
+                }
+            } else {
+                // Sin parent: si el stack esta vacio, sintetizar; sino, appendar
+                if (currentStack.length === 0) {
+                    const synthStack = buildSyntheticStack(match);
+                    state.stack.value = synthStack;
+                } else {
+                    state.stack.value = [...currentStack, newEntry];
+                }
+            }
+
+            state.current.value = match;
+            // Push nunca restaura estado — es navegación forward
+            state.restoredState.value = null;
+
+            // Notificar al adapter
+            const entry = state.stack.value[state.stack.value.length - 1];
+            adapter?.onCommit(entry, "push");
+        } else {
+            // replace: sustituir el entry actual
+            const newEntry = createEntry(match);
+            const currentStack = state.stack.value;
+
+            if (currentStack.length === 0) {
+                state.stack.value = [newEntry];
+            } else {
+                const replaced = [...currentStack];
+                replaced[replaced.length - 1] = newEntry;
+                state.stack.value = replaced;
+            }
+
+            state.current.value = match;
+            // Replace tampoco restaura estado (es navegación forward que reemplaza)
+            state.restoredState.value = null;
+
+            adapter?.onCommit(newEntry, "replace");
+        }
+    }
+
+    // ── API publica ──
+
+    async function push(url: string): Promise<boolean> {
+        return navigate(url, "push");
+    }
+
+    async function replace(url: string): Promise<boolean> {
+        return navigate(url, "replace");
+    }
+
+    async function pop(): Promise<boolean> {
+        const currentStack = state.stack.value;
+        if (currentStack.length <= 1) {
+            return false;
+        }
+
+        const newStack = currentStack.slice(0, -1);
+        const newCurrent = newStack[newStack.length - 1];
+
+        state.stack.value = newStack;
+        state.current.value = newCurrent.match;
+        activateShellForMatch(newCurrent.match);
+
+        // Restaurar el stateSnapshot del entry al que volvemos
+        state.restoredState.value = newCurrent.stateSnapshot ?? null;
+
+        adapter?.onCommit(newCurrent, "pop");
+        return true;
+    }
+
+    async function back(): Promise<boolean> {
+        // El back es un intent universal: pasa por canPop
+        if (!state.canPop.value) {
+            // No hay a donde volver → consumido (no-op)
+            // En web: adapter.revert(url) lo llama el adapter si es un popstate
+            return false;
+        }
+        return pop();
+    }
+
+    function setTab(tabId: string): void {
+        const shellId = state.activeShell.value;
+        if (!shellId) return;
+        const shell = shellsById.get(shellId);
+        if (!shell?.tabs?.some((t) => t.id === tabId)) return;
+
+        const oldTab = state.activeTab.value;
+        if (oldTab === tabId) return;
+
+        // Detach: preservar el entry actual del tab saliente
+        if (oldTab) {
+            const currentStack = state.stack.value;
+            const topEntry = currentStack[currentStack.length - 1];
+            if (topEntry) {
+                detachedByTab.set(oldTab, topEntry);
+            }
+        }
+
+        state.activeTab.value = tabId;
+
+        // Attach: restaurar el entry preservado del tab entrante (si existe)
+        const detached = detachedByTab.get(tabId);
+        if (detached) {
+            state.stack.value = [detached];
+            state.current.value = detached.match;
+            state.restoredState.value = detached.stateSnapshot ?? null;
+            activateShellForMatch(detached.match);
+            adapter?.onCommit(detached, "replace");
+        } else {
+            // No hay entry detached para este tab → navegar a la ruta del tab
+            // El tab id mapea a la ruta: tab "items" → "/items", tab "home" → "/"
+            const tabRoute = tabId === "home" ? "/" : `/${tabId}`;
+            const match = matchUrl(tabRoute, compiled);
+            if (match) {
+                const newEntry = createEntry(match);
+                state.stack.value = [newEntry];
+                state.current.value = match;
+                state.restoredState.value = null;
+                activateShellForMatch(match);
+                adapter?.onCommit(newEntry, "replace");
+            }
+        }
+    }
+
+    function saveState(snapshot: unknown): void {
+        // Guardar el snapshot en el entry actual (top del stack)
+        const currentStack = state.stack.value;
+        if (currentStack.length === 0) return;
+        const topEntry = currentStack[currentStack.length - 1];
+        topEntry.stateSnapshot = snapshot;
+    }
+
+    function resolve(url: string): RouteMatch | undefined {
+        return matchUrl(url, compiled);
+    }
+
+    function isActive(path: string): boolean {
+        const current = state.current.value;
+        if (!current) return false;
+        if (current.path === path) return true;
+        // Match parcial: '/items' isActive cuando current.path es '/items/:id'
+        const pathSegs = path.split("/").filter(Boolean);
+        const currentSegs = current.path.split("/").filter(Boolean);
+        if (pathSegs.length > currentSegs.length) return false;
+        for (let i = 0; i < pathSegs.length; i++) {
+            if (pathSegs[i].startsWith(":") || pathSegs[i] === "*") continue;
+            if (pathSegs[i] !== currentSegs[i]) return false;
+        }
+        return true;
+    }
+
+    function beforeEach(guard: Guard): void {
+        beforeEachGuards.push(guard);
+    }
+
+    function connect(adj: HistoryAdapter): void {
+        adapter = adj;
+        adj.start((intent) => {
+            if (intent.type === "push" && intent.url) {
+                push(intent.url);
+            } else if (intent.type === "back") {
+                back();
+            }
+        });
+    }
+
+    function setExecutor(exec: NavExecutor): void {
+        // Montar shells iniciales
+        for (const shell of shells) {
+            exec.mountShell(shell);
+        }
+    }
+
+    function dispose(): void {
+        adapter?.dispose();
+        adapter = null;
+        beforeEachGuards.length = 0;
+    }
+
+    return {
+        current: state.current,
+        stack: state.stack,
+        params: state.params,
+        query: state.query,
+        canPop: state.canPop,
+        activeShell: state.activeShell,
+        activeTab: state.activeTab,
+        restoredState: state.restoredState,
+        push,
+        pop,
+        replace,
+        setTab,
+        back,
+        saveState,
+        resolve,
+        isActive,
+        beforeEach,
+        connect,
+        setExecutor,
+        dispose,
+    };
+}
+
+// Re-export para tests
+export { resetEntryCounter };

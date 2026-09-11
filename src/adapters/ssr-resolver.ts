@@ -1,0 +1,108 @@
+// ─────────────────────────────────────────────────────────────────────
+// SSR resolver — usa router-core para resolver una request en servidor
+// ─────────────────────────────────────────────────────────────────────
+// 1. Kit recibe /items/42 → router-core resuelve match
+// 2. Guards (redirect → 302 real)
+// 3. Retorna el payload de navegacion para hidratacion
+
+import { createRouter, defineRoutes } from "../router";
+import { createRequestAdapter } from "./request-adapter";
+import type { RouteRecord, ShellDef } from "../router/types";
+
+export type SSrResolveResult =
+    | { kind: "ok"; url: string; nav: SSRNavPayload }
+    | { kind: "redirect"; url: string; status: number }
+    | { kind: "not-found" };
+
+export type SSRNavPayload = {
+    stack: Array<{ id: string; path: string; url: string }>;
+    current: { path: string; url: string; params: Record<string, string | string[]>; query: Record<string, string> } | null;
+    activeShell: string | null;
+    activeTab: string | null;
+};
+
+/**
+ * Resuelve una request en servidor usando router-core.
+ *
+ * @param url URL de la request (pathname + query)
+ * @param routes Tabla universal de rutas
+ * @param shells Shells declarados
+ * @returns Resultado: ok con payload, redirect (302), o not-found
+ */
+export async function resolveSSR(
+    url: string,
+    routes: RouteRecord[],
+    shells: ShellDef[] = [],
+): Promise<SSrResolveResult> {
+    const router = createRouter({
+        routes: defineRoutes(routes),
+        shells,
+    });
+
+    // El adapter emite el push inicial automaticamente
+    router.connect(createRequestAdapter({ url }));
+
+    // Esperar a que la navegacion inicial se complete
+    // (el adapter emite el push en start(), que es sync, pero los guards pueden ser async)
+    // Damos un tick para que se resuelva
+    await new Promise((r) => setTimeout(r, 0));
+
+    const current = router.current.value;
+
+    if (!current) {
+        router.dispose();
+        return { kind: "not-found" };
+    }
+
+    // Si la URL final difiere de la pedida, fue un redirect (declarativo o guard)
+    // Comparamos solo el pathname (ignorando query en la comparacion)
+    const requestedPath = url.split("?")[0];
+    const finalPath = current.url.split("?")[0];
+    if (finalPath !== requestedPath) {
+        router.dispose();
+        return { kind: "redirect", url: current.url, status: 302 };
+    }
+
+    const payload: SSRNavPayload = {
+        stack: router.stack.value.map((e) => ({
+            id: e.id,
+            path: e.match.path,
+            url: e.match.url,
+        })),
+        current: {
+            path: current.path,
+            url: current.url,
+            params: current.params,
+            query: current.query,
+        },
+        activeShell: router.activeShell.value,
+        activeTab: router.activeTab.value,
+    };
+
+    router.dispose();
+    return { kind: "ok", url: current.url, nav: payload };
+}
+
+/**
+ * Serializa el payload de navegacion para incluirlo en el HTML hidratado.
+ * Formato: <script type="application/json" id="elur-nav-state">{...}</script>
+ */
+export function serializeNavPayload(payload: SSRNavPayload): string {
+    const json = JSON.stringify(payload);
+    return `<script type="application/json" id="elur-nav-state">${json}</script>`;
+}
+
+/**
+ * Parsea el payload de navegacion desde el HTML hidratado (cliente).
+ */
+export function parseNavPayload(html: string): SSRNavPayload | null {
+    const match = html.match(
+        /<script type="application\/json" id="elur-nav-state">(.+?)<\/script>/,
+    );
+    if (!match) return null;
+    try {
+        return JSON.parse(match[1]);
+    } catch {
+        return null;
+    }
+}

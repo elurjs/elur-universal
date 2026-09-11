@@ -32,6 +32,8 @@
 //   14 create-platform-view        i32 id · u16 module · u16 view · i32 propsJson
 //   15 update-platform-view-props  i32 id · i32 changedPropsJson
 //   16 set-platform-view-visible   i32 id · u8 visible (0|1)
+//   17 layout         i32 id · f32 x · f32 y · f32 w · f32 h   (reservado:
+//                     resultados de Yoga; el path Skia los emite nativo-side)
 //
 // Notas del ABI v1:
 // - style/props viajan como JSON embebido (validado; tabla tipada de props
@@ -48,7 +50,7 @@ export const DL_MAGIC_HI = 0x45;   // 'E'
 export const DL_MAGIC_LO = 0x4c;   // 'L'
 export const DL_HEADER_SIZE = 12;  // 2 magic + 1 abi + 1 flags + i32 frame + i32 count
 
-export const enum OpCode {
+export enum OpCode {
     CreateNode = 1,
     UpdateText = 2,
     UpdateStyle = 3,
@@ -65,6 +67,7 @@ export const enum OpCode {
     CreatePlatformView = 14,
     UpdatePlatformViewProps = 15,
     SetPlatformViewVisible = 16,
+    Layout = 17,                   // reservado — Yoga resuelto (path Skia, nativo)
 }
 
 // ── Ops (vista TS; el wire es lo de arriba) ──
@@ -88,6 +91,7 @@ export type DisplayOp =
     | { op: "create-platform-view"; id: number; module: string; view: string; props?: Record<string, unknown> }
     | { op: "update-platform-view-props"; id: number; changedProps: Record<string, unknown> }
     | { op: "set-platform-view-visible"; id: number; visible: boolean }
+    | { op: "layout"; id: number; x: number; y: number; w: number; h: number }
     | { op: "batch-update"; ops: DisplayOp[] };   // contenedor JS-side; no viaja al wire
 
 /** Phase 1: system/none. custom reservado para Capa 6 (ADR-0013, Phase 1.5). */
@@ -96,7 +100,7 @@ export type TransitionSpec =
     | { kind: "none" }
     | { kind: "custom"; name: string; duration?: number };
 
-export const enum TransitionCode { System = 0, None = 1, Custom = 2 }
+export enum TransitionCode { System = 0, None = 1, Custom = 2 }
 
 export interface DisplayList {
     frame: number;

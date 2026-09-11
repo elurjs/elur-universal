@@ -1,0 +1,135 @@
+// SSR resolver + kit bridge — tests
+import { describe, it, expect, beforeEach } from "vitest";
+import { resolveSSR, serializeNavPayload, parseNavPayload } from "../../src/adapters/ssr-resolver";
+import { kitRoutesToUniversal } from "../../src/adapters/kit-bridge";
+import { resetEntryCounter } from "../../src/router";
+import type { RouteRecord, ShellDef } from "../../src/router/types";
+import type { PageRoute } from "../../src/adapters/kit-types";
+
+beforeEach(() => {
+    resetEntryCounter();
+});
+
+const routes: RouteRecord[] = [
+    { path: "/", shell: "main-tabs" },
+    { path: "/items/:id", parent: "/" },
+    { path: "/login" },
+    { path: "*", redirect: "/" },
+];
+
+const shells: ShellDef[] = [
+    {
+        id: "main-tabs",
+        kind: "tabs",
+        tabs: [{ id: "home", label: "Inicio" }],
+    },
+];
+
+describe("SSR resolver", () => {
+    it("resuelve una ruta valida y retorna payload", async () => {
+        const result = await resolveSSR("/items/42", routes, shells);
+        expect(result.kind).toBe("ok");
+        if (result.kind !== "ok") return;
+
+        expect(result.nav.current?.path).toBe("/items/:id");
+        expect(result.nav.current?.params.id).toBe("42");
+        // Stack sintetico: [/, /items/42]
+        expect(result.nav.stack.length).toBe(2);
+        expect(result.nav.stack[0].path).toBe("/");
+        expect(result.nav.stack[1].path).toBe("/items/:id");
+    });
+
+    it("retorna not-found para ruta sin match", async () => {
+        const noWildcard: RouteRecord[] = [
+            { path: "/" },
+            { path: "/items/:id" },
+        ];
+        const result = await resolveSSR("/nonexistent", noWildcard);
+        expect(result.kind).toBe("not-found");
+    });
+
+    it("redirect declarativo retorna 302", async () => {
+        const result = await resolveSSR("/nonexistent", routes, shells);
+        expect(result.kind).toBe("redirect");
+        if (result.kind !== "redirect") return;
+        expect(result.status).toBe(302);
+        expect(result.url).toBe("/");
+    });
+
+    it("guard con redirect retorna 302", async () => {
+        const routesWithGuard: RouteRecord[] = [
+            { path: "/", shell: "main-tabs" },
+            {
+                path: "/admin",
+                beforeEnter: () => ({ redirect: "/login" }),
+            },
+            { path: "/login" },
+        ];
+
+        const result = await resolveSSR("/admin", routesWithGuard, shells);
+        // En SSR, un guard redirect → 302 real (no flash de pantalla)
+        expect(result.kind).toBe("redirect");
+        if (result.kind !== "redirect") return;
+        expect(result.status).toBe(302);
+        expect(result.url).toBe("/login");
+    });
+
+    it("payload incluye activeShell", async () => {
+        const result = await resolveSSR("/", routes, shells);
+        expect(result.kind).toBe("ok");
+        if (result.kind !== "ok") return;
+        expect(result.nav.activeShell).toBe("main-tabs");
+    });
+});
+
+describe("SSR payload serialization", () => {
+    it("serializa y parsea correctamente", async () => {
+        const result = await resolveSSR("/items/42", routes, shells);
+        if (result.kind !== "ok") return;
+
+        const html = serializeNavPayload(result.nav);
+        expect(html).toContain('id="elur-nav-state"');
+
+        const parsed = parseNavPayload(html);
+        expect(parsed?.current?.path).toBe("/items/:id");
+        expect(parsed?.current?.params.id).toBe("42");
+        expect(parsed?.stack.length).toBe(2);
+    });
+
+    it("parseNavPayload retorna null si no hay payload", () => {
+        expect(parseNavPayload("<html>no payload</html>")).toBeNull();
+    });
+});
+
+describe("Kit bridge — kitRoutesToUniversal", () => {
+    it("convierte paths de Kit a universal", () => {
+        const kitPages: PageRoute[] = [
+            { path: "/", pagePath: "/app/page.ts", layouts: [], params: [] },
+            { path: "/items/:id", pagePath: "/app/items/[id]/page.ts", layouts: [], params: ["id"] },
+            { path: "/blog/:slug*", pagePath: "/app/blog/[...slug]/page.ts", layouts: [], params: ["slug"] },
+        ];
+
+        const universal = kitRoutesToUniversal(kitPages);
+
+        expect(universal[0].path).toBe("/");
+        expect(universal[1].path).toBe("/items/:id");
+        // ':slug*' se preserva (compatibilidad con sintaxis de elur-kit)
+        expect(universal[2].path).toBe("/blog/:slug*");
+    });
+
+    it("preserva meta de loader y layouts", () => {
+        const kitPages: PageRoute[] = [
+            {
+                path: "/items/:id",
+                pagePath: "/app/items/[id]/page.ts",
+                dataPath: "/app/items/[id]/page.data.ts",
+                layouts: ["/app/layout.ts"],
+                params: ["id"],
+            },
+        ];
+
+        const universal = kitRoutesToUniversal(kitPages);
+        expect(universal[0].meta?.hasLoader).toBe(true);
+        expect(universal[0].meta?.layouts).toEqual(["/app/layout.ts"]);
+    });
+});

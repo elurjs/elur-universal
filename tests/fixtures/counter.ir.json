@@ -1,0 +1,120 @@
+{
+    "irVersion": 1,
+    "root": {
+        "id": "root",
+        "type": "column",
+        "style": {
+            "gap": 12,
+            "padding": 16
+        },
+        "children": [
+            {
+                "id": "title",
+                "type": "text",
+                "props": {
+                    "as": "h1"
+                },
+                "text": {
+                    "binding": {
+                        "kind": "template",
+                        "parts": [
+                            "Contador: "
+                        ],
+                        "expressions": [
+                            {
+                                "signal": "count"
+                            }
+                        ]
+                    },
+                    "initial": "Contador: 0"
+                }
+            },
+            {
+                "id": "incButton",
+                "type": "button",
+                "events": {
+                    "press": {
+                        "handler": "inc",
+                        "class": "discrete"
+                    }
+                },
+                "children": [
+                    {
+                        "id": "incButtonText",
+                        "type": "text",
+                        "text": "+"
+                    }
+                ]
+            },
+            {
+                "id": "status",
+                "type": "text",
+                "text": {
+                    "binding": {
+                        "kind": "template",
+                        "parts": [
+                            "Total clicks: "
+                        ],
+                        "expressions": [
+                            {
+                                "signal": "total"
+                            }
+                        ]
+                    },
+                    "initial": "Total clicks: 0"
+                }
+            },
+            {
+                "id": "resetButton",
+                "type": "button",
+                "events": {
+                    "press": {
+                        "handler": "reset"
+                    }
+                },
+                "children": [
+                    {
+                        "id": "resetButtonText",
+                        "type": "text",
+                        "text": "Reset"
+                    }
+                ]
+            },
+            {
+                "id": "extraInfo",
+                "type": "text",
+                "text": "This is extra info — tap Toggle to hide/show"
+            },
+            {
+                "id": "toggleButton",
+                "type": "button",
+                "events": {
+                    "press": {
+                        "handler": "toggle"
+                    }
+                },
+                "children": [
+                    {
+                        "id": "toggleButtonText",
+                        "type": "text",
+                        "text": "Toggle Info"
+                    }
+                ]
+            }
+        ]
+    },
+    "handlers": {
+        "inc": {
+            "kind": "js",
+            "name": "inc"
+        },
+        "reset": {
+            "kind": "js",
+            "name": "reset"
+        },
+        "toggle": {
+            "kind": "js",
+            "name": "toggle"
+        }
+    }
+}

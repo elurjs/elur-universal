@@ -1,0 +1,271 @@
+// src/backends/web.ts
+// ADR-0003: Backend web = aplicador puro de ops. El walker del IR vive
+// en el reconciler compartido (src/reconciler/reconciler.ts).
+//
+// Este archivo implementa SOLO:
+// - mapType: IR node type → HTML tag
+// - mapEvent: universal event → DOM event
+// - applyStyle: Style → CSS
+// - applyDisplayOp: DisplayOp → DOM mutation
+//
+// Toda la lógica de walk, bindings reactivos y transaction model
+// vive en el reconciler.
+
+import { type Signal } from "@elurjs/core/signals";
+import type { IRDocument, Style } from "../../ir/schema";
+import { type DisplayOp, type IdMap } from "../../transport/format";
+import { createDisplayListBatcher } from "./batcher";
+import { createReconciler } from "../../reconciler/reconciler";
+
+// ─────────────────────────────────────────────────────────────────────
+// Tipos públicos
+// ─────────────────────────────────────────────────────────────────────
+
+export interface RenderOptions {
+    container: HTMLElement;
+    ir: IRDocument;
+    signals?: Record<string, Signal<unknown>>;
+    handlers?: Record<string, (e: Event) => void>;
+    /** Funciones extractoras de keys para listas keyed */
+    keyFns?: Record<string, (item: any) => string>;
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Props CSS que no llevan "px"
+// ─────────────────────────────────────────────────────────────────────
+
+const UNITLESS_CSS = new Set([
+    "flexGrow", "flexShrink", "opacity", "fontWeight",
+    "lineHeight", "zIndex", "order", "zoom",
+]);
+
+// ─────────────────────────────────────────────────────────────────────
+// Entry point — usa el reconciler compartido
+// ─────────────────────────────────────────────────────────────────────
+
+export function renderIR(options: RenderOptions) {
+    const { container, ir } = options;
+    container.innerHTML = "";
+
+    // Mapa de id numérico (Display List) → elemento DOM real
+    const elementMap = new Map<number, HTMLElement>();
+
+    // Ref diferido: el idMap se llena durante el walk del reconciler,
+    // pero el batcher lo lee en flush (rAF), cuando ya está completo.
+    let idMapRef: IdMap | undefined;
+
+    // Batcher: recibe ops del reconciler y las aplica al DOM
+    const batcher = createDisplayListBatcher((op) => {
+        applyDisplayOp(op, elementMap, options.handlers ?? {}, container, idMapRef);
+    });
+
+    // Reconciler compartido — emite ops al batcher
+    const reconciler = createReconciler({
+        ir,
+        signals: options.signals ?? {},
+        emit: (op) => batcher.emit(op),
+        keyFns: options.keyFns ?? {},
+    });
+
+    // Ahora el idMap está completo
+    idMapRef = reconciler.idMap;
+
+    // El root (id=1) no tiene padre en el IR → el reconciler no emite
+    // insert-child para él. El backend web inserta el root en el container.
+    // Usamos parentId=0 como sentinel: applyDisplayOp sabe que parentId=0
+    // significa "insertar en el container real".
+    batcher.emit({
+        op: "insert-child",
+        parentId: 0, // sentinel: container es el padre
+        childId: 1,
+        index: 0,
+    });
+
+    // Flush síncrono: aplicar todas las ops inmediatamente, sin esperar al rAF.
+    // Esto evita que ops de renders anteriores se mezclen con las nuevas.
+    batcher.flushSync();
+
+    return {
+        unmount: () => {
+            batcher.destroy();
+            container.innerHTML = "";
+        },
+        batcher,
+        elementMap,
+        idMap: reconciler.idMap,
+        reconciler,
+    };
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Mapeos (específicos del backend web)
+// ─────────────────────────────────────────────────────────────────────
+
+function mapType(type: string): string {
+    const map: Record<string, string> = {
+        column: "div",
+        row: "div",
+        text: "span",
+        button: "button",
+        image: "img",
+        "text-input": "input",
+        "scroll-view": "div",
+        "platform-view": "div", // placeholder; el backend real lo resuelve por módulo
+    };
+    return map[type] ?? "div";
+}
+
+function mapEvent(event: string): string {
+    // Vocabulario universal (Capa 0) → evento DOM real (Capa 4 web)
+    const map: Record<string, string> = {
+        press: "click",
+        hover: "mouseenter",
+        focus: "focus",
+        blur: "blur",
+        input: "input",
+        contextMenu: "contextmenu",
+        pan: "pointerdown", // simplificado para la PoC
+    };
+    return map[event] ?? event;
+}
+
+function applyStyle(el: HTMLElement, style: Style): void {
+    for (const [key, value] of Object.entries(style)) {
+        if (value == null) continue;
+        if (typeof value === "number" && !UNITLESS_CSS.has(key)) {
+            (el.style as any)[key] = `${value}px`;
+        } else {
+            (el.style as any)[key] = value;
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Aplicador de ops — la única lógica específica del backend web
+// ─────────────────────────────────────────────────────────────────────
+
+function applyDisplayOp(
+    op: DisplayOp,
+    elementMap: Map<number, HTMLElement>,
+    handlers: Record<string, (e: Event) => void>,
+    container: HTMLElement,
+    idMap?: IdMap,
+) {
+    switch (op.op) {
+        case "create-node": {
+            const el = document.createElement(mapType(op.type));
+            elementMap.set(op.id, el);
+            // Set data attributes for debugging and virtual scrolling queries
+            el.setAttribute("data-elur-id", String(op.id));
+            el.setAttribute("data-elur-type", op.type);
+            // Set data-elur-name with the original string ID (if available)
+            if (idMap) {
+                for (const [name, num] of idMap) {
+                    if (num === op.id) {
+                        el.setAttribute("data-elur-name", name);
+                        break;
+                    }
+                }
+            }
+            // Flex direction implícito por tipo de contenedor
+            if (op.type === "column" || op.type === "row") {
+                el.style.display = "flex";
+                el.style.flexDirection = op.type === "row" ? "row" : "column";
+            }
+            // Virtual scrolling (0.7.4): los rows de listas usan
+            // content-visibility:auto para que el browser no renderice
+            // rows fuera del viewport. Es virtualización nativa del browser
+            // sin necesidad de IntersectionObserver manual.
+            if (op.type === "row") {
+                (el.style as any).contentVisibility = "auto";
+                (el.style as any).containIntrinsicSize = "auto 168px";
+            }
+            break;
+        }
+        case "update-text": {
+            const el = elementMap.get(op.id);
+            if (el) el.textContent = op.value;
+            break;
+        }
+        case "update-style": {
+            const el = elementMap.get(op.id);
+            if (el) applyStyle(el, op.style as any);
+            break;
+        }
+        case "update-props": {
+            const el = elementMap.get(op.id);
+            if (el) {
+                for (const [key, value] of Object.entries(op.changedProps)) {
+                    if (key === "placeholder") {
+                        (el as HTMLInputElement).placeholder = String(value);
+                    } else if (key === "value") {
+                        // Guard contra loop: solo actualizar si es diferente
+                        const input = el as HTMLInputElement;
+                        if (input.value !== String(value)) {
+                            input.value = String(value);
+                        }
+                    } else {
+                        (el as any)[key] = value;
+                    }
+                }
+            }
+            break;
+        }
+        case "insert-child": {
+            const child = elementMap.get(op.childId);
+            if (!child) break;
+            // parentId=0 es sentinel: insertar en el container real (root)
+            if (op.parentId === 0) {
+                container.appendChild(child);
+                break;
+            }
+            const parent = elementMap.get(op.parentId);
+            if (!parent) break;
+            parent.insertBefore(child, parent.children[op.index] ?? null);
+            break;
+        }
+        case "delete-node": {
+            const el = elementMap.get(op.id);
+            if (el) {
+                el.remove();
+                elementMap.delete(op.id);
+            }
+            break;
+        }
+        case "remove-child": {
+            const parent = elementMap.get(op.parentId);
+            const child = elementMap.get(op.childId);
+            if (parent && child && child.parentNode === parent) {
+                parent.removeChild(child);
+            }
+            break;
+        }
+        case "move-child": {
+            const parent = elementMap.get(op.parentId);
+            const child = elementMap.get(op.childId);
+            if (parent && child) {
+                parent.removeChild(child);
+                parent.insertBefore(child, parent.children[op.index] ?? null);
+            }
+            break;
+        }
+        case "attach-event": {
+            const el = elementMap.get(op.id);
+            if (el) {
+                const handler = handlers[op.handler];
+                if (handler) {
+                    const domEvent = mapEvent(op.event);
+                    el.addEventListener(domEvent, handler);
+                }
+            }
+            break;
+        }
+        case "detach-event": {
+            const el = elementMap.get(op.id);
+            if (el) {
+                el.removeAttribute(`data-elur-event-${op.event}`);
+            }
+            break;
+        }
+    }
+}
