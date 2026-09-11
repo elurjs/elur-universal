@@ -506,10 +506,9 @@ class ElurRenderer(
     }
 
     /**
-     * Materialización del shell (§12.4): kind=tabs → BottomNavigationView
-     * nativa anclada abajo (menú con ripple/estado selected de Material).
-     * Los screens siguen insertando en el container (id=1); el padding
-     * bottom evita que el contenido quede bajo la barra. Tab tap →
+     * Materialización del shell (§12.4): kind=tabs → BottomNavigationView nativa anclada abajo
+     * (menú con ripple/estado selected de Material). Los screens siguen insertando en el container
+     * (id=1); el padding bottom evita que el contenido quede bajo la barra. Tab tap →
      * bridge.callHandler("__elur_tab:<id>") → router.setTab.
      */
     private fun materializeShell(value: Any) {
@@ -517,15 +516,14 @@ class ElurRenderer(
         if (def.optString("kind") != "tabs") return
         val tabs = def.optJSONArray("tabs") ?: return
 
-        val bnv = com.google.android.material.bottomnavigation.BottomNavigationView(
-                container.context)
+        val bnv =
+                com.google.android.material.bottomnavigation.BottomNavigationView(container.context)
         val tabIds = mutableListOf<String>()
         for (i in 0 until tabs.length()) {
             val tab = tabs.getJSONObject(i)
             val tabId = tab.getString("id")
             tabIds.add(tabId)
-            val item = bnv.menu.add(
-                    android.view.Menu.NONE, i, i, tab.optString("label", tabId))
+            val item = bnv.menu.add(android.view.Menu.NONE, i, i, tab.optString("label", tabId))
             item.icon = container.context.getDrawable(tabIcon(tab.optString("icon")))
         }
         bnv.setOnItemSelectedListener { item ->
@@ -537,25 +535,49 @@ class ElurRenderer(
             true
         }
 
-        val dm = container.context.resources.displayMetrics
-        val barHeight = (80 * dm.density).toInt()
-        val lp = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM)
-        container.addView(bnv, lp)
-        container.setPadding(0, 0, 0, barHeight)
+        // Edge-to-edge: la barra vive en el content parent (fuera del
+        // container de Yoga) → su fondo llega al borde real; padding
+        // interno = inset del nav bar; el container recibe margin bottom
+        // = altura de la barra para que los screens no queden debajo.
+        val contentParent = container.parent as? android.view.ViewGroup ?: container
+        val lp =
+                FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        android.view.Gravity.BOTTOM
+                )
+        contentParent.addView(bnv, lp)
+
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(bnv) { v, insets ->
+            val sys = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            v.setPadding(0, 0, 0, sys.bottom)
+            v.post {
+                val clp = container.layoutParams as? android.view.ViewGroup.MarginLayoutParams
+                if (clp != null) {
+                    clp.bottomMargin = v.height
+                    container.layoutParams = clp
+                }
+            }
+            insets
+        }
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(container) { v, insets ->
+            val sys = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            v.setPadding(0, sys.top, 0, 0)
+            insets
+        }
     }
 
     /** Nombre de icono del ShellTab → drawable builtin de Android. */
-    private fun tabIcon(name: String): Int = when (name) {
-        "inbox", "mail" -> android.R.drawable.ic_dialog_email
-        "sent", "send" -> android.R.drawable.ic_menu_send
-        "home" -> android.R.drawable.ic_menu_view
-        "search" -> android.R.drawable.ic_menu_search
-        "settings" -> android.R.drawable.ic_menu_preferences
-        "person", "profile" -> android.R.drawable.ic_menu_myplaces
-        else -> android.R.drawable.ic_menu_agenda
-    }
+    private fun tabIcon(name: String): Int =
+            when (name) {
+                "inbox", "mail" -> android.R.drawable.ic_dialog_email
+                "sent", "send" -> android.R.drawable.ic_menu_send
+                "home" -> android.R.drawable.ic_menu_view
+                "search" -> android.R.drawable.ic_menu_search
+                "settings" -> android.R.drawable.ic_menu_preferences
+                "person", "profile" -> android.R.drawable.ic_menu_myplaces
+                else -> android.R.drawable.ic_menu_agenda
+            }
 
     private fun createPlatformView(id: Int, module: String, view: String, props: JSONObject?) {
         val yogaNode = YogaNodeFactory.create(yogaConfig)

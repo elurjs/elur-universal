@@ -16,6 +16,13 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         SoLoader.init(this, false) // requerido por Yoga antes de crear nodos
 
+        // Edge-to-edge: el contenido dibuja bajo status/nav bar; los insets
+        // se reparten en ElurRenderer (status → padding top del container,
+        // nav bar → padding interno de la BottomNavigationView).
+        window.setDecorFitsSystemWindows(false)
+        androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
+                .isAppearanceLightStatusBars = true
+
         val container = FrameLayout(this)
         setContentView(container)
 
