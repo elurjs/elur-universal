@@ -8,7 +8,7 @@
 
 import { effect } from "@elurjs/core/signals";
 import type { Router } from "./router";
-import type { RouteEntry, RouteRecord } from "./types";
+import type { RouteEntry, RouteRecord, ShellDef } from "./types";
 import type { DisplayOp, IdMap } from "../transport/format";
 import { createIdMap, toId } from "../transport/format";
 import { createReconciler } from "../reconciler/reconciler";
@@ -37,20 +37,39 @@ export function createScreenHost(opts: {
     handlers: Record<string, (e?: unknown) => void>;
     /** id del shell contenedor; default "main". */
     shellId?: string;
+    /** defs de shells (kind + tabs) — se envían como props al backend. */
+    shells?: ShellDef[];
 }) {
     const { router, routes, emit, handlers } = opts;
     const shellKey = opts.shellId ?? "main";
     const idMap: IdMap = createIdMap();
     const shellId = toId(idMap, `shell-${shellKey}`);   // id=1: container/shell
+    const shellDef = (opts.shells ?? []).find((s) => s.id === shellKey);
 
     const instances = new Map<string, ScreenInst>();
+    // Entries detached por tab switch: viven fuera del stack (detachedByTab
+    // del router) — no se destruyen aunque no estén en stack.
+    const detachedEntries = new Set<string>();
     let topEntry: RouteEntry | null = null;
     let prevStackLen = 0;
 
-    // Shell persistente: create + insert en el host (parentId=0 = sentinel
-    // del backend; en Android id=1 ya ES el container y el insert no-op).
+    // Shell persistente: create + props (shell def → materialización nativa)
+    // + insert en el host (parentId=0 = sentinel del backend; en Android
+    // id=1 ya ES el container y el insert no-op).
     emit({ op: "create-node", id: shellId, type: "shell" });
+    if (shellDef) {
+        emit({
+            op: "update-props",
+            id: shellId,
+            changedProps: { shell: shellDef },
+        });
+    }
     emit({ op: "insert-child", parentId: 0, childId: shellId, index: 0 });
+
+    // Handlers de tabs: el backend nativo invoca __elur_tab:<tabId>
+    for (const t of shellDef?.tabs ?? []) {
+        handlers[`__elur_tab:${t.id}`] = () => router.setTab(t.id);
+    }
 
     async function renderEntry(entry: RouteEntry): Promise<ScreenInst | null> {
         const record = routes.find((r) => r.path === entry.match.path);
@@ -96,16 +115,31 @@ export function createScreenHost(opts: {
         instances.delete(inst.entry.id);
     }
 
+    let prevActiveTab: string | null = null;
+
     async function sync() {
         const stack = router.stack.value;
         const top = stack[stack.length - 1];
+        const activeTab = router.activeTab.value;
 
-        // Entries que salieron del stack → destroy (dispose + delete-node)
-        for (const inst of [...instances.values()]) {
-            if (!stack.some((e) => e.id === inst.entry.id)) destroy(inst);
-        }
-
+        // No-op temprano: NO consumir tabSwitched aquí — el effect se
+        // dispara dos veces por setTab (activeTab y stack son signals
+        // distintas) y la primera pasada tiene el stack viejo.
         if (!top || top === topEntry) return;
+
+        const tabSwitched = activeTab !== prevActiveTab;
+        prevActiveTab = activeTab;
+
+        for (const inst of [...instances.values()]) {
+            const inStack = stack.some((e) => e.id === inst.entry.id);
+            if (inStack) {
+                detachedEntries.delete(inst.entry.id);
+            } else if (tabSwitched) {
+                detachedEntries.add(inst.entry.id);   // detach semántico
+            } else if (!detachedEntries.has(inst.entry.id)) {
+                destroy(inst);
+            }
+        }
 
         let inst = instances.get(top.id);
         if (!inst) {
@@ -119,8 +153,11 @@ export function createScreenHost(opts: {
         if (prev) detach(prev);           // detach: conserva vista+estado
         attach(inst, stack.length - 1);   // nueva top visible
 
-        if (!topEntry) {
-            emit({ op: "nav-replace", shellId: shellKey, fromId: "", toId: top.id });
+        if (!topEntry || tabSwitched) {
+            emit({
+                op: "nav-replace", shellId: shellKey,
+                fromId: topEntry?.id ?? "", toId: top.id
+            });
         } else if (stack.length < prevStackLen) {
             emit({ op: "nav-pop", shellId: shellKey, entryId: top.id });
         } else {

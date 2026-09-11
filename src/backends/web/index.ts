@@ -176,6 +176,34 @@ function mapEvent(event: string): string {
     return map[event] ?? event;
 }
 
+// Shell kind=tabs → <nav> con un <button> por tab (semántico).
+// Tab click → handlers["__elur_tab:<id>"] (ScreenHost lo registra → setTab).
+function materializeShell(
+    el: HTMLElement,
+    def: { kind?: string; tabs?: Array<{ id: string; label: string }> },
+    handlers: Record<string, (e: Event) => void>,
+) {
+    if (def.kind !== "tabs" || !def.tabs) return;
+    el.style.display = "flex";
+    el.style.flexDirection = "column";
+    const nav = document.createElement("nav");
+    nav.setAttribute("data-elur-tabbar", "");
+    Object.assign(nav.style, {
+        display: "flex", flexDirection: "row", gap: "8px",
+        order: "1", marginTop: "auto", padding: "8px",
+        borderTop: "1px solid #ddd",
+    });
+    for (const tab of def.tabs) {
+        const btn = document.createElement("button");
+        btn.textContent = tab.label;
+        btn.setAttribute("data-elur-tab", tab.id);
+        const h = handlers[`__elur_tab:${tab.id}`];
+        if (h) btn.addEventListener("click", h);
+        nav.appendChild(btn);
+    }
+    el.appendChild(nav);
+}
+
 function applyStyle(el: HTMLElement, style: Style): void {
     for (const [key, value] of Object.entries(style)) {
         if (value == null) continue;
@@ -250,7 +278,9 @@ function applyDisplayOp(
             const el = elementMap.get(op.id);
             if (el) {
                 for (const [key, value] of Object.entries(op.changedProps)) {
-                    if (key === "placeholder") {
+                    if (key === "shell") {
+                        materializeShell(el, value as { kind?: string; tabs?: Array<{ id: string; label: string }> }, handlers);
+                    } else if (key === "placeholder") {
                         (el as HTMLInputElement).placeholder = String(value);
                     } else if (key === "value") {
                         // Guard contra loop: solo actualizar si es diferente

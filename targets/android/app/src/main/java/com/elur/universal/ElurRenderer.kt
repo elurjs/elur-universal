@@ -505,6 +505,55 @@ class ElurRenderer(
         }
     }
 
+    /**
+     * Materialización del shell (§12.4): kind=tabs → tab bar nativa abajo (LinearLayout+Button; el
+     * def visual BottomNavigationView llega con material-components). Los screens siguen insertando
+     * en el container (id=1); el padding bottom evita que el contenido quede bajo la barra. Tab tap
+     * → bridge.callHandler("__elur_tab:<id>") → router.setTab.
+     */
+    private fun materializeShell(value: Any) {
+        val def = value as? JSONObject ?: return
+        if (def.optString("kind") != "tabs") return
+        val tabs = def.optJSONArray("tabs") ?: return
+
+        val dm = container.context.resources.displayMetrics
+        val barHeight = (56 * dm.density).toInt()
+
+        val bar =
+                android.widget.LinearLayout(container.context).apply {
+                    orientation = android.widget.LinearLayout.HORIZONTAL
+                    setBackgroundColor(0xFFEEEEEE.toInt())
+                }
+        for (i in 0 until tabs.length()) {
+            val tab = tabs.getJSONObject(i)
+            val tabId = tab.getString("id")
+            val btn =
+                    Button(container.context).apply {
+                        text = tab.optString("label", tabId)
+                        setOnClickListener {
+                            bridge.callHandler("__elur_tab:$tabId")
+                            scheduleFrameCallback()
+                        }
+                    }
+            bar.addView(
+                    btn,
+                    android.widget.LinearLayout.LayoutParams(
+                            0,
+                            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                            1f
+                    )
+            )
+        }
+        val lp =
+                FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        barHeight,
+                        android.view.Gravity.BOTTOM
+                )
+        container.addView(bar, lp)
+        container.setPadding(0, 0, 0, barHeight)
+    }
+
     private fun createPlatformView(id: Int, module: String, view: String, props: JSONObject?) {
         val yogaNode = YogaNodeFactory.create(yogaConfig)
         val v = PlatformViews.create(module, view, container.context)
@@ -554,6 +603,7 @@ class ElurRenderer(
                                 value.toString().toIntOrNull() ?: 100
                 "src" -> loadImage(view as? android.widget.ImageView, value.toString())
                 "url" -> (view as? android.webkit.WebView)?.loadUrl(value.toString())
+                "shell" -> materializeShell(value)
             }
         }
     }

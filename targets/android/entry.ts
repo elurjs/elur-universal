@@ -16,6 +16,7 @@ if ("router" in app) {
     createScreenHost({
         router: app.router,
         routes: app.routes,
+        shells: app.shells,
         emit: host.emit,
         handlers,
     });
