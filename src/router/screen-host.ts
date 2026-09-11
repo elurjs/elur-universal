@@ -176,6 +176,11 @@ export function createScreenHost(opts: {
         emit({ op: "remove-child", parentId: shellId, childId: inst.rootId });
     }
     function destroy(inst: ScreenInst) {
+        // remove-child ANTES de delete-node: en un pop el saliente muere
+        // pero el backend lo registra como detached → la op nav-* lo
+        // re-inserta como overlay parallax (ADR-0013). Si el elemento no
+        // era hijo del shell el backend no-ops el remove-child.
+        detach(inst);
         inst.reconciler.dispose();
         emit({ op: "delete-node", id: inst.rootId });
         instances.delete(inst.entry.id);
@@ -195,14 +200,6 @@ export function createScreenHost(opts: {
 
         const tabSwitched = activeTab !== prevActiveTab;
         prevActiveTab = activeTab;
-
-        // detach ANTES del destroy loop: en un pop, el saliente muere
-        // (delete-node) pero su remove-child debe llegar primero — el
-        // backend lo registra como detached y la op nav-* lo re-inserta
-        // como overlay parallax (ADR-0013). delete-node solo marca el
-        // nodo muerto; el elemento sigue disponible para el overlay.
-        const prev = topEntry ? instances.get(topEntry.id) : undefined;
-        if (prev && prev.entry.id !== top.id) detach(prev);
 
         for (const inst of [...instances.values()]) {
             const inStack = stack.some((e) => e.id === inst.entry.id);
@@ -226,6 +223,8 @@ export function createScreenHost(opts: {
             instances.set(top.id, inst);
         }
 
+        const prev = topEntry ? instances.get(topEntry.id) : undefined;
+        if (prev) detach(prev);           // detach: conserva vista+estado
         attach(inst, stack.length - 1);   // nueva top visible
 
         // ADR-0013: la transición se toma en el punto de emisión — si la
