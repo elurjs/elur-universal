@@ -186,6 +186,7 @@ function materializeShell(
     if (def.kind !== "tabs" || !def.tabs) return;
     el.style.display = "flex";
     el.style.flexDirection = "column";
+    el.style.minHeight = "100vh";   // para que margin-top:auto empuje el nav al fondo
     const nav = document.createElement("nav");
     nav.setAttribute("data-elur-tabbar", "");
     Object.assign(nav.style, {

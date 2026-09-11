@@ -7,7 +7,7 @@ import { createScreenHost } from "../../src/router/screen-host";
 import { createApp } from "../../examples/app";
 
 const app = createApp();
-const container = document.getElementById("app")!;
+const container = document.getElementById("root")!;
 
 if ("router" in app) {
     const handlers: Record<string, (e?: unknown) => void> = {};
