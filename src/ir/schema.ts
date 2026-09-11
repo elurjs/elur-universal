@@ -1,0 +1,136 @@
+// ─────────────────────────────────────────────────────────────────────
+// IR — Capa 0 · CONTRATO CONGELADO v1
+// Spec: documento maestro A.4. Cambios requieren ADR + bump IR_VERSION.
+// ─────────────────────────────────────────────────────────────────────
+
+/** Versión del contrato IR. Bumpear con cada cambio de schema (ADR). */
+export const IR_VERSION = 1;
+
+export type IRDocument = {
+    irVersion: number;                                  // siempre presente; == IR_VERSION
+    root: IRNode;                                       // nodo raíz del árbol
+    handlers?: Record<string, HandlerDescriptor>;       // funciones/commands NO serializables
+    // bindings eliminado: viven inline en los nodos (A.6.1)
+    // capabilities eliminado: vive en el envelope SDUI/transporte (A.6.5)
+};
+
+export type IRNode = {
+    id?: string;                                        // identificador legible (dev, debugging, SDUI)
+    type: IRNodeType;
+
+    // Props universales (as, accessible, label…). Pueden contener bindings inline.
+    props?: Record<string, unknown | Binding>;
+
+    // Estilo portable strict-flexbox. Solo props escritas; el backend resuelve shorthands (A.6.2).
+    style?: Style;
+
+    children?: IRNode[];
+
+    // Contenido textual. Si es reactivo, TextBinding con el binding inline.
+    text?: string | TextBinding;
+
+    // Eventos como intención universal. Valor = ref a IRDocument.handlers (§3.3).
+    events?: Record<string, EventBinding>;
+
+    // ── Solo platform-view (ecosistema de plugins, §6.2) ──
+    module?: string;                                    // ej. "elur.camera"
+    view?: string;                                      // ej. "preview"
+
+    // ── Solo shell (nodo estructural de navegación, ADR-0011) ──
+    shellKind?: ShellKind;
+    shellId?: string;
+    activeTab?: string;                                 // para shellKind: "tabs"
+
+    // ── Política de render (A.6.4) ──
+    renderPolicy?: RenderPolicy;
+
+    // ── Listas keyed — repeat() del core (A.6.4) ──
+    list?: {
+        items: Binding;                                 // signal/computed que retorna el array
+        keyFn: string;                                  // ref a handler (key extractor)
+        renderItem: IRNode;                             // template del item
+    };
+};
+
+// ─────────────────────────────────────────────────────────────────────
+// Vocabulario de nodos — las ~12 primitivas del MVP (§17 Fase 1).
+// Añadir un tipo nuevo requiere ADR + bump IR_VERSION.
+// ─────────────────────────────────────────────────────────────────────
+export type IRNodeType =
+    | "column" | "row" | "text" | "button" | "image"
+    | "text-input" | "switch" | "slider"
+    | "scroll-view" | "list"
+    | "platform-view" | "canvas"                        // canvas = Skia opt-in (ADR-0009)
+    | "shell";                                          // nodo estructural (ADR-0011)
+
+export type ShellKind = "stack" | "tabs" | "drawer" | "split";
+export type RenderPolicy = "auto" | "custom" | "native";
+
+// ─────────────────────────────────────────────────────────────────────
+// Binding reactivo (inline en el nodo que lo consume)
+// ─────────────────────────────────────────────────────────────────────
+export type TextBinding = {
+    binding: Binding;                                   // binding completo, inline (v3.5)
+    initial: string;                                    // valor inicial calculado (SSR/hidratación)
+};
+
+export type Binding =
+    | { kind: "signal"; signal: string }
+    | { kind: "computed"; signal: string }              // computed expuesto como signal por nombre
+    | {
+        kind: "template";
+        parts: string[];                                // partes estáticas del template
+        expressions: Array<{ signal: string }>;         // partes dinámicas intercaladas
+    };
+
+// ─────────────────────────────────────────────────────────────────────
+// Eventos y handlers
+// ─────────────────────────────────────────────────────────────────────
+export type EventBinding = {
+    handler: string;                                    // ref a IRDocument.handlers[id]
+    class?: "discrete" | "continuous";                  // discrete = entrega garantizada
+    // continuous = coalescido por frame (§6)
+};
+
+export type HandlerDescriptor = {
+    name?: string;
+    kind: "js" | "command" | "worklet";                 // js: hilo principal
+    // command: llamada async a módulo nativo (§6.2)
+    // worklet: corre en UI thread (Capa 6, Phase 1.5)
+};
+
+// ─────────────────────────────────────────────────────────────────────
+// Style — keys tipadas (decisión M0.2: autocompletado + compile-time),
+// serialización = solo props escritas (A.6.2). El set runtime valida
+// en el lado embebido mientras no exista el linter (Capa 7).
+// ─────────────────────────────────────────────────────────────────────
+export type StyleKey =
+    // Dimensiones
+    | "width" | "height" | "minWidth" | "maxWidth" | "minHeight" | "maxHeight"
+    // Flexbox
+    | "flexDirection" | "flexWrap" | "alignItems" | "alignSelf" | "justifyContent"
+    | "flexGrow" | "flexShrink" | "flexBasis" | "gap" | "rowGap" | "columnGap"
+    // Spacing
+    | "padding" | "paddingTop" | "paddingRight" | "paddingBottom" | "paddingLeft"
+    | "margin" | "marginTop" | "marginRight" | "marginBottom" | "marginLeft"
+    // Texto y color
+    | "color" | "backgroundColor" | "fontSize" | "fontWeight" | "lineHeight"
+    | "textAlign" | "textDecoration" | "letterSpacing"
+    // Bordes
+    | "borderRadius" | "borderWidth" | "borderColor" | "borderStyle";
+
+export type Style = {
+    [K in StyleKey]?: number | string;
+};
+
+/** Validación runtime en el lado embebido (stand-in del linter de Capa 7). */
+export const STRICT_FLEXBOX_KEYS: ReadonlySet<string> = new Set<string>([
+    "width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight",
+    "flexDirection", "flexWrap", "alignItems", "alignSelf", "justifyContent",
+    "flexGrow", "flexShrink", "flexBasis", "gap", "rowGap", "columnGap",
+    "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+    "margin", "marginTop", "marginRight", "marginBottom", "marginLeft",
+    "color", "backgroundColor", "fontSize", "fontWeight", "lineHeight",
+    "textAlign", "textDecoration", "letterSpacing",
+    "borderRadius", "borderWidth", "borderColor", "borderStyle",
+]);

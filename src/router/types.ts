@@ -1,0 +1,125 @@
+// ─────────────────────────────────────────────────────────────────────
+// Router Universal — tipos core (§12) · CONTRATO CONGELADO v1
+// DOM-free: cero imports de plataforma. Corre en V8, QuickJS-ng y Hermes.
+// ─────────────────────────────────────────────────────────────────────
+
+// ── Tabla de rutas ──
+
+export type ScreenModule = {
+    default: unknown;
+    [key: string]: unknown;
+};
+
+export type GuardResult = true | false | { redirect: string; query?: Record<string, string> };
+
+export type Guard = (ctx: { to: RouteMatch; from: RouteMatch | null }) => GuardResult | Promise<GuardResult>;
+
+export type RouteRecord = {
+    path: string;                                   // '/', '/items/:id', '*', '/blog/:slug*'
+    component?: () => Promise<ScreenModule>;         // lazy, siempre
+    shell?: string;                                 // id de shell
+    parent?: string;                                // para stack sintético (deep links)
+    beforeEnter?: Guard;
+    redirect?: string;
+    meta?: Record<string, unknown>;
+    /** Catch-all opcional (equivalente a [[...slug]] de elur-kit). */
+    optionalCatchAll?: boolean;
+};
+
+export type ShellKind = "stack" | "tabs" | "drawer" | "split";
+
+export type ShellTab = {
+    id: string;
+    icon?: string;
+    label: string;
+};
+
+export type ShellDef = {
+    id: string;
+    kind: ShellKind;
+    tabs?: ShellTab[];
+};
+
+// ── Estado de navegación (signals) ──
+
+export type RouteMatch = {
+    path: string;                                   // '/items/:id'  (patrón)
+    url: string;                                    // '/items/42'   (concreta)
+    params: Record<string, string | string[]>;      // string para :param, string[] para :slug*
+    query: Record<string, string>;
+    meta?: Record<string, unknown>;
+};
+
+export type RouteEntry = {
+    id: string;                                     // estable y monotónico; clave del reciclaje
+    // y de las ops nav-*
+    match: RouteMatch;
+    stateSnapshot?: unknown;                        // estado de pantalla preservado
+};
+
+// ── Payload de navegación SSR → cliente (elur-nav-state) ──
+// CONTRATO v1 (decisión M0.2): emitido por resolveSSR (§12); el cliente
+// lo hidrata con signals reactivas — deuda de Phase 1/2 (ver §20 v4.1).
+
+export const NAV_STATE_VERSION = 1;
+
+export type NavStatePayload = {
+    v: number;                                      // == NAV_STATE_VERSION
+    url: string;                                    // URL resuelta post-redirects
+    stack: Array<{
+        entryId: string;
+        path: string;                               // patrón
+        params: Record<string, string | string[]>;
+        query: Record<string, string>;
+        stateSnapshot?: unknown;
+    }>;
+    activeShellId?: string;
+    activeTab?: string;
+};
+
+// ── Contrato A — HistoryAdapter (la plataforma le HABLA al router) ──
+
+export type HistoryIntent = {
+    type: "push" | "back";
+    url?: string;
+};
+
+export interface HistoryAdapter {
+    /** Empezar a escuchar eventos de plataforma (popstate, hw back, deep links). */
+    start(emit: (intent: HistoryIntent) => void): void;
+    /** El router notifica commits para que el adapter sincronice su mundo. */
+    onCommit(entry: RouteEntry, action: "push" | "replace" | "pop"): void;
+    /** Un guard rechazó un back/popstate: restaurar la URL visible. */
+    revert(url: string): void;
+    dispose(): void;
+}
+
+// ── Contrato B — NavExecutor (la plataforma OBEDECE al router) ──
+
+export type TransitionSpec =
+    | { kind: "system" }                            // default: la del SO
+    | { kind: "none" }
+    | { kind: "custom"; name: string; duration?: number };  // Capa 6, Phase 1.5
+
+export interface NavExecutor {
+    /** Aplicar una op de navegación semántica. */
+    applyNav(op: NavOp): void;
+    /** Materializar un nodo shell en la plataforma. */
+    mountShell(shell: ShellDef): void;
+}
+
+export type NavOp =
+    | { op: "nav-push"; shellId: string; entryId: string; transition?: TransitionSpec }
+    | { op: "nav-pop"; shellId: string; entryId: string; transition?: TransitionSpec }
+    | { op: "nav-replace"; shellId: string; fromId: string; toId: string };
+
+// ── Configuración del router ──
+
+export type RouterConfig = {
+    routes: RouteRecord[];
+    shells?: ShellDef[];
+    /** Timeout por defecto para guards async (ms). Default: 5000. */
+    guardTimeout?: number;
+    /** Límite de cadena de redirects. Default: 10. */
+    maxRedirects?: number;
+};

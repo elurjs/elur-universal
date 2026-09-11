@@ -14,5 +14,6 @@ maestro §A.3.1.
 | ADR-0008 | Transporte binario default, JSON debug | Resuelto |
 | ADR-0009 | Platform Views default; Skia opt-in con promotion gate | Resuelto |
 | ADR-0010 | iOS bridge: JNI vs Objective-C++ | Pendiente (requiere Mac) |
+| ADR-0011 | Nodo `shell` en el IR (navegación estructural) | Resuelto (v4.1) |
 | ADR-0012 | Ops semánticas nav-push/pop/replace en Display List | Resuelto (v4.1) |
 | ADR-0013 | Transiciones custom / swipe-back con worklets | Reservado (Phase 1.5) |
