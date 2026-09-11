@@ -37,6 +37,9 @@ Android: `cd targets/android && ./gradlew assembleDebug`
    descartadas y por qué) merece ADR.
 4. **Decisión → documento.** Cuando se tome una decisión en conversación,
    queda registrada: en el comentario del contrato afectado y/o en el ADR.
+5. **Commits sin marca de agua.** Nada de trailers de herramientas/agentes
+   ("Generated with …", "Co-Authored-By: …"). Autor/committer: el del
+   `git config` local, sin overrides.
 
 ## Convenciones
 
