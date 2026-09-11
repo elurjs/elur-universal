@@ -5,6 +5,8 @@ playwright-report/
 
 # Artefactos generados (salida de cli/gen-* y elur build)
 generated/
+**/client.gen.ts
+.tmp-*/
 targets/web/dist/
 targets/android/app/src/main/assets/*.hbc
 targets/android/app/src/main/assets/*.js

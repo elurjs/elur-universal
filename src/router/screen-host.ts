@@ -16,11 +16,14 @@ import type { UIResult } from "../ir/ui";
 
 type Emit = (op: DisplayOp) => void;
 
-/** ctx que recibe cada screen factory: params/query del match + router. */
+/** ctx que recibe cada screen factory: params/query del match + router.
+ *  `data` = loader data (SSR `elur-data` — el factory recibe la MISMA
+ *  data que en servidor para regenerar signals con valores idénticos). */
 export type ScreenCtx = {
     params: Record<string, string | string[]>;
     query: Record<string, string>;
     router: Router;
+    data?: unknown;
 };
 
 type ScreenInst = {
@@ -39,6 +42,21 @@ export function createScreenHost(opts: {
     shellId?: string;
     /** defs de shells (kind + tabs) — se envían como props al backend. */
     shells?: ShellDef[];
+    /** Loader data serializada (SSR hydration — ctx.data). */
+    data?: unknown;
+    /**
+     * Importer para `record.meta.layouts` (kit paths). El SSR compone
+     * layouts con el MISMO orden (ADR-0019) — sin esto, el árbol
+     * hidratado no coincide con el servido y la adopción reordena mal.
+     */
+    importer?: (path: string) => Promise<unknown>;
+    /**
+     * Factory que no devuelve UIResult (página `html`` de kit bajo el
+     * mismo file-based routing) — el host decide: web hace
+     * `location.assign(url)` (navegación de documento), nativo la
+     * ignora. La entry queda committed pero sin instancia.
+     */
+    onDelegate?: (entry: RouteEntry) => void;
 }) {
     const { router, routes, emit, handlers } = opts;
     const shellKey = opts.shellId ?? "main";
@@ -52,6 +70,9 @@ export function createScreenHost(opts: {
     const detachedEntries = new Set<string>();
     let topEntry: RouteEntry | null = null;
     let prevStackLen = 0;
+    // Renders en vuelo: router.push NO espera al sync() async — la
+    // hidratación (y tests) necesitan `settled()` antes de flushSync.
+    const pending = new Set<Promise<unknown>>();
 
     // Shell persistente: create + props (shell def → materialización nativa)
     // + insert en el host (parentId=0 = sentinel del backend; en Android
@@ -83,12 +104,42 @@ export function createScreenHost(opts: {
         }
         const mod = await loader();
         const factory = mod.default as (ctx: ScreenCtx) => UIResult;
+        if (typeof factory !== "function") {
+            opts.onDelegate?.(entry);
+            return null;
+        }
         const ctx: ScreenCtx = {
             params: entry.match.params,
             query: entry.match.query,
             router,
+            data: opts.data,
         };
-        const uiResult = factory(ctx);
+        let uiResult = (await factory(ctx)) as UIResult;
+        // Página no-universal (ElurTemplate de kit u otro retorno):
+        // no hay IR que reconciliar — el host decide qué hacer.
+        if (typeof uiResult?.document?.root?.type !== "string") {
+            opts.onDelegate?.(entry);
+            return null;
+        }
+        // Layouts universales (meta.layouts — kit file convention):
+        // composición children: UIResult, de dentro hacia fuera — mismo
+        // orden que renderUniversalBody en SSR (ADR-0019).
+        const layoutPaths = (record?.meta?.layouts as string[] | undefined) ?? [];
+        // import() dinámico no existe en los motores embebidos: el host
+        // inyecta `importer` (web: bundle codegen; nativo: registry estático).
+        const imp = opts.importer ?? ((_p: string): Promise<unknown> => {
+            throw new Error(
+                "[screen-host] meta.layouts requiere opts.importer " +
+                "(los motores embebidos no soportan import() dinámico)");
+        });
+        for (let i = layoutPaths.length - 1; i >= 0; i--) {
+            const lmod = (await imp(layoutPaths[i])) as {
+                default?: (p: { children: UIResult; data?: unknown }) => UIResult;
+            };
+            if (lmod.default) {
+                uiResult = lmod.default({ children: uiResult, data: opts.data });
+            }
+        }
         // Handlers de la pantalla al registry global (nombres únicos: hN global)
         for (const [n, fn] of Object.entries(uiResult.handlers)) handlers[n] = fn;
 
@@ -151,7 +202,10 @@ export function createScreenHost(opts: {
 
         let inst = instances.get(top.id);
         if (!inst) {
-            const created = await renderEntry(top);
+            const p = renderEntry(top);
+            pending.add(p);
+            p.finally(() => pending.delete(p));
+            const created = await p;
             if (!created) return;
             inst = created;
             instances.set(top.id, inst);
@@ -182,5 +236,13 @@ export function createScreenHost(opts: {
         for (const inst of [...instances.values()]) destroy(inst);
     }
 
-    return { dispose, get topEntry() { return topEntry; }, shellId };
+    return {
+        dispose,
+        get topEntry() { return topEntry; },
+        shellId,
+        /** Resuelve cuando no quedan renderEntry en vuelo. */
+        async settled() {
+            while (pending.size) await Promise.all([...pending]);
+        },
+    };
 }

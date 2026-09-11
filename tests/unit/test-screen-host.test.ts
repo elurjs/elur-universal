@@ -199,4 +199,44 @@ describe("screen-host + router end-to-end (web)", () => {
         expect(container.textContent).toContain("INBOX");
         expect(container.textContent).not.toContain("DETAIL");
     });
+
+    it("página no-universal (ElurTemplate) → onDelegate, sin instancia", async () => {
+        const kitTemplate = { __isElurTemplate: true, mount() { }, _render() { } };
+        const routes = defineRoutes([
+            { path: "/", shell: "main", component: async () => ({ default: home }) },
+            {
+                path: "/kit", shell: "main",
+                component: async () => ({ default: () => kitTemplate as any })
+            },
+        ]);
+        const shells = defineShells([{ id: "main", kind: "stack" }]);
+        const router = createRouter({ routes, shells });
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const handlers: Record<string, (e?: unknown) => void> = {};
+        const applier = createWebApplier(container, handlers);
+        const delegated: string[] = [];
+        createScreenHost({
+            router, routes, shells, emit: applier.emit, handlers,
+            onDelegate: (e) => delegated.push(e.match.url),
+        });
+
+        const tick = async () => {
+            await new Promise((r) => setTimeout(r, 0));
+            await raf(); await raf();
+        };
+
+        await router.push("/");
+        await tick();
+        expect(container.textContent).toContain("HOME");
+
+        await router.push("/kit");
+        await tick();
+        // Delegó al host (web: location.assign) — la home sigue montada
+        // (el entry kit queda en stack pero sin instancia renderizada).
+        expect(delegated).toEqual(["/kit"]);
+        expect(container.textContent).toContain("HOME");
+
+        container.remove();
+    });
 });

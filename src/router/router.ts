@@ -86,7 +86,10 @@ export function createRouter(config: RouterConfig): Router {
         }
     }
 
-    // Stack sintetico para deep links
+    // Stack sintetico para deep links. Los entries se crean EN ORDEN de
+    // stack (parent → top): el cliente hidrata replayando pushes en ese
+    // orden y debe regenerar los mismos entry-N (ADR-0019). Crear el top
+    // primero dejaría los ids invertidos (parent entry-2, top entry-1).
     function buildSyntheticStack(match: RouteMatch): RouteEntry[] {
         const record = routes.find((r) => r.path === match.path);
         if (!record?.parent) {
@@ -185,13 +188,12 @@ export function createRouter(config: RouterConfig): Router {
         activateShellForMatch(match);
 
         if (action === "push") {
-            const newEntry = createEntry(match);
             const currentStack = state.stack.value;
             const record = routes.find((r) => r.path === match.path);
 
-            // Si la ruta tiene parent, construir stack sintetico:
-            // - Stack vacio (cold start / deep link)
-            // - El top del stack no es el parent (venimos de otra rama)
+            // El entry se crea DENTRO de cada rama: en cold start el
+            // synthetic stack crea parent→top en orden (ADR-0019); en
+            // append el top es el único entry nuevo.
             if (record?.parent) {
                 const parentMatchRaw = matchUrl(record.parent, compiled);
                 // El top "es" el parent también cuando el parent es un
@@ -203,18 +205,16 @@ export function createRouter(config: RouterConfig): Router {
                 const topIsParent = currentStack.length > 0 &&
                     currentStack[currentStack.length - 1].match.path === parentMatch?.path;
                 if (currentStack.length === 0 || !topIsParent) {
-                    const synthStack = buildSyntheticStack(match);
-                    state.stack.value = synthStack;
+                    state.stack.value = buildSyntheticStack(match);
                 } else {
-                    state.stack.value = [...currentStack, newEntry];
+                    state.stack.value = [...currentStack, createEntry(match)];
                 }
             } else {
                 // Sin parent: si el stack esta vacio, sintetizar; sino, appendar
                 if (currentStack.length === 0) {
-                    const synthStack = buildSyntheticStack(match);
-                    state.stack.value = synthStack;
+                    state.stack.value = buildSyntheticStack(match);
                 } else {
-                    state.stack.value = [...currentStack, newEntry];
+                    state.stack.value = [...currentStack, createEntry(match)];
                 }
             }
 

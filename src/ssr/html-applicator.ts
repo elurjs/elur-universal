@@ -1,0 +1,302 @@
+// Aplicador SSR — Capa 4 web, lado servidor (DOM-free).
+// Consume el MISMO stream de DisplayOps que el backend DOM y produce
+// HTML semántico con data-elur-id por nodo — la hidratación cliente
+// adopta los elementos por id (ADR-0019), nunca los recrea.
+//
+// Semántica por tipo (espejo de backends/web + mejoras `as`):
+//   column/row → <div> flex  ·  text → <as ?? "span">  ·  button → <button>
+//   text-input → <input type=text>  ·  switch → <input type=checkbox role=switch>
+//   slider → <input type=range>  ·  image → <img>  ·  scroll-view/list → <div>
+//   shell → <div> (+ <nav data-elur-tabbar> con <button data-elur-tab>)
+//   platform-view → <div data-elur-pv="module:view" data-elur-pv-props="…">
+//
+// IDs: el renderer servidor corre el MISMO reconciler que el cliente con el
+// MISMO idMap/idPrefix → el número en data-elur-id coincide 1:1 con el id
+// que el reconciler cliente emitirá al hidratar. Adopción = querySelector.
+//
+// Eventos: `data-elur-on-<event>="<handler>"` — marcador introspectable
+// (SSR no ejecuta handlers; el cliente enlaza via attach-event al hidratar).
+
+import type { DisplayOp } from "../transport/format";
+import type { Style } from "../ir/schema";
+
+type VNode = {
+    id: number;
+    type: string;                        // IR type (determina tag/semántica)
+    attrs: Record<string, string>;       // atributos HTML
+    style: Record<string, string>;       // kebab-case CSS text
+    children: VNode[];
+    text?: string;
+    as?: string;                         // prop `as` (text → h1/p/…)
+    events: Record<string, string>;      // event → handler name (data-elur-on-*)
+    pvProps?: Record<string, unknown>;   // platform-view props
+    visible?: boolean;                   // set-platform-view-visible
+};
+
+const UNITLESS_CSS = new Set([
+    "flexGrow", "flexShrink", "opacity", "fontWeight",
+    "lineHeight", "zIndex", "order", "zoom",
+]);
+
+const VOID_TAGS = new Set(["input", "img", "br", "hr", "meta", "link"]);
+
+function escapeHtml(s: string): string {
+    return s
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function kebab(s: string): string {
+    return s.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+}
+
+function cssValue(key: string, value: number | string): string {
+    return typeof value === "number" && !UNITLESS_CSS.has(key)
+        ? `${value}px`
+        : String(value);
+}
+
+export function createHtmlApplicator() {
+    const nodes = new Map<number, VNode>();
+    // padres de cada nodo (insert/remove/move) — parentId=0 = raíz del
+    // documento servido (la pantalla top cuelga del shell, id=1).
+    const parents = new Map<number, number>();
+    const detached = new Set<number>();    // remove-child = detach (conserva)
+
+    function getNode(id: number): VNode | undefined {
+        return nodes.get(id);
+    }
+
+    function apply(op: DisplayOp): void {
+        switch (op.op) {
+            case "create-node": {
+                const n: VNode = {
+                    id: op.id, type: op.type,
+                    attrs: {
+                        "data-elur-id": String(op.id),
+                        "data-elur-type": op.type,
+                    },
+                    style: {}, children: [], events: {},
+                };
+                if (op.type === "column" || op.type === "row") {
+                    n.style["display"] = "flex";
+                    n.style["flex-direction"] = op.type === "row" ? "row" : "column";
+                }
+                // Espejo del backend web: virtualización nativa en rows
+                // (content-visibility) para listas largas.
+                if (op.type === "row") {
+                    n.style["content-visibility"] = "auto";
+                    n.style["contain-intrinsic-size"] = "auto 168px";
+                }
+                if (op.type === "switch") {
+                    n.attrs["type"] = "checkbox";
+                    n.attrs["role"] = "switch";
+                } else if (op.type === "slider") {
+                    n.attrs["type"] = "range";
+                } else if (op.type === "text-input") {
+                    n.attrs["type"] = "text";
+                } else if (op.type === "scroll-view") {
+                    n.style["overflow"] = "auto";
+                    n.attrs["data-elur-scroll"] = "";
+                }
+                nodes.set(op.id, n);
+                break;
+            }
+            case "create-platform-view": {
+                const n: VNode = {
+                    id: op.id, type: "platform-view",
+                    attrs: {
+                        "data-elur-id": String(op.id),
+                        "data-elur-type": `platform-view:${op.module}/${op.view}`,
+                        "data-elur-pv": `${op.module}:${op.view}`,
+                    },
+                    style: {}, children: [], events: {},
+                    pvProps: op.props ?? {},
+                };
+                nodes.set(op.id, n);
+                break;
+            }
+            case "update-text": {
+                const n = getNode(op.id);
+                if (n) n.text = op.value;
+                break;
+            }
+            case "update-style": {
+                const n = getNode(op.id);
+                if (!n) break;
+                for (const [k, v] of Object.entries(op.style as Style)) {
+                    if (v == null) continue;
+                    n.style[kebab(k)] = cssValue(k, v as number | string);
+                }
+                break;
+            }
+            case "update-props": {
+                const n = getNode(op.id);
+                if (!n) break;
+                for (const [k, v] of Object.entries(op.changedProps)) {
+                    if (k === "as") {
+                        n.as = String(v);
+                    } else if (k === "shell") {
+                        // La materialización del shell se emite como markup
+                        // hijo del vnode en serialize() (data-elur-tabbar).
+                        n.attrs["data-elur-shell"] = JSON.stringify(v);
+                    } else if (k === "value") {
+                        // input/textarea: atributo value (estado inicial SSR)
+                        n.attrs["value"] = String(v ?? "");
+                    } else if (v == null) {
+                        delete n.attrs[k];
+                    } else if (typeof v === "boolean") {
+                        if (v) n.attrs[k] = "";
+                        else delete n.attrs[k];
+                    } else if (typeof v !== "object") {
+                        n.attrs[k] = String(v);
+                    }
+                    // objetos no-stringables (def shell) → no serializan
+                }
+                break;
+            }
+            case "update-platform-view-props": {
+                const n = getNode(op.id);
+                if (n?.pvProps) Object.assign(n.pvProps, op.changedProps);
+                break;
+            }
+            case "set-platform-view-visible": {
+                const n = getNode(op.id);
+                if (n) n.visible = op.visible;
+                break;
+            }
+            case "insert-child": {
+                const child = getNode(op.childId);
+                const parent = getNode(op.parentId);
+                if (!child || !parent) break;
+                detached.delete(op.childId);
+                const i = Math.min(op.index, parent.children.length);
+                if (!parent.children.includes(child)) {
+                    parent.children.splice(i, 0, child);
+                }
+                parents.set(op.childId, op.parentId);
+                break;
+            }
+            case "remove-child": {
+                const parent = getNode(op.parentId);
+                const child = getNode(op.childId);
+                if (parent && child) {
+                    const i = parent.children.indexOf(child);
+                    if (i >= 0) parent.children.splice(i, 1);
+                }
+                detached.add(op.childId);   // detach conserva (ADR-0002)
+                break;
+            }
+            case "move-child": {
+                const parent = getNode(op.parentId);
+                const child = getNode(op.childId);
+                if (!parent || !child) break;
+                const i = parent.children.indexOf(child);
+                if (i >= 0) parent.children.splice(i, 1);
+                parent.children.splice(Math.min(op.index, parent.children.length), 0, child);
+                break;
+            }
+            case "delete-node": {
+                const n = getNode(op.id);
+                if (n) {
+                    const pid = parents.get(op.id);
+                    const p = pid !== undefined ? getNode(pid) : undefined;
+                    if (p) {
+                        const i = p.children.indexOf(n);
+                        if (i >= 0) p.children.splice(i, 1);
+                    }
+                    nodes.delete(op.id);
+                    parents.delete(op.id);
+                    detached.delete(op.id);
+                }
+                break;
+            }
+            case "attach-event": {
+                const n = getNode(op.id);
+                if (n) n.events[op.event] = op.handler;
+                break;
+            }
+            case "detach-event": {
+                const n = getNode(op.id);
+                if (n) delete n.events[op.event];
+                break;
+            }
+            // nav-*/layout/batch: hints de cliente — el documento servido
+            // solo necesita el árbol visible final.
+            case "nav-push": case "nav-pop": case "nav-replace":
+            case "layout":
+                break;
+            case "batch-update":
+                for (const inner of op.ops) apply(inner);
+                break;
+        }
+    }
+
+    /** Tag semántico: `as` (accesibilidad/SEO) tiene prioridad; si no, tipo. */
+    function tagOf(n: VNode): string {
+        if (n.as) return n.as;
+        switch (n.type) {
+            case "text": return "span";
+            case "button": return "button";
+            case "image": return "img";
+            case "text-input": case "switch": case "slider": return "input";
+            case "canvas": return "canvas";
+            default: return "div";
+        }
+    }
+
+    /** Materialización del shell tabs (paridad con materializeShell web). */
+    function shellNav(n: VNode): string {
+        const raw = n.attrs["data-elur-shell"];
+        if (!raw) return "";
+        let def: { kind?: string; tabs?: Array<{ id: string; label: string }> };
+        try { def = JSON.parse(raw); } catch { return ""; }
+        if (def.kind !== "tabs" || !def.tabs) return "";
+        const btns = def.tabs.map((t) =>
+            `<button data-elur-tab="${escapeHtml(t.id)}">${escapeHtml(t.label)}</button>`
+        ).join("");
+        return `<nav data-elur-tabbar="" style="display:flex;flex-direction:row;gap:8px;`
+            + `order:1;margin-top:auto;padding:8px;border-top:1px solid #ddd">${btns}</nav>`;
+    }
+
+    function serializeNode(n: VNode): string {
+        const tag = tagOf(n);
+        const attrs: Record<string, string> = { ...n.attrs };
+        if (n.pvProps && Object.keys(n.pvProps).length > 0) {
+            attrs["data-elur-pv-props"] = JSON.stringify(n.pvProps);
+        }
+        for (const [ev, h] of Object.entries(n.events)) {
+            attrs[`data-elur-on-${ev}`] = h;
+        }
+        if (n.visible === false) n.style["display"] = "none";
+
+        const styleEntries = Object.entries(n.style);
+        if (styleEntries.length > 0) {
+            attrs["style"] = styleEntries
+                .map(([k, v]) => `${k}:${v}`)
+                .join(";");
+        }
+        delete attrs["data-elur-shell"];   // metadata interna, no markup
+
+        const attrStr = Object.entries(attrs)
+            .filter(([, v]) => v !== undefined)
+            .map(([k, v]) => (v === "" ? ` ${k}` : ` ${k}="${escapeHtml(v)}"`))
+            .join("");
+
+        if (VOID_TAGS.has(tag)) return `<${tag}${attrStr}>`;
+
+        let inner = n.text !== undefined ? escapeHtml(n.text) : "";
+        inner += n.children.map(serializeNode).join("");
+        inner += shellNav(n);
+        return `<${tag}${attrStr}>${inner}</${tag}>`;
+    }
+
+    /** Serializa el subárbol visible desde `rootId` (default: shell id=1). */
+    function serialize(rootId = 1): string {
+        const root = nodes.get(rootId);
+        if (!root) return "";
+        return serializeNode(root);
+    }
+
+    return { apply, serialize, nodes };
+}

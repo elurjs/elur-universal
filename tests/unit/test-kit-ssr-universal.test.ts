@@ -1,0 +1,240 @@
+// SSR universal e2e con elur-kit: app dir real (file-based) →
+// createUniversalSsrHandler → HTTP 200 con HTML semántico data-elur +
+// elur-nav-state + elur-data. El body NO lo hace renderToString de kit:
+// corre el reconciler universal (ui`` → IR → ops → HTML).
+
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { tmpdir } from "node:os";
+
+// scanActions (kit, node_modules → import nativo) no puede cargar .ts
+// bajo vitest — el resolver del handler importa via `importer` propio
+// (transformado por vitest). Mock: registry sin importar el archivo.
+vi.mock("@elurjs/kit", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@elurjs/kit")>();
+    return {
+        ...actual,
+        scanActions: async (dir: string) => {
+            const { existsSync } = await import("node:fs");
+            const p = join(dir, "page.action.ts");
+            return existsSync(p) ? { "/": { echoTitle: p } } : {};
+        },
+    };
+});
+
+import { createUniversalSsrHandler } from "../../src/adapters/kit-ssr";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const fwRoot = join(__dirname, "../..");
+
+let appDir: string;
+let handler: (req: Request) => Promise<Response>;
+
+beforeAll(async () => {
+    appDir = mkdtempSync(join(tmpdir(), "elur-univ-ssr-"));
+
+    // / → page.ts universal (ui`` — retorna UIResult, no ElurTemplate)
+    writeFileSync(
+        join(appDir, "page.ts"),
+        `import { ui } from ${JSON.stringify(join(fwRoot, "src/ir/ui.ts"))};
+import { signal } from ${JSON.stringify(join(fwRoot, "node_modules/@elurjs/core/dist/lib/signals.js"))};
+export default function Home({ data }) {
+    const t = signal(data?.title ?? "SSR universal");
+    return ui\`<column style=\${{ padding: 24, gap: 8 }}>
+        <text as="h1">\${t}</text>
+        <text-input placeholder="escribe…"/>
+        <switch/>
+    </column>\`;
+}`,
+    );
+
+    // page.action.ts → POST /__elur-js/actions (protocolo kit)
+    writeFileSync(
+        join(appDir, "page.action.ts"),
+        `export async function echoTitle(input) {
+            return { echoed: input?.title ?? null };
+        }`,
+    );
+
+    // /items/[id] → dinámico
+    mkdirSync(join(appDir, "items", "[id]"), { recursive: true });
+    writeFileSync(
+        join(appDir, "items", "[id]", "page.ts"),
+        `import { ui } from ${JSON.stringify(join(fwRoot, "src/ir/ui.ts"))};
+export default function Item({ params }) {
+    return ui\`<column><text as="h2">Item \${params.id}</text></column>\`;
+}`,
+    );
+
+    // /kit → página html`` de kit: el handler detecta ElurTemplate y
+    // delega a renderPage de kit (markers elur:, sin data-elur-id).
+    mkdirSync(join(appDir, "kit"), { recursive: true });
+    writeFileSync(
+        join(appDir, "kit", "page.ts"),
+        `import { html } from ${JSON.stringify(join(fwRoot, "node_modules/@elurjs/core/dist/lib/elur.js"))};
+export function generateMetadata() { return { title: "Página kit" }; }
+export default function KitPage() {
+    return html\`<section><h1>Render kit</h1><p>vía renderPage</p></section>\`;
+}`,
+    );
+
+    // /slow → universal + loading.ts + loader lento → streaming SSR
+    mkdirSync(join(appDir, "slow"), { recursive: true });
+    writeFileSync(
+        join(appDir, "slow", "page.ts"),
+        `import { ui } from ${JSON.stringify(join(fwRoot, "src/ir/ui.ts"))};
+export default function Slow({ data }) {
+    return ui\`<column><text as="h1">Lenta \${data?.at}</text></column>\`;
+}`,
+    );
+    writeFileSync(
+        join(appDir, "slow", "page.data.ts"),
+        `export async function load() {
+            await new Promise((r) => setTimeout(r, 50));
+            return { at: "resuelto" };
+        }`,
+    );
+    writeFileSync(
+        join(appDir, "slow", "loading.ts"),
+        `import { ui } from ${JSON.stringify(join(fwRoot, "src/ir/ui.ts"))};
+export default function Loading() {
+    return ui\`<column><text as="h2">Cargando…</text></column>\`;
+}`,
+    );
+
+    handler = await createUniversalSsrHandler({ appDir, lang: "es" });
+});
+
+afterAll(() => {
+    rmSync(appDir, { recursive: true, force: true });
+});
+
+describe("kit SSR universal (ui`` pages)", () => {
+    it("sirve HTML semántico con data-elur + payloads de hidratación", async () => {
+        const res = await handler(new Request("http://x.test/"));
+        expect(res.status).toBe(200);
+        const html = await res.text();
+
+        // HTML semántico del reconciler universal
+        expect(html).toContain('data-elur-type="shell"');
+        expect(html).toContain("<h1");
+        expect(html).toContain("SSR universal");
+        expect(html).toContain("<input"); // text-input
+        expect(html).toContain('role="switch"'); // switch semántico
+        expect(html).toContain('placeholder="escribe…"');
+        expect(html).toContain("padding:24px");
+
+        // Payload de hidratación (elur-data solo si hay loader — esta
+        // página no tiene page.data.ts; el cliente lo tolera).
+        expect(html).toContain('id="elur-nav-state"');
+        const navMatch = html.match(
+            /<script type="application\/json" id="elur-nav-state">(.+?)<\/script>/,
+        );
+        const nav = JSON.parse(navMatch![1]);
+        expect(nav.current.path).toBe("/");
+        expect(nav.stack[0].id).toBe("entry-1");
+    });
+
+    it("resuelve rutas dinámicas escaneadas por kit", async () => {
+        const res = await handler(new Request("http://x.test/items/7"));
+        expect(res.status).toBe(200);
+        const html = await res.text();
+        expect(html).toContain("Item 7");
+        const navMatch = html.match(
+            /<script type="application\/json" id="elur-nav-state">(.+?)<\/script>/,
+        );
+        const nav = JSON.parse(navMatch![1]);
+        expect(nav.current.path).toBe("/items/:id");
+        expect(nav.current.params.id).toBe("7");
+    });
+
+    it("404 para rutas sin match", async () => {
+        const res = await handler(new Request("http://x.test/no-existe"));
+        expect(res.status).toBe(404);
+    });
+
+    it("server actions: POST /__elur-js/actions ejecuta el export nombrado", async () => {
+        const res = await handler(new Request("http://x.test/__elur-js/actions", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Accept: "application/json",
+            },
+            body: JSON.stringify({
+                name: "echoTitle",
+                page: "/",
+                args: [{ title: "hola action" }],
+            }),
+        }));
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ echoed: "hola action" });
+    });
+
+    it("el documento publica los nombres de actions por página", async () => {
+        const res = await handler(new Request("http://x.test/"));
+        const html = await res.text();
+        expect(html).toContain('id="elur-actions"');
+        expect(html).toContain('"addItem"'.replace("addItem", "echoTitle"));
+    });
+
+    it("página html`` → delega a renderPage de kit (sin nav-state)", async () => {
+        const res = await handler(new Request("http://x.test/kit"));
+        expect(res.status).toBe(200);
+        const html = await res.text();
+
+        // Pipeline kit: markers de template, sin ids universales ni
+        // payload de navegación (la hidratación universal no aplica).
+        expect(html).toContain("Render kit");
+        expect(html).toContain("elur:app:start");
+        expect(html).toContain("<title data-elur-head>Página kit</title>");
+        expect(html).not.toContain("data-elur-id");
+        expect(html).not.toContain("elur-nav-state");
+    });
+
+    it("loading.ts → streaming: shell+fallback primero, contenido como swap chunk", async () => {
+        const res = await handler(new Request("http://x.test/slow"));
+        expect(res.status).toBe(200);
+        expect(res.headers.get("Cache-Control")).toBe("no-store");
+        expect(res.headers.get("X-Accel-Buffering")).toBe("no");
+
+        const reader = res.body!.getReader();
+        const chunks: string[] = [];
+        const dec = new TextDecoder();
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(dec.decode(value));
+        }
+        expect(chunks.length).toBeGreaterThanOrEqual(2);
+
+        // Chunk 1: documento shell con boundary + loading fallback
+        // universal (data-elur del reconciler, tag semántico h2).
+        const boundary = chunks[0].match(/id="(elur-stream-\w+)"/)![1];
+        expect(chunks[0]).toContain("Cargando…");
+        expect(chunks[0]).toContain("<h2");
+        expect(chunks[0]).toContain('"__elur_js_streaming":true');
+        expect(chunks[0]).not.toContain("elur-nav-state");
+
+        // Chunk final: template con el árbol real (shell+layout+página),
+        // nav-state + data del loader + script de swap.
+        const last = chunks[chunks.length - 1];
+        expect(last).toContain(`<template id="${boundary}-tpl">`);
+        expect(last).toContain("Lenta resuelto");
+        expect(last).toContain('id="elur-nav-state"');
+        expect(last).toContain('"at":"resuelto"');
+        expect(last).toContain("elur:rendered");
+    });
+
+    it("streaming:false → respuesta buffered sin boundary", async () => {
+        const buffered = await createUniversalSsrHandler({
+            appDir, lang: "es", streaming: false,
+        });
+        const res = await buffered(new Request("http://x.test/slow"));
+        const html = await res.text();
+        expect(html).not.toContain("elur-stream-");
+        expect(html).toContain("Lenta resuelto");
+        expect(html).toContain('id="elur-nav-state"');
+    });
+});

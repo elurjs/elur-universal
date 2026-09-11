@@ -40,6 +40,15 @@ export type UIResult = {
     keyFns?: Record<string, (item: any) => string>;
 };
 
+// Detección de UIResult (nested ui`` — composición de layouts, SSR)
+function isUIResult(v: unknown): v is UIResult {
+    return (
+        typeof v === "object" && v !== null &&
+        "document" in v && "signals" in v && "handlers" in v &&
+        typeof (v as UIResult).document?.root === "object"
+    );
+}
+
 // Detección de Signal de @elurjs/core ({_value,_subs} + getter .value)
 function isSignal(v: unknown): v is Signal<unknown> {
     return (
@@ -259,6 +268,16 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
             if (mode === "text") {
                 if (isSignal(v)) {
                     addSignalExpr(v);
+                } else if (isUIResult(v)) {
+                    // UIResult anidado (layouts: ${children}): splice del root
+                    // + merge de registries. Los nombres sN/hN/kN son globales
+                    // → merge seguro, sin colisiones entre pantalla y layout.
+                    flushText();
+                    (cur().children ??= []).push(v.document.root);
+                    Object.assign(signals, v.signals);
+                    Object.assign(handlers, v.handlers);
+                    Object.assign(docHandlers, v.document.handlers ?? {});
+                    if (v.keyFns) Object.assign(keyFns, v.keyFns);
                 } else if (
                     v && typeof v === "object" &&
                     typeof (v as IRNode).type === "string"

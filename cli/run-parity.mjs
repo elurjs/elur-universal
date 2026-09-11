@@ -27,7 +27,7 @@ const args = process.argv.slice(2);
 const engineFlag = args.includes("--engine") ? args[args.indexOf("--engine") + 1] : "all";
 const skipGen = args.includes("--no-gen");
 
-const MODULES = ["elurSignals", "elurRouter", "elurReconciler", "elurUi", "elurTransport"];
+const MODULES = ["elurSignals", "elurRouter", "elurReconciler", "elurUi", "elurTransport", "elurSsr"];
 
 const QJS = process.env.QJS_BIN
     ?? ["../quickjs-ng/build/qjs", "./quickjs/build/qjs", "../PoC/quickjs/build/qjs"]

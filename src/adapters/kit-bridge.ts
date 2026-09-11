@@ -36,9 +36,23 @@ export function kitRoutesToUniversal(pages: PageRoute[]): RouteRecord[] {
             record.meta = { ...record.meta, hasLoader: true, dataPath: page.dataPath };
         }
 
-        // Layouts como meta (Kit los aplica envolviendo)
+        // Layouts como meta — renderUniversalBody los compone como
+        // funciones universales ({children: UIResult}) envolviendo la
+        // página. Kit los aplica igual (más internos → más externos).
         if (page.layouts.length > 0) {
             record.meta = { ...record.meta, layouts: page.layouts };
+        }
+
+        // Kit 2.5: action/loading/slots viajan en meta para que el
+        // handler universal pueda resolverlos sin volver a escanear.
+        if (page.actionPath) {
+            record.meta = { ...record.meta, actionPath: page.actionPath };
+        }
+        if (page.loadingPath) {
+            record.meta = { ...record.meta, loadingPath: page.loadingPath };
+        }
+        if (page.slots && Object.keys(page.slots).length > 0) {
+            record.meta = { ...record.meta, slots: page.slots };
         }
 
         return record;

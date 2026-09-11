@@ -1,0 +1,336 @@
+// Kit SSR adapter — handler HTTP para páginas universales (ui``).
+// scanRoutes (kit) → kitRoutesToUniversal → renderUniversalBody →
+// documentShell (kit) con elur-nav-state + elur-data para hidratación.
+//
+// Uso (app kit con páginas universales):
+//   const handle = await createUniversalSsrHandler({ appDir, shells });
+//   serve((req) => handle(req));   // node adapter / route.ts catch-all
+//
+// Server actions (kit 2.5): page.action.ts → POST /__elur-js/actions.
+// Se reusa el pipeline de kit completo (handleActionRequest): CSRF
+// verifyOrigin, body limit, JSON + form progressive enhancement,
+// ActionFailure via cookie __elur_js_action_error, invalidación ISR.
+// El resolver replica el de kit: page scope → matchRoute → actionPath.
+//
+// Coexistencia: `renderUniversalBody` detecta el tipo del factory —
+// UIResult → pipeline universal; ElurTemplate (html``) u otro →
+// {kind:"kit"} y el handler delega a `renderPage` de kit con sus
+// loaders/layouts/metadata/status (sin entry universal). En cliente,
+// screen-host llama `onDelegate` ante un factory no-UIResult →
+// `location.assign` (navegación de documento al SSR de kit).
+
+import {
+    scanRoutes,
+    scanActions,
+    matchRoute,
+    documentShell,
+    handleActionRequest,
+    renderPage,
+    renderToString,
+} from "@elurjs/kit";
+import type { ActionResolver, ActionSecurityOptions } from "@elurjs/kit";
+import { kitRoutesToUniversal } from "./kit-bridge";
+import {
+    isUIResult,
+    renderUniversalBody,
+    renderUIResultFragment,
+} from "../ssr/render-page";
+import { serializeNavPayload } from "./ssr-resolver";
+import type { SSRNavPayload } from "./ssr-resolver";
+import type { ShellDef } from "../router/types";
+
+export type UniversalSsrOptions = {
+    /** Directorio file-based de páginas (src/app). */
+    appDir: string;
+    shells?: ShellDef[];
+    shellId?: string;
+    lang?: string;
+    /** Entry cliente (hidratación), ej. "/_elur/hydrate.js". */
+    clientEntry?: string;
+    /** Entry cliente de kit para páginas `html`` (islands/router de kit).
+     * Si se omite, las páginas kit se sirven SSR-only + progressive
+     * enhancement de forms. */
+    kitClientEntry?: string;
+    importer?: (path: string) => Promise<unknown>;
+    /** Seguridad del endpoint de actions (allowedOrigins, bodyLimit). */
+    actionSecurity?: ActionSecurityOptions;
+    /** Streaming SSR con loading boundary (`loading.ts`). Default true. */
+    streaming?: boolean;
+};
+
+const STREAM_HEADERS = {
+    "Content-Type": "text/html; charset=utf-8",
+    "X-Accel-Buffering": "no",
+    "Cache-Control": "no-store",
+};
+
+/** Chunk resuelto: mismo contrato que buildResolvedChunk de kit —
+ * template + script que swapea el boundary y dispara elur:rendered. */
+function buildResolvedChunk(boundaryId: string, resolvedHtml: string): string {
+    return `<template id="${boundaryId}-tpl">${resolvedHtml}</template><script>(function(){var t=document.getElementById(${JSON.stringify(boundaryId + "-tpl")});var f=document.getElementById(${JSON.stringify(boundaryId)});if(t&&f){f.replaceWith(t.content.cloneNode(true));}document.dispatchEvent(new CustomEvent("elur:rendered"));})();<\/script>`;
+}
+
+function buildErrorNotice(): string {
+    return '<div role="alert" style="margin:2rem auto;max-width:32rem;padding:1rem 1.25rem;border:1px solid #e5484d;border-radius:8px;color:#b3373c;font-family:system-ui,sans-serif"><strong style="display:block;margin-bottom:.25rem">No se pudo cargar el contenido.</strong><span>Recarga la página para intentarlo de nuevo.</span></div>';
+}
+
+/** Contenido entre los markers <!--elur:app:start/end--> del shell. */
+function extractAppBody(html: string): string | undefined {
+    const start = html.indexOf("<!--elur:app:start-->");
+    const end = html.indexOf("<!--elur:app:end-->");
+    if (start < 0 || end < 0) return undefined;
+    return html.slice(start + "<!--elur:app:start-->".length, end).trim();
+}
+
+function navScripts(nav: SSRNavPayload, data: unknown): string {
+    let out = serializeNavPayload(nav);
+    if (data !== undefined) {
+        out += `<script type="application/json" id="elur-data">${JSON.stringify(data)}</script>`;
+    }
+    return out;
+}
+
+export async function createUniversalSsrHandler(
+    opts: UniversalSsrOptions,
+): Promise<(request: Request) => Promise<Response>> {
+    const scanned = await scanRoutes(opts.appDir);
+    const routes = kitRoutesToUniversal(scanned.pages);
+    const actions = await scanActions(opts.appDir);
+    // Solo nombres públicos por página (actionNames de kit no es export
+    // público del paquete): paths nunca llegan al HTML.
+    const publicActionNames: Record<string, string[]> = {};
+    for (const [page, pageActions] of Object.entries(actions)) {
+        publicActionNames[page] = Object.keys(pageActions);
+    }
+
+    const importer = opts.importer ?? ((p: string) => import(/* @vite-ignore */ p));
+
+    // Réplica del createActionResolver de kit handler.ts: resuelve el
+    // page scope a la ruta patrón ("/items/7" → "/items/:id") y busca
+    // el actionPath registrado por scanActions.
+    const actionResolver: ActionResolver = async (name, page) => {
+        const pageKey = page
+            ? scanned.pages.some((r) => r.path === page)
+                ? page
+                : (matchRoute(page, scanned.pages)?.route.path ?? page)
+            : undefined;
+        const pageActions = pageKey
+            ? actions[pageKey]
+            : Object.values(actions).find((p) => p[name]);
+        const actionPath = pageActions?.[name];
+        if (!actionPath) return undefined;
+        const mod = (await importer(actionPath)) as Record<string, unknown>;
+        const fn = mod[name];
+        return typeof fn === "function" ? (fn as (...a: unknown[]) => unknown) : undefined;
+    };
+
+    /** Streaming universal: shell con boundary + loading ahora, body real
+     * (árbol data-elur + nav-state + data) como swap chunk al resolver. */
+    async function streamingUniversal(
+        loadingPath: string,
+        request: Request,
+    ): Promise<Response> {
+        const url = new URL(request.url);
+        const boundaryId = `elur-stream-${crypto.randomUUID().slice(0, 8)}`;
+        const lmod = (await importer(loadingPath)) as {
+            default?: (p?: unknown) => unknown;
+        };
+        const lout =
+            typeof lmod.default === "function"
+                ? await lmod.default({})
+                : lmod.default;
+        const loadingHtml = isUIResult(lout)
+            ? renderUIResultFragment(lout)
+            : renderToString(
+                lmod.default as Parameters<typeof renderToString>[0],
+            );
+        const shellHtml = documentShell({
+            title: "Loading...",
+            lang: opts.lang,
+            body: `<div id="${boundaryId}">${loadingHtml}</div>`,
+            data: { __elur_js_streaming: true, page: url.pathname },
+            actions: publicActionNames,
+            clientEntry: opts.clientEntry,
+        });
+        let aborted = false;
+        const stream = new ReadableStream<Uint8Array>({
+            async start(controller) {
+                const encoder = new TextEncoder();
+                const onAbort = () => {
+                    aborted = true;
+                    try {
+                        controller.close();
+                    } catch { }
+                };
+                request.signal?.addEventListener("abort", onAbort, {
+                    once: true,
+                });
+                const send = (html: string) => {
+                    if (!aborted) controller.enqueue(encoder.encode(html));
+                };
+                try {
+                    send(shellHtml);
+                    const r = await renderUniversalBody({
+                        url: url.pathname + url.search,
+                        routes,
+                        shells: opts.shells,
+                        shellId: opts.shellId,
+                        importer,
+                        request,
+                    });
+                    if (aborted) return;
+                    if (r.kind === "ok") {
+                        send(
+                            buildResolvedChunk(
+                                boundaryId,
+                                r.body + navScripts(r.nav, r.data),
+                            ),
+                        );
+                    } else if (r.kind === "redirect") {
+                        send(
+                            `<script>window.location.href=${JSON.stringify(r.url)};<\/script>`,
+                        );
+                    } else if (r.kind === "kit" && matchRoute(url.pathname, scanned.pages)) {
+                        // La página resultó `html`` — render de kit entero
+                        // como chunk (sus markers extraen el body real).
+                        const m = matchRoute(url.pathname, scanned.pages)!;
+                        const res = await renderPage({
+                            route: m.route,
+                            params: m.params,
+                            searchParams: url.searchParams,
+                            config: {
+                                lang: opts.lang,
+                                clientEntry: opts.kitClientEntry,
+                                renderEndpoint: false,
+                                router: { enabled: false },
+                                js: "modern",
+                            },
+                            importer,
+                            actions: publicActionNames,
+                            request,
+                        });
+                        if (res.response) {
+                            const loc = res.response.headers.get("Location");
+                            if (loc) {
+                                send(
+                                    `<script>window.location.href=${JSON.stringify(loc)};<\/script>`,
+                                );
+                            } else {
+                                send(buildResolvedChunk(boundaryId, buildErrorNotice()));
+                            }
+                        } else {
+                            send(
+                                buildResolvedChunk(
+                                    boundaryId,
+                                    extractAppBody(res.html) ?? res.html,
+                                ),
+                            );
+                        }
+                    } else {
+                        send(buildResolvedChunk(boundaryId, buildErrorNotice()));
+                    }
+                } catch (err) {
+                    const msg = err instanceof Error ? err.message : String(err);
+                    send(
+                        buildResolvedChunk(boundaryId, buildErrorNotice()) +
+                        `<script>console.error(${JSON.stringify(msg)});<\/script>`,
+                    );
+                } finally {
+                    request.signal?.removeEventListener("abort", onAbort);
+                    if (!aborted) controller.close();
+                }
+            },
+            cancel() {
+                aborted = true;
+            },
+        });
+        return new Response(stream, {
+            headers: new Headers(STREAM_HEADERS),
+        });
+    }
+
+    return async (request: Request): Promise<Response> => {
+        const url = new URL(request.url);
+
+        // Server actions — mismo endpoint y protocolo que kit.
+        if (url.pathname === "/__elur-js/actions" && request.method === "POST") {
+            return handleActionRequest(request, actionResolver, opts.actionSecurity);
+        }
+
+        const pathname = url.pathname + url.search;
+        const match = matchRoute(url.pathname, scanned.pages);
+
+        // Streaming: loading.ts existe → shell + fallback inmediatos,
+        // el contenido real llega como swap chunk (boundary elur-stream-*).
+        // El clientEntry es type="module" (diferido): hidrata DESPUÉS del
+        // swap — los data-elur-id/nav-state viajan dentro del template.
+        if (match?.route.loadingPath && opts.streaming !== false) {
+            return streamingUniversal(match.route.loadingPath, request);
+        }
+
+        const r = await renderUniversalBody({
+            url: pathname,
+            routes,
+            shells: opts.shells,
+            shellId: opts.shellId,
+            importer,
+            request,
+        });
+
+        if (r.kind === "kit") {
+            // Página `html`` — delega al pipeline real de kit (loaders,
+            // layouts, metadata, cachePolicy, islands markup). El entry
+            // universal no se inyecta: hidrataría un DOM que no emitió.
+            if (!match) return new Response("Not Found", { status: 404 });
+            const res = await renderPage({
+                route: match.route,
+                params: match.params,
+                searchParams: url.searchParams,
+                config: {
+                    lang: opts.lang,
+                    clientEntry: opts.kitClientEntry,
+                    renderEndpoint: false,
+                    router: { enabled: false },
+                    js: "modern",
+                },
+                importer,
+                actions: publicActionNames,
+                request,
+            });
+            if (res.response) return res.response;
+            const headers = new Headers({
+                "Content-Type": "text/html; charset=utf-8",
+            });
+            if (res.clearActionErrorCookie) {
+                headers.append("Set-Cookie", res.clearActionErrorCookie);
+            }
+            return new Response(res.html, {
+                status: res.status ?? 200,
+                headers,
+            });
+        }
+        if (r.kind === "redirect") {
+            return new Response(null, {
+                status: r.status,
+                headers: { Location: r.url },
+            });
+        }
+        if (r.kind === "not-found") {
+            return new Response("Not Found", { status: 404 });
+        }
+
+        const html = documentShell({
+            title: "Elur Universal",
+            lang: opts.lang,
+            body: r.body + serializeNavPayload(r.nav),
+            data: r.data,
+            actions: publicActionNames,
+            clientEntry: opts.clientEntry,
+        });
+
+        return new Response(html, {
+            status: 200,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+        });
+    };
+}

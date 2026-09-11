@@ -16,16 +16,28 @@ const args = process.argv.slice(2);
 
 const cmd = args[0];
 
+const run = (cmd, ...a) =>
+    execFileSync(cmd, a.filter(Boolean), { cwd: root, stdio: "inherit" });
+
+if (cmd === "gen-route-types") {
+    // --app <dir> (src/app default) --out <file> (.elur/routes.d.ts)
+    run("bun", "cli/gen-route-types.mjs", ...args.slice(1));
+    process.exit(0);
+}
+
+if (cmd === "gen-ssr-client") {
+    // --app <dir> --out <file> (default <app>/../client.gen.ts)
+    run("bun", "cli/gen-ssr-client.mjs", ...args.slice(1));
+    process.exit(0);
+}
+
 if (cmd !== "build") {
-    console.error(`uso: elur build --target web|android [--apk]`);
+    console.error(`uso: elur build --target web|android [--apk] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file]`);
     process.exit(1);
 }
 
 const target = args[args.indexOf("--target") + 1];
 const withApk = args.includes("--apk");
-
-const run = (cmd, ...a) =>
-    execFileSync(cmd, a.filter(Boolean), { cwd: root, stdio: "inherit" });
 
 if (target === "web") {
     const dist = join(root, "targets/web/dist");

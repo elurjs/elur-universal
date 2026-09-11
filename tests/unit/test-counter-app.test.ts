@@ -18,8 +18,8 @@ describe("counter app (tracer bullet)", () => {
             handlers: app.handlers as Record<string, (e: Event) => void>,
         });
 
-        // Estado inicial: "Contador: 0"
-        const title = container.querySelector("span");
+        // Estado inicial: "Contador: 0" — `as="h1"` materializa tag semántico
+        const title = container.querySelector("h1");
         expect(title?.textContent).toContain("0");
 
         // Press el botón → handler → signal++ → update-text en el DOM

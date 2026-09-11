@@ -3,7 +3,7 @@
 // 2. Guards (redirect → 302 real)
 // 3. Retorna el payload de navegacion para hidratacion
 
-import { createRouter, defineRoutes } from "../router";
+import { createRouter, defineRoutes, resetEntryCounter } from "../router";
 import { createRequestAdapter } from "./request-adapter";
 import type { RouteRecord, ShellDef } from "../router/types";
 
@@ -27,11 +27,25 @@ export type SSRNavPayload = {
  * @param shells Shells declarados
  * @returns Resultado: ok con payload, redirect (302), o not-found
  */
-export async function resolveSSR(
+/**
+ * Resolución compartida: resolveSSR (payload) y renderUniversalBody
+ * (router vivo para render) usan la misma secuencia.
+ *
+ * Ids deterministas por request: el entry.id es el idPrefix del
+ * reconciler → los data-elur-id del HTML deben coincidir con los que el
+ * cliente regenerará al hidratar (ADR-0019). El stack se materializa
+ * completo antes del primer await — resolveLive serializa requests.
+ */
+export async function resolveLive(
     url: string,
     routes: RouteRecord[],
     shells: ShellDef[] = [],
-): Promise<SSrResolveResult> {
+): Promise<
+    | { kind: "ok"; router: import("../router").Router }
+    | { kind: "redirect"; url: string; status: number }
+    | { kind: "not-found" }
+> {
+    resetEntryCounter();
     const router = createRouter({
         routes: defineRoutes(routes),
         shells,
@@ -42,7 +56,6 @@ export async function resolveSSR(
 
     // Esperar a que la navegacion inicial se complete
     // (el adapter emite el push en start(), que es sync, pero los guards pueden ser async)
-    // Damos un tick para que se resuelva
     await new Promise((r) => setTimeout(r, 0));
 
     const current = router.current.value;
@@ -53,13 +66,25 @@ export async function resolveSSR(
     }
 
     // Si la URL final difiere de la pedida, fue un redirect (declarativo o guard)
-    // Comparamos solo el pathname (ignorando query en la comparacion)
     const requestedPath = url.split("?")[0];
     const finalPath = current.url.split("?")[0];
     if (finalPath !== requestedPath) {
         router.dispose();
         return { kind: "redirect", url: current.url, status: 302 };
     }
+
+    return { kind: "ok", router };
+}
+
+export async function resolveSSR(
+    url: string,
+    routes: RouteRecord[],
+    shells: ShellDef[] = [],
+): Promise<SSrResolveResult> {
+    const resolved = await resolveLive(url, routes, shells);
+    if (resolved.kind !== "ok") return resolved;
+    const router = resolved.router;
+    const current = router.current.value!;
 
     const payload: SSRNavPayload = {
         stack: router.stack.value.map((e) => ({

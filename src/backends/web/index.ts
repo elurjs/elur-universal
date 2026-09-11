@@ -263,6 +263,12 @@ function applyDisplayOp(
                 (el.style as any).contentVisibility = "auto";
                 (el.style as any).containIntrinsicSize = "auto 168px";
             }
+            // Scroll restoration: los scroll-views llevan marcador para
+            // que web-history capture/restaure su posición por entry.
+            if (op.type === "scroll-view") {
+                el.setAttribute("data-elur-scroll", "");
+                el.style.overflow = "auto";
+            }
             break;
         }
         case "update-text": {
@@ -276,10 +282,29 @@ function applyDisplayOp(
             break;
         }
         case "update-props": {
-            const el = elementMap.get(op.id);
-            if (el) {
+            const got = elementMap.get(op.id);
+            if (got) {
+                // Tag semántico `as` (paridad con el serializador SSR):
+                // create-node fijó el tag por defecto — swap una vez en
+                // mount, antes de attach-event/insert-child (listeners y
+                // children caen en el nuevo nodo vía elementMap).
+                const asVal = op.changedProps["as"];
+                const el = typeof asVal === "string" && got.tagName.toLowerCase() !== asVal
+                    ? (() => {
+                        const next = document.createElement(asVal);
+                        for (const a of Array.from(got.attributes)) {
+                            next.setAttribute(a.name, a.value);
+                        }
+                        while (got.firstChild) next.appendChild(got.firstChild);
+                        got.replaceWith(next);
+                        elementMap.set(op.id, next);
+                        return next;
+                    })()
+                    : got;
                 for (const [key, value] of Object.entries(op.changedProps)) {
-                    if (key === "shell") {
+                    if (key === "as") {
+                        // ya aplicado arriba (swap de tag)
+                    } else if (key === "shell") {
                         materializeShell(el, value as { kind?: string; tabs?: Array<{ id: string; label: string }> }, handlers);
                     } else if (key === "placeholder") {
                         (el as HTMLInputElement).placeholder = String(value);
