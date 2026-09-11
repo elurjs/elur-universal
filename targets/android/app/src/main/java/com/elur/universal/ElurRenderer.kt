@@ -1,8 +1,6 @@
 package com.elur.universal
 
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.util.Log
 import android.view.Choreographer
 import android.view.View
@@ -144,8 +142,8 @@ class ElurRenderer(
     }
 
     /**
-     * Schedule a frame callback to flush pending JS ops and apply batches. Called after
-     * handler invocations and after applyDisplayList.
+     * Schedule a frame callback to flush pending JS ops and apply batches. Called after handler
+     * invocations and after applyDisplayList.
      */
     fun scheduleFrameCallback() {
         if (!frameCallbackScheduled) {
@@ -383,6 +381,11 @@ class ElurRenderer(
                                 // no queremos re-disparar onInput
                                 tag = "elur-text-input"
                             }
+                    "switch" -> android.widget.Switch(container.context)
+                    "slider" -> android.widget.SeekBar(container.context)
+                    "image" -> android.widget.ImageView(container.context)
+                    "list" -> FrameLayout(container.context)
+                    "canvas" -> FrameLayout(container.context) // Skia path: Phase 1 (ADR-0009)
                     "scroll-view" ->
                             android.widget.ScrollView(container.context).apply {
                                 isFillViewport = true
@@ -419,7 +422,12 @@ class ElurRenderer(
         yogaNodes[id] = yogaNode
 
         // Set measure function only on true leaf nodes (no children expected)
-        if (type == "text" || type == "image" || type == "text-input") {
+        if (type == "text" ||
+                        type == "image" ||
+                        type == "text-input" ||
+                        type == "switch" ||
+                        type == "slider"
+        ) {
             yogaNode.setMeasureFunction(measureFunction)
         }
     }
@@ -439,7 +447,18 @@ class ElurRenderer(
                     if (et != null && et.text.toString() != value.toString()) {
                         et.setText(value.toString())
                     }
+                    // slider: value = progreso
+                    (view as? android.widget.SeekBar)?.progress =
+                            value.toString().toFloatOrNull()?.toInt() ?: return
                 }
+                "checked" ->
+                        (view as? android.widget.Switch)?.isChecked = value.toString() == "true"
+                "min" ->
+                        (view as? android.widget.SeekBar)?.min = value.toString().toIntOrNull() ?: 0
+                "max" ->
+                        (view as? android.widget.SeekBar)?.max =
+                                value.toString().toIntOrNull() ?: 100
+                "src" -> loadImage(view as? android.widget.ImageView, value.toString())
             }
         }
     }
@@ -606,6 +625,36 @@ class ElurRenderer(
         }
     }
 
+    /**
+     * Carga una imagen en un ImageView. src="data:...;base64,..." → decode directo; src="archivo" →
+     * desde assets/. URLs remotas (http) quedan para Phase 1 (loader con cache).
+     */
+    private fun loadImage(view: android.widget.ImageView?, src: String) {
+        if (view == null) return
+        try {
+            when {
+                src.startsWith("data:") -> {
+                    val b64 = src.substringAfter(",")
+                    val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                    view.setImageBitmap(
+                            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    )
+                }
+                src.startsWith("http") ->
+                        Log.w("ElurRenderer", "image src remoto no soportado aún: $src")
+                else -> {
+                    val bmp =
+                            android.graphics.BitmapFactory.decodeStream(
+                                    container.context.assets.open(src)
+                            )
+                    view.setImageBitmap(bmp)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("ElurRenderer", "image load failed: $src", e)
+        }
+    }
+
     private fun attachEvent(id: Int, event: String, handler: String) {
         when (event) {
             "press" -> {
@@ -620,6 +669,26 @@ class ElurRenderer(
                 }
             }
             "input" -> {
+                val slider = views[id] as? android.widget.SeekBar
+                if (slider != null) {
+                    slider.setOnSeekBarChangeListener(
+                            object : android.widget.SeekBar.OnSeekBarChangeListener {
+                                override fun onProgressChanged(
+                                        sb: android.widget.SeekBar?,
+                                        progress: Int,
+                                        fromUser: Boolean
+                                ) {
+                                    if (fromUser) {
+                                        bridge.callHandlerWithString(handler, progress.toString())
+                                        scheduleFrameCallback()
+                                    }
+                                }
+                                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
+                            }
+                    )
+                    return
+                }
                 val et = views[id] as? EditText ?: return
                 et.addTextChangedListener(
                         object : android.text.TextWatcher {
@@ -647,6 +716,13 @@ class ElurRenderer(
                             }
                         }
                 )
+            }
+            "change" -> {
+                val sw = views[id] as? android.widget.Switch ?: return
+                sw.setOnCheckedChangeListener { _, isChecked ->
+                    bridge.callHandlerWithString(handler, isChecked.toString())
+                    scheduleFrameCallback()
+                }
             }
             "focus" -> {
                 val v = views[id] ?: return

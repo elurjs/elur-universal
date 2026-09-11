@@ -3,10 +3,9 @@
 
 import { createReconciler } from "../../src/reconciler/reconciler";
 import { createEmbeddedHost } from "../../src/backends/android";
-import { createCounterApp } from "../../examples/counter/app";
+import { createApp } from "../../examples/app";
 
-// Elir app → IR → reconciler → ops → host → ElurBridge.flush → nativo
-const app = createCounterApp();
+const app = createApp();
 const host = createEmbeddedHost(app.handlers);
 
 createReconciler({

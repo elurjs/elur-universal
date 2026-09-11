@@ -102,6 +102,11 @@ function mapType(type: string): string {
         image: "img",
         "text-input": "input",
         "scroll-view": "div",
+        switch: "input",
+        slider: "input",
+        list: "div",
+        canvas: "canvas",
+        shell: "div",
         "platform-view": "div", // placeholder; el backend real lo resuelve por módulo
     };
     return map[type] ?? "div";
@@ -156,6 +161,15 @@ function applyDisplayOp(
                         break;
                     }
                 }
+            }
+            // Subtipos de <input>
+            if (op.type === "switch") {
+                (el as HTMLInputElement).type = "checkbox";
+                el.setAttribute("role", "switch");
+            } else if (op.type === "slider") {
+                (el as HTMLInputElement).type = "range";
+            } else if (op.type === "text-input") {
+                (el as HTMLInputElement).type = "text";
             }
             // Flex direction implícito por tipo de contenedor
             if (op.type === "column" || op.type === "row") {
