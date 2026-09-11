@@ -57,13 +57,26 @@ ui`<column animate=${{ keyframes: [{opacity:0},{opacity:1}], duration: 200 }}>
   Al hidratar, el mismo update-props reproduce la animación una vez —
   paridad con el mount SPA.
 
+### Exit animations (`animate-exit`)
+
+El prop `animate-exit` guarda el spec en el elemento (web:
+`__elurExit`; Android: `exitSpecs[id]`). Al llegar `delete-node`:
+
+- **Web**: `playExitAnimation` — spec con `fill:"forwards"` forzado; el
+  elemento se remueve en `animation.finished` (incluso si se cancela —
+  el nodo ya murió en el IR; deferred-remove solo afecta al DOM).
+- **Android**: `ViewPropertyAnimator.withEndAction { removeView }` —
+  anima a los valores del último keyframe.
+
+El id sale de `elementMap`/`views` en cuanto llega la op — el IR ya no
+lo considera vivo; solo el píxel permanece hasta el frame final.
+
 ### Lo que NO cubre v1
 
-- **Exit animations**: `delete-node` destruye el elemento al instante —
-  animar la salida exige deferred-delete (mismo problema que el parallax
-  de ADR-0013). Trabajo posterior unificado.
 - **Animaciones por frame / springs / gesture-driven**: requieren el
   worklet context en UI thread (Phase 1.5 pendiente).
+- **Parallax de dos pantallas en nav-***: la saliente está detached
+  cuando llega la op (ADR-0013) — deferred-detach es trabajo posterior.
 - **`iterations`/`fill` en Android**: ViewPropertyAnimator no repite;
   un spec completo necesita `ValueAnimator`/`ObjectAnimator` por prop —
   v1 anima una sola iteración al valor final.

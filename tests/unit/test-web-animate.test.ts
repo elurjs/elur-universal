@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi } from "vitest";
 import { signal } from "@elurjs/core/signals";
-import { renderIR } from "../../src/backends/web";
+import { renderIR, createWebApplier } from "../../src/backends/web";
 import type { IRDocument } from "../../src/ir/schema";
 
 const fadeIn = {
@@ -77,8 +77,51 @@ describe("prop animate (ADR-0023)", () => {
             // effect (signal) → emit → cola del batcher → flush por rAF
             await new Promise((res) => requestAnimationFrame(() => res(null)));
             expect(animate.mock.calls.length).toBeGreaterThan(before);
-            expect(animate.mock.calls.at(-1)![1].duration).toBe(100);
+            expect(animate.mock.calls[animate.mock.calls.length - 1][1].duration).toBe(100);
         }));
+
+    it("animate-exit → delete-node anima y remueve tras finished", async () => {
+        const container = document.createElement("div");
+        const applier = createWebApplier(container, {});
+        let resolveFinished!: () => void;
+        const finished = new Promise<void>((r) => { resolveFinished = r; });
+        (HTMLElement.prototype as any).animate = vi.fn(() => ({ finished }));
+        try {
+            applier.emit({ op: "create-node", id: 1, type: "text" });
+            applier.emit({
+                op: "update-props", id: 1,
+                changedProps: { "animate-exit": { keyframes: [{ opacity: 1 }, { opacity: 0 }], duration: 150 } },
+            });
+            applier.emit({ op: "insert-child", parentId: 0, childId: 1, index: 0 });
+            applier.flush();
+            expect(container.children.length).toBe(1);
+
+            applier.emit({ op: "delete-node", id: 1 });
+            applier.flush();
+            // Aún en el DOM: la exit animation corre con fill:forwards
+            expect(container.children.length).toBe(1);
+            expect(applier.elementMap.has(1)).toBe(true);
+
+            resolveFinished();
+            await finished;
+            await Promise.resolve(); // .then chain
+            expect(container.children.length).toBe(0);
+            expect(applier.elementMap.has(1)).toBe(false);
+        } finally {
+            delete (HTMLElement.prototype as any).animate;
+        }
+    });
+
+    it("delete-node sin animate-exit → remoción inmediata", () => {
+        const container = document.createElement("div");
+        const applier = createWebApplier(container, {});
+        applier.emit({ op: "create-node", id: 1, type: "text" });
+        applier.emit({ op: "insert-child", parentId: 0, childId: 1, index: 0 });
+        applier.emit({ op: "delete-node", id: 1 });
+        applier.flush();
+        expect(container.children.length).toBe(0);
+        expect(applier.elementMap.has(1)).toBe(false);
+    });
 
     it("sin animate prop → no se llama; spec inválido → no-op", () =>
         withWAAPI((animate) => {

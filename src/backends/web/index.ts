@@ -294,6 +294,27 @@ export function playAnimation(el: HTMLElement, spec: unknown): void {
     });
 }
 
+/** Ejecuta la exit animation (ADR-0023): spec + fill:forwards forzado
+ * — el elemento desaparece visualmente al final y se remueve vía
+ * `finished` en el llamador. Devuelve la Animation o null si el spec
+ * es inválido/no hay WAAPI. */
+export function playExitAnimation(el: HTMLElement, spec: unknown): Animation | null {
+    if (typeof el.animate !== "function") return null;
+    const s = spec as AnimationSpec | null | undefined;
+    if (!s || !Array.isArray(s.keyframes) || s.keyframes.length === 0) return null;
+    if (typeof el.getAnimations === "function") {
+        for (const a of el.getAnimations()) a.cancel();
+    }
+    return el.animate(s.keyframes as Keyframe[], {
+        duration: s.duration ?? 200,
+        delay: s.delay ?? 0,
+        easing: s.easing ?? "ease",
+        iterations: s.iterations === -1 ? Infinity : (s.iterations ?? 1),
+        fill: "forwards",           // exit siempre retiene el frame final
+        direction: s.direction ?? "normal",
+    });
+}
+
 export function replayCanvas(canvas: HTMLCanvasElement, cmds: unknown): void {
     if (!Array.isArray(cmds)) return;
     const ctx = canvas.getContext("2d");
@@ -480,6 +501,10 @@ function applyDisplayOp(
                     } else if (key === "animate") {
                         // ADR-0023: animación declarativa → WAAPI
                         playAnimation(el, value);
+                    } else if (key === "animate-exit") {
+                        // ADR-0023: spec guardada en el elemento — se
+                        // ejecuta cuando llegue delete-node (deferred).
+                        (el as any).__elurExit = value;
                     } else if (key === "label") {
                         // §1.4 accesibilidad: label → alt (img) / aria-label
                         if (el instanceof HTMLImageElement) el.alt = String(value);
@@ -566,6 +591,20 @@ function applyDisplayOp(
         case "delete-node": {
             const el = elementMap.get(op.id);
             if (el) {
+                // ADR-0023: exit animation — el nodo ya está muerto en el
+                // IR (no llegarán más ops para él); el DOM se difiere:
+                // animar con fill:forwards y remover al terminar.
+                const exit = (el as any).__elurExit;
+                if (exit && typeof el.animate === "function") {
+                    const anim = playExitAnimation(el, exit);
+                    if (anim) {
+                        // finished rechaza si la animación se cancela —
+                        // remover igual (el nodo ya no existe en el IR).
+                        anim.finished.catch(() => { })
+                            .then(() => { el.remove(); elementMap.delete(op.id); });
+                        break;
+                    }
+                }
                 el.remove();
                 elementMap.delete(op.id);
             }

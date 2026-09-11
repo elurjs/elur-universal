@@ -38,6 +38,7 @@ class ElurRenderer(
     private val handlers = mutableMapOf<Int, String>()
     private val imageExecutor = java.util.concurrent.Executors.newCachedThreadPool()
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val exitSpecs = mutableMapOf<Int, org.json.JSONObject>()
     private val focusHandlers = mutableMapOf<Int, Pair<String?, String?>>()
 
     init {
@@ -734,6 +735,9 @@ class ElurRenderer(
                 "animate" ->
                         // ADR-0023: animación declarativa → ViewPropertyAnimator.
                         (value as? org.json.JSONObject)?.let { playAnimation(view, it) }
+                "animate-exit" ->
+                        // ADR-0023: spec guardada — corre en deleteNode.
+                        (value as? org.json.JSONObject)?.let { exitSpecs[id] = it }
             }
         }
     }
@@ -1042,11 +1046,55 @@ class ElurRenderer(
         // C++ hace YGNodeFree en su propio mirror del stream de ops.
 
         if (view != null && view !== container) {
-            (view.parent as? ViewGroup)?.removeView(view)
+            // ADR-0023: exit animation — el View se remueve al terminar
+            // (deferred); el id sale del mapa YA (el nodo murió en el IR).
+            val exit = exitSpecs.remove(id)
+            if (exit != null) {
+                playExitAnimation(view, exit)
+            } else {
+                (view.parent as? ViewGroup)?.removeView(view)
+            }
         }
 
         views.remove(id)
         handlers.remove(id)
+    }
+
+    /**
+     * Exit animation (ADR-0023): anima a los valores del último keyframe y remueve la view al
+     * terminar (equivalente a fill:forwards).
+     */
+    private fun playExitAnimation(view: View, spec: org.json.JSONObject) {
+        val keyframes = spec.optJSONArray("keyframes")
+        val last = keyframes?.optJSONObject(keyframes.length() - 1)
+        val anim = view.animate()
+        val density = view.resources.displayMetrics.density
+        fun px(v: Any?): Float? =
+                when (v) {
+                    is Number -> v.toFloat() * density
+                    is String -> v.removeSuffix("px").toFloatOrNull()?.times(density)
+                    else -> null
+                }
+        last?.let { l ->
+            px(l.opt("translationX"))?.let { anim.translationX(it) }
+            px(l.opt("translationY"))?.let { anim.translationY(it) }
+            l.optDouble("scaleX", Double.NaN).takeIf { !it.isNaN() }?.let {
+                anim.scaleX(it.toFloat())
+            }
+            l.optDouble("scaleY", Double.NaN).takeIf { !it.isNaN() }?.let {
+                anim.scaleY(it.toFloat())
+            }
+            l.optDouble("opacity", Double.NaN).takeIf { !it.isNaN() }?.let {
+                anim.alpha(it.toFloat())
+            }
+            l.optDouble("rotation", Double.NaN).takeIf { !it.isNaN() }?.let {
+                anim.rotation(it.toFloat())
+            }
+        }
+        anim.setDuration(spec.optLong("duration", 200))
+                .setStartDelay(spec.optLong("delay", 0))
+                .withEndAction { (view.parent as? ViewGroup)?.removeView(view) }
+                .start()
     }
 
     private fun removeChild(parentId: Int, childId: Int) {
