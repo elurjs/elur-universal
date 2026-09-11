@@ -23,8 +23,8 @@ export const shells = defineShells([
         id: "main",
         kind: "tabs",
         tabs: [
-            { id: "inbox", label: "Inbox" },
-            { id: "sent", label: "Enviados" },
+            { id: "inbox", label: "Inbox", icon: "inbox" },
+            { id: "sent", label: "Enviados", icon: "sent" },
         ],
     },
 ]);

@@ -506,52 +506,55 @@ class ElurRenderer(
     }
 
     /**
-     * Materialización del shell (§12.4): kind=tabs → tab bar nativa abajo (LinearLayout+Button; el
-     * def visual BottomNavigationView llega con material-components). Los screens siguen insertando
-     * en el container (id=1); el padding bottom evita que el contenido quede bajo la barra. Tab tap
-     * → bridge.callHandler("__elur_tab:<id>") → router.setTab.
+     * Materialización del shell (§12.4): kind=tabs → BottomNavigationView
+     * nativa anclada abajo (menú con ripple/estado selected de Material).
+     * Los screens siguen insertando en el container (id=1); el padding
+     * bottom evita que el contenido quede bajo la barra. Tab tap →
+     * bridge.callHandler("__elur_tab:<id>") → router.setTab.
      */
     private fun materializeShell(value: Any) {
         val def = value as? JSONObject ?: return
         if (def.optString("kind") != "tabs") return
         val tabs = def.optJSONArray("tabs") ?: return
 
-        val dm = container.context.resources.displayMetrics
-        val barHeight = (56 * dm.density).toInt()
-
-        val bar =
-                android.widget.LinearLayout(container.context).apply {
-                    orientation = android.widget.LinearLayout.HORIZONTAL
-                    setBackgroundColor(0xFFEEEEEE.toInt())
-                }
+        val bnv = com.google.android.material.bottomnavigation.BottomNavigationView(
+                container.context)
+        val tabIds = mutableListOf<String>()
         for (i in 0 until tabs.length()) {
             val tab = tabs.getJSONObject(i)
             val tabId = tab.getString("id")
-            val btn =
-                    Button(container.context).apply {
-                        text = tab.optString("label", tabId)
-                        setOnClickListener {
-                            bridge.callHandler("__elur_tab:$tabId")
-                            scheduleFrameCallback()
-                        }
-                    }
-            bar.addView(
-                    btn,
-                    android.widget.LinearLayout.LayoutParams(
-                            0,
-                            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
-                            1f
-                    )
-            )
+            tabIds.add(tabId)
+            val item = bnv.menu.add(
+                    android.view.Menu.NONE, i, i, tab.optString("label", tabId))
+            item.icon = container.context.getDrawable(tabIcon(tab.optString("icon")))
         }
-        val lp =
-                FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        barHeight,
-                        android.view.Gravity.BOTTOM
-                )
-        container.addView(bar, lp)
+        bnv.setOnItemSelectedListener { item ->
+            val tabId = tabIds.getOrNull(item.itemId)
+            if (tabId != null) {
+                bridge.callHandler("__elur_tab:$tabId")
+                scheduleFrameCallback()
+            }
+            true
+        }
+
+        val dm = container.context.resources.displayMetrics
+        val barHeight = (80 * dm.density).toInt()
+        val lp = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM)
+        container.addView(bnv, lp)
         container.setPadding(0, 0, 0, barHeight)
+    }
+
+    /** Nombre de icono del ShellTab → drawable builtin de Android. */
+    private fun tabIcon(name: String): Int = when (name) {
+        "inbox", "mail" -> android.R.drawable.ic_dialog_email
+        "sent", "send" -> android.R.drawable.ic_menu_send
+        "home" -> android.R.drawable.ic_menu_view
+        "search" -> android.R.drawable.ic_menu_search
+        "settings" -> android.R.drawable.ic_menu_preferences
+        "person", "profile" -> android.R.drawable.ic_menu_myplaces
+        else -> android.R.drawable.ic_menu_agenda
     }
 
     private fun createPlatformView(id: Int, module: String, view: String, props: JSONObject?) {
