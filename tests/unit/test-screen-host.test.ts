@@ -136,4 +136,67 @@ describe("screen-host + router end-to-end (web)", () => {
         expect(container.textContent).toContain("Casa 5");
         expect(container.textContent).not.toContain("Det");
     });
+
+    it("tab switch preserva el stack completo del tab (inbox→detail→sent→inbox→back)", async () => {
+        const routes = defineRoutes([
+            {
+                path: "/inbox", shell: "main",
+                component: async () => ({
+                    default: (ctx: ScreenCtx) => ui`
+                  <column><text>INBOX</text>
+                      <button @press=${() => void ctx.router.push("/det/1")}>
+                          <text>go</text></button>
+                  </column>` })
+            },
+            {
+                path: "/sent", shell: "main",
+                component: async () => ({
+                    default: () => ui`
+                  <column><text>SENT</text></column>` })
+            },
+            {
+                path: "/det/:id", shell: "main", parent: "/inbox",
+                component: async () => ({
+                    default: () => ui`
+                  <column><text>DETAIL</text></column>` })
+            },
+        ]);
+        const shells = defineShells([{
+            id: "main", kind: "tabs",
+            tabs: [{ id: "inbox", label: "In" }, { id: "sent", label: "Out" }],
+        }]);
+        const router = createRouter({ routes, shells });
+        const container = document.createElement("div");
+        const handlers: Record<string, (e?: unknown) => void> = {};
+        const applier = createWebApplier(container, handlers);
+        createScreenHost({ router, routes, shells, emit: applier.emit, handlers });
+
+        const tick = async () => {
+            await new Promise((r) => setTimeout(r, 0));
+            await raf(); await raf();
+        };
+
+        await router.push("/inbox");
+        await tick();
+        expect(container.textContent).toContain("INBOX");
+
+        // push detail dentro del tab inbox
+        await router.push("/det/1");
+        await tick();
+        expect(container.textContent).toContain("DETAIL");
+
+        // switch a sent y vuelta — vuelve al DETAIL (top del stack del tab)
+        handlers["__elur_tab:sent"]!();
+        await tick();
+        expect(container.textContent).toContain("SENT");
+        handlers["__elur_tab:inbox"]!();
+        await tick();
+        expect(container.textContent).toContain("DETAIL");
+
+        // back desde el detail → INBOX debajo (el stack se preservó)
+        await router.pop();
+        await tick();
+        expect(container.textContent).toContain("INBOX");
+        expect(container.textContent).not.toContain("DETAIL");
+    });
 });

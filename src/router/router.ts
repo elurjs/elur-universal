@@ -61,7 +61,10 @@ export function createRouter(config: RouterConfig): Router {
 
     // Detach: entries preservados por tab (no destruidos)
     // tabId → RouteEntry preservado con su stateSnapshot
-    const detachedByTab = new Map<string, RouteEntry>();
+    // Stack completo por tab (ADR-0002: detach preserva el back-stack
+    // entero — si solo se guardara el top, un push dentro del tab
+    // colapsaría el stack y el back quedaría sin destino).
+    const detachedByTab = new Map<string, RouteEntry[]>();
 
     // Inicializacion: si hay una ruta con shell, activarlo
     function activateShellForMatch(match: RouteMatch): void {
@@ -292,25 +295,25 @@ export function createRouter(config: RouterConfig): Router {
         const oldTab = state.activeTab.value;
         if (oldTab === tabId) return;
 
-        // Detach: preservar el entry actual del tab saliente
+        // Detach: preservar el stack COMPLETO del tab saliente
         if (oldTab) {
             const currentStack = state.stack.value;
-            const topEntry = currentStack[currentStack.length - 1];
-            if (topEntry) {
-                detachedByTab.set(oldTab, topEntry);
+            if (currentStack.length > 0) {
+                detachedByTab.set(oldTab, currentStack);
             }
         }
 
         state.activeTab.value = tabId;
 
-        // Attach: restaurar el entry preservado del tab entrante (si existe)
+        // Attach: restaurar el stack preservado del tab entrante
         const detached = detachedByTab.get(tabId);
-        if (detached) {
-            state.stack.value = [detached];
-            state.current.value = detached.match;
-            state.restoredState.value = detached.stateSnapshot ?? null;
-            activateShellForMatch(detached.match);
-            adapter?.onCommit(detached, "replace");
+        if (detached && detached.length > 0) {
+            const topEntry = detached[detached.length - 1];
+            state.stack.value = detached;
+            state.current.value = topEntry.match;
+            state.restoredState.value = topEntry.stateSnapshot ?? null;
+            activateShellForMatch(topEntry.match);
+            adapter?.onCommit(topEntry, "replace");
         } else {
             // No hay entry detached para este tab → navegar a la ruta del tab
             // El tab id mapea a la ruta: tab "items" → "/items", tab "home" → "/"
