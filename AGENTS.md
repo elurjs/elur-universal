@@ -1,7 +1,25 @@
 # AGENTS — Elur Universal framework
 
-Framework único (no monorepo de paquetes). Todo el código productivo vive en
-`src/`; las shells por plataforma en `targets/`; el toolchain en `cli/`.
+Framework único (no monorepo de paquetes).
+
+## Regla de oro de ubicación
+
+- **`src/`** = código que corre DENTRO del motor JS (V8 / QuickJS-ng / Hermes).
+  Organizado por capa: `ir/`, `transport/`, `reconciler/`, `router/`,
+  `backends/<plataforma>/`, `adapters/`, `native/`.
+- **`src/backends/<p>/`** = la mitad **JS** del aplicador de cada plataforma:
+  - `backends/web/` — DisplayOp → mutaciones DOM (completo en JS).
+  - `backends/android/` — DisplayOp → marshaling al host object `ElurBridge`
+    (batching por frame + dispatch de handlers). La aplicación a Views es
+    Kotlin y vive en `targets/android`.
+  - Toda plataforma nueva = `src/backends/<p>/` (lado JS) + `targets/<p>/`
+    (lado host). Nunca backend sin su par, nunca lógica de aplicación en `src/`
+    fuera de `backends/`.
+- **`targets/`** = código del host por plataforma (Kotlin/Gradle/CMake en
+  android; html + entry en web) + el **entry composition root**
+  (`entry.ts`/`main.ts`) que enchufa app + reconciler + backend.
+- **`cli/`** = toolchain (gen-*, elur build). `examples/` = apps compartidas.
+- **`tests/`** = unit (vitest) + parity/stress (qjs) + e2e (playwright).
 
 ## Comandos
 

@@ -2,7 +2,7 @@
 // Evals en QuickJS-ng/Hermes: signals ya están en globalThis via elurSignals.js.
 
 import { createReconciler } from "../../src/reconciler/reconciler";
-import { createEmbeddedHost } from "../../src/engine/host";
+import { createEmbeddedHost } from "../../src/backends/android";
 import { createCounterApp } from "../../examples/counter/app";
 
 // Elir app → IR → reconciler → ops → host → ElurBridge.flush → nativo

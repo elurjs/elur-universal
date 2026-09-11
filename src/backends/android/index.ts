@@ -1,7 +1,9 @@
 // ─────────────────────────────────────────────────────────────────────
-// Host embebido (Capa 3, lado JS del bridge)
-// DOM-free: habla con el host object `ElurBridge` que el runtime nativo
-// (QuickJS-ng/Hermes vía JNI) registra en globalThis.
+// Backend Android — lado JS del aplicador (Capa 4)
+// DOM-free: recibe DisplayOps del reconciler y los empuja al host object
+// `ElurBridge` que el runtime nativo (QuickJS-ng/Hermes vía JNI) registra
+// en globalThis. La mitad nativa (aplicación a Platform Views) vive en
+// targets/android — ElurRenderer.kt.
 //
 // Contrato con el lado nativo (elurBridge.cpp):
 //   JS → nativo:  ElurBridge.flush(json)        — Display List JSON por frame
@@ -11,7 +13,7 @@
 //                 __elurFlush()                    — pide flush pendiente
 // ─────────────────────────────────────────────────────────────────────
 
-import type { DisplayOp } from "../transport/format";
+import type { DisplayOp } from "../../transport/format";
 
 // Tipo del host object nativo (lo provee el .cpp — no es código nuestro)
 interface NativeBridge {
