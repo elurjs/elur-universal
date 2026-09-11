@@ -11,6 +11,10 @@
 //     aplican directos a Views sin pasar por el hilo JS principal.
 //   - WAARunner (web, optimización posterior): worklets reducibles a
 //     keyframes compilables a WAAPI.
+//
+// Dos drivers por frame: `animate` (tiempo: eased t∈[0,1]) y `spring`
+// (física: integración con dt real del frame source — §6.1 del doc:
+// "las animaciones se declaran como transiciones de signals").
 
 import type { Signal } from "@elurjs/core/signals";
 import type { Worklet, WorkletTiming } from "./worklet";
@@ -22,12 +26,22 @@ export type FrameSource = (cb: (now: number) => void) => void;
 
 export interface AnimationHandle {
     cancel(): void;
-    /** Resuelve al terminar todas las iteraciones; rechaza si se cancela. */
+    /** Resuelve al terminar; rechaza si se cancela. */
     readonly finished: Promise<void>;
 }
 
+/** Física del spring (doc §6.1 — transición de signal por integración). */
+export type SpringConfig = {
+    stiffness?: number;   // fuerza de retorno (default 170)
+    damping?: number;     // fricción (default 20 — sub-amortiguado: overshoot)
+    mass?: number;        // default 1
+    velocity?: number;    // velocidad inicial (default 0)
+    epsilon?: number;     // umbral de reposo |x-to| y |v| (default 0.01)
+};
+
 export interface WorkletRunner {
     animate(wk: Worklet, timing?: WorkletTiming): AnimationHandle;
+    spring(target: Signal<number>, to: number, config?: SpringConfig): AnimationHandle;
 }
 
 type EasingFn = (t: number) => number;
@@ -47,23 +61,24 @@ const easeOf = (name?: string): EasingFn => EASINGS[name ?? "ease-out"] ?? EASIN
  * MainThreadRunner — driver por frame sobre el contexto principal.
  * `requestFrame` es one-shot (rAF-style): el runner se re-suscribe por
  * frame mientras queden animaciones vivas; sin animaciones no consume
- * frames del host.
+ * frames del host. El timestamp del frame source es la única autoridad
+ * temporal (rAF usa time-origin, no epoch de Date.now — mezclarlos
+ * congela la animación).
  */
 export function createMainThreadRunner(
     requestFrame: FrameSource,
 ): WorkletRunner {
     type Active = {
-        wk: Worklet;
-        timing: Required<Pick<WorkletTiming, "duration" | "delay" | "iterations">> &
-        Omit<WorkletTiming, "duration" | "delay" | "iterations">;
-        ease: EasingFn;
-        /** -1 hasta el primer tick — el reloj del frame source es la
-         *  autoridad (rAF usa time-origin, no epoch de Date.now). */
-        startAt: number;
-        iter: number;
         cancelled: boolean;
+        /** false hasta el primer tick — el frame source fija el origen. */
+        primed: boolean;
+        startAt: number;
+        lastT: number;
+        iter: number;
         resolve: () => void;
         reject: (e: Error) => void;
+        /** true = sigue viva; false = terminada. */
+        step: (t: number, dt: number) => boolean;
     };
 
     const active = new Set<Active>();
@@ -71,28 +86,15 @@ export function createMainThreadRunner(
 
     const tick = (t: number) => {
         frameRequested = false;
-        // Copia: fn(t) puede cancelar (muta `active`) durante la iteración.
+        // Copia: step() puede cancelar (muta `active`) durante la iteración.
         for (const a of [...active]) {
             if (a.cancelled) continue;
-            if (a.startAt < 0) a.startAt = t;
-            const elapsed = t - a.startAt - a.timing.delay;
-            if (elapsed < 0) continue;
-            const raw = Math.min(1, elapsed / a.timing.duration);
-            const dir = a.timing.direction ?? "normal";
-            const flip =
-                dir === "reverse" ||
-                ((dir === "alternate" || dir === "alternate-reverse") && a.iter % 2 === 1);
-            const p = dir === "alternate-reverse" ? 1 - raw : raw;
-            a.wk.fn(a.ease(flip ? 1 - p : p));
-            if (raw >= 1) {
-                const total = a.timing.iterations;
-                if (total === -1 || a.iter + 1 < total) {
-                    a.iter++;
-                    a.startAt = t;
-                } else {
-                    active.delete(a);
-                    a.resolve();
-                }
+            const dt = a.primed ? t - a.lastT : 0;
+            if (!a.primed) { a.primed = true; a.startAt = t; }
+            a.lastT = t;
+            if (!a.step(t, dt)) {
+                active.delete(a);
+                a.resolve();
             }
         }
         if (active.size > 0 && !frameRequested) {
@@ -101,43 +103,85 @@ export function createMainThreadRunner(
         }
     };
 
+    const track = (a: Active): AnimationHandle => {
+        let resolve!: () => void;
+        let reject!: (e: Error) => void;
+        const finished = new Promise<void>((res, rej) => {
+            a.resolve = res;
+            a.reject = rej;
+        });
+        active.add(a);
+        if (!frameRequested) {
+            frameRequested = true;
+            requestFrame(tick);
+        }
+        return {
+            finished,
+            cancel() {
+                if (a.cancelled) return;
+                a.cancelled = true;
+                active.delete(a);
+                a.reject(new Error("animation cancelled"));
+            },
+        };
+    };
+
     return {
         animate(wk, timing = {}) {
-            let resolve!: () => void;
-            let reject!: (e: Error) => void;
-            const finished = new Promise<void>((res, rej) => {
-                resolve = res;
-                reject = rej;
+            const duration = timing.duration ?? 300;
+            const delay = timing.delay ?? 0;
+            const iterations = timing.iterations ?? 1;
+            const direction = timing.direction ?? "normal";
+            const ease = easeOf(timing.easing);
+            return track({
+                cancelled: false, primed: false, startAt: 0, lastT: 0, iter: 0,
+                resolve: () => { }, reject: () => { },
+                step(t) {
+                    const elapsed = t - (this as Active).startAt - delay;
+                    if (elapsed < 0) return true;
+                    const a = this as Active;
+                    const raw = Math.min(1, elapsed / duration);
+                    const flip =
+                        direction === "reverse" ||
+                        ((direction === "alternate" || direction === "alternate-reverse") && a.iter % 2 === 1);
+                    const p = direction === "alternate-reverse" ? 1 - raw : raw;
+                    wk.fn(ease(flip ? 1 - p : p));
+                    if (raw < 1) return true;
+                    if (iterations === -1 || a.iter + 1 < iterations) {
+                        a.iter++;
+                        a.startAt = t;
+                        return true;
+                    }
+                    return false;
+                },
             });
-            const a: Active = {
-                wk,
-                timing: {
-                    duration: timing.duration ?? 300,
-                    delay: timing.delay ?? 0,
-                    iterations: timing.iterations ?? 1,
-                    direction: timing.direction,
+        },
+
+        spring(target, to, config = {}) {
+            const k = config.stiffness ?? 170;
+            const c = config.damping ?? 20;
+            const m = config.mass ?? 1;
+            const eps = config.epsilon ?? 0.01;
+            let x = target.value;
+            let v = config.velocity ?? 0;
+            return track({
+                cancelled: false, primed: false, startAt: 0, lastT: 0, iter: 0,
+                resolve: () => { }, reject: () => { },
+                step(_t, dtMs) {
+                    if (dtMs <= 0) return true;
+                    // Semi-implicit Euler — estable para stiffness típicos.
+                    const dt = Math.min(dtMs / 1000, 0.064);  // clamp vs. frame largo
+                    const f = -k * (x - to) - c * v;
+                    v += (f / m) * dt;
+                    x += v * dt;
+                    if (Math.abs(x - to) < eps && Math.abs(v) < eps) {
+                        target.value = to;
+                        return false;
+                    }
+                    target.value = x;
+                    return true;
                 },
-                ease: easeOf(timing.easing),
-                startAt: -1,
-                iter: 0,
-                cancelled: false,
-                resolve,
-                reject,
-            };
-            active.add(a);
-            if (!frameRequested) {
-                frameRequested = true;
-                requestFrame(tick);
-            }
-            return {
-                finished,
-                cancel() {
-                    if (a.cancelled) return;
-                    a.cancelled = true;
-                    active.delete(a);
-                    a.reject(new Error("animation cancelled"));
-                },
-            };
+            });
         },
     };
 }
@@ -164,6 +208,14 @@ export function getWorkletRunner(): WorkletRunner | undefined {
     return undefined;
 }
 
+const noRunner = (): undefined => {
+    if (!warnedNoRunner) {
+        warnedNoRunner = true;
+        console.warn("[elur] animate/spring: sin WorkletRunner instalado — no-op");
+    }
+    return undefined;
+};
+
 /**
  * animate(worklet, timing) — API standalone del doc (§6.1). Dispara el
  * driver por frame del runner instalado. Sin runner (SSR, o host sin
@@ -172,14 +224,27 @@ export function getWorkletRunner(): WorkletRunner | undefined {
  */
 export function animate(wk: Worklet, timing?: WorkletTiming): AnimationHandle | undefined {
     const runner = getWorkletRunner();
-    if (!runner) {
-        if (!warnedNoRunner) {
-            warnedNoRunner = true;
-            console.warn("[elur] animate(): sin WorkletRunner instalado — no-op");
-        }
-        return undefined;
-    }
+    if (!runner) return noRunner();
     return runner.animate(wk, timing);
+}
+
+/**
+ * withSpring(signal, to, config) — transición por física sobre un signal
+ * numérico (§6.1). El signal alimenta el pipeline reactivo normal
+ * (style/props bindings) — mismo resultado en todos los runners.
+ * Sin runner → salto instantáneo al destino (fallback, no crash).
+ */
+export function withSpring(
+    target: Signal<number>,
+    to: number,
+    config?: SpringConfig,
+): AnimationHandle | undefined {
+    const runner = getWorkletRunner();
+    if (!runner) {
+        target.value = to;
+        return noRunner();
+    }
+    return runner.spring(target, to, config);
 }
 
 /** Forma serializable del worklet (para runners remotos — ADR-0025). */

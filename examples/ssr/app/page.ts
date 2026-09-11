@@ -1,7 +1,7 @@
 import { signal, effect } from "@elurjs/core/signals";
 import { callAction } from "@elurjs/kit/action";
 import { ui, repeat } from "../../../src/ir/ui";
-import { worklet, animate } from "../../../src/animations";
+import { worklet, animate, withSpring } from "../../../src/animations";
 import type { CanvasCmd } from "../../../src/ir/schema";
 import type { Router } from "../../../src/router";
 
@@ -43,6 +43,9 @@ export default function Home({ data, router }: {
         { duration: 1200, iterations: -1, direction: "alternate", easing: "ease-in-out" },
     );
 
+    // Spring (ADR-0025): fontSize del contador salta con física al +1.
+    const counterSize = signal(18);
+
     const add = async () => {
         const res = await callAction(
             "addItem",
@@ -58,9 +61,12 @@ export default function Home({ data, router }: {
     return ui`
         <column style=${{ padding: 24, gap: 12 }}>
             <text as="h1">Elur SSR universal</text>
-            <text style=${{ color: hotColor, fontWeight: hotWeight, fontSize: 18 }}>
+            <text style=${{ color: hotColor, fontWeight: hotWeight, fontSize: counterSize }}>
                 Contador: ${count} (≥3 → rojo/bold reactivo)</text>
-            <button @press=${() => { count.value++; }}>
+            <button @press=${() => {
+            count.value++;
+            withSpring(counterSize, 18 + Math.min(count.value, 12));
+        }}>
                 <text>+1 (hidrata y sigue)</text>
             </button>
             <canvas width=${300} height=${100} draw=${drawing}/>
@@ -75,10 +81,10 @@ export default function Home({ data, router }: {
                 <button @press=${add}><text>Añadir</text></button>
             </row>
             <column>${repeat({
-        items: list,
-        key: (i: string) => i,
-        render: (i: string) => ui`<row animate=${{ keyframes: [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }], duration: 200, easing: "ease-out" }}><text>• ${i}</text></row>`,
-    })}</column>
+            items: list,
+            key: (i: string) => i,
+            render: (i: string) => ui`<row animate=${{ keyframes: [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }], duration: 200, easing: "ease-out" }}><text>• ${i}</text></row>`,
+        })}</column>
             <button @press=${() => router.push("/items/42")}>
                 <text>Ir a item 42 →</text>
             </button>

@@ -8,7 +8,7 @@ import { ui } from "../../src/ir/ui";
 import { createReconciler } from "../../src/reconciler/reconciler";
 import { createWebApplier } from "../../src/backends/web";
 import {
-    worklet, isWorklet, animate, createMainThreadRunner,
+    worklet, isWorklet, animate, withSpring, createMainThreadRunner,
     setWorkletRunner, toWorkletSpec,
 } from "../../src/animations";
 import type { Worklet } from "../../src/animations";
@@ -93,6 +93,61 @@ describe("MainThreadRunner", () => {
         expect(seen).toEqual([0, 0.5, 1, 0.5, 0]);
     });
 
+    it("withSpring converge al destino con overshoot (sub-amortiguado)", () => {
+        const frames = manualFrames();
+        setWorkletRunner(createMainThreadRunner(frames.request));
+        try {
+            const x = signal(0);
+            withSpring(x, 100, { stiffness: 170, damping: 10 });
+            let max = 0;
+            for (let i = 0; i < 400 && frames.pending; i++) {
+                frames.pump(16);
+                if (x.value > max) max = x.value;
+            }
+            expect(x.value).toBe(100);            // reposo exacto al asentarse
+            expect(max).toBeGreaterThan(100);     // overshoot real (damping < crítico)
+            expect(frames.pending).toBe(false);   // terminó solo
+        } finally {
+            setWorkletRunner(undefined);
+        }
+    });
+
+    it("withSpring sin runner → salto instantáneo (fallback SSR)", () => {
+        setWorkletRunner(undefined);
+        const raf = (globalThis as any).requestAnimationFrame;
+        (globalThis as any).requestAnimationFrame = undefined;  // anula lazy
+        try {
+            const x = signal(5);
+            const h = withSpring(x, 42);
+            expect(x.value).toBe(42);
+            expect(h).toBeUndefined();
+        } finally {
+            (globalThis as any).requestAnimationFrame = raf;
+        }
+    });
+
+    it("spring cancel detiene la integración", () => {
+        const frames = manualFrames();
+        setWorkletRunner(createMainThreadRunner(frames.request));
+        try {
+            const x = signal(0);
+            const h = withSpring(x, 100)!;
+            frames.pump(16); frames.pump(16);
+            const mid = x.value;
+            h!.cancel();
+            const frozen = x.value;
+            frames.pump(16); frames.pump(16);
+            expect(x.value).toBe(frozen);
+            expect(mid).not.toBe(100);
+            return h!.finished.then(
+                () => { throw new Error("debió rechazar"); },
+                (e: Error) => expect(e.message).toContain("cancel"),
+            );
+        } finally {
+            setWorkletRunner(undefined);
+        }
+    });
+
     it("writes del worklet fluyen por reconciler → ops batcheadas", () => {
         const frames = manualFrames();
         setWorkletRunner(createMainThreadRunner(frames.request));
@@ -101,7 +156,7 @@ describe("MainThreadRunner", () => {
             const { document: ir, signals, handlers } =
                 ui`<text style=${{ opacity }}>hola</text>`;
             const ops: unknown[] = [];
-            createReconciler({ ir, signals, emit: (op) => ops.push(op) } as never);
+            createReconciler({ ir, signals, emit: (op: unknown) => ops.push(op) } as never);
             const wk = worklet((t) => { opacity.value = t; }, { signals: { opacity } });
             animate(wk, { duration: 100, easing: "linear" });
             frames.pump(0);

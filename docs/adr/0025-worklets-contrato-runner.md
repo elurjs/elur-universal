@@ -54,6 +54,15 @@ animate(drift, { duration: 300, easing: 'easeOut' });
   variante *prop* `animate=${{worklet, timing}}` queda diferida: su
   consumidor real es el UIThreadRunner (el spec viaja por `update-props`
   como JSON — sin ABI bump cuando aterrice).
+- `withSpring(signal, to, config)` — segundo driver del contrato:
+  física por frame (semi-implicit Euler, `dt` real del frame source
+  con clamp de 64ms) sobre un signal numérico. El signal alimenta los
+  bindings normales (style/props) — el runner no conoce el destino,
+  solo integra. Sin runner → salto instantáneo (SSR: el valor resuelto
+  ya es el correcto). `SpringConfig`: `stiffness` (170), `damping`
+  (20, sub-amortiguado), `mass` (1), `velocity` (0), `epsilon` (0.01
+  — umbral de reposo |x−to|∧|v|; al reposar el valor se clava exacto
+  a `to`).
 - `WorkletSpec` serializable: `{ src: string, capture: Record<string,
   string>, timing?: {...} }` — `src` = `fn.toString()` compilado a ES5
   (QuickJS/Hermes lo re-evalúan), `capture` = nombre local → nombre de
@@ -66,7 +75,7 @@ runner:
 
 | Runner | Dónde corre | Estado |
 | --- | --- | --- |
-| `MainThreadRunner` | El contexto JS principal, driver rAF/frame | v1 — todas las plataformas |
+| `MainThreadRunner` | El contexto JS principal, driver rAF/frame | v1 — todas las plataformas; drivers `animate` + `spring` |
 | `UIThreadRunner` | Mini-contexto QuickJS-ng en hilo UI | fase nativa posterior |
 | `WAARunner` (web) | WAAPI cuando el worklet es reducible a keyframes | optimización posterior |
 

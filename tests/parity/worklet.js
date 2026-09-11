@@ -29,7 +29,7 @@ var wk = worklet(function (t) { s.value = t; }, { signals: { s: s } });
 assert(isWorklet(wk) === true, "isWorklet detecta el objeto");
 assert(typeof wk.src === "string" && wk.src.length > 0, "src serializable es string");
 assert(wk.signals.s === s, "captura explícita conserva el Signal");
-assert(isWorklet(function () {}) === false, "fn plano no es worklet");
+assert(isWorklet(function () { }) === false, "fn plano no es worklet");
 
 // MainThreadRunner: animate() conduce fn por frame y termina solo
 setWorkletRunner(createMainThreadRunner(requestFrame));
@@ -72,6 +72,18 @@ assert(res2.document.handlers[ev.handler].kind === "worklet",
 var res3 = ui`<button @press=${function () { }}/>`;
 assert(res3.document.handlers[res3.document.root.events.press.handler].kind === "js",
     "@evento sin modificador sigue kind=js");
+
+// withSpring: integración por frame converge al destino con overshoot
+var x = signal(0);
+withSpring(x, 100, { stiffness: 170, damping: 10 });
+var max = 0;
+for (var i = 0; i < 400 && pendingCb !== null; i++) {
+    pump(16);
+    if (x.value > max) max = x.value;
+}
+assert(x.value === 100, "spring reposa exacto en el destino");
+assert(max > 100, "spring hace overshoot (damping sub-crítico)");
+assert(pendingCb === null, "spring deja de pedir frames al reposar");
 
 console.log("[parity] worklet: " + passed + " passed, " + failed + " failed");
 if (failed > 0) { throw new Error("parity failed"); }

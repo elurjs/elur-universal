@@ -127,6 +127,26 @@ describe.skipIf(!serverUp)("e2e :3417 (bundle real)", () => {
         expect(after).toBeLessThanOrEqual(1);           // dentro del rango
     });
 
+    it("withSpring anima fontSize del contador al pulsar +1 (ADR-0025)", async () => {
+        const { w } = await boot("/");
+        const el = [...w.document.querySelectorAll("[data-elur-type='text']")]
+            .find((h: any) => h.textContent?.includes("Contador:"))!;
+        expect(el.style.fontSize).toBe("18px");          // resuelto en SSR
+        const btn = [...w.document.querySelectorAll("button")]
+            .find((b: any) => b.textContent.includes("+1"))!;
+        btn.click();
+        await new Promise((r) => setTimeout(r, 200));
+        await raf(w); await raf(w);
+        const mid = parseFloat(el.style.fontSize);
+        expect(mid).toBeGreaterThan(18);                 // spring en vuelo
+        await new Promise((r) => setTimeout(r, 1500));
+        await raf(w); await raf(w);
+        // count es estado de módulo compartido entre boots — el reposo es
+        // 18 + min(count,12) con el count real del texto renderizado
+        const n = parseInt(el.textContent.match(/Contador: (\d+)/)![1], 10);
+        expect(parseFloat(el.style.fontSize)).toBe(18 + Math.min(n, 12));
+    });
+
     it("/about → delega a documento sin destruir la home", async () => {
         // location.assign no es espeable en jsdom (prop no configurable);
         // la llamada en sí la cubre el unitario de screen-host. Aquí se
