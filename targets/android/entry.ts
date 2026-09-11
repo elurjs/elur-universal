@@ -21,6 +21,11 @@ if ("router" in app) {
         handlers,
     });
     handlers["__elur_back"] = () => { void app.router.back(); };
+    // Deep link (ADR-0022): el host envía path+query; el synthetic
+    // stack del router construye parent→top para rutas anidadas.
+    handlers["__elur_deeplink"] = (url) => {
+        void app.router.push(typeof url === "string" && url ? url : "/");
+    };
     void app.router.push("/");
 } else {
     createReconciler({

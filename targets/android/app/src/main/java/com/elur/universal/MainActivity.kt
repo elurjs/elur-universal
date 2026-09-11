@@ -81,6 +81,22 @@ class MainActivity : Activity() {
         val appSource = assets.open(appAsset).bufferedReader().use { it.readText() }
 
         bridge!!.init(renderer, signalsSource, appSource)
+        dispatchDeepLink(intent)
+    }
+
+    /**
+     * Deep link → JS: "__elur_deeplink" con path+query (el host se ignora — el router navega en
+     * path-space). Llamado tras init (handlers ya registrados) y en onNewIntent (singleTop).
+     */
+    private fun dispatchDeepLink(intent: android.content.Intent?) {
+        val uri = intent?.data ?: return
+        val path = (uri.path ?: "/") + (uri.query?.let { "?$it" } ?: "")
+        bridge?.jsBridge?.callHandlerWithString("__elur_deeplink", path)
+    }
+
+    override fun onNewIntent(intent: android.content.Intent?) {
+        super.onNewIntent(intent)
+        dispatchDeepLink(intent)
     }
 
     @Deprecated("Shell mínimo — el back real lo materializa el shell nativo (Phase 1)")
