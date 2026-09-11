@@ -26,3 +26,30 @@ target_compile_definitions(quickjs PRIVATE QJS_DISABLE_DEBUGGER)
 
 add_library(elur-bridge SHARED elurBridge.cpp)
 target_link_libraries(elur-bridge PRIVATE quickjs log)
+
+# Hermes V1 (libhermesvm.so, HBC 99 — matchea hermesc 260318099.0.2) vendorizado
+# en hermes-libs/<abi>/ desde com.facebook.hermes:hermes-android 260318099.0.2.
+# jsi se compila desde hermes@260318099.0.0-stable (su IRuntime ABI no es la
+# de react-android). Requiere ANDROID_STL=c++_shared (DT_NEEDED de libhermesvm).
+set(HERMES_LIBS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/hermes-libs/${ANDROID_ABI})
+if(EXISTS "${HERMES_LIBS_DIR}/libhermesvm.so")
+    add_library(hermesvm SHARED IMPORTED)
+    set_property(TARGET hermesvm PROPERTY IMPORTED_LOCATION ${HERMES_LIBS_DIR}/libhermesvm.so)
+
+    # jsi compilado desde hermes@260318099.0.0-stable — la API IRuntime de
+    # Hermes V1 no es la de react-android (Runtime& vs IRuntime&). Nuestro
+    # libjsi.so satisface el DT_NEEDED de libhermesvm.so y el bridge.
+    add_library(jsi SHARED hermes-libs/jsi-impl/jsi.cpp)
+    target_include_directories(jsi PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/hermes-libs/include)
+    target_compile_options(jsi PRIVATE -Wno-non-virtual-dtor -fexceptions -frtti)
+    set_target_properties(jsi PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+
+    add_library(elur-bridge-hermes SHARED elurBridgeHermes.cpp)
+    target_include_directories(elur-bridge-hermes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/hermes-libs/include)
+    target_compile_options(elur-bridge-hermes PRIVATE -fexceptions -frtti)
+    set_target_properties(elur-bridge-hermes PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+    target_link_libraries(elur-bridge-hermes PRIVATE hermesvm jsi log)
+    message(STATUS "Hermes V1 found for ${ANDROID_ABI} — building elur-bridge-hermes")
+else()
+    message(STATUS "Hermes V1 not found for ${ANDROID_ABI} — skipping elur-bridge-hermes")
+endif()

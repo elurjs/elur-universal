@@ -6,11 +6,29 @@ import android.widget.FrameLayout
 import com.facebook.soloader.SoLoader
 
 /**
- * Tracer bullet M0.6 — QuickJS-ng estático + Platform Views. Evals: elurSignals.js + elurApp.js
- * (reconciler + ui + host + counter).
+ * QuickJS-ng (default) o Hermes V1 via extra "engine" en el intent (am start -e engine hermes).
+ * Mismo JsBridge contract en ambos.
  */
 class MainActivity : Activity() {
     private lateinit var renderer: ElurRenderer
+    private var bridge: EngineBridge? = null
+
+    private sealed class EngineBridge(val jsBridge: JsBridge) {
+        abstract fun init(renderer: Any, signalsSource: String, appSource: String)
+        abstract fun destroy()
+
+        object QuickJS : EngineBridge(ElurBridge) {
+            override fun init(renderer: Any, signalsSource: String, appSource: String) =
+                    ElurBridge.init(renderer, signalsSource, appSource)
+            override fun destroy() = ElurBridge.destroy()
+        }
+
+        object Hermes : EngineBridge(ElurBridgeHermes) {
+            override fun init(renderer: Any, signalsSource: String, appSource: String) =
+                    ElurBridgeHermes.init(renderer, signalsSource, appSource)
+            override fun destroy() = ElurBridgeHermes.destroy()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -23,27 +41,30 @@ class MainActivity : Activity() {
         androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
                 .isAppearanceLightStatusBars = true
 
+        val engine = intent.getStringExtra("engine") ?: "quickjs"
+        bridge = if (engine == "hermes") EngineBridge.Hermes else EngineBridge.QuickJS
+
         val container = FrameLayout(this)
         setContentView(container)
 
         // Platform views: "web:webview" → WebView real
         ElurRenderer.PlatformViews.register("web", "webview") { ctx -> android.webkit.WebView(ctx) }
 
-        renderer = ElurRenderer(container, ElurBridge)
+        renderer = ElurRenderer(container, bridge!!.jsBridge)
 
         val signalsSource = assets.open("elurSignals.js").bufferedReader().use { it.readText() }
         val appSource = assets.open("elurApp.js").bufferedReader().use { it.readText() }
 
-        ElurBridge.init(renderer, signalsSource, appSource)
+        bridge!!.init(renderer, signalsSource, appSource)
     }
 
     @Deprecated("Shell mínimo — el back real lo materializa el shell nativo (Phase 1)")
     override fun onBackPressed() {
-        ElurBridge.callHandler("__elur_back")
+        bridge?.jsBridge?.callHandler("__elur_back")
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        ElurBridge.destroy()
+        bridge?.destroy()
     }
 }

@@ -21,6 +21,13 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
+
+        externalNativeBuild {
+            cmake {
+                // c++_shared: DT_NEEDED de libhermesvm.so (Hermes V1)
+                arguments("-DANDROID_STL=c++_shared")
+            }
+        }
     }
 
     buildTypes {
@@ -49,9 +56,17 @@ android {
             useLegacyPackaging = true
         }
     }
+    sourceSets {
+        named("main") {
+            // libhermesvm.so + libfbjni.so (Hermes V1 runtime, HBC 99)
+            jniLibs.srcDir("src/main/cpp/hermes-libs")
+        }
+    }
 }
 
 dependencies {
+    // libfbjni.so + clases Java (HybridData) — DT_NEEDED de libhermesvm.so
+    implementation("com.facebook.fbjni:fbjni:0.7.0")
     implementation("com.facebook.yoga:yoga:2.0.1")
     implementation("com.facebook.soloader:soloader:0.10.5")
     implementation("com.google.android.material:material:1.12.0")

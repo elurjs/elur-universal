@@ -42,11 +42,14 @@ bun run build:android  # elur build --target android --apk → assets + APK
 (el clone de referencia upstream v0.16.2, compilar con `cmake -B build &&
 cmake --build build`). `hermesc` viene de `hermes-compiler` npm — pin
 `latest-v1` = Hermes 1.0.0, **HBC 99**. El runtime exige match exacto de
-versión (BCProvider.cpp) — `libhermes.so` de `targets/android` debe ser
-HBC 99 también (Phase 1). Bump de la dep = cambio de ABI → ADR obligatorio.
+versión (BCProvider.cpp) — `libhermesvm.so` de `targets/android` es
+`hermes-android@260318099.0.2` (ADR-0016). Bump de la dep = cambio de
+ABI → ADR obligatorio.
 
-Android: `cd targets/android && ./gradlew assembleDebug`
-(la task `compileHermesBytecode` corre `gen:hbc` como parte del build).
+Android: `cd targets/android && ./gradlew assembleDebug`. El engine se
+elige con el extra `engine` del intent: `am start -e engine hermes`
+(default `quickjs`). La evaluación `.hbc` queda pendiente de la task
+`compileHermesBytecode` (hoy el bridge Hermes evalúa source JS).
 
 ## Reglas de trabajo (obligatorias)
 
