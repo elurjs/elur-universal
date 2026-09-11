@@ -2,16 +2,16 @@
 // Spec: documento maestro A.5 + ADR-0008 (binario default, JSON = debug).
 // Cambios requieren ADR + bump DL_ABI_VERSION.
 //
-// Layout del frame (big-endian — decisión congelada: ya validado en PoC;
-// el decode es nativo, LE no aporta beneficio medible):
+// Layout del frame (big-endian — decisión congelada: validado en PoC
+// binarySpikeApp.js + applyDisplayListBinary; §6.7 del documento):
 //
-//   u8   magic 'E' (0x45)
-//   u8   magic 'L' (0x4C)
-//   u8   abiVersion  (== DL_ABI_VERSION)
-//   u8   flags       (reservado; 0)
 //   i32  frame       (número de frame monotónico)
 //   i32  opCount
 //   ops[opCount]     cada op: u8 opcode + payload
+//
+// NOTA: NO hay magic ni abiVersion en el wire — la versión del ABI vive
+// en el código (DL_ABI_VERSION). Un header con magic/abi sería un cambio
+// de formato → ADR nuevo + DL_ABI_VERSION bump.
 //
 // Payloads por opcode:
 //   1  create-node    i32 id · u16 len · utf8 type
@@ -43,9 +43,7 @@
 //   (C++ u Host Object) — deuda medida P1-ENC, no cambia el ABI.
 
 export const DL_ABI_VERSION = 1;
-export const DL_MAGIC_HI = 0x45;   // 'E'
-export const DL_MAGIC_LO = 0x4c;   // 'L'
-export const DL_HEADER_SIZE = 12;  // 2 magic + 1 abi + 1 flags + i32 frame + i32 count
+export const DL_HEADER_SIZE = 8;   // i32 frame + i32 opCount
 
 export enum OpCode {
     CreateNode = 1,
@@ -247,13 +245,9 @@ function encodeOp(op: DisplayOp, w: ReturnType<typeof createWriter>) {
     }
 }
 
-/** Encodes un DisplayList al wire ABI v1 (12B header + ops). */
+/** Encodes un DisplayList al wire ABI v1 (header 8B: frame + opCount). */
 export function encodeDisplayList(list: DisplayList): ArrayBuffer {
     const w = createWriter();
-    w.u8(DL_MAGIC_HI);
-    w.u8(DL_MAGIC_LO);
-    w.u8(DL_ABI_VERSION);
-    w.u8(0);                                    // flags
     w.i32(list.frame);
     // opCount: batch-update se expande — contar ops reales primero
     let opCount = 0;

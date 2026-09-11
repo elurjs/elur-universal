@@ -179,13 +179,7 @@ class ElurRenderer(
         val t0 = System.nanoTime()
         val buf = ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN)
 
-        // Header ABI v1: 'E','L', abiVersion, flags, frame(i32), opCount(i32)
-        val magicHi = buf.get().toInt() and 0xFF
-        val magicLo = buf.get().toInt() and 0xFF
-        val abiVersion = buf.get().toInt() and 0xFF
-        buf.get() // flags — reservado
-        require(magicHi == 0x45 && magicLo == 0x4C) { "display list: magic inválido" }
-        require(abiVersion == 1) { "display list: abiVersion=$abiVersion != 1" }
+        // Header ABI v1 (congelado §6.7/A.5): frame(i32) + opCount(i32)
         val frame = buf.getInt()
         val opCount = buf.getInt()
 

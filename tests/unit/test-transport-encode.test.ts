@@ -4,7 +4,7 @@
 // ops idénticas. Valida header, orden de ops y payloads por opcode.
 
 import { describe, it, expect } from "vitest";
-import { encodeDisplayList, DL_ABI_VERSION, type DisplayOp } from "../../src/transport/format";
+import { encodeDisplayList, type DisplayOp } from "../../src/transport/format";
 
 // ── Decoder de referencia (spec A.5, solo para tests) ──────────────
 
@@ -32,16 +32,12 @@ function makeReader(buf: ArrayBuffer) {
 }
 
 describe("encodeDisplayList (ABI v1)", () => {
-    it("header: magic + abiVersion + flags + frame + opCount", () => {
+    it("header ABI v1 congelado: frame + opCount (8B, sin magic)", () => {
         const buf = encodeDisplayList({ frame: 7, ops: [] });
         const r = makeReader(buf);
-        expect(r.u8()).toBe(0x45);  // 'E'
-        expect(r.u8()).toBe(0x4c);  // 'L'
-        expect(r.u8()).toBe(DL_ABI_VERSION);
-        expect(r.u8()).toBe(0);     // flags
         expect(r.i32()).toBe(7);    // frame
         expect(r.i32()).toBe(0);    // opCount
-        expect(buf.byteLength).toBe(12);
+        expect(buf.byteLength).toBe(8);
     });
 
     it("ops estructurales + strings round-trip", () => {
@@ -64,10 +60,6 @@ describe("encodeDisplayList (ABI v1)", () => {
         ];
         const buf = encodeDisplayList({ frame: 3, ops });
         const r = makeReader(buf);
-        expect(r.u8()).toBe(0x45);
-        expect(r.u8()).toBe(0x4c);
-        expect(r.u8()).toBe(DL_ABI_VERSION);
-        expect(r.u8()).toBe(0);
         expect(r.i32()).toBe(3);
         expect(r.i32()).toBe(ops.length);
 
@@ -117,7 +109,7 @@ describe("encodeDisplayList (ABI v1)", () => {
             ],
         });
         const r = makeReader(buf);
-        r.u8(); r.u8(); r.u8(); r.u8(); r.i32();
+        r.i32(); // frame
         expect(r.i32()).toBe(3); // 2 expandidos + 1
         expect(r.u8()).toBe(8); expect(r.i32()).toBe(1);
         expect(r.u8()).toBe(8); expect(r.i32()).toBe(2);
