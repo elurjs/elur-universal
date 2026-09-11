@@ -39,6 +39,9 @@ class ElurRenderer(
     private val imageExecutor = java.util.concurrent.Executors.newCachedThreadPool()
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val exitSpecs = mutableMapOf<Int, org.json.JSONObject>()
+    // Screen detachado este frame (remove-child sobre el shell) — la op
+    // nav-* lo consume para el parallax saliente (ADR-0013).
+    private var detachedScreen: View? = null
     private val focusHandlers = mutableMapOf<Int, Pair<String?, String?>>()
 
     init {
@@ -432,12 +435,29 @@ class ElurRenderer(
         val w =
                 if (container.width > 0) container.width.toFloat()
                 else container.resources.displayMetrics.widthPixels.toFloat()
+        val dur = 250L
+        val interp = android.view.animation.DecelerateInterpolator()
+
+        // Entrante: push entra por la derecha, pop se revela desde -30%.
         top.translationX = if (isPush) w else -0.3f * w
-        top.animate()
-                .translationX(0f)
-                .setDuration(250)
-                .setInterpolator(android.view.animation.DecelerateInterpolator())
-                .start()
+        top.animate().translationX(0f).setDuration(dur).setInterpolator(interp).start()
+
+        // Parallax (ADR-0013): el saliente detachado de este frame se
+        // re-añade como overlay y se desplaza fuera; se retira al final.
+        val outgoing = detachedScreen
+        detachedScreen = null
+        if (outgoing != null && outgoing !== top && outgoing.parent == null) {
+            container.addView(outgoing) // encima de la entrante
+            outgoing.animate()
+                    .translationX(if (isPush) -0.3f * w else w)
+                    .setDuration(dur)
+                    .setInterpolator(interp)
+                    .withEndAction {
+                        container.removeView(outgoing)
+                        outgoing.translationX = 0f
+                    }
+                    .start()
+        }
     }
 
     private fun createNode(id: Int, type: String) {
@@ -1103,6 +1123,10 @@ class ElurRenderer(
 
         if (parent is ViewGroup && child != null) {
             parent.removeView(child)
+            // ADR-0013 parallax: detach del screen saliente (sigue vivo
+            // en views) — la op nav-* de este frame lo re-añade como
+            // overlay para animarlo fuera.
+            if (parent === container) detachedScreen = child
         }
     }
 

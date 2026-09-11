@@ -95,6 +95,50 @@ describe("transiciones nav-* en web", () => {
         expect(animate.mock.calls[0][1].duration).toBe(500);
     });
 
+    it("parallax: el saliente detachado se re-inserta como overlay y sale", () => {
+        const container = document.createElement("div");
+        const applier = createWebApplier(container, {});
+        // shell + dos pantallas (A visible, B nueva)
+        for (const op of [
+            { op: "create-node", id: 1, type: "shell" },
+            { op: "insert-child", parentId: 0, childId: 1, index: 0 },
+            { op: "create-node", id: 2, type: "column" },
+            { op: "insert-child", parentId: 1, childId: 2, index: 0 },
+            { op: "create-node", id: 3, type: "column" },
+        ] as DisplayOp[]) applier.emit(op);
+        applier.flush();
+        const shell = applier.elementMap.get(1)!;
+        const a = applier.elementMap.get(2)!;
+        const b = applier.elementMap.get(3)!;
+        const aAnim = vi.fn(() => ({ finished: Promise.resolve() }));
+        const bAnim = vi.fn(() => ({ finished: Promise.resolve() }));
+        (a as any).animate = aAnim;
+        (b as any).animate = bAnim;
+
+        // Secuencia real del screen-host en push: detach A → attach B → nav-push
+        applier.emit({ op: "remove-child", parentId: 1, childId: 2 });
+        applier.emit({ op: "insert-child", parentId: 1, childId: 3, index: 0 });
+        applier.emit({ op: "nav-push", shellId: "shell-1", entryId: "entry-2" });
+        applier.flush();
+
+        // A re-insertado como overlay absoluto + animado hacia -30%
+        expect(a.parentNode).toBe(shell);
+        expect(a.style.position).toBe("absolute");
+        const [aFrames] = aAnim.mock.calls[0];
+        expect(aFrames[1].transform).toContain("translateX(-30%)");
+        // B animado desde la derecha
+        const [bFrames] = bAnim.mock.calls[0];
+        expect(bFrames[0].transform).toContain("translateX(100%)");
+    });
+
+    it("nav-push sin detach previo → solo anima la entrante (primer mount)", () => {
+        const { applier, animate, screen } = mountShellWithScreen();
+        applier.emit({ op: "nav-push", shellId: "shell-1", entryId: "entry-2" });
+        applier.flush();
+        expect(animate).toHaveBeenCalledTimes(1);          // solo la entrante
+        expect(screen.parentNode?.nodeName).not.toBe("");
+    });
+
     it("sin WAAPI (animate undefined) → no-op silencioso", () => {
         const { applier, screen } = mountShellWithScreen();
         delete (screen as any).animate;

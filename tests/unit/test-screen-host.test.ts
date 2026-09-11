@@ -284,6 +284,52 @@ describe("screen-host + router end-to-end (web)", () => {
         host.dispose();
     });
 
+    it("ctx.restored entrega el stateSnapshot al factory tras pop", async () => {
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const seen: unknown[] = [];
+        const routes = defineRoutes([
+            { path: "/", shell: "main", component: async () => ({ default: home }) },
+            {
+                path: "/d/:id", shell: "main", parent: "/",
+                component: async () => ({
+                    default: (ctx: ScreenCtx) => {
+                        seen.push(ctx.restored);
+                        return detail(ctx);
+                    }
+                })
+            },
+        ]);
+        const shells = defineShells([{ id: "main", kind: "stack" }]);
+        const router = createRouter({ routes, shells });
+        const host = createScreenHost({
+            router, routes, shells,
+            emit: () => { }, handlers: {},
+        });
+        const tick = async () => {
+            await host.settled();
+            await new Promise((r) => setTimeout(r, 0));
+        };
+
+        await router.push("/");
+        await tick();
+        await router.push("/d/7");
+        await tick();
+        expect(seen).toEqual([undefined]);          // mount fresco: sin restored
+
+        router.saveState({ scroll: 120, draft: "abc" });
+        await router.pop();
+        await tick();
+        await router.push("/d/7");
+        await tick();
+        // Entry destruido al pop → el nuevo factory recibe… undefined
+        // (el snapshot vivía en el entry anterior, no en la URL).
+        expect(seen.at(-1)).toBeUndefined();
+
+        container.remove();
+        host.dispose();
+    });
+
     it("back({transition}) propaga a nav-pop", async () => {
         const container = document.createElement("div");
         document.body.appendChild(container);

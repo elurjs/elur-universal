@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "description": "Elur Universal \u2014 un IR, un reconciler, backends puros. Web, Android (Platform Views / Skia opt-in), SSR. Futuro: iOS, desktop, embebidos.",
+  "description": "Elur Universal — un IR, un reconciler, backends puros. Web, Android (Platform Views / Skia opt-in), SSR. Futuro: iOS, desktop, embebidos.",
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
@@ -27,6 +27,7 @@
     "@babel/core": "^8.0.5",
     "@babel/preset-env": "^8.0.5",
     "@playwright/test": "^1.62.1",
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^26.4.1",
     "hermes-compiler": "^260318099.0.2",
     "jsdom": "^29.1.1",

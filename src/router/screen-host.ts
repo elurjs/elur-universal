@@ -24,6 +24,10 @@ export type ScreenCtx = {
     query: Record<string, string>;
     router: Router;
     data?: unknown;
+    /** Estado restaurado al hacer pop/tab-switch — el stateSnapshot que
+     * el entry destino guardó con `router.saveState()` antes de salir.
+     * undefined en mounts frescos (push nunca restaura). */
+    restored?: unknown;
 };
 
 type ScreenInst = {
@@ -113,6 +117,9 @@ export function createScreenHost(opts: {
             query: entry.match.query,
             router,
             data: opts.data,
+            // Snapshot del entry destino tras pop/tab — leído en el
+            // momento del factory (post-commit, valor ya asignado).
+            restored: router.restoredState.value ?? undefined,
         };
         let uiResult = (await factory(ctx)) as UIResult;
         // Página no-universal (ElurTemplate de kit u otro retorno):

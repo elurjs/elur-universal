@@ -167,6 +167,14 @@ const pvDefsById = new Map<number, PlatformViewDef>();
 // detached → parallax de dos pantallas exige deferred-detach (diseño
 // en ADR-0013). `custom` busca en el registry por nombre.
 const customTransitions = new Map<string, (el: HTMLElement, navOp: string, dur?: number) => void>();
+// shell element → última pantalla detachada este frame (remove-child).
+// La op nav-* la consume para el parallax saliente (ADR-0013).
+const detachedScreens = new Map<HTMLElement, HTMLElement>();
+
+/** Registra el hijo detachado de un shell para el parallax (ADR-0013). */
+export function trackDetachedScreen(shellEl: HTMLElement, child: HTMLElement): void {
+    detachedScreens.set(shellEl, child);
+}
 
 /** Registra una transición custom (kind:"custom"; name). */
 export function registerTransition(
@@ -176,8 +184,10 @@ export function registerTransition(
     customTransitions.set(name, fn);
 }
 
-/** Aplica la transición de una op nav-* al elemento de la pantalla
- * entrante (último hijo del shell). kind:"none" → no-op. */
+/** Aplica la transición de una op nav-* a la pantalla entrante
+ * (último hijo del shell) y, si el frame detachó la saliente, parallax
+ * de dos pantallas (ADR-0013): el saliente se re-inserta como overlay
+ * absoluto, se desplaza y se retira al terminar. kind:"none" → no-op. */
 export function applyNavTransition(
     op: { op: string; shellId: string; transition?: TransitionSpec },
     elementMap: Map<number, HTMLElement>,
@@ -187,7 +197,7 @@ export function applyNavTransition(
         (e) => e.getAttribute("data-elur-type") === "shell",
     );
     const screen = shellEl?.lastElementChild as HTMLElement | null;
-    if (!screen || typeof screen.animate !== "function") return;
+    if (!shellEl || !screen || typeof screen.animate !== "function") return;
     if (op.transition?.kind === "custom") {
         const fn = customTransitions.get(op.transition.name);
         if (fn) { fn(screen, op.op, op.transition.duration); return; }
@@ -196,19 +206,64 @@ export function applyNavTransition(
         ? (op.transition.duration ?? 250)
         : 250;
     const easing = "cubic-bezier(.32,.72,0,1)";
+
+    // Saliente: consumir el detach de este frame (puede no existir —
+    // p.ej. primera pantalla). Re-insert como overlay: position absolute
+    // + inset 0 la pone encima de la entrante sin tocar layout.
+    const outgoing = detachedScreens.get(shellEl);
+    detachedScreens.delete(shellEl);
+    const canParallax = outgoing && outgoing.parentNode === null && outgoing !== screen;
+
     if (op.op === "nav-push") {
         screen.animate(
             [{ transform: "translateX(100%)", opacity: 0.98 }, { transform: "translateX(0)", opacity: 1 }],
             { duration: dur, easing },
         );
+        if (canParallax) {
+            slideOutgoing(shellEl, outgoing, "-30%", dur, easing);
+        }
     } else if (op.op === "nav-pop") {
+        // La entrante (debajo) se revela desde la izquierda; la saliente
+        // (overlay encima) sale por la derecha — lectura iOS del gesto back.
         screen.animate(
             [{ transform: "translateX(-30%)" }, { transform: "translateX(0)" }],
             { duration: dur, easing },
         );
+        if (canParallax) {
+            slideOutgoing(shellEl, outgoing, "100%", dur, easing);
+        }
     } else {
         screen.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180 });
     }
+}
+
+/** Overlay temporal del saliente durante la transición: absolute +
+ * translateX hacia `to`; al terminar se retira del DOM y se restauran
+ * los estilos inline (el nodo sigue vivo en elementMap para reattach). */
+function slideOutgoing(
+    shellEl: HTMLElement,
+    outgoing: HTMLElement,
+    to: string,
+    dur: number,
+    easing: string,
+): void {
+    shellEl.appendChild(outgoing);
+    outgoing.style.position = "absolute";
+    outgoing.style.inset = "0";
+    outgoing.style.zIndex = "2";
+    outgoing.style.pointerEvents = "none";
+    const anim = outgoing.animate(
+        [{ transform: "translateX(0)" }, { transform: `translateX(${to})` }],
+        { duration: dur, easing, fill: "forwards" },
+    );
+    anim.finished.catch(() => { }).then(() => {
+        outgoing.remove();
+        outgoing.style.position = "";
+        outgoing.style.inset = "";
+        outgoing.style.zIndex = "";
+        outgoing.style.pointerEvents = "";
+        outgoing.style.transform = "";
+    });
 }
 
 function mapEvent(event: string): string {
@@ -615,6 +670,12 @@ function applyDisplayOp(
             const child = elementMap.get(op.childId);
             if (parent && child && child.parentNode === parent) {
                 parent.removeChild(child);
+                // ADR-0013 parallax: si el padre es un shell, el hijo
+                // detachado (sigue vivo en elementMap) puede re-insertarse
+                // como overlay cuando llegue la op nav-* de este frame.
+                if (parent.getAttribute("data-elur-type") === "shell") {
+                    trackDetachedScreen(parent, child);
+                }
             }
             break;
         }

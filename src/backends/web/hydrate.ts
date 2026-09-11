@@ -13,7 +13,7 @@
 import type { Signal } from "@elurjs/core/signals";
 import type { DisplayOp, IdMap } from "../../transport/format";
 import { createDisplayListBatcher } from "./batcher";
-import { applyNavTransition, playAnimation, playExitAnimation, replayCanvas } from "./index";
+import { applyNavTransition, playAnimation, playExitAnimation, replayCanvas, trackDetachedScreen } from "./index";
 import { createScreenHost } from "../../router/screen-host";
 import { createRouter, defineRoutes, resetEntryCounter } from "../../router";
 import { createWebHistoryAdapter } from "../../adapters/web-history";
@@ -246,6 +246,11 @@ function applyHydratingOp(
             const child = elementMap.get(op.childId);
             if (parent && child && child.parentNode === parent) {
                 parent.removeChild(child);
+                // ADR-0013 parallax: detached de shell → candidato a
+                // overlay saliente cuando llegue la op nav-* del frame.
+                if (parent.getAttribute("data-elur-type") === "shell") {
+                    trackDetachedScreen(parent, child);
+                }
             }
             break;
         }

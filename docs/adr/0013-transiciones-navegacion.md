@@ -2,7 +2,9 @@
 
 ## Estado
 
-Aceptado (implementación inicial: web WAAPI + Android ViewPropertyAnimator).
+Aceptado. Implementado: web WAAPI + Android ViewPropertyAnimator con
+parallax de dos pantallas. Pendiente: swipe-back gesture-driven,
+registry custom nativo, `transition` de nav-replace en el wire.
 
 ## Contexto
 
@@ -49,20 +51,25 @@ El screen-host decide la op por forma del stack; la transición viaja en:
   esta iteración). En web un replace anima fade por defecto
   (`transition` undefined → system).
 
-### 4. Animación de una sola pantalla
+### 4. Animación — parallax de dos pantallas
 
-Cuando la op nav-* llega al backend, la pantalla saliente **ya está
-detached** (el orden de ops es: remove/insert-child, luego nav-*). Por
-tanto la animación aplica a la pantalla **entrante/revelada**:
+El screen-host emite `remove-child` (detach, no destroy) de la saliente
+antes de la op nav-* — **el elemento sobrevive en `elementMap`** (y la
+View en `views`). Los backends explotan eso para el parallax real:
 
-- push → slide-in desde la derecha (web `translateX(100%)→0`, Android
-  `translationX = width → 0`), 250 ms.
-- pop → slide-in desde -30% izquierda.
-- replace/tab-switch → fade 180 ms (web).
+- `remove-child`/`removeChild` sobre un shell registra el hijo
+  detachado del frame (`detachedScreens` web / `detachedScreen` Android).
+- `nav-push`: entrante `translateX(100%)→0`; saliente re-insertado como
+  overlay absoluto → `translateX(0→-30%)`, retirado al `finished`/
+  `withEndAction` y estilos restaurados (sigue disponible para reattach).
+- `nav-pop`: entrante `-30%→0` (se revela por debajo); saliente sale
+  `0→100%` por la derecha — lectura iOS del gesto back.
+- `nav-replace` → fade 180 ms (web).
+- Sin detach en el frame (primer mount) → solo anima la entrante.
 
-El parallax de dos pantallas (saliente desplazándose mientras entra la
-nueva, estilo iOS) exige *deferred-detach* — conservar la saliente montada
-durante la animación — y queda como trabajo posterior.
+El elemento overlay queda con `pointer-events:none` y se retira del DOM
+al terminar — el reconciler ya lo dio por detachado; solo el píxel
+permanece durante la transición (mismo patrón que `animate-exit`).
 
 ### 5. Custom transitions
 
@@ -78,9 +85,10 @@ durante la animación — y queda como trabajo posterior.
 
 - **`transition` en `RouteEntry`**: haría la transición estado persistente
   (¿se serializa? ¿se restaura en pop?), cuando es efímera por naturaleza.
-- **Dos pantallas animadas desde el primer día**: requiere reordenar
-  detach/attach en el screen-host y coordinar el fin de animación con el
-  destroy — complejidad prematura para el default.
+- **Deferred-detach en el screen-host**: conservar la saliente montada
+  hasta el fin de la animación exigiría que el reconciler conozca el
+  timing del backend — el overlay del lado aplicador logra el mismo
+  resultado visual sin tocar la semántica detach/destroy.
 - **WAAPI en el reconciler**: los backends son aplicadores puros; la op
   nav-* es el punto de aplicación correcto.
 
