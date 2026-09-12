@@ -1184,6 +1184,16 @@ class ElurRenderer(
         // Button special case: text child becomes button label, not a separate view
         if (parent is Button) {
             val text = (child as? TextView)?.text?.toString() ?: ""
+            // El reconciler emite insert-child(button→text) ANTES que
+            // (row→button) — el Button aún no está attachado y
+            // mLayoutParams es null: setText → checkForRelayout → NPE.
+            if (parent.layoutParams == null) {
+                parent.layoutParams =
+                        FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.WRAP_CONTENT,
+                                FrameLayout.LayoutParams.WRAP_CONTENT,
+                        )
+            }
             parent.text = text
             return
         }

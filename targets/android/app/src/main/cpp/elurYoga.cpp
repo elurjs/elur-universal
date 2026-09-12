@@ -20,6 +20,12 @@ namespace {
 struct Entry {
     YGNodeRef node;
     std::string type;
+    // Último layout emitido por wire — el DFS re-corre el árbol entero
+    // cada frame dirty; sin este cache cada flush enviaría ~N ops layout
+    // (medido: ~30ms/flush con ~2700 nodos, stress 2026-09-11). Emitir
+    // solo el delta → O(cambio) en vez de O(árbol).
+    bool emitted = false;
+    float lastL = 0, lastT = 0, lastW = -1, lastH = -1;
 };
 
 std::unordered_map<int, Entry> g_nodes;
@@ -80,16 +86,38 @@ YGEdge edgeOf(const std::string& suffix) {
     return YGEdgeLeft;
 }
 
-// DFS: emite ops layout con coordenadas relativas al padre (layoutX/Y)
-// — mismo contrato que applyYogaLayoutRecursive en Kotlin.
+bool sameLayout(float a, float b) {
+    // NaN (nodo aún no medido) debe comparar igual — si no, cada frame
+    // re-emitiría los nodos sin layout.
+    return a == b || (a != a && b != b);
+}
+
+// DFS: emite ops layout SOLO de nodos cuyo rect cambió (delta vs el
+// último emitido — Entry.emitted/lastL…). Las coords son relativas al
+// padre: si el padre se movió, el hijo no re-emite — la View ya viaja
+// con él (LayoutParams margins en Kotlin).
 void emitLayout(YGNodeRef node, int id, DLBuf& out, int& count) {
-    out.u8(static_cast<uint8_t>(DLOp::Layout));
-    out.i32(id);
-    out.f32(YGNodeLayoutGetLeft(node));
-    out.f32(YGNodeLayoutGetTop(node));
-    out.f32(YGNodeLayoutGetWidth(node));
-    out.f32(YGNodeLayoutGetHeight(node));
-    count++;
+    const float l = YGNodeLayoutGetLeft(node);
+    const float t = YGNodeLayoutGetTop(node);
+    const float w = YGNodeLayoutGetWidth(node);
+    const float h = YGNodeLayoutGetHeight(node);
+    auto it = g_nodes.find(id);
+    Entry* e = it != g_nodes.end() ? &it->second : nullptr;
+    if (!e || !e->emitted
+        || !sameLayout(e->lastL, l) || !sameLayout(e->lastT, t)
+        || !sameLayout(e->lastW, w) || !sameLayout(e->lastH, h)) {
+        out.u8(static_cast<uint8_t>(DLOp::Layout));
+        out.i32(id);
+        out.f32(l);
+        out.f32(t);
+        out.f32(w);
+        out.f32(h);
+        count++;
+        if (e) {
+            e->emitted = true;
+            e->lastL = l; e->lastT = t; e->lastW = w; e->lastH = h;
+        }
+    }
     for (uint32_t i = 0; i < YGNodeGetChildCount(node); i++) {
         YGNodeRef child = YGNodeGetChild(node, i);
         int cid = static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(child)));

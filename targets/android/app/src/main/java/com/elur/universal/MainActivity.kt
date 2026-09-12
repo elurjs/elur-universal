@@ -77,7 +77,10 @@ class MainActivity : Activity() {
         // Platform views: "web:webview" → WebView real
         ElurRenderer.PlatformViews.register("web", "webview") { ctx -> android.webkit.WebView(ctx) }
 
-        renderer = ElurRenderer(container, bridge!!.jsBridge)
+        // benchmark extra → silencia [binary-perf] por batch (DoD: sin
+        // logging por frame en mediciones). Ej: -e benchmark true
+        val benchmark = intent.getBooleanExtra("benchmark", false)
+        renderer = ElurRenderer(container, bridge!!.jsBridge, benchmark)
         container.swipeDriver = renderer
 
         val signalsSource = assets.open("elurSignals.js").bufferedReader().use { it.readText() }

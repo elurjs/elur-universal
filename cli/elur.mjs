@@ -59,12 +59,16 @@ if (target === "web") {
     // am start -e appAsset elurEncParity.js
     run("bun", "cli/gen-bundle.mjs",
         "tests/device/enc-parity.ts", "generated/elurEncParity.js");
+    // suite de estrés on-device (ui`` end-to-end):
+    // am start -e appAsset elurStress.js -e benchmark true
+    run("bun", "cli/gen-bundle.mjs",
+        "tests/device/stress.ts", "generated/elurStress.js");
 
     // 2. copiar a assets (el runtime embebido los evalúa como JS global)
-    for (const f of ["elurSignals.js", "elurApp.js", "elurEncParity.js"]) {
+    for (const f of ["elurSignals.js", "elurApp.js", "elurEncParity.js", "elurStress.js"]) {
         copyFileSync(join(root, "generated", f), join(assets, f));
     }
-    console.log(`[elur] android → ${assets} (elurSignals.js, elurApp.js, elurEncParity.js)`);
+    console.log(`[elur] android → ${assets} (elurSignals.js, elurApp.js, elurEncParity.js, elurStress.js)`);
 
     // 3. HBC para el engine Hermes (ADR-0016): ES5 → bytecode v99.
     //    Si hermesc falla (dep sin instalar) seguimos — MainActivity
