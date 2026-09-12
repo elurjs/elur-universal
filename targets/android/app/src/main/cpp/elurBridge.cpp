@@ -196,7 +196,7 @@ static JSValue js_elur_request_frame(JSContext* ctx, JSValueConst this_val,
 // init(renderer, signalsSource, appSource)
 // El bundle app (elurApp.js) ya incluye reconciler + ui + host + app.
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridge_init(JNIEnv* env, jobject thiz,
+Java_com_elur_universal_ElurBridge_nativeInit(JNIEnv* env, jobject thiz,
                                           jobject renderer,
                                           jstring signalsSource,
                                           jstring appSource) {
@@ -262,7 +262,7 @@ Java_com_elur_universal_ElurBridge_init(JNIEnv* env, jobject thiz,
 
 // Kotlin → JS
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridge_callHandler(JNIEnv* env, jobject thiz, jstring name) {
+Java_com_elur_universal_ElurBridge_nativeCallHandler(JNIEnv* env, jobject thiz, jstring name) {
     if (!g_ctx) return;
     const char* handler_name = env->GetStringUTFChars(name, nullptr);
 
@@ -285,7 +285,7 @@ Java_com_elur_universal_ElurBridge_callHandler(JNIEnv* env, jobject thiz, jstrin
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridge_callHandlerWithString(JNIEnv* env, jobject thiz,
+Java_com_elur_universal_ElurBridge_nativeCallHandlerWithString(JNIEnv* env, jobject thiz,
                                                            jstring name, jstring value) {
     if (!g_ctx) return;
     const char* handler_name = env->GetStringUTFChars(name, nullptr);
@@ -312,7 +312,7 @@ Java_com_elur_universal_ElurBridge_callHandlerWithString(JNIEnv* env, jobject th
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridge_flushPending(JNIEnv* env, jobject thiz) {
+Java_com_elur_universal_ElurBridge_nativeFlushPending(JNIEnv* env, jobject thiz) {
     if (!g_ctx || !g_pending_flush) return;
     g_pending_flush = false;
 
@@ -327,7 +327,7 @@ Java_com_elur_universal_ElurBridge_flushPending(JNIEnv* env, jobject thiz) {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridge_flush(JNIEnv* env, jobject thiz) {
+Java_com_elur_universal_ElurBridge_nativeFlush(JNIEnv* env, jobject thiz) {
     // Flush forzado (independiente de g_pending_flush)
     if (!g_ctx) return;
     JSValue global = JS_GetGlobalObject(g_ctx);
@@ -342,20 +342,20 @@ Java_com_elur_universal_ElurBridge_flush(JNIEnv* env, jobject thiz) {
 // P1-TREE: Kotlin reporta el viewport (px reales + density). El árbol
 // Yoga es nativo: si hay dirty, el layout se emite aquí mismo.
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridge_setViewport(JNIEnv* env, jobject thiz,
+Java_com_elur_universal_ElurBridge_nativeSetViewport(JNIEnv* env, jobject thiz,
         jfloat w, jfloat h, jfloat density) {
     elur::yogaSetViewport(w, h, density);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridge_setGcEnabled(JNIEnv* env, jobject thiz, jboolean enabled) {
+Java_com_elur_universal_ElurBridge_nativeSetGcEnabled(JNIEnv* env, jobject thiz, jboolean enabled) {
     g_gc_enabled = enabled;
     g_flush_count = 0;
     g_gc_runs = 0;
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridge_destroy(JNIEnv* env, jobject thiz) {
+Java_com_elur_universal_ElurBridge_nativeDestroy(JNIEnv* env, jobject thiz) {
     LOGI("ElurBridge destroy");
     if (g_ctx) { JS_FreeContext(g_ctx); g_ctx = nullptr; }
     if (g_rt) { JS_FreeRuntime(g_rt); g_rt = nullptr; }

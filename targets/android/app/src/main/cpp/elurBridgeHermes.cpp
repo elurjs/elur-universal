@@ -333,7 +333,7 @@ static bool init_runtime(JNIEnv* env, jobject renderer) {
 // init(renderer, signalsSource, appSource)
 // El bundle app (elurApp.js) ya incluye reconciler + ui + host + app.
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_init(JNIEnv* env, jobject thiz,
+Java_com_elur_universal_ElurBridgeHermes_nativeInit(JNIEnv* env, jobject thiz,
                                                 jobject renderer,
                                                 jstring signalsSource,
                                                 jstring appSource) {
@@ -355,7 +355,7 @@ Java_com_elur_universal_ElurBridgeHermes_init(JNIEnv* env, jobject thiz,
 
 // initBytecode(renderer, signalsBc, appBc) — camino .hbc (HBC 99, ADR-0016)
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_initBytecode(JNIEnv* env, jobject thiz,
+Java_com_elur_universal_ElurBridgeHermes_nativeInitBytecode(JNIEnv* env, jobject thiz,
                                                         jobject renderer,
                                                         jbyteArray signalsBc,
                                                         jbyteArray appBc) {
@@ -378,7 +378,7 @@ Java_com_elur_universal_ElurBridgeHermes_initBytecode(JNIEnv* env, jobject thiz,
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_callHandler(JNIEnv* env, jobject thiz, jstring name) {
+Java_com_elur_universal_ElurBridgeHermes_nativeCallHandler(JNIEnv* env, jobject thiz, jstring name) {
     if (!g_runtime) return;
     const char* handler_name = env->GetStringUTFChars(name, nullptr);
 
@@ -414,7 +414,7 @@ Java_com_elur_universal_ElurBridgeHermes_callHandler(JNIEnv* env, jobject thiz, 
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_callHandlerWithString(JNIEnv* env, jobject thiz,
+Java_com_elur_universal_ElurBridgeHermes_nativeCallHandlerWithString(JNIEnv* env, jobject thiz,
                                                                  jstring name, jstring value) {
     if (!g_runtime) return;
     const char* handler_name = env->GetStringUTFChars(name, nullptr);
@@ -443,7 +443,7 @@ Java_com_elur_universal_ElurBridgeHermes_callHandlerWithString(JNIEnv* env, jobj
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_flushPending(JNIEnv* env, jobject thiz) {
+Java_com_elur_universal_ElurBridgeHermes_nativeFlushPending(JNIEnv* env, jobject thiz) {
     if (!g_runtime || !g_pending_flush) return;
     g_pending_flush = false;
 
@@ -461,7 +461,7 @@ Java_com_elur_universal_ElurBridgeHermes_flushPending(JNIEnv* env, jobject thiz)
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_flush(JNIEnv* env, jobject thiz) {
+Java_com_elur_universal_ElurBridgeHermes_nativeFlush(JNIEnv* env, jobject thiz) {
     if (!g_runtime) return;
     auto& rt = *g_runtime;
     try {
@@ -477,7 +477,7 @@ Java_com_elur_universal_ElurBridgeHermes_flush(JNIEnv* env, jobject thiz) {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_setGcEnabled(JNIEnv* env, jobject thiz, jboolean enabled) {
+Java_com_elur_universal_ElurBridgeHermes_nativeSetGcEnabled(JNIEnv* env, jobject thiz, jboolean enabled) {
     g_gc_enabled = enabled;
     g_flush_count = 0;
     g_gc_runs = 0;
@@ -486,13 +486,13 @@ Java_com_elur_universal_ElurBridgeHermes_setGcEnabled(JNIEnv* env, jobject thiz,
 // P1-TREE: Kotlin reporta el viewport (px + density); layout se emite
 // desde el módulo nativo cuando el árbol está dirty.
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_setViewport(JNIEnv* env, jobject thiz,
+Java_com_elur_universal_ElurBridgeHermes_nativeSetViewport(JNIEnv* env, jobject thiz,
         jfloat w, jfloat h, jfloat density) {
     elur::yogaSetViewport(w, h, density);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_destroy(JNIEnv* env, jobject thiz) {
+Java_com_elur_universal_ElurBridgeHermes_nativeDestroy(JNIEnv* env, jobject thiz) {
     LOGI("ElurBridgeHermes destroy");
     g_runtime.reset();
     elur::yogaReset();

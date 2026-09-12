@@ -110,10 +110,12 @@ el frame loop del hilo UI.
   fallback, no como target final.
 - **Android fase nativa**: `UIThreadRunner` — segundo contexto
   QuickJS-ng en el hilo UI (contextos independientes; el APK ya
-  embarca libquickjs). Sync de signals capturados: batch main→UI por
-  frame (un canal signal-sync, no CESM). Writes del worklet → ops de
-  estilo/props aplicadas directas a Views por el renderer — el DL
-  batcheado del hilo principal no participa del frame.
+  embarca libquickjs). Prerequisito aterrizado: ADR-0026 movió el
+  runtime principal a un `HandlerThread` dedicado — el contexto UI es
+  ahora realmente otro hilo. Sync de signals capturados: batch
+  JS→UI por frame (un canal signal-sync, no CESM). Writes del
+  worklet → ops de estilo/props aplicadas directas a Views por el
+  renderer — el DL batcheado del hilo JS no participa del frame.
 - **Hermes prod**: el doc fija QuickJS-ng para worklets (los
   mini-contextos son su rol asignado, §5); Hermes sigue siendo el
   motor principal. El runner de UI thread es QuickJS-ng en ambos

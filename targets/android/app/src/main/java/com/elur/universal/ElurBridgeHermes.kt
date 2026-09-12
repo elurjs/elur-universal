@@ -1,15 +1,44 @@
 package com.elur.universal
 
+/**
+ * Bridge Hermes V1. ADR-0026: mismo modelo que ElurBridge — las entradas postean al JsThread
+ * compartido (un solo engine activo por sesión).
+ */
 object ElurBridgeHermes : JsBridge {
-    external fun init(renderer: Any, signalsSource: String, appSource: String)
-    external fun initBytecode(renderer: Any, signalsBc: ByteArray, appBc: ByteArray)
-    external fun destroy()
-    override external fun callHandler(name: String)
-    override external fun callHandlerWithString(name: String, value: String)
-    override external fun flushPending()
-    external fun flush()
-    external fun setGcEnabled(enabled: Boolean)
-    override external fun setViewport(w: Float, h: Float, density: Float)
+    private external fun nativeInit(renderer: Any, signalsSource: String, appSource: String)
+    private external fun nativeInitBytecode(renderer: Any, signalsBc: ByteArray, appBc: ByteArray)
+    private external fun nativeDestroy()
+    private external fun nativeCallHandler(name: String)
+    private external fun nativeCallHandlerWithString(name: String, value: String)
+    private external fun nativeFlushPending()
+    private external fun nativeFlush()
+    private external fun nativeSetGcEnabled(enabled: Boolean)
+    private external fun nativeSetViewport(w: Float, h: Float, density: Float)
+
+    fun init(renderer: Any, signalsSource: String, appSource: String) =
+            JsThread.post { nativeInit(renderer, signalsSource, appSource) }
+
+    fun initBytecode(renderer: Any, signalsBc: ByteArray, appBc: ByteArray) =
+            JsThread.post { nativeInitBytecode(renderer, signalsBc, appBc) }
+
+    fun destroy() {
+        JsThread.post { nativeDestroy() }
+        JsThread.quit()
+    }
+
+    override fun callHandler(name: String) = JsThread.post { nativeCallHandler(name) }
+
+    override fun callHandlerWithString(name: String, value: String) =
+            JsThread.post { nativeCallHandlerWithString(name, value) }
+
+    override fun flushPending() = JsThread.post { nativeFlushPending() }
+
+    fun flush() = JsThread.post { nativeFlush() }
+
+    fun setGcEnabled(enabled: Boolean) = JsThread.post { nativeSetGcEnabled(enabled) }
+
+    override fun setViewport(w: Float, h: Float, density: Float) =
+            JsThread.post { nativeSetViewport(w, h, density) }
 
     init {
         System.loadLibrary("elur-bridge-hermes")

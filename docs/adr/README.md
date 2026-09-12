@@ -29,3 +29,4 @@ maestro §A.3.1.
 | ADR-0023 | prop `animate` declarativo serializable → WAAPI/ViewPropertyAnimator | Resuelto parcial (Phase 1.5 — exit/worklets pendiente) |
 | ADR-0024 | estilos reactivos por clave + vocabulario `StyleKey` expandido | Resuelto (Phase 1 · IR_VERSION 4) |
 | ADR-0025 | worklets: contrato `worklet()`/`.worklet` + runner pluggable con fallback | Aceptado (Phase 1.5 — UIThreadRunner nativo pendiente) |
+| ADR-0026 | threading Android: runtime JS en `HandlerThread` dedicado | Aceptado (implementado — prerequisito de UIThreadRunner) |

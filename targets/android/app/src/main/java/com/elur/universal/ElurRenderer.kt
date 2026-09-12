@@ -34,7 +34,9 @@ class ElurRenderer(
         fun create(module: String, view: String, ctx: android.content.Context): View? =
                 factories["$module:$view"]?.invoke(ctx)
     }
-    private val views = mutableMapOf<Int, View>()
+    // ADR-0026: concurrent — measureNode() lo lee desde el hilo JS
+    // durante el layout Yoga mientras las ops lo escriben en main.
+    private val views = java.util.concurrent.ConcurrentHashMap<Int, View>()
     private val handlers = mutableMapOf<Int, String>()
     private val imageExecutor = java.util.concurrent.Executors.newCachedThreadPool()
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -116,8 +118,9 @@ class ElurRenderer(
     }
 
     // JNI callback del árbol Yoga C++: mide una hoja (text, image,
-    // text-input, switch, slider). Corre en el hilo JS durante
-    // YGNodeCalculateLayout — view.measure no exige UI thread.
+    // text-input, switch, slider). ADR-0026: corre en el hilo JS durante
+    // YGNodeCalculateLayout — view.measure sobre hojas no exige UI
+    // thread; `views` es ConcurrentHashMap (único acceso cross-thread).
     // Packs: (measuredWidth << 32) | measuredHeight
     @Keep
     fun measureNode(id: Int, w: Float, wMode: Int, h: Float, hMode: Int): Long {
@@ -164,15 +167,20 @@ class ElurRenderer(
 
     @Keep
     fun requestFrame() {
-        if (workletFrameRequested) return
-        workletFrameRequested = true
-        Choreographer.getInstance().postFrameCallback {
-            workletFrameRequested = false
-            try {
-                bridge.callHandler("__elur_frame")
-                bridge.flushPending()
-            } catch (e: Exception) {
-                Log.e("ElurRenderer", "[requestFrame] tick error", e)
+        // ADR-0026: llamado desde el hilo JS. El flag y el Choreographer
+        // viven en main — posteamos el registro; el tick vuelve a JS via
+        // callHandler/flushPending (posteados por el bridge).
+        container.post {
+            if (workletFrameRequested) return@post
+            workletFrameRequested = true
+            Choreographer.getInstance().postFrameCallback {
+                workletFrameRequested = false
+                try {
+                    bridge.callHandler("__elur_frame")
+                    bridge.flushPending()
+                } catch (e: Exception) {
+                    Log.e("ElurRenderer", "[requestFrame] tick error", e)
+                }
             }
         }
     }
@@ -195,9 +203,10 @@ class ElurRenderer(
                 if (container.childCount > 0) container.getChildAt(container.childCount - 1)
                 else null
         bridge.callHandler("__elur_swipe_begin")
-        // popPreview() emite insert-child — drenar ya para que la previa
-        // exista antes del primer move (flushOps aplica síncrono; el
-        // fallback JSON pasa por pendingBatches → drain manual).
+        // ADR-0026: callHandler/flushPending postean al hilo JS — el
+        // insert-child de popPreview() aterriza asíncrono via op posteada
+        // a main. captureSwipePrev lazy en el primer move cubre el hueco
+        // (a dx≈0 la previa aún no debe verse).
         try {
             bridge.flushPending()
         } catch (e: Exception) {}
@@ -314,8 +323,14 @@ class ElurRenderer(
     fun getViewCount(): Int = views.size
     fun getYogaCount(): Int = views.size
 
+    // ADR-0026: el callback C++ corre en el hilo JS — las ops aplican
+    // Views en main. El post mantiene orden FIFO entre frames.
     @Keep
     fun applyDisplayListBinary(data: ByteArray) {
+        container.post { applyBinaryNow(data) }
+    }
+
+    private fun applyBinaryNow(data: ByteArray) {
         val t0 = System.nanoTime()
         val buf = ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN)
 
