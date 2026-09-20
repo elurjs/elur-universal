@@ -30,3 +30,7 @@ maestro §A.3.1.
 | ADR-0024 | estilos reactivos por clave + vocabulario `StyleKey` expandido | Resuelto (Phase 1 · IR_VERSION 4) |
 | ADR-0025 | worklets: contrato `worklet()`/`.worklet` + runner pluggable con fallback | Aceptado (Phase 1.5 — UIThreadRunner nativo pendiente) |
 | ADR-0026 | threading Android: runtime JS en `HandlerThread` dedicado | Aceptado (implementado — prerequisito de UIThreadRunner) |
+| ADR-0027 | ui`` acepta arrays de hijos + scope de signals por fila | Aceptado (implementado) |
+| ADR-0028 | commit por frame en host embebido (batching real, F02) | Aceptado (implementado — lado JS; verificación en host Android pendiente) |
+| ADR-0029 | render commit latest-wins en ScreenHost (F07) | Aceptado (implementado) |
+| ADR-0030 | destrucción recursiva explícita + IDs monotónicos (F01/R1.3/R1.4) | Aceptado (implementado) |
