@@ -51,6 +51,25 @@ export function createEntry(match: RouteMatch, stateSnapshot?: unknown): RouteEn
     };
 }
 
+/**
+ * Factory de entries con contador POR INSTANCIA (F11): el contador
+ * global anterior mezclaba ids entre requests SSR concurrentes — el
+ * resetEntryCounter() de una request reiniciaba la numeración de otra
+ * en vuelo y sus entries dejaban de partir de entry-1. Cada router
+ * numera entry-1..N de forma determinista y aislada: es lo que el
+ * cliente regenera al hidratar (ADR-0019). `createRouter` usa esta
+ * factory; `createEntry`/`resetEntryCounter` quedan para tests y para
+ * el reseteo explícito del flujo de hidratación.
+ */
+export function createEntryFactory(): (match: RouteMatch, stateSnapshot?: unknown) => RouteEntry {
+    let counter = 0;
+    return (match, stateSnapshot) => ({
+        id: `entry-${++counter}`,
+        match,
+        stateSnapshot,
+    });
+}
+
 /** Reset del contador de entries (para tests). */
 export function resetEntryCounter(): void {
     entryCounter = 0;

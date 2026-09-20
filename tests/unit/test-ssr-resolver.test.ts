@@ -3,6 +3,8 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { resolveSSR, serializeNavPayload, parseNavPayload } from "../../src/adapters/ssr-resolver";
 import type { SSRNavPayload } from "../../src/adapters/ssr-resolver";
 import { kitRoutesToUniversal } from "../../src/adapters/kit-bridge";
+import { renderUniversalBody } from "../../src/ssr/render-page";
+import { ui } from "../../src/ir/ui";
 import { resetEntryCounter } from "../../src/router";
 import type { RouteRecord, ShellDef } from "../../src/router/types";
 import type { PageRoute } from "../../src/adapters/kit-types";
@@ -80,6 +82,85 @@ describe("SSR resolver", () => {
         expect(result.kind).toBe("ok");
         if (result.kind !== "ok") return;
         expect(result.nav.activeShell).toBe("main-tabs");
+    });
+
+    it("guard asíncrono lento resuelve la ruta — no cae a not-found (F11)", async () => {
+        const guarded: RouteRecord[] = [
+            {
+                path: "/slow",
+                beforeEnter: async () => {
+                    // Guard real: resuelve varios ms DESPUÉS del primer
+                    // macrotask — el resolver viejo solo esperaba
+                    // setTimeout(0) y leía current=null → not-found falso.
+                    await new Promise((r) => setTimeout(r, 30));
+                    return true;
+                },
+            },
+        ];
+        const result = await resolveSSR("/slow", guarded);
+        expect(result.kind).toBe("ok");
+        if (result.kind !== "ok") return;
+        expect(result.nav.current?.path).toBe("/slow");
+    });
+
+    it("requests concurrentes aíslan los ids de entry (F11)", async () => {
+        // Contador global + resetEntryCounter por request: la request
+        // lenta commitea DESPUÉS de que la rápida reinició el contador →
+        // sus entries parten de entry-3 y ya no coinciden con los que el
+        // cliente regenera al hidratar (ADR-0019 exige entry-1..N).
+        const slow: RouteRecord[] = [
+            { path: "/" },
+            {
+                path: "/items/:id",
+                parent: "/",
+                beforeEnter: async () => {
+                    await new Promise((r) => setTimeout(r, 15));
+                    return true;
+                },
+            },
+        ];
+        const fast: RouteRecord[] = [
+            { path: "/" },
+            { path: "/items/:id", parent: "/" },
+        ];
+
+        const [a, b] = await Promise.all([
+            resolveSSR("/items/1", slow),
+            resolveSSR("/items/2", fast),
+        ]);
+
+        for (const r of [a, b]) {
+            expect(r.kind).toBe("ok");
+            if (r.kind === "ok") {
+                expect(r.nav.stack.map((e) => e.id)).toEqual(["entry-1", "entry-2"]);
+            }
+        }
+    });
+
+    it("factory universal se invoca una sola vez por render (F11)", async () => {
+        let factoryCalls = 0;
+        const counted: RouteRecord[] = [
+            {
+                path: "/feed",
+                component: async () => ({
+                    default: () => {
+                        factoryCalls++;
+                        return ui`<text>feed</text>`;
+                    },
+                }),
+                meta: { dataPath: "/fake/page.data.ts" },
+            },
+        ];
+
+        const r = await renderUniversalBody({
+            url: "/feed",
+            routes: counted,
+            importer: async () => ({ load: async () => ({ items: [] }) }),
+        });
+
+        expect(r.kind).toBe("ok");
+        // Antes: probe sin data + re-run con data = 2 invocaciones.
+        expect(factoryCalls).toBe(1);
     });
 });
 

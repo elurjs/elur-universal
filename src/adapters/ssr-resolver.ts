@@ -3,8 +3,7 @@
 // 2. Guards (redirect → 302 real)
 // 3. Retorna el payload de navegacion para hidratacion
 
-import { createRouter, defineRoutes, resetEntryCounter } from "../router";
-import { createRequestAdapter } from "./request-adapter";
+import { createRouter, defineRoutes } from "../router";
 import type { RouteRecord, ShellDef } from "../router/types";
 
 export type SSrResolveResult =
@@ -33,8 +32,11 @@ export type SSRNavPayload = {
  *
  * Ids deterministas por request: el entry.id es el idPrefix del
  * reconciler → los data-elur-id del HTML deben coincidir con los que el
- * cliente regenerará al hidratar (ADR-0019). El stack se materializa
- * completo antes del primer await — resolveLive serializa requests.
+ * cliente regenerará al hidratar (ADR-0019). Cada router numera sus
+ * entries con contador propio (entry-1..N) — dos requests concurrentes
+ * no comparten numeración (F11). La navegación inicial se AWAITA de
+ * verdad: un guard asíncrono lento ya no cae a not-found por un
+ * setTimeout(0) que vencía antes que el guard.
  */
 export async function resolveLive(
     url: string,
@@ -45,18 +47,16 @@ export async function resolveLive(
     | { kind: "redirect"; url: string; status: number }
     | { kind: "not-found" }
 > {
-    resetEntryCounter();
     const router = createRouter({
         routes: defineRoutes(routes),
         shells,
     });
 
-    // El adapter emite el push inicial automaticamente
-    router.connect(createRequestAdapter({ url }));
-
-    // Esperar a que la navegacion inicial se complete
-    // (el adapter emite el push en start(), que es sync, pero los guards pueden ser async)
-    await new Promise((r) => setTimeout(r, 0));
+    // La request ES el push inicial — awaited: la promesa resuelve tras
+    // la cadena de guards completa (incl. redirects internos del bucle).
+    // Sin adapter: en SSR no hay history que sincronizar ni intents que
+    // encolar; commitNavigation notifica a adapter=null → no-op.
+    await router.push(url);
 
     const current = router.current.value;
 

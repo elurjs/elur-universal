@@ -6,7 +6,7 @@
 import { type Signal } from "@elurjs/core/signals";
 import { compileRoutes, matchUrl } from "./match";
 import { runGuardChain, createGenerationCounter } from "./guards";
-import { createRouterState, createEntry, resetEntryCounter, type RouterState } from "./state";
+import { createRouterState, createEntryFactory, resetEntryCounter, type RouterState } from "./state";
 import type { TransitionSpec } from "../transport/format";
 import type {
     Guard,
@@ -69,6 +69,9 @@ export function createRouter(config: RouterConfig): Router {
     const shellsById = new Map<string, ShellDef>(shells.map((s) => [s.id, s]));
     const state: RouterState = createRouterState();
     const genCounter = createGenerationCounter();
+    // Contador por instancia (F11): requests SSR concurrentes no
+    // comparten numeración de entries — cada router emite entry-1..N.
+    const createEntry = createEntryFactory();
     const beforeEachGuards: Guard[] = [];
 
     let adapter: HistoryAdapter | null = null;

@@ -139,25 +139,13 @@ export async function renderUniversalBody(opts: {
     if (record?.component) {
         const mod = (await record.component()) as UniversalPageModule;
         if (typeof mod.default !== "function") return { kind: "kit" };
-        // Probe sin data: distingue UIResult de ElurTemplate ANTES de
-        // correr el loader — una página kit delega y kit re-corre su
-        // propio loader (correrlo aquí sería doble trabajo). Una factory
-        // universal que exige data lanza en el probe → se reintenta tras
-        // el loader.
-        try {
-            result = await mod.default({
-                params: top.match.params,
-                query: top.match.query,
-                // ctx de kit usa searchParams — lo pasa también el probe
-                // para que una página kit no rompa antes de detectarse.
-                searchParams: new URLSearchParams(
-                    top.match.url.split("?")[1] ?? ""),
-                router,
-            } as UniversalPageProps);
-        } catch (e) {
-            if (!meta?.dataPath) throw e;
-        }
-        if (result != null && !isUIResult(result)) return { kind: "kit" };
+        // UNA invocación de la factory por render (F11): cuando hay
+        // dataPath el loader corre PRIMERO y la factory recibe data real
+        // desde el inicio — antes un probe sin data + re-run la invocaban
+        // dos veces (trabajo y side-effects duplicados).
+        // Coste aceptado: una página KIT con dataPath ejecuta su loader
+        // aquí y otra vez en el render de kit — se detecta por el tipo
+        // de retorno solo tras invocar la factory.
         if (meta?.dataPath) {
             const dmod = (await importer(meta.dataPath)) as {
                 load?: (a: unknown) => Promise<unknown>;
@@ -169,15 +157,19 @@ export async function renderUniversalBody(opts: {
                     request: opts.request,
                 });
             }
-            // Re-run con la data real del loader (el probe usó undefined).
-            result = await mod.default({
-                params: top.match.params,
-                query: top.match.query,
-                data,
-                router,
-            });
-            if (result != null && !isUIResult(result)) return { kind: "kit" };
         }
+        // ctx incluye searchParams además de query: las páginas kit lo
+        // consumen — así una factory kit llega a retornar su template
+        // (y delegar) en vez de romper antes de la detección.
+        result = await mod.default({
+            params: top.match.params,
+            query: top.match.query,
+            data,
+            searchParams: new URLSearchParams(
+                top.match.url.split("?")[1] ?? ""),
+            router,
+        } as UniversalPageProps);
+        if (result != null && !isUIResult(result)) return { kind: "kit" };
         // Kit compone layouts de dentro hacia fuera: el último del array
         // envuelve primero la página → layouts[0] queda más externo.
         const layoutPaths = meta?.layouts ?? [];
