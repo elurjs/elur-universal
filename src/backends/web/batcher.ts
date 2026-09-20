@@ -51,50 +51,112 @@ export function createDisplayListBatcher(applyOps: OpHandler) {
     return { emit, getIdMap: () => idMap, destroy, flushSync };
 }
 
-/** Elimina ops redundantes: la última wins para el mismo (op, id).
- * Solo coalescea ops de update (update-text, update-style, update-props).
- * Las ops estructurales (create-node, insert-child, remove-child, etc.)
- * se preservan todas — no se pueden coalsear. */
+/**
+ * Coalescencia estable por barreras (R2.1/F13).
+ *
+ * Una op de update solo coalescea con otra anterior del mismo (op, id)
+ * si ninguna barrera las separa. Barreras por id: create/delete,
+ * insert/remove/move (tocan parentId+childId), attach/detach-event,
+ * create-platform-view y un update-props que lleva `as` (cambia la
+ * identidad del elemento — el aplicador hace replaceWith del tag, así
+ * que un attach-event posterior no puede retroceder antes del swap).
+ * Barrera global: nav-*, que reemplaza el árbol completo de la pantalla.
+ *
+ * El stream resultante produce el mismo árbol/valores que ejecutar las
+ * ops una a una: dentro de cada segmento sin barreras, quedarse con el
+ * último update es observacionalmente idéntico.
+ */
 function coalesceOps(ops: DisplayOp[]): DisplayOp[] {
-    const map = new Map<string, DisplayOp>();
-    const structural: DisplayOp[] = [];
-    for (const op of ops) {
-        // Ops estructurales: no se coalsean, se preservan en orden
-        if (
-            op.op === "create-node" ||
-            op.op === "insert-child" ||
-            op.op === "remove-child" ||
-            op.op === "move-child" ||
-            op.op === "delete-node" ||
-            op.op === "attach-event" ||
-            op.op === "detach-event" ||
-            op.op === "layout" ||
-            op.op === "create-platform-view" ||
-            op.op === "update-platform-view-props" ||
-            op.op === "set-platform-view-visible" ||
-            op.op === "nav-push" ||
-            op.op === "nav-pop" ||
-            op.op === "nav-replace"
-        ) {
-            structural.push(op);
-            continue;
-        }
-        // Ops de update: coalescear por (op, id)
-        const key = `${op.op}:${(op as any).id}`;
-        if (op.op === "update-props" || op.op === "update-style") {
-            const existing = map.get(key);
-            if (existing && existing.op === op.op) {
-                // Merge de props/style
-                (existing as any).style = { ...(existing as any).style, ...(op as any).style };
-                (existing as any).changedProps = {
-                    ...(existing as any).changedProps,
-                    ...(op as any).changedProps,
-                };
+    const result: DisplayOp[] = [];
+    // "op:id" → índice en result de la op aún coalescible
+    const pending = new Map<string, number>();
+    // id → índice en result de la última barrera que lo toca
+    const lastBarrier = new Map<number, number>();
+    let globalBarrier = -1;
+
+    const touch = (id: number) => lastBarrier.set(id, result.length - 1);
+
+    for (const raw of ops) {
+        // batch-update es un contenedor JS-side: sus ops participan del
+        // orden del stream en su posición (recursivo — F12 anidado).
+        const group = flattenBatch(raw);
+        for (const op of group) {
+            if (isUpdateOp(op)) {
+                const id = op.id;
+                // `as` cambia la identidad: no se mergea hacia atrás y
+                // actúa de barrera para updates posteriores del mismo id.
+                const identityChange = op.op === "update-props" &&
+                    typeof op.changedProps["as"] === "string";
+                const key = `${op.op}:${id}`;
+                const prev = pending.get(key);
+                const blocked = Math.max(lastBarrier.get(id) ?? -1, globalBarrier);
+                if (!identityChange && prev !== undefined && prev > blocked) {
+                    mergeUpdate(result[prev], op);
+                    continue;
+                }
+                pending.set(key, result.length);
+                result.push(op);
+                if (identityChange) touch(id);
                 continue;
             }
+
+            // Op estructural — se preserva en su posición.
+            result.push(op);
+            switch (op.op) {
+                case "nav-push":
+                case "nav-pop":
+                case "nav-replace":
+                    globalBarrier = result.length - 1;
+                    break;
+                case "insert-child":
+                case "remove-child":
+                case "move-child":
+                    touch(op.parentId);
+                    touch(op.childId);
+                    break;
+                default:
+                    // batch-update no llega aquí (flattenBatch), pero el
+                    // tipo lo incluye — narrowing por presencia de id.
+                    if ("id" in op && typeof op.id === "number") touch(op.id);
+            }
         }
-        map.set(key, op);
     }
-    // Concatenar estructurales + coalesced de update, preservando orden relativo
-    return [...structural, ...Array.from(map.values())];
+    return result;
+}
+
+type UpdateOp = Extract<DisplayOp, { id: number }> & { op: string };
+
+/** Ops de valor continuo: latest-wins o merge dentro del segmento. */
+function isUpdateOp(op: DisplayOp): op is UpdateOp & { id: number } {
+    return op.op === "update-text" ||
+        op.op === "update-props" ||
+        op.op === "update-style" ||
+        op.op === "update-platform-view-props" ||
+        op.op === "set-platform-view-visible" ||
+        op.op === "layout";
+}
+
+/** Merge de la op `next` sobre `prev` (misma posición, mismo op+id). */
+function mergeUpdate(prev: DisplayOp, next: DisplayOp): void {
+    if (prev.op === "update-props" && next.op === "update-props") {
+        prev.changedProps = { ...prev.changedProps, ...next.changedProps };
+    } else if (prev.op === "update-style" && next.op === "update-style") {
+        prev.style = { ...prev.style, ...next.style } as typeof prev.style;
+    } else if (
+        prev.op === "update-platform-view-props" &&
+        next.op === "update-platform-view-props"
+    ) {
+        prev.changedProps = { ...prev.changedProps, ...next.changedProps };
+    } else {
+        // update-text / layout / set-platform-view-visible: latest-wins —
+        // reemplazar los campos de la op previa conservando su posición.
+        Object.assign(prev, next);
+    }
+}
+
+function flattenBatch(op: DisplayOp): DisplayOp[] {
+    if (op.op !== "batch-update") return [op];
+    const out: DisplayOp[] = [];
+    for (const inner of op.ops) out.push(...flattenBatch(inner));
+    return out;
 }
