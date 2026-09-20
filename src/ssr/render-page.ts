@@ -57,7 +57,6 @@ export function renderUIResultFragment(result: UIResult): string {
     const ops: DisplayOp[] = [];
     const emit = (op: DisplayOp) => { ops.push(op); };
     const idMap = createIdMap();
-    const sizeBefore = idMap.size;
     const reconciler = createReconciler({
         ir: result.document,
         signals: result.signals,
@@ -67,11 +66,10 @@ export function renderUIResultFragment(result: UIResult): string {
         handlers: {},
         keyFns: result.keyFns,
     });
-    const rootKey = result.document.root.id ?? `auto-${sizeBefore + 1}`;
-    const rootId = idMap.get(rootKey);
+    const rootId = reconciler.rootId;
     reconciler.dispose();
     for (const op of ops) app.apply(op);
-    return rootId !== undefined ? app.serialize(rootId) : "";
+    return rootId >= 0 ? app.serialize(rootId) : "";
 }
 
 /**
@@ -195,7 +193,6 @@ export async function renderUniversalBody(opts: {
         for (const [n, fn] of Object.entries(result.handlers)) handlers[n] = fn;
         // El root auto-id usa idMap.size ANTES del reconcile (mismo
         // cálculo que screen-host — la captura post-hoc rompe el id).
-        const sizeBefore = idMap.size;
         const reconciler = createReconciler({
             ir: result.document,
             signals: result.signals,
@@ -205,11 +202,8 @@ export async function renderUniversalBody(opts: {
             handlers,
             keyFns: result.keyFns,
         });
-        const rootKey = result.document.root.id
-            ? top.id + ":" + result.document.root.id
-            : `auto-${sizeBefore + 1}`;
-        const rootId = idMap.get(rootKey);
-        if (rootId !== undefined) {
+        const rootId = reconciler.rootId;
+        if (rootId >= 0) {
             emit({ op: "insert-child", parentId: shellId, childId: rootId, index: stack.length - 1 });
         }
         emit({ op: "nav-replace", shellId: shellKey, fromId: "", toId: top.id });

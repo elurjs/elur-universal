@@ -11,6 +11,7 @@
 import { describe, it, expect } from "vitest";
 import { signal } from "@elurjs/core/signals";
 import { createReconciler } from "../../src/reconciler/reconciler";
+import { ui } from "../../src/ir/ui";
 import type { IRDocument } from "../../src/ir/schema";
 import type { DisplayOp } from "../../src/transport/format";
 
@@ -270,5 +271,143 @@ describe("PoC 0.7.2 — Reconciler keyed diff", () => {
         const createOps = batcher.ops.filter((o) => o.op === "create-node");
         // 1 root + 1 itemList + 100 rows + 100 texts = 202
         expect(createOps.length).toBe(202);
+    });
+});
+
+describe("Lista factory: scope de signals por fila", () => {
+    it("update post-mount resuelve contra el scope de la fila (no el padre)", async () => {
+        // Regresión feed-stress: renderListItem restaura ctx.signals al
+        // scope padre; los effects deben capturar el scope del render —
+        // si leen ctx.signals, el update emite texto con signal vacío.
+        const { ui, repeat } = await import("../../src/ir/ui");
+        const { computed } = await import("@elurjs/core/signals");
+
+        const likes = signal(37);
+        const items = signal([{ id: "a", likes }]);
+        const slice = computed(() => items.value);
+        const listNode = repeat({
+            items: slice,
+            key: (it: { id: string }) => it.id,
+            render: (it: { likes: typeof likes }) =>
+                ui`<row><text>♥ ${it.likes}</text></row>`,
+        });
+        const res = ui`<column>${listNode}</column>`;
+        const ops: DisplayOp[] = [];
+
+        createReconciler({
+            ir: res.document,
+            signals: res.signals,
+            keyFns: res.keyFns,
+            emit: (o) => ops.push(o),
+        });
+
+        ops.length = 0;
+        likes.value = 41;
+        const upd = ops.filter((o) => o.op === "update-text");
+        expect(upd.length).toBeGreaterThan(0);
+        expect((upd[upd.length - 1] as { value: string }).value).toBe("♥ 41");
+    });
+});
+
+describe("F01 — items removidos liberan effects y handlers", () => {
+    it("churn remove/reinsert no acumula suscripciones ni handlers", () => {
+        const shared = signal("a");
+        const items = signal<Array<{ id: string }>>([]);
+        const handlerRegistry: Record<string, (e?: unknown) => void> = {};
+        const batcher = createBatcher();
+
+        const ir: IRDocument = {
+            irVersion: 2,
+            root: {
+                id: "root",
+                type: "column",
+                children: [{
+                    id: "l",
+                    type: "list",
+                    list: {
+                        items: { kind: "signal", signal: "items" },
+                        keyFn: "k",
+                        renderItem: (item: unknown) => ui`
+                            <row><text>${shared}</text>
+                            <button @press=${() => (item as { id: string }).id}>
+                                <text>x</text>
+                            </button></row>`,
+                    },
+                }],
+            },
+            handlers: {},
+        };
+
+        const rec = createReconciler({
+            ir,
+            signals: { items },
+            emit: batcher.emit,
+            keyFns: { k: (i: { id: string }) => i.id },
+            handlers: handlerRegistry,
+        });
+
+        const churn = 101;
+        for (let i = 0; i < churn; i++) {
+            items.value = [{ id: "a" }];
+            items.value = [];
+        }
+        items.value = [{ id: "a" }];
+
+        // Una fila viva = un handler registrado, no churn+1
+        expect(Object.keys(handlerRegistry).length).toBe(1);
+
+        batcher.clear();
+        shared.value = "b";
+        const updates = batcher.ops.filter((o) => o.op === "update-text");
+        expect(updates.length).toBe(1);
+
+        rec.dispose();
+    });
+});
+
+describe("R1.4 — asignador de ids monotónico", () => {
+    it("destroy libera keys pero los ids numéricos NO se reciclan", () => {
+        const items = signal<Array<{ id: string }>>([{ id: "a" }, { id: "b" }]);
+        const batcher = createBatcher();
+        const rec = createReconciler({
+            ir: {
+                irVersion: 2,
+                root: {
+                    id: "root", type: "column",
+                    children: [{
+                        id: "l", type: "list",
+                        list: {
+                            items: { kind: "signal", signal: "items" },
+                            keyFn: "k",
+                            renderItem: () => ui`<row><text>x</text></row>`,
+                        },
+                    }],
+                },
+                handlers: {},
+            } as IRDocument,
+            signals: { items },
+            emit: batcher.emit,
+            keyFns: { k: (i: { id: string }) => i.id },
+        });
+
+        const used = new Set(
+            batcher.ops.filter((o) => o.op === "create-node")
+                .map((o) => (o as { id: number }).id),
+        );
+        batcher.clear();
+
+        // "a" sale del stack de datos → destroySubtree libera sus keys
+        // del idMap; con toId = size+1 el siguiente alta recicla ids vivos.
+        items.value = [{ id: "b" }];
+        items.value = [{ id: "b" }, { id: "c" }];
+
+        const newIds = batcher.ops.filter((o) => o.op === "create-node")
+            .map((o) => (o as { id: number }).id);
+        expect(newIds.length).toBeGreaterThan(0);
+        for (const id of newIds) {
+            expect(used.has(id)).toBe(false);   // colisión con nodo vivo
+        }
+
+        rec.dispose();
     });
 });

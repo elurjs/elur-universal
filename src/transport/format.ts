@@ -114,11 +114,28 @@ export function createIdMap(): IdMap {
     return new Map<string, number>();
 }
 
+// CONTRATO R1.4: el id numérico es monotónico por IdMap — nunca se
+// reutiliza aunque `map.delete` libere la key del nodo destruido.
+// `map.size + 1` reciclaba ids de nodos vivos tras un destroy (F01).
+const nextIdByMap = new WeakMap<IdMap, number>();
+
 export function toId(map: IdMap, irId: string): number {
-    if (!map.has(irId)) {
-        map.set(irId, map.size + 1);
-    }
-    return map.get(irId) as number;
+    const existing = map.get(irId);
+    if (existing !== undefined) return existing;
+    const id = (nextIdByMap.get(map) ?? 0) + 1;
+    nextIdByMap.set(map, id);
+    map.set(irId, id);
+    return id;
+}
+
+/**
+ * Reserva un id numérico fresco sin key asociada — para nodos sin `id`
+ * de autor, cuya key se deriva del propio id (`auto-${id}`).
+ */
+export function allocId(map: IdMap): number {
+    const id = (nextIdByMap.get(map) ?? 0) + 1;
+    nextIdByMap.set(map, id);
+    return id;
 }
 
 // ── Encoder binario (ABI v1) ───────────────────────────────────────

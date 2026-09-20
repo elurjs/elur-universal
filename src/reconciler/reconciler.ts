@@ -11,7 +11,7 @@
 
 import { effect, type Signal } from "@elurjs/core/signals";
 import type { Binding, IRDocument, IRNode, Style } from "../ir/schema";
-import { type DisplayOp, type IdMap, createIdMap, toId } from "../transport/format";
+import { type DisplayOp, type IdMap, allocId, createIdMap, toId } from "../transport/format";
 
 // Tipos públicos
 
@@ -34,6 +34,8 @@ export interface ReconcilerOptions {
 export interface ReconcilerHandle {
     /** IdMap string → number, compartido con el backend */
     idMap: IdMap;
+    /** Id numérico del nodo raíz renderizado (-1 si no hay root). */
+    rootId: number;
     /** Detach un nodo de su padre (emit remove-child). No destruye. */
     detachFromParent: (nodeId: string) => void;
     /** Re-adjuntar un nodo a un padre en un índice (emit insert-child). */
@@ -54,8 +56,14 @@ interface ReconcilerContext {
     idMap: IdMap;
     /** childId → parentId, para detach sin pasar el parent */
     nodeParents: Map<number, number>;
-    /** disposes de effects, para cleanup */
-    disposes: Array<() => void>;
+    /** parentId → hijos, para destruir subárboles completos */
+    nodeChildren: Map<number, number[]>;
+    /** disposes de effects por nodo — se liberan al destruir su subárbol */
+    disposesByNode: Map<number, Array<() => void>>;
+    /** handler names que aportó un nodo al registry (filas factory) */
+    nodeHandlers: Map<number, string[]>;
+    /** id numérico → clave del idMap, para liberarla al destruir */
+    nodeIrIds: Map<number, string>;
     /** keyFn handlers: extraen key de un item */
     keyFns: Record<string, (item: any) => string>;
     /** registry compartido de handlers (list-factory mergea por fila) */
@@ -86,6 +94,56 @@ const isWorkletAnimate = (v: unknown): v is { worklet: unknown; timing?: unknown
     typeof v === "object" && v !== null &&
     typeof (v as { worklet?: unknown }).worklet === "object" &&
     (v as { worklet: { __isWorklet?: boolean } }).worklet.__isWorklet === true;
+
+/** Registra un dispose bajo el nodo que lo creó (muere con su subárbol). */
+function addDispose(ctx: ReconcilerContext, nodeId: number, d: () => void): void {
+    const bucket = ctx.disposesByNode.get(nodeId);
+    if (bucket) bucket.push(d);
+    else ctx.disposesByNode.set(nodeId, [d]);
+}
+
+/** Registra id como hijo de parentId en el bookkeeping de subárboles. */
+function trackChild(ctx: ReconcilerContext, parentId: number, id: number): void {
+    ctx.nodeParents.set(id, parentId);
+    const kids = ctx.nodeChildren.get(parentId);
+    if (kids) kids.push(id);
+    else ctx.nodeChildren.set(parentId, [id]);
+}
+
+/**
+ * Destruye un subárbol en post-order: libera effects y handlers de cada
+ * nodo, cancela worklets, limpia el bookkeeping y emite delete-node por
+ * nodo (el backend solo borra el id recibido — los hijos no se liberan
+ * solos de sus mapas). El estado del modelo ya no existe para estos
+ * nodos: esto es destroy, no detach (F01).
+ */
+function destroySubtree(id: number, ctx: ReconcilerContext): void {
+    const kids = ctx.nodeChildren.get(id);
+    if (kids) {
+        for (const k of kids) destroySubtree(k, ctx);
+    }
+    const ds = ctx.disposesByNode.get(id);
+    if (ds) {
+        for (const d of ds) d();
+        ctx.disposesByNode.delete(id);
+    }
+    ctx.workletAnims.get(id)?.cancel();
+    ctx.workletAnims.delete(id);
+    const hs = ctx.nodeHandlers.get(id);
+    if (hs) {
+        if (ctx.handlers) for (const h of hs) delete ctx.handlers[h];
+        ctx.nodeHandlers.delete(id);
+    }
+    ctx.nodeChildren.delete(id);
+    ctx.nodeParents.delete(id);
+    ctx.listState.delete(id);
+    const irKey = ctx.nodeIrIds.get(id);
+    if (irKey !== undefined) {
+        ctx.idMap.delete(irKey);
+        ctx.nodeIrIds.delete(id);
+    }
+    ctx.emit({ op: "delete-node", id });
+}
 
 // Funciones compartidas (antes duplicadas en web.ts y elurApp.js)
 
@@ -227,7 +285,7 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
         // renderListItem retorna el ID real asignado por toId()
         const actualId = renderListItem(renderItemTemplate, itemTempId, listId, i, item, ctx);
         keyToId.set(key, actualId);
-        ctx.nodeParents.set(actualId, listId);
+        trackChild(ctx, listId, actualId);
     }
 
     // Suscripción reactiva: cuando el signal cambia, hacer diff
@@ -243,12 +301,15 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
                 const itemTempId = ++ctx.listItemCounter;
                 const actualId = renderListItem(renderItemTemplate, itemTempId, listId, op.newIndex, op.item, ctx);
                 state.keyToId.set(op.key, actualId);
-                ctx.nodeParents.set(actualId, listId);
+                trackChild(ctx, listId, actualId);
             } else if (op.type === "remove") {
                 const itemId = state.keyToId.get(op.key);
                 if (itemId !== undefined) {
                     ctx.emit({ op: "remove-child", parentId: listId, childId: itemId });
                     state.keyToId.delete(op.key);
+                    // El item salió del modelo: destruir su subárbol —
+                    // effects, handlers, worklets e ids (F01).
+                    destroySubtree(itemId, ctx);
                 }
             } else if (op.type === "move") {
                 const itemId = state.keyToId.get(op.key);
@@ -261,7 +322,7 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
 
         state.keys = newKeys;
     });
-    ctx.disposes.push(dispose);
+    addDispose(ctx, listId, dispose);
 }
 
 /** Renderiza un item de lista. Dos modos (ADR-0014):
@@ -285,10 +346,14 @@ function renderListItem(
     const savedSignals = ctx.signals;
 
     let root: IRNode;
+    let factoryHandlers: string[] | undefined;
     if (typeof template === "function") {
         const result = template(item);
         ctx.signals = { ...ctx.signals, ...result.signals };
-        if (ctx.handlers) Object.assign(ctx.handlers, result.handlers);
+        if (ctx.handlers) {
+            factoryHandlers = Object.keys(result.handlers);
+            Object.assign(ctx.handlers, result.handlers);
+        }
         root = result.document.root;
     } else {
         // itemSignals: campos del item → signals por nombre (los signals
@@ -307,6 +372,7 @@ function renderListItem(
 
     const rootWithId: IRNode = { ...root, id: root.id ?? `item-${itemTempId}` };
     const actualId = renderNode(rootWithId, parentId, index, ctx);
+    if (factoryHandlers?.length) ctx.nodeHandlers.set(actualId, factoryHandlers);
     ctx.signals = savedSignals;
     return actualId;
 }
@@ -326,9 +392,20 @@ function renderNode(
     index: number,
     ctx: ReconcilerContext,
 ): number {
-    const id = node.id
-        ? toId(ctx.idMap, ctx.idPrefix + node.id)
-        : toId(ctx.idMap, `auto-${ctx.idMap.size + 1}`);
+    // Nodos sin id de autor: la key se deriva de un id reservado del
+    // contador monotónico del mapa — nunca del size (R1.4, tras un
+    // destroy el size decrece y la key colisionaría con una viva).
+    let id: number;
+    let irKey: string;
+    if (node.id) {
+        irKey = ctx.idPrefix + node.id;
+        id = toId(ctx.idMap, irKey);
+    } else {
+        id = allocId(ctx.idMap);
+        irKey = `auto-${id}`;
+        ctx.idMap.set(irKey, id);
+    }
+    ctx.nodeIrIds.set(id, irKey);
 
     // platform-view resuelve módulo nativo por factory — op dedicada (ABI 14)
     const isPlatformView = node.type === "platform-view";
@@ -348,9 +425,9 @@ function renderNode(
         ctx.emit({ op: "create-node", id, type: node.type });
     }
 
-    // Track parent para detach
+    // Track parent para detach e hijos para destroy en cascada
     if (parentId !== undefined) {
-        ctx.nodeParents.set(id, parentId);
+        trackChild(ctx, parentId, id);
     }
 
     // Estilo — valores con binding {kind:"signal"} → update-style
@@ -364,20 +441,18 @@ function renderNode(
                 const sig = ctx.signals[b.signal];
                 if (sig) {
                     staticStyle[key] = sig.value;
-                    const sigName = b.signal;
                     const styleKey = key;
                     const nodeId = id;
+                    // `ctx.signals` se restaura al scope padre al terminar el
+                    // item de lista — el effect usa `sig` capturado, no el mapa.
                     const dispose = effect(() => {
-                        const s = ctx.signals[sigName];
-                        if (s) {
-                            s.value; // suscribirse
-                            ctx.emit({
-                                op: "update-style", id: nodeId,
-                                style: { [styleKey]: s.value } as Style,
-                            });
-                        }
+                        sig.value; // suscribirse
+                        ctx.emit({
+                            op: "update-style", id: nodeId,
+                            style: { [styleKey]: sig.value } as Style,
+                        });
                     });
-                    ctx.disposes.push(dispose);
+                    addDispose(ctx, id, dispose);
                 }
             } else {
                 staticStyle[key] = value;
@@ -401,20 +476,17 @@ function renderNode(
                     const sig = ctx.signals[binding.signal];
                     if (sig) {
                         staticProps[key] = sig.value;
-                        // Suscripción reactiva
-                        const sigName = binding.signal;
+                        // Suscripción reactiva — `sig` capturado (no el mapa:
+                        // tras renderListItem el scope vuelve al padre).
                         const propKey = key;
                         const nodeId = id;
                         const dispose = effect(() => {
-                            const s = ctx.signals[sigName];
-                            if (s) {
-                                s.value; // suscribirse
-                                ctx.emit(isPlatformView
-                                    ? { op: "update-platform-view-props", id: nodeId, changedProps: { [propKey]: s.value } }
-                                    : { op: "update-props", id: nodeId, changedProps: { [propKey]: s.value } });
-                            }
+                            sig.value; // suscribirse
+                            ctx.emit(isPlatformView
+                                ? { op: "update-platform-view-props", id: nodeId, changedProps: { [propKey]: sig.value } }
+                                : { op: "update-props", id: nodeId, changedProps: { [propKey]: sig.value } });
                         });
-                        ctx.disposes.push(dispose);
+                        addDispose(ctx, id, dispose);
                     }
                 }
             } else if (key === "animate" && isWorkletAnimate(value)) {
@@ -448,15 +520,19 @@ function renderNode(
         // Suscripción reactiva (update pass)
         // ADR-0002: el effect ejecuta síncrono y emite, pero NO flushea.
         // El flush es responsabilidad del llamador al final del walk.
+        // `scope` captura el mapa activo al renderizar — en items de lista
+        // `ctx.signals` vuelve al scope padre al terminar renderListItem y
+        // el effect no encontraría las signals del item.
+        const scope = ctx.signals;
         const referenced = collectReferencedSignals(node.text.binding);
         for (const sigName of referenced) {
-            const sig = ctx.signals[sigName];
+            const sig = scope[sigName];
             if (sig) {
                 const dispose = effect(() => {
                     sig.value; // suscribirse
-                    ctx.emit({ op: "update-text", id, value: resolveText(node.text, ctx.signals) });
+                    ctx.emit({ op: "update-text", id, value: resolveText(node.text, scope) });
                 });
-                ctx.disposes.push(dispose);
+                addDispose(ctx, id, dispose);
             }
         }
     }
@@ -496,7 +572,10 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         emit: options.emit,
         idMap: options.idMap ?? createIdMap(),
         nodeParents: new Map(),
-        disposes: [],
+        nodeChildren: new Map(),
+        disposesByNode: new Map(),
+        nodeHandlers: new Map(),
+        nodeIrIds: new Map(),
         keyFns: options.keyFns ?? {},
         handlers: options.handlers,
         idPrefix: options.idPrefix ?? "",
@@ -507,18 +586,26 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
 
     // Render pass: walk del IR. Los effects se registran y emiten,
     // pero NO flushean. El llamador llama flush() al final.
-    if (options.ir.root) {
-        renderNode(options.ir.root, undefined, 0, ctx);
-    }
+    const rootId = options.ir.root
+        ? renderNode(options.ir.root, undefined, 0, ctx)
+        : -1;
 
     return {
         idMap: ctx.idMap,
+        rootId,
 
         dispose: () => {
-            for (const d of ctx.disposes) d();
-            ctx.disposes.length = 0;
+            for (const ds of ctx.disposesByNode.values()) {
+                for (const d of ds) d();
+            }
+            ctx.disposesByNode.clear();
             for (const h of ctx.workletAnims.values()) h.cancel();
             ctx.workletAnims.clear();
+            ctx.nodeChildren.clear();
+            ctx.nodeParents.clear();
+            ctx.nodeHandlers.clear();
+            ctx.nodeIrIds.clear();
+            ctx.listState.clear();
         },
 
         detachFromParent: (nodeId: string) => {
@@ -541,9 +628,7 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         destroyNode: (nodeId: string) => {
             const id = ctx.idMap.get(ctx.idPrefix + nodeId);
             if (id !== undefined) {
-                ctx.workletAnims.get(id)?.cancel();
-                ctx.workletAnims.delete(id);
-                ctx.emit({ op: "delete-node", id });
+                destroySubtree(id, ctx);
             }
         },
 
