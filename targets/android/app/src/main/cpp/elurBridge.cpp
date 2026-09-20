@@ -29,6 +29,7 @@ static double now_ms() {
 
 #define TAG "elur-bridge"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
 static JavaVM* g_jvm = nullptr;
@@ -65,13 +66,40 @@ static void drain_jobs() {
     while (JS_ExecutePendingJob(g_rt, &pctx) > 0) {}
 }
 
-// console.log → logcat
+// console.{log,warn,error} → logcat. El runtime embebido expone solo lo
+// que el host registra — console incompleta rompe librerías que llaman
+// warn/error (p.ej. noRunner de animations/runner lanzaba TypeError en
+// el eval del bundle y la app quedaba en blanco).
 static JSValue js_console_log(JSContext* ctx, JSValueConst this_val,
                                int argc, JSValueConst* argv) {
     for (int i = 0; i < argc; i++) {
         const char* str = JS_ToCString(ctx, argv[i]);
         if (str) {
             LOGI("[js] %s", str);
+            JS_FreeCString(ctx, str);
+        }
+    }
+    return JS_UNDEFINED;
+}
+
+static JSValue js_console_warn(JSContext* ctx, JSValueConst this_val,
+                               int argc, JSValueConst* argv) {
+    for (int i = 0; i < argc; i++) {
+        const char* str = JS_ToCString(ctx, argv[i]);
+        if (str) {
+            LOGW("[js] %s", str);
+            JS_FreeCString(ctx, str);
+        }
+    }
+    return JS_UNDEFINED;
+}
+
+static JSValue js_console_error(JSContext* ctx, JSValueConst this_val,
+                                int argc, JSValueConst* argv) {
+    for (int i = 0; i < argc; i++) {
+        const char* str = JS_ToCString(ctx, argv[i]);
+        if (str) {
+            LOGE("[js] %s", str);
             JS_FreeCString(ctx, str);
         }
     }
@@ -223,6 +251,10 @@ Java_com_elur_universal_ElurBridge_nativeInit(JNIEnv* env, jobject thiz,
     JSValue console_obj = JS_NewObject(g_ctx);
     JS_SetPropertyStr(g_ctx, console_obj, "log",
         JS_NewCFunction(g_ctx, js_console_log, "log", 1));
+    JS_SetPropertyStr(g_ctx, console_obj, "warn",
+        JS_NewCFunction(g_ctx, js_console_warn, "warn", 1));
+    JS_SetPropertyStr(g_ctx, console_obj, "error",
+        JS_NewCFunction(g_ctx, js_console_error, "error", 1));
     JS_SetPropertyStr(g_ctx, global_obj, "console", console_obj);
 
     JSValue elurBridge = JS_NewObject(g_ctx);
@@ -345,6 +377,19 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_elur_universal_ElurBridge_nativeSetViewport(JNIEnv* env, jobject thiz,
         jfloat w, jfloat h, jfloat density) {
     elur::yogaSetViewport(w, h, density);
+}
+
+// Re-medida post-apply: Kotlin aplicó update-text/update-props — las
+// hojas medidas vacías en el layout del batch se re-miden con contenido.
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurBridge_nativeMarkLeavesDirty(JNIEnv* env, jobject thiz,
+        jintArray ids) {
+    jsize n = env->GetArrayLength(ids);
+    jint* elems = env->GetIntArrayElements(ids, nullptr);
+    if (!elems) return;
+    for (jsize i = 0; i < n; i++) elur::yogaMarkLeafDirty(elems[i]);
+    env->ReleaseIntArrayElements(ids, elems, JNI_ABORT);
+    elur::yogaFlushLayoutFrame();
 }
 
 extern "C" JNIEXPORT void JNICALL

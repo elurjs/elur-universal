@@ -37,6 +37,10 @@ jmethodID g_measureMid = nullptr;
 float g_vpW = 0, g_vpH = 0, g_density = 1;
 bool g_dirty = false;
 bool g_hasViewport = false;
+// Hijos text absorbidos por un button (caso label): su nodo queda
+// huérfano del árbol — el button es la hoja real que mide. Redirige
+// update-text del hijo → dirty del button.
+std::unordered_map<int, int> g_absorbedByButton;
 
 JNIEnv* getEnv(bool& attached) {
     attached = false;
@@ -99,8 +103,25 @@ bool sameLayout(float a, float b) {
 void emitLayout(YGNodeRef node, int id, DLBuf& out, int& count) {
     const float l = YGNodeLayoutGetLeft(node);
     const float t = YGNodeLayoutGetTop(node);
-    const float w = YGNodeLayoutGetWidth(node);
-    const float h = YGNodeLayoutGetHeight(node);
+    float w = YGNodeLayoutGetWidth(node);
+    float h = YGNodeLayoutGetHeight(node);
+    // Contenedores lógicos (list): hijas absolutas no aportan altura al
+    // padre → Yoga da 0 y View.draw() early-return las haría invisibles.
+    // FrameLayout sin layout-op wrappea contenido: replicarlo aquí —
+    // bounds del padre cubren el bbox de sus hijas.
+    if (h <= 0 || w <= 0) {
+        for (uint32_t i = 0; i < YGNodeGetChildCount(node); i++) {
+            YGNodeRef c = YGNodeGetChild(node, i);
+            if (h <= 0) {
+                const float cb = YGNodeLayoutGetTop(c) + YGNodeLayoutGetHeight(c);
+                if (cb > h) h = cb;
+            }
+            if (w <= 0) {
+                const float cr = YGNodeLayoutGetLeft(c) + YGNodeLayoutGetWidth(c);
+                if (cr > w) w = cr;
+            }
+        }
+    }
     auto it = g_nodes.find(id);
     Entry* e = it != g_nodes.end() ? &it->second : nullptr;
     if (!e || !e->emitted
@@ -145,6 +166,7 @@ void yogaInit(JavaVM* jvm, jobject renderer) {
 void yogaReset() {
     for (auto& [id, e] : g_nodes) YGNodeFree(e.node);
     g_nodes.clear();
+    g_absorbedByButton.clear();
     g_root = nullptr;
     g_dirty = false;
     if (g_renderer && g_jvm) {
@@ -177,7 +199,14 @@ void yogaInsertChild(int parentId, int childId, int index) {
     // no entra al árbol; el padre pasa a medirse como hoja.
     if (p->second.type == "button") {
         YGNodeSetMeasureFunc(p->second.node, measureLeaf);
+        g_absorbedByButton[childId] = parentId;
         return;
+    }
+    // Re-parenting/reorder: el reconciler puede re-insertar un hijo ya
+    // montado (popPreview del swipe-back, move-child). YGNodeInsertChild
+    // aborta si el hijo ya tiene owner → detach primero.
+    if (YGNodeRef owner = YGNodeGetOwner(c->second.node)) {
+        YGNodeRemoveChild(owner, c->second.node);
     }
     uint32_t count = YGNodeGetChildCount(p->second.node);
     YGNodeInsertChild(p->second.node, c->second.node,
@@ -198,6 +227,21 @@ void yogaMoveChild(int parentId, int childId, int index) {
     yogaInsertChild(parentId, childId, index);
 }
 
+// Re-medida post-apply: Kotlin llama tras aplicar update-text/props.
+// YGNodeMarkDirty solo aplica a nodos con measureFunc (hojas); g_dirty
+// dispara un layout extra en el próximo flush o via yogaFlushLayoutFrame.
+void yogaMarkLeafDirty(int id) {
+    // Texto absorbido por un button → la hoja real es el button.
+    auto redir = g_absorbedByButton.find(id);
+    if (redir != g_absorbedByButton.end()) id = redir->second;
+    auto it = g_nodes.find(id);
+    if (it == g_nodes.end()) return;
+    if (isLeafType(it->second.type) || it->second.type == "button") {
+        YGNodeMarkDirty(it->second.node);
+        g_dirty = true;
+    }
+}
+
 void yogaDeleteNode(int id) {
     auto it = g_nodes.find(id);
     if (it == g_nodes.end()) return;
@@ -209,6 +253,7 @@ void yogaDeleteNode(int id) {
     }
     YGNodeFree(node);
     g_nodes.erase(it);
+    g_absorbedByButton.erase(id);
     if (g_root == node) g_root = nullptr;
     g_dirty = true;
 }

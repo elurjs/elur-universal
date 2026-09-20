@@ -39,6 +39,7 @@ static double now_ms() {
 
 #define TAG "elur-bridge-hermes"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
 static JavaVM* g_jvm = nullptr;
@@ -62,7 +63,8 @@ static JNIEnv* get_env(bool& attached) {
     return env;
 }
 
-// console.log → logcat
+// console.{log,warn,error} → logcat. Misma razón que el bridge QuickJS:
+// console incompleta rompe libs que llaman warn/error en eval.
 static jsi::Value js_console_log(
     jsi::Runtime& rt,
     const jsi::Value& thisVal,
@@ -72,6 +74,32 @@ static jsi::Value js_console_log(
     for (size_t i = 0; i < count; i++) {
         std::string str = args[i].toString(rt).utf8(rt);
         LOGI("[js] %s", str.c_str());
+    }
+    return jsi::Value::undefined();
+}
+
+static jsi::Value js_console_warn(
+    jsi::Runtime& rt,
+    const jsi::Value& thisVal,
+    const jsi::Value* args,
+    size_t count
+) {
+    for (size_t i = 0; i < count; i++) {
+        std::string str = args[i].toString(rt).utf8(rt);
+        LOGW("[js] %s", str.c_str());
+    }
+    return jsi::Value::undefined();
+}
+
+static jsi::Value js_console_error(
+    jsi::Runtime& rt,
+    const jsi::Value& thisVal,
+    const jsi::Value* args,
+    size_t count
+) {
+    for (size_t i = 0; i < count; i++) {
+        std::string str = args[i].toString(rt).utf8(rt);
+        LOGE("[js] %s", str.c_str());
     }
     return jsi::Value::undefined();
 }
@@ -298,6 +326,10 @@ static void register_host_objects(jsi::Runtime& rt) {
     auto console = jsi::Object(rt);
     console.setProperty(rt, "log",
         jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "log"), 1, js_console_log));
+    console.setProperty(rt, "warn",
+        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "warn"), 1, js_console_warn));
+    console.setProperty(rt, "error",
+        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "error"), 1, js_console_error));
     rt.global().setProperty(rt, "console", console);
 
     auto elurBridge = jsi::Object(rt);
@@ -489,6 +521,18 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_elur_universal_ElurBridgeHermes_nativeSetViewport(JNIEnv* env, jobject thiz,
         jfloat w, jfloat h, jfloat density) {
     elur::yogaSetViewport(w, h, density);
+}
+
+// Re-medida post-apply — ver ElurBridge_nativeMarkLeavesDirty.
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurBridgeHermes_nativeMarkLeavesDirty(JNIEnv* env, jobject thiz,
+        jintArray ids) {
+    jsize n = env->GetArrayLength(ids);
+    jint* elems = env->GetIntArrayElements(ids, nullptr);
+    if (!elems) return;
+    for (jsize i = 0; i < n; i++) elur::yogaMarkLeafDirty(elems[i]);
+    env->ReleaseIntArrayElements(ids, elems, JNI_ABORT);
+    elur::yogaFlushLayoutFrame();
 }
 
 extern "C" JNIEXPORT void JNICALL
