@@ -7,6 +7,11 @@ package com.elur.universal
 // commitea/cancela al soltar. Espejo del recognizer web
 // (backends/web/index.ts attachSwipeBack): mismos umbrales (≥33% o
 // flick ≥0.3px/ms) y mismo parallax (top 0→w, prev −30%→0).
+// Nota: en API 29+ con navegación por gestos el borde lo posee el
+// sistema (predictive back → __elur_back). El recognizer cubre API<29
+// y nav por botones; reclamar el borde vía setSystemGestureExclusionRects
+// quedó descartado: la cuota del sistema es 200dp verticales por app →
+// exclusión parcial (solo franja inferior) = UX inconsistente.
 
 import android.content.Context
 import android.view.MotionEvent
@@ -64,6 +69,21 @@ class ElurShellView(context: Context) : FrameLayout(context) {
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        // Si ningún hijo consumió el DOWN (zona vacía/no touchable), el
+        // stream MOVE/UP viene directo aquí sin pasar por onInterceptTouchEvent
+        // (mFirstTouchTarget == null). Hay que devolver true en el DOWN para
+        // que el stream continúe y detectar el slop en este path también.
+        if (edgeCandidate && ev.actionMasked == MotionEvent.ACTION_DOWN) return true
+        if (edgeCandidate && !dragging && ev.actionMasked == MotionEvent.ACTION_MOVE) {
+            tracker?.addMovement(ev)
+            val dx = ev.x - startX
+            val dy = ev.y - startY
+            if (dx > touchSlop && dx > abs(dy)) {
+                dragging = true
+                swipeDriver?.onSwipeBegin()
+                return true
+            }
+        }
         if (!dragging) return super.onTouchEvent(ev)
         when (ev.actionMasked) {
             MotionEvent.ACTION_MOVE -> {

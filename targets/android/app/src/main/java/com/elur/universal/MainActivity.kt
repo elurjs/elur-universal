@@ -1,7 +1,10 @@
 package com.elur.universal
 
 import android.app.Activity
+import android.os.Build
 import android.os.Bundle
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import com.facebook.soloader.SoLoader
 
 /**
@@ -10,7 +13,11 @@ import com.facebook.soloader.SoLoader
  */
 class MainActivity : Activity() {
     private lateinit var renderer: ElurRenderer
+    private lateinit var container: ElurShellView
     private var bridge: EngineBridge? = null
+    private var backCallback: OnBackInvokedCallback? = null
+    private var navDepth = 0
+    private var currentAsset = "elurApp.js"
 
     private sealed class EngineBridge(val jsBridge: JsBridge) {
         abstract fun init(renderer: Any, signalsSource: String, appSource: String)
@@ -48,10 +55,26 @@ class MainActivity : Activity() {
         androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
                 .isAppearanceLightStatusBars = true
 
-        val engine = intent.getStringExtra("engine") ?: "quickjs"
+        // Launcher tap no lleva extras — persistir la última config para
+        // que reabrir la app muestre el mismo bundle (no el default).
+        val prefs = getSharedPreferences("elur_shell", MODE_PRIVATE)
+        val engine = intent.getStringExtra("engine") ?: prefs.getString("engine", null) ?: "quickjs"
         // appAsset extra permite cargar bundles de verificación (p.ej.
         // elurEncParity.js para P1-ENC) sin tocar el runtime.
-        val appAsset = intent.getStringExtra("appAsset") ?: "elurApp.js"
+        val appAsset =
+                intent.getStringExtra("appAsset")
+                        ?: prefs.getString("appAsset", null) ?: "elurApp.js"
+        val benchmark =
+                if (intent.hasExtra("benchmark")) intent.getBooleanExtra("benchmark", false)
+                else prefs.getBoolean("benchmark", false)
+        if (intent.hasExtra("appAsset") || intent.hasExtra("engine")) {
+            prefs.edit()
+                    .putString("engine", engine)
+                    .putString("appAsset", appAsset)
+                    .putBoolean("benchmark", benchmark)
+                    .apply()
+        }
+        currentAsset = appAsset
         bridge =
                 when {
                     engine != "hermes" -> EngineBridge.QuickJS
@@ -71,7 +94,7 @@ class MainActivity : Activity() {
         // ElurShellView: edge-drag recognizer del swipe-back (ADR-0013)
         // — intercepta drag desde el borde izquierdo y lo conduce via
         // renderer (translationX directo, sin JS por move).
-        val container = ElurShellView(this)
+        container = ElurShellView(this)
         setContentView(container)
 
         // Platform views: "web:webview" → WebView real
@@ -79,13 +102,45 @@ class MainActivity : Activity() {
 
         // benchmark extra → silencia [binary-perf] por batch (DoD: sin
         // logging por frame en mediciones). Ej: -e benchmark true
-        val benchmark = intent.getBooleanExtra("benchmark", false)
         renderer = ElurRenderer(container, bridge!!.jsBridge, benchmark)
         container.swipeDriver = renderer
 
-        val signalsSource = assets.open("elurSignals.js").bufferedReader().use { it.readText() }
-        val appSource = assets.open(appAsset).bufferedReader().use { it.readText() }
+        // API 33+: el back lo gobierna OnBackInvokedDispatcher — el
+        // override onBackPressed() ya no se invoca (API 36 lo fuerza,
+        // enableOnBackInvokedCallback implícito). El callback se
+        // registra solo cuando el stack JS tiene >1 entry (derivado de
+        // ops nav-* en el renderer — el view tree no lo refleja: push
+        // detach la previa); en la raíz el sistema aplica su default
+        // (finish → launcher).
+        renderer.onNavDepthChanged = { depth ->
+            navDepth = depth
+            updateBackCallback()
+        }
 
+        val signalsSource = assets.open("elurSignals.js").bufferedReader().use { it.readText() }
+        // Dev loop on-device: un appAsset custom se lee primero de
+        // /data/local/tmp → `adb push` itera el bundle sin rebuild del APK.
+        val tmpBundle = java.io.File("/data/local/tmp/$appAsset")
+        val appSource =
+                if (appAsset != "elurApp.js" && tmpBundle.canRead()) {
+                    tmpBundle.readText()
+                } else {
+                    assets.open(appAsset).bufferedReader().use { it.readText() }
+                }
+
+        // g_density se hornea en cada yogaSetStyle (C++): si el primer
+        // reporte de viewport llega tras el eval del bundle, los estilos
+        // iniciales quedan escalados ×1 (filas "achicadas" hasta su
+        // re-mount). setViewport e init corren en el mismo JsThread en
+        // FIFO → reportar antes garantiza densidad correcta desde el
+        // primer estilo. w/h de displayMetrics son aproximados; el
+        // reporte real del container corrige en el primer layout.
+        val dm = resources.displayMetrics
+        bridge!!.jsBridge.setViewport(
+                dm.widthPixels.toFloat(),
+                dm.heightPixels.toFloat(),
+                dm.density
+        )
         bridge!!.init(renderer, signalsSource, appSource)
         dispatchDeepLink(intent)
     }
@@ -102,12 +157,45 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: android.content.Intent?) {
         super.onNewIntent(intent)
+        // Relaunch con otro bundle (dev loop): finish+start recrea la
+        // activity — onDestroy postea destroy al JsThread y el nuevo
+        // onCreate re-inicializa sobre el hilo recreado. Mismo asset:
+        // la activity ya corre encima — traer al frente sin tocar nada.
+        val newAsset = intent?.getStringExtra("appAsset")
+        if (newAsset != null && newAsset != currentAsset) {
+            finish()
+            startActivity(intent)
+            return
+        }
         dispatchDeepLink(intent)
     }
 
+    private fun updateBackCallback() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val canGoBack = navDepth > 1
+        if (canGoBack == (backCallback != null)) return
+        if (canGoBack) {
+            val cb = OnBackInvokedCallback { bridge?.jsBridge?.callHandler("__elur_back") }
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    cb
+            )
+            backCallback = cb
+        } else {
+            backCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+            backCallback = null
+        }
+    }
+
+    // Path legacy (API <33): mismo criterio — dispatch a JS solo si el
+    // stack tiene profundidad; en la raíz super finaliza la activity.
     @Deprecated("Shell mínimo — el back real lo materializa el shell nativo (Phase 1)")
     override fun onBackPressed() {
-        bridge?.jsBridge?.callHandler("__elur_back")
+        if (navDepth > 1) {
+            bridge?.jsBridge?.callHandler("__elur_back")
+        } else {
+            super.onBackPressed()
+        }
     }
 
     override fun onDestroy() {

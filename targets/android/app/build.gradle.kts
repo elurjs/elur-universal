@@ -10,7 +10,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.elur.universal"
+        applicationId = "com.elur.universal.dev"
         minSdk = 24
         targetSdk = 36
         versionCode = 1
