@@ -267,6 +267,14 @@ function encodeOp(op: DisplayOp, w: ReturnType<typeof createWriter>) {
     }
 }
 
+/** Número de ops reales que una op produce al expandirse en el wire. */
+function countExpandedOps(op: DisplayOp): number {
+    if (op.op !== "batch-update") return 1;
+    let n = 0;
+    for (const inner of op.ops) n += countExpandedOps(inner);
+    return n;
+}
+
 /** Encodes un DisplayList al wire ABI v2 (header 12B versionado). */
 export function encodeDisplayList(list: DisplayList): ArrayBuffer {
     const w = createWriter();
@@ -275,11 +283,11 @@ export function encodeDisplayList(list: DisplayList): ArrayBuffer {
     w.u8(DL_ABI_VERSION);
     w.u8(0);                                    // flags
     w.i32(list.frame);
-    // opCount: batch-update se expande — contar ops reales primero
+    // opCount: batch-update se expande — contar ops reales primero.
+    // Recursivo: un batch-update anidado ocupa tantas ops como hojas
+    // contenga (F12 — contarlo como 1 desalineaba el stream al decodificar).
     let opCount = 0;
-    for (const op of list.ops) {
-        opCount += op.op === "batch-update" ? op.ops.length : 1;
-    }
+    for (const op of list.ops) opCount += countExpandedOps(op);
     w.i32(opCount);
     for (const op of list.ops) encodeOp(op, w);
     return new Uint8Array(w.bytes).buffer;

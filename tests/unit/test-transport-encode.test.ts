@@ -120,4 +120,31 @@ describe("encodeDisplayList (ABI v1)", () => {
         expect(r.u8()).toBe(8); expect(r.i32()).toBe(2);
         expect(r.u8()).toBe(8); expect(r.i32()).toBe(3);
     });
+
+    it("batch-update anidado: opCount = ops reales expandidas (F12)", () => {
+        // El encoder expande recursivamente pero opCount contaba el batch
+        // interno como UNA op → el decoder leía menos ops de las escritas
+        // y los bytes sobrantes desalineaban el stream.
+        const buf = encodeDisplayList({
+            frame: 1,
+            ops: [{
+                op: "batch-update", ops: [
+                    {
+                        op: "batch-update", ops: [
+                            { op: "delete-node", id: 1 },
+                            { op: "delete-node", id: 2 },
+                        ],
+                    },
+                    { op: "delete-node", id: 3 },
+                ],
+            }],
+        });
+        const r = makeReader(buf);
+        r.u8(); r.u8(); r.u8(); r.u8(); r.i32(); // header 12B
+        expect(r.i32()).toBe(3); // 2 del batch interno + 1
+        expect(r.u8()).toBe(8); expect(r.i32()).toBe(1);
+        expect(r.u8()).toBe(8); expect(r.i32()).toBe(2);
+        expect(r.u8()).toBe(8); expect(r.i32()).toBe(3);
+        expect(r.pos).toBe(buf.byteLength); // consumo exacto del frame
+    });
 });
