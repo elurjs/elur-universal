@@ -266,6 +266,14 @@ export function createScreenHost(opts: {
             });
         } else if (stack.length < prevStackLen) {
             emit({ op: "nav-pop", shellId: shellKey, entryId: top.id, transition });
+        } else if (stack.length === prevStackLen) {
+            // replace: misma profundidad, top distinto (la longitud no
+            // creció → no es push). F07: mantener la acción real.
+            emit({
+                op: "nav-replace", shellId: shellKey,
+                fromId: topEntry.id, toId: top.id,
+                transition,
+            });
         } else {
             emit({ op: "nav-push", shellId: shellKey, entryId: top.id, transition });
         }

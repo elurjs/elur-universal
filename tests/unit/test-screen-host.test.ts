@@ -476,3 +476,40 @@ describe("F07 — stale async render no gana a la ruta nueva", () => {
         host.dispose();
     });
 });
+
+describe("F07 — replace emite nav-replace, no nav-push", () => {
+    it("replace sobre stack de 1 mantiene la acción de navegación", async () => {
+        const routes = defineRoutes([
+            {
+                path: "/", shell: "main",
+                component: async () => ({
+                    default: () => ui`<column><text>home</text></column>`,
+                }),
+            },
+            {
+                path: "/b", shell: "main",
+                component: async () => ({
+                    default: () => ui`<column><text>b</text></column>`,
+                }),
+            },
+        ]);
+        const shells = defineShells([{ id: "main", kind: "stack" }]);
+        const router = createRouter({ routes, shells });
+        const ops: { op: string }[] = [];
+        const host = createScreenHost({
+            router, routes, emit: (o) => ops.push(o), handlers: {},
+        });
+
+        await router.push("/");
+        ops.length = 0;
+        await router.replace("/b");
+        await host.settled();
+
+        const navOps = ops.filter((o) => o.op.startsWith("nav-"))
+            .map((o) => o.op);
+        expect(navOps).toContain("nav-replace");
+        expect(navOps).not.toContain("nav-push");
+
+        host.dispose();
+    });
+});
