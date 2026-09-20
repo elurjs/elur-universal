@@ -28,7 +28,7 @@ Package manager: **bun** (npm falla aquí — bug de arborist con peers de vites
 ```bash
 bun install
 bun run typecheck      # tsc --noEmit
-bun test               # vitest: node por defecto (fuerza DOM-free), jsdom por pragma
+bun run test           # vitest (¡`bun test` invoca el runner propio de Bun y se cuelga!)
 bun run test:parity    # tests/parity + tests/stress en QuickJS-ng real (qjs)
 bun run gen:all        # signals + bundles → ES5 → HBC 99 (generated/)
 bun run gen:es5        # Babel preset-env (ie 11) sobre generated/*.js
