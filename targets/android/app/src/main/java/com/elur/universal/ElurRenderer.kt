@@ -46,6 +46,28 @@ class ElurRenderer(
     private var detachedScreen: View? = null
     private val focusHandlers = mutableMapOf<Int, Pair<String?, String?>>()
 
+    /**
+     * TextWatchers vivos por nodo — referencia requerida para removeTextChangedListener en
+     * detachEvent/deleteNode (R2.2).
+     */
+    private val inputWatchers = mutableMapOf<Int, android.text.TextWatcher>()
+
+    /**
+     * Profundidad de stack por shell, derivada de nav-push/pop/replace. La view tree no la refleja
+     * (push detach la previa → childCount=1); el host la necesita para registrar el
+     * OnBackInvokedCallback solo cuando hay algo que popear — en raíz el sistema aplica finish.
+     * Caveat: nav-replace por tab-switch no conoce la profundidad del stack restaurado; con tabs el
+     * valor puede quedar corto (Phase 1: stack shell — exacto).
+     */
+    private val shellDepth = HashMap<String, Int>()
+    var onNavDepthChanged: ((Int) -> Unit)? = null
+
+    private fun bumpShellDepth(shellId: String, delta: Int) {
+        val d = shellDepth[shellId] ?: 0
+        shellDepth[shellId] = (d + delta).coerceAtLeast(1)
+        onNavDepthChanged?.invoke(shellDepth.values.maxOrNull() ?: 0)
+    }
+
     init {
         // P1-TREE: el árbol Yoga C++ necesita el viewport real. Se reporta
         // al primer layout y en cada resize (rotation, split-screen…).
@@ -118,9 +140,13 @@ class ElurRenderer(
     }
 
     // JNI callback del árbol Yoga C++: mide una hoja (text, image,
-    // text-input, switch, slider). ADR-0026: corre en el hilo JS durante
-    // YGNodeCalculateLayout — view.measure sobre hojas no exige UI
-    // thread; `views` es ConcurrentHashMap (único acceso cross-thread).
+    // text-input, switch, slider). ADR-0026: llega en el hilo JS durante
+    // YGNodeCalculateLayout. view.measure() NO es thread-safe — Switch/
+    // SeekBar mutan DrawableContainerState (crash: mDrawableFutures NPE
+    // concurrente con el traversal de main). Se delega a main con latch:
+    // main nunca espera síncrono al hilo JS (todo inbound es posteado),
+    // así que el bloqueo no puede deadlockear; timeout como cinturón.
+    // `views` es ConcurrentHashMap (único acceso cross-thread).
     // Packs: (measuredWidth << 32) | measuredHeight
     @Keep
     fun measureNode(id: Int, w: Float, wMode: Int, h: Float, hMode: Int): Long {
@@ -134,9 +160,25 @@ class ElurRenderer(
                     View.MeasureSpec.makeMeasureSpec(v.toInt(), View.MeasureSpec.AT_MOST)
                     else -> View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
                 }
-        view.measure(spec(w, wMode), spec(h, hMode))
-        return (view.measuredWidth.toLong() shl 32) or
-                (view.measuredHeight.toLong() and 0xffffffffL)
+        fun doMeasure(): Long {
+            view.measure(spec(w, wMode), spec(h, hMode))
+            return (view.measuredWidth.toLong() shl 32) or
+                    (view.measuredHeight.toLong() and 0xffffffffL)
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            return doMeasure()
+        }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var packed = 0L
+        mainHandler.post {
+            try {
+                packed = doMeasure()
+            } finally {
+                latch.countDown()
+            }
+        }
+        latch.await(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        return packed
     }
 
     @Keep
@@ -345,6 +387,10 @@ class ElurRenderer(
         require(abiVersion == 2) { "display list: abiVersion=$abiVersion != 2" }
         val frame = buf.getInt()
         val opCount = buf.getInt()
+        // Hojas cuyo contenido cambió este batch — se re-miden post-apply:
+        // el layout del batch las midió vacías (el texto aterriza aquí, en
+        // main, después de que C++ calculó). Sin el aviso quedan con h≈0.
+        val dirtyLeaves = HashSet<Int>()
 
         // Parse + apply ops directly (binary mode — no JSONObject)
         for (i in 0 until opCount) {
@@ -365,6 +411,7 @@ class ElurRenderer(
                     buf.get(valueBytes)
                     val value = String(valueBytes, Charsets.UTF_8)
                     updateText(id, value)
+                    dirtyLeaves.add(id)
                 }
                 3 -> { // OP_UPDATE_STYLE
                     val id = buf.getInt()
@@ -395,6 +442,7 @@ class ElurRenderer(
                         propsMap[key] = propsObj.get(key)
                     }
                     updateProps(id, propsMap)
+                    dirtyLeaves.add(id)
                 }
                 5 -> { // OP_INSERT_CHILD
                     val parentId = buf.getInt()
@@ -432,7 +480,11 @@ class ElurRenderer(
                 10 -> { // OP_DETACH_EVENT
                     val id = buf.getInt()
                     val eventLen = buf.getShort().toInt() and 0xFFFF
-                    buf.get(ByteArray(eventLen)) // skip event name
+                    val eventBytes = ByteArray(eventLen)
+                    buf.get(eventBytes)
+                    // R2.2: el nombre se decodifica y desconecta — antes se
+                    // saltaba y el listener quedaba emitiendo tras el detach.
+                    detachEvent(id, String(eventBytes, Charsets.UTF_8))
                 }
                 14 -> { // OP_CREATE_PLATFORM_VIEW
                     val id = buf.getInt()
@@ -480,14 +532,19 @@ class ElurRenderer(
                     val entryBytes = ByteArray(entryLen)
                     buf.get(entryBytes)
                     val transition = buf.get().toInt() // 0=system 1=none 2=custom
+                    bumpShellDepth(String(shellBytes, Charsets.UTF_8), if (opCode == 11) 1 else -1)
                     // El stack físico ya se aplicó via remove/insert-child
                     // en este mismo frame → animar la top revelada.
                     if (transition != 1) applyNavTransition(opCode == 11)
                 }
-                13 -> { // OP_NAV_REPLACE — idem
-                    buf.get(ByteArray(buf.getShort().toInt() and 0xFFFF)) // shellId
+                13 -> { // OP_NAV_REPLACE — mount inicial o tab-switch
+                    val shellLen = buf.getShort().toInt() and 0xFFFF
+                    val shellBytes = ByteArray(shellLen)
+                    buf.get(shellBytes)
                     buf.get(ByteArray(buf.getShort().toInt() and 0xFFFF)) // fromId
                     buf.get(ByteArray(buf.getShort().toInt() and 0xFFFF)) // toId
+                    val shellId = String(shellBytes, Charsets.UTF_8)
+                    if ((shellDepth[shellId] ?: 0) == 0) bumpShellDepth(shellId, 1)
                 }
                 17 -> { // OP_LAYOUT — resultados del árbol Yoga C++ (P1-TREE)
                     val id = buf.getInt()
@@ -513,16 +570,26 @@ class ElurRenderer(
         // consume dentro del mismo paso; un remove-child sin nav-* (swipe
         // commit/cancel) no debe filtrar la view a la próxima navegación.
         detachedScreen = null
+
+        if (dirtyLeaves.isNotEmpty()) {
+            bridge.requestLeafRemeasure(dirtyLeaves.toIntArray())
+        }
     }
 
     private fun applyOps(ops: org.json.JSONArray) {
 
+        val dirtyLeaves = HashSet<Int>()
         for (i in 0 until ops.length()) {
             val op = ops.getJSONObject(i)
             when (op.getString("op")) {
                 "create-node" -> createNode(op.getInt("id"), op.getString("type"))
-                "update-text" -> updateText(op.getInt("id"), op.getString("value"))
+                "update-text" -> {
+                    val id = op.getInt("id")
+                    updateText(id, op.getString("value"))
+                    dirtyLeaves.add(id)
+                }
                 "update-props" -> {
+                    val id = op.getInt("id")
                     val propsObj = op.getJSONObject("changedProps")
                     val propsMap = mutableMapOf<String, Any>()
                     val keys = propsObj.keys()
@@ -530,7 +597,8 @@ class ElurRenderer(
                         val key = keys.next()
                         propsMap[key] = propsObj.get(key)
                     }
-                    updateProps(op.getInt("id"), propsMap)
+                    updateProps(id, propsMap)
+                    dirtyLeaves.add(id)
                 }
                 "update-style" -> {
                     val styleObj = op.getJSONObject("style")
@@ -580,12 +648,20 @@ class ElurRenderer(
                     v?.visibility = if (op.getBoolean("visible")) View.VISIBLE else View.GONE
                 }
                 "nav-push", "nav-pop" -> {
+                    bumpShellDepth(
+                            op.optString("shellId", "main"),
+                            if (op.getString("op") == "nav-push") 1 else -1
+                    )
                     // ADR-0013: el stack físico ya se aplicó en este batch;
                     // animar la top revelada salvo transition kind=none.
                     val kind = op.optJSONObject("transition")?.optString("kind") ?: "system"
                     if (kind != "none") {
                         applyNavTransition(op.getString("op") == "nav-push")
                     }
+                }
+                "nav-replace" -> {
+                    val shellId = op.optString("shellId", "main")
+                    if ((shellDepth[shellId] ?: 0) == 0) bumpShellDepth(shellId, 1)
                 }
             }
         }
@@ -598,6 +674,10 @@ class ElurRenderer(
         // path binario: un remove-child sin nav-* (swipe commit/cancel)
         // no debe filtrar la view a la próxima navegación.
         detachedScreen = null
+
+        if (dirtyLeaves.isNotEmpty()) {
+            bridge.requestLeafRemeasure(dirtyLeaves.toIntArray())
+        }
     }
 
     /**
@@ -670,7 +750,17 @@ class ElurRenderer(
                             }
                     "row" -> FrameLayout(container.context)
                     "text" -> TextView(container.context).apply { textSize = 24f }
-                    "button" -> Button(container.context)
+                    // El tamaño lo impone Yoga (bounds absolutos): los insets
+                    // de tema (minHeight ~48dp + padding) pueden exceder la
+                    // altura asignada y dejar 0px al Layout de texto →
+                    // el label no dibuja.
+                    "button" ->
+                            Button(container.context).apply {
+                                minHeight = 0
+                                minimumHeight = 0
+                                includeFontPadding = false
+                                setPadding(0, 0, 0, 0)
+                            }
                     "text-input" ->
                             ElurEditText(container.context).apply {
                                 textSize = 16f
@@ -681,7 +771,14 @@ class ElurRenderer(
                     "switch" -> android.widget.Switch(container.context)
                     "slider" -> android.widget.SeekBar(container.context)
                     "image" -> android.widget.ImageView(container.context)
-                    "list" -> FrameLayout(container.context)
+                    "list" ->
+                            FrameLayout(container.context).apply {
+                                // Contenedor lógico (repeat): sus hijas pueden
+                                // ser absolutas — la altura Yoga del contenedor
+                                // es 0 y el clip por defecto las haría invisibles.
+                                clipChildren = false
+                                clipToPadding = false
+                            }
                     "canvas" -> ElurCanvasView(container.context) // draw-list (ADR-0020)
                     "scroll-view" ->
                             android.widget.ScrollView(container.context).apply {
@@ -709,7 +806,10 @@ class ElurRenderer(
                                     }
                                 }
                                 viewTreeObserver.addOnScrollChangedListener {
-                                    bridge.callHandlerWithString("onScroll", scrollY.toString())
+                                    bridge.callHandlerWithStringCoalesced(
+                                            "onScroll",
+                                            scrollY.toString()
+                                    )
                                     scheduleFrameCallback()
                                 }
                             }
@@ -840,7 +940,7 @@ class ElurRenderer(
                 "max" ->
                         (view as? android.widget.SeekBar)?.max =
                                 value.toString().toIntOrNull() ?: 100
-                "src" -> loadImage(view as? android.widget.ImageView, value.toString())
+                "src" -> loadImage(id, view as? android.widget.ImageView, value.toString())
                 "url" -> (view as? android.webkit.WebView)?.loadUrl(value.toString())
                 "draw" ->
                         (view as? ElurCanvasView)?.let {
@@ -1014,18 +1114,28 @@ class ElurRenderer(
     private fun parseElurColor(value: Any?, fallback: Int): Int {
         return when (value) {
             is Number -> value.toInt()
-            is String ->
-                    try {
-                        android.graphics.Color.parseColor(value)
-                    } catch (e: IllegalArgumentException) {
-                        fallback
-                    }
+            is String -> {
+                // Color.parseColor solo acepta #RRGGBB / #AARRGGBB — el
+                // vocabulario web usa #RGB/#RGBA: expandir a 6/8 dígitos.
+                var v = value
+                if (v.length == 4 && v[0] == '#') {
+                    v = "#" + v[1] + v[1] + v[2] + v[2] + v[3] + v[3]
+                } else if (v.length == 5 && v[0] == '#') {
+                    v = "#" + v[1] + v[1] + v[2] + v[2] + v[3] + v[3] + v[4] + v[4]
+                }
+                try {
+                    android.graphics.Color.parseColor(v)
+                } catch (e: IllegalArgumentException) {
+                    fallback
+                }
+            }
             else -> fallback
         }
     }
 
     private fun updateStyle(id: Int, style: Map<String, Any>) {
-        val view = views[id] ?: return
+        val view = views[id]
+        if (view == null) return
         val density = container.context.resources.displayMetrics.density
         for ((key, value) in style) {
             when (key) {
@@ -1200,7 +1310,10 @@ class ElurRenderer(
 
         // View tree — add to ViewGroup (el árbol Yoga C++ se espeja solo)
         val group = parent as? ViewGroup ?: return
-        if (child.parent != null) return
+        // Re-parenting/reorder: insert-child sobre un hijo ya montado es
+        // legal (popPreview del swipe-back, move-child) — detach primero
+        // para mantener el árbol de Views en sync con Yoga.
+        (child.parent as? ViewGroup)?.removeView(child)
 
         // ScrollView special case: add child with LayoutParams height
         if (group is android.widget.ScrollView) {
@@ -1219,7 +1332,7 @@ class ElurRenderer(
      * Carga una imagen en un ImageView. src="data:...;base64,..." → decode directo; src="archivo" →
      * desde assets/. URLs remotas (http) quedan para Phase 1 (loader con cache).
      */
-    private fun loadImage(view: android.widget.ImageView?, src: String) {
+    private fun loadImage(id: Int, view: android.widget.ImageView?, src: String) {
         if (view == null) return
         try {
             when {
@@ -1229,14 +1342,16 @@ class ElurRenderer(
                     view.setImageBitmap(
                             android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                     )
+                    bridge.requestLeafRemeasure(intArrayOf(id))
                 }
-                src.startsWith("http") -> loadRemoteImage(view, src)
+                src.startsWith("http") -> loadRemoteImage(id, view, src)
                 else -> {
                     val bmp =
                             android.graphics.BitmapFactory.decodeStream(
                                     container.context.assets.open(src)
                             )
                     view.setImageBitmap(bmp)
+                    bridge.requestLeafRemeasure(intArrayOf(id))
                 }
             }
         } catch (e: Exception) {
@@ -1248,7 +1363,7 @@ class ElurRenderer(
      * Fetch http(s) en background + decode → bitmap en main thread. `tag` guarda el src pedido: si
      * el view recibe otro src mientras carga (reconciler update), el bitmap tardío se descarta.
      */
-    private fun loadRemoteImage(view: android.widget.ImageView, src: String) {
+    private fun loadRemoteImage(id: Int, view: android.widget.ImageView, src: String) {
         view.tag = src
         imageExecutor.execute {
             try {
@@ -1258,7 +1373,14 @@ class ElurRenderer(
                 conn.instanceFollowRedirects = true
                 val bmp = conn.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
                 conn.disconnect()
-                mainHandler.post { if (view.tag === src) view.setImageBitmap(bmp) }
+                mainHandler.post {
+                    if (view.tag === src) {
+                        view.setImageBitmap(bmp)
+                        // El bitmap llega async — cambia la medida intrínseca
+                        // de la hoja: re-medir para que Yoga emita su tamaño real.
+                        bridge.requestLeafRemeasure(intArrayOf(id))
+                    }
+                }
             } catch (e: Exception) {
                 Log.e("ElurRenderer", "remote image failed: $src", e)
             }
@@ -1289,7 +1411,10 @@ class ElurRenderer(
                                         fromUser: Boolean
                                 ) {
                                     if (fromUser) {
-                                        bridge.callHandlerWithString(handler, progress.toString())
+                                        bridge.callHandlerWithStringCoalesced(
+                                                handler,
+                                                progress.toString()
+                                        )
                                         scheduleFrameCallback()
                                     }
                                 }
@@ -1300,7 +1425,10 @@ class ElurRenderer(
                     return
                 }
                 val et = views[id] as? EditText ?: return
-                et.addTextChangedListener(
+                // R2.2: el watcher se guarda para poder retirarlo en
+                // detachEvent — un listener anónimo sin referencia no se
+                // puede desconectar y seguiría emitiendo tras el detach.
+                val watcher =
                         object : android.text.TextWatcher {
                             override fun beforeTextChanged(
                                     s: CharSequence?,
@@ -1325,7 +1453,8 @@ class ElurRenderer(
                                 }
                             }
                         }
-                )
+                inputWatchers[id] = watcher
+                et.addTextChangedListener(watcher)
             }
             "change" -> {
                 val sw = views[id] as? android.widget.Switch ?: return
@@ -1391,6 +1520,8 @@ class ElurRenderer(
 
         views.remove(id)
         handlers.remove(id)
+        focusHandlers.remove(id)
+        inputWatchers.remove(id)
     }
 
     /**
