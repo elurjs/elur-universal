@@ -5,42 +5,53 @@ package com.elur.universal
  * compartido (un solo engine activo por sesión).
  */
 object ElurBridgeHermes : JsBridge {
-    private external fun nativeInit(renderer: Any, signalsSource: String, appSource: String)
-    private external fun nativeInitBytecode(renderer: Any, signalsBc: ByteArray, appBc: ByteArray)
-    private external fun nativeDestroy()
-    private external fun nativeCallHandler(name: String)
-    private external fun nativeCallHandlerWithString(name: String, value: String)
-    private external fun nativeFlushPending()
-    private external fun nativeFlush()
-    private external fun nativeSetGcEnabled(enabled: Boolean)
-    private external fun nativeSetViewport(w: Float, h: Float, density: Float)
+        private external fun nativeInit(renderer: Any, signalsSource: String, appSource: String)
+        private external fun nativeInitBytecode(
+                renderer: Any,
+                signalsBc: ByteArray,
+                appBc: ByteArray
+        )
+        private external fun nativeDestroy()
+        private external fun nativeCallHandler(name: String)
+        private external fun nativeCallHandlerWithString(name: String, value: String)
+        private external fun nativeFlushPending()
+        private external fun nativeFlush()
+        private external fun nativeSetGcEnabled(enabled: Boolean)
+        private external fun nativeSetViewport(w: Float, h: Float, density: Float)
+        private external fun nativeMarkLeavesDirty(ids: IntArray)
 
-    fun init(renderer: Any, signalsSource: String, appSource: String) =
-            JsThread.post { nativeInit(renderer, signalsSource, appSource) }
+        fun init(renderer: Any, signalsSource: String, appSource: String) =
+                JsThread.post { nativeInit(renderer, signalsSource, appSource) }
 
-    fun initBytecode(renderer: Any, signalsBc: ByteArray, appBc: ByteArray) =
-            JsThread.post { nativeInitBytecode(renderer, signalsBc, appBc) }
+        fun initBytecode(renderer: Any, signalsBc: ByteArray, appBc: ByteArray) =
+                JsThread.post { nativeInitBytecode(renderer, signalsBc, appBc) }
 
-    fun destroy() {
-        JsThread.post { nativeDestroy() }
-        JsThread.quit()
-    }
+        fun destroy() {
+                JsThread.post { nativeDestroy() }
+                JsThread.quit()
+        }
 
-    override fun callHandler(name: String) = JsThread.post { nativeCallHandler(name) }
+        override fun callHandler(name: String) = JsThread.post { nativeCallHandler(name) }
 
-    override fun callHandlerWithString(name: String, value: String) =
-            JsThread.post { nativeCallHandlerWithString(name, value) }
+        override fun callHandlerWithString(name: String, value: String) =
+                JsThread.post { nativeCallHandlerWithString(name, value) }
 
-    override fun flushPending() = JsThread.post { nativeFlushPending() }
+        override fun callHandlerWithStringCoalesced(name: String, value: String) =
+                JsThread.postCoalesced(name) { nativeCallHandlerWithString(name, value) }
 
-    fun flush() = JsThread.post { nativeFlush() }
+        override fun flushPending() = JsThread.post { nativeFlushPending() }
 
-    fun setGcEnabled(enabled: Boolean) = JsThread.post { nativeSetGcEnabled(enabled) }
+        fun flush() = JsThread.post { nativeFlush() }
 
-    override fun setViewport(w: Float, h: Float, density: Float) =
-            JsThread.post { nativeSetViewport(w, h, density) }
+        fun setGcEnabled(enabled: Boolean) = JsThread.post { nativeSetGcEnabled(enabled) }
 
-    init {
-        System.loadLibrary("elur-bridge-hermes")
-    }
+        override fun setViewport(w: Float, h: Float, density: Float) =
+                JsThread.post { nativeSetViewport(w, h, density) }
+
+        override fun requestLeafRemeasure(ids: IntArray) =
+                JsThread.post { nativeMarkLeavesDirty(ids) }
+
+        init {
+                System.loadLibrary("elur-bridge-hermes")
+        }
 }

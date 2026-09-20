@@ -13,6 +13,7 @@ object ElurBridge : JsBridge {
     private external fun nativeFlush()
     private external fun nativeSetGcEnabled(enabled: Boolean)
     private external fun nativeSetViewport(w: Float, h: Float, density: Float)
+    private external fun nativeMarkLeavesDirty(ids: IntArray)
 
     fun init(renderer: Any, signalsSource: String, appSource: String) =
             JsThread.post { nativeInit(renderer, signalsSource, appSource) }
@@ -27,6 +28,9 @@ object ElurBridge : JsBridge {
     override fun callHandlerWithString(name: String, value: String) =
             JsThread.post { nativeCallHandlerWithString(name, value) }
 
+    override fun callHandlerWithStringCoalesced(name: String, value: String) =
+            JsThread.postCoalesced(name) { nativeCallHandlerWithString(name, value) }
+
     override fun flushPending() = JsThread.post { nativeFlushPending() }
 
     fun flush() = JsThread.post { nativeFlush() }
@@ -35,6 +39,8 @@ object ElurBridge : JsBridge {
 
     override fun setViewport(w: Float, h: Float, density: Float) =
             JsThread.post { nativeSetViewport(w, h, density) }
+
+    override fun requestLeafRemeasure(ids: IntArray) = JsThread.post { nativeMarkLeavesDirty(ids) }
 
     init {
         System.loadLibrary("elur-bridge")
