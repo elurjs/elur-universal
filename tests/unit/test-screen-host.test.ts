@@ -431,3 +431,48 @@ describe("screen-host + router end-to-end (web)", () => {
         host.dispose();
     });
 });
+
+describe("F07 — stale async render no gana a la ruta nueva", () => {
+    it("loader lento resuelto tarde no pisa la top actual", async () => {
+        let resolveSlow!: (v: { default: (ctx: ScreenCtx) => ReturnType<typeof ui> }) => void;
+        const routes = defineRoutes([
+            {
+                path: "/", shell: "main",
+                component: async () => ({
+                    default: () => ui`<column><text>home</text></column>`,
+                }),
+            },
+            {
+                path: "/slow", shell: "main",
+                component: () => new Promise((r) => { resolveSlow = r; }),
+            },
+            {
+                path: "/fast", shell: "main",
+                component: async () => ({
+                    default: () => ui`<column><text>fast</text></column>`,
+                }),
+            },
+        ]);
+        const shells = defineShells([{ id: "main", kind: "stack" }]);
+        const router = createRouter({ routes, shells });
+        const host = createScreenHost({
+            router, routes, emit: () => { }, handlers: {},
+        });
+
+        const tick = () => new Promise((r) => setTimeout(r, 0));
+        await router.push("/");
+        await router.push("/slow");   // nav commiteada; render pendiente
+        await router.push("/fast");   // nav commiteada; render resuelve ya
+        await tick(); await tick();   // settled() espera el render lento: no usar
+        expect(host.topEntry?.match.url).toBe("/fast");
+
+        // El render lento llega tarde — no debe reemplazar a /fast
+        resolveSlow({
+            default: () => ui`<column><text>slow</text></column>`,
+        });
+        await host.settled();
+        expect(host.topEntry?.match.url).toBe("/fast");
+
+        host.dispose();
+    });
+});

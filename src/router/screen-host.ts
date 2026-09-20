@@ -32,7 +32,7 @@ export type ScreenCtx = {
 
 type ScreenInst = {
     entry: RouteEntry;
-    reconciler: { dispose(): void; idMap: IdMap };
+    reconciler: { dispose(): void; idMap: IdMap; rootId: number };
     rootId: number;
 };
 
@@ -77,6 +77,10 @@ export function createScreenHost(opts: {
     // Renders en vuelo: router.push NO espera al sync() async — la
     // hidratación (y tests) necesitan `settled()` antes de flushSync.
     const pending = new Set<Promise<unknown>>();
+    // Un renderEntry por entry: dos syncs concurrentes con el mismo top
+    // comparten la promesa (sin ella cada una renderizaría y la segunda
+    // sobrescribiría la instancia de la primera sin dispose).
+    const inFlight = new Map<string, Promise<ScreenInst | null>>();
 
     // Shell persistente: create + props (shell def → materialización nativa)
     // + insert en el host (parentId=0 = sentinel del backend; en Android
@@ -152,7 +156,6 @@ export function createScreenHost(opts: {
 
         // ids prefijados por entry: los ids user-authored ("root") se
         // repiten entre pantallas y no pueden colisionar en el map compartido.
-        const sizeBefore = idMap.size;
         const reconciler = createReconciler({
             ir: uiResult.document,
             signals: uiResult.signals,
@@ -162,11 +165,7 @@ export function createScreenHost(opts: {
             handlers,
             keyFns: uiResult.keyFns,
         });
-        const rootKey = uiResult.document.root.id
-            ? entry.id + ":" + uiResult.document.root.id
-            : `auto-${sizeBefore + 1}`;
-        const rootId = idMap.get(rootKey) ?? -1;
-        return { entry, reconciler, rootId };
+        return { entry, reconciler, rootId: reconciler.rootId };
     }
 
     // Entries con pantalla actualmente montada en el shell (hijos DOM).
@@ -221,12 +220,33 @@ export function createScreenHost(opts: {
 
         let inst = instances.get(top.id);
         if (!inst) {
-            const p = renderEntry(top);
-            pending.add(p);
-            p.finally(() => pending.delete(p));
+            let p = inFlight.get(top.id);
+            if (!p) {
+                const created = renderEntry(top);
+                p = created;
+                inFlight.set(top.id, created);
+                pending.add(created);
+                created.finally(() => {
+                    pending.delete(created);
+                    inFlight.delete(top.id);
+                });
+            }
             const created = await p;
             if (!created) return;
             inst = created;
+            // CONTRATO F07 (latest-wins): el stack pudo cambiar durante
+            // el await del loader/factory — un render tardío NO commitea.
+            // Si la entry sigue en stack la instancia queda cacheada para
+            // un pop-back; si ya salió (replace) se destruye aquí porque
+            // ningún sync posterior la registró en `instances`.
+            if (router.stack.value[router.stack.value.length - 1] !== top) {
+                if (router.stack.value.some((e) => e.id === top.id)) {
+                    instances.set(top.id, inst);
+                } else {
+                    destroy(inst);
+                }
+                return;
+            }
             instances.set(top.id, inst);
         }
 
