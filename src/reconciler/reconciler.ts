@@ -407,10 +407,17 @@ function renderNode(
     }
     ctx.nodeIrIds.set(id, irKey);
 
-    // platform-view resuelve módulo nativo por factory — op dedicada (ABI 14)
+    // platform-view resuelve módulo nativo por factory — op dedicada (ABI 14).
+    // Selectores: los campos canónicos del schema son node.module/node.view
+    // (F12 — un IR manual con ellos producía selectores vacíos porque solo
+    // se leían de props). props.module/view queda como fallback: es donde
+    // los deposita la interpolación de atributos de ui``.
     const isPlatformView = node.type === "platform-view";
     if (isPlatformView) {
-        const { module, view, ...rest } = (node.props ?? {}) as Record<string, unknown>;
+        const { module: propModule, view: propView, ...rest } =
+            (node.props ?? {}) as Record<string, unknown>;
+        const module = node.module ?? propModule;
+        const view = node.view ?? propView;
         // solo estáticos no-binding al create; el resto llega por update-*-props
         const statics = Object.fromEntries(
             Object.entries(rest).filter(([, v]) => !(v && typeof v === "object" && "kind" in v)),
