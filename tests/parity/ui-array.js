@@ -1,0 +1,32 @@
+// test-ui-array-quickjs.js
+// QuickJS/Hermes parity: ${array} en posición de hijo — el patrón
+// items.map(...) => ui`` / IRNode. DOM-free: inspecciona el IR resultante.
+//
+// Corre con: qjs --std -I elurSignals.js -I elurUi.js tests/parity/ui-array.js
+
+var passed = 0;
+var failed = 0;
+
+function assert(cond, msg) {
+    if (cond) { passed++; } else { failed++; console.log("FAIL: " + msg); }
+}
+
+var rows = [0, 1, 2].map(function (i) {
+    return ui(["<row><text>fila ", "</text></row>"], i);
+});
+
+var result = ui(["<column>", "<text>fin</text></column>"], rows);
+var kids = result.document.root.children;
+assert(kids.length === 4, "column tiene 3 rows interpoladas + text, got " + kids.length);
+assert(kids[0].type === "row" && kids[1].type === "row" && kids[2].type === "row",
+    "los 3 primeros hijos son row");
+assert(kids[3].type === "text", "último hijo es text");
+
+// array mixto: UIResult + IRNode plano (p.ej. repeat())
+var extra = { type: "row", id: "extra" };
+var mixed = ui(["<column>", "</column>"], [ui(["<text>a</text>"], []), extra, ui(["<text>b</text>"], [])]);
+assert(mixed.document.root.children.length === 3, "array mixto → 3 hijos");
+assert(mixed.document.root.children[1].id === "extra", "IRNode conserva id");
+
+console.log("ui-array: " + passed + " passed, " + failed + " failed");
+if (failed > 0) throw new Error("parity failed");

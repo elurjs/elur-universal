@@ -57,6 +57,33 @@ describe("ui`` template → IRDocument", () => {
         expect(signals[binding.signal]).toBe(val);
     });
 
+    it("interpola arrays de hijos (UIResult[] / IRNode) — patrón items.map", () => {
+        const n = signal(0);
+        const rows = [0, 1, 2].map(
+            (i) => ui`<row><text>fila ${i}</text></row>`,
+        );
+        const { document, signals, handlers } = ui`
+            <column>
+                ${rows}
+                <text>n=${n}</text>
+            </column>
+        `;
+
+        const kids = document.root.children!;
+        expect(kids.map((k) => k.type)).toEqual(["row", "row", "row", "text"]);
+        // registries de los UIResult anidados mergeados (signals globales)
+        expect(Object.keys(signals).length).toBeGreaterThanOrEqual(1);
+        expect(signals[kids[3].text ? Object.keys(signals)[0] : ""]).toBeDefined();
+
+        // arrays mixtos con repeat()/IRNode plano
+        const extra = { type: "row" as const, id: "extra" };
+        const mixed = ui`<column>${[ui`<text>a</text>`, extra, ui`<text>b</text>`]}</column>`;
+        expect(mixed.document.root.children!.map((k) => k.type)).toEqual([
+            "text", "row", "text",
+        ]);
+        void handlers;
+    });
+
     it("round-trip: reconciler emite ops correctas", () => {
         const count = signal(0);
         const { document, signals } = ui`

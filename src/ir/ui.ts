@@ -231,6 +231,41 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
         mode = "text"; name = ""; node = null;
     };
 
+    const pushInterpolated = (v: unknown) => {
+        if (isSignal(v)) {
+            addSignalExpr(v);
+        } else if (isUIResult(v)) {
+            // UIResult anidado (layouts: ${children}): splice del root
+            // + merge de registries. Los nombres sN/hN/kN son globales
+            // → merge seguro, sin colisiones entre pantalla y layout.
+            flushText();
+            (cur().children ??= []).push(v.document.root);
+            Object.assign(signals, v.signals);
+            Object.assign(handlers, v.handlers);
+            Object.assign(docHandlers, v.document.handlers ?? {});
+            if (v.keyFns) Object.assign(keyFns, v.keyFns);
+        } else if (
+            v && typeof v === "object" &&
+            typeof (v as IRNode).type === "string"
+        ) {
+            // Nodo interpolado como hijo (repeat(), fragmentos)
+            flushText();
+            const child = v as IRNode & { __repeat?: RepeatMeta };
+            if (child.__repeat) {
+                const meta = child.__repeat;
+                child.list!.items = {
+                    kind: "signal",
+                    signal: regSignal(meta.items),
+                };
+                keyFns[child.list!.keyFn] = meta.keyFn;
+                delete child.__repeat;
+            }
+            (cur().children ??= []).push(child);
+        } else {
+            addTextChunk(String(v ?? ""));
+        }
+    };
+
     for (let i = 0; i < strings.length; i++) {
         const s = strings[i];
         for (let j = 0; j < s.length; j++) {
@@ -312,37 +347,12 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
         if (i < values.length) {
             const v = values[i];
             if (mode === "text") {
-                if (isSignal(v)) {
-                    addSignalExpr(v);
-                } else if (isUIResult(v)) {
-                    // UIResult anidado (layouts: ${children}): splice del root
-                    // + merge de registries. Los nombres sN/hN/kN son globales
-                    // → merge seguro, sin colisiones entre pantalla y layout.
-                    flushText();
-                    (cur().children ??= []).push(v.document.root);
-                    Object.assign(signals, v.signals);
-                    Object.assign(handlers, v.handlers);
-                    Object.assign(docHandlers, v.document.handlers ?? {});
-                    if (v.keyFns) Object.assign(keyFns, v.keyFns);
-                } else if (
-                    v && typeof v === "object" &&
-                    typeof (v as IRNode).type === "string"
-                ) {
-                    // Nodo interpolado como hijo (repeat(), fragmentos)
-                    flushText();
-                    const child = v as IRNode & { __repeat?: RepeatMeta };
-                    if (child.__repeat) {
-                        const meta = child.__repeat;
-                        child.list!.items = {
-                            kind: "signal",
-                            signal: regSignal(meta.items),
-                        };
-                        keyFns[child.list!.keyFn] = meta.keyFn;
-                        delete child.__repeat;
-                    }
-                    (cur().children ??= []).push(child);
+                if (Array.isArray(v)) {
+                    // ${items.map(...)} — el patrón estándar de composición:
+                    // cada elemento se trata como una interpolación individual.
+                    for (const el of v) pushInterpolated(el);
                 } else {
-                    addTextChunk(String(v ?? ""));
+                    pushInterpolated(v);
                 }
             } else if (attrState === "eq") {
                 setAttr(v);
