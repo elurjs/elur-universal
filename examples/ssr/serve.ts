@@ -1,5 +1,6 @@
 // Dev server SSR universal — bun run examples/ssr/serve.ts
 // Sirve: HTML por createUniversalSsrHandler + bundle cliente hidratante.
+/// <reference types="bun-types" />
 
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
