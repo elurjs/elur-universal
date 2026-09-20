@@ -57,15 +57,21 @@ export function createEmbeddedHost(
     const host: EmbeddedHost = {
         emit(op) {
             pending.push(op);
-            // Auto-flush por microtask: ops que llegan sin evento nativo
-            // (p.ej. resolución async de un component de ruta) se envían
-            // solas; los emits síncronos se agrupan en un frame.
+            // CONTRATO F02: el commit ocurre en la frontera de frame —
+            // requestFrame postea un callback de Choreographer (__elur_frame)
+            // y todas las ops acumuladas viajan en UN flush por frame.
+            // Sin frame source (bridge legacy o test) se cae al microtask.
             if (!flushScheduled) {
                 flushScheduled = true;
-                Promise.resolve().then(() => {
-                    flushScheduled = false;
-                    host.flush();
-                });
+                const b = bridge();
+                if (b?.requestFrame) {
+                    b.requestFrame();
+                } else {
+                    Promise.resolve().then(() => {
+                        flushScheduled = false;
+                        host.flush();
+                    });
+                }
             }
         },
         flush() {
@@ -86,10 +92,15 @@ export function createEmbeddedHost(
         },
         dispatchEvent(handlerName, payload) {
             if (handlerName === "__elur_frame") {
+                // Los cbs (worklet ticks) emiten sus ops ANTES del commit:
+                // viajan en el mismo flush — una llamada nativa por frame.
+                flushScheduled = true;
                 const cbs = frameCbs;
                 frameCbs = [];
                 const now = Date.now();
                 for (const cb of cbs) cb(now);
+                flushScheduled = false;
+                host.flush();
                 return;
             }
             const fn = handlers[handlerName];
