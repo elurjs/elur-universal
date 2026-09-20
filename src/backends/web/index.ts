@@ -48,9 +48,11 @@ export function renderIR(options: RenderOptions) {
     // pero el batcher lo lee en flush (rAF), cuando ya está completo.
     let idMapRef: IdMap | undefined;
 
+    const listeners: ListenerRegistry = new Map();
+
     // Batcher: recibe ops del reconciler y las aplica al DOM
     const batcher = createDisplayListBatcher((op) => {
-        applyDisplayOp(op, elementMap, options.handlers ?? {}, container, idMapRef);
+        applyDisplayOp(op, elementMap, options.handlers ?? {}, container, idMapRef, listeners);
     });
 
     // Reconciler compartido — emite ops al batcher
@@ -101,8 +103,9 @@ export function createWebApplier(
     handlers: Record<string, (e?: unknown) => void>,
 ) {
     const elementMap = new Map<number, HTMLElement>();
+    const listeners: ListenerRegistry = new Map();
     const batcher = createDisplayListBatcher((op) => {
-        applyDisplayOp(op, elementMap, handlers, container);
+        applyDisplayOp(op, elementMap, handlers, container, undefined, listeners);
     });
     return {
         emit: (op: DisplayOp) => batcher.emit(op),
@@ -570,12 +573,18 @@ function applyStyle(el: HTMLElement, style: Style): void {
 
 // Aplicador de ops — la única lógica específica del backend web
 
+/** Registro real de listeners por (nodo, evento universal) — R2.2/F13:
+ *  detach-event y delete-node deben poder llamar removeEventListener con
+ *  la función exacta; sin el registro el listener quedaba vivo. */
+type ListenerRegistry = Map<number, Map<string, { domEvent: string; fn: (e: Event) => void }>>;
+
 function applyDisplayOp(
     op: DisplayOp,
     elementMap: Map<number, HTMLElement>,
     handlers: Record<string, (e: Event) => void>,
     container: HTMLElement,
     idMap?: IdMap,
+    listeners?: ListenerRegistry,
 ) {
     switch (op.op) {
         case "create-node": {
@@ -750,6 +759,15 @@ function applyDisplayOp(
         }
         case "delete-node": {
             const el = elementMap.get(op.id);
+            // Purga de listeners del nodo antes de soltar el elemento —
+            // el registry no puede crecer con nodos muertos (F01/F13).
+            const nodeListeners = listeners?.get(op.id);
+            if (el && nodeListeners) {
+                for (const [, entry] of nodeListeners) {
+                    el.removeEventListener(entry.domEvent, entry.fn);
+                }
+            }
+            listeners?.delete(op.id);
             if (el) {
                 // ADR-0023: exit animation — el nodo ya está muerto en el
                 // IR (no llegarán más ops para él); el DOM se difiere:
@@ -799,13 +817,28 @@ function applyDisplayOp(
                 const handler = handlers[op.handler];
                 if (handler) {
                     const domEvent = mapEvent(op.event);
+                    // Idempotente: re-attach del mismo (nodo,evento)
+                    // reemplaza el listener anterior, nunca acumula.
+                    const prev = listeners?.get(op.id)?.get(op.event);
+                    if (prev) el.removeEventListener(prev.domEvent, prev.fn);
                     el.addEventListener(domEvent, handler);
+                    let perNode = listeners?.get(op.id);
+                    if (!perNode) {
+                        perNode = new Map();
+                        listeners?.set(op.id, perNode);
+                    }
+                    perNode.set(op.event, { domEvent, fn: handler });
                 }
             }
             break;
         }
         case "detach-event": {
             const el = elementMap.get(op.id);
+            const entry = listeners?.get(op.id)?.get(op.event);
+            if (el && entry) {
+                el.removeEventListener(entry.domEvent, entry.fn);
+            }
+            listeners?.get(op.id)?.delete(op.event);
             if (el) {
                 el.removeAttribute(`data-elur-event-${op.event}`);
             }
