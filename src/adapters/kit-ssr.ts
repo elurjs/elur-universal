@@ -35,7 +35,7 @@ import {
     renderUniversalBody,
     renderUIResultFragment,
 } from "../ssr/render-page";
-import { serializeNavPayload } from "./ssr-resolver";
+import { escapeJsonForScript, serializeNavPayload } from "./ssr-resolver";
 import type { SSRNavPayload } from "./ssr-resolver";
 import type { ShellDef } from "../router/types";
 
@@ -67,7 +67,7 @@ const STREAM_HEADERS = {
 /** Chunk resuelto: mismo contrato que buildResolvedChunk de kit —
  * template + script que swapea el boundary y dispara elur:rendered. */
 function buildResolvedChunk(boundaryId: string, resolvedHtml: string): string {
-    return `<template id="${boundaryId}-tpl">${resolvedHtml}</template><script>(function(){var t=document.getElementById(${JSON.stringify(boundaryId + "-tpl")});var f=document.getElementById(${JSON.stringify(boundaryId)});if(t&&f){f.replaceWith(t.content.cloneNode(true));}document.dispatchEvent(new CustomEvent("elur:rendered"));})();<\/script>`;
+    return `<template id="${boundaryId}-tpl">${resolvedHtml}</template><script>(function(){var t=document.getElementById(${escapeJsonForScript(JSON.stringify(boundaryId + "-tpl"))});var f=document.getElementById(${escapeJsonForScript(JSON.stringify(boundaryId))});if(t&&f){f.replaceWith(t.content.cloneNode(true));}document.dispatchEvent(new CustomEvent("elur:rendered"));})();<\/script>`;
 }
 
 function buildErrorNotice(): string {
@@ -85,7 +85,7 @@ function extractAppBody(html: string): string | undefined {
 function navScripts(nav: SSRNavPayload, data: unknown): string {
     let out = serializeNavPayload(nav);
     if (data !== undefined) {
-        out += `<script type="application/json" id="elur-data">${JSON.stringify(data)}</script>`;
+        out += `<script type="application/json" id="elur-data">${escapeJsonForScript(JSON.stringify(data))}</script>`;
     }
     return out;
 }
@@ -188,7 +188,7 @@ export async function createUniversalSsrHandler(
                         );
                     } else if (r.kind === "redirect") {
                         send(
-                            `<script>window.location.href=${JSON.stringify(r.url)};<\/script>`,
+                            `<script>window.location.href=${escapeJsonForScript(JSON.stringify(r.url))};<\/script>`,
                         );
                     } else if (r.kind === "kit" && matchRoute(url.pathname, scanned.pages)) {
                         // La página resultó `html`` — render de kit entero
@@ -213,7 +213,7 @@ export async function createUniversalSsrHandler(
                             const loc = res.response.headers.get("Location");
                             if (loc) {
                                 send(
-                                    `<script>window.location.href=${JSON.stringify(loc)};<\/script>`,
+                                    `<script>window.location.href=${escapeJsonForScript(JSON.stringify(loc))};<\/script>`,
                                 );
                             } else {
                                 send(buildResolvedChunk(boundaryId, buildErrorNotice()));
@@ -233,7 +233,7 @@ export async function createUniversalSsrHandler(
                     const msg = err instanceof Error ? err.message : String(err);
                     send(
                         buildResolvedChunk(boundaryId, buildErrorNotice()) +
-                        `<script>console.error(${JSON.stringify(msg)});<\/script>`,
+                        `<script>console.error(${escapeJsonForScript(JSON.stringify(msg))});<\/script>`,
                     );
                 } finally {
                     request.signal?.removeEventListener("abort", onAbort);

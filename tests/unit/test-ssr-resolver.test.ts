@@ -1,6 +1,7 @@
 // SSR resolver + kit bridge — tests
 import { describe, it, expect, beforeEach } from "vitest";
 import { resolveSSR, serializeNavPayload, parseNavPayload } from "../../src/adapters/ssr-resolver";
+import type { SSRNavPayload } from "../../src/adapters/ssr-resolver";
 import { kitRoutesToUniversal } from "../../src/adapters/kit-bridge";
 import { resetEntryCounter } from "../../src/router";
 import type { RouteRecord, ShellDef } from "../../src/router/types";
@@ -98,6 +99,23 @@ describe("SSR payload serialization", () => {
 
     it("parseNavPayload retorna null si no hay payload", () => {
         expect(parseNavPayload("<html>no payload</html>")).toBeNull();
+    });
+
+    it("escapa </script> dentro del payload (F10: sin breakout ni perdida de datos)", () => {
+        const evil = "</script><script>alert(1)</script>";
+        const payload: SSRNavPayload = {
+            stack: [{ id: "e1", path: "/x", url: `/x?a=${evil}` }],
+            current: { path: "/x", url: `/x?a=${evil}`, params: {}, query: { a: evil } },
+            activeShell: null,
+            activeTab: null,
+        };
+        const html = serializeNavPayload(payload);
+        const inner = html
+            .replace(/^.*?id="elur-nav-state">/s, "")
+            .replace(/<\/script>$/, "");
+        expect(inner).not.toContain("</script>");
+        expect(inner).not.toContain("<script");
+        expect(parseNavPayload(html)).toEqual(payload);
     });
 });
 

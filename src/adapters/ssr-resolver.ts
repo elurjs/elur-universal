@@ -107,11 +107,23 @@ export async function resolveSSR(
 }
 
 /**
+ * JSON apto para incrustar dentro de un bloque <script> — sea
+ * application/json o código ejecutable. Escapa `<`, `>`, `&`, U+2028 y
+ * U+2029 como \uXXXX: sigue siendo JSON/JS válido pero el contenido no
+ * puede cerrar el bloque (`</script>`) ni abrir otro. Obligatorio en todo
+ * dato controlado por la URL o por la app (F10).
+ */
+export function escapeJsonForScript(json: string): string {
+    return json.replace(/[<>&\u2028\u2029]/g, (c) =>
+        `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/**
  * Serializa el payload de navegacion para incluirlo en el HTML hidratado.
  * Formato: <script type="application/json" id="elur-nav-state">{...}</script>
  */
 export function serializeNavPayload(payload: SSRNavPayload): string {
-    const json = JSON.stringify(payload);
+    const json = escapeJsonForScript(JSON.stringify(payload));
     return `<script type="application/json" id="elur-nav-state">${json}</script>`;
 }
 
