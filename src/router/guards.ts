@@ -4,6 +4,7 @@
 // Timeout configurable → ElurError('unavailable').
 // Cero plataforma: identico en SSR y Hermes.
 
+import { stringifyQuery } from "./match";
 import type { Guard, GuardResult, RouteMatch, RouteRecord } from "./types";
 // GuardResult se usa via el tipo de retorno de Guard
 
@@ -72,7 +73,7 @@ export async function runGuardChain(
         // { redirect }
         if (typeof result === "object" && "redirect" in result) {
             const url = result.redirect + (result.query
-                ? "?" + new URLSearchParams(result.query).toString()
+                ? "?" + stringifyQuery(result.query)
                 : "");
             return { kind: "redirect", url };
         }

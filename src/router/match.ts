@@ -66,15 +66,33 @@ export function compileRoutes(records: RouteRecord[]): CompiledRoute[] {
         .sort((a, b) => b.specificity - a.specificity);
 }
 
-/** Parsea un query string a un Record<string, string>. */
+/** Parsea un query string a un Record<string, string>.
+ *  DOM-free: sin URLSearchParams (ausente en QuickJS/Hermes embebidos).
+ *  Semantica x-www-form-urlencoded: '+' es espacio, pares sin '=' valen "",
+ *  claves duplicadas conservan el ultimo valor. */
 export function parseQuery(qs: string): Record<string, string> {
     const query: Record<string, string> = {};
     if (!qs) return query;
-    const params = new URLSearchParams(qs);
-    for (const [key, value] of params) {
-        query[key] = value;
+    const s = qs.charCodeAt(0) === 0x3f ? qs.slice(1) : qs;
+    for (const pair of s.split("&")) {
+        if (!pair) continue;
+        const eq = pair.indexOf("=");
+        const rawKey = eq === -1 ? pair : pair.slice(0, eq);
+        const rawVal = eq === -1 ? "" : pair.slice(eq + 1);
+        query[safeDecode(rawKey.replace(/\+/g, " "))] =
+            safeDecode(rawVal.replace(/\+/g, " "));
     }
     return query;
+}
+
+/** Serializa un Record a query string (DOM-free: sin URLSearchParams). */
+export function stringifyQuery(query: Record<string, string>): string {
+    const parts: string[] = [];
+    for (const key of Object.keys(query)) {
+        parts.push(
+            `${encodeURIComponent(key)}=${encodeURIComponent(query[key])}`);
+    }
+    return parts.join("&");
 }
 
 /** Separa una URL en pathname y query string. */

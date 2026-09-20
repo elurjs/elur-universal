@@ -1,6 +1,6 @@
 // Router Universal — Tests del matcher (Capa 1, DOM-free)
 import { describe, it, expect } from "vitest";
-import { compileRoutes, matchUrl, parseQuery, splitUrl } from "../../src/router/match";
+import { compileRoutes, matchUrl, parseQuery, splitUrl, stringifyQuery } from "../../src/router/match";
 import type { RouteRecord } from "../../src/router/types";
 
 const routes: RouteRecord[] = [
@@ -67,6 +67,34 @@ describe("Matcher — query string", () => {
 });
 
 describe("Matcher — utilidades", () => {
+    it("funciona sin URLSearchParams en el global (F08: QuickJS embebido)", () => {
+        const g = globalThis as Record<string, unknown>;
+        const saved = g.URLSearchParams;
+        delete g.URLSearchParams;
+        try {
+            expect(parseQuery("a=1&b=hola+mundo&c=%2Fdeep%2Fx")).toEqual({
+                a: "1", b: "hola mundo", c: "/deep/x",
+            });
+            const match = matchUrl("/items/42?page=3&sort=asc", compiled);
+            expect(match?.params.id).toBe("42");
+            expect(match?.query.page).toBe("3");
+        } finally {
+            g.URLSearchParams = saved;
+        }
+    });
+
+    it("stringifyQuery serializa sin URLSearchParams (F08)", () => {
+        const g = globalThis as Record<string, unknown>;
+        const saved = g.URLSearchParams;
+        delete g.URLSearchParams;
+        try {
+            expect(stringifyQuery({ q: "hola mundo", page: "2" }))
+                .toBe("q=hola%20mundo&page=2");
+        } finally {
+            g.URLSearchParams = saved;
+        }
+    });
+
     it("splitUrl separa pathname y query", () => {
         expect(splitUrl("/items/42?page=3")).toEqual({
             pathname: "/items/42",
