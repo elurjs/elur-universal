@@ -6,6 +6,13 @@
 // Modo hydrate (ADR-0019): durante el replay del stack SSR los commits
 // hacen replaceState — el navegador ya está en la URL correcta y no hay
 // entradas que añadir. `endHydration()` vuelve a pushState normal.
+//
+// R3.7 — popstate navega al DESTINO REAL, no un pop ciego:
+// cada entry lleva `elurIdx` (índice propio monotónico) + `entryId` en
+// history.state. popstate calcula el delta entre el idx aterrizado y el
+// actual → intent `goto` con el entryId destino (cubre forward y go(n)).
+// Un guard que veta → revert() hace history.go(-delta): el navegador
+// vuelve al entry origen CON SU STATE intacto (pushState lo perdería).
 
 import type { HistoryAdapter, RouteEntry } from "../router/types";
 
@@ -20,6 +27,12 @@ type ScrollState = {
     scrollX: number;
     scrollY: number;
     views: Record<string, { x: number; y: number }>;
+};
+
+type ElurHistoryState = {
+    elurIdx?: number;
+    entryId?: string;
+    scroll?: ScrollState;
 };
 
 function captureScroll(): ScrollState {
@@ -45,26 +58,43 @@ export function createWebHistoryAdapter(options: WebHistoryOptions = {}): Histor
     endHydration(): void;
 } {
     let popstateHandler: ((e: PopStateEvent) => void) | null = null;
-    let scrollHandler: (() => void) | null = null;
+    let scrollHandler: ((e: Event) => void) | null = null;
     let hydrating = options.hydrate === true;
+
+    // Índice propio de la entrada actual (elurIdx). El inicial se lee del
+    // state — 0 si la entrada no es nuestra (arranque frío / externa).
+    let myIdx = (window.history.state as ElurHistoryState | null)?.elurIdx ?? 0;
+    // Delta del popstate en curso: idx aterrizado − idx previo. Un veto lo
+    // consume en revert() (history.go(-delta) conserva el state origen).
+    let pendingDelta = 0;
+    // Scroll del entry destino, capturado en popstate ANTES del commit —
+    // onCommit lo restaura cuando el reconciler ya aplicó la pantalla.
+    let pendingRestore: ScrollState | null = null;
 
     return {
         start(emit) {
             popstateHandler = (ev) => {
-                // popstate → intent "back" (el router decide si puede pop)
-                emit({ type: "back" });
-                // Restaurar el scroll del entry destino — su state ya
-                // llevaba su scroll (guardado por el scroll listener).
-                const target = (ev.state as { scroll?: ScrollState } | null)?.scroll;
-                if (target) {
-                    requestAnimationFrame(() => restoreScroll(target));
-                }
+                const st = ev.state as ElurHistoryState | null;
+                const targetIdx = st?.elurIdx;
+                pendingDelta = (targetIdx ?? myIdx - 1) - myIdx;
+                myIdx = targetIdx ?? myIdx + pendingDelta;
+                pendingRestore = st?.scroll ?? null;
+                // goto: el router converge al entry destino real (popTo si
+                // sigue en el stack; push de la URL si fue destruido).
+                emit({
+                    type: "goto",
+                    entryId: st?.entryId,
+                    url: window.location.pathname + window.location.search,
+                });
             };
             window.addEventListener("popstate", popstateHandler);
 
             // El scroll del entry vivo se guarda CONTINUAMENTE en su
             // history.state — al hacer pop, el state del saliente ya lleva
             // su última posición (post-pop history.state es el destino).
+            // capture:true: scroll no burbujea, pero sí atraviesa la fase
+            // de captura — así se captura el scroll de los contenedores
+            // [data-elur-scroll], no solo el de window (R3.7).
             let pending = false;
             scrollHandler = () => {
                 if (pending) return;
@@ -79,27 +109,58 @@ export function createWebHistoryAdapter(options: WebHistoryOptions = {}): Histor
                     );
                 });
             };
-            window.addEventListener("scroll", scrollHandler, { passive: true });
+            window.addEventListener("scroll", scrollHandler,
+                { passive: true, capture: true });
         },
 
         onCommit(entry: RouteEntry, action: "push" | "replace" | "pop") {
             const url = entry.match.url;
-            // Estado inicial del entry nuevo: scroll en 0; el popstate
-            // handler ya guardó el scroll del saliente en su propio state.
-            const state = { entryId: entry.id, scroll: { scrollX: 0, scrollY: 0, views: {} } };
+            const scroll = pendingRestore
+                ?? { scrollX: 0, scrollY: 0, views: {} };
+            pendingDelta = 0;
 
             // Hydrate: el stack SSR se re-siembra — cada commit es un
             // replaceState sobre la URL actual (no añadir al history).
-            if (hydrating || action === "replace" || action === "pop") {
+            // pop/goto: el navegador YA está en la entrada destino —
+            // replaceState actualiza su state sin crear otra.
+            const state: ElurHistoryState = {
+                elurIdx: myIdx,
+                entryId: entry.id,
+                scroll,
+            };
+            if (hydrating || action !== "push") {
                 window.history.replaceState(state, "", url);
             } else {
+                myIdx++;
+                state.elurIdx = myIdx;
                 window.history.pushState(state, "", url);
+            }
+
+            // Restaurar scroll del destino TRAS el commit — el reconciler
+            // aplica la pantalla en este mismo frame (applier por rAF).
+            if (pendingRestore) {
+                const s = pendingRestore;
+                pendingRestore = null;
+                requestAnimationFrame(() => restoreScroll(s));
             }
         },
 
         revert(url: string) {
-            // Un guard rechazo un popstate: restaurar la URL visible
-            window.history.pushState({}, "", url);
+            // Guard vetó un popstate: volver al entry origen por índice —
+            // conserva su history.state (scroll incluido). Sin delta
+            // (veto de un push programático) no hay navegación que
+            // revertir: solo se sincroniza la URL visible.
+            if (pendingDelta !== 0) {
+                const d = pendingDelta;
+                pendingDelta = 0;
+                window.history.go(-d);
+            } else {
+                window.history.replaceState(
+                    (window.history.state ?? {}) as ElurHistoryState,
+                    "",
+                    url,
+                );
+            }
         },
 
         endHydration() {
@@ -112,7 +173,8 @@ export function createWebHistoryAdapter(options: WebHistoryOptions = {}): Histor
                 popstateHandler = null;
             }
             if (scrollHandler) {
-                window.removeEventListener("scroll", scrollHandler);
+                window.removeEventListener("scroll", scrollHandler,
+                    { capture: true } as EventListenerOptions);
                 scrollHandler = null;
             }
         },

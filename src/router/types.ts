@@ -81,8 +81,11 @@ export type NavStatePayload = {
 // Contrato A — HistoryAdapter (la plataforma le HABLA al router)
 
 export type HistoryIntent = {
-    type: "push" | "back";
+    type: "push" | "back" | "goto";
     url?: string;
+    /** goto (R3.7): popstate con índice — id del entry destino en el
+     *  stack (back/forward/go(n) reales, no un pop ciego). */
+    entryId?: string;
 };
 
 export interface HistoryAdapter {

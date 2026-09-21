@@ -38,6 +38,8 @@ export type Router = {
     // Intenciones (mutan signals; nunca llaman al backend)
     push(url: string, opts?: NavigateOptions): Promise<boolean>;
     pop(opts?: NavigateOptions): Promise<boolean>;
+    /** R3.7: salta al entry destino real (popstate con índice). */
+    popTo(entryId: string): boolean;
     replace(url: string, opts?: NavigateOptions): Promise<boolean>;
     setTab(tabId: string): void;
     back(opts?: NavigateOptions): Promise<boolean>;
@@ -317,6 +319,27 @@ export function createRouter(config: RouterConfig): Router {
         return pop(opts);
     }
 
+    /** R3.7: popstate con índice — salta al entry destino real (back,
+     *  forward o go(n) de una vez, no un pop ciego). Devuelve false si el
+     *  entry ya no está en el stack (forward a uno destruido → el caller
+     *  re-navega por URL). */
+    function popTo(entryId: string): boolean {
+        const currentStack = state.stack.value;
+        const idx = currentStack.findIndex((e) => e.id === entryId);
+        if (idx < 0) return false;
+        if (idx === currentStack.length - 1) return true; // ya es top
+        const newStack = currentStack.slice(0, idx + 1);
+        const newCurrent = newStack[newStack.length - 1];
+
+        pendingTransition = undefined;
+        state.stack.value = newStack;
+        state.current.value = newCurrent.match;
+        activateShellForMatch(newCurrent.match);
+        state.restoredState.value = newCurrent.stateSnapshot ?? null;
+        adapter?.onCommit(newCurrent, "pop");
+        return true;
+    }
+
     function setTab(tabId: string): void {
         const shellId = state.activeShell.value;
         if (!shellId) return;
@@ -397,6 +420,21 @@ export function createRouter(config: RouterConfig): Router {
         adj.start((intent) => {
             if (intent.type === "push" && intent.url) {
                 push(intent.url);
+            } else if (intent.type === "goto") {
+                // R3.7: el navegador YA se movió — el router converge al
+                // destino real. Entry vivo en stack → popTo atómico; si no
+                // (forward a entry destruido) → push de la URL aterrizada;
+                // si un guard la veta → revert devuelve el navegador al
+                // origen con su estado intacto (history.go, no pushState).
+                if (intent.entryId && popTo(intent.entryId)) return;
+                if (intent.url) {
+                    void push(intent.url).then((ok) => {
+                        if (!ok) {
+                            const cur = state.current.value;
+                            if (cur) adj.revert(cur.url);
+                        }
+                    });
+                }
             } else if (intent.type === "back") {
                 back();
             }
@@ -427,6 +465,7 @@ export function createRouter(config: RouterConfig): Router {
         restoredState: state.restoredState,
         push,
         pop,
+        popTo,
         replace,
         setTab,
         back,
