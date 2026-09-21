@@ -38,7 +38,30 @@ class ElurRenderer(
     // durante el layout Yoga mientras las ops lo escriben en main.
     private val views = java.util.concurrent.ConcurrentHashMap<Int, View>()
     private val handlers = mutableMapOf<Int, String>()
-    private val imageExecutor = java.util.concurrent.Executors.newCachedThreadPool()
+    /**
+     * R5.5: pool acotado de decode/fetch de imágenes (4 hilos — un cachedThreadPool crecía sin cota
+     * con scroll sostenido).
+     */
+    private val imageExecutor = java.util.concurrent.Executors.newFixedThreadPool(4)
+
+    /**
+     * R5.5: cache LRU por bytes de bitmap (16 MB) — las filas que vuelven a ventana no re-fetchean.
+     */
+    private val imageCache =
+            object : android.util.LruCache<String, android.graphics.Bitmap>(16 * 1024 * 1024) {
+                override fun sizeOf(key: String, value: android.graphics.Bitmap): Int =
+                        value.byteCount
+            }
+
+    /**
+     * R5.5: single-flight — src → lista de (nodeId, view) esperando el mismo fetch/decode. Un src
+     * en vuelo no duplica trabajo.
+     */
+    private val imageInFlight =
+            java.util.concurrent.ConcurrentHashMap<
+                    String,
+                    java.util.concurrent.CopyOnWriteArrayList<
+                            Pair<Int, android.widget.ImageView>>>()
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val exitSpecs = mutableMapOf<Int, org.json.JSONObject>()
     // Screen detachado este frame (remove-child sobre el shell) — la op
@@ -78,6 +101,10 @@ class ElurRenderer(
 
     fun destroy() {
         destroyed = true
+        // R5.5: el executor muere con el renderer — las tareas en cola se
+        // descartan (sus posts a main comprueban `destroyed`/`tag`).
+        imageExecutor.shutdownNow()
+        imageInFlight.clear()
     }
 
     private fun ackCommit(frame: Int) {
@@ -1576,29 +1603,76 @@ class ElurRenderer(
     }
 
     /**
-     * Fetch http(s) en background + decode → bitmap en main thread. `tag` guarda el src pedido: si
-     * el view recibe otro src mientras carga (reconciler update), el bitmap tardío se descarta.
+     * R5.5 — pipeline acotado de imágenes remotas: cache LRU (16 MB por bytes) → hit sirve sin
+     * fetch; single-flight por src (segundo caller se anexa a waiters); decode en pool fijo con
+     * downsampling (inSampleSize a ≤1024px de lado mayor — suficiente para cualquier celda del
+     * feed); cancelación por `view.tag === src` (generation por src) + purge al destroy; error →
+     * placeholder neutro en los views aún ligados.
      */
     private fun loadRemoteImage(id: Int, view: android.widget.ImageView, src: String) {
         view.tag = src
+        imageCache.get(src)?.let { bmp ->
+            view.setImageBitmap(bmp)
+            bridge.requestLeafRemeasure(intArrayOf(id))
+            return
+        }
+        val waiters =
+                java.util.concurrent.CopyOnWriteArrayList<Pair<Int, android.widget.ImageView>>()
+        val prev = imageInFlight.putIfAbsent(src, waiters)
+        if (prev != null) {
+            prev.add(id to view)
+            return
+        }
+        waiters.add(id to view)
         imageExecutor.execute {
             try {
                 val conn = java.net.URL(src).openConnection() as java.net.HttpURLConnection
                 conn.connectTimeout = 10_000
                 conn.readTimeout = 10_000
                 conn.instanceFollowRedirects = true
-                val bmp = conn.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
+                val bytes = conn.inputStream.use { it.readBytes() }
                 conn.disconnect()
+                // Bounds primero → inSampleSize: nunca decodificar a tamaño
+                // nativo completo (un JPEG 4000px en una celda de 52dp).
+                val bounds =
+                        android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                var sample = 1
+                val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+                while (maxSide / (sample * 2) > 1024) sample *= 2
+                val bmp =
+                        android.graphics.BitmapFactory.decodeByteArray(
+                                bytes,
+                                0,
+                                bytes.size,
+                                android.graphics.BitmapFactory.Options().apply {
+                                    inSampleSize = sample
+                                }
+                        )
+                if (bmp != null) imageCache.put(src, bmp)
                 mainHandler.post {
-                    if (view.tag === src) {
-                        view.setImageBitmap(bmp)
-                        // El bitmap llega async — cambia la medida intrínseca
-                        // de la hoja: re-medir para que Yoga emita su tamaño real.
-                        bridge.requestLeafRemeasure(intArrayOf(id))
+                    if (destroyed) return@post
+                    imageInFlight.remove(src)?.forEach { (wid, wview) ->
+                        if (wview.tag === src && bmp != null) {
+                            wview.setImageBitmap(bmp)
+                            // El bitmap llega async — cambia la medida
+                            // intrínseca de la hoja: re-medir para que
+                            // Yoga emita su tamaño real.
+                            bridge.requestLeafRemeasure(intArrayOf(wid))
+                        }
                     }
                 }
             } catch (e: Exception) {
                 Log.e("ElurRenderer", "remote image failed: $src", e)
+                mainHandler.post {
+                    imageInFlight.remove(src)?.forEach { (_, wview) ->
+                        if (wview.tag === src) {
+                            wview.setImageDrawable(
+                                    android.graphics.drawable.ColorDrawable(0xFFE0E0E0.toInt())
+                            )
+                        }
+                    }
+                }
             }
         }
     }

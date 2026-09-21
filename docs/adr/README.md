@@ -38,3 +38,4 @@ maestro §A.3.1.
 | ADR-0032 | commit de navegación con estado autoritativo depth/v/stack (R3.1, DL_ABI v3) | Aceptado (implementado) |
 | ADR-0033 | lista virtual: ventana materializada + feed de scroll normalizado (R5.4, IR v6) | Aceptado (implementado) |
 | ADR-0034 | attach-event con u8 class + strictStyles + Yoga %/auto + matriz de capacidades (R4.6, DL_ABI v4) | Aceptado (implementado) |
+| ADR-0035 | pipeline acotado de imágenes remotas Android: executor fijo + LRU bytes + single-flight + downsampling (R5.5) | Aceptado (implementado — validación en dispositivo pendiente) |
