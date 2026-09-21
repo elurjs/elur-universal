@@ -9,7 +9,7 @@
 // Este módulo NO conoce el DOM ni Android. Solo emite ops via `emit()`.
 // El backend decide qué hacer con cada op.
 
-import { effect, type Signal } from "@elurjs/core/signals";
+import { effect, signal, type Signal } from "@elurjs/core/signals";
 import type { Binding, IRDocument, IRNode, Style } from "../ir/schema";
 import { type DisplayOp, type IdMap, allocId, createIdMap, toId } from "../transport/format";
 
@@ -202,55 +202,141 @@ interface ListDiffOp {
 }
 
 /**
- * Diff de keys: produce ops para ir de oldKeys a newKeys.
+ * Diff de keys minimal — LIS + colocación por ancla (F04).
  *
- * Algoritmo: procesa newKeys de izquierda a derecha. Para cada posición i,
- * si el key esperado no está en la posición i del arreglo actual, lo mueve.
- * Esto garantiza que después de cada op, las posiciones 0..i son correctas
- * y no se vuelven a tocar.
+ * Las keys que NO necesitan moverse son las de la subsecuencia creciente
+ * más larga (LIS) de posiciones antiguas en el orden nuevo — su orden
+ * relativo ya es el final. El resto se coloca explícitamente antes de su
+ * ancla (la key ya procesada a la derecha), procesando newKeys de
+ * derecha a izquierda. Rotación de N items → 1 move; el algoritmo
+ * anterior movía cada posición desalineada (rotación → N-1 moves).
+ *
+ * Las posiciones se simulan sobre `cur` para que cada índice emitido sea
+ * válido en el momento en que el host aplique la op (las ops se aplican
+ * en orden de emisión). Keys duplicadas = identidad ambigua → error.
  */
 function diffKeyed(
     oldKeys: string[],
     newKeys: string[],
     items: any[],
 ): ListDiffOp[] {
-    const oldSet = new Set(oldKeys);
-    const newSet = new Set(newKeys);
     const ops: ListDiffOp[] = [];
 
-    // Arreglo de trabajo: keys actuales en orden (se muta al simular moves)
-    const currentKeys = oldKeys.slice();
-
-    for (let i = 0; i < newKeys.length; i++) {
-        const key = newKeys[i];
-
-        if (!oldSet.has(key)) {
-            // Item nuevo — create + insert en posición i
-            ops.push({ type: "create", key, item: items[i], newIndex: i });
-            // El item nuevo se inserta en i, desplazando el resto
-            currentKeys.splice(i, 0, key);
-        } else if (currentKeys[i] !== key) {
-            // Item existente que necesita moverse a posición i
-            ops.push({ type: "move", key, item: items[i], newIndex: i });
-            // Remover del current y insertar en i
-            const currentIdx = currentKeys.indexOf(key);
-            if (currentIdx >= 0) {
-                currentKeys.splice(currentIdx, 1);
-                currentKeys.splice(i, 0, key);
-            }
+    const newSet = new Set<string>();
+    for (const k of newKeys) {
+        if (!newSet.add(k)) {
+            throw new Error(`[elur] duplicate key "${k}" in keyed list`);
         }
-        // else: noop — ya está en la posición correcta
     }
+    const oldPos = new Map<string, number>();
+    oldKeys.forEach((k, i) => oldPos.set(k, i));
 
-    // Remover items que ya no están
-    for (let i = 0; i < oldKeys.length; i++) {
-        const key = oldKeys[i];
-        if (!newSet.has(key)) {
-            ops.push({ type: "remove", key, newIndex: -1 });
+    // Removes primero: se resuelven por id, sin índice. `cur` simula el
+    // array del host = keys viejas que sobreviven, en su orden actual.
+    const cur: string[] = [];
+    for (const k of oldKeys) {
+        if (newSet.has(k)) cur.push(k);
+        else ops.push({ type: "remove", key: k, newIndex: -1 });
+    }
+    const posOf = new Map<string, number>(cur.map((k, i) => [k, i]));
+
+    // LIS sobre las posiciones antiguas de las keys nuevas presentes
+    // (los creates tienen -1 y nunca son estables).
+    const stable = new Set(lisIndices(newKeys.map((k) => oldPos.get(k) ?? -1)));
+
+    const rebuildPos = () => {
+        posOf.clear();
+        cur.forEach((k, i) => posOf.set(k, i));
+    };
+
+    for (let i = newKeys.length - 1; i >= 0; i--) {
+        const key = newKeys[i];
+        // Ancla = key ya colocada a la derecha (i+1). Su posición actual
+        // en `cur` es donde va el nuevo elemento.
+        const anchorIdx = i + 1 < newKeys.length ? posOf.get(newKeys[i + 1])! : cur.length;
+        const curIdx = posOf.get(key);
+
+        if (curIdx === undefined) {
+            // Item nuevo — create + insert antes del ancla.
+            ops.push({ type: "create", key, item: items[i], newIndex: anchorIdx });
+            cur.splice(anchorIdx, 0, key);
+            rebuildPos();
+            continue;
         }
+
+        // Ya justo antes del ancla (o último sin ancla) → posición
+        // relativa correcta, ninguna op necesaria.
+        if (curIdx === anchorIdx - 1) continue;
+        // Estable (LIS): su orden relativo ya es el final — confiar.
+        if (stable.has(i)) continue;
+
+        // Move: sacar de curIdx e insertar antes del ancla. Tras la
+        // extracción el ancla baja una posición si k estaba antes de ella.
+        const target = curIdx < anchorIdx ? anchorIdx - 1 : anchorIdx;
+        ops.push({ type: "move", key, newIndex: target });
+        cur.splice(curIdx, 1);
+        cur.splice(target, 0, key);
+        rebuildPos();
     }
 
     return ops;
+}
+
+/**
+ * Índices de la subsecuencia estrictamente creciente más larga de
+ * `seq` (las entradas -1 — items nuevos — se ignoran). Patience sort
+ * con reconstrucción de padres. O(n log n).
+ */
+function lisIndices(seq: number[]): number[] {
+    const tails: number[] = [];      // tails[l] = índice en seq del final del mejor LIS de largo l+1
+    const prev = new Int32Array(seq.length).fill(-1);
+    for (let i = 0; i < seq.length; i++) {
+        const v = seq[i];
+        if (v < 0) continue;
+        // binary search: primer l con seq[tails[l]] >= v
+        let lo = 0, hi = tails.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (seq[tails[mid]] < v) lo = mid + 1; else hi = mid;
+        }
+        if (lo > 0) prev[i] = tails[lo - 1];
+        tails[lo] = i;
+    }
+    const out: number[] = [];
+    for (let i = tails.length - 1, cur = tails[tails.length - 1]; i >= 0; i--, cur = prev[cur]) {
+        out[i] = cur;
+    }
+    return out;
+}
+
+/**
+ * CONTRATO F04/R5.2 — keys duplicadas son error de programación: la
+ * identidad keyed exige unicidad. Política determinista: gana la
+ * PRIMERA ocurrencia, las siguientes se descartan del render y se
+ * reportan vía `console.warn` una vez por pasada de diff (guarded —
+ * en motores sin console no-op). Se valida en render inicial y en cada
+ * update, sobre el array completo (no incremental) para que una key
+ * reinsertada tras ser removida no cuente como duplicada.
+ */
+function dedupeKeys(items: any[], keys: string[]): { items: any[]; keys: string[] } {
+    const seen = new Set<string>();
+    const dups: string[] = [];
+    const outItems: any[] = [];
+    const outKeys: string[] = [];
+    for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (seen.has(k)) {
+            if (dups.indexOf(k) === -1) dups.push(k);
+            continue;
+        }
+        seen.add(k);
+        outItems.push(items[i]);
+        outKeys.push(k);
+    }
+    if (dups.length && typeof console !== "undefined" && typeof console.warn === "function") {
+        console.warn(`[elur] keys duplicadas en lista keyed (primera ocurrencia gana): ${dups.join(", ")}`);
+    }
+    return { items: outItems, keys: outKeys };
 }
 
 /** Renderiza una lista keyed: render inicial + suscripción reactiva con diff. */
@@ -269,10 +355,19 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
 
     const keyFn = ctx.keyFns[keyFnName] ?? ((item: any) => String(item.id ?? item.key ?? item));
 
-    // Estado inicial de la lista
-    const initialItems = (itemsSignal.value as any[]) ?? [];
-    const initialKeys = initialItems.map(keyFn);
+    // Estado inicial de la lista (keys validadas — F04/R5.2)
+    const initialRaw = (itemsSignal.value as any[]) ?? [];
+    const initial = dedupeKeys(initialRaw, initialRaw.map(keyFn));
+    const initialItems = initial.items;
+    const initialKeys = initial.keys;
     const keyToId = new Map<string, number>();
+    // key → {item, signals por campo} — para refrescar datos cuando la
+    // key sobrevive con otro objeto (F04). Solo template-mode; las filas
+    // factory cierran sobre su item en closures — misma key no refresca.
+    const keyToItem = new Map<string, {
+        item: unknown;
+        fields?: Record<string, Signal<unknown>>;
+    }>();
 
     const state = { keys: initialKeys, keyToId };
     ctx.listState.set(listId, state);
@@ -283,30 +378,36 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
         const key = initialKeys[i];
         const itemTempId = ++ctx.listItemCounter;
         // renderListItem retorna el ID real asignado por toId()
-        const actualId = renderListItem(renderItemTemplate, itemTempId, listId, i, item, ctx);
-        keyToId.set(key, actualId);
-        trackChild(ctx, listId, actualId);
+        const rendered = renderListItem(renderItemTemplate, itemTempId, listId, i, item, ctx);
+        keyToId.set(key, rendered.id);
+        keyToItem.set(key, { item, fields: rendered.fields });
+        trackChild(ctx, listId, rendered.id);
     }
 
     // Suscripción reactiva: cuando el signal cambia, hacer diff
     const dispose = effect(() => {
-        const newItems = (itemsSignal!.value as any[]) ?? [];
-        const newKeys = newItems.map(keyFn);
+        const rawItems = (itemsSignal!.value as any[]) ?? [];
+        const deduped = dedupeKeys(rawItems, rawItems.map(keyFn));
+        const newItems = deduped.items;
+        const newKeys = deduped.keys;
         const oldKeys = state.keys;
+        const oldSet = new Set(oldKeys);
 
         const diffOps = diffKeyed(oldKeys, newKeys, newItems);
 
         for (const op of diffOps) {
             if (op.type === "create") {
                 const itemTempId = ++ctx.listItemCounter;
-                const actualId = renderListItem(renderItemTemplate, itemTempId, listId, op.newIndex, op.item, ctx);
-                state.keyToId.set(op.key, actualId);
-                trackChild(ctx, listId, actualId);
+                const rendered = renderListItem(renderItemTemplate, itemTempId, listId, op.newIndex, op.item, ctx);
+                state.keyToId.set(op.key, rendered.id);
+                keyToItem.set(op.key, { item: op.item, fields: rendered.fields });
+                trackChild(ctx, listId, rendered.id);
             } else if (op.type === "remove") {
                 const itemId = state.keyToId.get(op.key);
                 if (itemId !== undefined) {
                     ctx.emit({ op: "remove-child", parentId: listId, childId: itemId });
                     state.keyToId.delete(op.key);
+                    keyToItem.delete(op.key);
                     // El item salió del modelo: destruir su subárbol —
                     // effects, handlers, worklets e ids (F01).
                     destroySubtree(itemId, ctx);
@@ -320,6 +421,26 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
             // noop: no hacer nada
         }
 
+        // Refresh por key (F04): misma key + objeto distinto → copiar los
+        // valores nuevos a los signals de la fila — conserva identidad,
+        // handlers y estado local (foco) sin recrear el subárbol.
+        for (let i = 0; i < newKeys.length; i++) {
+            const key = newKeys[i];
+            if (!oldSet.has(key)) continue;            // recién creado
+            const rec = keyToItem.get(key);
+            const newItem = newItems[i];
+            if (!rec || !rec.fields || rec.item === newItem) continue;
+            rec.item = newItem;
+            if (newItem && typeof newItem === "object") {
+                for (const [field, sig] of Object.entries(rec.fields)) {
+                    const v = (newItem as Record<string, unknown>)[field];
+                    // Un signal nuevo en el item aporta su valor actual;
+                    // la fila conserva SU signal (la suscripción viva).
+                    sig.value = isSignalLike(v) ? v.value : v;
+                }
+            }
+        }
+
         state.keys = newKeys;
     });
     addDispose(ctx, listId, dispose);
@@ -330,7 +451,9 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
  *  - factory(item) → UIResult: cada fila renderiza su propio ui`` — sus
  *    signals se mergean al scope y sus handlers al registry compartido,
  *    así un @press de la fila cierra sobre el item real.
- *  Retorna el ID real del nodo raíz del item. */
+ *  Retorna el ID real del nodo raíz del item y, en template-mode, los
+ *  signals por campo — el diff los usa para refrescar datos cuando la
+ *  key sobrevive con otro objeto (F04). */
 function renderListItem(
     template: IRNode | ((item: unknown) => {
         document: IRDocument;
@@ -342,11 +465,12 @@ function renderListItem(
     index: number,
     item: any,
     ctx: ReconcilerContext,
-): number {
+): { id: number; fields?: Record<string, Signal<unknown>> } {
     const savedSignals = ctx.signals;
 
     let root: IRNode;
     let factoryHandlers: string[] | undefined;
+    let itemFields: Record<string, Signal<unknown>> | undefined;
     if (typeof template === "function") {
         const result = template(item);
         ctx.signals = { ...ctx.signals, ...result.signals };
@@ -356,17 +480,19 @@ function renderListItem(
         }
         root = result.document.root;
     } else {
-        // itemSignals: campos del item → signals por nombre (los signals
-        // reales dentro del item pasan directo — updates por campo fluyen)
-        const itemSignals: Record<string, Signal<unknown>> = {};
+        // itemSignals: campos del item → signals REALES por nombre (F04 —
+        // antes eran {value} falsos: no eran reactivos y no se podían
+        // refrescar). Un signal del propio item pasa directo — sus
+        // updates por campo fluyen a la fila.
+        itemFields = {};
         if (item && typeof item === "object") {
             for (const [key, value] of Object.entries(item)) {
-                itemSignals[key] = isSignalLike(value)
+                itemFields[key] = isSignalLike(value)
                     ? (value as Signal<unknown>)
-                    : ({ value } as Signal<unknown>);
+                    : signal(value);
             }
         }
-        ctx.signals = { ...ctx.signals, ...itemSignals };
+        ctx.signals = { ...ctx.signals, ...itemFields };
         root = template;
     }
 
@@ -374,7 +500,7 @@ function renderListItem(
     const actualId = renderNode(rootWithId, parentId, index, ctx);
     if (factoryHandlers?.length) ctx.nodeHandlers.set(actualId, factoryHandlers);
     ctx.signals = savedSignals;
-    return actualId;
+    return { id: actualId, fields: itemFields };
 }
 
 function isSignalLike(v: unknown): v is Signal<unknown> {
@@ -522,7 +648,8 @@ function renderNode(
         ctx.emit({ op: "update-text", id, value: node.text });
     } else if (node.text && typeof node.text === "object") {
         // Valor inicial (render pass)
-        ctx.emit({ op: "update-text", id, value: resolveText(node.text, ctx.signals) });
+        const initial = resolveText(node.text, ctx.signals);
+        ctx.emit({ op: "update-text", id, value: initial });
 
         // Suscripción reactiva (update pass)
         // ADR-0002: el effect ejecuta síncrono y emite, pero NO flushea.
@@ -530,17 +657,26 @@ function renderNode(
         // `scope` captura el mapa activo al renderizar — en items de lista
         // `ctx.signals` vuelve al scope padre al terminar renderListItem y
         // el effect no encontraría las signals del item.
+        //
+        // UN solo effect por nodo de texto (F04): con M bindings se
+        // creaban M effects y cada uno re-emitía el texto COMPLETO — un
+        // batch() que cambiaba 2 signals producía 2 update-text idénticas.
+        // El effect se suscribe a todas las signals referenciadas (batch
+        // lo corre una vez por flush) y solo emite si el valor resuelto
+        // cambió respecto al último emitido.
         const scope = ctx.signals;
         const referenced = collectReferencedSignals(node.text.binding);
-        for (const sigName of referenced) {
-            const sig = scope[sigName];
-            if (sig) {
-                const dispose = effect(() => {
-                    sig.value; // suscribirse
-                    ctx.emit({ op: "update-text", id, value: resolveText(node.text, scope) });
-                });
-                addDispose(ctx, id, dispose);
-            }
+        if (referenced.length > 0) {
+            let last = initial;
+            const dispose = effect(() => {
+                for (const name of referenced) scope[name]?.value; // suscribirse
+                const v = resolveText(node.text, scope);
+                if (v !== last) {
+                    last = v;
+                    ctx.emit({ op: "update-text", id, value: v });
+                }
+            });
+            addDispose(ctx, id, dispose);
         }
     }
 

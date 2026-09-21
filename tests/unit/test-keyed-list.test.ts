@@ -9,7 +9,7 @@
 // Usa el reconciler compartido con signals reales de @elurjs/core.
 
 import { describe, it, expect } from "vitest";
-import { signal } from "@elurjs/core/signals";
+import { signal, batch } from "@elurjs/core/signals";
 import { createReconciler } from "../../src/reconciler/reconciler";
 import { ui } from "../../src/ir/ui";
 import type { IRDocument } from "../../src/ir/schema";
@@ -152,12 +152,15 @@ describe("PoC 0.7.2 — Reconciler keyed diff", () => {
         const createOps = batcher.ops.filter((o) => o.op === "create-node");
         const moveOps = batcher.ops.filter((o) => o.op === "move-child");
 
-        // 1 remove-child para el row del item "b"
-        // (el text dentro del row se remueve implícitamente al detach el row)
+        // 1 remove-child para el row del item "b" + cascada delete-node
+        // (F01: remove = destroy, no detach). El diff minimal (F04) no
+        // emite move para "c": tras remover b, [a,c] ya está en orden —
+        // el algoritmo anterior emitía un move-child espurio.
         expect(removeOps.length).toBe(1);
         expect(createOps.length).toBe(0);
-        // "c" se desplazó de index 2 a index 1 → 1 move-child
-        expect(moveOps.length).toBe(1);
+        const deleteOps = batcher.ops.filter((o) => o.op === "delete-node");
+        expect(deleteOps.length).toBe(2);   // row + text del item "b"
+        expect(moveOps.length).toBe(0);
     });
 
     it("Move 1 item (reorder) → 1 move-child", () => {
@@ -409,5 +412,192 @@ describe("R1.4 — asignador de ids monotónico", () => {
         }
 
         rec.dispose();
+    });
+
+    it("F04: rotación de N keys una posición → exactamente 1 move-child", () => {
+        const N = 50;
+        const items = signal(
+            Array.from({ length: N }, (_, i) => ({ id: `k${i}`, label: `L${i}` })),
+        );
+        const batcher = createBatcher();
+        const rec = createReconciler({
+            ir: createListIR(),
+            signals: { items },
+            emit: batcher.emit,
+            keyFns: { itemKey },
+        });
+        batcher.clear();
+
+        // Rotar [k0..kN-1] → [k1..kN-1,k0]: mínimo = 1 move (k0 al final).
+        // El diff indexOf/splice producía N-1 moves.
+        const arr = items.value.slice();
+        arr.push(arr.shift()!);
+        items.value = arr;
+
+        const moves = batcher.ops.filter((o) => o.op === "move-child");
+        expect(moves.length).toBe(1);
+        expect(batcher.ops.filter((o) => o.op === "create-node")).toHaveLength(0);
+        expect(batcher.ops.filter((o) => o.op === "remove-child")).toHaveLength(0);
+        rec.dispose();
+    });
+
+    it("F04: misma key + nueva data refresca la fila sin recrearla", () => {
+        const items = signal([{ id: "a", label: "before" }]);
+        const batcher = createBatcher();
+        const rec = createReconciler({
+            ir: createListIR(),
+            signals: { items },
+            emit: batcher.emit,
+            keyFns: { itemKey },
+        });
+        batcher.clear();
+
+        // Mismo id, label distinto — el diff producía noop y el texto
+        // quedaba "before". Debe refrescar el binding sin create/destroy.
+        items.value = [{ id: "a", label: "after" }];
+
+        const updates = batcher.ops.filter(
+            (o) => o.op === "update-text" && (o as { value: string }).value === "after",
+        );
+        expect(updates.length).toBe(1);
+        expect(batcher.ops.filter((o) => o.op === "create-node")).toHaveLength(0);
+        expect(batcher.ops.filter((o) => o.op === "remove-child")).toHaveLength(0);
+        rec.dispose();
+    });
+
+    it("F01/F04: ninguna op se emite hacia ids destruidos", () => {
+        const shared = signal("s0");
+        const items = signal([{ id: "a", label: "A" }]);
+        const batcher = createBatcher();
+
+        // Fila con texto que combina el signal compartido y el del item:
+        // si el effect no se dispose al destruir, mutar `shared` emitiría
+        // update-text hacia un id muerto.
+        const ir: IRDocument = {
+            irVersion: 2,
+            root: {
+                id: "root", type: "column",
+                children: [{
+                    id: "l", type: "column",
+                    list: {
+                        items: { kind: "signal", signal: "items" },
+                        keyFn: "itemKey",
+                        renderItem: {
+                            type: "row",
+                            children: [{
+                                type: "text",
+                                text: {
+                                    binding: {
+                                        kind: "template",
+                                        parts: ["", "-", ""],
+                                        expressions: [
+                                            { signal: "shared" },
+                                            { signal: "label" },
+                                        ],
+                                    },
+                                    initial: "",
+                                },
+                            }],
+                        },
+                    },
+                }],
+            },
+            handlers: {},
+        };
+
+        createReconciler({
+            ir,
+            signals: { items, shared },
+            emit: batcher.emit,
+            keyFns: { itemKey },
+        });
+
+        const destroyedIds = new Set<number>();
+        batcher.clear();
+        items.value = [];   // destruye la fila "a"
+        for (const op of batcher.ops) {
+            if (op.op === "delete-node") destroyedIds.add(op.id);
+            if (op.op === "remove-child") destroyedIds.add(op.childId);
+        }
+
+        batcher.clear();
+        shared.value = "s1";   // no debe emitir nada hacia ids muertos
+        for (const op of batcher.ops) {
+            const id = (op as { id?: number }).id;
+            if (id !== undefined) {
+                expect(destroyedIds.has(id)).toBe(false);
+            }
+            if (op.op === "remove-child" || op.op === "insert-child" || op.op === "move-child") {
+                expect(destroyedIds.has(op.childId)).toBe(false);
+            }
+        }
+    });
+
+    it("F04/R5.2: keys duplicadas → primera ocurrencia gana + warn", () => {
+        const items = signal([
+            { id: "a", label: "A1" },
+            { id: "b", label: "B" },
+            { id: "a", label: "A2" },   // duplicada — se descarta
+        ]);
+        const batcher = createBatcher();
+        const warnings: string[] = [];
+        const origWarn = console.warn;
+        console.warn = (m: unknown) => { warnings.push(String(m)); };
+
+        try {
+            createReconciler({
+                ir: createListIR(),
+                signals: { items },
+                emit: batcher.emit,
+                keyFns: { itemKey },
+            });
+        } finally {
+            console.warn = origWarn;
+        }
+
+        const rows = batcher.ops.filter((o) => o.op === "create-node" && o.type === "row");
+        expect(rows.length).toBe(2);                    // solo A1 y B — A2 descartado
+        // Warn una vez por pasada de diff (render inicial + primera del effect).
+        expect(warnings.length).toBeGreaterThanOrEqual(1);
+        expect(warnings[0]).toContain("a");
+    });
+
+    it("F04: texto con 2 signals en batch() emite una sola op final", () => {
+        const a = signal("a0");
+        const b = signal("b0");
+        const batcher = createBatcher();
+
+        const ir: IRDocument = {
+            irVersion: 2,
+            root: {
+                id: "root", type: "column",
+                children: [{
+                    id: "t", type: "text",
+                    text: {
+                        binding: {
+                            kind: "template",
+                            parts: ["", "+", ""],
+                            expressions: [{ signal: "a" }, { signal: "b" }],
+                        },
+                        initial: "",
+                    },
+                }],
+            },
+            handlers: {},
+        };
+
+        createReconciler({ ir, signals: { a, b }, emit: batcher.emit });
+        batcher.clear();
+
+        // batch(): ambas cambian juntas — un effect por signal emitía
+        // DOS update-text idénticos del texto completo.
+        batch(() => {
+            a.value = "a1";
+            b.value = "b1";
+        });
+
+        const texts = batcher.ops.filter((o) => o.op === "update-text");
+        expect(texts).toHaveLength(1);
+        expect((texts[0] as { value: string }).value).toBe("a1+b1");
     });
 });
