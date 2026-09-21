@@ -12,7 +12,7 @@
 // vive en el reconciler.
 
 import { type Signal } from "@elurjs/core/signals";
-import type { IRDocument, Style } from "../../ir/schema";
+import type { IRDocument, ListItemFactory, Style } from "../../ir/schema";
 import { type DisplayOp, type IdMap, type TransitionSpec } from "../../transport/format";
 import { createDisplayListBatcher } from "./batcher";
 import { createReconciler } from "../../reconciler/reconciler";
@@ -26,6 +26,8 @@ export interface RenderOptions {
     handlers?: Record<string, (e: Event) => void>;
     /** Funciones extractoras de keys para listas keyed */
     keyFns?: Record<string, (item: any) => string>;
+    /** ADR-0037 — factories de repeat() por id (IR serializable). */
+    factories?: Record<string, ListItemFactory>;
 }
 
 // Props CSS que no llevan "px"
@@ -61,6 +63,7 @@ export function renderIR(options: RenderOptions) {
         signals: options.signals ?? {},
         emit: (op) => batcher.emit(op),
         keyFns: options.keyFns ?? {},
+        factories: options.factories,
     });
 
     // Ahora el idMap está completo

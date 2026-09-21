@@ -45,5 +45,7 @@ if ("router" in app) {
         ir: app.document,
         signals: app.signals,
         handlers: app.handlers,
+        keyFns: "keyFns" in app ? app.keyFns : undefined,
+        factories: "factories" in app ? app.factories : undefined,
     });
 }

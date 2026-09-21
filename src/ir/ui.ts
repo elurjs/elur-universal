@@ -49,6 +49,12 @@ export type UIResult = {
     handlers: Record<string, (e?: unknown) => void>;
     /** Extractores de key para listas `repeat` (reconciler options.keyFns). */
     keyFns?: Record<string, (item: any) => string>;
+    /**
+     * ADR-0037 — factories de `repeat()` por id (`list.renderItem: "f<N>"`).
+     * Los closures son runtime — el IR queda serializable (el documento
+     * lleva solo el id; el reconciler resuelve via options.factories).
+     */
+    factories?: Record<string, ListItemFactory>;
 };
 
 // Detección de UIResult (nested ui`` — composición de layouts, SSR)
@@ -74,6 +80,7 @@ function isSignal(v: unknown): v is Signal<unknown> {
 let globalHN = 0;
 let globalSN = 0;
 let globalKN = 0;
+let globalFN = 0;
 
 // Envoltura de handlers continuous (§6.3.3): la instala animations/
 // (coalesceContinuous) — ir/ no puede importar capas superiores. Si
@@ -89,6 +96,7 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
     const signals: Record<string, Signal<unknown>> = {};
     const handlers: Record<string, (e?: unknown) => void> = {};
     const keyFns: Record<string, (item: any) => string> = {};
+    const factories: Record<string, ListItemFactory> = {};
     const docHandlers: Record<string, HandlerDescriptor> = {};
 
     const regSignal = (sig: Signal<unknown>): string => {
@@ -244,6 +252,7 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
             Object.assign(handlers, v.handlers);
             Object.assign(docHandlers, v.document.handlers ?? {});
             if (v.keyFns) Object.assign(keyFns, v.keyFns);
+            if (v.factories) Object.assign(factories, v.factories);
         } else if (
             v && typeof v === "object" &&
             typeof (v as IRNode).type === "string"
@@ -264,6 +273,9 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
                     };
                 }
                 keyFns[child.list!.keyFn] = meta.keyFn;
+                // ADR-0037: la factory viaja en __repeat hasta la
+                // interpolación — el IR queda con solo su id.
+                factories[child.list!.renderItem as string] = meta.factory;
                 delete child.__repeat;
             }
             (cur().children ??= []).push(child);
@@ -382,6 +394,7 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
         signals,
         handlers,
         keyFns: Object.keys(keyFns).length > 0 ? keyFns : undefined,
+        factories: Object.keys(factories).length > 0 ? factories : undefined,
     };
 }
 
@@ -397,6 +410,9 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
 type RepeatMeta = {
     items: Signal<unknown>;
     keyFn: (item: any) => string;
+    /** ADR-0037 — closure de renderItem (runtime); en el IR viaja solo
+     *  su id — se registra en UIResult.factories al interpolar. */
+    factory: ListItemFactory;
     /** ADR-0033 — feed de scroll {y,vh} de lista virtual; se registra
      *  como signal nombrada al interpolar el nodo en ui``. */
     scrollSig?: Signal<{ y: number; vh: number }>;
@@ -421,7 +437,9 @@ export function repeat<T>(opts: {
         list: {
             items: { kind: "signal", signal: "" },   // se rellena al insertar
             keyFn: `k${globalKN++}`,
-            renderItem: opts.render as ListItemFactory,
+            // ADR-0037: id serializable — la función vive en
+            // __repeat.factory → UIResult.factories al interpolar.
+            renderItem: `f${globalFN++}`,
             poolSize: opts.poolSize,
             virtual: opts.virtual
                 ? { rowHeight: opts.virtual.rowHeight, overscan: opts.virtual.overscan }
@@ -431,6 +449,7 @@ export function repeat<T>(opts: {
     node.__repeat = {
         items: opts.items as Signal<unknown>,
         keyFn: opts.key,
+        factory: opts.render as ListItemFactory,
         scrollSig: opts.virtual?.scroll,
     };
     return node;

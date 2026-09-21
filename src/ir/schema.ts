@@ -4,7 +4,7 @@
 import type { Signal } from "@elurjs/core/signals";
 
 /** Versión del contrato IR. Bumpear con cada cambio de schema (ADR). */
-export const IR_VERSION = 6;
+export const IR_VERSION = 7;
 
 export type IRDocument = {
     irVersion: number;                                  // siempre presente; == IR_VERSION
@@ -48,10 +48,14 @@ export type IRNode = {
     list?: {
         items: Binding;                                 // signal/computed que retorna el array
         keyFn: string;                                  // ref a handler (key extractor)
-        /** Template estático (itemSignals merge) o factory por item
-         *  (ADR-0014: cada item produce su propio UIResult → sus handlers
-         *  y signals cierran sobre el item real). */
-        renderItem: IRNode | ListItemFactory;
+        /** Template estático (itemSignals merge) o id de factory
+         *  (ADR-0014 + ADR-0037/F12: la función NO vive en el IR —
+         *  `repeat()` emite un id `"f<N>"` y registra la closure en
+         *  `UIResult.factories`; el reconciler la resuelve por
+         *  `options.factories[id]`. Así `IRDocument` es serializable:
+         *  JSON round-trip conserva la referencia; los closures son
+         *  runtime, nunca wire). */
+        renderItem: IRNode | string;
         /** ADR-0031 — pool LRU acotado de filas removidas. 0/ausente =
          *  destroy directo (contrato F01). N>0: al salir del modelo la
          *  fila se detiene (remove-child ya emitido) y se aparca; si la

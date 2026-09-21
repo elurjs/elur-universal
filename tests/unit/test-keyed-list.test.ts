@@ -301,6 +301,7 @@ describe("Lista factory: scope de signals por fila", () => {
             ir: res.document,
             signals: res.signals,
             keyFns: res.keyFns,
+            factories: res.factories,
             emit: (o) => ops.push(o),
         });
 
@@ -330,11 +331,7 @@ describe("F01 — items removidos liberan effects y handlers", () => {
                     list: {
                         items: { kind: "signal", signal: "items" },
                         keyFn: "k",
-                        renderItem: (item: unknown) => ui`
-                            <row><text>${shared}</text>
-                            <button @press=${() => (item as { id: string }).id}>
-                                <text>x</text>
-                            </button></row>`,
+                        renderItem: "f1",
                     },
                 }],
             },
@@ -346,6 +343,13 @@ describe("F01 — items removidos liberan effects y handlers", () => {
             signals: { items },
             emit: batcher.emit,
             keyFns: { k: (i: { id: string }) => i.id },
+            factories: {
+                f1: (item: unknown) => ui`
+                    <row><text>${shared}</text>
+                    <button @press=${() => (item as { id: string }).id}>
+                        <text>x</text>
+                    </button></row>`,
+            },
             handlers: handlerRegistry,
         });
 
@@ -382,7 +386,7 @@ describe("R1.4 — asignador de ids monotónico", () => {
                         list: {
                             items: { kind: "signal", signal: "items" },
                             keyFn: "k",
-                            renderItem: () => ui`<row><text>x</text></row>`,
+                            renderItem: "f1",
                         },
                     }],
                 },
@@ -391,6 +395,7 @@ describe("R1.4 — asignador de ids monotónico", () => {
             signals: { items },
             emit: batcher.emit,
             keyFns: { k: (i: { id: string }) => i.id },
+            factories: { f1: () => ui`<row><text>x</text></row>` },
         });
 
         const used = new Set(

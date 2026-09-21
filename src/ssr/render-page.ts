@@ -66,6 +66,7 @@ export function renderUIResultFragment(result: UIResult): string {
         idPrefix: "",
         handlers: {},
         keyFns: result.keyFns,
+        factories: result.factories,
     });
     const rootId = reconciler.rootId;
     reconciler.dispose();
@@ -205,6 +206,7 @@ export async function renderUniversalBody(opts: {
                 idPrefix: top.id + ":",
                 handlers,
                 keyFns: result.keyFns,
+                factories: result.factories,
             });
             try {
                 const rootId = reconciler.rootId;

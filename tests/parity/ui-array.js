@@ -28,5 +28,23 @@ var mixed = ui(["<column>", "</column>"], [ui(["<text>a</text>"], []), extra, ui
 assert(mixed.document.root.children.length === 3, "array mixto → 3 hijos");
 assert(mixed.document.root.children[1].id === "extra", "IRNode conserva id");
 
+// ADR-0037: repeat() emite renderItem = id serializable; el closure vive
+// en result.factories — JSON round-trip conserva la referencia.
+var items = signal([{ id: "a" }]);
+var rep = ui(["<column>", "</column>"], [repeat({
+    items: items,
+    key: function (it) { return it.id; },
+    render: function (it) { return ui(["<row><text>x</text></row>"], []); },
+})]);
+var repList = rep.document.root.children[0];
+assert(repList.type === "list", "repeat produce nodo list");
+assert(typeof repList.list.renderItem === "string",
+    "renderItem es id serializable (no función), got " + typeof repList.list.renderItem);
+assert(typeof rep.factories[repList.list.renderItem] === "function",
+    "factory registrada en result.factories por id");
+var roundTrip = JSON.parse(JSON.stringify(rep.document));
+assert(roundTrip.root.children[0].list.renderItem === repList.list.renderItem,
+    "round-trip JSON conserva renderItem (IR serializable)");
+
 console.log("ui-array: " + passed + " passed, " + failed + " failed");
 if (failed > 0) throw new Error("parity failed");

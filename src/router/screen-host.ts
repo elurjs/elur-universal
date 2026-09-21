@@ -210,6 +210,7 @@ export function createScreenHost(opts: {
             idPrefix: entry.id + ":",
             handlers,
             keyFns: uiResult.keyFns,
+            factories: uiResult.factories,
         });
         return { entry, reconciler, rootId: reconciler.rootId };
     }

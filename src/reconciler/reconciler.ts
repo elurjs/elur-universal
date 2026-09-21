@@ -13,7 +13,8 @@ import { effect, signal, type Signal } from "@elurjs/core/signals";
 import { EVENT_DEFAULT_CLASS } from "../ir/events";
 import {
     STRICT_FLEXBOX_KEYS,
-    type Binding, type IRDocument, type IRNode, type Style,
+    type Binding, type IRDocument, type IRNode, type ListItemFactory,
+    type Style,
 } from "../ir/schema";
 import { type DisplayOp, type IdMap, allocId, createIdMap, toId } from "../transport/format";
 
@@ -25,6 +26,9 @@ export interface ReconcilerOptions {
     emit: (op: DisplayOp) => void;
     /** Funciones extractoras de keys para listas keyed */
     keyFns?: Record<string, (item: any) => string>;
+    /** ADR-0037 — factories de `repeat()` por id: `list.renderItem`
+     *  es `"f<N>"` en el IR serializable; aquí vive el closure. */
+    factories?: Record<string, ListItemFactory>;
     /** Registry compartido de handlers — las listas con renderItem-factory
      *  (ADR-0014) mergean los handlers de cada fila aquí. */
     handlers?: Record<string, (e?: unknown) => void>;
@@ -137,6 +141,8 @@ interface ReconcilerContext {
     nodeIrIds: Map<number, string>;
     /** keyFn handlers: extraen key de un item */
     keyFns: Record<string, (item: any) => string>;
+    /** factories de repeat() por id (ADR-0037) */
+    factories: Record<string, ListItemFactory>;
     /** registry compartido de handlers (list-factory mergea por fila) */
     handlers?: Record<string, (e?: unknown) => void>;
     /** prefijo de claves en idMap (ScreenHost: entryId) */
@@ -476,7 +482,19 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
     const listDef = node.list!;
     const itemsBinding = listDef.items;
     const keyFnName = listDef.keyFn;
-    const renderItemTemplate = listDef.renderItem;
+    // ADR-0037: renderItem puede ser id de factory — el closure vive en
+    // options.factories (el IR solo lleva el id → serializable).
+    const rt = listDef.renderItem;
+    const renderItemTemplate =
+        typeof rt === "string" ? ctx.factories[rt] : rt;
+    if (!renderItemTemplate) {
+        if (typeof console !== "undefined" && console.error) {
+            console.error(
+                `[elur] list.renderItem '${String(rt)}' sin factory ` +
+                `registrada (options.factories)`);
+        }
+        return;
+    }
 
     // Obtener el signal de items
     let itemsSignal: Signal<any[]> | undefined;
@@ -995,6 +1013,7 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         nodeHandlers: new Map(),
         nodeIrIds: new Map(),
         keyFns: options.keyFns ?? {},
+        factories: options.factories ?? {},
         handlers: options.handlers,
         idPrefix: options.idPrefix ?? "",
         listState: new Map(),

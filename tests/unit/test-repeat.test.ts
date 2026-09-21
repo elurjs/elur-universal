@@ -37,7 +37,15 @@ describe("repeat()", () => {
         const { result } = makeList(tasks);
         const list = result.document.root.children![0];
         expect(list.type).toBe("list");
-        expect(typeof list.list!.renderItem).toBe("function");
+        // ADR-0037: renderItem es un id serializable — la factory vive
+        // en result.factories (el documento no transporta closures).
+        expect(typeof list.list!.renderItem).toBe("string");
+        expect(result.factories![list.list!.renderItem as string])
+            .toBeTypeOf("function");
+        // El documento es serializable: round-trip conserva la ref.
+        const rt = JSON.parse(JSON.stringify(result.document));
+        expect(rt.root.children[0].list.renderItem)
+            .toBe(list.list!.renderItem);
         // items binding apunta a un signal registrado en el result
         const items = list.list!.items;
         const sigName = items.kind === "signal" || items.kind === "computed"
@@ -59,6 +67,7 @@ describe("repeat()", () => {
             ir: result.document,
             signals: result.signals,
             keyFns: result.keyFns,
+            factories: result.factories,
             handlers,
             emit: (op) => ops.push(op),
         });
@@ -84,6 +93,7 @@ describe("repeat()", () => {
             ir: result.document,
             signals: result.signals,
             keyFns: result.keyFns,
+            factories: result.factories,
             handlers: {},
             emit: (op) => ops.push(op),
         });

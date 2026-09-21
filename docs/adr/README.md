@@ -40,3 +40,4 @@ maestro §A.3.1.
 | ADR-0034 | attach-event con u8 class + strictStyles + Yoga %/auto + matriz de capacidades (R4.6, DL_ABI v4) | Aceptado (implementado) |
 | ADR-0035 | pipeline acotado de imágenes remotas Android: executor fijo + LRU bytes + single-flight + downsampling (R5.5) | Aceptado (implementado — validación en dispositivo pendiente) |
 | ADR-0036 | data por entry en SPA: `dataUrl` consume el SSR una vez + `loadData` hook + endpoint `/__elur-js/data` (R3.6) | Aceptado (implementado) |
+| ADR-0037 | IR serializable: `renderItem` por id + `UIResult.factories` runtime (F12, IR v7) | Aceptado (implementado) |
