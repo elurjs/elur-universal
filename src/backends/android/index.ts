@@ -6,14 +6,18 @@
 //
 // Contrato con el lado nativo (elurBridge.cpp):
 //   JS → nativo:  ElurBridge.flush(json)        — Display List JSON por frame
-//                 ElurBridge.flushBinary(bytes) — Display List binario (ABI v2)
+//                 ElurBridge.flushBinary(bytes) — Display List binario (ABI v3)
 //                 ElurBridge.flushOps(f, ops)   — P1-ENC: encode nativo + apply
+//                 ElurBridge.requestFrame()     — frame source (Choreographer)
 //   nativo → JS:  __elurCallHandler(name)          — evento discreto
 //                 __elurCallHandlerWithString(n,v) — evento con payload (input)
 //                 __elurFlush()                    — pide flush pendiente
 //                 __elur_commit_ack (payload=frame) — ack de commit aplicado
-//   frames:       ElurBridge.requestFrame() → nativo postea un callback de
-//                 Choreographer one-shot → __elurCallHandler("__elur_frame")
+//                 __elur_frame                     — callback de frame
+//   CONTRATO R3.4: el bundle embebido solo puede consultar estos nombres —
+//   el resto del host object no es API. Fuera de ElurBridge: Promise,
+//   Date.now, JSON, parseInt, console.* (warn/error), setTimeout opcional
+//   (guards declaran timeout ausente si falta). Nada de DOM/URL/fetch.
 //                 → tick del WorkletRunner (ADR-0025 MainThreadRunner).
 //
 // R2.3/R2.4/R2.5 — outbound lane:

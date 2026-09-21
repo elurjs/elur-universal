@@ -150,3 +150,48 @@ describe("R2.4/R2.5 — outbound: latest-wins continuo + cota + métricas", () =
         expect(host.metrics().pendingAcks).toBe(1);
     });
 });
+
+describe("R3.4 — contrato de APIs del runtime embebido", () => {
+    it("el host solo consulta la superficie declarada de ElurBridge", () => {
+        // Inventario (header de backends/android/index.ts): el bundle solo
+        // puede leer estos nombres del host object. Un acceso fuera del
+        // contrato (typo, API nueva sin declarar) lanza — el runtime no
+        // depende de APIs extra del host.
+        const declared = new Set(["flushOps", "flushBinary", "flush", "requestFrame"]);
+        const inner = makeBridge();
+        const strict = new Proxy(inner, {
+            get(t, p) {
+                if (p in t) return (t as Record<string | symbol, unknown>)[p];
+                if (declared.has(p as string)) return undefined;
+                throw new Error(`ElurBridge.${String(p)} fuera del contrato`);
+            },
+        });
+        (globalThis as { ElurBridge?: unknown }).ElurBridge = strict;
+
+        const host = createEmbeddedHost({});
+        host.emit({ op: "create-node", id: 1, type: "row" });
+        host.emit({ op: "update-text", id: 1, value: "hola" });
+        strict.fireFrame();
+
+        expect(strict.flushCalls).toHaveLength(1);
+        expect(strict.flushCalls[0].ops).toHaveLength(2);
+
+        // Superficie nativa→JS instalada por el host
+        expect(typeof (globalThis as Record<string, unknown>).__elurCallHandler).toBe("function");
+        expect(typeof (globalThis as Record<string, unknown>).__elurCallHandlerWithString).toBe("function");
+        expect(typeof (globalThis as Record<string, unknown>).__elurFlush).toBe("function");
+    });
+
+    it("bridge mínimo (solo flush, sin requestFrame/flushOps) funciona", async () => {
+        const jsonFlushes: string[] = [];
+        (globalThis as { ElurBridge?: unknown }).ElurBridge = {
+            flush(json: string) { jsonFlushes.push(json); },
+        };
+        const host = createEmbeddedHost({});
+        host.emit({ op: "create-node", id: 1, type: "row" });
+        await tick();   // sin requestFrame → fallback microtask
+        expect(jsonFlushes).toHaveLength(1);
+        const frame = JSON.parse(jsonFlushes[0]) as { frame: number; ops: DisplayOp[] };
+        expect(frame.ops).toEqual([{ op: "create-node", id: 1, type: "row" }]);
+    });
+});
