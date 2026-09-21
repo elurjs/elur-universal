@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { createIdMap, toId } from "../../src/transport/format";
-import { STRICT_FLEXBOX_KEYS } from "../../src/ir/schema";
+import { IR_VERSION, STRICT_FLEXBOX_KEYS } from "../../src/ir/schema";
 import type { IRDocument } from "../../src/ir/schema";
 import irJson from "../fixtures/counter.ir.json";
 
@@ -122,7 +122,7 @@ describe("strictStyles (R4.6)", () => {
             createReconciler({
                 strictStyles: true,
                 ir: {
-                    irVersion: 6,
+                    irVersion: IR_VERSION,
                     root: {
                         id: "root", type: "column",
                         style: { gap: 8, bogusKey: 1, otroInventado: "x" } as never,
@@ -146,7 +146,7 @@ describe("strictStyles (R4.6)", () => {
         const ops: { op: string; style?: Record<string, unknown> }[] = [];
         createReconciler({
             ir: {
-                irVersion: 6,
+                irVersion: IR_VERSION,
                 root: {
                     id: "root", type: "column",
                     style: { gap: 8, futureKey: 1 } as never,

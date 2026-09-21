@@ -21,6 +21,7 @@
     "src",
     "cli",
     "tests",
-    "examples"
+    "examples",
+    "targets"
   ]
 }

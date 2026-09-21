@@ -12,14 +12,14 @@ import { describe, it, expect } from "vitest";
 import { signal, batch } from "@elurjs/core/signals";
 import { createReconciler } from "../../src/reconciler/reconciler";
 import { ui } from "../../src/ir/ui";
-import type { IRDocument } from "../../src/ir/schema";
+import { IR_VERSION, type IRDocument } from "../../src/ir/schema";
 import type { DisplayOp } from "../../src/transport/format";
 
 // Helpers
 
 function createListIR(): IRDocument {
     return {
-        irVersion: 2,
+        irVersion: IR_VERSION,
         root: {
             id: "root",
             type: "column",
@@ -321,7 +321,7 @@ describe("F01 — items removidos liberan effects y handlers", () => {
         const batcher = createBatcher();
 
         const ir: IRDocument = {
-            irVersion: 2,
+            irVersion: IR_VERSION,
             root: {
                 id: "root",
                 type: "column",
@@ -378,7 +378,7 @@ describe("R1.4 — asignador de ids monotónico", () => {
         const batcher = createBatcher();
         const rec = createReconciler({
             ir: {
-                irVersion: 2,
+                irVersion: IR_VERSION,
                 root: {
                     id: "root", type: "column",
                     children: [{
@@ -479,7 +479,7 @@ describe("R1.4 — asignador de ids monotónico", () => {
         // si el effect no se dispose al destruir, mutar `shared` emitiría
         // update-text hacia un id muerto.
         const ir: IRDocument = {
-            irVersion: 2,
+            irVersion: IR_VERSION,
             root: {
                 id: "root", type: "column",
                 children: [{
@@ -573,7 +573,7 @@ describe("R1.4 — asignador de ids monotónico", () => {
         const batcher = createBatcher();
 
         const ir: IRDocument = {
-            irVersion: 2,
+            irVersion: IR_VERSION,
             root: {
                 id: "root", type: "column",
                 children: [{

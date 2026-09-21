@@ -3,10 +3,10 @@
 
 import { renderIR, createWebApplier, attachSwipeBack } from "../../src/backends/web";
 import { createWebHistoryAdapter } from "../../src/adapters/web-history";
-import { createScreenHost } from "../../src/router/screen-host";
+import { createScreenHost, type AppResult } from "../../src/router/screen-host";
 import { createApp } from "../../examples/app";
 
-const app = createApp();
+const app: AppResult = createApp();
 const container = document.getElementById("root")!;
 
 if ("router" in app) {
@@ -45,7 +45,7 @@ if ("router" in app) {
         ir: app.document,
         signals: app.signals,
         handlers: app.handlers,
-        keyFns: "keyFns" in app ? app.keyFns : undefined,
-        factories: "factories" in app ? app.factories : undefined,
+        keyFns: app.keyFns,
+        factories: app.factories,
     });
 }

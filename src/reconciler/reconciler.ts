@@ -12,6 +12,7 @@
 import { effect, signal, type Signal } from "@elurjs/core/signals";
 import { EVENT_DEFAULT_CLASS } from "../ir/events";
 import {
+    IR_VERSION,
     STRICT_FLEXBOX_KEYS,
     type Binding, type IRDocument, type IRNode, type ListItemFactory,
     type Style,
@@ -58,6 +59,16 @@ export interface ReconcilerHandle {
     moveNode: (nodeId: string, parentId: string, index: number) => void;
     /** Dispose de todos los effects (al destruir la pantalla/subárbol). */
     dispose: () => void;
+    /**
+     * Destroy CON emisión: delete-node postorder por cada nodo vivo del
+     * subárbol + dispose completo de scopes. El backend libera el
+     * elemento real de cada descendiente, no solo el root (V02).
+     * Idempotente; usar cuando el modelo muere (no para detach).
+     */
+    destroy: () => void;
+    /** Registra un cleanup en el scope raíz — muere con esta instancia
+     *  (ScreenCtx.onCleanup lo cablea para effects/recursos de factory). */
+    onDispose: (fn: () => void) => void;
     /** Contadores de recursos vivos (R1.6) — nodos, listas, worklets,
      *  entradas de idMap y effects aproximados activos. */
     metrics: () => {
@@ -78,6 +89,8 @@ export interface ReconcilerHandle {
  * Todo effect, handler, worklet, entrada de idMap y estado de lista se
  * registra en el scope del nodo que lo creó y muere con él.
  * `dispose()`: recursivo postorder, idempotente, se desliga del padre.
+ * Un disposer que lanza NO aborta el resto — el cleanup es completo y
+ * el primer error se relanza al final (aislamiento de errores, V03).
  * `addDispose` sobre un scope ya dispuesto ejecuta el dispose al
  * instante — un recurso no puede quedar registrado en un scope muerto.
  */
@@ -107,12 +120,22 @@ export class Scope {
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true;
-        for (const c of [...this.children]) c.dispose();
+        let firstError: unknown;
+        let hasError = false;
+        const capture = (fn: () => void) => {
+            try {
+                fn();
+            } catch (e) {
+                if (!hasError) { hasError = true; firstError = e; }
+            }
+        };
+        for (const c of [...this.children]) capture(() => c.dispose());
         this.children.clear();
-        for (const d of this.disposes) d();
+        for (const d of this.disposes) capture(d);
         this.disposes.length = 0;
         this.parent?.children.delete(this);
         this.parent = undefined;
+        if (hasError) throw firstError;
     }
 
     /** Recursos vivos registrados en el subárbol (métricas R1.6). */
@@ -325,6 +348,116 @@ interface ListDiffOp {
  * válido en el momento en que el host aplique la op (las ops se aplican
  * en orden de emisión). Keys duplicadas = identidad ambigua → error.
  */
+// Treap implícito para la simulación del array del host (V06): rank,
+// insert y remove por posición en O(log n). El array + rebuildPos por op
+// anterior era O(n) por movimiento — O(n²) en reversas/rotaciones. El
+// recorrido in-order del treap = orden actual de los hijos en el host.
+// Prioridades deterministas por contador — Math.random no forma parte de
+// la superficie de APIs declarada para el runtime embebido (R3.4).
+
+interface TreapNode {
+    key: string;
+    pri: number;
+    size: number;
+    l: TreapNode | undefined;
+    r: TreapNode | undefined;
+    p: TreapNode | undefined;
+}
+
+function treapSize(n: TreapNode | undefined): number { return n?.size ?? 0; }
+function treapPull(n: TreapNode): void {
+    n.size = 1 + treapSize(n.l) + treapSize(n.r);
+}
+function treapSetL(n: TreapNode, c: TreapNode | undefined): void {
+    n.l = c; if (c) c.p = n;
+}
+function treapSetR(n: TreapNode, c: TreapNode | undefined): void {
+    n.r = c; if (c) c.p = n;
+}
+
+/** Prioridad pseudoaleatoria determinista (SplitMix sobre contador). */
+function makePriGen(): () => number {
+    let s = 0;
+    return () => {
+        let x = (s += 0x9e3779b9) >>> 0;
+        x = Math.imul(x ^ (x >>> 16), 0x21f0aaad) >>> 0;
+        x = Math.imul(x ^ (x >>> 15), 0x735a2d97) >>> 0;
+        return (x ^ (x >>> 15)) >>> 0;
+    };
+}
+
+/** Merge por prioridad; todo-a precede a todo-b en in-order. El root
+ *  devuelto sale con p=undefined (los callers fijan el padre real). */
+function treapMerge(a: TreapNode | undefined, b: TreapNode | undefined): TreapNode | undefined {
+    let r: TreapNode | undefined;
+    if (!a) r = b;
+    else if (!b) r = a;
+    else if (a.pri <= b.pri) {
+        treapSetR(a, treapMerge(a.r, b));
+        treapPull(a);
+        r = a;
+    } else {
+        treapSetL(b, treapMerge(a, b.l));
+        treapPull(b);
+        r = b;
+    }
+    if (r) r.p = undefined;
+    return r;
+}
+
+/** Split por tamaño: [primeros k en in-order, resto]. */
+function treapSplit(
+    n: TreapNode | undefined, k: number,
+): [TreapNode | undefined, TreapNode | undefined] {
+    if (!n) return [undefined, undefined];
+    if (treapSize(n.l) >= k) {
+        const [a, b] = treapSplit(n.l, k);
+        treapSetL(n, b);
+        treapPull(n);
+        n.p = undefined;
+        if (a) a.p = undefined;
+        return [a, n];
+    }
+    const [a, b] = treapSplit(n.r, k - treapSize(n.l) - 1);
+    treapSetR(n, a);
+    treapPull(n);
+    n.p = undefined;
+    if (b) b.p = undefined;
+    return [n, b];
+}
+
+/** Posición in-order del nodo (0-based) — O(log n) por punteros a padre. */
+function treapRank(n: TreapNode): number {
+    let r = treapSize(n.l);
+    while (n.p) {
+        if (n.p.r === n) r += treapSize(n.p.l) + 1;
+        n = n.p;
+    }
+    return r;
+}
+
+/** Inserta el nodo en la posición in-order `idx`; devuelve la raíz. */
+function treapInsert(
+    root: TreapNode | undefined, n: TreapNode, idx: number,
+): TreapNode | undefined {
+    const [a, b] = treapSplit(root, idx);
+    return treapMerge(treapMerge(a, n), b);
+}
+
+/** Quita el nodo del árbol (merge de sus hijos en su lugar); devuelve raíz. */
+function treapRemove(n: TreapNode): TreapNode | undefined {
+    const m = treapMerge(n.l, n.r);
+    const p = n.p;
+    n.l = n.r = n.p = undefined;
+    if (m) m.p = p;
+    if (!p) return m;
+    if (p.l === n) p.l = m; else p.r = m;
+    let a: TreapNode = p;
+    while (a.p) { treapPull(a); a = a.p; }
+    treapPull(a);
+    return a;
+}
+
 function diffKeyed(
     oldKeys: string[],
     newKeys: string[],
@@ -341,52 +474,67 @@ function diffKeyed(
     const oldPos = new Map<string, number>();
     oldKeys.forEach((k, i) => oldPos.set(k, i));
 
-    // Removes primero: se resuelven por id, sin índice. `cur` simula el
+    // Removes primero: se resuelven por id, sin índice. El treap simula el
     // array del host = keys viejas que sobreviven, en su orden actual.
-    const cur: string[] = [];
+    let root: TreapNode | undefined;
+    let size = 0;
+    const nodeOf = new Map<string, TreapNode>();
+    const nextPri = makePriGen();
     for (const k of oldKeys) {
-        if (newSet.has(k)) cur.push(k);
-        else ops.push({ type: "remove", key: k, newIndex: -1 });
+        if (newSet.has(k)) {
+            const n: TreapNode = {
+                key: k, pri: nextPri(), size: 1,
+                l: undefined, r: undefined, p: undefined,
+            };
+            nodeOf.set(k, n);
+            root = treapMerge(root, n);
+            size++;
+        } else {
+            ops.push({ type: "remove", key: k, newIndex: -1 });
+        }
     }
-    const posOf = new Map<string, number>(cur.map((k, i) => [k, i]));
 
     // LIS sobre las posiciones antiguas de las keys nuevas presentes
     // (los creates tienen -1 y nunca son estables).
     const stable = new Set(lisIndices(newKeys.map((k) => oldPos.get(k) ?? -1)));
 
-    const rebuildPos = () => {
-        posOf.clear();
-        cur.forEach((k, i) => posOf.set(k, i));
-    };
-
     for (let i = newKeys.length - 1; i >= 0; i--) {
         const key = newKeys[i];
         // Ancla = key ya colocada a la derecha (i+1). Su posición actual
-        // en `cur` es donde va el nuevo elemento.
-        const anchorIdx = i + 1 < newKeys.length ? posOf.get(newKeys[i + 1])! : cur.length;
-        const curIdx = posOf.get(key);
+        // es donde va el elemento procesado.
+        const anchor = i + 1 < newKeys.length
+            ? nodeOf.get(newKeys[i + 1])
+            : undefined;
+        const anchorRank = anchor ? treapRank(anchor) : size;
+        const node = nodeOf.get(key);
 
-        if (curIdx === undefined) {
+        if (!node) {
             // Item nuevo — create + insert antes del ancla.
-            ops.push({ type: "create", key, item: items[i], newIndex: anchorIdx });
-            cur.splice(anchorIdx, 0, key);
-            rebuildPos();
+            const n: TreapNode = {
+                key, pri: nextPri(), size: 1,
+                l: undefined, r: undefined, p: undefined,
+            };
+            nodeOf.set(key, n);
+            root = treapInsert(root, n, anchorRank);
+            size++;
+            ops.push({ type: "create", key, item: items[i], newIndex: anchorRank });
             continue;
         }
 
         // Ya justo antes del ancla (o último sin ancla) → posición
         // relativa correcta, ninguna op necesaria.
-        if (curIdx === anchorIdx - 1) continue;
+        if (treapRank(node) === anchorRank - 1) continue;
         // Estable (LIS): su orden relativo ya es el final — confiar.
         if (stable.has(i)) continue;
 
-        // Move: sacar de curIdx e insertar antes del ancla. Tras la
-        // extracción el ancla baja una posición si k estaba antes de ella.
-        const target = curIdx < anchorIdx ? anchorIdx - 1 : anchorIdx;
+        // Move: extraer y reinsertar antes del ancla. El índice emitido
+        // es el rank del ancla tras la extracción.
+        root = treapRemove(node);
+        size--;
+        const target = anchor ? treapRank(anchor) : size;
+        root = treapInsert(root, node, target);
+        size++;
         ops.push({ type: "move", key, newIndex: target });
-        cur.splice(curIdx, 1);
-        cur.splice(target, 0, key);
-        rebuildPos();
     }
 
     return ops;
@@ -417,6 +565,26 @@ function lisIndices(seq: number[]): number[] {
         out[i] = cur;
     }
     return out;
+}
+
+/** Igualdad superficial de items para decidir refresh vs recreate en
+ *  factory-mode (V05): campos por `===`; un campo Signal se compara por
+ *  `.value` (el item nuevo puede traer un signal equivalente). */
+function sameShallowItem(a: unknown, b: unknown): boolean {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+    const ka = Object.keys(a as object);
+    const kb = Object.keys(b as object);
+    if (ka.length !== kb.length) return false;
+    for (const k of ka) {
+        const va = (a as Record<string, unknown>)[k];
+        const vb = (b as Record<string, unknown>)[k];
+        if (va === vb) continue;
+        if (isSignalLike(va) && va.value === (isSignalLike(vb) ? vb.value : vb)) continue;
+        if (isSignalLike(vb) && vb.value === va) continue;
+        return false;
+    }
+    return true;
 }
 
 /** Copia los campos de un item nuevo a los signals de la fila (F04).
@@ -488,12 +656,12 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
     const renderItemTemplate =
         typeof rt === "string" ? ctx.factories[rt] : rt;
     if (!renderItemTemplate) {
-        if (typeof console !== "undefined" && console.error) {
-            console.error(
-                `[elur] list.renderItem '${String(rt)}' sin factory ` +
-                `registrada (options.factories)`);
-        }
-        return;
+        // Factory id sin closure registrado = bug de composición (el IR
+        // llegó sin su registry). Fallar temprano — una lista vacía
+        // silenciosa es más difícil de diagnosticar que el throw (V05).
+        throw new Error(
+            `[elur] list.renderItem '${String(rt)}' sin factory ` +
+            `registrada (options.factories)`);
     }
 
     // Obtener el signal de items
@@ -668,7 +836,10 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
                     ctx.emit({ op: "remove-child", parentId: listId, childId: itemId });
                     keyTop.delete(op.key);
                     const rec = keyToItem.get(op.key);
-                    if (poolSize > 0 && rec) {
+                    // Pool solo en template-mode: una fila factory cierra
+                    // sobre su item — reattach sin refresh dejaría el
+                    // objeto viejo vivo en el closure (V05).
+                    if (poolSize > 0 && rec && rec.fields) {
                         // Aparcar (detach ya emitido arriba). Reinsertar en
                         // el Map mantiene el orden LRU = último uso.
                         pool.set(op.key, { id: itemId, item: rec.item, fields: rec.fields });
@@ -706,9 +877,31 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
             if (!oldSet.has(key)) continue;            // recién creado/reattach
             const rec = keyToItem.get(key);
             const newItem = newItems[i];
-            if (!rec || !rec.fields || rec.item === newItem) continue;
+            if (!rec || rec.item === newItem) continue;
+            const prevItem = rec.item;
             rec.item = newItem;
-            refreshRowFields(rec.fields, newItem);
+            if (rec.fields) {
+                refreshRowFields(rec.fields, newItem);
+            } else if (!sameShallowItem(prevItem, newItem)) {
+                // Factory-mode (V05): la fila cerró sobre el item viejo
+                // en sus closures — no hay signals por campo que
+                // refrescar. Objeto con contenido distinto = dominio
+                // distinto: recrear la fila en su posición (delete
+                // postorder + create + insert en i, ya colocada por el
+                // diff). Contenido igual → conservar la fila intacta.
+                const oldId = state.keyToId.get(key);
+                if (oldId !== undefined) {
+                    ctx.emit({ op: "remove-child", parentId: listId, childId: oldId });
+                    destroySubtree(oldId, ctx);
+                }
+                const itemTempId = ++ctx.listItemCounter;
+                const rendered = renderListItem(
+                    renderItemTemplate, itemTempId, listId, i, newItem, ctx);
+                state.keyToId.set(key, rendered.id);
+                keyToItem.set(key, { item: newItem, fields: rendered.fields });
+                trackChild(ctx, listId, rendered.id);
+                keyTop.delete(key);   // geometría virtual → reemitir
+            }
         }
 
         if (virt) emitWindowGeometry(newKeys, wStart, rawItems.length);
@@ -726,11 +919,7 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
  *  signals por campo — el diff los usa para refrescar datos cuando la
  *  key sobrevive con otro objeto (F04). */
 function renderListItem(
-    template: IRNode | ((item: unknown) => {
-        document: IRDocument;
-        signals: Record<string, Signal<unknown>>;
-        handlers: Record<string, (e?: unknown) => void>;
-    }),
+    template: IRNode | ListItemFactory,
     itemTempId: number,
     parentId: number,
     index: number,
@@ -738,6 +927,8 @@ function renderListItem(
     ctx: ReconcilerContext,
 ): { id: number; fields?: Record<string, Signal<unknown>> } {
     const savedSignals = ctx.signals;
+    const savedKeyFns = ctx.keyFns;
+    const savedFactories = ctx.factories;
 
     let root: IRNode;
     let factoryHandlers: string[] | undefined;
@@ -745,6 +936,11 @@ function renderListItem(
     if (typeof template === "function") {
         const result = template(item);
         ctx.signals = { ...ctx.signals, ...result.signals };
+        // Registries por fila con save/restore (como ctx.signals): un
+        // repeat() anidado dentro de la fila resuelve SUS factories y
+        // keyFns aquí, sin contaminar el scope de las demás filas (V05).
+        if (result.keyFns) ctx.keyFns = { ...ctx.keyFns, ...result.keyFns };
+        if (result.factories) ctx.factories = { ...ctx.factories, ...result.factories };
         if (ctx.handlers) {
             factoryHandlers = Object.keys(result.handlers);
             Object.assign(ctx.handlers, result.handlers);
@@ -771,6 +967,8 @@ function renderListItem(
     const actualId = renderNode(rootWithId, parentId, index, ctx);
     if (factoryHandlers?.length) ctx.nodeHandlers.set(actualId, factoryHandlers);
     ctx.signals = savedSignals;
+    ctx.keyFns = savedKeyFns;
+    ctx.factories = savedFactories;
     return { id: actualId, fields: itemFields };
 }
 
@@ -1003,6 +1201,14 @@ function renderNode(
 // Entry point
 
 export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
+    // Contrato A.4: irVersion siempre presente e == IR_VERSION. Un IR de
+    // otra versión es ininterpretable — rechazo explícito, no best-effort.
+    if (options.ir?.irVersion !== IR_VERSION) {
+        throw new Error(
+            `[elur] irVersion=${String(options.ir?.irVersion)} no soportada ` +
+            `(runtime IR_VERSION=${IR_VERSION})`,
+        );
+    }
     const ctx: ReconcilerContext = {
         signals: options.signals,
         emit: options.emit,
@@ -1044,6 +1250,23 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
             ctx.nodeIrIds.clear();
             ctx.listState.clear();
         },
+
+        destroy: () => {
+            // Teardown con emisión (V02): delete-node postorder por cada
+            // nodo vivo — el aplicador suelta el elemento real de cada
+            // descendiente. destroySubtree disposes los scopes por nodo;
+            // rootScope (onDispose/cleanups fuera de nodo) se disposes
+            // después — no cuelga del árbol de nodos.
+            if (rootId >= 0) destroySubtree(rootId, ctx);
+            ctx.rootScope.dispose();
+            ctx.nodeScope.clear();
+            ctx.nodeParents.clear();
+            ctx.nodeHandlers.clear();
+            ctx.nodeIrIds.clear();
+            ctx.listState.clear();
+        },
+
+        onDispose: (fn) => ctx.rootScope.addDispose(fn),
 
         /** Métricas vivas del reconciler (R1.6) — para tests e invariantes. */
         metrics: () => ({

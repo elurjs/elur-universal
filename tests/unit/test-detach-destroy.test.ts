@@ -11,13 +11,13 @@
 
 import { describe, it, expect } from "vitest";
 import { renderIR } from "../../src/backends/web";
-import type { IRDocument } from "../../src/ir/schema";
+import { IR_VERSION, type IRDocument } from "../../src/ir/schema";
 
 // Helper: crear un IR mínimo con un nodo detachable
 
 function createTestIR(): IRDocument {
     return {
-        irVersion: 2,
+        irVersion: IR_VERSION,
         root: {
             id: "root",
             type: "column",

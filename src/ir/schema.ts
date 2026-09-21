@@ -89,11 +89,15 @@ export type IRNode = {
 };
 
 /** Factory por item de lista (ADR-0014). Estructuralmente idéntica al
- *  resultado de ui`` — no importamos UIResult para evitar ciclo con ui.ts. */
+ *  resultado de ui`` — no importamos UIResult para evitar ciclo con ui.ts.
+ *  `keyFns`/`factories` opcionales: un ui`` anidado con repeat() dentro de
+ *  la fila los aporta — el reconciler los mergea al scope de la fila. */
 export type ListItemFactory = (item: unknown) => {
     document: IRDocument;
     signals: Record<string, Signal<unknown>>;
     handlers: Record<string, (e?: unknown) => void>;
+    keyFns?: Record<string, (item: any) => string>;
+    factories?: Record<string, ListItemFactory>;
 };
 
 // Vocabulario de nodos — las ~12 primitivas del MVP (§17 Fase 1).

@@ -9,7 +9,7 @@
 import { describe, it, expect } from "vitest";
 import { signal } from "@elurjs/core/signals";
 import { createReconciler } from "../../src/reconciler/reconciler";
-import type { IRDocument } from "../../src/ir/schema";
+import { IR_VERSION, type IRDocument } from "../../src/ir/schema";
 import type { DisplayOp } from "../../src/transport/format";
 
 function createBatcher() {
@@ -23,7 +23,7 @@ function createBatcher() {
 
 function listIR(extraRootText = false): IRDocument {
     return {
-        irVersion: 2,
+        irVersion: IR_VERSION,
         root: {
             id: "root",
             type: "column",

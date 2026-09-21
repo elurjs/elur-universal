@@ -62,6 +62,8 @@ export interface EmbeddedHost {
         coalescedOps: number;
         droppedContinuous: number;
         emittedOps: number;
+        /** Frames cuyo flush se difirió al próximo ack (backpressure). */
+        deferredByAck: number;
     };
     /**
      * R7.3 — versiones del contrato que este runtime publica: el host
@@ -77,10 +79,15 @@ export interface EmbeddedHost {
     };
 }
 
-/** Cota del lane outbound (R2.4): ops continuas nuevas por encima se
- *  dropean (latest-wins no alcanza a claves no vistas). Estructurales
- *  y discretos NUNCA se descartan — son semántica, no señal. */
+/** Cota del lane outbound (R2.4/V04): al alcanzarla se hace commit
+ *  anticipado — NUNCA se descarta una op (update-* es estado final,
+ *  no una muestra prescindible). */
 const MAX_PENDING = 8192;
+/** Commits en vuelo sin ack tolerados (V04): por encima el lane difiere
+ *  el flush al próximo ack — el runnable queue del host no crece sin
+ *  límite. Solo aplica si el host demostró soportar acks; el escape por
+ *  overflow (MAX_PENDING) impide deadlock si los acks se detienen. */
+const MAX_IN_FLIGHT = 4;
 
 /** Ops coalescibles por (op,id): valores continuos — style/props/text.
  *  Structural y eventos discretos quedan fuera por diseño. */
@@ -130,11 +137,18 @@ export function createEmbeddedHost(
 
     // R2.4/R2.5 — estado del lane outbound
     const pendingKeys = new Map<string, number>(); // mergeableKey → índice
+    // V04 — barrera de coalescing: una op continua solo puede fusionarse
+    // con otra pendiente si NO hay ops no-coalescibles entre medias (un
+    // attach-event entre dos update-props del mismo nodo separa las
+    // fusiones — mergear a través reordenaría props antes del attach).
+    let barrier = 0;
     let lastAcked = 0;                             // commitId confirmado por el host
+    let ackSeen = false;                           // el host soporta acks (R2.3)
     let coalescedOps = 0;
     let droppedContinuous = 0;
     let emittedOps = 0;
     let maxDepth = 0;
+    let deferredByAck = 0;                         // frames diferidos por stall
 
     const bridge = (): NativeBridge | undefined =>
         (globalThis as { ElurBridge?: NativeBridge }).ElurBridge;
@@ -146,21 +160,26 @@ export function createEmbeddedHost(
             const key = mergeableKey(op);
             if (key !== undefined) {
                 const at = pendingKeys.get(key);
-                if (at !== undefined) {
+                if (at !== undefined && at >= barrier) {
                     mergeInto(pending[at], op);
                     coalescedOps++;
-                } else if (pending.length >= MAX_PENDING) {
-                    // Cota de cola: continua sin slot → descartada (R2.4).
-                    // Estructural/discreto jamás entra por esta rama.
-                    droppedContinuous++;
                 } else {
+                    // Tras una barrera la misma clave es una op NUEVA —
+                    // apunta el mapa a la copia posterior.
                     pendingKeys.set(key, pending.length);
                     pending.push(op);
                 }
             } else {
                 pending.push(op);
+                barrier = pending.length;  // esta op es barrera de merge
             }
             emittedOps++;
+            // Overflow (V04): commit anticipado en vez de descartar — la
+            // op ya está dentro; el estado final no se pierde jamás.
+            if (pending.length >= MAX_PENDING) {
+                flushScheduled = false;
+                host.flush();
+            }
             if (pending.length > maxDepth) maxDepth = pending.length;
             // CONTRATO F02: el commit ocurre en la frontera de frame —
             // requestFrame postea un callback de Choreographer (__elur_frame)
@@ -185,6 +204,7 @@ export function createEmbeddedHost(
             const ops = pending;
             pending = [];
             pendingKeys.clear();
+            barrier = 0;
             const b = bridge();
             // Binario ABI v2 default (ADR-0008/0015). P1-ENC: si el bridge
             // expone flushOps, encode+apply en C++ sin ArrayBuffer intermedio.
@@ -200,7 +220,10 @@ export function createEmbeddedHost(
             // R2.3: ack de commit aplicado por el host (main thread).
             if (handlerName === "__elur_commit_ack") {
                 const n = parseInt(String(payload), 10);
-                if (n > lastAcked) lastAcked = n;
+                if (n > lastAcked) { lastAcked = n; ackSeen = true; }
+                // Stall resuelto: si había ops diferidas por backpressure,
+                // el ack libera el siguiente commit (V04).
+                if (pending.length > 0) host.flush();
                 return;
             }
             if (handlerName === "__elur_frame") {
@@ -212,7 +235,18 @@ export function createEmbeddedHost(
                 const now = Date.now();
                 for (const cb of cbs) cb(now);
                 flushScheduled = false;
-                host.flush();
+                // V04 — backpressure por ack: con MAX_IN_FLIGHT commits
+                // sin confirmar se difiere el flush al próximo ack (el
+                // runnable queue del host no crece). El escape lo pone
+                // el overflow de emit() (MAX_PENDING) — jamás se pierde
+                // una op. Hosts sin acks nunca activan el defer.
+                const stalled =
+                    ackSeen && frame - lastAcked >= MAX_IN_FLIGHT;
+                if (stalled && pending.length < MAX_PENDING) {
+                    deferredByAck++;
+                } else {
+                    host.flush();
+                }
                 return;
             }
             const fn = handlers[handlerName];
@@ -228,6 +262,7 @@ export function createEmbeddedHost(
             coalescedOps,
             droppedContinuous,
             emittedOps,
+            deferredByAck,
         }),
         versions: () => ({
             ir: IR_VERSION,

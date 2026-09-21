@@ -7,7 +7,7 @@
 import { describe, it, expect } from "vitest";
 import { signal, batch } from "@elurjs/core/signals";
 import { createReconciler, virtualWindow } from "../../src/reconciler/reconciler";
-import type { IRDocument } from "../../src/ir/schema";
+import { IR_VERSION, type IRDocument } from "../../src/ir/schema";
 import type { DisplayOp } from "../../src/transport/format";
 
 const ROW_H = 10;
@@ -21,7 +21,7 @@ function makeItems(n: number) {
 /** scroll-view > list(virtual) — la lista auto-cablea el scroll del padre. */
 function virtIR(withBinding = false): IRDocument {
     return {
-        irVersion: 6,
+        irVersion: IR_VERSION,
         root: {
             id: "root",
             type: "column",

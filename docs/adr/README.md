@@ -42,3 +42,6 @@ maestro §A.3.1.
 | ADR-0036 | data por entry en SPA: `dataUrl` consume el SSR una vez + `loadData` hook + endpoint `/__elur-js/data` (R3.6) | Aceptado (implementado) |
 | ADR-0037 | IR serializable: `renderItem` por id + `UIResult.factories` runtime (F12, IR v7) | Aceptado (implementado) |
 | ADR-0038 | transforms de compositor: translateX/Y, scaleX/Y, rotate (R6.1, IR v8) | Aceptado (implementado) |
+| ADR-0039 | `ReconcilerHandle.destroy()` postorder + ownership de handlers por pantalla + `ScreenCtx.onCleanup` + Scope.dispose tolerante + ScreenHost.closed (V02/V03) | Aceptado (implementado) |
+| ADR-0040 | lane outbound embebido: barreras estructurales, overflow→flush temprano, acks acotados con defer (V04) | Aceptado (implementado) |
+| ADR-0041 | diff keyed con treap implícito O(n log n) + rechazo estricto de `irVersion` en createReconciler (V06/V07) | Aceptado (implementado) |

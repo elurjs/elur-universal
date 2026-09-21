@@ -5,13 +5,13 @@
 
 import { signal } from "@elurjs/core/signals";
 import { createReconciler } from "../../src/reconciler/reconciler";
-import type { IRDocument } from "../../src/ir/schema";
+import { IR_VERSION, type IRDocument } from "../../src/ir/schema";
 import type { DisplayOp } from "../../src/transport/format";
 
 const N = parseInt(process.argv[2] ?? "1000", 10);
 
 const ir: IRDocument = {
-    irVersion: 6,
+    irVersion: IR_VERSION,
     root: {
         id: "root",
         type: "column",

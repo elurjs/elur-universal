@@ -52,9 +52,15 @@ export function renderIR(options: RenderOptions) {
 
     const listeners: ListenerRegistry = new Map();
 
+    // Registry de handlers COMPARTIDO con el reconciler (V05): las filas
+    // factory mergean sus handlers aquí — el dispatch debe resolver el
+    // nombre en el momento del evento, no una foto del mount.
+    const handlerRegistry = (options.handlers ?? {}) as
+        Record<string, (e?: unknown) => void>;
+
     // Batcher: recibe ops del reconciler y las aplica al DOM
     const batcher = createDisplayListBatcher((op) => {
-        applyDisplayOp(op, elementMap, options.handlers ?? {}, container, idMapRef, listeners);
+        applyDisplayOp(op, elementMap, handlerRegistry as Record<string, (e: Event) => void>, container, idMapRef, listeners);
     });
 
     // Reconciler compartido — emite ops al batcher
@@ -62,6 +68,7 @@ export function renderIR(options: RenderOptions) {
         ir,
         signals: options.signals ?? {},
         emit: (op) => batcher.emit(op),
+        handlers: handlerRegistry,
         keyFns: options.keyFns ?? {},
         factories: options.factories,
     });
@@ -86,6 +93,11 @@ export function renderIR(options: RenderOptions) {
 
     return {
         unmount: () => {
+            // V02: dispose del reconciler ANTES de matar el batcher — los
+            // disposes pueden emitir detach-event que el batcher vivo
+            // aplica; después no quedan effects que emitan sobre un
+            // backend destruido.
+            reconciler.dispose();
             batcher.destroy();
             container.innerHTML = "";
         },

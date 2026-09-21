@@ -8,13 +8,13 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { signal } from "@elurjs/core/signals";
 import { renderIR } from "../../src/backends/web";
-import type { IRDocument } from "../../src/ir/schema";
+import { IR_VERSION, type IRDocument } from "../../src/ir/schema";
 
 // Helpers
 
 function createListIR(): IRDocument {
     return {
-        irVersion: 2,
+        irVersion: IR_VERSION,
         root: {
             id: "root",
             type: "column",

@@ -42,7 +42,7 @@ function createBatcher() {
 
 function createListIR() {
     return {
-        irVersion: 2,
+        irVersion: 8,
         root: {
             id: "root",
             type: "column",
@@ -145,7 +145,7 @@ function test_composed_text_single_op_per_batch() {
     var last = signal("Lovelace");
     var batcher = createBatcher();
     var ir = {
-        irVersion: 2,
+        irVersion: 8,
         root: {
             id: "root",
             type: "text",

@@ -1,8 +1,10 @@
-// App activa para los targets — cambiar la re-exportación para otra demo.
+// App activa para los targets — cambiar el import para otra demo.
+// El composition root recibe AppResult (unión routed|documento): el
+// entry decide ScreenHost vs renderIR por `"router" in app`.
 
-// export { createCounterApp as createApp } from "./counter/app";
-// export { createControlsApp as createApp } from "./controls/app";
-// export { createPlatformViewApp as createApp } from "./platformview/app";
-// export { createNavApp as createApp } from "./navdemo/app";
-// export { createTasksApp as createApp } from "./tasks/app";
-export { createFeedStressApp as createApp } from "./feedstress/app";
+import type { AppResult } from "../src/router/screen-host";
+import { createFeedStressApp } from "./feedstress/app";
+
+export function createApp(): AppResult {
+    return createFeedStressApp();
+}

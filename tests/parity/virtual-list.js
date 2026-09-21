@@ -60,7 +60,7 @@ function itemKey(item) { return String(item.id); }
 
 function virtIR(withBinding) {
     return {
-        irVersion: 6,
+        irVersion: 8,
         root: {
             id: "root",
             type: "column",

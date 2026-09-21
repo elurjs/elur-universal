@@ -29,13 +29,36 @@ export type ScreenCtx = {
      * el entry destino guardó con `router.saveState()` antes de salir.
      * undefined en mounts frescos (push nunca restaura). */
     restored?: unknown;
+    /**
+     * Ownership de recursos de la pantalla (V02): la factory registra
+     * aquí los disposers de lo que crea fuera del reconciler — effects
+     * propios, timers, suscripciones a stores. Mueren con la entry.
+     * Los effects que crea el reconciler (bindings, listas) se disponen
+     * solos; esto cubre los que la app crea a mano dentro del factory.
+     */
+    onCleanup?: (fn: () => void) => void;
 };
 
 type ScreenInst = {
     entry: RouteEntry;
-    reconciler: { dispose(): void; idMap: IdMap; rootId: number };
+    reconciler: { dispose(): void; destroy(): void; idMap: IdMap; rootId: number };
     rootId: number;
+    /** Nombres de handler que la pantalla aportó al registry compartido —
+     *  se liberan en destroy (los nombres hN son globalmente únicos). */
+    handlerNames: string[];
 };
+
+/** App con router (Contrato A): el composition root monta ScreenHost. */
+export type RoutedApp = {
+    router: Router;
+    routes: RouteRecord[];
+    shells?: ShellDef[];
+    handlers: Record<string, (e?: unknown) => void>;
+};
+
+/** Unión que un entry de target puede montar: app routed o documento
+ *  simple. `"router" in app` discrimina la rama. */
+export type AppResult = UIResult | RoutedApp;
 
 export function createScreenHost(opts: {
     router: Router;
@@ -105,6 +128,10 @@ export function createScreenHost(opts: {
     // comparten la promesa (sin ella cada una renderizaría y la segunda
     // sobrescribiría la instancia de la primera sin dispose).
     const inFlight = new Map<string, Promise<ScreenInst | null>>();
+    // V03 — sesión cerrada: dispose() invalida renders en vuelo y todo
+    // emit posterior se descarta. Un import/factory/loader que resuelve
+    // tras el cierre NO puede mutar el backend ni dejar recursos vivos.
+    let closed = false;
 
     // Shell persistente: create + props (shell def → materialización nativa)
     // + insert en el host (parentId=0 = sentinel del backend; en Android
@@ -135,6 +162,7 @@ export function createScreenHost(opts: {
             return null;
         }
         const mod = await loader();
+        if (closed) return null;
         const factory = mod.default as (ctx: ScreenCtx) => UIResult;
         if (typeof factory !== "function") {
             opts.onDelegate?.(entry);
@@ -161,7 +189,20 @@ export function createScreenHost(opts: {
                 query: entry.match.query,
                 dataPath: meta.dataPath,
             });
+            if (closed) return null;
         }
+        // Cleanups de la factory (ScreenCtx.onCleanup): se ejecutan si el
+        // render aborta tras correr la factory, o con el destroy de la
+        // entry — nunca quedan huérfanos (V02/V03).
+        const entryCleanups: Array<() => void> = [];
+        const runEntryCleanups = () => {
+            let firstError: unknown;
+            let hasError = false;
+            for (const fn of entryCleanups.splice(0)) {
+                try { fn(); } catch (e) { if (!hasError) { hasError = true; firstError = e; } }
+            }
+            if (hasError) throw firstError;
+        };
         const ctx: ScreenCtx = {
             params: entry.match.params,
             query: entry.match.query,
@@ -170,8 +211,10 @@ export function createScreenHost(opts: {
             // Snapshot del entry destino tras pop/tab — leído en el
             // momento del factory (post-commit, valor ya asignado).
             restored: router.restoredState.value ?? undefined,
+            onCleanup: (fn) => { entryCleanups.push(fn); },
         };
         let uiResult = (await factory(ctx)) as UIResult;
+        if (closed) { runEntryCleanups(); return null; }
         // Página no-universal (ElurTemplate de kit u otro retorno):
         // no hay IR que reconciliar — el host decide qué hacer.
         if (typeof uiResult?.document?.root?.type !== "string") {
@@ -197,7 +240,10 @@ export function createScreenHost(opts: {
                 uiResult = lmod.default({ children: uiResult, data: entryData });
             }
         }
-        // Handlers de la pantalla al registry global (nombres únicos: hN global)
+        if (closed) { runEntryCleanups(); return null; }
+        // Handlers de la pantalla al registry global (nombres únicos: hN
+        // global). Se trackean por instancia — destroy los libera (V02).
+        const handlerNames = Object.keys(uiResult.handlers);
         for (const [n, fn] of Object.entries(uiResult.handlers)) handlers[n] = fn;
 
         // ids prefijados por entry: los ids user-authored ("root") se
@@ -212,7 +258,11 @@ export function createScreenHost(opts: {
             keyFns: uiResult.keyFns,
             factories: uiResult.factories,
         });
-        return { entry, reconciler, rootId: reconciler.rootId };
+        // Cleanups del factory → scope raíz del reconciler: mueren con la
+        // entry (destroy/dispose), sin depender de que el diff los toque.
+        for (const fn of entryCleanups) reconciler.onDispose(fn);
+        entryCleanups.length = 0;
+        return { entry, reconciler, rootId: reconciler.rootId, handlerNames };
     }
 
     // Entries con pantalla actualmente montada en el shell (hijos DOM).
@@ -229,19 +279,24 @@ export function createScreenHost(opts: {
         emit({ op: "remove-child", parentId: shellId, childId: inst.rootId });
     }
     function destroy(inst: ScreenInst) {
-        // remove-child ANTES de delete-node: en un pop el saliente muere
+        // remove-child ANTES de los deletes: en un pop el saliente muere
         // pero el backend lo registra como detached → la op nav-* lo
         // re-inserta como overlay parallax (ADR-0013). Si el elemento no
         // era hijo del shell el backend no-ops el remove-child.
         detach(inst);
-        inst.reconciler.dispose();
-        emit({ op: "delete-node", id: inst.rootId });
+        // V02: destroy() emite delete-node postorder por TODO el subárbol
+        // — los descendientes liberan su elemento/listeners/handlers en
+        // el backend, no solo el root (antes quedaban huérfanos en los
+        // índices del aplicador).
+        inst.reconciler.destroy();
+        for (const n of inst.handlerNames) delete handlers[n];
         instances.delete(inst.entry.id);
     }
 
     let prevActiveTab: string | null = null;
 
     async function sync() {
+        if (closed) return;
         const stack = router.stack.value;
         const top = stack[stack.length - 1];
         const activeTab = router.activeTab.value;
@@ -338,8 +393,21 @@ export function createScreenHost(opts: {
     const disposeEffect = effect(() => { void sync(); });
 
     function dispose() {
+        if (closed) return;
         disposeEffect();
-        for (const inst of [...instances.values()]) destroy(inst);
+        // Destruir todas las instancias ANTES de cerrar: sus delete-node
+        // postorder deben emitirse (liberan el backend). Tras `closed`
+        // un render tardío aborta sin emitir ni registrar recursos.
+        let firstError: unknown;
+        let hasError = false;
+        for (const inst of [...instances.values()]) {
+            try { destroy(inst); } catch (e) {
+                if (!hasError) { hasError = true; firstError = e; }
+            }
+        }
+        instances.clear();
+        closed = true;
+        if (hasError) throw firstError;
     }
 
     return {
@@ -357,6 +425,7 @@ export function createScreenHost(opts: {
          * pantallas ya están colocadas — y cancel = cancelPopPreview.
          * null si no hay previa montable (stack < 2 o sin instancia). */
         popPreview(): { prevId: number; topId: number } | null {
+            if (closed) return null;
             const stack = router.stack.value;
             const prevEntry = stack[stack.length - 2];
             const topE = stack[stack.length - 1];
@@ -373,6 +442,7 @@ export function createScreenHost(opts: {
         },
         /** Gesto abortado: re-detach de la previa (sigue viva). */
         cancelPopPreview(): void {
+            if (closed) return;
             const stack = router.stack.value;
             const prevEntry = stack[stack.length - 2];
             const prev = prevEntry ? instances.get(prevEntry.id) : undefined;

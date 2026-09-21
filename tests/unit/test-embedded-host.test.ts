@@ -119,17 +119,77 @@ describe("R2.4/R2.5 — outbound: latest-wins continuo + cota + métricas", () =
         expect(host.metrics().coalescedOps).toBe(0);
     });
 
-    it("cota: continuas nuevas por encima de MAX_PENDING se dropean", () => {
+    it("cota: overflow hace commit anticipado — jamás se descarta estado", () => {
         const bridge = makeBridge();
         const host = createEmbeddedHost({});
         for (let i = 0; i < 9000; i++) {
             host.emit({ op: "update-text", id: i + 100, value: `v${i}` });
         }
         const m = host.metrics();
-        expect(m.depth).toBeLessThanOrEqual(8192);
-        expect(m.droppedContinuous).toBe(9000 - m.depth);
+        expect(m.droppedContinuous).toBe(0);
+        // 8192 salieron en un commit anticipado; el resto sigue pendiente
+        const sent = bridge.flushCalls.reduce((n, c) => n + c.ops.length, 0);
+        expect(sent + m.depth).toBe(9000);
         bridge.fireFrame();
-        expect(bridge.flushCalls[0].ops.length).toBe(m.depth);
+        const all = bridge.flushCalls.flatMap((c) => c.ops);
+        const last = new Map<number, string>();
+        for (const o of all) last.set((o as { id: number }).id, (o as { value: string }).value);
+        expect(all.length).toBe(9000);
+        expect(last.get(100)).toBe("v0");
+        expect(last.get(9099)).toBe("v8999");
+        expect(host.metrics().depth).toBe(0);
+    });
+
+    it("barrera: update-* no se fusiona a través de ops no-coalescibles", () => {
+        const bridge = makeBridge();
+        const host = createEmbeddedHost({});
+        // Un attach-event entre dos update-props del MISMO nodo separa las
+        // fusiones — mergear a través aplicaría props antes del attach (V04).
+        host.emit({ op: "update-props", id: 2, changedProps: { as: "span" } });
+        host.emit({ op: "attach-event", id: 2, event: "press", handler: "h" });
+        host.emit({ op: "update-props", id: 2, changedProps: { title: "x" } });
+        // Dentro del mismo tramo sí mergea (sin barrera entre medias)
+        host.emit({ op: "update-props", id: 2, changedProps: { title: "y" } });
+        bridge.fireFrame();
+        const ops = bridge.flushCalls[0].ops;
+        expect(ops.map((o) => o.op)).toEqual([
+            "update-props", "attach-event", "update-props",
+        ]);
+        expect(ops[2]).toEqual({
+            op: "update-props", id: 2, changedProps: { title: "y" },
+        });
+        expect(host.metrics().coalescedOps).toBe(1);   // solo el merge post-barrera
+    });
+
+    it("stall de acks difiere el flush; el ack lo libera (V04)", () => {
+        const bridge = makeBridge();
+        const host = createEmbeddedHost({});
+        const ack = (n: number) =>
+            (globalThis as { __elurCallHandlerWithString?: (n: string, v: string) => void })
+                .__elurCallHandlerWithString!("__elur_commit_ack", String(n));
+
+        host.emit({ op: "update-text", id: 1, value: "a" });
+        bridge.fireFrame();                    // commit 1
+        ack(1);                                // el host soporta acks
+
+        // MAX_IN_FLIGHT commits sin confirmar
+        for (let i = 0; i < 4; i++) {
+            host.emit({ op: "update-text", id: 1, value: `b${i}` });
+            bridge.fireFrame();
+        }
+        expect(host.metrics().pendingAcks).toBe(4);
+
+        // Stall: el siguiente frame NO commitea — queda diferido al ack
+        host.emit({ op: "update-text", id: 1, value: "last" });
+        bridge.fireFrame();
+        expect(host.metrics().pendingAcks).toBe(4);
+        expect(host.metrics().deferredByAck).toBe(1);
+        expect(host.metrics().depth).toBe(1);
+
+        // El ack libera el commit pendiente con el estado final exacto
+        ack(2);
+        const last = bridge.flushCalls.at(-1)!;
+        expect(last.ops).toEqual([{ op: "update-text", id: 1, value: "last" }]);
         expect(host.metrics().depth).toBe(0);
     });
 

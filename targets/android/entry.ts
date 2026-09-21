@@ -4,10 +4,10 @@
 
 import { createReconciler } from "../../src/reconciler/reconciler";
 import { createEmbeddedHost } from "../../src/backends/android";
-import { createScreenHost } from "../../src/router/screen-host";
+import { createScreenHost, type AppResult } from "../../src/router/screen-host";
 import { createApp } from "../../examples/app";
 
-const app = createApp();
+const app: AppResult = createApp();
 const handlers: Record<string, (e?: unknown) => void> =
     "handlers" in app ? app.handlers : {};
 const host = createEmbeddedHost(handlers);
@@ -45,8 +45,9 @@ if ("router" in app) {
         ir: app.document,
         signals: app.signals,
         emit: host.emit,
-        keyFns: "keyFns" in app ? app.keyFns : undefined,
-        factories: "factories" in app ? app.factories : undefined,
+        handlers,
+        keyFns: app.keyFns,
+        factories: app.factories,
     });
 }
 

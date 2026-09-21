@@ -4,7 +4,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { signal } from "@elurjs/core/signals";
 import { renderIR, createWebApplier } from "../../src/backends/web";
-import type { IRDocument } from "../../src/ir/schema";
+import { IR_VERSION, type IRDocument } from "../../src/ir/schema";
 
 const fadeIn = {
     keyframes: [{ opacity: 0 }, { opacity: 1 }],
@@ -13,7 +13,7 @@ const fadeIn = {
 
 function irWithAnimate(animate: unknown): IRDocument {
     return {
-        irVersion: 3,
+        irVersion: IR_VERSION,
         root: {
             id: "root",
             type: "column",
@@ -58,7 +58,7 @@ describe("prop animate (ADR-0023)", () => {
         withWAAPI(async (animate) => {
             const spec = signal<any>(fadeIn);
             const doc: IRDocument = {
-                irVersion: 3,
+                irVersion: IR_VERSION,
                 root: {
                     id: "root", type: "column",
                     children: [{
@@ -127,7 +127,7 @@ describe("prop animate (ADR-0023)", () => {
         withWAAPI((animate) => {
             const container = document.createElement("div");
             renderIR({
-                ir: { irVersion: 3, root: { id: "r", type: "text", text: "x" } },
+                ir: { irVersion: IR_VERSION, root: { id: "r", type: "text", text: "x" } },
                 container, handlers: {},
             });
             renderIR({ ir: irWithAnimate({ keyframes: [] }), container, handlers: {} });

@@ -20,7 +20,7 @@ function makeIR(n) {
         });
     }
     return {
-        irVersion: 2,
+        irVersion: 8,
         root: {
             id: "root",
             type: "column",
