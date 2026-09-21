@@ -801,6 +801,23 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
     }
     if (virt) emitWindowGeometry(initialKeys, winStart0, initialRaw.length);
 
+    // Fling-defer (ADR-0033): en una ráfaga de scroll rápido, cada
+    // re-window es trabajo garantizado-obsoleto — para cuando las ops
+    // aplican, el viewport ya pasó de largo, y el backlog de ventanas
+    // stale deja la lista en blanco segundos. Se difiere mientras el
+    // stream llega rápido y con saltos mayores que el viewport; aplica
+    // en el primer evento con delta pequeño (settle), tras un hueco
+    // temporal (salto aislado/programático) o al tocar un borde del
+    // contenido (el fling que choca siempre emite su último evento ahí).
+    // El host re-reporta la y final ~120ms tras el último movimiento
+    // (scroll-settle watchdog) → dy=0 → aplica: el estado diferido no
+    // puede quedar stale aunque el stream muera de golpe. `lastMoveAt`
+    // solo cuenta eventos con movimiento — el run inicial del effect
+    // (dy=0) no debe convertir en "stream" al primer write real.
+    // DOM-free: sin timers — el guard usa solo deltas y Date.now.
+    let lastFeedY = feedSig?.value.y ?? 0;
+    let lastMoveAt = 0;
+
     // Suscripción reactiva: cuando el signal cambia, hacer diff
     const dispose = effect(() => {
         const rawItems = (itemsSignal!.value as any[]) ?? [];
@@ -808,6 +825,14 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
         let view = rawItems;
         if (virt) {
             const f = feedSig!.value;
+            const nowMs = Date.now();
+            const dy = Math.abs(f.y - lastFeedY);
+            const streaming = lastMoveAt !== 0 && nowMs - lastMoveAt < 120;
+            lastFeedY = f.y;
+            if (dy > 1) lastMoveAt = nowMs;
+            const maxY = Math.max(0, rawItems.length * rowH - f.vh);
+            const atEdge = f.y <= 0 || f.y >= maxY - rowH;
+            if (streaming && !atEdge && dy > Math.max(f.vh, rowH * 4)) return;
             const w = virtualWindow(rawItems.length, f.y, f.vh, rowH, overscan);
             wStart = w.start;
             view = rawItems.slice(w.start, w.end);

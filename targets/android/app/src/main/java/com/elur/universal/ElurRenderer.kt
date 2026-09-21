@@ -93,6 +93,7 @@ class ElurRenderer(
      * en unidades LÓGICAS (px/density) — mismo contrato que web (scrollTop/clientHeight CSS px).
      */
     private val scrollHandlers = mutableMapOf<Int, String>()
+    private val scrollSettle = mutableMapOf<Int, Runnable>()
 
     /**
      * Profundidad y stack de entries por shell — autoritativos desde ABI v3 (ADR-0032): cada op
@@ -1050,9 +1051,16 @@ class ElurRenderer(
     }
 
     /**
+     * Overlay de transición en curso — se barre si su endAction nunca corre (animación cancelada
+     * por un nav posterior o un layout).
+     */
+    private var transitionOverlay: View? = null
+
+    /**
      * Transición de navegación (ADR-0013): anima la screen entrante — último hijo del container
-     * (id=1 = shell). Push entra por la derecha, pop revela desde la izquierda. La saliente ya está
-     * detached cuando la op llega (parallax de dos pantallas = trabajo posterior).
+     * (id=1 = shell). Push: la entrante desliza ENCIMA desde la derecha y la saliente queda
+     * estática debajo (sin hueco entre ambas); pop: la saliente sale encima hacia la derecha
+     * revelando la entrante. La saliente ya está detached cuando la op llega.
      */
     private fun applyNavTransition(isPush: Boolean) {
         val top =
@@ -1065,25 +1073,54 @@ class ElurRenderer(
         val dur = 250L
         val interp = android.view.animation.DecelerateInterpolator()
 
+        // Overlay stale de una transición anterior — barrer antes de
+        // montar la nueva (un endAction perdido no debe dejarlo fijo).
+        transitionOverlay?.let {
+            container.removeView(it)
+            it.translationX = 0f
+        }
+        transitionOverlay = null
+
+        val outgoing = detachedScreen
+        detachedScreen = null
+
         // Entrante: push entra por la derecha, pop se revela desde -30%.
         top.translationX = if (isPush) w else -0.3f * w
         top.animate().translationX(0f).setDuration(dur).setInterpolator(interp).start()
 
-        // Parallax (ADR-0013): el saliente detachado de este frame se
-        // re-añade como overlay y se desplaza fuera; se retira al final.
-        val outgoing = detachedScreen
-        detachedScreen = null
         if (outgoing != null && outgoing !== top && outgoing.parent == null) {
-            container.addView(outgoing) // encima de la entrante
-            outgoing.animate()
-                    .translationX(if (isPush) -0.3f * w else w)
-                    .setDuration(dur)
-                    .setInterpolator(interp)
-                    .withEndAction {
-                        container.removeView(outgoing)
-                        outgoing.translationX = 0f
-                    }
-                    .start()
+            outgoing.translationX = 0f
+            if (isPush) {
+                // Push: la saliente va DEBAJO de la entrante, estática —
+                // la entrante la cubre al deslizar (estándar Android).
+                // Sin esto la saliente tapa a la entrante durante el
+                // slide y el hueco entre ambas muestra el fondo.
+                val idx = container.indexOfChild(top)
+                container.addView(outgoing, if (idx >= 0) idx else 0)
+            } else {
+                // Pop: la saliente sale ENCIMA hacia la derecha.
+                container.addView(outgoing)
+            }
+            transitionOverlay = outgoing
+            val removeOutgoing = {
+                if (outgoing.parent === container) container.removeView(outgoing)
+                outgoing.translationX = 0f
+                if (transitionOverlay === outgoing) transitionOverlay = null
+            }
+            if (isPush) {
+                // Estática debajo — solo el retiro diferido.
+                container.postDelayed({ removeOutgoing() }, dur + 300)
+            } else {
+                outgoing.animate()
+                        .translationX(w)
+                        .setDuration(dur)
+                        .setInterpolator(interp)
+                        .withEndAction { removeOutgoing() }
+                        .start()
+                // Fallback: un endAction perdido (animación cancelada)
+                // no debe dejar el overlay fijo encima de la entrante.
+                container.postDelayed({ removeOutgoing() }, dur + 300)
+            }
         }
     }
 
@@ -1195,6 +1232,18 @@ class ElurRenderer(
                                     )
                                     reportScroll()
                                     scheduleFrameCallback()
+                                    // Scroll-settle (ADR-0033): el reconciler
+                                    // difiere re-windows durante el fling y
+                                    // necesita un evento terminal (dy=0) para
+                                    // aplicar la ventana final si el stream
+                                    // muere de golpe a mitad del contenido.
+                                    scrollSettle[id]?.let { mainHandler.removeCallbacks(it) }
+                                    val settle = Runnable {
+                                        scrollSettle.remove(id)
+                                        reportScroll()
+                                    }
+                                    scrollSettle[id] = settle
+                                    mainHandler.postDelayed(settle, 120)
                                 }
                             }
                     else -> TextView(container.context)
@@ -2179,6 +2228,7 @@ class ElurRenderer(
         handlers.remove(id)
         focusHandlers.remove(id)
         scrollHandlers.remove(id)
+        scrollSettle.remove(id)?.let { mainHandler.removeCallbacks(it) }
         textTransforms.remove(id)
         measuredIds.remove(id)
         lastMeasures.remove(id)

@@ -201,12 +201,12 @@ function detailScreen(ctx: ScreenCtx) {
     };
     const item = items.value[id];
     return ui`
-        <column style=${{ padding: 14, gap: 10, backgroundColor: "#fff" }}>
+        <column style=${{ padding: 14, gap: 10, backgroundColor: "#fff", position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
             <row style=${{ gap: 10 }}>
                 <button style=${{ height: 100 }} @press=${() => { log(`BACK tap id=${id}`); void ctx.router.back(); }}><text>← atrás</text></button>
                 <button style=${{ height: 100 }} @press=${() => { log(`ANIMAR tap id=${id} runner=${getWorkletRunner() ? "on" : "off"}`); fire(); }}><text>animar</text></button>
             </row>
-            <image src=${`https://picsum.photos/seed/e${item ? item.seed : id}/720/360`} style=${{ height: 200 }}/>
+            <image src=${`https://picsum.photos/seed/e${item ? item.seed : id}/720/360`} style=${{ height: 200, backgroundColor: "#dde" }}/>
             <text style=${{ fontSize: 18 }}>Detalle — ${item ? item.title : `item ${id}`}</text>
             <text style=${{ fontSize: 12, color: "#c25" }}>♥ ${item ? item.likes : signal(0)}</text>
             ${bars.map((b, i) => ui`<row style=${{ width: b, height: 10, backgroundColor: "#39c", marginTop: 4 }}/>`)}
