@@ -110,6 +110,8 @@ static void encodeOpJsi(jsi::Runtime& rt, const jsi::Object& op, DLBuf& w) {
         w.u8(static_cast<uint8_t>(DLOp::AttachEvent));
         w.i32(propI32(rt, op, "id"));
         w.str16(propStr(rt, op, "event")); w.str16(propStr(rt, op, "handler"));
+        // ADR-0034 (ABI v4): clase de entrega — 1=continuous (coalescible).
+        w.u8(propStr(rt, op, "class") == "continuous" ? 1 : 0);
     } else if (kind == "detach-event") {
         w.u8(static_cast<uint8_t>(DLOp::DetachEvent));
         w.i32(propI32(rt, op, "id")); w.str16(propStr(rt, op, "event"));

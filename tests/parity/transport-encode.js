@@ -25,9 +25,9 @@ var buf = encodeDisplayList({
 });
 
 var bytes = new Uint8Array(buf);
-// Header ABI v3 (ADR-0015/0032): 'E','L' + abiVersion(3) + flags + frame + count
+// Header ABI v4 (ADR-0015/0032/0034): 'E','L' + abiVersion(4) + flags + frame + count
 assert(bytes[0] === 0x45 && bytes[1] === 0x4c, "magic EL");
-assert(bytes[2] === 3, "abiVersion=3");
+assert(bytes[2] === 4, "abiVersion=4");
 assert(bytes[3] === 0, "flags=0");
 assert(bytes[4] === 0 && bytes[7] === 7, "frame=7 BE");
 assert(bytes[11] === 6, "opCount=6");
@@ -46,9 +46,11 @@ assert(bytes[29] === 5, "op1.id=5");
 assert(bytes[33] === 6, "op1.valueLen=6 (utf8)");
 
 // Offsets: create-node 12..24 (13B), update-text 25..39 (15B),
-// insert-child 40..52 (13B), attach-event 53..68 (16B), nav-push 69..107
+// insert-child 40..52 (13B), attach-event 53..69 (17B: +u8 class,
+// ADR-0034), nav-push 70..108
 // (39B: opcode+shell6+entry9+trans1+depth2+navV1+n1+stack18).
-var NP = 69;
+assert(bytes[69] === 0, "attach-event class=discrete(0)");
+var NP = 70;
 assert(bytes[NP] === 11, "op4=nav-push");
 assert(bytes[NP + 1] === 0 && bytes[NP + 2] === 4, "nav shellLen=4");
 assert(bytes[NP + 7] === 0 && bytes[NP + 8] === 7, "nav entryLen=7");

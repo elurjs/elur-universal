@@ -107,3 +107,56 @@ describe("IdMap", () => {
         expect(new Set(ids).size).toBe(ids.length);
     });
 });
+
+// R4.6 / ADR-0034 — modo estricto: claves fuera de STRICT_FLEXBOX_KEYS
+// se eliminan del update-style con warn (no viajan al wire).
+describe("strictStyles (R4.6)", () => {
+    it("clave desconocida se elimina y avisa; las válidas pasan", async () => {
+        const { createReconciler } = await import("../../src/reconciler/reconciler");
+        const { signal } = await import("@elurjs/core/signals");
+        const ops: { op: string; style?: Record<string, unknown> }[] = [];
+        const warns: string[] = [];
+        const origWarn = console.warn;
+        console.warn = (m: string) => warns.push(m);
+        try {
+            createReconciler({
+                strictStyles: true,
+                ir: {
+                    irVersion: 6,
+                    root: {
+                        id: "root", type: "column",
+                        style: { gap: 8, bogusKey: 1, otroInventado: "x" },
+                    },
+                    handlers: {},
+                },
+                signals: { s: signal(0) },
+                emit: (op) => ops.push(op as never),
+            });
+        } finally {
+            console.warn = origWarn;
+        }
+        const styleOp = ops.find((op) => op.op === "update-style");
+        expect(styleOp?.style).toEqual({ gap: 8 });
+        expect(warns.filter((w) => w.includes("bogusKey"))).toHaveLength(1);
+        expect(warns.filter((w) => w.includes("otroInventado"))).toHaveLength(1);
+    });
+
+    it("sin strictStyles las claves pasan tal cual (best-effort)", async () => {
+        const { createReconciler } = await import("../../src/reconciler/reconciler");
+        const ops: { op: string; style?: Record<string, unknown> }[] = [];
+        createReconciler({
+            ir: {
+                irVersion: 6,
+                root: {
+                    id: "root", type: "column",
+                    style: { gap: 8, futureKey: 1 },
+                },
+                handlers: {},
+            },
+            signals: {},
+            emit: (op) => ops.push(op as never),
+        });
+        const styleOp = ops.find((op) => op.op === "update-style");
+        expect(styleOp?.style).toEqual({ gap: 8, futureKey: 1 });
+    });
+});

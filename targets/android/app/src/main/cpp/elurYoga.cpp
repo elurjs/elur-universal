@@ -258,12 +258,22 @@ void yogaDeleteNode(int id) {
     g_dirty = true;
 }
 
+// "<n>%" → pct (0..100+). R4.6: valores string porcentuales deben llegar
+// a las variantes *Percent de Yoga — antes `isNum=false` caía con num=0
+// y la dimensión quedaba en 0.
+static bool pctOf(const std::string& s, float& out) {
+    if (s.size() < 2 || s.back() != '%') return false;
+    out = strtof(s.c_str(), nullptr);
+    return true;
+}
+
 void yogaSetStyle(
     int id, const std::string& key, double num, const std::string& str, bool isNum) {
     auto it = g_nodes.find(id);
     if (it == g_nodes.end()) return;
     YGNodeRef n = it->second.node;
     float v = static_cast<float>(num) * g_density;
+    float pct = 0.f;
 
     if (key == "flexDirection") {
         if (str == "column") YGNodeStyleSetFlexDirection(n, YGFlexDirectionColumn);
@@ -286,13 +296,26 @@ void yogaSetStyle(
     } else if (key == "columnGap") {
         YGNodeStyleSetGap(n, YGGutterColumn, v);
     } else if (key.rfind("padding", 0) == 0) {
-        YGNodeStyleSetPadding(n, edgeOf(key.substr(7)), v);
+        YGEdge e = edgeOf(key.substr(7));
+        if (isNum) YGNodeStyleSetPadding(n, e, v);
+        else if (pctOf(str, pct)) YGNodeStyleSetPaddingPercent(n, e, pct);
+        else return;
     } else if (key.rfind("margin", 0) == 0) {
-        YGNodeStyleSetMargin(n, edgeOf(key.substr(6)), v);
+        YGEdge e = edgeOf(key.substr(6));
+        if (isNum) YGNodeStyleSetMargin(n, e, v);
+        else if (pctOf(str, pct)) YGNodeStyleSetMarginPercent(n, e, pct);
+        else if (str == "auto") YGNodeStyleSetMarginAuto(n, e);
+        else return;
     } else if (key == "width") {
-        YGNodeStyleSetWidth(n, v);
+        if (isNum) YGNodeStyleSetWidth(n, v);
+        else if (pctOf(str, pct)) YGNodeStyleSetWidthPercent(n, pct);
+        else if (str == "auto") YGNodeStyleSetWidthAuto(n);
+        else return;
     } else if (key == "height") {
-        YGNodeStyleSetHeight(n, v);
+        if (isNum) YGNodeStyleSetHeight(n, v);
+        else if (pctOf(str, pct)) YGNodeStyleSetHeightPercent(n, pct);
+        else if (str == "auto") YGNodeStyleSetHeightAuto(n);
+        else return;
     } else if (key == "flexGrow") {
         YGNodeStyleSetFlexGrow(n, static_cast<float>(num));  // unitless — sin density
     } else if (key == "flexShrink") {
@@ -301,7 +324,10 @@ void yogaSetStyle(
         YGNodeStyleSetPositionType(
             n, str == "absolute" ? YGPositionTypeAbsolute : YGPositionTypeRelative);
     } else if (key == "top" || key == "bottom" || key == "left" || key == "right") {
-        YGNodeStyleSetPosition(n, edgeOf(key), v);
+        YGEdge e = edgeOf(key);
+        if (isNum) YGNodeStyleSetPosition(n, e, v);
+        else if (pctOf(str, pct)) YGNodeStyleSetPositionPercent(n, e, pct);
+        else return;
     } else if (key == "flexWrap") {
         YGNodeStyleSetFlexWrap(n, str == "wrap" ? YGWrapWrap : YGWrapNoWrap);
     } else if (key == "alignSelf") {
@@ -311,15 +337,26 @@ void yogaSetStyle(
         else if (str == "stretch") YGNodeStyleSetAlignSelf(n, YGAlignStretch);
         else if (str == "baseline") YGNodeStyleSetAlignSelf(n, YGAlignBaseline);
     } else if (key == "flexBasis") {
-        YGNodeStyleSetFlexBasis(n, v);
+        if (isNum) YGNodeStyleSetFlexBasis(n, v);
+        else if (pctOf(str, pct)) YGNodeStyleSetFlexBasisPercent(n, pct);
+        else if (str == "auto") YGNodeStyleSetFlexBasisAuto(n);
+        else return;
     } else if (key == "minWidth") {
-        YGNodeStyleSetMinWidth(n, v);
+        if (isNum) YGNodeStyleSetMinWidth(n, v);
+        else if (pctOf(str, pct)) YGNodeStyleSetMinWidthPercent(n, pct);
+        else return;
     } else if (key == "maxWidth") {
-        YGNodeStyleSetMaxWidth(n, v);
+        if (isNum) YGNodeStyleSetMaxWidth(n, v);
+        else if (pctOf(str, pct)) YGNodeStyleSetMaxWidthPercent(n, pct);
+        else return;
     } else if (key == "minHeight") {
-        YGNodeStyleSetMinHeight(n, v);
+        if (isNum) YGNodeStyleSetMinHeight(n, v);
+        else if (pctOf(str, pct)) YGNodeStyleSetMinHeightPercent(n, pct);
+        else return;
     } else if (key == "maxHeight") {
-        YGNodeStyleSetMaxHeight(n, v);
+        if (isNum) YGNodeStyleSetMaxHeight(n, v);
+        else if (pctOf(str, pct)) YGNodeStyleSetMaxHeightPercent(n, pct);
+        else return;
     } else if (key == "display") {
         // "none" colapsa el nodo del layout (GONE visual va en Kotlin)
         YGNodeStyleSetDisplay(

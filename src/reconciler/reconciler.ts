@@ -10,7 +10,11 @@
 // El backend decide qué hacer con cada op.
 
 import { effect, signal, type Signal } from "@elurjs/core/signals";
-import type { Binding, IRDocument, IRNode, Style } from "../ir/schema";
+import { EVENT_DEFAULT_CLASS } from "../ir/events";
+import {
+    STRICT_FLEXBOX_KEYS,
+    type Binding, type IRDocument, type IRNode, type Style,
+} from "../ir/schema";
 import { type DisplayOp, type IdMap, allocId, createIdMap, toId } from "../transport/format";
 
 // Tipos públicos
@@ -29,6 +33,10 @@ export interface ReconcilerOptions {
     /** Prefijo de las claves string en el idMap — evita colisiones de ids
      *  user-authored entre pantallas que comparten el map. */
     idPrefix?: string;
+    /** ADR-0034/R4.6 — modo estricto de vocabulario de estilos: las
+     *  claves fuera de STRICT_FLEXBOX_KEYS se eliminan del update-style
+     *  con warn (default false = pasan — contrato best-effort visual). */
+    strictStyles?: boolean;
 }
 
 export interface ReconcilerHandle {
@@ -143,6 +151,8 @@ interface ReconcilerContext {
      *  lista virtual sin binding `scroll` auto-cablea su feed al
      *  scroll-view más cercano. */
     scrollerStack: number[];
+    /** ADR-0034 — modo estricto de estilos (ver ReconcilerOptions). */
+    strictStyles: boolean;
 }
 
 // Driver de worklets inyectado por animations/ (ADR-0025) — reconciler
@@ -170,6 +180,28 @@ function scopeOf(ctx: ReconcilerContext, nodeId: number): Scope {
 /** Registra un dispose en el scope del nodo que lo creó (R1.1). */
 function addDispose(ctx: ReconcilerContext, nodeId: number, d: () => void): void {
     scopeOf(ctx, nodeId).addDispose(d);
+}
+
+/** Punto único de emisión de update-style (ADR-0034): en modo estricto
+ *  las claves fuera de STRICT_FLEXBOX_KEYS se eliminan con warn — una
+ *  por clave por instancia (el set actúa de dedupe). */
+function emitStyle(
+    ctx: ReconcilerContext, id: number, style: Record<string, unknown>,
+): void {
+    if (ctx.strictStyles) {
+        for (const key of Object.keys(style)) {
+            if (!STRICT_FLEXBOX_KEYS.has(key)) {
+                if (typeof console !== "undefined" && console.warn) {
+                    console.warn(
+                        `[elur] strictStyles: clave '${key}' fuera del vocabulario — eliminada (nodo ${id})`,
+                    );
+                }
+                delete style[key];
+            }
+        }
+        if (Object.keys(style).length === 0) return;
+    }
+    ctx.emit({ op: "update-style", id, style: style as Style });
 }
 
 /** Registra id como hijo de parentId (parent-link para detach). */
@@ -501,7 +533,7 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
                 };
                 ctx.emit({
                     op: "attach-event", id: scrollerId,
-                    event: "scroll", handler: hname,
+                    event: "scroll", handler: hname, class: "continuous",
                 });
                 addDispose(ctx, listId, () => {
                     ctx.emit({ op: "detach-event", id: scrollerId, event: "scroll" });
@@ -522,19 +554,16 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
             keyTop.set(key, top);
             const rid = keyToId.get(key);
             if (rid !== undefined) {
-                ctx.emit({
-                    op: "update-style", id: rid,
-                    style: {
-                        position: "absolute", top, left: 0,
-                        right: 0, height: rowH,
-                    } as Style,
+                emitStyle(ctx, rid, {
+                    position: "absolute", top, left: 0,
+                    right: 0, height: rowH,
                 });
             }
         }
         const h = total * rowH;
         if (h !== lastHeight) {
             lastHeight = h;
-            ctx.emit({ op: "update-style", id: listId, style: { height: h } as Style });
+            emitStyle(ctx, listId, { height: h });
         }
     };
 
@@ -814,10 +843,7 @@ function renderNode(
                     // item de lista — el effect usa `sig` capturado, no el mapa.
                     const dispose = effect(() => {
                         sig.value; // suscribirse
-                        ctx.emit({
-                            op: "update-style", id: nodeId,
-                            style: { [styleKey]: sig.value } as Style,
-                        });
+                        emitStyle(ctx, nodeId, { [styleKey]: sig.value });
                     });
                     addDispose(ctx, id, dispose);
                 }
@@ -826,7 +852,7 @@ function renderNode(
             }
         }
         if (Object.keys(staticStyle).length > 0) {
-            ctx.emit({ op: "update-style", id, style: staticStyle as Style });
+            emitStyle(ctx, id, staticStyle);
         }
     }
 
@@ -914,10 +940,17 @@ function renderNode(
         }
     }
 
-    // Eventos
+    // Eventos — ADR-0034: `class` viaja en la op (discrete/continuous) —
+    // el host decide coalescing por clase, no por nombre de evento.
     if (node.events) {
         for (const [eventName, binding] of Object.entries(node.events)) {
-            ctx.emit({ op: "attach-event", id, event: eventName, handler: binding.handler });
+            ctx.emit({
+                op: "attach-event", id, event: eventName,
+                handler: binding.handler,
+                class: binding.class ??
+                    (EVENT_DEFAULT_CLASS as Record<string, "discrete" | "continuous">)[eventName] ??
+                    "discrete",
+            });
         }
     }
 
@@ -968,6 +1001,7 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         listItemCounter: 1000, // IDs de items empiezan en 1000 para no chocar con IDs del IR
         workletAnims: new Map(),
         scrollerStack: [],
+        strictStyles: options.strictStyles ?? false,
     };
 
     // Render pass: walk del IR. Los effects se registran y emiten,

@@ -164,6 +164,7 @@ class ElurRenderer(
                     buf.getInt()
                     skipStr16(buf)
                     skipStr16(buf)
+                    buf.get() // u8 class (ADR-0034)
                 }
                 10 -> {
                     buf.getInt()
@@ -653,7 +654,9 @@ class ElurRenderer(
                     val handlerBytes = ByteArray(handlerLen)
                     buf.get(handlerBytes)
                     val handler = String(handlerBytes, Charsets.UTF_8)
-                    attachEvent(id, event, handler)
+                    // ABI v4 (ADR-0034): clase de entrega del evento.
+                    val continuous = buf.get().toInt() == 1
+                    attachEvent(id, event, handler, continuous)
                 }
                 10 -> { // OP_DETACH_EVENT
                     val id = buf.getInt()
@@ -793,7 +796,12 @@ class ElurRenderer(
                     insertChild(op.getInt("parentId"), op.getInt("childId"), op.getInt("index"))
                 }
                 "attach-event" ->
-                        attachEvent(op.getInt("id"), op.getString("event"), op.getString("handler"))
+                        attachEvent(
+                                op.getInt("id"),
+                                op.getString("event"),
+                                op.getString("handler"),
+                                op.optString("class") == "continuous"
+                        )
                 "delete-node" -> {
                     deleteNode(op.getInt("id"))
                 }
@@ -1595,7 +1603,17 @@ class ElurRenderer(
         }
     }
 
-    private fun attachEvent(id: Int, event: String, handler: String) {
+    /**
+     * ADR-0034: `continuous` = la clase de entrega del evento (viaja en la op attach-event, ABI v4)
+     * — los payloads string de eventos continuos se despachan coalescidos latest-wins por frame;
+     * los discretos garantizan cada invocación.
+     */
+    private fun callEventHandler(handler: String, payload: String, continuous: Boolean) {
+        if (continuous) bridge.callHandlerWithStringCoalesced(handler, payload)
+        else bridge.callHandlerWithString(handler, payload)
+    }
+
+    private fun attachEvent(id: Int, event: String, handler: String, continuous: Boolean = false) {
         when (event) {
             "press" -> {
                 handlers[id] = handler
@@ -1656,7 +1674,7 @@ class ElurRenderer(
                                 // Guard contra loop: no re-disparar si el cambio vino de
                                 // updateProps
                                 if (et.tag == "elur-text-input") {
-                                    bridge.callHandlerWithString(handler, value)
+                                    callEventHandler(handler, value, continuous)
                                     scheduleFrameCallback()
                                 }
                             }
@@ -1667,14 +1685,14 @@ class ElurRenderer(
             "change" -> {
                 val sw = views[id] as? android.widget.Switch ?: return
                 sw.setOnCheckedChangeListener { _, isChecked ->
-                    bridge.callHandlerWithString(handler, isChecked.toString())
+                    callEventHandler(handler, isChecked.toString(), continuous)
                     scheduleFrameCallback()
                 }
             }
             "select" -> {
                 // ADR-0021: selección de texto → payload "start,end"
                 (views[id] as? ElurEditText)?.onSelect = { payload ->
-                    bridge.callHandlerWithString(handler, payload)
+                    callEventHandler(handler, payload, continuous)
                     scheduleFrameCallback()
                 }
             }

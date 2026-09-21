@@ -25,6 +25,7 @@
 //   7  move-child     i32 parentId · i32 childId · i32 index
 //   8  delete-node    i32 id                            (destroy: libera todo)
 //   9  attach-event   i32 id · u16 event · u16 handler
+//                     · u8 class (0=discrete, 1=continuous)          (ADR-0034)
 //   10 detach-event   i32 id · u16 event
 //   11 nav-push       str16 shellId · str16 entryId · u8 transition
 //                     · u16 depth · u8 navV · u8 n · str16 stack[n]  (ADR-0032)
@@ -52,7 +53,7 @@
 //   encoder nativo (P1-ENC, ADR-0017: ElurBridge.flushOps/encodeOps) —
 //   byte-exacto con esta implementación, verificado en enc-parity.
 
-export const DL_ABI_VERSION = 3;   // ADR-0032: nav-* con payload autoritativo (depth/v/stack)
+export const DL_ABI_VERSION = 4;   // ADR-0034: attach-event lleva u8 class (discrete/continuous)
 export const DL_MAGIC_HI = 0x45;   // 'E'
 export const DL_MAGIC_LO = 0x4c;   // 'L'
 export const DL_HEADER_SIZE = 12;  // magic(2) + abi(1) + flags(1) + i32 frame + i32 count
@@ -90,7 +91,12 @@ export type DisplayOp =
     | { op: "remove-child"; parentId: number; childId: number }
     | { op: "move-child"; parentId: number; childId: number; index: number }
     | { op: "delete-node"; id: number }
-    | { op: "attach-event"; id: number; event: string; handler: string }
+    | {
+        op: "attach-event"; id: number; event: string; handler: string;
+        /** ADR-0034: clase de entrega — continuous se coalesca por frame
+         *  en el host; discrete garantiza cada invocación. */
+        class?: "discrete" | "continuous"
+    }
     | { op: "detach-event"; id: number; event: string }
     | {
         op: "nav-push"; shellId: string; entryId: string; transition?: TransitionSpec
@@ -256,7 +262,8 @@ function encodeOp(op: DisplayOp, w: ReturnType<typeof createWriter>) {
             w.u8(OpCode.DeleteNode); w.i32(op.id); break;
         case "attach-event":
             w.u8(OpCode.AttachEvent); w.i32(op.id);
-            w.str16(op.event); w.str16(op.handler); break;
+            w.str16(op.event); w.str16(op.handler);
+            w.u8(op.class === "continuous" ? 1 : 0); break;
         case "detach-event":
             w.u8(OpCode.DetachEvent); w.i32(op.id); w.str16(op.event); break;
         case "nav-push":

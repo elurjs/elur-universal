@@ -19,6 +19,8 @@ const OPS: DisplayOp[] = [
     { op: "remove-child", parentId: 1, childId: 2 },
     { op: "move-child", parentId: 1, childId: 2, index: 3 },
     { op: "attach-event", id: 2, event: "press", handler: "h:42" },
+    // ADR-0034 (ABI v4): u8 class — continuous=1 ejercita el byte nuevo.
+    { op: "attach-event", id: 3, event: "scroll", handler: "h:7", class: "continuous" },
     { op: "detach-event", id: 2, event: "press" },
     {
         op: "nav-push", shellId: "main", entryId: "e:7", transition: { kind: "system" },

@@ -32,12 +32,12 @@ function makeReader(buf: ArrayBuffer) {
 }
 
 describe("encodeDisplayList (ABI v3)", () => {
-    it("header ABI v3: magic EL + abiVersion + flags + frame + opCount", () => {
+    it("header ABI v4: magic EL + abiVersion + flags + frame + opCount", () => {
         const buf = encodeDisplayList({ frame: 7, ops: [] });
         const r = makeReader(buf);
         expect(r.u8()).toBe(0x45);            // 'E'
         expect(r.u8()).toBe(0x4c);            // 'L'
-        expect(r.u8()).toBe(DL_ABI_VERSION);  // 3
+        expect(r.u8()).toBe(DL_ABI_VERSION);  // 4
         expect(r.u8()).toBe(0);               // flags
         expect(r.i32()).toBe(7);              // frame
         expect(r.i32()).toBe(0);              // opCount
@@ -88,6 +88,7 @@ describe("encodeDisplayList (ABI v3)", () => {
         expect([r.i32(), r.i32(), r.i32()]).toEqual([1, 3, 2]);
         expect(r.u8()).toBe(9); expect(r.i32()).toBe(2);
         expect(r.str16()).toBe("press"); expect(r.str16()).toBe("h7");
+        expect(r.u8()).toBe(0); // ADR-0034: class (0=discrete, sin class en el literal)
         expect(r.u8()).toBe(10); expect(r.i32()).toBe(2); expect(r.str16()).toBe("press");
         expect(r.u8()).toBe(8); expect(r.i32()).toBe(9);
         expect(r.u8()).toBe(11);
