@@ -195,3 +195,20 @@ describe("R3.4 — contrato de APIs del runtime embebido", () => {
         expect(frame.ops).toEqual([{ op: "create-node", id: 1, type: "row" }]);
     });
 });
+
+describe("R7.3 — superficie de versiones del runtime", () => {
+    it("versions() publica ir/dlAbi/nav/engine del contrato vigente", async () => {
+        const { createEmbeddedHost } = await import("../../src/backends/android");
+        const { IR_VERSION } = await import("../../src/ir/schema");
+        const { DL_ABI_VERSION } = await import("../../src/transport/format");
+        const { NAV_STATE_VERSION } = await import("../../src/router/types");
+        const host = createEmbeddedHost({});
+        const v = host.versions();
+        expect(v.ir).toBe(IR_VERSION);
+        expect(v.dlAbi).toBe(DL_ABI_VERSION);
+        expect(v.nav).toBe(NAV_STATE_VERSION);
+        // jsdom/node no tiene HermesInternal → quickjs (detección por
+        // ausencia del global de Hermes).
+        expect(v.engine).toBe("quickjs");
+    });
+});

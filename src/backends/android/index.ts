@@ -31,7 +31,9 @@
 //     el desborde se cuenta en metrics.droppedContinuous).
 
 import type { DisplayOp } from "../../transport/format";
-import { encodeDisplayList } from "../../transport/format";
+import { DL_ABI_VERSION, encodeDisplayList } from "../../transport/format";
+import { IR_VERSION } from "../../ir/schema";
+import { NAV_STATE_VERSION } from "../../router/types";
 import { createMainThreadRunner, setWorkletRunner } from "../../animations/runner";
 
 // Tipo del host object nativo (lo provee el .cpp — no es código nuestro)
@@ -60,6 +62,18 @@ export interface EmbeddedHost {
         coalescedOps: number;
         droppedContinuous: number;
         emittedOps: number;
+    };
+    /**
+     * R7.3 — versiones del contrato que este runtime publica: el host
+     * nativo las consulta en diagnóstico (un mismatch de ABI ya falla
+     * ruidoso en el decoder; esto las hace VISIBLES antes del fallo).
+     * `engine` se detecta por HermesInternal (solo Hermes lo expone).
+     */
+    versions: () => {
+        ir: number;
+        dlAbi: number;
+        nav: number;
+        engine: string;
     };
 }
 
@@ -215,7 +229,27 @@ export function createEmbeddedHost(
             droppedContinuous,
             emittedOps,
         }),
+        versions: () => ({
+            ir: IR_VERSION,
+            dlAbi: DL_ABI_VERSION,
+            nav: NAV_STATE_VERSION,
+            engine:
+                typeof (globalThis as { HermesInternal?: unknown })
+                    .HermesInternal !== "undefined"
+                    ? "hermes"
+                    : "quickjs",
+        }),
     };
+
+    // R7.3: publicación en diagnóstico — una línea al boot, visible en
+    // logcat junto a las versiones que el host declara de su lado.
+    if (typeof console !== "undefined" && console.log) {
+        const v = host.versions();
+        console.log(
+            `[elur] runtime versions: ir=${v.ir} dlAbi=${v.dlAbi} ` +
+            `nav=${v.nav} engine=${v.engine}`,
+        );
+    }
 
     // MainThreadRunner con frame source nativa: ElurBridge.requestFrame()
     // → Choreographer one-shot → __elur_frame. Si el bridge no lo expone
