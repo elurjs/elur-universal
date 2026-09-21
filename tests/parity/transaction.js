@@ -244,7 +244,7 @@ test6_batchWithoutWritesNoExtraFlush();
 
 for (var i = 0; i < results.length; i++) print(results[i]);
 print("");
-print("=== Resultado: " + passed + " passed, " + failed + " failed ===");
+print("PARITY-END transaction passed=" + passed + " failed=" + failed);
 if (failed > 0) {
     print("=== STATUS: FAIL ===");
     std.exit(1);

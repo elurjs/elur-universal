@@ -66,5 +66,5 @@ var last5 = bytes.length - 5;
 assert(bytes[last5] === 8, "op5=delete-node");
 assert(bytes[last5 + 4] === 9, "op5.id=9");
 
-console.log("[parity] transport-encode: " + passed + " passed, " + failed + " failed");
+console.log("PARITY-END transport-encode passed=" + passed + " failed=" + failed);
 if (failed > 0) { throw new Error("parity failed"); }

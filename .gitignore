@@ -10,6 +10,7 @@ generated/
 targets/web/dist/
 targets/android/app/src/main/assets/*.hbc
 targets/android/app/src/main/assets/*.js
+targets/android/app/src/main/assets/elur-manifest.json
 targets/android/app/.cxx/
 
 # Android / Gradle

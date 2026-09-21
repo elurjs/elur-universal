@@ -44,6 +44,6 @@ flush().then(function () {
     assert(after[0] && after[0].style.color === "#e34", "parcial lleva solo la clave cambiada");
     assert(after[0] && after[0].style.fontSize === undefined, "no re-emite claves estáticas");
 
-    console.log("[parity] style-reactive: " + passed + " passed, " + failed + " failed");
+    console.log("PARITY-END style-reactive passed=" + passed + " failed=" + failed);
     if (failed > 0) { throw new Error("parity failed"); }
 });

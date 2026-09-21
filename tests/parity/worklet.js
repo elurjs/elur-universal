@@ -118,5 +118,5 @@ assert(!conAnim, "animate worklet NO viaja por update-props");
 pump(16); pump(16);
 assert(sx.value > 0, "animate prop: worklet conduciendo tras mount");
 
-console.log("[parity] worklet: " + passed + " passed, " + failed + " failed");
+console.log("PARITY-END worklet passed=" + passed + " failed=" + failed);
 if (failed > 0) { throw new Error("parity failed"); }

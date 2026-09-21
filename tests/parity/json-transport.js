@@ -87,3 +87,5 @@ console.log("N\tupdateOps\tstringifyMs\tjsonSize");
 for (var r of results) {
     console.log(r.n + "\t" + r.updateOps + "\t\t" + r.stringifyMs + "ms\t\t" + r.jsonSize + "B");
 }
+// Este archivo es medición: un fallo lanza/explota — llegar aquí = OK.
+console.log("PARITY-END json-transport passed=" + results.length + " failed=0");

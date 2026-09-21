@@ -62,6 +62,15 @@ jobs:
       - name: Parity + stress tests
         run: QJS_BIN=/tmp/quickjs-ng/build/qjs bun cli/run-parity.mjs --engine qjs --no-gen
 
+      # V16: el harness debe rechazar fixtures negativos — si el lane de
+      # negativos sale verde, la suite de paridad no puede certificar.
+      - name: Harness self-check — fixtures negativos deben FALLAR
+        run: |
+          if QJS_BIN=/tmp/quickjs-ng/build/qjs bun cli/run-parity.mjs --engine qjs --no-gen --fixture-dir tests/parity-negative; then
+            echo "::error:: el harness aceptó fixtures negativos"
+            exit 1
+          fi
+
   parity-hermes:
     name: parity Hermes V1 (hbc 99)
     runs-on: ubuntu-latest
@@ -96,6 +105,15 @@ jobs:
           HERMESC_BIN=/tmp/hermes/build/bin/hermesc
           bun cli/run-parity.mjs --engine hermes --no-gen
 
+      # V16: el rechazo async de Hermes sale 0 — el marcador PARITY-END
+      # es lo que lo caza; este paso certifica que el contrato funciona.
+      - name: Harness self-check — fixtures negativos deben FALLAR
+        run: >
+          if HERMES_BIN=/tmp/hermes/build/bin/hermes
+             HERMESC_BIN=/tmp/hermes/build/bin/hermesc
+             bun cli/run-parity.mjs --engine hermes --no-gen --fixture-dir tests/parity-negative;
+          then echo "::error:: el harness aceptó fixtures negativos"; exit 1; fi
+
   e2e:
     name: e2e web (playwright)
     runs-on: ubuntu-latest
@@ -115,10 +133,15 @@ jobs:
         # webServer en playwright.config.ts buildea targets/web/dist
 
   android:
-    name: assembleDebug (target android)
+    name: assembleDebug + assets (target android)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install deps
+        run: bun install --frozen-lockfile
 
       - uses: actions/setup-java@v4
         with:
@@ -127,6 +150,14 @@ jobs:
 
       - uses: android-actions/setup-android@v3
 
-      - name: assembleDebug (Kotlin + CMake/NDK)
-        working-directory: targets/android
-        run: ./gradlew assembleDebug --stacktrace
+      # V16: los assets JS/HBC están gitignored — sin este paso el APK
+      # compilaría sin la app que MainActivity abre. --require-hbc hace
+      # el build fail-closed (sin bytecode fresco → no hay APK verde).
+      - name: Gen assets JS/HBC + manifest + assembleDebug
+        run: bun cli/elur.mjs build --target android --apk --require-hbc
+
+      - name: Verificar combinación declarada de assets
+        run: |
+          test -f targets/android/app/src/main/assets/elurApp.hbc
+          test -f targets/android/app/src/main/assets/elurSignals.hbc
+          test -f targets/android/app/src/main/assets/elur-manifest.json

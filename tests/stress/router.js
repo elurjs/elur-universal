@@ -74,7 +74,7 @@ async function stress1_massivePushPop() {
     // Tras los push, el stack se reconstruye a 2 entries max
     // Pop nos lleva al parent (/items o /)
     assert(router.current.value.path === "/" || router.current.value.path === "/items",
-           "tras pop masivo, ruta = / o /items (got " + router.current.value.path + ")");
+        "tras pop masivo, ruta = / o /items (got " + router.current.value.path + ")");
     assertEq(router.canPop.value, false, "tras pop masivo, canPop = false");
 
     console.log("[stress1] " + N + " push + " + popCount + " pop en " + (now() - t0) + "ms, stackMax=" + stackMax);
@@ -131,7 +131,7 @@ async function stress4_memoryLeak() {
     // El stack final puede ser 1 o 2 dependiendo de si el pop va a /items o /
     assert(finalStack <= initialStack + 1, "push/pop 500x: stack no crece (init=" + initialStack + ", final=" + finalStack + ")");
     assert(router.current.value.path === "/" || router.current.value.path === "/items",
-           "push/pop 500x: ruta = / o /items (got " + router.current.value.path + ")");
+        "push/pop 500x: ruta = / o /items (got " + router.current.value.path + ")");
 
     console.log("[stress4] " + N + " push/pop alternados en " + (now() - t0) + "ms, stack=" + finalStack + " (init=" + initialStack + ")");
 }
@@ -240,6 +240,8 @@ async function runAll() {
     if (results.log.length > 0) {
         console.log(results.log.join("\n"));
     }
+    console.log("PARITY-END stress-router passed=" + results.passed +
+        " failed=" + results.failed);
     globalThis.__stressTestResults = results;
     return results;
 }

@@ -87,6 +87,6 @@ router.push("/").then(flush).then(function () {
     assert(ops.some(function (o) { return o.op === "delete-node"; }),
         "pop destruye la pantalla saliente");
 
-    console.log("[parity] screen-host: " + passed + " passed, " + failed + " failed");
+    console.log("PARITY-END screen-host passed=" + passed + " failed=" + failed);
     if (failed > 0) { throw new Error("parity failed"); }
 });

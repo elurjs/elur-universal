@@ -46,5 +46,5 @@ var roundTrip = JSON.parse(JSON.stringify(rep.document));
 assert(roundTrip.root.children[0].list.renderItem === repList.list.renderItem,
     "round-trip JSON conserva renderItem (IR serializable)");
 
-console.log("ui-array: " + passed + " passed, " + failed + " failed");
+console.log("PARITY-END ui-array passed=" + passed + " failed=" + failed);
 if (failed > 0) throw new Error("parity failed");

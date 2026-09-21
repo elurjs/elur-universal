@@ -24,14 +24,20 @@ function plainScreen(ctx) {
 }
 
 var routes = defineRoutes([
-    { path: "/", shell: "main",
-      meta: { hasLoader: true, dataPath: "/app/page.data.ts" },
-      component: function () { return Promise.resolve({ default: topScreen }); } },
-    { path: "/list/:id", shell: "main",
-      meta: { hasLoader: true, dataPath: "/app/list/[id]/page.data.ts" },
-      component: function () { return Promise.resolve({ default: itemScreen }); } },
-    { path: "/plain", shell: "main",
-      component: function () { return Promise.resolve({ default: plainScreen }); } },
+    {
+        path: "/", shell: "main",
+        meta: { hasLoader: true, dataPath: "/app/page.data.ts" },
+        component: function () { return Promise.resolve({ default: topScreen }); }
+    },
+    {
+        path: "/list/:id", shell: "main",
+        meta: { hasLoader: true, dataPath: "/app/list/[id]/page.data.ts" },
+        component: function () { return Promise.resolve({ default: itemScreen }); }
+    },
+    {
+        path: "/plain", shell: "main",
+        component: function () { return Promise.resolve({ default: plainScreen }); }
+    },
 ]);
 var shells = defineShells([{ id: "main", kind: "stack" }]);
 
@@ -77,6 +83,6 @@ router.push("/").then(flush).then(function () {
     assert(textHas("plain=none"), "entry sin loader no hereda data SSR");
     assert(fetched.length === 1, "sin loader no hay fetch extra");
 
-    console.log("[parity] data-entry: " + passed + " passed, " + failed + " failed");
+    console.log("PARITY-END data-entry passed=" + passed + " failed=" + failed);
     if (failed > 0) { throw new Error("parity failed"); }
 });

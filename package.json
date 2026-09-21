@@ -11,7 +11,7 @@
     "gen:hbc": "bun cli/gen-hbc.mjs --dir generated/",
     "test:parity": "bun cli/run-parity.mjs",
     "test:stress": "bun cli/run-parity.mjs",
-    "test:e2e": "playwright test --pass-with-no-tests",
+    "test:e2e": "playwright test",
     "build:android": "bun cli/elur.mjs build --target android --apk",
     "gen:signals": "bun cli/gen-signals.mjs",
     "gen:bundle": "bun cli/gen-bundle.mjs",

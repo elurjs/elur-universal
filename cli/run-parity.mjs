@@ -4,6 +4,16 @@
 //   hermes  → Hermes V1 CLI: concatena includes + test → hermesc → .hbc
 //             → hermes (mismo pipeline de producción: ES5 → bytecode)
 //
+// CONTRATO fail-closed (V16/ADR-0046): un archivo pasa si y solo si
+//   1. exit code 0, y
+//   2. imprime `PARITY-END <nombre> passed=<p> failed=<f>` como último
+//      acto de su cadena async — un throw dentro de `.then()` bajo
+//      Hermes sale 0 silencioso: sin marcador el archivo es FAIL, y
+//   3. failed == 0 y passed > 0 (un archivo sin asserts no es un test), y
+//   4. la salida no contiene rastros de crash (Uncaught/InternalError).
+// `--fixture-dir <dir>` corre un directorio alterno (tests negativos del
+// propio harness — deben hacer fallar la lane).
+//
 // Binarios:
 //   QJS_BIN    env → ../quickjs-ng/build/qjs → ./quickjs/build/qjs
 //   HERMES_BIN env → ../hermes/build/bin/hermes  (compilar el clone)
@@ -12,10 +22,11 @@
 // Uso: bun cli/run-parity.mjs            (gen + ambas lanes)
 //      bun cli/run-parity.mjs --engine qjs|hermes
 //      bun cli/run-parity.mjs --no-gen   (salta gen, usa generated/ existente)
+//      bun cli/run-parity.mjs --fixture-dir tests/parity-negative
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve, dirname, basename } from "node:path";
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync, execSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 
@@ -26,6 +37,9 @@ const args = process.argv.slice(2);
 
 const engineFlag = args.includes("--engine") ? args[args.indexOf("--engine") + 1] : "all";
 const skipGen = args.includes("--no-gen");
+const fixtureDir = args.includes("--fixture-dir")
+    ? resolve(root, args[args.indexOf("--fixture-dir") + 1])
+    : null;
 
 const MODULES = ["elurSignals", "elurRouter", "elurReconciler", "elurUi", "elurTransport", "elurSsr", "elurAnimations"];
 
@@ -56,10 +70,10 @@ if ((engineFlag === "all" || engineFlag === "qjs")) {
         name: "quickjs",
         // includes modernos — qjs parsea ES2020+
         run: (testPath) =>
-            execFileSync(QJS, ["--std",
+            spawnSync(QJS, ["--std",
                 ...MODULES.map((m) => join(GEN, `${m}.js`)).filter(existsSync)
                     .flatMap((p) => ["-I", p]),
-                testPath], { encoding: "utf8", stdio: ["pipe", "inherit", "inherit"] }),
+                testPath], { encoding: "utf8" }),
     });
 }
 
@@ -82,8 +96,7 @@ if ((engineFlag === "all" || engineFlag === "hermes")) {
                     "\n" + readFileSync(testPath, "utf8"));
                 execFileSync(HERMESC, ["-emit-binary", "-O", "-out", hbc, combined],
                     { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
-                execFileSync(HERMES, [hbc],
-                    { encoding: "utf8", stdio: ["pipe", "inherit", "inherit"] });
+                return spawnSync(HERMES, [hbc], { encoding: "utf8" });
             },
             cleanup: () => rmSync(tmp, { recursive: true, force: true }),
         });
@@ -96,23 +109,49 @@ if (lanes.length === 0) {
 }
 console.log(`[parity] lanes: ${lanes.map((l) => l.name).join(", ")}`);
 
+// Marcador de fin obligatorio — lo imprime el test como último acto de
+// su cadena. Sin él el archivo no puede demostrar que completó.
+const END_RE = /PARITY-END\s+\S+\s+passed=(\d+)\s+failed=(\d+)/;
+// Rastros de crash que un engine puede imprimir sin exit!=0 (Hermes
+// imprime "Uncaught …" por una rechazada async y sale 0).
+const CRASH_RE = /Uncaught|InternalError|AssertionError/;
+
 let totalPassed = 0, totalFailed = 0, totalFiles = 0;
 
 for (const lane of lanes) {
     let passed = 0, failed = 0, files = 0;
-    for (const dir of ["tests/parity", "tests/stress"]) {
-        const abs = join(root, dir);
+    const dirs = fixtureDir ? [fixtureDir]
+        : ["tests/parity", "tests/stress"].map((d) => join(root, d));
+    for (const abs of dirs) {
         if (!existsSync(abs)) continue;
         for (const f of readdirSync(abs).filter((f) => f.endsWith(".js")).sort()) {
             files++;
+            let why = null;
             try {
-                lane.run(join(abs, f));
-                passed++;
-            } catch {
+                const r = lane.run(join(abs, f));
+                const out = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
+                process.stdout.write(r.stdout ?? "");
+                process.stderr.write(r.stderr ?? "");
+                const m = out.match(END_RE);
+                if (r.status !== 0) why = `exit=${r.status}`;
+                else if (CRASH_RE.test(out)) why = "crash en salida";
+                else if (!m) why = "sin marcador PARITY-END";
+                else if (Number(m[2]) !== 0) why = `failed=${m[2]}`;
+                else if (Number(m[1]) < 1) why = "passed=0 (cero asserts)";
+            } catch (e) {
+                why = `spawn: ${e.message?.split("\n")[0]}`;
+            }
+            if (why === null) passed++;
+            else {
                 failed++;
-                console.error(`[parity:${lane.name}] FAIL ${dir}/${f}`);
+                console.error(`[parity:${lane.name}] FAIL ${basename(abs)}/${f} — ${why}`);
             }
         }
+    }
+    // Un lane sin archivos NO es verde — cero tests = fallo (V16).
+    if (files === 0) {
+        console.error(`[parity:${lane.name}] FAIL — 0 archivos de test`);
+        failed++;
     }
     console.log(`[parity:${lane.name}] ${files} archivos: ${passed} OK, ${failed} FAIL`);
     lane.cleanup?.();
@@ -120,4 +159,4 @@ for (const lane of lanes) {
 }
 
 console.log(`\n[parity] total: ${totalFiles} runs, ${totalPassed} OK, ${totalFailed} FAIL`);
-if (totalFailed > 0) process.exit(1);
+if (totalFailed > 0 || totalFiles === 0) process.exit(1);

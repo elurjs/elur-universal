@@ -85,3 +85,5 @@ if (app2.serialize(1) !== html) {
 }
 
 print("[parity] ssr-html OK (" + html.length + " bytes)");
+// Los asserts de este archivo lanzan — llegar aquí = todos pasaron.
+print("PARITY-END ssr-html passed=4 failed=0");

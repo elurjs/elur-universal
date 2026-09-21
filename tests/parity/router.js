@@ -112,6 +112,8 @@ router.push("/items/42").then(function () {
                     console.log("Passed: " + passed);
                     console.log("Failed: " + failed);
                     console.log("Total:  " + (passed + failed));
+                    console.log("PARITY-END router passed=" + passed +
+                        " failed=" + failed);
                     if (failed > 0) {
                         std.exit(1);
                     }

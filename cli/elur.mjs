@@ -6,7 +6,7 @@
 //   bun cli/elur.mjs build --target android --apk → + gradle assembleDebug
 
 import { execFileSync, execSync } from "node:child_process";
-import { copyFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, existsSync, readdirSync, rmSync, renameSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -32,12 +32,16 @@ if (cmd === "gen-ssr-client") {
 }
 
 if (cmd !== "build") {
-    console.error(`uso: elur build --target web|android [--apk] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file]`);
+    console.error(`uso: elur build --target web|android [--apk] [--require-hbc] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file]`);
     process.exit(1);
 }
 
 const target = args[args.indexOf("--target") + 1];
 const withApk = args.includes("--apk");
+// V16: --require-hbc → un fallo de gen-hbc aborta el build (release);
+// sin él se sigue con fallback a source JS PERO se borran los .hbc
+// stale — un APK nunca mezcla bytecode de un build anterior.
+const requireHbc = args.includes("--require-hbc");
 
 if (target === "web") {
     const dist = join(root, "targets/web/dist");
@@ -64,27 +68,58 @@ if (target === "web") {
     run("bun", "cli/gen-bundle.mjs",
         "tests/device/stress.ts", "generated/elurStress.js");
 
-    // 2. copiar a assets (el runtime embebido los evalúa como JS global)
+    // 2. copiar a assets vía staging (V16): los archivos se escriben a
+    //    assets/.staging/ y se renombran — rename mismo-fs es atómico,
+    //    un build a medio hacer no deja assets corruptos. Los elur*
+    //    del build anterior que ya no se generan se eliminan (nada de
+    //    .hbc/.js residuales de otra versión).
+    const staging = join(assets, ".staging");
+    rmSync(staging, { recursive: true, force: true });
+    mkdirSync(staging, { recursive: true });
     for (const f of ["elurSignals.js", "elurApp.js", "elurEncParity.js", "elurStress.js"]) {
-        copyFileSync(join(root, "generated", f), join(assets, f));
+        copyFileSync(join(root, "generated", f), join(staging, f));
     }
-    console.log(`[elur] android → ${assets} (elurSignals.js, elurApp.js, elurEncParity.js, elurStress.js)`);
 
     // 3. HBC para el engine Hermes (ADR-0016): ES5 → bytecode v99.
-    //    Si hermesc falla (dep sin instalar) seguimos — MainActivity
-    //    hace fallback a source JS cuando no hay .hbc.
+    //    Fallo con --require-hbc → build aborta. Sin él: warning y los
+    //    .hbc anteriores se borran del staging — el APK nunca mezcla
+    //    bytecode de un build previo con JS de este.
+    let hbcOk = true;
     try {
         for (const b of ["elurSignals", "elurApp"]) {
             run("bun", "cli/gen-es5.mjs", `generated/${b}.js`, `generated/${b}.es5.js`);
             run("bun", "cli/gen-hbc.mjs", `generated/${b}.es5.js`);
-            copyFileSync(join(root, "generated", `${b}.es5.hbc`), join(assets, `${b}.hbc`));
+            copyFileSync(join(root, "generated", `${b}.es5.hbc`), join(staging, `${b}.hbc`));
         }
-        console.log(`[elur] android → ${assets} (elurSignals.hbc, elurApp.hbc — HBC 99)`);
     } catch (e) {
+        hbcOk = false;
+        for (const f of readdirSync(staging)) {
+            if (f.endsWith(".hbc")) rmSync(join(staging, f));
+        }
+        if (requireHbc) {
+            console.error(`[elur] gen:hbc FALLÓ con --require-hbc: ${e.message?.split("\n")[0]}`);
+            rmSync(staging, { recursive: true, force: true });
+            process.exit(1);
+        }
         console.warn(`[elur] gen:hbc omitido (${e.message?.split("\n")[0]}) — Hermes usará source JS`);
     }
 
-    // 3. opcional: compilar el APK
+    // 4. Swap atómico por archivo + purga de elur* no regenerados.
+    const staged = new Set(readdirSync(staging));
+    for (const f of readdirSync(assets)) {
+        if (/^elur.*\.(js|hbc)$/.test(f) && !staged.has(f)) rmSync(join(assets, f));
+    }
+    for (const f of staged) {
+        renameSync(join(staging, f), join(assets, f));
+    }
+    rmSync(staging, { recursive: true, force: true });
+    console.log(`[elur] android → ${assets} (${[...staged].join(", ")}${hbcOk ? " — HBC 99" : ""})`);
+
+    // 5. Manifiesto de la combinación declarada (V16): versiones +
+    //    sha256 de cada asset — un checkout limpio debe reproducirlo.
+    run("bun", "cli/gen-manifest.mjs", "--dir", assets);
+
+    // 6. opcional: compilar el APK
     if (withApk) {
         execSync("./gradlew assembleDebug", { cwd: join(root, "targets/android"), stdio: "inherit" });
     }
