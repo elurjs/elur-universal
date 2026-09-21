@@ -1,13 +1,12 @@
 // Harness e2e: jsdom + HTML y bundle REALES del servidor :3417.
 // Verifica hidratación (adopción), interacción, transiciones nav-*
 // y animate — ejecutando el mismo JS que un navegador.
-// Requiere `bun run examples/ssr/serve.ts` en :3417 — sin server, skip.
+// El servidor lo gestiona vitest globalSetup (ssr-live-server.ts):
+// si no arranca, el run falla en setup — no hay skip silencioso (R0.4).
 import { describe, it, expect } from "vitest";
 import { JSDOM } from "jsdom";
 
 const BASE = "http://localhost:3417";
-const serverUp = await fetch(BASE + "/", { signal: AbortSignal.timeout(1500) })
-    .then((r) => r.ok).catch(() => false);
 const raf = (w: any) => new Promise((r) => w.requestAnimationFrame(r));
 
 async function boot(url: string) {
@@ -42,7 +41,7 @@ async function boot(url: string) {
     return { w, animateCalls, mutations, dom };
 }
 
-describe.skipIf(!serverUp)("e2e :3417 (bundle real)", () => {
+describe("e2e :3417 (bundle real)", () => {
     it("hidratación adopta sin mutaciones + botones vivos", async () => {
         const { w, mutations } = await boot("/");
         expect(mutations.length).toBe(0);                     // adopción pura

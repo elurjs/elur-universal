@@ -95,3 +95,38 @@ jobs:
           HERMES_BIN=/tmp/hermes/build/bin/hermes
           HERMESC_BIN=/tmp/hermes/build/bin/hermesc
           bun cli/run-parity.mjs --engine hermes --no-gen
+
+  e2e:
+    name: e2e web (playwright)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install deps
+        run: bun install --frozen-lockfile
+
+      - name: Playwright chromium
+        run: bunx playwright install --with-deps chromium
+
+      - name: E2E — feedstress click→update + nav smoke (R0.3/R0.5)
+        run: bun run test:e2e
+        # webServer en playwright.config.ts buildea targets/web/dist
+
+  android:
+    name: assembleDebug (target android)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: assembleDebug (Kotlin + CMake/NDK)
+        working-directory: targets/android
+        run: ./gradlew assembleDebug --stacktrace
