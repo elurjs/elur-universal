@@ -105,6 +105,104 @@ class ElurRenderer(
         onNavDepthChanged?.invoke(shellDepth.values.maxOrNull() ?: 0)
     }
 
+    private fun skipStr16(buf: ByteBuffer) {
+        val len = buf.getShort().toInt() and 0xFFFF
+        require(len <= buf.remaining()) { "str16 len=$len > remaining=${buf.remaining()}" }
+        buf.position(buf.position() + len)
+    }
+
+    private fun skipStr32(buf: ByteBuffer) {
+        val len = buf.getInt()
+        require(len >= 0 && len <= buf.remaining()) {
+            "str32 len=$len > remaining=${buf.remaining()}"
+        }
+        buf.position(buf.position() + len)
+    }
+
+    private fun skipNavState(buf: ByteBuffer) {
+        buf.getShort() // depth
+        buf.get() // navV
+        val n = buf.get().toInt() and 0xFF
+        for (i in 0 until n) skipStr16(buf)
+    }
+
+    /**
+     * R3.8 — validación estructural del frame antes de aplicar: opcode conocido, cada longitud
+     * dentro del buffer, consumo exacto. Espejo del layout de src/transport/format.ts (ABI v3).
+     */
+    private fun validateOps(buf: ByteBuffer, opCount: Int) {
+        require(opCount >= 0) { "opCount negativo: $opCount" }
+        for (i in 0 until opCount) {
+            when (val op = buf.get().toInt() and 0xFF) {
+                1 -> {
+                    buf.getInt()
+                    skipStr16(buf)
+                }
+                2, 3, 4 -> {
+                    buf.getInt()
+                    skipStr32(buf)
+                }
+                5, 7 -> {
+                    buf.getInt()
+                    buf.getInt()
+                    buf.getInt()
+                }
+                6 -> {
+                    buf.getInt()
+                    buf.getInt()
+                }
+                8 -> {
+                    buf.getInt()
+                }
+                9 -> {
+                    buf.getInt()
+                    skipStr16(buf)
+                    skipStr16(buf)
+                }
+                10 -> {
+                    buf.getInt()
+                    skipStr16(buf)
+                }
+                11, 12 -> {
+                    skipStr16(buf)
+                    skipStr16(buf)
+                    buf.get()
+                    skipNavState(buf)
+                }
+                13 -> {
+                    skipStr16(buf)
+                    skipStr16(buf)
+                    skipStr16(buf)
+                    buf.get()
+                    skipNavState(buf)
+                }
+                14 -> {
+                    buf.getInt()
+                    skipStr16(buf)
+                    skipStr16(buf)
+                    skipStr32(buf)
+                }
+                15 -> {
+                    buf.getInt()
+                    skipStr32(buf)
+                }
+                16 -> {
+                    buf.getInt()
+                    buf.get()
+                }
+                17 -> {
+                    buf.getInt()
+                    buf.getFloat()
+                    buf.getFloat()
+                    buf.getFloat()
+                    buf.getFloat()
+                }
+                else -> throw IllegalArgumentException("opcode desconocido: $op")
+            }
+        }
+        require(!buf.hasRemaining()) { "${buf.remaining()} bytes sin consumir" }
+    }
+
     init {
         // P1-TREE: el árbol Yoga C++ necesita el viewport real. Se reporta
         // al primer layout y en cada resize (rotation, split-screen…).
@@ -437,6 +535,22 @@ class ElurRenderer(
         require(abiVersion == 3) { "display list: abiVersion=$abiVersion != 3" }
         val frame = buf.getInt()
         val opCount = buf.getInt()
+
+        // R3.8: dos pasadas — primero se valida el frame entero (opcode
+        // conocido, longitudes dentro del buffer, consumo exacto); solo si
+        // pasa se aplica la segunda. Un frame corrupto a mitad ya no deja
+        // ops aplicadas a medias.
+        buf.mark()
+        try {
+            validateOps(buf, opCount)
+        } catch (e: RuntimeException) {
+            throw IllegalArgumentException(
+                    "display list: frame corrupto (opCount=$opCount) — ${e.message}",
+                    e
+            )
+        }
+        buf.reset()
+
         // Hojas cuyo contenido cambió este batch — se re-miden post-apply:
         // el layout del batch las midió vacías (el texto aterriza aquí, en
         // main, después de que C++ calculó). Sin el aviso quedan con h≈0.
