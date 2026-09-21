@@ -39,10 +39,23 @@ class ElurRenderer(
     private val views = java.util.concurrent.ConcurrentHashMap<Int, View>()
     private val handlers = mutableMapOf<Int, String>()
     /**
-     * R5.5: pool acotado de decode/fetch de imágenes (4 hilos — un cachedThreadPool crecía sin cota
-     * con scroll sostenido).
+     * R5.5/V11: pool de imágenes con cola ACOTADA — newFixedThreadPool usa LinkedBlockingQueue sin
+     * cota (acepta 1000+ tareas pendientes con 4 workers). ArrayBlockingQueue(MAX_IMAGE_QUEUE) +
+     * rechazo explícito: una src rechazada sale de inFlight y sus waiters conservan su tag — el
+     * próximo loadImage de esa src reintenta. Nada se encola sin cota.
      */
-    private val imageExecutor = java.util.concurrent.Executors.newFixedThreadPool(4)
+    private val imageExecutor =
+            java.util.concurrent.ThreadPoolExecutor(
+                    4,
+                    4,
+                    0L,
+                    java.util.concurrent.TimeUnit.MILLISECONDS,
+                    java.util.concurrent.ArrayBlockingQueue(MAX_IMAGE_QUEUE)
+            ) { _, _ ->
+                // RejectedExecutionHandler → lanza en el hilo que encola;
+                // loadRemoteImage lo captura y libera la entrada inFlight.
+                throw java.util.concurrent.RejectedExecutionException("image queue full")
+            }
 
     /**
      * R5.5: cache LRU por bytes de bitmap (16 MB) — las filas que vuelven a ventana no re-fetchean.
@@ -121,10 +134,12 @@ class ElurRenderer(
 
     fun destroy() {
         destroyed = true
-        // R5.5: el executor muere con el renderer — las tareas en cola se
-        // descartan (sus posts a main comprueban `destroyed`/`tag`).
+        // R5.5/V11: el executor muere con el renderer (sus posts a main
+        // comprueban `destroyed`); inFlight se purga y el cache se libera
+        // explícitamente — los bitmaps no sobreviven al renderer.
         imageExecutor.shutdownNow()
         imageInFlight.clear()
+        imageCache.evictAll()
     }
 
     private fun ackCommit(frame: Int) {
@@ -1615,45 +1630,122 @@ class ElurRenderer(
     }
 
     /**
-     * Carga una imagen en un ImageView. src="data:...;base64,..." → decode directo; src="archivo" →
-     * desde assets/. URLs remotas (http) quedan para Phase 1 (loader con cache).
+     * Carga una imagen en un ImageView (V11): `view.tag = src` en TODA fuente — el tag es la
+     * generación del request; un fetch remoto en vuelo no sobreescribe una src posterior
+     * (data:/asset/otra URL). data: y assets decodifican en el pool (misma cota de bytes y sampling
+     * que remoto — nunca en main). http → single-flight acotado.
      */
     private fun loadImage(id: Int, view: android.widget.ImageView?, src: String) {
         if (view == null) return
-        try {
-            when {
-                src.startsWith("data:") -> {
-                    val b64 = src.substringAfter(",")
-                    val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
-                    view.setImageBitmap(
-                            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    )
-                    bridge.requestLeafRemeasure(intArrayOf(id))
-                }
-                src.startsWith("http") -> loadRemoteImage(id, view, src)
-                else -> {
-                    val bmp =
-                            android.graphics.BitmapFactory.decodeStream(
-                                    container.context.assets.open(src)
-                            )
-                    view.setImageBitmap(bmp)
-                    bridge.requestLeafRemeasure(intArrayOf(id))
-                }
-            }
-        } catch (e: Exception) {
-            Log.e("ElurRenderer", "image load failed: $src", e)
+        view.tag = src
+        when {
+            src.startsWith("http") -> loadRemoteImage(id, view, src)
+            src.startsWith("data:") ->
+                    submitImageTask(id, view, src) {
+                        val bytes =
+                                android.util.Base64.decode(
+                                        src.substringAfter(","),
+                                        android.util.Base64.DEFAULT
+                                )
+                        if (bytes.size > MAX_IMAGE_BYTES)
+                                throw java.io.IOException("data: image over ${MAX_IMAGE_BYTES}B")
+                        decodeSampled(bytes, view)
+                    }
+            else ->
+                    submitImageTask(id, view, src) {
+                        val bytes =
+                                container.context.assets.open(src).use { input ->
+                                    readBounded(input, MAX_IMAGE_BYTES)
+                                }
+                        decodeSampled(bytes, view)
+                    }
         }
     }
 
     /**
-     * R5.5 — pipeline acotado de imágenes remotas: cache LRU (16 MB por bytes) → hit sirve sin
-     * fetch; single-flight por src (segundo caller se anexa a waiters); decode en pool fijo con
-     * downsampling (inSampleSize a ≤1024px de lado mayor — suficiente para cualquier celda del
-     * feed); cancelación por `view.tag === src` (generation por src) + purge al destroy; error →
-     * placeholder neutro en los views aún ligados.
+     * Encola un decode local con la misma cota que remoto; el resultado se entrega si el tag del
+     * view sigue siendo src (generación) y el nodo sigue vivo en `views` (delete cancela).
+     */
+    private inline fun submitImageTask(
+            id: Int,
+            view: android.widget.ImageView,
+            src: String,
+            crossinline work: () -> android.graphics.Bitmap?
+    ) {
+        try {
+            imageExecutor.execute {
+                val bmp =
+                        try {
+                            work()
+                        } catch (e: Exception) {
+                            Log.e("ElurRenderer", "image decode failed: $src", e)
+                            null
+                        }
+                mainHandler.post {
+                    if (destroyed) return@post
+                    if (view.tag == src && views[id] === view && bmp != null) {
+                        view.setImageBitmap(bmp)
+                        bridge.requestLeafRemeasure(intArrayOf(id))
+                    }
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // Cola llena — el tag queda marcado; el próximo loadImage
+            // de esta src reintenta (mismo patrón que remoto).
+        }
+    }
+
+    /**
+     * Lee como mucho `max` bytes — lanza si el stream los supera. El límite aplica ANTES de
+     * materializar el array completo (V11: un body sin Content-Length no puede agotar el heap).
+     */
+    private fun readBounded(input: java.io.InputStream, max: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > max) throw java.io.IOException("image over ${max}B")
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    /**
+     * Decode con downsampling al lado destino (bounds del view si ya está medido, si no
+     * MAX_IMAGE_SIDE). V11: el bucle corre hasta que el lado decodificado sea ≤ target — nunca para
+     * por encima del techo.
+     */
+    private fun decodeSampled(
+            bytes: ByteArray,
+            view: android.widget.ImageView
+    ): android.graphics.Bitmap? {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val target =
+                maxOf(view.width, view.height).takeIf { it > 0 }?.coerceAtMost(MAX_IMAGE_SIDE)
+                        ?: MAX_IMAGE_SIDE
+        var sample = 1
+        val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+        while (maxSide / sample > target) sample *= 2
+        return android.graphics.BitmapFactory.decodeByteArray(
+                bytes,
+                0,
+                bytes.size,
+                android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+        )
+    }
+
+    /**
+     * R5.5/V11 — pipeline acotado de imágenes remotas: cache LRU (16 MB por bytes) → hit sin fetch;
+     * single-flight por src con waiters; cola de executor acotada (rechazo → inFlight liberado);
+     * fetch con byte cap y disconnect en finally; decode con sampling a destino; entrega por
+     * generación (`tag == src` — igualdad de CONTENIDO, no identidad: dos Strings iguales comparten
+     * fetch y ambos reciben) y nodo vivo (`views[wid] === wview` — delete cancela la entrega).
      */
     private fun loadRemoteImage(id: Int, view: android.widget.ImageView, src: String) {
-        view.tag = src
         imageCache.get(src)?.let { bmp ->
             view.setImageBitmap(bmp)
             bridge.requestLeafRemeasure(intArrayOf(id))
@@ -1667,56 +1759,66 @@ class ElurRenderer(
             return
         }
         waiters.add(id to view)
-        imageExecutor.execute {
-            try {
-                val conn = java.net.URL(src).openConnection() as java.net.HttpURLConnection
-                conn.connectTimeout = 10_000
-                conn.readTimeout = 10_000
-                conn.instanceFollowRedirects = true
-                val bytes = conn.inputStream.use { it.readBytes() }
-                conn.disconnect()
-                // Bounds primero → inSampleSize: nunca decodificar a tamaño
-                // nativo completo (un JPEG 4000px en una celda de 52dp).
-                val bounds =
-                        android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                var sample = 1
-                val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-                while (maxSide / (sample * 2) > 1024) sample *= 2
-                val bmp =
-                        android.graphics.BitmapFactory.decodeByteArray(
-                                bytes,
-                                0,
-                                bytes.size,
-                                android.graphics.BitmapFactory.Options().apply {
-                                    inSampleSize = sample
+        try {
+            imageExecutor.execute {
+                try {
+                    val conn = java.net.URL(src).openConnection() as java.net.HttpURLConnection
+                    val bytes =
+                            try {
+                                conn.connectTimeout = 10_000
+                                conn.readTimeout = 10_000
+                                conn.instanceFollowRedirects = true
+                                if (conn.contentLength > MAX_IMAGE_BYTES)
+                                        throw java.io.IOException("image over ${MAX_IMAGE_BYTES}B")
+                                conn.inputStream.use { readBounded(it, MAX_IMAGE_BYTES) }
+                            } finally {
+                                conn.disconnect()
+                            }
+                    val bmp = decodeSampled(bytes, view)
+                    if (bmp != null) imageCache.put(src, bmp)
+                    mainHandler.post {
+                        if (destroyed) return@post
+                        imageInFlight.remove(src)?.forEach { (wid, wview) ->
+                            // Generación por contenido (`==`) + nodo vivo:
+                            // delete-node / reasignación de src cancelan la
+                            // entrega a este waiter.
+                            if (wview.tag == src && views[wid] === wview) {
+                                if (bmp != null) {
+                                    wview.setImageBitmap(bmp)
+                                    // El bitmap llega async — cambia la
+                                    // medida intrínseca de la hoja:
+                                    // re-medir para el tamaño real.
+                                    bridge.requestLeafRemeasure(intArrayOf(wid))
+                                } else {
+                                    wview.setImageDrawable(
+                                            android.graphics.drawable.ColorDrawable(
+                                                    0xFFE0E0E0.toInt()
+                                            )
+                                    )
                                 }
-                        )
-                if (bmp != null) imageCache.put(src, bmp)
-                mainHandler.post {
-                    if (destroyed) return@post
-                    imageInFlight.remove(src)?.forEach { (wid, wview) ->
-                        if (wview.tag === src && bmp != null) {
-                            wview.setImageBitmap(bmp)
-                            // El bitmap llega async — cambia la medida
-                            // intrínseca de la hoja: re-medir para que
-                            // Yoga emita su tamaño real.
-                            bridge.requestLeafRemeasure(intArrayOf(wid))
+                            }
                         }
                     }
-                }
-            } catch (e: Exception) {
-                Log.e("ElurRenderer", "remote image failed: $src", e)
-                mainHandler.post {
-                    imageInFlight.remove(src)?.forEach { (_, wview) ->
-                        if (wview.tag === src) {
-                            wview.setImageDrawable(
-                                    android.graphics.drawable.ColorDrawable(0xFFE0E0E0.toInt())
-                            )
+                } catch (e: Exception) {
+                    Log.e("ElurRenderer", "remote image failed: $src", e)
+                    mainHandler.post {
+                        if (destroyed) return@post
+                        imageInFlight.remove(src)?.forEach { (wid, wview) ->
+                            if (wview.tag == src && views[wid] === wview) {
+                                wview.setImageDrawable(
+                                        android.graphics.drawable.ColorDrawable(0xFFE0E0E0.toInt())
+                                )
+                            }
                         }
                     }
                 }
             }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // Cola llena (V11): la entrada sale de inFlight — el src queda
+            // sin fetch en curso; el próximo loadImage (scroll de vuelta)
+            // lo reintenta. Los waiters conservan su tag → no hay entrega
+            // fantasma ni waiters colgados para siempre.
+            imageInFlight.remove(src)
         }
     }
 
@@ -1883,6 +1985,10 @@ class ElurRenderer(
         handlers.remove(id)
         focusHandlers.remove(id)
         inputWatchers.remove(id)
+        // V11: si el nodo esperaba una imagen remota, su waiter sale YA —
+        // no retener el View hasta que el fetch termine (la entrega además
+        // comprueba views[wid] === wview por si la carrera ya pasó).
+        imageInFlight.values.forEach { list -> list.removeAll { it.first == id } }
     }
 
     /**
@@ -1985,6 +2091,15 @@ class ElurRenderer(
  * Mismatch → require() falla ruidoso — nunca parseo de un formato distinto (R7.3).
  */
 private const val DL_ABI_VERSION = 4
+
+/**
+ * V11 — presupuestos del pipeline de imágenes: cola de trabajo acotada (rechazo → inFlight
+ * liberado, retry en el próximo loadImage), bytes comprimidos máximos por fetch (un PNG gigante no
+ * agota el heap) y lado decodificado máximo cuando no hay bounds de destino todavía.
+ */
+private const val MAX_IMAGE_QUEUE = 64
+private const val MAX_IMAGE_BYTES = 16 * 1024 * 1024
+private const val MAX_IMAGE_SIDE = 1024
 
 private val TEXT_MEASURE_KEYS =
         setOf(
