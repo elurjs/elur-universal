@@ -227,6 +227,24 @@ describe("kit SSR universal (ui`` pages)", () => {
         expect(last).toContain("elur:rendered");
     });
 
+    it("GET /__elur-js/data ejecuta el loader de la ruta (navegación SPA, R3.6)", async () => {
+        // Ruta con page.data.ts → {data} del loader, params resueltos.
+        const res = await handler(
+            new Request("http://x.test/__elur-js/data?url=/slow"));
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ data: { at: "resuelto" } });
+
+        // Ruta sin loader → data null (el cliente renderiza igual).
+        const noLoader = await handler(
+            new Request("http://x.test/__elur-js/data?url=/"));
+        expect(await noLoader.json()).toEqual({ data: null });
+
+        // Sin match → 404 (el cliente degrada a data undefined).
+        const missing = await handler(
+            new Request("http://x.test/__elur-js/data?url=/no-existe"));
+        expect(missing.status).toBe(404);
+    });
+
     it("streaming:false → respuesta buffered sin boundary", async () => {
         const buffered = await createUniversalSsrHandler({
             appDir, lang: "es", streaming: false,

@@ -18,6 +18,14 @@ if ("router" in app) {
         shells: app.shells,
         emit: applier.emit,
         handlers,
+        // SPA sin SSR: rutas con page.data.ts fetchean su loader por
+        // entry (R3.6) — el endpoint lo sirve createUniversalSsrHandler.
+        loadData: async ({ url }) => {
+            const res = await fetch(
+                `/__elur-js/data?url=${encodeURIComponent(url)}`);
+            if (!res.ok) return undefined;
+            return ((await res.json()) as { data?: unknown }).data;
+        },
     });
     app.router.connect(createWebHistoryAdapter());
     void app.router.push(location.pathname).then(() => {

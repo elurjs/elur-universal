@@ -259,6 +259,36 @@ export async function createUniversalSsrHandler(
             return handleActionRequest(request, actionResolver, opts.actionSecurity);
         }
 
+        // Data endpoint (R3.6): en navegación SPA el cliente no puede
+        // correr page.data.ts (es código de servidor) — lo fetchea aquí.
+        // screen-host llama loadData por entry con meta.hasLoader.
+        if (url.pathname === "/__elur-js/data" && request.method === "GET") {
+            const target = url.searchParams.get("url") ?? "";
+            const targetUrl = new URL(target, url.origin);
+            const m = matchRoute(targetUrl.pathname, scanned.pages);
+            if (!m) return new Response("Not Found", { status: 404 });
+            const dataPath = m.route.dataPath;
+            if (!dataPath) {
+                return Response.json({ data: null });
+            }
+            try {
+                const dmod = (await importer(dataPath)) as {
+                    load?: (a: unknown) => Promise<unknown>;
+                };
+                const data = dmod.load
+                    ? await dmod.load({
+                        params: m.params,
+                        searchParams: targetUrl.searchParams,
+                        request,
+                    })
+                    : null;
+                return Response.json({ data: data ?? null });
+            } catch (e) {
+                const msg = e instanceof Error ? e.message : String(e);
+                return Response.json({ error: msg }, { status: 500 });
+            }
+        }
+
         const pathname = url.pathname + url.search;
         const match = matchRoute(url.pathname, scanned.pages);
 

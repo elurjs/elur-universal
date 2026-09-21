@@ -47,8 +47,28 @@ export function createScreenHost(opts: {
     shellId?: string;
     /** defs de shells (kind + tabs) — se envían como props al backend. */
     shells?: ShellDef[];
-    /** Loader data serializada (SSR hydration — ctx.data). */
+    /**
+     * Loader data serializada por el SSR (script `elur-data`). El SSR
+     * corrió el loader SOLO de la entry top — este dato pertenece a la
+     * entry cuya `match.url === dataUrl` y se consume una sola vez.
+     * Sin `dataUrl` aplica a la primera entry renderizada (legado).
+     */
     data?: unknown;
+    /** URL a la que pertenece `data` (nav.current.url del payload SSR). */
+    dataUrl?: string;
+    /**
+     * Loader por entry en navegación SPA (R3.6): rutas con
+     * `meta.hasLoader` (kit page.data.ts) fetchean su data al montar —
+     * el loader es código de servidor, así que el hook lo resuelve el
+     * backend (web: GET /__elur-js/data; nativo: sin hook → undefined,
+     * los loaders son concepto SSR). Devuelve el `data` del factory ctx.
+     */
+    loadData?: (args: {
+        url: string;
+        params: Record<string, string | string[]>;
+        query: Record<string, string>;
+        dataPath?: string;
+    }) => Promise<unknown>;
     /**
      * Importer para `record.meta.layouts` (kit paths). El SSR compone
      * layouts con el MISMO orden (ADR-0019) — sin esto, el árbol
@@ -69,6 +89,9 @@ export function createScreenHost(opts: {
     const shellId = toId(idMap, `shell-${shellKey}`);   // id=1: container/shell
     const shellDef = (opts.shells ?? []).find((s) => s.id === shellKey);
 
+    // La data SSR (elur-data) pertenece a una sola entry (la servida) —
+    // se consume la primera vez que una entry la reclama (R3.6).
+    let ssrDataConsumed = false;
     const instances = new Map<string, ScreenInst>();
     // Entries detached por tab switch: viven fuera del stack (detachedByTab
     // del router) — no se destruyen aunque no estén en stack.
@@ -117,11 +140,33 @@ export function createScreenHost(opts: {
             opts.onDelegate?.(entry);
             return null;
         }
+        // Data por entry (R3.6): el SSR solo corrió el loader del top —
+        // `opts.data` se consume UNA vez por la entry con esa url; el
+        // resto de entries con hasLoader fetchean la suya via loadData.
+        const meta = record?.meta as
+            | { hasLoader?: boolean; dataPath?: string; layouts?: string[] }
+            | undefined;
+        let entryData: unknown;
+        if (
+            opts.data !== undefined && !ssrDataConsumed &&
+            (opts.dataUrl === undefined || entry.match.url === opts.dataUrl)
+        ) {
+            ssrDataConsumed = true;
+            entryData = opts.data;
+        }
+        if (entryData === undefined && meta?.hasLoader && opts.loadData) {
+            entryData = await opts.loadData({
+                url: entry.match.url,
+                params: entry.match.params,
+                query: entry.match.query,
+                dataPath: meta.dataPath,
+            });
+        }
         const ctx: ScreenCtx = {
             params: entry.match.params,
             query: entry.match.query,
             router,
-            data: opts.data,
+            data: entryData,
             // Snapshot del entry destino tras pop/tab — leído en el
             // momento del factory (post-commit, valor ya asignado).
             restored: router.restoredState.value ?? undefined,
@@ -136,7 +181,7 @@ export function createScreenHost(opts: {
         // Layouts universales (meta.layouts — kit file convention):
         // composición children: UIResult, de dentro hacia fuera — mismo
         // orden que renderUniversalBody en SSR (ADR-0019).
-        const layoutPaths = (record?.meta?.layouts as string[] | undefined) ?? [];
+        const layoutPaths = meta?.layouts ?? [];
         // import() dinámico no existe en los motores embebidos: el host
         // inyecta `importer` (web: bundle codegen; nativo: registry estático).
         const imp = opts.importer ?? ((_p: string): Promise<unknown> => {
@@ -149,7 +194,7 @@ export function createScreenHost(opts: {
                 default?: (p: { children: UIResult; data?: unknown }) => UIResult;
             };
             if (lmod.default) {
-                uiResult = lmod.default({ children: uiResult, data: opts.data });
+                uiResult = lmod.default({ children: uiResult, data: entryData });
             }
         }
         // Handlers de la pantalla al registry global (nombres únicos: hN global)

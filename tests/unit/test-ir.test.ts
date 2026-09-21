@@ -125,7 +125,7 @@ describe("strictStyles (R4.6)", () => {
                     irVersion: 6,
                     root: {
                         id: "root", type: "column",
-                        style: { gap: 8, bogusKey: 1, otroInventado: "x" },
+                        style: { gap: 8, bogusKey: 1, otroInventado: "x" } as never,
                     },
                     handlers: {},
                 },
@@ -149,7 +149,7 @@ describe("strictStyles (R4.6)", () => {
                 irVersion: 6,
                 root: {
                     id: "root", type: "column",
-                    style: { gap: 8, futureKey: 1 },
+                    style: { gap: 8, futureKey: 1 } as never,
                 },
                 handlers: {},
             },

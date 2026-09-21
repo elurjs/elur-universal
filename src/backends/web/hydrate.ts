@@ -363,6 +363,15 @@ export async function hydrateUniversal(opts: HydrateOptions): Promise<void> {
         shells,
         shellId: opts.shellId,
         data,
+        // La data SSR pertenece al top servido (R3.6) — el resto de
+        // entries con loader fetchea la suya al montar (navegación SPA).
+        dataUrl: nav?.current?.url,
+        loadData: async ({ url }) => {
+            const res = await fetch(
+                `/__elur-js/data?url=${encodeURIComponent(url)}`);
+            if (!res.ok) return undefined;
+            return ((await res.json()) as { data?: unknown }).data;
+        },
         importer: opts.importer,
         onDelegate,
     });

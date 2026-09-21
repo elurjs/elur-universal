@@ -558,3 +558,91 @@ describe("R3.1 — payload nav autoritativo (ADR-0032)", () => {
         host.dispose();
     });
 });
+
+describe("data por entry (R3.6 — loaders SPA)", () => {
+    function dataApp() {
+        const routes = defineRoutes([
+            {
+                path: "/", shell: "main",
+                meta: { hasLoader: true, dataPath: "/app/page.data.ts" },
+                component: async () => ({
+                    default: (ctx: ScreenCtx) =>
+                        ui`<column><text>top=${JSON.stringify(ctx.data)}</text></column>`,
+                }),
+            },
+            {
+                path: "/list/:id", shell: "main",
+                meta: { hasLoader: true, dataPath: "/app/list/[id]/page.data.ts" },
+                component: async () => ({
+                    default: (ctx: ScreenCtx) =>
+                        ui`<column><text>item=${JSON.stringify(ctx.data)}</text></column>`,
+                }),
+            },
+            {
+                path: "/plain", shell: "main",
+                component: async () => ({
+                    default: (ctx: ScreenCtx) =>
+                        ui`<column><text>plain=${ctx.data === undefined ? "none" : "leaked"}</text></column>`,
+                }),
+            },
+        ]);
+        const shells = defineShells([{ id: "main", kind: "stack" }]);
+        const router = createRouter({ routes, shells });
+        return { router, routes };
+    }
+
+    it("la data SSR solo aplica a la entry servida; las demás fetchean la suya", async () => {
+        const container = document.createElement("div");
+        const { router, routes } = dataApp();
+        const handlers: Record<string, (e?: unknown) => void> = {};
+        const applier = createWebApplier(container, handlers);
+        const fetched: string[] = [];
+        const host = createScreenHost({
+            router, routes, emit: applier.emit, handlers,
+            data: { from: "ssr" }, dataUrl: "/",
+            loadData: async ({ url }) => {
+                fetched.push(url);
+                return { fetched: url };
+            },
+        });
+
+        // Replay SSR: "/" consume la data servida (sin fetch).
+        await router.push("/");
+        await host.settled(); await raf(); await raf();
+        expect(container.textContent).toContain('top={"from":"ssr"}');
+        expect(fetched).toEqual([]);
+
+        // Navegación SPA a ruta con loader → fetch por entry.
+        await router.push("/list/42");
+        await host.settled(); await raf(); await raf();
+        expect(container.textContent).toContain('item={"fetched":"/list/42"}');
+        expect(fetched).toEqual(["/list/42"]);
+
+        // Ruta sin loader → data undefined (no hereda la SSR).
+        await router.push("/plain");
+        await host.settled(); await raf(); await raf();
+        expect(container.textContent).toContain("plain=none");
+        expect(fetched).toEqual(["/list/42"]);
+        host.dispose();
+    });
+
+    it("sin dataUrl la data SSR la consume la primera entry renderizada", async () => {
+        const container = document.createElement("div");
+        const { router, routes } = dataApp();
+        const handlers: Record<string, (e?: unknown) => void> = {};
+        const applier = createWebApplier(container, handlers);
+        const host = createScreenHost({
+            router, routes, emit: applier.emit, handlers,
+            data: { legacy: true },
+            loadData: async () => ({ fetched: "no-debe" }),
+        });
+        await router.push("/");
+        await host.settled(); await raf(); await raf();
+        expect(container.textContent).toContain('top={"legacy":true}');
+        // La siguiente entry ya no recibe la data SSR: tiene loader → fetch.
+        await router.push("/list/1");
+        await host.settled(); await raf(); await raf();
+        expect(container.textContent).toContain('item={"fetched":"no-debe"}');
+        host.dispose();
+    });
+});
