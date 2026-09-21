@@ -611,6 +611,12 @@ function applyDisplayOp(
             } else if (op.type === "text-input") {
                 (el as HTMLInputElement).type = "text";
             }
+            // Containing block por defecto: en Yoga `position:absolute`
+            // ancla al padre; en CSS al ancestro posicionado más cercano.
+            // relative en todo nodo emula la semántica Yoga — los hijos
+            // absolutos no escapan a un ancestro lejano. Un `position`
+            // del style de la app (update-style llega después) gana.
+            el.style.position = "relative";
             // Flex direction implícito por tipo de contenedor
             if (op.type === "column" || op.type === "row") {
                 el.style.display = "flex";
@@ -629,6 +635,13 @@ function applyDisplayOp(
             if (op.type === "scroll-view") {
                 el.setAttribute("data-elur-scroll", "");
                 el.style.overflow = "auto";
+            }
+            // El shell es el contenedor de pantalla: llena a su padre
+            // (en Yoga el shell ocupa el surface entero). Sus screens se
+            // posicionan absolute inset-0 contra él — sin height la
+            // cadena #root→shell→screen colapsa a 0.
+            if (op.type === "shell") {
+                el.style.height = "100%";
             }
             break;
         }
