@@ -99,6 +99,26 @@ class ElurRenderer(
     @Volatile private var destroyed = false
     private var staleCommits = 0
 
+    /**
+     * R4.5 — ids de hojas que alguna vez midieron (los únicos nodos con MeasureFunc llegan a
+     * measureNode). Los usa onConfigurationChanged para re-medir todo — fontScale cambia la medida
+     * de cada TextView.
+     */
+    private val measuredIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+
+    /**
+     * R4.5 — cambio de configuración sin recreación (fontScale, orientación, teclado): las medidas
+     * de hoja que dependían de fontScale/densidad quedan obsoletas — marcar TODAS las hojas medidas
+     * como dirty (Yoga recalcula con la config nueva) y forzar relayout. El viewport nuevo lo
+     * reporta la Activity (setViewport) antes de esta llamada.
+     */
+    fun onConfigurationChanged() {
+        if (measuredIds.isNotEmpty()) {
+            bridge.requestLeafRemeasure(measuredIds.toIntArray())
+        }
+        container.requestLayout()
+    }
+
     fun destroy() {
         destroyed = true
         // R5.5: el executor muere con el renderer — las tareas en cola se
@@ -322,6 +342,9 @@ class ElurRenderer(
     fun measureNode(id: Int, w: Float, wMode: Int, h: Float, hMode: Int): Long {
         val view = views[id] ?: return 0L
         if (view === container) return 0L
+        // R4.5: el set de hojas medidas se descubre aquí — solo nodos con
+        // MeasureFunc (texto, input, imagen…) llegan a este callback.
+        measuredIds.add(id)
         fun spec(v: Float, m: Int): Int =
                 when (m) {
                     1 -> // YGMeasureModeExactly

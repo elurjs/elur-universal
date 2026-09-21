@@ -14,6 +14,7 @@
             android:name="com.elur.universal.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|fontScale|keyboard|keyboardHidden|navigation"
         >
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

@@ -198,6 +198,23 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * R4.5: fontScale/orientación/teclado ya no recrean la Activity (configChanges en el manifest —
+     * el estado JS sobrevive). El viewport nuevo se reporta al engine y el renderer re-mide todas
+     * las hojas: la fuente cambió de tamaño real con fontScale, y las constraints de Yoga con la
+     * orientación.
+     */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val dm = resources.displayMetrics
+        bridge?.jsBridge?.setViewport(
+                dm.widthPixels.toFloat(),
+                dm.heightPixels.toFloat(),
+                dm.density
+        )
+        if (::renderer.isInitialized) renderer.onConfigurationChanged()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         // R2.3: marcar la superficie ANTES de cerrar el bridge — los
