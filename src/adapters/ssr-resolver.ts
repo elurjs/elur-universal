@@ -4,6 +4,7 @@
 // 3. Retorna el payload de navegacion para hidratacion
 
 import { createRouter, defineRoutes } from "../router";
+import { NAV_STATE_VERSION } from "../router/types";
 import type { RouteRecord, ShellDef } from "../router/types";
 
 export type SSrResolveResult =
@@ -12,6 +13,10 @@ export type SSrResolveResult =
     | { kind: "not-found" };
 
 export type SSRNavPayload = {
+    /** NAV_STATE_VERSION — el cliente valida antes de re-sembrar el
+     *  stack (V10): un payload de otra build degrada a mount fresco,
+     *  nunca hidrata un stack con forma incompatible. */
+    v: number;
     stack: Array<{ id: string; path: string; url: string }>;
     current: { path: string; url: string; params: Record<string, string | string[]>; query: Record<string, string> } | null;
     activeShell: string | null;
@@ -87,6 +92,7 @@ export async function resolveSSR(
     const current = router.current.value!;
 
     const payload: SSRNavPayload = {
+        v: NAV_STATE_VERSION,
         stack: router.stack.value.map((e) => ({
             id: e.id,
             path: e.match.path,
@@ -153,7 +159,11 @@ export function parseNavPayload(html: string): SSRNavPayload | null {
     );
     if (!match) return null;
     try {
-        return JSON.parse(match[1]);
+        const payload = JSON.parse(match[1]) as SSRNavPayload;
+        // V10 — contrato canónico versionado: un payload sin `v` o de
+        // otra versión no es válido para re-sembrar el stack.
+        if (payload.v !== NAV_STATE_VERSION) return null;
+        return payload;
     } catch {
         return null;
     }

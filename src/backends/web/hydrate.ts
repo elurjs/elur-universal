@@ -16,6 +16,7 @@ import { applyDomOp, attachSwipeBack } from "./index";
 import type { DomApplyCtx } from "./index";
 import { createScreenHost } from "../../router/screen-host";
 import { createRouter, defineRoutes, resetEntryCounter } from "../../router";
+import { NAV_STATE_VERSION } from "../../router/types";
 import { createWebHistoryAdapter } from "../../adapters/web-history";
 import type { SSRNavPayload } from "../../adapters/ssr-resolver";
 import type { RouteRecord, ShellDef } from "../../router/types";
@@ -49,9 +50,18 @@ export async function hydrateUniversal(opts: HydrateOptions): Promise<void> {
 
     const navEl = document.getElementById("elur-nav-state");
     const dataEl = document.getElementById("elur-data");
-    const nav: SSRNavPayload | null = navEl?.textContent
+    let nav: SSRNavPayload | null = navEl?.textContent
         ? JSON.parse(navEl.textContent)
         : null;
+    // V10 — nav-state canónico versionado: un payload de otra build (u
+    // otro NAV_STATE_VERSION) no puede re-sembrar el stack — degrada a
+    // mount fresco igual que la ausencia de payload.
+    if (nav && nav.v !== NAV_STATE_VERSION) {
+        console.warn(
+            `[elur] nav-state v${nav.v} != runtime v${NAV_STATE_VERSION} — cold mount`,
+        );
+        nav = null;
+    }
     const data = dataEl?.textContent ? JSON.parse(dataEl.textContent) : undefined;
 
     const router = createRouter({
@@ -146,7 +156,16 @@ export async function hydrateUniversal(opts: HydrateOptions): Promise<void> {
     // History adapter: modo hydrate durante el replay del stack SSR,
     // luego normal. `data` (loader) llega al factory via ctx en
     // screen-host (el script elur-data lo serializó el servidor).
-    const history = createWebHistoryAdapter({ hydrate: true });
+    // deferRestore (V10): el scroll se restaura cuando el host terminó
+    // de montar/aplicar (settled + un frame) — no un rAF tras el commit
+    // del router, que con loader/importer lento buscaría scrollers
+    // aún ausentes.
+    const history = createWebHistoryAdapter({
+        hydrate: true,
+        deferRestore: (cb) => {
+            void host.settled().then(() => requestAnimationFrame(cb));
+        },
+    });
     router.connect(history);
 
     // Replay del stack SSR → entry-1..N (mismo orden → mismos idPrefix).

@@ -19,10 +19,21 @@ import type { HistoryAdapter, RouteEntry } from "../router/types";
 export type WebHistoryOptions = {
     /** true durante el replay de hidratación (commits → replaceState). */
     hydrate?: boolean;
+    /**
+     * Cómo se difiere la restauración de scroll tras un commit (V10).
+     * Default: un rAF — suficiente cuando el applier corre por rAF en el
+     * mismo frame. Con montaje asíncrono (importer/loader) el host pasa
+     * una versión settle-aware: `host.settled().then(rAF)` — restaurar
+     * antes de que la pantalla exista haría buscar scrollers ausentes.
+     */
+    deferRestore?: (cb: () => void) => void;
 };
 
 // Scroll state por entry: window.scrollY + scrollTop de cada
 // [data-elur-scroll] (marcado por el backend / serializador SSR).
+// La clave del scroller es su data-elur-name si lo tiene (estable entre
+// remounts — el id numérico puede cambiar) o el data-elur-id si es
+// anónimo (V10: identidad lo más estable que el IR permita).
 type ScrollState = {
     scrollX: number;
     scrollY: number;
@@ -35,21 +46,29 @@ type ElurHistoryState = {
     scroll?: ScrollState;
 };
 
+/** Clave estable del scroller: nombre de autoría (data-elur-name)
+ *  sobrevive a un remount; el id numérico es fallback para anónimos. */
+function scrollKeyOf(el: HTMLElement): string | null {
+    return el.getAttribute("data-elur-name")
+        ?? el.getAttribute("data-elur-id");
+}
+
 function captureScroll(): ScrollState {
     const views: Record<string, { x: number; y: number }> = {};
     for (const el of Array.from(
         document.querySelectorAll<HTMLElement>("[data-elur-scroll]"))) {
-        const id = el.getAttribute("data-elur-id");
-        if (id) views[id] = { x: el.scrollLeft, y: el.scrollTop };
+        const key = scrollKeyOf(el);
+        if (key) views[key] = { x: el.scrollLeft, y: el.scrollTop };
     }
     return { scrollX: window.scrollX, scrollY: window.scrollY, views };
 }
 
 function restoreScroll(state: ScrollState): void {
     window.scrollTo(state.scrollX, state.scrollY);
-    for (const [id, pos] of Object.entries(state.views ?? {})) {
+    for (const [key, pos] of Object.entries(state.views ?? {})) {
         const el = document.querySelector<HTMLElement>(
-            `[data-elur-scroll][data-elur-id="${id}"]`);
+            `[data-elur-scroll][data-elur-name="${key}"],` +
+            `[data-elur-scroll][data-elur-id="${key}"]`);
         if (el) { el.scrollLeft = pos.x; el.scrollTop = pos.y; }
     }
 }
@@ -60,6 +79,13 @@ export function createWebHistoryAdapter(options: WebHistoryOptions = {}): Histor
     let popstateHandler: ((e: PopStateEvent) => void) | null = null;
     let scrollHandler: ((e: Event) => void) | null = null;
     let hydrating = options.hydrate === true;
+    // rAFs pendientes — cancelados en dispose (V10): un capture/restore
+    // en vuelo no debe tocar history.state de un adapter muerto.
+    let captureRaf = 0;
+    let restoreRaf = 0;
+    let disposed = false;
+    const deferRestore = options.deferRestore
+        ?? ((cb: () => void) => { restoreRaf = requestAnimationFrame(cb); });
 
     // Índice propio de la entrada actual (elurIdx). El inicial se lee del
     // state — 0 si la entrada no es nuestra (arranque frío / externa).
@@ -97,10 +123,12 @@ export function createWebHistoryAdapter(options: WebHistoryOptions = {}): Histor
             // [data-elur-scroll], no solo el de window (R3.7).
             let pending = false;
             scrollHandler = () => {
-                if (pending) return;
+                if (pending || disposed) return;
                 pending = true;
-                requestAnimationFrame(() => {
+                captureRaf = requestAnimationFrame(() => {
+                    captureRaf = 0;
                     pending = false;
+                    if (disposed) return;
                     const st = (window.history.state ?? {}) as Record<string, unknown>;
                     window.history.replaceState(
                         { ...st, scroll: captureScroll() },
@@ -136,12 +164,17 @@ export function createWebHistoryAdapter(options: WebHistoryOptions = {}): Histor
                 window.history.pushState(state, "", url);
             }
 
-            // Restaurar scroll del destino TRAS el commit — el reconciler
-            // aplica la pantalla en este mismo frame (applier por rAF).
+            // Restaurar scroll del destino tras el commit (V10):
+            // deferRestore decide el timing — con montaje asíncrono el
+            // host lo ata a settled()+rAF; el default es un rAF (suficiente
+            // cuando el applier corre por rAF en el mismo frame).
             if (pendingRestore) {
                 const s = pendingRestore;
                 pendingRestore = null;
-                requestAnimationFrame(() => restoreScroll(s));
+                deferRestore(() => {
+                    restoreRaf = 0;
+                    if (!disposed) restoreScroll(s);
+                });
             }
         },
 
@@ -168,6 +201,9 @@ export function createWebHistoryAdapter(options: WebHistoryOptions = {}): Histor
         },
 
         dispose() {
+            disposed = true;
+            if (captureRaf) { cancelAnimationFrame(captureRaf); captureRaf = 0; }
+            if (restoreRaf) { cancelAnimationFrame(restoreRaf); restoreRaf = 0; }
             if (popstateHandler) {
                 window.removeEventListener("popstate", popstateHandler);
                 popstateHandler = null;

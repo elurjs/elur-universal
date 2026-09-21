@@ -167,6 +167,81 @@ describe("R3.7 — popstate al destino real (forward/go(n))", () => {
     });
 });
 
+describe("V10 — lifecycle y scroll estable", () => {
+    it("dispose() cancela el rAF de captura — no toca state tras morir", async () => {
+        const adapter = createWebHistoryAdapter();
+        const router = createRouter({ routes, shells });
+        router.connect(adapter);
+        liveRouters.push(router);
+        await router.push("/");
+
+        const scroller = document.createElement("div");
+        scroller.setAttribute("data-elur-scroll", "");
+        scroller.setAttribute("data-elur-id", "n9");
+        document.body.appendChild(scroller);
+        scroller.dispatchEvent(new Event("scroll"));
+
+        // Dispose ANTES del rAF: la captura pendiente no debe correr —
+        // el state nunca recibe la posición del scroller n9.
+        adapter.dispose();
+        await new Promise((r) => requestAnimationFrame(r));
+        await new Promise((r) => requestAnimationFrame(r));
+
+        const st = window.history.state as {
+            scroll?: { views?: Record<string, unknown> };
+        };
+        expect(st?.scroll?.views ?? {}).not.toHaveProperty("n9");
+        scroller.remove();
+    });
+
+    it("scroller con data-elur-name se clava por nombre (estable tras remount)", async () => {
+        const router = createRouter({ routes, shells });
+        connectAdapter(router);
+        await router.push("/");
+
+        const scroller = document.createElement("div");
+        scroller.setAttribute("data-elur-scroll", "");
+        scroller.setAttribute("data-elur-name", "feed");
+        scroller.setAttribute("data-elur-id", "42");
+        document.body.appendChild(scroller);
+        scroller.dispatchEvent(new Event("scroll"));
+
+        await new Promise((r) => requestAnimationFrame(r));
+        const st = window.history.state as { scroll?: { views: Record<string, unknown> } };
+        // Clave = nombre de autoría, no el id numérico (V10).
+        expect(st.scroll?.views).toHaveProperty("feed");
+        expect(st.scroll?.views).not.toHaveProperty("42");
+        scroller.remove();
+    });
+
+    it("deferRestore custom decide el timing de la restauración", async () => {
+        const order: string[] = [];
+        const adapter = createWebHistoryAdapter({
+            deferRestore: (cb) => { order.push("defer"); cb(); order.push("restored"); },
+        });
+        const router = createRouter({ routes, shells });
+        router.connect(adapter);
+        liveRouters.push(router);
+        await router.push("/");
+
+        // Sembrar scroll en el state del entry "/" antes de salir.
+        const scroller = document.createElement("div");
+        scroller.setAttribute("data-elur-scroll", "");
+        scroller.setAttribute("data-elur-name", "feed");
+        document.body.appendChild(scroller);
+        scroller.dispatchEvent(new Event("scroll"));
+        await new Promise((r) => requestAnimationFrame(r));
+        scroller.remove();
+
+        await router.push("/items/1");
+        // back() aterriza en el state de "/" (con scroll) → onCommit
+        // dispara deferRestore, no un rAF directo.
+        window.history.back();
+        await new Promise((r) => setTimeout(r, 60));
+        expect(order).toEqual(["defer", "restored"]);
+    });
+});
+
 describe("WebNavExecutor", () => {
     it("mountShell crea el DOM del shell", async () => {
         const container = document.createElement("div");

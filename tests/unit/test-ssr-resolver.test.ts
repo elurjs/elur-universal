@@ -6,6 +6,7 @@ import { kitRoutesToUniversal } from "../../src/adapters/kit-bridge";
 import { renderUniversalBody } from "../../src/ssr/render-page";
 import { ui } from "../../src/ir/ui";
 import { resetEntryCounter } from "../../src/router";
+import { NAV_STATE_VERSION } from "../../src/router/types";
 import type { RouteRecord, ShellDef } from "../../src/router/types";
 import type { PageRoute } from "../../src/adapters/kit-types";
 
@@ -214,6 +215,7 @@ describe("SSR payload serialization", () => {
     it("escapa </script> dentro del payload (F10: sin breakout ni perdida de datos)", () => {
         const evil = "</script><script>alert(1)</script>";
         const payload: SSRNavPayload = {
+            v: NAV_STATE_VERSION,
             stack: [{ id: "e1", path: "/x", url: `/x?a=${evil}` }],
             current: { path: "/x", url: `/x?a=${evil}`, params: {}, query: { a: evil } },
             activeShell: null,

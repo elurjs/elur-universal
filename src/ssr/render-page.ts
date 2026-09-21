@@ -111,6 +111,7 @@ export async function renderUniversalBody(opts: {
     const record = opts.routes.find((r) => r.path === current.path);
 
     const nav: SSRNavPayload = {
+        v: NAV_STATE_VERSION,
         stack: stack.map((e) => ({ id: e.id, path: e.match.path, url: e.match.url })),
         current: {
             path: current.path, url: current.url,
