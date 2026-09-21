@@ -26,9 +26,16 @@
 //   8  delete-node    i32 id                            (destroy: libera todo)
 //   9  attach-event   i32 id · u16 event · u16 handler
 //   10 detach-event   i32 id · u16 event
-//   11 nav-push       u16 shellId · u16 entryId · u8 transition   (ADR-0012)
-//   12 nav-pop        u16 shellId · u16 entryId · u8 transition   (ADR-0012)
-//   13 nav-replace    u16 shellId · u16 fromId · u16 toId         (ADR-0012)
+//   11 nav-push       str16 shellId · str16 entryId · u8 transition
+//                     · u16 depth · u8 navV · u8 n · str16 stack[n]  (ADR-0032)
+//   12 nav-pop        idem nav-push                                (ADR-0032)
+//   13 nav-replace    str16 shellId · str16 fromId · str16 toId · u8 transition
+//                     · u16 depth · u8 navV · u8 n · str16 stack[n]  (ADR-0032)
+//     Las ops nav-* llevan el estado post-commit del shell de forma
+//     autoritativa: depth = profundidad del stack, navV = NAV_STATE_VERSION
+//     del emisor, stack = ids de entry ordenados (base→top). El host no
+//     infiere la profundidad contando animaciones (ADR-0012 la derivaba
+//     por deltas y derivaba en tab-switch/deep link frío).
 //   14 create-platform-view        i32 id · u16 module · u16 view · i32 propsJson
 //   15 update-platform-view-props  i32 id · i32 changedPropsJson
 //   16 set-platform-view-visible   i32 id · u8 visible (0|1)
@@ -45,7 +52,7 @@
 //   encoder nativo (P1-ENC, ADR-0017: ElurBridge.flushOps/encodeOps) —
 //   byte-exacto con esta implementación, verificado en enc-parity.
 
-export const DL_ABI_VERSION = 2;   // ADR-0015: header versionado
+export const DL_ABI_VERSION = 3;   // ADR-0032: nav-* con payload autoritativo (depth/v/stack)
 export const DL_MAGIC_HI = 0x45;   // 'E'
 export const DL_MAGIC_LO = 0x4c;   // 'L'
 export const DL_HEADER_SIZE = 12;  // magic(2) + abi(1) + flags(1) + i32 frame + i32 count
@@ -85,9 +92,18 @@ export type DisplayOp =
     | { op: "delete-node"; id: number }
     | { op: "attach-event"; id: number; event: string; handler: string }
     | { op: "detach-event"; id: number; event: string }
-    | { op: "nav-push"; shellId: string; entryId: string; transition?: TransitionSpec }
-    | { op: "nav-pop"; shellId: string; entryId: string; transition?: TransitionSpec }
-    | { op: "nav-replace"; shellId: string; fromId: string; toId: string; transition?: TransitionSpec }
+    | {
+        op: "nav-push"; shellId: string; entryId: string; transition?: TransitionSpec
+        depth: number; v: number; stack: string[]
+    }
+    | {
+        op: "nav-pop"; shellId: string; entryId: string; transition?: TransitionSpec
+        depth: number; v: number; stack: string[]
+    }
+    | {
+        op: "nav-replace"; shellId: string; fromId: string; toId: string; transition?: TransitionSpec
+        depth: number; v: number; stack: string[]
+    }
     | { op: "create-platform-view"; id: number; module: string; view: string; props?: Record<string, unknown> }
     | { op: "update-platform-view-props"; id: number; changedProps: Record<string, unknown> }
     | { op: "set-platform-view-visible"; id: number; visible: boolean }
@@ -205,6 +221,17 @@ function transitionCode(t?: TransitionSpec): number {
     return TransitionCode.Custom;
 }
 
+/** Estado post-commit autoritativo de las ops nav-* (ADR-0032). */
+function navState(
+    w: ReturnType<typeof createWriter>,
+    op: { depth: number; v: number; stack: string[] },
+) {
+    w.u16(op.depth);
+    w.u8(op.v);
+    w.u8(op.stack.length);
+    for (const id of op.stack) w.str16(id);
+}
+
 function encodeOp(op: DisplayOp, w: ReturnType<typeof createWriter>) {
     switch (op.op) {
         case "create-node":
@@ -234,13 +261,14 @@ function encodeOp(op: DisplayOp, w: ReturnType<typeof createWriter>) {
             w.u8(OpCode.DetachEvent); w.i32(op.id); w.str16(op.event); break;
         case "nav-push":
             w.u8(OpCode.NavPush); w.str16(op.shellId); w.str16(op.entryId);
-            w.u8(transitionCode(op.transition)); break;
+            w.u8(transitionCode(op.transition)); navState(w, op); break;
         case "nav-pop":
             w.u8(OpCode.NavPop); w.str16(op.shellId); w.str16(op.entryId);
-            w.u8(transitionCode(op.transition)); break;
+            w.u8(transitionCode(op.transition)); navState(w, op); break;
         case "nav-replace":
             w.u8(OpCode.NavReplace); w.str16(op.shellId);
-            w.str16(op.fromId); w.str16(op.toId); break;
+            w.str16(op.fromId); w.str16(op.toId);
+            w.u8(transitionCode(op.transition)); navState(w, op); break;
         case "create-platform-view":
             w.u8(OpCode.CreatePlatformView); w.i32(op.id);
             w.str16(op.module); w.str16(op.view);

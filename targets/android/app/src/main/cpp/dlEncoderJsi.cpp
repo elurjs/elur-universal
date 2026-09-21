@@ -46,6 +46,26 @@ static uint8_t transitionCode(jsi::Runtime& rt, const jsi::Object& op) {
     return 0;
 }
 
+// ADR-0032: estado post-commit autoritativo de las ops nav-*
+// (u16 depth · u8 navV · u8 n · str16 stack[n]).
+static void navStateJsi(jsi::Runtime& rt, const jsi::Object& op, DLBuf& w) {
+    w.u16(static_cast<uint32_t>(propI32(rt, op, "depth")));
+    w.u8(static_cast<uint8_t>(propI32(rt, op, "v")));
+    auto stack = op.getProperty(rt, "stack");
+    size_t n = 0;
+    jsi::Array arr(rt, 0);
+    bool has = stack.isObject() && stack.asObject(rt).isArray(rt);
+    if (has) {
+        arr = stack.asObject(rt).asArray(rt);
+        n = arr.size(rt);
+    }
+    w.u8(static_cast<uint8_t>(n));
+    for (size_t i = 0; i < n; i++) {
+        auto e = arr.getValueAtIndex(rt, i);
+        w.str16(e.isString() ? e.asString(rt).utf8(rt) : std::string());
+    }
+}
+
 // Expande batch-update (igual que el encoder JS: op contenedora no viaja).
 static void encodeOpJsi(jsi::Runtime& rt, const jsi::Object& op, DLBuf& w);
 
@@ -96,15 +116,16 @@ static void encodeOpJsi(jsi::Runtime& rt, const jsi::Object& op, DLBuf& w) {
     } else if (kind == "nav-push") {
         w.u8(static_cast<uint8_t>(DLOp::NavPush));
         w.str16(propStr(rt, op, "shellId")); w.str16(propStr(rt, op, "entryId"));
-        w.u8(transitionCode(rt, op));
+        w.u8(transitionCode(rt, op)); navStateJsi(rt, op, w);
     } else if (kind == "nav-pop") {
         w.u8(static_cast<uint8_t>(DLOp::NavPop));
         w.str16(propStr(rt, op, "shellId")); w.str16(propStr(rt, op, "entryId"));
-        w.u8(transitionCode(rt, op));
+        w.u8(transitionCode(rt, op)); navStateJsi(rt, op, w);
     } else if (kind == "nav-replace") {
         w.u8(static_cast<uint8_t>(DLOp::NavReplace));
         w.str16(propStr(rt, op, "shellId"));
         w.str16(propStr(rt, op, "fromId")); w.str16(propStr(rt, op, "toId"));
+        w.u8(transitionCode(rt, op)); navStateJsi(rt, op, w);
     } else if (kind == "create-platform-view") {
         w.u8(static_cast<uint8_t>(DLOp::CreatePlatformView));
         w.i32(propI32(rt, op, "id"));

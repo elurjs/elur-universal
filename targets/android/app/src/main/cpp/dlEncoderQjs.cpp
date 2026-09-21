@@ -60,6 +60,29 @@ static uint8_t transitionCode(JSContext* ctx, JSValueConst op) {
     return code;
 }
 
+// ADR-0032: estado post-commit autoritativo de las ops nav-*
+// (u16 depth · u8 navV · u8 n · str16 stack[n]).
+static void navStateQjs(JSContext* ctx, JSValueConst op, DLBuf& w) {
+    w.u16(static_cast<uint32_t>(propI32(ctx, op, "depth")));
+    w.u8(static_cast<uint8_t>(propI32(ctx, op, "v")));
+    JSValue stack = JS_GetPropertyStr(ctx, op, "stack");
+    int64_t n = 0;
+    if (JS_IsArray(stack)) {
+        JSValue lv = JS_GetPropertyStr(ctx, stack, "length");
+        JS_ToInt64(ctx, &n, lv);
+        JS_FreeValue(ctx, lv);
+    }
+    w.u8(static_cast<uint8_t>(n));
+    for (int64_t i = 0; i < n; i++) {
+        JSValue e = JS_GetPropertyUint32(ctx, stack, static_cast<uint32_t>(i));
+        const char* s = JS_ToCString(ctx, e);
+        w.str16(s ? s : "");
+        JS_FreeCString(ctx, s);
+        JS_FreeValue(ctx, e);
+    }
+    JS_FreeValue(ctx, stack);
+}
+
 static void encodeOpQjs(JSContext* ctx, JSValueConst op, DLBuf& w);
 static void encodeOpsQjs(JSContext* ctx, JSValueConst ops, DLBuf& w);
 
@@ -119,15 +142,16 @@ static void encodeOpQjs(JSContext* ctx, JSValueConst op, DLBuf& w) {
     } else if (kind == "nav-push") {
         w.u8(static_cast<uint8_t>(DLOp::NavPush));
         w.str16(propStr(ctx, op, "shellId")); w.str16(propStr(ctx, op, "entryId"));
-        w.u8(transitionCode(ctx, op));
+        w.u8(transitionCode(ctx, op)); navStateQjs(ctx, op, w);
     } else if (kind == "nav-pop") {
         w.u8(static_cast<uint8_t>(DLOp::NavPop));
         w.str16(propStr(ctx, op, "shellId")); w.str16(propStr(ctx, op, "entryId"));
-        w.u8(transitionCode(ctx, op));
+        w.u8(transitionCode(ctx, op)); navStateQjs(ctx, op, w);
     } else if (kind == "nav-replace") {
         w.u8(static_cast<uint8_t>(DLOp::NavReplace));
         w.str16(propStr(ctx, op, "shellId"));
         w.str16(propStr(ctx, op, "fromId")); w.str16(propStr(ctx, op, "toId"));
+        w.u8(transitionCode(ctx, op)); navStateQjs(ctx, op, w);
     } else if (kind == "create-platform-view") {
         w.u8(static_cast<uint8_t>(DLOp::CreatePlatformView));
         w.i32(propI32(ctx, op, "id"));

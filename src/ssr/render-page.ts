@@ -19,6 +19,7 @@ import { createIdMap, toId, type DisplayOp } from "../transport/format";
 import { createReconciler } from "../reconciler/reconciler";
 import { createHtmlApplicator } from "./html-applicator";
 import type { RouteRecord, ShellDef } from "../router/types";
+import { NAV_STATE_VERSION } from "../router/types";
 import type { SSRNavPayload } from "../adapters/ssr-resolver";
 import type { UIResult } from "../ir/ui";
 
@@ -198,7 +199,12 @@ export async function renderUniversalBody(opts: {
         if (rootId >= 0) {
             emit({ op: "insert-child", parentId: shellId, childId: rootId, index: stack.length - 1 });
         }
-        emit({ op: "nav-replace", shellId: shellKey, fromId: "", toId: top.id });
+        // ADR-0032: payload nav autoritativo — el SSR conoce el stack real.
+        emit({
+            op: "nav-replace", shellId: shellKey, fromId: "", toId: top.id,
+            depth: stack.length, v: NAV_STATE_VERSION,
+            stack: stack.map((e) => e.id),
+        });
         reconciler.dispose();
     }
 

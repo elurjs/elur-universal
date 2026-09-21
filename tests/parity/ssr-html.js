@@ -35,7 +35,10 @@ var ops = [
     { op: "insert-child", parentId: 6, childId: 7, index: 0 },
     { op: "insert-child", parentId: 2, childId: 6, index: 2 },
     { op: "detach-event", id: 4, event: "hover" },   // no-op sin attach previo
-    { op: "nav-replace", shellId: "main", fromId: "", toId: "entry-1" },
+    {
+        op: "nav-replace", shellId: "main", fromId: "", toId: "entry-1",
+        depth: 1, v: 1, stack: ["entry-1"]
+    },
 ];
 
 for (var i = 0; i < ops.length; i++) app.apply(ops[i]);

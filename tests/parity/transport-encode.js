@@ -16,15 +16,18 @@ var buf = encodeDisplayList({
         { op: "update-text", id: 5, value: "Héllo" },
         { op: "insert-child", parentId: 1, childId: 2, index: 0 },
         { op: "attach-event", id: 2, event: "press", handler: "h3" },
-        { op: "nav-push", shellId: "main", entryId: "entry-2" },
+        {
+            op: "nav-push", shellId: "main", entryId: "entry-2",
+            depth: 2, v: 1, stack: ["entry-1", "entry-2"]
+        },
         { op: "delete-node", id: 9 },
     ],
 });
 
 var bytes = new Uint8Array(buf);
-// Header ABI v2 (ADR-0015): 'E','L' + abiVersion(2) + flags + frame + count
+// Header ABI v3 (ADR-0015/0032): 'E','L' + abiVersion(3) + flags + frame + count
 assert(bytes[0] === 0x45 && bytes[1] === 0x4c, "magic EL");
-assert(bytes[2] === 2, "abiVersion=2");
+assert(bytes[2] === 3, "abiVersion=3");
 assert(bytes[3] === 0, "flags=0");
 assert(bytes[4] === 0 && bytes[7] === 7, "frame=7 BE");
 assert(bytes[11] === 6, "opCount=6");
@@ -43,12 +46,18 @@ assert(bytes[29] === 5, "op1.id=5");
 assert(bytes[33] === 6, "op1.valueLen=6 (utf8)");
 
 // Offsets: create-node 12..24 (13B), update-text 25..39 (15B),
-// insert-child 40..52 (13B), attach-event 53..68 (16B), nav-push 69..85.
+// insert-child 40..52 (13B), attach-event 53..68 (16B), nav-push 69..107
+// (39B: opcode+shell6+entry9+trans1+depth2+navV1+n1+stack18).
 var NP = 69;
 assert(bytes[NP] === 11, "op4=nav-push");
 assert(bytes[NP + 1] === 0 && bytes[NP + 2] === 4, "nav shellLen=4");
 assert(bytes[NP + 7] === 0 && bytes[NP + 8] === 7, "nav entryLen=7");
 assert(bytes[NP + 16] === 0, "transition=system(0)");
+// ADR-0032: tramo autoritativo — u16 depth=2 · u8 navV=1 · u8 n=2 · str16 ids
+assert(bytes[NP + 17] === 0 && bytes[NP + 18] === 2, "nav depth=2");
+assert(bytes[NP + 19] === 1, "nav navV=1");
+assert(bytes[NP + 20] === 2, "nav stack n=2");
+assert(bytes[NP + 21] === 0 && bytes[NP + 22] === 7, "nav stack[0] len=7");
 
 // delete-node último: opcode 8 + i32 9
 var last5 = bytes.length - 5;

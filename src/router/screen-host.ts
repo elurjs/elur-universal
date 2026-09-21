@@ -9,6 +9,7 @@
 import { effect } from "@elurjs/core/signals";
 import type { Router } from "./router";
 import type { RouteEntry, RouteRecord, ShellDef } from "./types";
+import { NAV_STATE_VERSION } from "./types";
 import type { DisplayOp, IdMap } from "../transport/format";
 import { createIdMap, toId } from "../transport/format";
 import { createReconciler } from "../reconciler/reconciler";
@@ -258,24 +259,31 @@ export function createScreenHost(opts: {
         // sync termina sin op nav (render fallido/top sin cambios) la
         // pendiente se descarta en el próximo commit real.
         const transition = router.takePendingTransition();
+        // ADR-0032: depth/stack/v autoritativos — el host no infiere la
+        // profundidad por deltas (derivaba en tab-switch y deep link frío).
+        const navState = {
+            depth: stack.length,
+            v: NAV_STATE_VERSION,
+            stack: stack.map((e) => e.id),
+        };
         if (!topEntry || tabSwitched) {
             emit({
                 op: "nav-replace", shellId: shellKey,
                 fromId: topEntry?.id ?? "", toId: top.id,
-                transition,
+                transition, ...navState,
             });
         } else if (stack.length < prevStackLen) {
-            emit({ op: "nav-pop", shellId: shellKey, entryId: top.id, transition });
+            emit({ op: "nav-pop", shellId: shellKey, entryId: top.id, transition, ...navState });
         } else if (stack.length === prevStackLen) {
             // replace: misma profundidad, top distinto (la longitud no
             // creció → no es push). F07: mantener la acción real.
             emit({
                 op: "nav-replace", shellId: shellKey,
                 fromId: topEntry.id, toId: top.id,
-                transition,
+                transition, ...navState,
             });
         } else {
-            emit({ op: "nav-push", shellId: shellKey, entryId: top.id, transition });
+            emit({ op: "nav-push", shellId: shellKey, entryId: top.id, transition, ...navState });
         }
         prevStackLen = stack.length;
         topEntry = top;

@@ -31,13 +31,13 @@ function makeReader(buf: ArrayBuffer) {
     };
 }
 
-describe("encodeDisplayList (ABI v1)", () => {
-    it("header ABI v2: magic EL + abiVersion + flags + frame + opCount", () => {
+describe("encodeDisplayList (ABI v3)", () => {
+    it("header ABI v3: magic EL + abiVersion + flags + frame + opCount", () => {
         const buf = encodeDisplayList({ frame: 7, ops: [] });
         const r = makeReader(buf);
         expect(r.u8()).toBe(0x45);            // 'E'
         expect(r.u8()).toBe(0x4c);            // 'L'
-        expect(r.u8()).toBe(DL_ABI_VERSION);  // 2
+        expect(r.u8()).toBe(DL_ABI_VERSION);  // 3
         expect(r.u8()).toBe(0);               // flags
         expect(r.i32()).toBe(7);              // frame
         expect(r.i32()).toBe(0);              // opCount
@@ -56,8 +56,14 @@ describe("encodeDisplayList (ABI v1)", () => {
             { op: "attach-event", id: 2, event: "press", handler: "h7" },
             { op: "detach-event", id: 2, event: "press" },
             { op: "delete-node", id: 9 },
-            { op: "nav-push", shellId: "main", entryId: "entry-3" },
-            { op: "nav-replace", shellId: "main", fromId: "entry-2", toId: "entry-3" },
+            {
+                op: "nav-push", shellId: "main", entryId: "entry-3",
+                depth: 3, v: 1, stack: ["entry-1", "entry-2", "entry-3"]
+            },
+            {
+                op: "nav-replace", shellId: "main", fromId: "entry-2", toId: "entry-3",
+                depth: 2, v: 1, stack: ["entry-1", "entry-3"]
+            },
             { op: "create-platform-view", id: 4, module: "web", view: "webview", props: { url: "x" } },
             { op: "update-platform-view-props", id: 4, changedProps: { url: "y" } },
             { op: "set-platform-view-visible", id: 4, visible: true },
@@ -87,9 +93,17 @@ describe("encodeDisplayList (ABI v1)", () => {
         expect(r.u8()).toBe(11);
         expect(r.str16()).toBe("main"); expect(r.str16()).toBe("entry-3");
         expect(r.u8()).toBe(0); // transition system
+        // ADR-0032: tramo autoritativo — u16 depth · u8 navV · u8 n · str16 ids
+        expect(r.u16()).toBe(3); expect(r.u8()).toBe(1);
+        expect(r.u8()).toBe(3);
+        expect([r.str16(), r.str16(), r.str16()]).toEqual(["entry-1", "entry-2", "entry-3"]);
         expect(r.u8()).toBe(13);
         expect(r.str16()).toBe("main"); expect(r.str16()).toBe("entry-2");
         expect(r.str16()).toBe("entry-3");
+        expect(r.u8()).toBe(0); // transition — nav-replace la porta desde ABI v3
+        expect(r.u16()).toBe(2); expect(r.u8()).toBe(1);
+        expect(r.u8()).toBe(2);
+        expect([r.str16(), r.str16()]).toEqual(["entry-1", "entry-3"]);
         expect(r.u8()).toBe(14); expect(r.i32()).toBe(4);
         expect(r.str16()).toBe("web"); expect(r.str16()).toBe("webview");
         expect(JSON.parse(r.str32())).toEqual({ url: "x" });

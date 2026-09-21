@@ -20,10 +20,22 @@ const OPS: DisplayOp[] = [
     { op: "move-child", parentId: 1, childId: 2, index: 3 },
     { op: "attach-event", id: 2, event: "press", handler: "h:42" },
     { op: "detach-event", id: 2, event: "press" },
-    { op: "nav-push", shellId: "main", entryId: "e:7", transition: { kind: "system" } },
-    { op: "nav-pop", shellId: "main", entryId: "e:7", transition: { kind: "none" } },
-    { op: "nav-push", shellId: "s", entryId: "e", transition: { kind: "custom", name: "slide", duration: 250 } },
-    { op: "nav-replace", shellId: "main", fromId: "e:7", toId: "e:8" },
+    {
+        op: "nav-push", shellId: "main", entryId: "e:7", transition: { kind: "system" },
+        depth: 3, v: 1, stack: ["e:5", "e:6", "e:7"]
+    },
+    {
+        op: "nav-pop", shellId: "main", entryId: "e:6", transition: { kind: "none" },
+        depth: 2, v: 1, stack: ["e:5", "e:6"]
+    },
+    {
+        op: "nav-push", shellId: "s", entryId: "e", transition: { kind: "custom", name: "slide", duration: 250 },
+        depth: 1, v: 1, stack: ["e"]
+    },
+    {
+        op: "nav-replace", shellId: "main", fromId: "e:7", toId: "e:8",
+        depth: 2, v: 1, stack: ["e:5", "e:8"]
+    },
     { op: "create-platform-view", id: 9, module: "web", view: "webview", props: { url: "https://x.es", cache: true } },
     { op: "update-platform-view-props", id: 9, changedProps: { url: "about:blank" } },
     { op: "set-platform-view-visible", id: 9, visible: true },

@@ -53,13 +53,13 @@ class ElurRenderer(
     private val inputWatchers = mutableMapOf<Int, android.text.TextWatcher>()
 
     /**
-     * Profundidad de stack por shell, derivada de nav-push/pop/replace. La view tree no la refleja
-     * (push detach la previa → childCount=1); el host la necesita para registrar el
-     * OnBackInvokedCallback solo cuando hay algo que popear — en raíz el sistema aplica finish.
-     * Caveat: nav-replace por tab-switch no conoce la profundidad del stack restaurado; con tabs el
-     * valor puede quedar corto (Phase 1: stack shell — exacto).
+     * Profundidad y stack de entries por shell — autoritativos desde ABI v3 (ADR-0032): cada op
+     * nav-* lleva depth + ids ordenados post-commit, el host no deriva por deltas (derivaba en
+     * tab-switch y deep link frío). El host lo necesita para registrar el OnBackInvokedCallback
+     * solo cuando hay algo que popear — en raíz el sistema aplica finish.
      */
     private val shellDepth = HashMap<String, Int>()
+    private val shellStacks = HashMap<String, List<String>>()
     var onNavDepthChanged: ((Int) -> Unit)? = null
 
     /**
@@ -83,9 +83,25 @@ class ElurRenderer(
         }
     }
 
-    private fun bumpShellDepth(shellId: String, delta: Int) {
-        val d = shellDepth[shellId] ?: 0
-        shellDepth[shellId] = (d + delta).coerceAtLeast(1)
+    private fun readStr16(buf: ByteBuffer): String {
+        val len = buf.getShort().toInt() and 0xFFFF
+        val bytes = ByteArray(len)
+        buf.get(bytes)
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    /**
+     * ADR-0032: consume el tramo autoritativo nav (u16 depth · u8 navV · u8 n · str16 stack[n]) y
+     * fija el estado del shell — sin deltas.
+     */
+    private fun readNavState(buf: ByteBuffer, shellId: String) {
+        val depth = buf.getShort().toInt() and 0xFFFF
+        buf.get() // navV — NAV_STATE_VERSION del emisor; v1 = ids planos
+        val n = buf.get().toInt() and 0xFF
+        val ids = ArrayList<String>(n)
+        for (i in 0 until n) ids.add(readStr16(buf))
+        shellDepth[shellId] = depth
+        shellStacks[shellId] = ids
         onNavDepthChanged?.invoke(shellDepth.values.maxOrNull() ?: 0)
     }
 
@@ -410,7 +426,7 @@ class ElurRenderer(
         val t0 = System.nanoTime()
         val buf = ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN)
 
-        // Header ABI v2 (ADR-0015): 'E','L' + abiVersion + flags +
+        // Header ABI v3 (ADR-0015/0032): 'E','L' + abiVersion + flags +
         // frame(i32) + opCount(i32). Magic/abi inválido → fallo explícito
         // (nunca parseo corrupto silencioso).
         val magicHi = buf.get().toInt() and 0xFF
@@ -418,7 +434,7 @@ class ElurRenderer(
         val abiVersion = buf.get().toInt() and 0xFF
         buf.get() // flags — reservado
         require(magicHi == 0x45 && magicLo == 0x4C) { "display list: magic inválido" }
-        require(abiVersion == 2) { "display list: abiVersion=$abiVersion != 2" }
+        require(abiVersion == 3) { "display list: abiVersion=$abiVersion != 3" }
         val frame = buf.getInt()
         val opCount = buf.getInt()
         // Hojas cuyo contenido cambió este batch — se re-miden post-apply:
@@ -558,27 +574,21 @@ class ElurRenderer(
                     val visible = buf.get().toInt() != 0
                     views[id]?.visibility = if (visible) View.VISIBLE else View.GONE
                 }
-                11, 12 -> { // OP_NAV_PUSH / OP_NAV_POP (ADR-0013)
-                    val shellLen = buf.getShort().toInt() and 0xFFFF
-                    val shellBytes = ByteArray(shellLen)
-                    buf.get(shellBytes)
-                    val entryLen = buf.getShort().toInt() and 0xFFFF
-                    val entryBytes = ByteArray(entryLen)
-                    buf.get(entryBytes)
+                11, 12 -> { // OP_NAV_PUSH / OP_NAV_POP (ADR-0013/0032)
+                    val shellId = readStr16(buf)
+                    readStr16(buf) // entryId — el top ya está en `stack`
                     val transition = buf.get().toInt() // 0=system 1=none 2=custom
-                    bumpShellDepth(String(shellBytes, Charsets.UTF_8), if (opCode == 11) 1 else -1)
+                    readNavState(buf, shellId)
                     // El stack físico ya se aplicó via remove/insert-child
                     // en este mismo frame → animar la top revelada.
                     if (transition != 1) applyNavTransition(opCode == 11)
                 }
                 13 -> { // OP_NAV_REPLACE — mount inicial o tab-switch
-                    val shellLen = buf.getShort().toInt() and 0xFFFF
-                    val shellBytes = ByteArray(shellLen)
-                    buf.get(shellBytes)
-                    buf.get(ByteArray(buf.getShort().toInt() and 0xFFFF)) // fromId
-                    buf.get(ByteArray(buf.getShort().toInt() and 0xFFFF)) // toId
-                    val shellId = String(shellBytes, Charsets.UTF_8)
-                    if ((shellDepth[shellId] ?: 0) == 0) bumpShellDepth(shellId, 1)
+                    val shellId = readStr16(buf)
+                    readStr16(buf) // fromId
+                    readStr16(buf) // toId
+                    buf.get() // transition — replace no anima (ADR-0013)
+                    readNavState(buf, shellId)
                 }
                 17 -> { // OP_LAYOUT — resultados del árbol Yoga C++ (P1-TREE)
                     val id = buf.getInt()
@@ -683,21 +693,38 @@ class ElurRenderer(
                     val v = views[op.getInt("id")]
                     v?.visibility = if (op.getBoolean("visible")) View.VISIBLE else View.GONE
                 }
-                "nav-push", "nav-pop" -> {
-                    bumpShellDepth(
-                            op.optString("shellId", "main"),
-                            if (op.getString("op") == "nav-push") 1 else -1
-                    )
-                    // ADR-0013: el stack físico ya se aplicó en este batch;
-                    // animar la top revelada salvo transition kind=none.
-                    val kind = op.optJSONObject("transition")?.optString("kind") ?: "system"
-                    if (kind != "none") {
-                        applyNavTransition(op.getString("op") == "nav-push")
-                    }
-                }
-                "nav-replace" -> {
+                "nav-push", "nav-pop", "nav-replace" -> {
                     val shellId = op.optString("shellId", "main")
-                    if ((shellDepth[shellId] ?: 0) == 0) bumpShellDepth(shellId, 1)
+                    // ADR-0032: depth/stack autoritativos; el fallback por
+                    // deltas cubre emisores JSON v2 (debug lane sin versión).
+                    val depth = op.optInt("depth", -1)
+                    if (depth >= 0) {
+                        shellDepth[shellId] = depth
+                        val arr = op.optJSONArray("stack")
+                        if (arr != null) {
+                            val ids = ArrayList<String>(arr.length())
+                            for (i in 0 until arr.length()) ids.add(arr.optString(i))
+                            shellStacks[shellId] = ids
+                        }
+                        onNavDepthChanged?.invoke(shellDepth.values.maxOrNull() ?: 0)
+                    } else if (op.getString("op") != "nav-replace" ||
+                                    (shellDepth[shellId] ?: 0) == 0
+                    ) {
+                        shellDepth[shellId] =
+                                ((shellDepth[shellId]
+                                                ?: 0) +
+                                                if (op.getString("op") == "nav-pop") -1 else 1)
+                                        .coerceAtLeast(1)
+                        onNavDepthChanged?.invoke(shellDepth.values.maxOrNull() ?: 0)
+                    }
+                    if (op.getString("op") != "nav-replace") {
+                        // ADR-0013: el stack físico ya se aplicó en este batch;
+                        // animar la top revelada salvo transition kind=none.
+                        val kind = op.optJSONObject("transition")?.optString("kind") ?: "system"
+                        if (kind != "none") {
+                            applyNavTransition(op.getString("op") == "nav-push")
+                        }
+                    }
                 }
             }
         }

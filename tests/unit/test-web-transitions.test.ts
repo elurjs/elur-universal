@@ -31,7 +31,7 @@ describe("transiciones nav-* en web", () => {
 
     it("nav-push sin transition → animación slide-in por defecto", () => {
         const { applier, animate } = mountShellWithScreen();
-        applier.emit({ op: "nav-push", shellId: "shell-1", entryId: "entry-2" });
+        applier.emit({ op: "nav-push", shellId: "shell-1", entryId: "entry-2", depth: 2, v: 1, stack: ["entry-1", "entry-2"] });
         applier.flush();
         expect(animate).toHaveBeenCalledTimes(1);
         const [frames, timing] = animate.mock.calls[0];
@@ -41,7 +41,7 @@ describe("transiciones nav-* en web", () => {
 
     it("nav-pop sin transition → animación desde la izquierda", () => {
         const { applier, animate } = mountShellWithScreen();
-        applier.emit({ op: "nav-pop", shellId: "shell-1", entryId: "entry-1" });
+        applier.emit({ op: "nav-pop", shellId: "shell-1", entryId: "entry-1", depth: 1, v: 1, stack: ["entry-1"] });
         applier.flush();
         expect(animate).toHaveBeenCalledTimes(1);
         const [frames] = animate.mock.calls[0];
@@ -50,7 +50,7 @@ describe("transiciones nav-* en web", () => {
 
     it("nav-replace → fade corto", () => {
         const { applier, animate } = mountShellWithScreen();
-        applier.emit({ op: "nav-replace", shellId: "shell-1", fromId: "a", toId: "b" });
+        applier.emit({ op: "nav-replace", shellId: "shell-1", fromId: "a", toId: "b", depth: 1, v: 1, stack: ["b"] });
         applier.flush();
         expect(animate).toHaveBeenCalledTimes(1);
         const [frames, timing] = animate.mock.calls[0];
@@ -63,6 +63,7 @@ describe("transiciones nav-* en web", () => {
         applier.emit({
             op: "nav-push", shellId: "shell-1", entryId: "entry-2",
             transition: { kind: "none" },
+            depth: 2, v: 1, stack: ["entry-1", "entry-2"],
         });
         applier.flush();
         expect(animate).not.toHaveBeenCalled();
@@ -75,6 +76,7 @@ describe("transiciones nav-* en web", () => {
         applier.emit({
             op: "nav-push", shellId: "shell-1", entryId: "entry-2",
             transition: { kind: "custom", name: "mi-slide", duration: 400 },
+            depth: 2, v: 1, stack: ["entry-1", "entry-2"],
         });
         applier.flush();
         expect(custom).toHaveBeenCalledTimes(1);
@@ -89,6 +91,7 @@ describe("transiciones nav-* en web", () => {
         applier.emit({
             op: "nav-push", shellId: "shell-1", entryId: "entry-2",
             transition: { kind: "custom", name: "no-existe", duration: 500 },
+            depth: 2, v: 1, stack: ["entry-1", "entry-2"],
         });
         applier.flush();
         expect(animate).toHaveBeenCalledTimes(1);
@@ -118,7 +121,7 @@ describe("transiciones nav-* en web", () => {
         // Secuencia real del screen-host en push: detach A → attach B → nav-push
         applier.emit({ op: "remove-child", parentId: 1, childId: 2 });
         applier.emit({ op: "insert-child", parentId: 1, childId: 3, index: 0 });
-        applier.emit({ op: "nav-push", shellId: "shell-1", entryId: "entry-2" });
+        applier.emit({ op: "nav-push", shellId: "shell-1", entryId: "entry-2", depth: 2, v: 1, stack: ["entry-1", "entry-2"] });
         applier.flush();
 
         // A re-insertado como overlay absoluto + animado hacia -30%
@@ -153,7 +156,7 @@ describe("transiciones nav-* en web", () => {
 
         applier.emit({ op: "remove-child", parentId: 1, childId: 2 });
         applier.emit({ op: "insert-child", parentId: 1, childId: 3, index: 0 });
-        applier.emit({ op: "nav-push", shellId: "shell-1", entryId: "entry-2" });
+        applier.emit({ op: "nav-push", shellId: "shell-1", entryId: "entry-2", depth: 2, v: 1, stack: ["entry-1", "entry-2"] });
         applier.flush();
 
         // Sin fill:forwards — persistiría el translateX(-30%) sobre el
@@ -172,7 +175,7 @@ describe("transiciones nav-* en web", () => {
 
     it("nav-push sin detach previo → solo anima la entrante (primer mount)", () => {
         const { applier, animate, screen } = mountShellWithScreen();
-        applier.emit({ op: "nav-push", shellId: "shell-1", entryId: "entry-2" });
+        applier.emit({ op: "nav-push", shellId: "shell-1", entryId: "entry-2", depth: 2, v: 1, stack: ["entry-1", "entry-2"] });
         applier.flush();
         expect(animate).toHaveBeenCalledTimes(1);          // solo la entrante
         expect(screen.parentNode?.nodeName).not.toBe("");
@@ -181,7 +184,7 @@ describe("transiciones nav-* en web", () => {
     it("sin WAAPI (animate undefined) → no-op silencioso", () => {
         const { applier, screen } = mountShellWithScreen();
         delete (screen as any).animate;
-        applier.emit({ op: "nav-push", shellId: "shell-1", entryId: "entry-2" });
+        applier.emit({ op: "nav-push", shellId: "shell-1", entryId: "entry-2", depth: 2, v: 1, stack: ["entry-1", "entry-2"] });
         expect(() => applier.flush()).not.toThrow();
     });
 });

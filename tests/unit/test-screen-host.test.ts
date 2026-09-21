@@ -4,6 +4,7 @@ import { signal } from "@elurjs/core/signals";
 import { ui } from "../../src/ir/ui";
 import { createRouter, defineRoutes, defineShells } from "../../src/router";
 import { createScreenHost } from "../../src/router/screen-host";
+import { NAV_STATE_VERSION } from "../../src/router/types";
 import { createWebApplier } from "../../src/backends/web";
 import type { ScreenCtx } from "../../src/router/screen-host";
 
@@ -509,6 +510,50 @@ describe("F07 — replace emite nav-replace, no nav-push", () => {
             .map((o) => o.op);
         expect(navOps).toContain("nav-replace");
         expect(navOps).not.toContain("nav-push");
+
+        host.dispose();
+    });
+});
+
+describe("R3.1 — payload nav autoritativo (ADR-0032)", () => {
+    it("nav-push lleva depth, v y stack post-commit reales", async () => {
+        const routes = defineRoutes([
+            {
+                path: "/", shell: "main",
+                component: async () => ({
+                    default: () => ui`<column><text>home</text></column>`,
+                }),
+            },
+            {
+                path: "/b", shell: "main",
+                component: async () => ({
+                    default: () => ui`<column><text>b</text></column>`,
+                }),
+            },
+        ]);
+        const shells = defineShells([{ id: "main", kind: "stack" }]);
+        const router = createRouter({ routes, shells });
+        const ops: any[] = [];
+        const host = createScreenHost({
+            router, routes, emit: (o) => ops.push(o), handlers: {},
+        });
+
+        await router.push("/");
+        await router.push("/b");
+        await host.settled();
+
+        const push = [...ops].reverse().find((o) => o.op === "nav-push");
+        expect(push.depth).toBe(2);
+        expect(push.v).toBe(NAV_STATE_VERSION);
+        expect(push.stack).toHaveLength(2);
+        expect(push.stack[push.stack.length - 1]).toBe(push.entryId);
+
+        ops.length = 0;
+        await router.pop();
+        await host.settled();
+        const pop = ops.find((o) => o.op === "nav-pop");
+        expect(pop.depth).toBe(1);
+        expect(pop.stack).toHaveLength(1);
 
         host.dispose();
     });
