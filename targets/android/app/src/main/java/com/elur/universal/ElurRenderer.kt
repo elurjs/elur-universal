@@ -558,7 +558,7 @@ class ElurRenderer(
         val t0 = System.nanoTime()
         val buf = ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN)
 
-        // Header ABI v3 (ADR-0015/0032): 'E','L' + abiVersion + flags +
+        // Header (ADR-0015/0032/0034): 'E','L' + abiVersion + flags +
         // frame(i32) + opCount(i32). Magic/abi inválido → fallo explícito
         // (nunca parseo corrupto silencioso).
         val magicHi = buf.get().toInt() and 0xFF
@@ -566,7 +566,9 @@ class ElurRenderer(
         val abiVersion = buf.get().toInt() and 0xFF
         buf.get() // flags — reservado
         require(magicHi == 0x45 && magicLo == 0x4C) { "display list: magic inválido" }
-        require(abiVersion == 3) { "display list: abiVersion=$abiVersion != 3" }
+        require(abiVersion == DL_ABI_VERSION) {
+            "display list: abiVersion=$abiVersion != $DL_ABI_VERSION"
+        }
         val frame = buf.getInt()
         val opCount = buf.getInt()
 
@@ -1955,6 +1957,12 @@ class ElurRenderer(
  * tipográficas en src/ir/schema.ts). Un update-style que las toca marca la hoja para re-medida;
  * color/fondo no miden.
  */
+/**
+ * Display List ABI esperado por el decoder binario (src/transport/format.ts DL_ABI_VERSION).
+ * Mismatch → require() falla ruidoso — nunca parseo de un formato distinto (R7.3).
+ */
+private const val DL_ABI_VERSION = 4
+
 private val TEXT_MEASURE_KEYS =
         setOf(
                 "fontSize",
