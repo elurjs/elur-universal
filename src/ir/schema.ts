@@ -224,6 +224,31 @@ export type EnterKey = "done" | "go" | "next" | "search" | "send";
 /** `selection` = write-only: fija caret/rango programáticamente. */
 export type SelectionRange = { start: number; end: number };
 
+/**
+ * ADR-0038/V09 — composición del vocabulario transform a CSS `transform`.
+ * Regla ÚNICA compartida por el backend web (applyTransformKey) y el
+ * aplicador SSR (html-applicator): ambos serializan idéntico para que la
+ * primera pintura hidratada coincida con la servida. Orden fijo
+ * translate→scale→rotate; translate en px, rotate en deg, scale factor.
+ * DOM-free (QuickJS/Hermes safe). `null`/`undefined` retira la parte.
+ */
+export function composeTransformCss(
+    parts: Record<string, unknown>,
+): string {
+    const out: string[] = [];
+    if (parts.translateX != null) out.push(`translateX(${parts.translateX}px)`);
+    if (parts.translateY != null) out.push(`translateY(${parts.translateY}px)`);
+    if (parts.scaleX != null || parts.scaleY != null) {
+        out.push(`scale(${parts.scaleX ?? 1}, ${parts.scaleY ?? 1})`);
+    }
+    if (parts.rotate != null) out.push(`rotate(${parts.rotate}deg)`);
+    return out.join(" ");
+}
+
+export const TRANSFORM_STYLE_KEYS: ReadonlySet<string> = new Set<string>([
+    "translateX", "translateY", "scaleX", "scaleY", "rotate",
+]);
+
 /** Validación runtime en el lado embebido (stand-in del linter de Capa 7). */
 export const STRICT_FLEXBOX_KEYS: ReadonlySet<string> = new Set<string>([
     "width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight",

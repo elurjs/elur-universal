@@ -65,4 +65,18 @@ describe("accesibilidad (label/accessible)", () => {
         expect(html).toContain('aria-label="Enviar"');
         expect(html).toContain('aria-hidden="true"');
     });
+
+    it("SSR compone transforms (V09): translateX/scaleX/rotate → transform CSS", () => {
+        // Reproducción de la auditoría: antes emitía
+        // `translate-x:10px;scale-x:2px;rotate:45px` — props inválidas
+        // con px; la primera pintura divergía del mount cliente.
+        const html = ssrHtml(ui`
+            <column>
+                <text style=${{ translateX: 10, scaleX: 2, rotate: 45 }}>t</text>
+            </column>`);
+        expect(html).toContain("transform:translateX(10px) scale(2, 1) rotate(45deg)");
+        expect(html).not.toContain("translate-x");
+        expect(html).not.toContain("scale-x:");
+        expect(html).not.toContain("rotate:45px");
+    });
 });

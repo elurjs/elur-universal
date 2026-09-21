@@ -45,3 +45,5 @@ maestro §A.3.1.
 | ADR-0039 | `ReconcilerHandle.destroy()` postorder + ownership de handlers por pantalla + `ScreenCtx.onCleanup` + Scope.dispose tolerante + ScreenHost.closed (V02/V03) | Aceptado (implementado) |
 | ADR-0040 | lane outbound embebido: barreras estructurales, overflow→flush temprano, acks acotados con defer (V04) | Aceptado (implementado) |
 | ADR-0041 | diff keyed con treap implícito O(n log n) + rechazo estricto de `irVersion` en createReconciler (V06/V07) | Aceptado (implementado) |
+| ADR-0042 | `/__elur-js/data` endurecido: same-origin, Request sintético, no-store, errores genéricos + `meta.hasLoader` generado + `onError` en ScreenHost (V08) | Aceptado (implementado) |
+| ADR-0043 | Aplicador DOM único `applyDomOp` con estrategia create/adopt: mount e hidratación comparten switch, índices O(1) y reglas (V09) | Aceptado (implementado) |

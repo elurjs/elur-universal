@@ -62,9 +62,17 @@ const routeEntries = pages.map((p) => {
         `        component: () => import(${JSON.stringify(toSpec(p.pagePath))}),`,
     ];
     if (p.optionalCatchAll) lines.push(`        optionalCatchAll: true,`);
+    // meta.hasLoader (V08): flag público — el cliente sabe que debe
+    // fetchear data al montar en SPA. NUNCA se emite dataPath: es un
+    // path de módulo de servidor (page.data.ts puede tocar DB/fs).
+    const metaParts = [];
     if (p.layouts.length > 0) {
         const keys = p.layouts.map(toKey);
-        lines.push(`        meta: { layouts: ${JSON.stringify(keys)} },`);
+        metaParts.push(`layouts: ${JSON.stringify(keys)}`);
+    }
+    if (p.dataPath) metaParts.push("hasLoader: true");
+    if (metaParts.length > 0) {
+        lines.push(`        meta: { ${metaParts.join(", ")} },`);
     }
     lines.push(`    },`);
     return lines.join("\n");

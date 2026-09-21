@@ -11,9 +11,9 @@
 // la URL — no hay entradas que añadir).
 
 import type { Signal } from "@elurjs/core/signals";
-import type { DisplayOp, IdMap } from "../../transport/format";
 import { createDisplayListBatcher } from "./batcher";
-import { applyNavTransition, applyTransformKey, attachSwipeBack, isTransformKey, playAnimation, playExitAnimation, replayCanvas, trackDetachedScreen } from "./index";
+import { applyDomOp, attachSwipeBack } from "./index";
+import type { DomApplyCtx } from "./index";
 import { createScreenHost } from "../../router/screen-host";
 import { createRouter, defineRoutes, resetEntryCounter } from "../../router";
 import { createWebHistoryAdapter } from "../../adapters/web-history";
@@ -33,291 +33,6 @@ export type HydrateOptions = {
     importer?: (path: string) => Promise<unknown>;
 };
 
-type VNodeEl = HTMLElement;
-
-const UNITLESS_CSS = new Set([
-    "flexGrow", "flexShrink", "opacity", "fontWeight",
-    "lineHeight", "zIndex", "order", "zoom",
-]);
-
-function mapEvent(event: string): string {
-    const map: Record<string, string> = {
-        press: "click",
-        hover: "mouseenter",
-        focus: "focus",
-        blur: "blur",
-        input: "input",
-        contextMenu: "contextmenu",
-        select: "select",
-        pan: "pointerdown",
-    };
-    return map[event] ?? event;
-}
-
-function applyStyle(el: HTMLElement, style: Record<string, unknown>): void {
-    for (const [key, value] of Object.entries(style)) {
-        if (isTransformKey(key)) {
-            applyTransformKey(el, key, value);
-            continue;
-        }
-        if (value == null) continue;
-        if (typeof value === "number" && !UNITLESS_CSS.has(key)) {
-            (el.style as any)[key] = `${value}px`;
-        } else {
-            (el.style as any)[key] = value;
-        }
-    }
-}
-
-// Materialización shell tabs — en hidratación ADOPTA el <nav> servido
-// (ya existe en el HTML SSR) y solo enlaza handlers.
-function materializeShell(
-    el: HTMLElement,
-    def: { kind?: string; tabs?: Array<{ id: string; label: string }> },
-    handlers: Record<string, (e: Event) => void>,
-) {
-    if (def.kind !== "tabs" || !def.tabs) return;
-    el.style.display = "flex";
-    el.style.flexDirection = "column";
-    el.style.minHeight = "100vh";
-
-    let nav = el.querySelector("[data-elur-tabbar]") as HTMLElement | null;
-    if (!nav) {
-        // Mismatch SSR (sin tabbar servida) → crearla (degrada).
-        nav = document.createElement("nav");
-        nav.setAttribute("data-elur-tabbar", "");
-        Object.assign(nav.style, {
-            display: "flex", flexDirection: "row", gap: "8px",
-            order: "1", marginTop: "auto", padding: "8px",
-            borderTop: "1px solid #ddd",
-        });
-        for (const tab of def.tabs) {
-            const btn = document.createElement("button");
-            btn.textContent = tab.label;
-            btn.setAttribute("data-elur-tab", tab.id);
-            nav.appendChild(btn);
-        }
-        el.appendChild(nav);
-    }
-    for (const tab of def.tabs) {
-        const btn = nav.querySelector(`[data-elur-tab="${tab.id}"]`);
-        const h = handlers[`__elur_tab:${tab.id}`];
-        if (btn && h) btn.addEventListener("click", h);
-    }
-}
-
-function applyHydratingOp(
-    op: DisplayOp,
-    elementMap: Map<number, HTMLElement>,
-    handlers: Record<string, (e: Event) => void>,
-    container: HTMLElement,
-    isHydrated?: () => boolean,
-) {
-    switch (op.op) {
-        case "create-node": {
-            // ADOPT: buscar el nodo servido por SSR por data-elur-id.
-            let el = container.querySelector<VNodeEl>(`[data-elur-id="${op.id}"]`);
-            if (!el) {
-                el = document.createElement(mapType(op.type));
-                el.setAttribute("data-elur-id", String(op.id));
-                el.setAttribute("data-elur-type", op.type);
-                if (op.type === "column" || op.type === "row") {
-                    el.style.display = "flex";
-                    el.style.flexDirection = op.type === "row" ? "row" : "column";
-                }
-                if (op.type === "switch") {
-                    (el as HTMLInputElement).type = "checkbox";
-                    el.setAttribute("role", "switch");
-                } else if (op.type === "slider") {
-                    (el as HTMLInputElement).type = "range";
-                } else if (op.type === "text-input") {
-                    (el as HTMLInputElement).type = "text";
-                }
-            }
-            elementMap.set(op.id, el);
-            break;
-        }
-        case "create-platform-view": {
-            let el = container.querySelector<VNodeEl>(`[data-elur-id="${op.id}"]`);
-            if (!el) {
-                el = document.createElement("div");
-                el.setAttribute("data-elur-id", String(op.id));
-            }
-            elementMap.set(op.id, el);
-            break;
-        }
-        case "update-text": {
-            const el = elementMap.get(op.id);
-            if (el && el.textContent !== op.value) el.textContent = op.value;
-            break;
-        }
-        case "update-style": {
-            const el = elementMap.get(op.id);
-            if (el) applyStyle(el, op.style as any);
-            break;
-        }
-        case "update-props": {
-            const got = elementMap.get(op.id);
-            if (!got) break;
-            // `as`: en SSR el nodo adoptado ya tiene el tag correcto
-            // (no-op); en mismatch/client-only se hace swap (paridad con
-            // backends/web).
-            const asVal = op.changedProps["as"];
-            const el = typeof asVal === "string" && got.tagName.toLowerCase() !== asVal
-                ? (() => {
-                    const next = document.createElement(asVal);
-                    for (const a of Array.from(got.attributes)) {
-                        next.setAttribute(a.name, a.value);
-                    }
-                    while (got.firstChild) next.appendChild(got.firstChild);
-                    got.replaceWith(next);
-                    elementMap.set(op.id, next);
-                    return next;
-                })()
-                : got;
-            for (const [key, value] of Object.entries(op.changedProps)) {
-                if (key === "as") {
-                    // aplicado arriba
-                } else if (key === "draw" && el instanceof HTMLCanvasElement) {
-                    replayCanvas(el, value);
-                } else if (key === "animate") {
-                    // ADR-0023: animación declarativa → WAAPI (también
-                    // durante adopción — un animate estático del SSR se
-                    // reproduce una vez al hidratar, igual que al montar).
-                    playAnimation(el, value);
-                } else if (key === "animate-exit") {
-                    (el as any).__elurExit = value;
-                } else if (key === "label") {
-                    if (el instanceof HTMLImageElement) el.alt = String(value);
-                    else el.setAttribute("aria-label", String(value));
-                } else if (key === "accessible") {
-                    if (value === false || value === "false") el.setAttribute("aria-hidden", "true");
-                    else el.removeAttribute("aria-hidden");
-                } else if (key === "keyboard" && el instanceof HTMLInputElement) {
-                    const t = { email: "email", number: "number", decimal: "text", phone: "tel", url: "url", password: "password", default: "text" } as Record<string, string>;
-                    el.type = t[String(value)] ?? "text";
-                    const im = { decimal: "decimal", number: "numeric", phone: "tel", email: "email", url: "url" } as Record<string, string>;
-                    if (im[String(value)]) el.setAttribute("inputmode", im[String(value)]);
-                    else el.removeAttribute("inputmode");
-                } else if (key === "autocomplete" && el instanceof HTMLInputElement) {
-                    el.setAttribute("autocomplete", String(value));
-                } else if (key === "enterkey" && el instanceof HTMLInputElement) {
-                    el.setAttribute("enterkeyhint", String(value));
-                } else if (key === "maxlength" && el instanceof HTMLInputElement) {
-                    el.maxLength = Number(value) || -1;
-                } else if (key === "selection" && el instanceof HTMLInputElement) {
-                    const sel = value as { start?: number; end?: number } | null;
-                    if (sel && typeof sel.start === "number") {
-                        el.setSelectionRange(sel.start, sel.end ?? sel.start);
-                    }
-                } else if (key === "shell") {
-                    materializeShell(el, value as any, handlers);
-                } else if (key === "placeholder") {
-                    (el as HTMLInputElement).placeholder = String(value);
-                } else if (key === "value") {
-                    const input = el as HTMLInputElement;
-                    if (input.value !== String(value)) input.value = String(value);
-                } else {
-                    (el as any)[key] = value;
-                }
-            }
-            break;
-        }
-        case "update-platform-view-props": {
-            const el = elementMap.get(op.id);
-            if (el) {
-                for (const [k, v] of Object.entries(op.changedProps)) (el as any)[k] = v;
-            }
-            break;
-        }
-        case "set-platform-view-visible": {
-            const el = elementMap.get(op.id);
-            if (el) el.style.display = op.visible ? "" : "none";
-            break;
-        }
-        case "insert-child": {
-            const child = elementMap.get(op.childId);
-            if (!child) break;
-            const parent = op.parentId === 0 ? container : elementMap.get(op.parentId);
-            if (!parent) break;
-            // Adoptado: el hijo ya está dentro — no-op (idempotente).
-            if (child.parentElement === parent) break;
-            parent.insertBefore(child, parent.children[op.index] ?? null);
-            break;
-        }
-        case "remove-child": {
-            const parent = elementMap.get(op.parentId);
-            const child = elementMap.get(op.childId);
-            if (parent && child && child.parentNode === parent) {
-                parent.removeChild(child);
-                // ADR-0013 parallax: detached de shell → candidato a
-                // overlay saliente cuando llegue la op nav-* del frame.
-                if (parent.getAttribute("data-elur-type") === "shell") {
-                    trackDetachedScreen(parent, child);
-                }
-            }
-            break;
-        }
-        case "move-child": {
-            const parent = elementMap.get(op.parentId);
-            const child = elementMap.get(op.childId);
-            if (parent && child) {
-                parent.removeChild(child);
-                parent.insertBefore(child, parent.children[op.index] ?? null);
-            }
-            break;
-        }
-        case "delete-node": {
-            const el = elementMap.get(op.id);
-            if (el) {
-                const exit = (el as any).__elurExit;
-                if (exit && typeof el.animate === "function") {
-                    const anim = playExitAnimation(el, exit);
-                    if (anim) {
-                        anim.finished.catch(() => { })
-                            .then(() => { el.remove(); elementMap.delete(op.id); });
-                        break;
-                    }
-                }
-                el.remove();
-                elementMap.delete(op.id);
-            }
-            break;
-        }
-        case "attach-event": {
-            const el = elementMap.get(op.id);
-            const handler = handlers[op.handler];
-            if (el && handler) el.addEventListener(mapEvent(op.event), handler);
-            break;
-        }
-        case "detach-event": {
-            const el = elementMap.get(op.id);
-            if (el) el.removeAttribute(`data-elur-on-${op.event}`);
-            break;
-        }
-        // nav-*/layout: hints de transición/posición — el DOM ya posiciona.
-        // nav-* sí anima post-hidratación (isHydrated()): durante el
-        // replay inicial animaría el contenido adoptado.
-        case "nav-push": case "nav-pop": case "nav-replace":
-            if (isHydrated?.()) applyNavTransition(op, elementMap);
-            break;
-        case "layout":
-            break;
-        case "batch-update":
-            for (const inner of op.ops) applyHydratingOp(inner, elementMap, handlers, container, isHydrated);
-            break;
-    }
-}
-
-function mapType(type: string): string {
-    const map: Record<string, string> = {
-        column: "div", row: "div", text: "span", button: "button",
-        image: "img", "text-input": "input", "scroll-view": "div",
-        switch: "input", slider: "input", list: "div", canvas: "canvas",
-        shell: "div", "platform-view": "div",
-    };
-    return map[type] ?? "div";
-}
 
 /**
  * Hidrata el DOM servido por `renderUniversalBody` (ADR-0019).
@@ -356,8 +71,18 @@ export async function hydrateUniversal(opts: HydrateOptions): Promise<void> {
             location.assign(entry.match.url);
         }
     };
-    const batcher = createDisplayListBatcher((op) =>
-        applyHydratingOp(op, elementMap, handlers as any, container, isHydrated));
+    // V09 — aplicador DOM ÚNICO compartido con mount (applyDomOp):
+    // adopt=true → create-node busca el nodo SSR en el índice una vez;
+    // hydrated() gatea las transiciones nav durante el replay.
+    const applyCtx: DomApplyCtx = {
+        elementMap,
+        handlers: handlers as Record<string, (e: Event) => void>,
+        container,
+        listeners: new Map(),
+        adopt: true,
+        hydrated: isHydrated,
+    };
+    const batcher = createDisplayListBatcher((op) => applyDomOp(op, applyCtx));
 
     const host = createScreenHost({
         router,
@@ -371,9 +96,18 @@ export async function hydrateUniversal(opts: HydrateOptions): Promise<void> {
         // entries con loader fetchea la suya al montar (navegación SPA).
         dataUrl: nav?.current?.url,
         loadData: async ({ url }) => {
+            // V08 — semántica explícita: un !ok es un error público con
+            // status, no un "sin data" silencioso (screen-host lo enruta
+            // a opts.onError; la pantalla monta degradada, no muda).
             const res = await fetch(
                 `/__elur-js/data?url=${encodeURIComponent(url)}`);
-            if (!res.ok) return undefined;
+            if (!res.ok) {
+                const err = new Error(
+                    `data load failed: ${res.status} ${url}`,
+                ) as Error & { status?: number };
+                err.status = res.status;
+                throw err;
+            }
             return ((await res.json()) as { data?: unknown }).data;
         },
         importer: opts.importer,

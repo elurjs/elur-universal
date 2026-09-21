@@ -104,6 +104,39 @@ export default function Loading() {
 }`,
     );
 
+    // /boom → loader que lanza (V08: el error interno no se filtra)
+    mkdirSync(join(appDir, "boom"), { recursive: true });
+    writeFileSync(
+        join(appDir, "boom", "page.ts"),
+        `import { ui } from ${JSON.stringify(join(fwRoot, "src/ir/ui.ts"))};
+export default function Boom() {
+    return ui\`<column><text>boom</text></column>\`;
+}`,
+    );
+    writeFileSync(
+        join(appDir, "boom", "page.data.ts"),
+        `export async function load() {
+            throw new Error("db password=secret123 en /srv/internal");
+        }`,
+    );
+
+    // /echo-req → el loader devuelve request.url: verifica que recibe el
+    // Request SINTÉTICO del destino, no el del endpoint (V08).
+    mkdirSync(join(appDir, "echo-req"), { recursive: true });
+    writeFileSync(
+        join(appDir, "echo-req", "page.ts"),
+        `import { ui } from ${JSON.stringify(join(fwRoot, "src/ir/ui.ts"))};
+export default function Echo() {
+    return ui\`<column><text>echo</text></column>\`;
+}`,
+    );
+    writeFileSync(
+        join(appDir, "echo-req", "page.data.ts"),
+        `export async function load({ request, params, searchParams }) {
+            return { url: request.url, q: searchParams.get("q") ?? null };
+        }`,
+    );
+
     handler = await createUniversalSsrHandler({ appDir, lang: "es" });
 });
 
@@ -243,6 +276,44 @@ describe("kit SSR universal (ui`` pages)", () => {
         const missing = await handler(
             new Request("http://x.test/__elur-js/data?url=/no-existe"));
         expect(missing.status).toBe(404);
+    });
+
+    it("GET /__elur-js/data endurecido (V08): origen, request sintético, no-store, errores genéricos", async () => {
+        // Target absoluto a otro origen → 400 (no resuelve pathname local).
+        const xorigin = await handler(new Request(
+            "http://x.test/__elur-js/data?url=" +
+            encodeURIComponent("https://evil.example/slow")));
+        expect(xorigin.status).toBe(400);
+
+        // Target malformado → 400 (no TypeError fuera del boundary HTTP).
+        const malformed = await handler(new Request(
+            "http://x.test/__elur-js/data?url=" +
+            encodeURIComponent("http://[::1")));
+        expect(malformed.status).toBe(400);
+
+        // Toda respuesta lleva cache-control: no-store (data por usuario).
+        const ok = await handler(
+            new Request("http://x.test/__elur-js/data?url=/slow"));
+        expect(ok.headers.get("cache-control")).toBe("no-store");
+
+        // El loader recibe un Request del DESTINO (url + query propios).
+        const echo = await handler(new Request(
+            "http://x.test/__elur-js/data?url=" +
+            encodeURIComponent("/echo-req?q=42")));
+        const echoBody = await echo.json() as {
+            data: { url: string; q: string | null };
+        };
+        expect(echoBody.data.url).toBe("http://x.test/echo-req?q=42");
+        expect(echoBody.data.q).toBe("42");
+
+        // Loader que lanza → 500 genérico: el mensaje interno NO viaja.
+        const boom = await handler(
+            new Request("http://x.test/__elur-js/data?url=/boom"));
+        expect(boom.status).toBe(500);
+        const boomBody = await boom.json() as { error: string };
+        expect(boomBody.error).not.toContain("secret123");
+        expect(boomBody.error).not.toContain("/srv/internal");
+        expect(boom.headers.get("cache-control")).toBe("no-store");
     });
 
     it("streaming:false → respuesta buffered sin boundary", async () => {

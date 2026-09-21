@@ -232,11 +232,10 @@ export async function createUniversalSsrHandler(
                         send(buildResolvedChunk(boundaryId, buildErrorNotice()));
                     }
                 } catch (err) {
-                    const msg = err instanceof Error ? err.message : String(err);
-                    send(
-                        buildResolvedChunk(boundaryId, buildErrorNotice()) +
-                        `<script>console.error(${escapeJsonForScript(JSON.stringify(msg))});<\/script>`,
-                    );
+                    // El detalle interno queda en el log del servidor —
+                    // al cliente solo llega el aviso genérico (V08).
+                    console.error("[elur:ssr] stream boundary failed:", err);
+                    send(buildResolvedChunk(boundaryId, buildErrorNotice()));
                 } finally {
                     request.signal?.removeEventListener("abort", onAbort);
                     if (!aborted) controller.close();
@@ -259,17 +258,49 @@ export async function createUniversalSsrHandler(
             return handleActionRequest(request, actionResolver, opts.actionSecurity);
         }
 
-        // Data endpoint (R3.6): en navegación SPA el cliente no puede
+        // Data endpoint (R3.6/V08): en navegación SPA el cliente no puede
         // correr page.data.ts (es código de servidor) — lo fetchea aquí.
         // screen-host llama loadData por entry con meta.hasLoader.
+        // Política: target same-origin únicamente (un URL absoluto a otro
+        // origen no "resolve" su pathname contra nuestras rutas — 400),
+        // el loader recibe un Request SINTÉTICO del destino (su request.url
+        // es la página, no este endpoint) con los headers del cliente
+        // (cookies/auth viajan), errores nunca filtran el mensaje interno
+        // y toda respuesta es no-store (data potencialmente por usuario).
         if (url.pathname === "/__elur-js/data" && request.method === "GET") {
+            const noStore = { "cache-control": "no-store" };
             const target = url.searchParams.get("url") ?? "";
-            const targetUrl = new URL(target, url.origin);
+            let targetUrl: URL;
+            try {
+                targetUrl = new URL(target, url.origin);
+            } catch {
+                return Response.json(
+                    { error: "bad url" },
+                    { status: 400, headers: noStore },
+                );
+            }
+            if (targetUrl.origin !== url.origin) {
+                return Response.json(
+                    { error: "cross-origin target" },
+                    { status: 400, headers: noStore },
+                );
+            }
             const m = matchRoute(targetUrl.pathname, scanned.pages);
-            if (!m) return new Response("Not Found", { status: 404 });
+            if (!m) {
+                return Response.json(
+                    { error: "not found" },
+                    { status: 404, headers: noStore },
+                );
+            }
             const dataPath = m.route.dataPath;
             if (!dataPath) {
-                return Response.json({ data: null });
+                return Response.json({ data: null }, { headers: noStore });
+            }
+            if (request.signal?.aborted) {
+                return Response.json(
+                    { error: "aborted" },
+                    { status: 503, headers: noStore },
+                );
             }
             try {
                 const dmod = (await importer(dataPath)) as {
@@ -279,13 +310,20 @@ export async function createUniversalSsrHandler(
                     ? await dmod.load({
                         params: m.params,
                         searchParams: targetUrl.searchParams,
-                        request,
+                        request: new Request(targetUrl, request),
+                        signal: request.signal,
                     })
                     : null;
-                return Response.json({ data: data ?? null });
+                return Response.json(
+                    { data: data ?? null },
+                    { headers: noStore },
+                );
             } catch (e) {
-                const msg = e instanceof Error ? e.message : String(e);
-                return Response.json({ error: msg }, { status: 500 });
+                console.error("[elur:data] loader failed:", e);
+                return Response.json(
+                    { error: "loader failed" },
+                    { status: 500, headers: noStore },
+                );
             }
         }
 

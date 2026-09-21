@@ -33,6 +33,12 @@ beforeAll(() => {
         join(appDir, "items/[id]/page.ts"),
         `export default function Item() { return null; }`,
     );
+    // V08: la ruta con page.data.ts debe emitir meta.hasLoader — sin él
+    // el ScreenHost nunca fetchea data en navegación SPA.
+    writeFileSync(
+        join(appDir, "items/[id]/page.data.ts"),
+        `export async function load() { return { ok: true }; }`,
+    );
 
     outFile = join(workDir, "client.gen.ts");
     execFileSync("bun", [
@@ -65,6 +71,13 @@ describe("gen-ssr-client", () => {
         expect(src).toContain(
             `"${layoutKey}": () => import("./app/layout")`,
         );
+
+        // V08: hasLoader en la ruta con page.data.ts; dataPath NUNCA se
+        // emite al cliente (es un path de módulo de servidor).
+        const itemRoute = src.slice(src.indexOf('"/items/:id"'));
+        expect(itemRoute).toContain("hasLoader: true");
+        expect(src).not.toContain("dataPath");
+        expect(src).not.toContain("page.data");
 
         // Entry de hidratación + container por defecto
         expect(src).toContain("hydrateUniversal");

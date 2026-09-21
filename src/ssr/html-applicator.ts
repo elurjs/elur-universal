@@ -18,6 +18,7 @@
 // (SSR no ejecuta handlers; el cliente enlaza via attach-event al hidratar).
 
 import type { DisplayOp } from "../transport/format";
+import { composeTransformCss, TRANSFORM_STYLE_KEYS } from "../ir/schema";
 import type { Style } from "../ir/schema";
 
 type VNode = {
@@ -31,6 +32,7 @@ type VNode = {
     events: Record<string, string>;      // event → handler name (data-elur-on-*)
     pvProps?: Record<string, unknown>;   // platform-view props
     visible?: boolean;                   // set-platform-view-visible
+    transform?: Record<string, unknown>; // ADR-0038 partes → CSS transform
 };
 
 const UNITLESS_CSS = new Set([
@@ -78,6 +80,11 @@ export function createHtmlApplicator() {
                     },
                     style: {}, children: [], events: {},
                 };
+                // Containing block Yoga (V09 — paridad con mount): los
+                // hijos con position:absolute anclan al padre, no a un
+                // ancestro posicionado lejano. Un position del style de
+                // la app (update-style posterior) gana.
+                n.style["position"] = "relative";
                 if (op.type === "column" || op.type === "row") {
                     n.style["display"] = "flex";
                     n.style["flex-direction"] = op.type === "row" ? "row" : "column";
@@ -125,6 +132,17 @@ export function createHtmlApplicator() {
                 const n = getNode(op.id);
                 if (!n) break;
                 for (const [k, v] of Object.entries(op.style as Style)) {
+                    // ADR-0038/V09: transform keys se acumulan por parte
+                    // (update-style es parcial) y se componen a una sola
+                    // propiedad `transform` al serializar — el HTML
+                    // servido coincide con el estilo que mount/hydrate
+                    // produce en el elemento. null retira la parte.
+                    if (TRANSFORM_STYLE_KEYS.has(k)) {
+                        const t = (n.transform ??= {});
+                        if (v == null) delete t[k];
+                        else t[k] = v;
+                        continue;
+                    }
                     if (v == null) continue;
                     n.style[kebab(k)] = cssValue(k, v as number | string);
                 }
@@ -288,6 +306,11 @@ export function createHtmlApplicator() {
             attrs[`data-elur-on-${ev}`] = h;
         }
         if (n.visible === false) n.style["display"] = "none";
+        if (n.transform) {
+            const css = composeTransformCss(n.transform);
+            if (css) n.style["transform"] = css;
+            else delete n.style["transform"];
+        }
 
         const styleEntries = Object.entries(n.style);
         if (styleEntries.length > 0) {

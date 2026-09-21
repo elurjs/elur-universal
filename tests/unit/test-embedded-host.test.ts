@@ -188,7 +188,7 @@ describe("R2.4/R2.5 — outbound: latest-wins continuo + cota + métricas", () =
 
         // El ack libera el commit pendiente con el estado final exacto
         ack(2);
-        const last = bridge.flushCalls.at(-1)!;
+        const last = bridge.flushCalls[bridge.flushCalls.length - 1]!;
         expect(last.ops).toEqual([{ op: "update-text", id: 1, value: "last" }]);
         expect(host.metrics().depth).toBe(0);
     });

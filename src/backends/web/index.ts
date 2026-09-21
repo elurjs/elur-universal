@@ -12,6 +12,7 @@
 // vive en el reconciler.
 
 import { type Signal } from "@elurjs/core/signals";
+import { composeTransformCss, TRANSFORM_STYLE_KEYS } from "../../ir/schema";
 import type { IRDocument, ListItemFactory, Style } from "../../ir/schema";
 import { type DisplayOp, type IdMap, type TransitionSpec } from "../../transport/format";
 import { createDisplayListBatcher } from "./batcher";
@@ -59,9 +60,13 @@ export function renderIR(options: RenderOptions) {
         Record<string, (e?: unknown) => void>;
 
     // Batcher: recibe ops del reconciler y las aplica al DOM
-    const batcher = createDisplayListBatcher((op) => {
-        applyDisplayOp(op, elementMap, handlerRegistry as Record<string, (e: Event) => void>, container, idMapRef, listeners);
-    });
+    const ctx: DomApplyCtx = {
+        elementMap,
+        handlers: handlerRegistry as Record<string, (e: Event) => void>,
+        container,
+        listeners,
+    };
+    const batcher = createDisplayListBatcher((op) => applyDomOp(op, ctx));
 
     // Reconciler compartido — emite ops al batcher
     const reconciler = createReconciler({
@@ -73,8 +78,10 @@ export function renderIR(options: RenderOptions) {
         factories: options.factories,
     });
 
-    // Ahora el idMap está completo
+    // Ahora el idMap está completo — el ctx del aplicador lo usa para
+    // data-elur-name (mapa inverso construido una vez, no por nodo).
     idMapRef = reconciler.idMap;
+    ctx.idMap = idMapRef;
 
     // El root (id=1) no tiene padre en el IR → el reconciler no emite
     // insert-child para él. El backend web inserta el root en el container.
@@ -119,9 +126,8 @@ export function createWebApplier(
 ) {
     const elementMap = new Map<number, HTMLElement>();
     const listeners: ListenerRegistry = new Map();
-    const batcher = createDisplayListBatcher((op) => {
-        applyDisplayOp(op, elementMap, handlers, container, undefined, listeners);
-    });
+    const ctx: DomApplyCtx = { elementMap, handlers: handlers as Record<string, (e: Event) => void>, container, listeners };
+    const batcher = createDisplayListBatcher((op) => applyDomOp(op, ctx));
     return {
         emit: (op: DisplayOp) => batcher.emit(op),
         flush: () => batcher.flushSync(),
@@ -406,6 +412,9 @@ function mapEvent(event: string): string {
 
 // Shell kind=tabs → <nav> con un <button> por tab (semántico).
 // Tab click → handlers["__elur_tab:<id>"] (ScreenHost lo registra → setTab).
+/** Materialización del shell tabs (V09 — ÚNICA para mount e hydrate):
+ *  adopta el `<nav data-elur-tabbar>` servido por SSR si existe (sin
+ *  duplicar), si no lo crea; en ambos casos enlaza los handlers. */
 function materializeShell(
     el: HTMLElement,
     def: { kind?: string; tabs?: Array<{ id: string; label: string }> },
@@ -414,23 +423,30 @@ function materializeShell(
     if (def.kind !== "tabs" || !def.tabs) return;
     el.style.display = "flex";
     el.style.flexDirection = "column";
-    el.style.minHeight = "100vh";   // para que margin-top:auto empuje el nav al fondo
-    const nav = document.createElement("nav");
-    nav.setAttribute("data-elur-tabbar", "");
-    Object.assign(nav.style, {
-        display: "flex", flexDirection: "row", gap: "8px",
-        order: "1", marginTop: "auto", padding: "8px",
-        borderTop: "1px solid #ddd",
-    });
-    for (const tab of def.tabs) {
-        const btn = document.createElement("button");
-        btn.textContent = tab.label;
-        btn.setAttribute("data-elur-tab", tab.id);
-        const h = handlers[`__elur_tab:${tab.id}`];
-        if (h) btn.addEventListener("click", h);
-        nav.appendChild(btn);
+    el.style.minHeight = "100vh";   // margin-top:auto empuja el nav al fondo
+
+    let nav = el.querySelector<HTMLElement>("[data-elur-tabbar]");
+    if (!nav) {
+        nav = document.createElement("nav");
+        nav.setAttribute("data-elur-tabbar", "");
+        Object.assign(nav.style, {
+            display: "flex", flexDirection: "row", gap: "8px",
+            order: "1", marginTop: "auto", padding: "8px",
+            borderTop: "1px solid #ddd",
+        });
+        for (const tab of def.tabs) {
+            const btn = document.createElement("button");
+            btn.textContent = tab.label;
+            btn.setAttribute("data-elur-tab", tab.id);
+            nav.appendChild(btn);
+        }
+        el.appendChild(nav);
     }
-    el.appendChild(nav);
+    for (const tab of def.tabs) {
+        const btn = nav.querySelector(`[data-elur-tab="${tab.id}"]`);
+        const h = handlers[`__elur_tab:${tab.id}`];
+        if (btn && h) btn.addEventListener("click", h);
+    }
 }
 
 /** Replay del draw-list de `canvas` (ADR-0020): cada comando lleva su
@@ -575,15 +591,14 @@ export function replayCanvas(canvas: HTMLCanvasElement, cmds: unknown): void {
     }
 }
 
-const TRANSFORM_KEYS = new Set([
-    "translateX", "translateY", "scaleX", "scaleY", "rotate",
-]);
+const TRANSFORM_KEYS = TRANSFORM_STYLE_KEYS;
 
 /**
  * ADR-0038 — update-style llega por clave, pero CSS transform es una
  * propiedad única: el elemento conserva las partes por clave
- * (`__elurTransform`) y se recompone en orden fijo
- * translate→scale→rotate. `null`/`undefined` retira la parte.
+ * (`__elurTransform`) y se recompone con la regla compartida
+ * `composeTransformCss` (misma que el aplicador SSR — V09).
+ * `null`/`undefined` retira la parte.
  */
 export function applyTransformKey(
     el: HTMLElement, key: string, value: unknown,
@@ -594,14 +609,7 @@ export function applyTransformKey(
     const t = (anyEl.__elurTransform ??= {});
     if (value == null) delete t[key];
     else t[key] = value;
-    const parts: string[] = [];
-    if (t.translateX != null) parts.push(`translateX(${t.translateX}px)`);
-    if (t.translateY != null) parts.push(`translateY(${t.translateY}px)`);
-    if (t.scaleX != null || t.scaleY != null) {
-        parts.push(`scale(${t.scaleX ?? 1}, ${t.scaleY ?? 1})`);
-    }
-    if (t.rotate != null) parts.push(`rotate(${t.rotate}deg)`);
-    el.style.transform = parts.join(" ");
+    el.style.transform = composeTransformCss(t);
 }
 
 export function isTransformKey(key: string): boolean {
@@ -630,78 +638,113 @@ function applyStyle(el: HTMLElement, style: Style): void {
 /** Registro real de listeners por (nodo, evento universal) — R2.2/F13:
  *  detach-event y delete-node deben poder llamar removeEventListener con
  *  la función exacta; sin el registro el listener quedaba vivo. */
-type ListenerRegistry = Map<number, Map<string, { domEvent: string; fn: (e: Event) => void }>>;
+export type ListenerRegistry = Map<number, Map<string, { domEvent: string; fn: (e: Event) => void }>>;
 
-function applyDisplayOp(
-    op: DisplayOp,
-    elementMap: Map<number, HTMLElement>,
-    handlers: Record<string, (e: Event) => void>,
-    container: HTMLElement,
-    idMap?: IdMap,
-    listeners?: ListenerRegistry,
-) {
+/** Contexto del aplicador DOM único (V09): mount e hidratación corren el
+ *  MISMO switch — `adopt` decide create-vs-adopt en create-node (la
+ *  hidratación busca el nodo servido por SSR en `adoptIndex`, construido
+ *  una vez — nunca un querySelector por op) y `hydrated` gatea las
+ *  animaciones nav-* durante el replay inicial (animar contenido
+ *  adoptado sería un flash). Los defaults de create (containing block
+ *  relative, input subtypes, content-visibility, scroll marker, shell
+ *  height) se aplican igual en ambos modos — son el contrato Yoga. */
+export type DomApplyCtx = {
+    elementMap: Map<number, HTMLElement>;
+    handlers: Record<string, (e: Event) => void>;
+    container: HTMLElement;
+    idMap?: IdMap;
+    listeners?: ListenerRegistry;
+    adopt?: boolean;
+    hydrated?: () => boolean;
+    /** Caches internos — construidos lazy por el aplicador. */
+    _adoptIndex?: Map<number, HTMLElement>;
+    _nameById?: Map<number, string>;
+};
+
+export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
+    const { elementMap, handlers, container, idMap, listeners } = ctx;
     switch (op.op) {
         case "create-node": {
-            const el = document.createElement(mapType(op.type));
-            elementMap.set(op.id, el);
-            // Set data attributes for debugging and virtual scrolling queries
-            el.setAttribute("data-elur-id", String(op.id));
-            el.setAttribute("data-elur-type", op.type);
-            // Set data-elur-name with the original string ID (if available)
-            if (idMap) {
-                for (const [name, num] of idMap) {
-                    if (num === op.id) {
-                        el.setAttribute("data-elur-name", name);
-                        break;
+            let el: HTMLElement | undefined;
+            if (ctx.adopt) {
+                // Índice único de data-elur-id (V09) — O(1) por create
+                // en vez de querySelector O(dom) por nodo.
+                if (!ctx._adoptIndex) {
+                    ctx._adoptIndex = new Map();
+                    for (const found of container.querySelectorAll<HTMLElement>(
+                        "[data-elur-id]",
+                    )) {
+                        const id = Number(found.getAttribute("data-elur-id"));
+                        if (!Number.isNaN(id)) ctx._adoptIndex.set(id, found);
                     }
                 }
+                el = ctx._adoptIndex.get(op.id);
             }
-            // Subtipos de <input>
-            if (op.type === "switch") {
-                (el as HTMLInputElement).type = "checkbox";
-                el.setAttribute("role", "switch");
-            } else if (op.type === "slider") {
-                (el as HTMLInputElement).type = "range";
-            } else if (op.type === "text-input") {
-                (el as HTMLInputElement).type = "text";
-            }
-            // Containing block por defecto: en Yoga `position:absolute`
-            // ancla al padre; en CSS al ancestro posicionado más cercano.
-            // relative en todo nodo emula la semántica Yoga — los hijos
-            // absolutos no escapan a un ancestro lejano. Un `position`
-            // del style de la app (update-style llega después) gana.
-            el.style.position = "relative";
-            // Flex direction implícito por tipo de contenedor
-            if (op.type === "column" || op.type === "row") {
-                el.style.display = "flex";
-                el.style.flexDirection = op.type === "row" ? "row" : "column";
-            }
-            // Virtual scrolling (0.7.4): los rows de listas usan
-            // content-visibility:auto para que el browser no renderice
-            // rows fuera del viewport. Es virtualización nativa del browser
-            // sin necesidad de IntersectionObserver manual.
-            if (op.type === "row") {
-                (el.style as any).contentVisibility = "auto";
-                (el.style as any).containIntrinsicSize = "auto 168px";
-            }
-            // Scroll restoration: los scroll-views llevan marcador para
-            // que web-history capture/restaure su posición por entry.
-            if (op.type === "scroll-view") {
-                el.setAttribute("data-elur-scroll", "");
-                el.style.overflow = "auto";
-            }
-            // El shell es el contenedor de pantalla: llena a su padre
-            // (en Yoga el shell ocupa el surface entero). Sus screens se
-            // posicionan absolute inset-0 contra él — sin height la
-            // cadena #root→shell→screen colapsa a 0.
-            if (op.type === "shell") {
-                el.style.height = "100%";
+            if (!el) {
+                el = document.createElement(mapType(op.type));
+                elementMap.set(op.id, el);
+                el.setAttribute("data-elur-id", String(op.id));
+                el.setAttribute("data-elur-type", op.type);
+                // data-elur-name con mapa inverso (V09): el barrido del
+                // idMap se hace UNA vez, no por nodo.
+                if (idMap) {
+                    if (!ctx._nameById) {
+                        ctx._nameById = new Map();
+                        for (const [name, num] of idMap) {
+                            ctx._nameById.set(num, name);
+                        }
+                    }
+                    const name = ctx._nameById.get(op.id);
+                    if (name) el.setAttribute("data-elur-name", name);
+                }
+                // Subtipos de <input>
+                if (op.type === "switch") {
+                    (el as HTMLInputElement).type = "checkbox";
+                    el.setAttribute("role", "switch");
+                } else if (op.type === "slider") {
+                    (el as HTMLInputElement).type = "range";
+                } else if (op.type === "text-input") {
+                    (el as HTMLInputElement).type = "text";
+                }
+                // Containing block por defecto: en Yoga `position:absolute`
+                // ancla al padre; en CSS al ancestro posicionado más
+                // cercano. relative en todo nodo emula la semántica Yoga —
+                // un `position` del style de la app (update-style llega
+                // después) gana.
+                el.style.position = "relative";
+                if (op.type === "column" || op.type === "row") {
+                    el.style.display = "flex";
+                    el.style.flexDirection = op.type === "row" ? "row" : "column";
+                }
+                // Virtual scrolling (0.7.4): rows de listas con
+                // content-visibility:auto — virtualización nativa del
+                // browser sin IntersectionObserver manual.
+                if (op.type === "row") {
+                    (el.style as any).contentVisibility = "auto";
+                    (el.style as any).containIntrinsicSize = "auto 168px";
+                }
+                // Scroll restoration: scroll-views llevan marcador para
+                // que web-history capture/restaure su posición por entry.
+                if (op.type === "scroll-view") {
+                    el.setAttribute("data-elur-scroll", "");
+                    el.style.overflow = "auto";
+                }
+                // El shell llena a su padre (en Yoga ocupa el surface
+                // entero) — sin height la cadena #root→shell→screen
+                // colapsa a 0.
+                if (op.type === "shell") {
+                    el.style.height = "100%";
+                }
+            } else {
+                elementMap.set(op.id, el);   // adoptado del DOM servido
             }
             break;
         }
         case "update-text": {
             const el = elementMap.get(op.id);
-            if (el) el.textContent = op.value;
+            // Guard de igualdad (V09): reemplazar textContent idéntico
+            // regenera el Text child — mutation + layout innecesarios.
+            if (el && el.textContent !== op.value) el.textContent = op.value;
             break;
         }
         case "update-style": {
@@ -786,15 +829,30 @@ function applyDisplayOp(
         }
         case "create-platform-view": {
             const def = platformViews.get(`${op.module}:${op.view}`);
-            const el = def ? def.create() : document.createElement("div");
-            el.setAttribute("data-elur-id", String(op.id));
-            el.setAttribute("data-elur-type", `platform-view:${op.module}/${op.view}`);
+            let el: HTMLElement | undefined;
+            if (ctx.adopt) {
+                if (!ctx._adoptIndex) {
+                    ctx._adoptIndex = new Map();
+                    for (const found of container.querySelectorAll<HTMLElement>(
+                        "[data-elur-id]",
+                    )) {
+                        const id = Number(found.getAttribute("data-elur-id"));
+                        if (!Number.isNaN(id)) ctx._adoptIndex.set(id, found);
+                    }
+                }
+                el = ctx._adoptIndex.get(op.id);
+            }
+            if (!el) {
+                el = def ? def.create() : document.createElement("div");
+                el.setAttribute("data-elur-id", String(op.id));
+                el.setAttribute("data-elur-type", `platform-view:${op.module}/${op.view}`);
+                if (op.props) {
+                    if (def?.apply) def.apply(el, op.props);
+                    else for (const [k, v] of Object.entries(op.props)) (el as any)[k] = v;
+                }
+            }
             elementMap.set(op.id, el);
             if (def) pvDefsById.set(op.id, def);
-            if (op.props) {
-                if (def?.apply) def.apply(el, op.props);
-                else for (const [k, v] of Object.entries(op.props)) (el as any)[k] = v;
-            }
             break;
         }
         case "update-platform-view-props": {
@@ -814,13 +872,13 @@ function applyDisplayOp(
         case "insert-child": {
             const child = elementMap.get(op.childId);
             if (!child) break;
-            // parentId=0 es sentinel: insertar en el container real (root)
-            if (op.parentId === 0) {
-                container.appendChild(child);
-                break;
-            }
-            const parent = elementMap.get(op.parentId);
+            const parent = op.parentId === 0
+                ? container
+                : elementMap.get(op.parentId);
             if (!parent) break;
+            // Adoptado (V09): el SSR ya posicionó el hijo en su padre —
+            // insertarlo de nuevo sería no-op que invalida layout.
+            if (ctx.adopt && child.parentElement === parent) break;
             parent.insertBefore(child, parent.children[op.index] ?? null);
             break;
         }
@@ -928,12 +986,22 @@ function applyDisplayOp(
             listeners?.get(op.id)?.delete(op.event);
             if (el) {
                 el.removeAttribute(`data-elur-event-${op.event}`);
+                el.removeAttribute(`data-elur-on-${op.event}`);
             }
             break;
         }
         case "nav-push": case "nav-pop": case "nav-replace": {
-            applyNavTransition(op, elementMap);
+            // Gate de hidratación (V09): durante el replay inicial el DOM
+            // ya está servido — animar la transición nav sería un flash.
+            if (!ctx.hydrated || ctx.hydrated()) {
+                applyNavTransition(op, elementMap);
+            }
             break;
         }
+        case "batch-update":
+            for (const inner of op.ops) applyDomOp(inner, ctx);
+            break;
+        case "layout":
+            break;
     }
 }

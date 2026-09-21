@@ -105,6 +105,14 @@ export function createScreenHost(opts: {
      * ignora. La entry queda committed pero sin instancia.
      */
     onDelegate?: (entry: RouteEntry) => void;
+    /**
+     * Error de una fuente asíncrona de pantalla (V08): `loadData` que
+     * lanza (HTTP !ok, red, loader reventado) llega aquí con la entry —
+     * la pantalla monta degradada con `ctx.data === undefined`. Los
+     * errores de importer/factory también se reportan antes de
+     * propagarse por sync(). Sin handler: console.error.
+     */
+    onError?: (err: unknown, entry?: RouteEntry) => void;
 }) {
     const { router, routes, emit, handlers } = opts;
     const shellKey = opts.shellId ?? "main";
@@ -132,6 +140,14 @@ export function createScreenHost(opts: {
     // emit posterior se descarta. Un import/factory/loader que resuelve
     // tras el cierre NO puede mutar el backend ni dejar recursos vivos.
     let closed = false;
+
+    const reportError = (err: unknown, entry?: RouteEntry) => {
+        if (opts.onError) {
+            try { opts.onError(err, entry); } catch { /* hook de app */ }
+        } else if (typeof console !== "undefined") {
+            console.error("[screen-host] error de pantalla:", err);
+        }
+    };
 
     // Shell persistente: create + props (shell def → materialización nativa)
     // + insert en el host (parentId=0 = sentinel del backend; en Android
@@ -183,12 +199,18 @@ export function createScreenHost(opts: {
             entryData = opts.data;
         }
         if (entryData === undefined && meta?.hasLoader && opts.loadData) {
-            entryData = await opts.loadData({
-                url: entry.match.url,
-                params: entry.match.params,
-                query: entry.match.query,
-                dataPath: meta.dataPath,
-            });
+            try {
+                entryData = await opts.loadData({
+                    url: entry.match.url,
+                    params: entry.match.params,
+                    query: entry.match.query,
+                    dataPath: meta.dataPath,
+                });
+            } catch (e) {
+                // V08: error público → onError; la entry monta sin data
+                // (degradada) en vez de rechazar el sync entero.
+                reportError(e, entry);
+            }
             if (closed) return null;
         }
         // Cleanups de la factory (ScreenCtx.onCleanup): se ejecutan si el
@@ -328,12 +350,20 @@ export function createScreenHost(opts: {
                 p = created;
                 inFlight.set(top.id, created);
                 pending.add(created);
-                created.finally(() => {
-                    pending.delete(created);
-                    inFlight.delete(top.id);
-                });
+                // then(onFulfilled,onRejected) — NO finally(): su retorno
+                // rechazado sería una promesa flotante sin handler (V08).
+                created.then(
+                    () => { pending.delete(created); inFlight.delete(top.id); },
+                    () => { pending.delete(created); inFlight.delete(top.id); },
+                );
             }
-            const created = await p;
+            let created: ScreenInst | null;
+            try {
+                created = await p;
+            } catch (e) {
+                reportError(e, top);
+                return;
+            }
             if (!created) return;
             inst = created;
             // CONTRATO F07 (latest-wins): el stack pudo cambiar durante
@@ -390,7 +420,11 @@ export function createScreenHost(opts: {
         topEntry = top;
     }
 
-    const disposeEffect = effect(() => { void sync(); });
+    // V08: sync() puede rechazar (importer/factory lanzan) — sin catch
+    // sería un rechazo no manejado dentro del effect.
+    const disposeEffect = effect(() => {
+        sync().catch((e) => reportError(e));
+    });
 
     function dispose() {
         if (closed) return;
