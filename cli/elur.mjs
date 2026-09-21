@@ -32,12 +32,18 @@ if (cmd === "gen-ssr-client") {
 }
 
 if (cmd !== "build") {
-    console.error(`uso: elur build --target web|android [--apk] [--require-hbc] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file]`);
+    console.error(`uso: elur build --target web|android [--app entry.ts] [--apk] [--require-hbc] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file]`);
     process.exit(1);
 }
 
 const target = args[args.indexOf("--target") + 1];
 const withApk = args.includes("--apk");
+// --app <entry.ts>: composition root de la app (V17 — modelo público).
+// El entry importa su app y el framework; los defaults son los del
+// ejemplo. La app exporta createApp(): AppResult (ver screen-host.ts).
+const appEntry = args.includes("--app")
+    ? args[args.indexOf("--app") + 1]
+    : null;
 // V16: --require-hbc → un fallo de gen-hbc aborta el build (release);
 // sin él se sigue con fallback a source JS PERO se borran los .hbc
 // stale — un APK nunca mezcla bytecode de un build anterior.
@@ -46,7 +52,7 @@ const requireHbc = args.includes("--require-hbc");
 if (target === "web") {
     const dist = join(root, "targets/web/dist");
     mkdirSync(dist, { recursive: true });
-    run("bun", "build", "targets/web/main.ts",
+    run("bun", "build", appEntry ?? "targets/web/main.ts",
         "--target=browser", "--format=iife",
         `--outfile=${join(dist, "app.js")}`);
     copyFileSync(join(root, "targets/web/index.html"), join(dist, "index.html"));
@@ -58,7 +64,7 @@ if (target === "web") {
     // 1. signals + app bundle (reconciler + ui + host + counter en un solo IIFE)
     run("bun", "cli/gen-signals.mjs");
     run("bun", "cli/gen-bundle.mjs",
-        "targets/android/entry.ts", "generated/elurApp.js");
+        appEntry ?? "targets/android/entry.ts", "generated/elurApp.js");
     // bundle de verificación on-device (P1-ENC): se carga con
     // am start -e appAsset elurEncParity.js
     run("bun", "cli/gen-bundle.mjs",

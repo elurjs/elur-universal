@@ -50,3 +50,19 @@ docs/adr/        ADR-0002 … ADR-0013 (textos formales — Phase 1)
   (libera recursos e índices auxiliares).
 - El árbol del reconciler es la única fuente de verdad del orden de hijos.
 - Logging por frame prohibido en benchmarks.
+
+## Construir tu app
+
+```bash
+bun cli/elur.mjs build --target android --app path/to/tu-entry.ts [--apk]
+bun cli/elur.mjs build --target web     --app path/to/tu-entry.ts
+bun run bench                             # baseline reproducible (ADR-0052)
+```
+
+`--app` es el composition root: un módulo que importa el framework
+(`src/index.ts`), llama a su `createApp()` y cablea el backend — ver
+`targets/android/entry.ts` como plantilla. La app exporta
+`createApp(): AppResult` (`{document, signals, handlers?}` o
+`{router, routes, shells, handlers}`). Plugins nativos:
+`defineNativeModule(def)` + `host.modules` (ADR-0043/0051); en el host,
+`renderer.registerModule(impl: ElurModule)`.
