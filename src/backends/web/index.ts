@@ -563,8 +563,47 @@ export function replayCanvas(canvas: HTMLCanvasElement, cmds: unknown): void {
     }
 }
 
+const TRANSFORM_KEYS = new Set([
+    "translateX", "translateY", "scaleX", "scaleY", "rotate",
+]);
+
+/**
+ * ADR-0038 — update-style llega por clave, pero CSS transform es una
+ * propiedad única: el elemento conserva las partes por clave
+ * (`__elurTransform`) y se recompone en orden fijo
+ * translate→scale→rotate. `null`/`undefined` retira la parte.
+ */
+export function applyTransformKey(
+    el: HTMLElement, key: string, value: unknown,
+): void {
+    const anyEl = el as HTMLElement & {
+        __elurTransform?: Record<string, unknown>;
+    };
+    const t = (anyEl.__elurTransform ??= {});
+    if (value == null) delete t[key];
+    else t[key] = value;
+    const parts: string[] = [];
+    if (t.translateX != null) parts.push(`translateX(${t.translateX}px)`);
+    if (t.translateY != null) parts.push(`translateY(${t.translateY}px)`);
+    if (t.scaleX != null || t.scaleY != null) {
+        parts.push(`scale(${t.scaleX ?? 1}, ${t.scaleY ?? 1})`);
+    }
+    if (t.rotate != null) parts.push(`rotate(${t.rotate}deg)`);
+    el.style.transform = parts.join(" ");
+}
+
+export function isTransformKey(key: string): boolean {
+    return TRANSFORM_KEYS.has(key);
+}
+
 function applyStyle(el: HTMLElement, style: Style): void {
     for (const [key, value] of Object.entries(style)) {
+        // Transform keys llegan aunque value sea null — retira la parte
+        // (ADR-0038). El resto de claves null se ignoran como siempre.
+        if (TRANSFORM_KEYS.has(key)) {
+            applyTransformKey(el, key, value);
+            continue;
+        }
         if (value == null) continue;
         if (typeof value === "number" && !UNITLESS_CSS.has(key)) {
             (el.style as any)[key] = `${value}px`;

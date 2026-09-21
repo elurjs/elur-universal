@@ -13,7 +13,7 @@
 import type { Signal } from "@elurjs/core/signals";
 import type { DisplayOp, IdMap } from "../../transport/format";
 import { createDisplayListBatcher } from "./batcher";
-import { applyNavTransition, attachSwipeBack, playAnimation, playExitAnimation, replayCanvas, trackDetachedScreen } from "./index";
+import { applyNavTransition, applyTransformKey, attachSwipeBack, isTransformKey, playAnimation, playExitAnimation, replayCanvas, trackDetachedScreen } from "./index";
 import { createScreenHost } from "../../router/screen-host";
 import { createRouter, defineRoutes, resetEntryCounter } from "../../router";
 import { createWebHistoryAdapter } from "../../adapters/web-history";
@@ -56,6 +56,10 @@ function mapEvent(event: string): string {
 
 function applyStyle(el: HTMLElement, style: Record<string, unknown>): void {
     for (const [key, value] of Object.entries(style)) {
+        if (isTransformKey(key)) {
+            applyTransformKey(el, key, value);
+            continue;
+        }
         if (value == null) continue;
         if (typeof value === "number" && !UNITLESS_CSS.has(key)) {
             (el.style as any)[key] = `${value}px`;

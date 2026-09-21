@@ -41,3 +41,4 @@ maestro §A.3.1.
 | ADR-0035 | pipeline acotado de imágenes remotas Android: executor fijo + LRU bytes + single-flight + downsampling (R5.5) | Aceptado (implementado — validación en dispositivo pendiente) |
 | ADR-0036 | data por entry en SPA: `dataUrl` consume el SSR una vez + `loadData` hook + endpoint `/__elur-js/data` (R3.6) | Aceptado (implementado) |
 | ADR-0037 | IR serializable: `renderItem` por id + `UIResult.factories` runtime (F12, IR v7) | Aceptado (implementado) |
+| ADR-0038 | transforms de compositor: translateX/Y, scaleX/Y, rotate (R6.1, IR v8) | Aceptado (implementado) |

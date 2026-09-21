@@ -4,7 +4,7 @@
 import type { Signal } from "@elurjs/core/signals";
 
 /** Versión del contrato IR. Bumpear con cada cambio de schema (ADR). */
-export const IR_VERSION = 7;
+export const IR_VERSION = 8;
 
 export type IRDocument = {
     irVersion: number;                                  // siempre presente; == IR_VERSION
@@ -168,7 +168,15 @@ export type StyleKey =
     // Visual
     | "opacity" | "boxShadow" | "objectFit"
     // Bordes
-    | "borderRadius" | "borderWidth" | "borderColor" | "borderStyle";
+    | "borderRadius" | "borderWidth" | "borderColor" | "borderStyle"
+    // Transforms (ADR-0038 — propiedades de compositor, post-layout:
+    // no pasan por Yoga — igual que CSS transform no afecta layout.
+    // translateX/Y en unidades lógicas; scaleX/Y factor; rotate grados.
+    // CONTRATO de propiedad única (R6.1): un valor animado por worklet
+    // (UI thread) NO debe escribirse también por update-style desde JS —
+    // último-escritor-gana y pisan la animación. El framework no lo
+    // detecta aún: es error de la app, como en React Native).
+    | "translateX" | "translateY" | "scaleX" | "scaleY" | "rotate";
 
 export type Style = {
     [K in StyleKey]?: number | string;
@@ -226,4 +234,5 @@ export const STRICT_FLEXBOX_KEYS: ReadonlySet<string> = new Set<string>([
     "textDecoration", "letterSpacing",
     "opacity", "boxShadow", "objectFit",
     "borderRadius", "borderWidth", "borderColor", "borderStyle",
+    "translateX", "translateY", "scaleX", "scaleY", "rotate",
 ]);

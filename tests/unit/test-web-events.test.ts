@@ -58,3 +58,27 @@ describe("R2.2 — registro real de listeners (web)", () => {
         applier.destroy();
     });
 });
+
+describe("R6.1 — transforms de compositor (ADR-0038)", () => {
+    it("update-style compone transform por clave (parciales acumulan)", () => {
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const applier = createWebApplier(container, {});
+        applier.emit({ op: "create-node", id: 1, type: "column" });
+        applier.emit({ op: "insert-child", parentId: 0, childId: 1, index: 0 });
+        applier.emit({ op: "update-style", id: 1, style: { translateX: 10 } });
+        applier.emit({ op: "update-style", id: 1, style: { scaleX: 2 } });
+        applier.emit({ op: "update-style", id: 1, style: { rotate: 45 } });
+        applier.flush();
+        const el = container.firstElementChild as HTMLElement;
+        expect(el.style.transform)
+            .toBe("translateX(10px) scale(2, 1) rotate(45deg)");
+
+        // Retirar una parte recompone sin ella.
+        applier.emit({ op: "update-style", id: 1, style: { rotate: null as never } });
+        applier.flush();
+        expect(el.style.transform).toBe("translateX(10px) scale(2, 1)");
+        container.remove();
+        applier.destroy();
+    });
+});

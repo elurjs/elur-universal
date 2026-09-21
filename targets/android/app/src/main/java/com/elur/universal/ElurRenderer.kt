@@ -1471,6 +1471,24 @@ class ElurRenderer(
                             (value as? Number)?.toFloat() ?: value.toString().toFloatOrNull() ?: 1f
                     view.alpha = opacity
                 }
+                // ADR-0038 — transforms de compositor (post-layout; no
+                // pasan por Yoga). translate en unidades lógicas→px;
+                // scale factor; rotate grados (misma semántica CSS).
+                "translateX" -> {
+                    view.translationX = ((value as? Number)?.toFloat() ?: 0f) * density
+                }
+                "translateY" -> {
+                    view.translationY = ((value as? Number)?.toFloat() ?: 0f) * density
+                }
+                "scaleX" -> {
+                    view.scaleX = (value as? Number)?.toFloat() ?: 1f
+                }
+                "scaleY" -> {
+                    view.scaleY = (value as? Number)?.toFloat() ?: 1f
+                }
+                "rotate" -> {
+                    view.rotation = (value as? Number)?.toFloat() ?: 0f
+                }
                 "display" -> {
                     view.visibility = if (value.toString() == "none") View.GONE else View.VISIBLE
                 }
