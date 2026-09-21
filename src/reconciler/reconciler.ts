@@ -801,22 +801,24 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
     }
     if (virt) emitWindowGeometry(initialKeys, winStart0, initialRaw.length);
 
-    // Fling-defer (ADR-0033): en una ráfaga de scroll rápido, cada
-    // re-window es trabajo garantizado-obsoleto — para cuando las ops
-    // aplican, el viewport ya pasó de largo, y el backlog de ventanas
-    // stale deja la lista en blanco segundos. Se difiere mientras el
-    // stream llega rápido y con saltos mayores que el viewport; aplica
-    // en el primer evento con delta pequeño (settle), tras un hueco
-    // temporal (salto aislado/programático) o al tocar un borde del
-    // contenido (el fling que choca siempre emite su último evento ahí).
-    // El host re-reporta la y final ~120ms tras el último movimiento
-    // (scroll-settle watchdog) → dy=0 → aplica: el estado diferido no
-    // puede quedar stale aunque el stream muera de golpe. `lastMoveAt`
-    // solo cuenta eventos con movimiento — el run inicial del effect
-    // (dy=0) no debe convertir en "stream" al primer write real.
+    // Fling-prefetch (ADR-0033): en una ráfaga de scroll rápido, un
+    // re-window por evento es trabajo garantizado-obsoleto — para cuando
+    // las ops aplican, el viewport ya pasó de largo, y el backlog deja
+    // la lista en blanco segundos. En su lugar se aplica UNA ventana cada
+    // ~150ms hacia la posición PREDICHA (y + velocidad·lookahead) — las
+    // filas se materializan delante del scroll físico, mismo truco que el
+    // prefetch de RecyclerView por velocidad. Aplica al instante en el
+    // primer evento con delta pequeño (settle), tras un hueco temporal
+    // (salto aislado/programático) o al tocar un borde. El host re-reporta
+    // la y final ~120ms tras el último movimiento (scroll-settle watchdog)
+    // → el estado no puede quedar stale aunque el stream muera de golpe.
+    // `lastMoveAt` solo cuenta eventos con movimiento — el run inicial
+    // del effect (dy=0) no debe marcar "stream" al primer write real.
     // DOM-free: sin timers — el guard usa solo deltas y Date.now.
     let lastFeedY = feedSig?.value.y ?? 0;
     let lastMoveAt = 0;
+    let lastApplyAt = 0;
+    let velocity = 0;
 
     // Suscripción reactiva: cuando el signal cambia, hacer diff
     const dispose = effect(() => {
@@ -826,14 +828,25 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
         if (virt) {
             const f = feedSig!.value;
             const nowMs = Date.now();
-            const dy = Math.abs(f.y - lastFeedY);
+            const dy = f.y - lastFeedY;
+            const ady = Math.abs(dy);
             const streaming = lastMoveAt !== 0 && nowMs - lastMoveAt < 120;
+            if (ady > 1) {
+                velocity = dy / Math.max(1, nowMs - lastMoveAt);
+                lastMoveAt = nowMs;
+            }
             lastFeedY = f.y;
-            if (dy > 1) lastMoveAt = nowMs;
             const maxY = Math.max(0, rawItems.length * rowH - f.vh);
             const atEdge = f.y <= 0 || f.y >= maxY - rowH;
-            if (streaming && !atEdge && dy > Math.max(f.vh, rowH * 4)) return;
-            const w = virtualWindow(rawItems.length, f.y, f.vh, rowH, overscan);
+            let targetY = f.y;
+            if (streaming && !atEdge && ady > Math.max(f.vh, rowH * 4)) {
+                // En fling: aplicar como mucho una ventana cada 150ms,
+                // posicionada ~120ms por delante (prefetch por velocidad).
+                if (nowMs - lastApplyAt < 150) return;
+                targetY = Math.min(maxY, Math.max(0, f.y + velocity * 120));
+            }
+            lastApplyAt = nowMs;
+            const w = virtualWindow(rawItems.length, targetY, f.vh, rowH, overscan);
             wStart = w.start;
             view = rawItems.slice(w.start, w.end);
         }

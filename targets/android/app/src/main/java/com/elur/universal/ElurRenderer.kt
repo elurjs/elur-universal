@@ -1057,10 +1057,11 @@ class ElurRenderer(
     private var transitionOverlay: View? = null
 
     /**
-     * Transición de navegación (ADR-0013): anima la screen entrante — último hijo del container
-     * (id=1 = shell). Push: la entrante desliza ENCIMA desde la derecha y la saliente queda
-     * estática debajo (sin hueco entre ambas); pop: la saliente sale encima hacia la derecha
-     * revelando la entrante. La saliente ya está detached cuando la op llega.
+     * Transición de navegación (ADR-0013): patrón slide+parallax estándar de Android. Push: la
+     * entrante desliza ENCIMA desde la derecha con elevación (sombra) mientras la saliente
+     * retrocede en parallax (−30%) y se atenúa debajo — sin hueco entre ambas. Pop: la saliente
+     * sale encima hacia la derecha revelando la entrante, que regresa desde −30% con el dim
+     * inverso. La saliente ya está detached cuando la op llega.
      */
     private fun applyNavTransition(isPush: Boolean) {
         val top =
@@ -1070,55 +1071,70 @@ class ElurRenderer(
         val w =
                 if (container.width > 0) container.width.toFloat()
                 else container.resources.displayMetrics.widthPixels.toFloat()
-        val dur = 250L
+        val dur = 300L
         val interp = android.view.animation.DecelerateInterpolator()
+        val density = container.resources.displayMetrics.density
+        val parallax = -0.30f * w
+        val elev = 8f * density
 
         // Overlay stale de una transición anterior — barrer antes de
         // montar la nueva (un endAction perdido no debe dejarlo fijo).
         transitionOverlay?.let {
             container.removeView(it)
             it.translationX = 0f
+            it.alpha = 1f
         }
         transitionOverlay = null
 
         val outgoing = detachedScreen
         detachedScreen = null
 
-        // Entrante: push entra por la derecha, pop se revela desde -30%.
-        top.translationX = if (isPush) w else -0.3f * w
-        top.animate().translationX(0f).setDuration(dur).setInterpolator(interp).start()
+        // Entrante: push entra por la derecha elevada (sombra sobre la
+        // saliente); pop se revela desde el parallax −30% con dim inverso.
+        top.translationX = if (isPush) w else parallax
+        top.elevation = if (isPush) elev else 0f
+        if (!isPush) top.alpha = 0.9f
+        top.animate()
+                .translationX(0f)
+                .alpha(1f)
+                .setDuration(dur)
+                .setInterpolator(interp)
+                .withEndAction { top.elevation = 0f }
+                .start()
 
         if (outgoing != null && outgoing !== top && outgoing.parent == null) {
             outgoing.translationX = 0f
-            if (isPush) {
-                // Push: la saliente va DEBAJO de la entrante, estática —
-                // la entrante la cubre al deslizar (estándar Android).
-                // Sin esto la saliente tapa a la entrante durante el
-                // slide y el hueco entre ambas muestra el fondo.
-                val idx = container.indexOfChild(top)
-                container.addView(outgoing, if (idx >= 0) idx else 0)
-            } else {
-                // Pop: la saliente sale ENCIMA hacia la derecha.
-                container.addView(outgoing)
-            }
+            outgoing.alpha = 1f
+            val idx = container.indexOfChild(top)
+            if (isPush) container.addView(outgoing, if (idx >= 0) idx else 0)
+            else container.addView(outgoing)
             transitionOverlay = outgoing
             val removeOutgoing = {
                 if (outgoing.parent === container) container.removeView(outgoing)
                 outgoing.translationX = 0f
+                outgoing.alpha = 1f
                 if (transitionOverlay === outgoing) transitionOverlay = null
             }
             if (isPush) {
-                // Estática debajo — solo el retiro diferido.
+                // Debajo: parallax −30% + dim — queda cubierta por la
+                // entrante; se retira al terminar (o por el fallback).
+                outgoing.animate()
+                        .translationX(parallax)
+                        .alpha(0.8f)
+                        .setDuration(dur)
+                        .setInterpolator(interp)
+                        .withEndAction { removeOutgoing() }
+                        .start()
                 container.postDelayed({ removeOutgoing() }, dur + 300)
             } else {
+                // Encima: sale hacia la derecha.
+                outgoing.elevation = elev
                 outgoing.animate()
                         .translationX(w)
                         .setDuration(dur)
                         .setInterpolator(interp)
                         .withEndAction { removeOutgoing() }
                         .start()
-                // Fallback: un endAction perdido (animación cancelada)
-                // no debe dejar el overlay fijo encima de la entrante.
                 container.postDelayed({ removeOutgoing() }, dur + 300)
             }
         }
