@@ -242,6 +242,58 @@ static jsi::Value js_elur_request_frame(
     return jsi::Value::undefined();
 }
 
+// ElurBridge.callCommand(callId, module, command, argsJson) — ADR-0043/0051:
+// mismo contrato que el bridge QuickJS — respuesta async por
+// __elur_module_result.
+static jsi::Value js_elur_call_command(
+    jsi::Runtime& rt,
+    const jsi::Value& thisVal,
+    const jsi::Value* args,
+    size_t count
+) {
+    if (count < 4) return jsi::Value::undefined();
+    int32_t call_id = static_cast<int32_t>(args[0].asNumber());
+    std::string mod = args[1].asString(rt).utf8(rt);
+    std::string cmd = args[2].asString(rt).utf8(rt);
+    std::string jargs = args[3].asString(rt).utf8(rt);
+    bool attached;
+    JNIEnv* env = get_env(attached);
+    jclass cls = env->GetObjectClass(g_renderer);
+    jmethodID mid = env->GetMethodID(cls, "callCommand",
+        "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
+    if (mid) {
+        jstring jm = env->NewStringUTF(mod.c_str());
+        jstring jc = env->NewStringUTF(cmd.c_str());
+        jstring ja = env->NewStringUTF(jargs.c_str());
+        env->CallVoidMethod(g_renderer, mid, call_id, jm, jc, ja);
+        env->DeleteLocalRef(jm);
+        env->DeleteLocalRef(jc);
+        env->DeleteLocalRef(ja);
+    }
+    env->DeleteLocalRef(cls);
+    if (attached) g_jvm->DetachCurrentThread();
+    return jsi::Value::undefined();
+}
+
+// ElurBridge.cancelCommand(callId) — cancelación cooperativa.
+static jsi::Value js_elur_cancel_command(
+    jsi::Runtime& rt,
+    const jsi::Value& thisVal,
+    const jsi::Value* args,
+    size_t count
+) {
+    if (count < 1) return jsi::Value::undefined();
+    int32_t call_id = static_cast<int32_t>(args[0].asNumber());
+    bool attached;
+    JNIEnv* env = get_env(attached);
+    jclass cls = env->GetObjectClass(g_renderer);
+    jmethodID mid = env->GetMethodID(cls, "cancelCommand", "(I)V");
+    if (mid) env->CallVoidMethod(g_renderer, mid, call_id);
+    env->DeleteLocalRef(cls);
+    if (attached) g_jvm->DetachCurrentThread();
+    return jsi::Value::undefined();
+}
+
 // setImmediate(fn) — encola; se ejecuta en drain_jobs() tras la entrada JNI
 static jsi::Value js_set_immediate(
     jsi::Runtime& rt,
@@ -343,6 +395,10 @@ static void register_host_objects(jsi::Runtime& rt) {
         jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "encodeOps"), 2, js_elur_encode_ops));
     elurBridge.setProperty(rt, "requestFrame",
         jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "requestFrame"), 0, js_elur_request_frame));
+    elurBridge.setProperty(rt, "callCommand",
+        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "callCommand"), 4, js_elur_call_command));
+    elurBridge.setProperty(rt, "cancelCommand",
+        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "cancelCommand"), 1, js_elur_cancel_command));
     // ADR-0041: el host declara el motor — el runtime JS no lo infiere.
     elurBridge.setProperty(rt, "engine", jsi::String::createFromAscii(rt, "hermes"));
     rt.global().setProperty(rt, "ElurBridge", elurBridge);

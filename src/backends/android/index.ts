@@ -36,6 +36,8 @@ import { IR_VERSION } from "../../ir/schema";
 import { NAV_STATE_VERSION } from "../../router/types";
 import { parseEnvelope } from "../../events";
 import { createMainThreadRunner, setWorkletRunner } from "../../animations/runner";
+import { createModuleRuntime } from "../../native/module";
+import type { ModuleRuntime } from "../../native/module";
 
 // Tipo del host object nativo (lo provee el .cpp — no es código nuestro)
 interface NativeBridge {
@@ -45,6 +47,14 @@ interface NativeBridge {
     flushOps?(frame: number, ops: DisplayOp[]): void;
     /** ADR-0025: postea un frame callback nativo → __elur_frame. */
     requestFrame?(): void;
+    /**
+     * ADR-0043/0051: invoca un comando de módulo nativo. El host
+     * responde por `__elur_module_result` con
+     * `{callId,ok,data|error}` — asíncrono, nunca bloquea el hilo JS.
+     */
+    callCommand?(callId: number, module: string, command: string, argsJson: string): void;
+    /** Petición de cancelación cooperativa (el host puede ignorarla). */
+    cancelCommand?(callId: number): void;
     /**
      * Identidad del motor DECLARADA por el host al registrar el bridge
      * (ADR-0041): "quickjs-ng" | "hermes" | … El runtime nunca la
@@ -134,6 +144,13 @@ export interface EmbeddedHost {
      * cuando ninguno lo declara (ADR-0041).
      */
     versions: () => RuntimeDescriptor;
+    /**
+     * ADR-0043/0051: runtime de módulos nativos del SDK. `register(def)`
+     * instala un plugin validado contra NATIVE_ABI_VERSION;
+     * `invoke()` viaja por `ElurBridge.callCommand` y el resultado
+     * vuelve por el handler reservado `__elur_module_result`.
+     */
+    modules: ModuleRuntime;
 }
 
 /** Cota del lane outbound (R2.4/V04): al alcanzarla se hace commit
@@ -214,6 +231,24 @@ export function createEmbeddedHost(
 
     const bridge = (): NativeBridge | undefined =>
         (globalThis as { ElurBridge?: NativeBridge }).ElurBridge;
+
+    // ADR-0043/0051: SDK de módulos — el bridge es opcional; sin
+    // callCommand las invocaciones rechazan EUNAVAILABLE en vez de
+    // morir silenciosas.
+    const modules = createModuleRuntime({
+        callCommand(callId, module, command, argsJson) {
+            const b = bridge();
+            if (!b?.callCommand) {
+                throw new Error(
+                    "[native] host sin callCommand — módulo " + module + " no invocable",
+                );
+            }
+            b.callCommand(callId, module, command, argsJson);
+        },
+        cancelCommand(callId) {
+            bridge()?.cancelCommand?.(callId);
+        },
+    });
 
     const host: EmbeddedHost = {
         emit(op) {
@@ -296,6 +331,34 @@ export function createEmbeddedHost(
                 droppedAfterClose++;
                 return;
             }
+            // ADR-0043/0051: respuestas y eventos de módulos nativos —
+            // nombres reservados, nunca alcanzan `handlers` de la app.
+            if (handlerName === "__elur_module_result") {
+                try {
+                    const r = JSON.parse(String(payload)) as {
+                        callId?: number; ok?: boolean; data?: unknown; error?: unknown;
+                    };
+                    if (typeof r.callId === "number") {
+                        modules.dispatchResult(
+                            r.callId,
+                            r.ok === true,
+                            r.ok === true ? r.data : r.error,
+                        );
+                    }
+                } catch { /* payload corrupto — ignorado */ }
+                return;
+            }
+            if (handlerName === "__elur_module_event") {
+                try {
+                    const e = JSON.parse(String(payload)) as {
+                        module?: string; event?: string; data?: unknown;
+                    };
+                    if (typeof e.module === "string" && typeof e.event === "string") {
+                        modules.dispatchEvent(e as { module: string; event: string; data: unknown });
+                    }
+                } catch { /* payload corrupto — ignorado */ }
+                return;
+            }
             // R2.3: ack de commit aplicado por el host (main thread).
             if (handlerName === "__elur_commit_ack") {
                 const n = parseInt(String(payload), 10);
@@ -361,6 +424,9 @@ export function createEmbeddedHost(
             // una segunda sesión (mismo globalThis) heredaría handlers y
             // callbacks del muerto.
             setWorkletRunner(undefined);
+            // Las invocaciones pendientes rechazan ERESET — ninguna
+            // promesa de módulo queda colgada tras el cierre (V13).
+            modules.reset();
             const g = globalThis as Record<string, unknown>;
             delete g.__elurCallHandler;
             delete g.__elurCallHandlerWithString;
@@ -398,6 +464,7 @@ export function createEmbeddedHost(
                 },
             };
         },
+        modules,
     };
 
     // R7.3: publicación en diagnóstico — una línea al boot, visible en

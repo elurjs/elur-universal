@@ -141,6 +141,39 @@ class ElurRenderer(
         imageInFlight.clear()
         imageCache.evictAll()
         lastMeasures.clear()
+        // ADR-0051: los módulos mueren con la sesión — las respuestas
+        // tardías se descartan en JS (sesión closed) y aquí (destroyed).
+        moduleRegistry.clear()
+    }
+
+    // ADR-0043/0051: superficie de módulos nativos. JS llama
+    // ElurBridge.callCommand → JNI → aquí (hilo JS) → dispatch en main.
+    // La respuesta vuelve por __elur_module_result vía JsBridge.
+    val moduleRegistry = ModuleRegistry { handler, payload ->
+        if (!destroyed) {
+            try {
+                bridge.callHandlerWithString(handler, payload)
+            } catch (e: Exception) {
+                Log.e("ElurRenderer", "[module] reply a hilo JS caído", e)
+            }
+        }
+    }
+
+    /** Registro público del host — MainActivity/plugins instalan módulos. */
+    fun registerModule(module: ElurModule) = moduleRegistry.register(module)
+
+    @Keep
+    fun callCommand(callId: Int, module: String, command: String, argsJson: String) {
+        // Llamado desde el hilo JS vía JNI — el módulo puede tocar
+        // Views/permisos: el dispatch va a main; la respuesta es async.
+        container.post {
+            if (!destroyed) moduleRegistry.dispatch(callId, module, command, argsJson)
+        }
+    }
+
+    @Keep
+    fun cancelCommand(callId: Int) {
+        container.post { if (!destroyed) moduleRegistry.cancel(callId) }
     }
 
     private fun ackCommit(frame: Int) {

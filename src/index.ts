@@ -42,3 +42,14 @@ export { defineRoutes, defineShells } from "./router/table";
 
 // §6.2 — Módulos nativos
 export * from "./native/manifest";
+export {
+    defineNativeModule,
+    createModuleRuntime,
+} from "./native/module";
+export type {
+    ModuleRuntime,
+    ModuleHandle,
+    Invocation,
+    CommandBridge,
+    ModuleEvent,
+} from "./native/module";

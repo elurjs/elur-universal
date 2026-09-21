@@ -221,6 +221,57 @@ static JSValue js_elur_request_frame(JSContext* ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
+// ElurBridge.callCommand(callId, module, command, argsJson) — ADR-0043/0051:
+// comando de módulo nativo; la respuesta vuelve async por
+// __elur_module_result (ModuleRegistry → JsThread).
+static JSValue js_elur_call_command(JSContext* ctx, JSValueConst this_val,
+                                    int argc, JSValueConst* argv) {
+    if (argc < 4) {
+        return JS_ThrowTypeError(ctx, "callCommand(callId, module, command, argsJson)");
+    }
+    int32_t call_id;
+    JS_ToInt32(ctx, &call_id, argv[0]);
+    const char* mod = JS_ToCString(ctx, argv[1]);
+    const char* cmd = JS_ToCString(ctx, argv[2]);
+    const char* args = JS_ToCString(ctx, argv[3]);
+    bool attached;
+    JNIEnv* env = get_env(attached);
+    jclass cls = env->GetObjectClass(g_renderer);
+    jmethodID mid = env->GetMethodID(cls, "callCommand",
+        "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
+    if (mid && mod && cmd && args) {
+        jstring jm = env->NewStringUTF(mod);
+        jstring jc = env->NewStringUTF(cmd);
+        jstring ja = env->NewStringUTF(args);
+        env->CallVoidMethod(g_renderer, mid, call_id, jm, jc, ja);
+        env->DeleteLocalRef(jm);
+        env->DeleteLocalRef(jc);
+        env->DeleteLocalRef(ja);
+    }
+    env->DeleteLocalRef(cls);
+    if (mod) JS_FreeCString(ctx, mod);
+    if (cmd) JS_FreeCString(ctx, cmd);
+    if (args) JS_FreeCString(ctx, args);
+    if (attached) g_jvm->DetachCurrentThread();
+    return JS_UNDEFINED;
+}
+
+// ElurBridge.cancelCommand(callId) — cancelación cooperativa.
+static JSValue js_elur_cancel_command(JSContext* ctx, JSValueConst this_val,
+                                      int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_UNDEFINED;
+    int32_t call_id;
+    JS_ToInt32(ctx, &call_id, argv[0]);
+    bool attached;
+    JNIEnv* env = get_env(attached);
+    jclass cls = env->GetObjectClass(g_renderer);
+    jmethodID mid = env->GetMethodID(cls, "cancelCommand", "(I)V");
+    if (mid) env->CallVoidMethod(g_renderer, mid, call_id);
+    env->DeleteLocalRef(cls);
+    if (attached) g_jvm->DetachCurrentThread();
+    return JS_UNDEFINED;
+}
+
 // init(renderer, signalsSource, appSource)
 // El bundle app (elurApp.js) ya incluye reconciler + ui + host + app.
 extern "C" JNIEXPORT void JNICALL
@@ -268,6 +319,10 @@ Java_com_elur_universal_ElurBridge_nativeInit(JNIEnv* env, jobject thiz,
         JS_NewCFunction(g_ctx, js_elur_encode_ops, "encodeOps", 2));
     JS_SetPropertyStr(g_ctx, elurBridge, "requestFrame",
         JS_NewCFunction(g_ctx, js_elur_request_frame, "requestFrame", 0));
+    JS_SetPropertyStr(g_ctx, elurBridge, "callCommand",
+        JS_NewCFunction(g_ctx, js_elur_call_command, "callCommand", 4));
+    JS_SetPropertyStr(g_ctx, elurBridge, "cancelCommand",
+        JS_NewCFunction(g_ctx, js_elur_cancel_command, "cancelCommand", 1));
     // ADR-0041: el host declara el motor — el runtime JS no lo infiere.
     JS_SetPropertyStr(g_ctx, elurBridge, "engine",
         JS_NewString(g_ctx, "quickjs-ng"));

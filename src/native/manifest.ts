@@ -55,4 +55,5 @@ export type NativeModuleDef = {
     events?: string[];
 };
 
-export declare function defineNativeModule(def: NativeModuleDef): NativeModuleDef;
+// defineNativeModule + createModuleRuntime (el runtime de comandos/
+// eventos del SDK) viven en ./module — ADR-0051.
