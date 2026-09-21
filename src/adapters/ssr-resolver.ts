@@ -119,6 +119,23 @@ export function escapeJsonForScript(json: string): string {
 }
 
 /**
+ * Destino de redirect seguro para `Location` / `window.location.href=`.
+ * Permite http(s) absolutos, protocol-relative (`//host`) y rutas
+ * relativas; rechaza cualquier otro esquema (`javascript:`, `data:`,
+ * `vbscript:`…) — un redirect con esquema ejecutable inyectado en un
+ * <script> de streaming sería XSS servido por el propio servidor (F10/R3.5).
+ * Rechaza también caracteres de control/espacios: `java\tscript:` no debe
+ * esquivar el chequeo ni romper headers.
+ * DOM-free: sin `URL` (ausente en QuickJS) — el esquema se extrae a mano.
+ */
+export function sanitizeRedirectUrl(url: string): string | null {
+    if (/[\u0000-\u0020\u007F]/.test(url)) return null;
+    const scheme = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(url)?.[1]?.toLowerCase();
+    if (scheme && scheme !== "http" && scheme !== "https") return null;
+    return url;
+}
+
+/**
  * Serializa el payload de navegacion para incluirlo en el HTML hidratado.
  * Formato: <script type="application/json" id="elur-nav-state">{...}</script>
  */

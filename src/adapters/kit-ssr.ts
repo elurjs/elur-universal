@@ -35,7 +35,7 @@ import {
     renderUniversalBody,
     renderUIResultFragment,
 } from "../ssr/render-page";
-import { escapeJsonForScript, serializeNavPayload } from "./ssr-resolver";
+import { escapeJsonForScript, sanitizeRedirectUrl, serializeNavPayload } from "./ssr-resolver";
 import type { SSRNavPayload } from "./ssr-resolver";
 import type { ShellDef } from "../router/types";
 
@@ -187,9 +187,10 @@ export async function createUniversalSsrHandler(
                             ),
                         );
                     } else if (r.kind === "redirect") {
-                        send(
-                            `<script>window.location.href=${escapeJsonForScript(JSON.stringify(r.url))};<\/script>`,
-                        );
+                        const safe = sanitizeRedirectUrl(r.url);
+                        send(safe
+                            ? `<script>window.location.href=${escapeJsonForScript(JSON.stringify(safe))};<\/script>`
+                            : buildResolvedChunk(boundaryId, buildErrorNotice()));
                     } else if (r.kind === "kit" && matchRoute(url.pathname, scanned.pages)) {
                         // La página resultó `html`` — render de kit entero
                         // como chunk (sus markers extraen el body real).
@@ -211,9 +212,10 @@ export async function createUniversalSsrHandler(
                         });
                         if (res.response) {
                             const loc = res.response.headers.get("Location");
-                            if (loc) {
+                            const safeLoc = loc ? sanitizeRedirectUrl(loc) : null;
+                            if (safeLoc) {
                                 send(
-                                    `<script>window.location.href=${escapeJsonForScript(JSON.stringify(loc))};<\/script>`,
+                                    `<script>window.location.href=${escapeJsonForScript(JSON.stringify(safeLoc))};<\/script>`,
                                 );
                             } else {
                                 send(buildResolvedChunk(boundaryId, buildErrorNotice()));
@@ -310,9 +312,11 @@ export async function createUniversalSsrHandler(
             });
         }
         if (r.kind === "redirect") {
+            const safe = sanitizeRedirectUrl(r.url);
+            if (!safe) return new Response("Bad redirect", { status: 400 });
             return new Response(null, {
                 status: r.status,
-                headers: { Location: r.url },
+                headers: { Location: safe },
             });
         }
         if (r.kind === "not-found") {

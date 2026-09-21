@@ -1,6 +1,6 @@
 // SSR resolver + kit bridge — tests
 import { describe, it, expect, beforeEach } from "vitest";
-import { resolveSSR, serializeNavPayload, parseNavPayload } from "../../src/adapters/ssr-resolver";
+import { resolveSSR, sanitizeRedirectUrl, serializeNavPayload, parseNavPayload } from "../../src/adapters/ssr-resolver";
 import type { SSRNavPayload } from "../../src/adapters/ssr-resolver";
 import { kitRoutesToUniversal } from "../../src/adapters/kit-bridge";
 import { renderUniversalBody } from "../../src/ssr/render-page";
@@ -180,6 +180,35 @@ describe("SSR payload serialization", () => {
 
     it("parseNavPayload retorna null si no hay payload", () => {
         expect(parseNavPayload("<html>no payload</html>")).toBeNull();
+    });
+
+    it("sanitizeRedirectUrl: corpus hostil rechazado, destinos legítimos pasan", () => {
+        const hostile = [
+            "javascript:alert(1)",
+            "JavaScript:alert(1)",
+            "java\tscript:alert(1)",
+            " java\nscript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "vbscript:msgbox(1)",
+            "file:///etc/passwd",
+            "blob:https://x/id",
+            "http://ok.com/\r\nSet-Cookie: x=y",
+        ];
+        for (const u of hostile) {
+            expect(sanitizeRedirectUrl(u), u).toBeNull();
+        }
+        const ok = [
+            "/items/42",
+            "/",
+            "https://externo.es/path?q=1",
+            "http://externo.es",
+            "//cdn.ejemplo.com/ruta",
+            "relative/path",
+            "?solo=query",
+        ];
+        for (const u of ok) {
+            expect(sanitizeRedirectUrl(u), u).toBe(u);
+        }
     });
 
     it("escapa </script> dentro del payload (F10: sin breakout ni perdida de datos)", () => {
