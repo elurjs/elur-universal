@@ -36,3 +36,4 @@ maestro §A.3.1.
 | ADR-0030 | destrucción recursiva explícita + IDs monotónicos (F01/R1.3/R1.4) | Aceptado (implementado) |
 | ADR-0031 | scopes formales de propiedad + pool LRU de filas + métricas (R1.1/R1.2/R1.5/R1.6, IR v5) | Aceptado (implementado) |
 | ADR-0032 | commit de navegación con estado autoritativo depth/v/stack (R3.1, DL_ABI v3) | Aceptado (implementado) |
+| ADR-0033 | lista virtual: ventana materializada + feed de scroll normalizado (R5.4, IR v6) | Aceptado (implementado) |

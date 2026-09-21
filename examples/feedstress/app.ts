@@ -42,45 +42,34 @@ function makeItem(id: number): Item {
 }
 
 const items = signal<Item[]>(Array.from({ length: 600 }, (_, i) => makeItem(i)));
-const listH = computed(() => items.value.length * ROW_H);
 
-// ── Scroll → virtualización ───────────────────────────────────────────
-// Un único punto de entrada: onScrollY recibe la posición en unidades
-// lógicas. Android envía px físicos (÷density); web envía scrollTop (ya
-// lógico — devicePixelRatio no aplica a CSS px).
+// ── Scroll → virtualización (ADR-0033) ────────────────────────────────
+// El evento "scroll" del scroll-view entrega {y, vh} en unidades
+// lógicas en ambas plataformas (web: scrollTop/clientHeight; Android:
+// px/density en JSON). La ventana la calcula el reconciler — la app solo
+// alimenta scrollFeed y lo reusa para las stats.
 
-let density = 1;
-const scrollY = signal(0);
+const scrollFeed = signal({ y: 0, vh: 0 });
 const scrollEv = signal(0);
-const onScrollY = (logical: number) => {
-    scrollY.value = logical;
+const onScrollNode = (e?: unknown) => {
+    const p = (typeof e === "string" ? JSON.parse(e) : e) as
+        { y?: number; vh?: number } | undefined;
+    scrollFeed.value = { y: p?.y ?? 0, vh: p?.vh ?? 0 };
     scrollEv.value++;
 };
 
 // Registry compartido — entry.ts lo usa como `app.handlers` (Android
 // dispatch global + merge de handlers de pantalla).
-const handlers: Record<string, (e?: unknown) => void> = {
-    onDensity: (v) => {
-        density = parseFloat(v as string) || density;
-    },
-    onScroll: (v) => {
-        onScrollY((parseFloat(v as string) || 0) / density);
-    },
-};
+const handlers: Record<string, (e?: unknown) => void> = {};
 
-// Web: @scroll sobre el scroll-view → Event DOM con scrollTop lógico.
-// En Android "scroll" no está cableado por elemento (attachEvent) → no-op.
-const onScrollDom = (e?: unknown) => {
-    const t = (e as { target?: { scrollTop?: number } })?.target;
-    if (t?.scrollTop != null) onScrollY(t.scrollTop);
-};
-
-const VP_DP = 900; // estimación generosa; el BUFFER absorbe el error
+const VP_DP = 900; // fallback hasta el primer reporte de viewport
 const visible = computed(() => {
-    const start = Math.max(0, Math.floor(scrollY.value / ROW_H) - BUFFER);
+    const { y, vh } = scrollFeed.value;
+    const vp = vh > 0 ? vh : VP_DP;
+    const start = Math.max(0, Math.floor(y / ROW_H) - BUFFER);
     const end = Math.min(
         items.value.length,
-        Math.ceil((scrollY.value + VP_DP) / ROW_H) + BUFFER,
+        Math.ceil((y + vp) / ROW_H) + BUFFER,
     );
     return { start, end, slice: items.value.slice(start, end) };
 });
@@ -157,13 +146,18 @@ function feedScreen(ctx: ScreenCtx) {
     // La raíz se ancla al shell por insets absolutos: flexGrow no basta —
     // en un padre content-sized el hijo flexGrow crece al contenido
     // (el ScrollView mediría 43k dp de alto y no habría nada que scrollear).
+    // ADR-0033: la lista virtualiza a nivel framework — el reconciler
+    // materializa solo la ventana visible + overscan, posiciona las filas
+    // (absolute, top=index*rowH) y fija el height del contenedor. El feed
+    // llega por el @scroll del scroll-view (payload {y,vh} normalizado).
     const listNode = repeat({
-        items: computed(() => visible.value.slice),
+        items,
         key: (it: Item) => String(it.id),
+        poolSize: BUFFER * 4,
+        virtual: { rowHeight: ROW_H, overscan: BUFFER, scroll: scrollFeed },
         render: (it: Item) => ui`
             <row style=${{
-                position: "absolute", top: it.id * ROW_H, left: 0, right: 0,
-                height: ROW_H, padding: 8, gap: 10, alignItems: "center",
+                padding: 8, gap: 10, alignItems: "center",
                 backgroundColor: it.id % 2 ? "#ffffff" : "#f2f2f6",
             }}>
                 <image src=${`https://picsum.photos/seed/e${it.seed}/96/96`} style=${{ width: 52, height: 52 }}/>
@@ -177,11 +171,9 @@ function feedScreen(ctx: ScreenCtx) {
             </row>
         `,
     });
-    // El contenedor "list" es lógico: sus hijas son absolutas y no le dan
-    // altura → fill al padre (la columna height:listH) para bounds reales.
-    (listNode as { style?: Record<string, unknown> }).style = {
-        position: "absolute", top: 0, left: 0, right: 0, bottom: 0,
-    };
+    // La lista queda en flujo normal: el reconciler emite su height
+    // (items*rowH) — eso da el rango de scroll. Las filas van absolutas
+    // (geometría del contrato virtual, no del estilo de la app).
     return ui`
         <column style=${{ backgroundColor: "#f5f5f7", position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
             <column style=${{ padding: 10, gap: 6, backgroundColor: "#111" }}>
@@ -194,10 +186,8 @@ function feedScreen(ctx: ScreenCtx) {
                     <button style=${{ height: 100 }} @press=${burst}><text>burst×300</text></button>
                 </row>
             </column>
-            <scroll-view style=${{ flexGrow: 1, flexShrink: 1 }} @scroll=${onScrollDom}>
-                <column style=${{ height: listH }}>
-                    ${listNode}
-                </column>
+            <scroll-view style=${{ flexGrow: 1, flexShrink: 1 }} @scroll=${onScrollNode}>
+                ${listNode}
             </scroll-view>
         </column>
     `;

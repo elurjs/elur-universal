@@ -53,6 +53,12 @@ class ElurRenderer(
     private val inputWatchers = mutableMapOf<Int, android.text.TextWatcher>()
 
     /**
+     * ADR-0033: nodeId → handler del evento "scroll" por nodo. El payload es JSON {"y":..,"vh":..}
+     * en unidades LÓGICAS (px/density) — mismo contrato que web (scrollTop/clientHeight CSS px).
+     */
+    private val scrollHandlers = mutableMapOf<Int, String>()
+
+    /**
      * Profundidad y stack de entries por shell — autoritativos desde ABI v3 (ADR-0032): cada op
      * nav-* lleva depth + ids ordenados post-commit, el host no deriva por deltas (derivaba en
      * tab-switch y deep link frío). El host lo necesita para registrar el OnBackInvokedCallback
@@ -976,6 +982,16 @@ class ElurRenderer(
                                 val density = context.resources.displayMetrics.density
                                 var densityReported = false
                                 var lastViewportHeight = -1
+                                // ADR-0033: reporte por nodo al handler
+                                // "scroll" registrado via attachEvent —
+                                // unidades lógicas (px/density).
+                                fun reportScroll() {
+                                    val h = scrollHandlers[id] ?: return
+                                    bridge.callHandlerWithStringCoalesced(
+                                            h,
+                                            "{\"y\":${scrollY / density},\"vh\":${height / density}}"
+                                    )
+                                }
                                 viewTreeObserver.addOnGlobalLayoutListener {
                                     if (height > 0) {
                                         if (!densityReported) {
@@ -991,6 +1007,7 @@ class ElurRenderer(
                                                     height.toString()
                                             )
                                             lastViewportHeight = height
+                                            reportScroll()
                                         }
                                         scheduleFrameCallback()
                                     }
@@ -1000,6 +1017,7 @@ class ElurRenderer(
                                             "onScroll",
                                             scrollY.toString()
                                     )
+                                    reportScroll()
                                     scheduleFrameCallback()
                                 }
                             }
@@ -1682,13 +1700,31 @@ class ElurRenderer(
                     scheduleFrameCallback()
                 }
             }
+            "scroll" -> {
+                // ADR-0033: registro por nodo; el ScrollView despacha
+                // {y, vh} lógicas desde su OnScrollChangedListener.
+                // Reporte inmediato = primer viewport (vh>0 expande la
+                // ventana virtual).
+                scrollHandlers[id] = handler
+                val sv = views[id] as? android.widget.ScrollView
+                if (sv != null && sv.height > 0) {
+                    val d = sv.context.resources.displayMetrics.density
+                    bridge.callHandlerWithStringCoalesced(
+                            handler,
+                            "{\"y\":${sv.scrollY / d},\"vh\":${sv.height / d}}"
+                    )
+                }
+            }
         }
     }
 
     private fun detachEvent(id: Int, event: String) {
-        if (event == "press") {
-            handlers.remove(id)
-            views[id]?.setOnClickListener(null)
+        when (event) {
+            "press" -> {
+                handlers.remove(id)
+                views[id]?.setOnClickListener(null)
+            }
+            "scroll" -> scrollHandlers.remove(id)
         }
     }
 

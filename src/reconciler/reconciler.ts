@@ -139,6 +139,10 @@ interface ReconcilerContext {
     listItemCounter: number;
     /** Animaciones worklet vivas por nodo — cancelan en destroy/dispose. */
     workletAnims: Map<number, { cancel(): void }>;
+    /** Pila de scroll-view ancestros durante el render (ADR-0033): una
+     *  lista virtual sin binding `scroll` auto-cablea su feed al
+     *  scroll-view más cercano. */
+    scrollerStack: number[];
 }
 
 // Driver de worklets inyectado por animations/ (ADR-0025) — reconciler
@@ -422,6 +426,20 @@ function dedupeKeys(items: any[], keys: string[]): { items: any[]; keys: string[
 }
 
 /** Renderiza una lista keyed: render inicial + suscripción reactiva con diff. */
+/**
+ * Ventana virtual (ADR-0033): rango [start, end) de filas a materializar
+ * dado el feed {y, vh} en unidades lógicas. Pura y DOM-free — cubierta
+ * por unit + parity tests. Con vh=0 (viewport aún no reportado) la
+ * ventana inicial es [0, overscan) — el primer reporte la expande.
+ */
+export function virtualWindow(
+    count: number, y: number, vh: number, rowH: number, overscan: number,
+): { start: number; end: number } {
+    const start = Math.min(count, Math.max(0, Math.floor(y / rowH) - overscan));
+    const end = Math.min(count, Math.max(start, Math.ceil((y + vh) / rowH) + overscan));
+    return { start, end };
+}
+
 function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
     const listDef = node.list!;
     const itemsBinding = listDef.items;
@@ -448,9 +466,90 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
         fields?: Record<string, Signal<unknown>>;
     }>();
 
-    // Estado inicial de la lista (keys validadas — F04/R5.2)
+    // Ventana virtual (ADR-0033): solo se materializan las filas del
+    // rango [start, end) derivado del feed de scroll {y, vh} en unidades
+    // lógicas. El reconciler emite la geometría de cada fila (absolute +
+    // top = index*rowHeight) y el height total del contenedor lista.
+    const virt = listDef.virtual;
+    const rowH = virt ? Math.max(1, virt.rowHeight) : 0;
+    const overscan = virt ? Math.max(0, virt.overscan ?? 4) : 0;
+    let feedSig: Signal<{ y: number; vh: number }> | undefined;
+    if (virt) {
+        const sb = virt.scroll;
+        if (sb && (sb.kind === "signal" || sb.kind === "computed")) {
+            feedSig = ctx.signals[sb.signal] as
+                Signal<{ y: number; vh: number }> | undefined;
+            if (!feedSig && typeof console !== "undefined" && console.warn) {
+                console.warn(
+                    `[elur] list.virtual.scroll: signal '${sb.signal}' no resuelta — auto-wire`,
+                );
+            }
+        }
+        if (!feedSig) {
+            // Auto-wire: feed interno alimentado por el evento "scroll"
+            // del scroll-view ancestro (payload {y, vh} normalizado por
+            // el backend; string JSON en el carril nativo).
+            feedSig = signal({ y: 0, vh: 0 });
+            const scrollerId = ctx.scrollerStack[ctx.scrollerStack.length - 1];
+            if (scrollerId !== undefined && ctx.handlers) {
+                const hname = `__elur_vscroll:${listId}`;
+                const feed = feedSig;
+                ctx.handlers[hname] = (e?: unknown) => {
+                    const p = (typeof e === "string" ? JSON.parse(e) : e) as
+                        { y?: number; vh?: number } | undefined;
+                    feed.value = { y: p?.y ?? 0, vh: p?.vh ?? 0 };
+                };
+                ctx.emit({
+                    op: "attach-event", id: scrollerId,
+                    event: "scroll", handler: hname,
+                });
+                addDispose(ctx, listId, () => {
+                    ctx.emit({ op: "detach-event", id: scrollerId, event: "scroll" });
+                    if (ctx.handlers) delete ctx.handlers[hname];
+                });
+            }
+        }
+    }
+    // key → último top emitido; lista → último height emitido (evita
+    // update-style redundantes en cada pasada del diff).
+    const keyTop = new Map<string, number>();
+    let lastHeight = -1;
+    const emitWindowGeometry = (keys: string[], wStart: number, total: number) => {
+        for (let i = 0; i < keys.length; i++) {
+            const key = keys[i];
+            const top = (wStart + i) * rowH;
+            if (keyTop.get(key) === top) continue;
+            keyTop.set(key, top);
+            const rid = keyToId.get(key);
+            if (rid !== undefined) {
+                ctx.emit({
+                    op: "update-style", id: rid,
+                    style: {
+                        position: "absolute", top, left: 0,
+                        right: 0, height: rowH,
+                    } as Style,
+                });
+            }
+        }
+        const h = total * rowH;
+        if (h !== lastHeight) {
+            lastHeight = h;
+            ctx.emit({ op: "update-style", id: listId, style: { height: h } as Style });
+        }
+    };
+
+    // Estado inicial de la lista (keys validadas — F04/R5.2). En modo
+    // virtual el estado es la VISTA (slice de la ventana), no el array.
     const initialRaw = (itemsSignal.value as any[]) ?? [];
-    const initial = dedupeKeys(initialRaw, initialRaw.map(keyFn));
+    let winStart0 = 0;
+    let initialView = initialRaw;
+    if (virt) {
+        const f = feedSig!.value;
+        const w = virtualWindow(initialRaw.length, f.y, f.vh, rowH, overscan);
+        winStart0 = w.start;
+        initialView = initialRaw.slice(w.start, w.end);
+    }
+    const initial = dedupeKeys(initialView, initialView.map(keyFn));
     const initialItems = initial.items;
     const initialKeys = initial.keys;
     const keyToId = new Map<string, number>();
@@ -476,11 +575,20 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
         keyToItem.set(key, { item, fields: rendered.fields });
         trackChild(ctx, listId, rendered.id);
     }
+    if (virt) emitWindowGeometry(initialKeys, winStart0, initialRaw.length);
 
     // Suscripción reactiva: cuando el signal cambia, hacer diff
     const dispose = effect(() => {
         const rawItems = (itemsSignal!.value as any[]) ?? [];
-        const deduped = dedupeKeys(rawItems, rawItems.map(keyFn));
+        let wStart = 0;
+        let view = rawItems;
+        if (virt) {
+            const f = feedSig!.value;
+            const w = virtualWindow(rawItems.length, f.y, f.vh, rowH, overscan);
+            wStart = w.start;
+            view = rawItems.slice(w.start, w.end);
+        }
+        const deduped = dedupeKeys(view, view.map(keyFn));
         const newItems = deduped.items;
         const newKeys = deduped.keys;
         const oldKeys = state.keys;
@@ -511,6 +619,7 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
                 const itemId = state.keyToId.get(op.key);
                 if (itemId !== undefined) {
                     ctx.emit({ op: "remove-child", parentId: listId, childId: itemId });
+                    keyTop.delete(op.key);
                     const rec = keyToItem.get(op.key);
                     if (poolSize > 0 && rec) {
                         // Aparcar (detach ya emitido arriba). Reinsertar en
@@ -555,6 +664,7 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
             refreshRowFields(rec.fields, newItem);
         }
 
+        if (virt) emitWindowGeometry(newKeys, wStart, rawItems.length);
         state.keys = newKeys;
     });
     addDispose(ctx, listId, dispose);
@@ -811,6 +921,12 @@ function renderNode(
         }
     }
 
+    // scroll-view entra a la pila de scrolleables (ADR-0033) mientras se
+    // renderizan sus descendientes — una lista virtual lo consume para
+    // auto-cablear su feed de scroll.
+    const isScroller = node.type === "scroll-view";
+    if (isScroller) ctx.scrollerStack.push(id);
+
     // Lista keyed (A.6.4) — diff por key, no re-render de todo
     if (node.list) {
         renderList(node, id, ctx);
@@ -822,6 +938,8 @@ function renderNode(
             renderNode(node.children[i], id, i, ctx);
         }
     }
+
+    if (isScroller) ctx.scrollerStack.pop();
 
     // insert-child al final (como en elurApp.js)
     if (parentId !== undefined) {
@@ -849,6 +967,7 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         listState: new Map(),
         listItemCounter: 1000, // IDs de items empiezan en 1000 para no chocar con IDs del IR
         workletAnims: new Map(),
+        scrollerStack: [],
     };
 
     // Render pass: walk del IR. Los effects se registran y emiten,

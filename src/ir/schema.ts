@@ -4,7 +4,7 @@
 import type { Signal } from "@elurjs/core/signals";
 
 /** Versión del contrato IR. Bumpear con cada cambio de schema (ADR). */
-export const IR_VERSION = 5;
+export const IR_VERSION = 6;
 
 export type IRDocument = {
     irVersion: number;                                  // siempre presente; == IR_VERSION
@@ -58,6 +58,29 @@ export type IRNode = {
          *  key reaparece se re-adjunta la instancia (conserva estado y
          *  handlers); al desbordar, la menos reciente se destruye. */
         poolSize?: number;
+        /** ADR-0033 — ventana virtualizada (R5.4). Solo se materializan
+         *  las filas del rango visible + overscan; el resto nunca existe
+         *  como nodos. CONTRATO:
+         *  - `rowHeight` es FIJO en unidades lógicas (filas de altura
+         *    variable quedan fuera de esta fase del contrato).
+         *  - El reconciler posee la geometría de fila: emite
+         *    position:absolute + top=(index*rowHeight) + height=rowHeight
+         *    por update-style sobre cada raíz de fila, y height=
+         *    items*rowHeight sobre el nodo lista (rango de scroll real).
+         *  - `scroll` (opcional) = binding a un signal {y, vh} en
+         *    unidades lógicas — y=scrollTop, vh=alto del viewport. Si
+         *    falta, el reconciler auto-cablea el evento "scroll" del
+         *    scroll-view ancestro (attach-event con handler interno
+         *    `__elur_vscroll:<listId>`); el payload del evento scroll es
+         *    {y, vh} normalizado por el backend (web: scrollTop/
+         *    clientHeight CSS px; android: px físicos / density).
+         *  - Interacciona con poolSize: filas que salen de ventana se
+         *    aparcan (recomendado poolSize >= 2*overscan). */
+        virtual?: {
+            rowHeight: number;
+            overscan?: number;                          // default 4
+            scroll?: Binding;                           // signal {y, vh}
+        };
     };
 };
 

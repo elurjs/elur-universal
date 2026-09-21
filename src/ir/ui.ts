@@ -257,6 +257,12 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
                     kind: "signal",
                     signal: regSignal(meta.items),
                 };
+                if (meta.scrollSig && child.list!.virtual) {
+                    child.list!.virtual.scroll = {
+                        kind: "signal",
+                        signal: regSignal(meta.scrollSig),
+                    };
+                }
                 keyFns[child.list!.keyFn] = meta.keyFn;
                 delete child.__repeat;
             }
@@ -391,12 +397,24 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
 type RepeatMeta = {
     items: Signal<unknown>;
     keyFn: (item: any) => string;
+    /** ADR-0033 — feed de scroll {y,vh} de lista virtual; se registra
+     *  como signal nombrada al interpolar el nodo en ui``. */
+    scrollSig?: Signal<{ y: number; vh: number }>;
 };
 
 export function repeat<T>(opts: {
     items: Signal<T[]>;
     key: (item: T) => string;
     render: (item: T) => UIResult;
+    /** ADR-0031 — pool LRU acotado de filas removidas. */
+    poolSize?: number;
+    /** ADR-0033 — ventana virtualizada. Sin `scroll` el reconciler
+     *  auto-cablea el evento scroll del scroll-view ancestro. */
+    virtual?: {
+        rowHeight: number;
+        overscan?: number;
+        scroll?: Signal<{ y: number; vh: number }>;
+    };
 }): IRNode {
     const node: IRNode & { __repeat?: RepeatMeta } = {
         type: "list",
@@ -404,8 +422,16 @@ export function repeat<T>(opts: {
             items: { kind: "signal", signal: "" },   // se rellena al insertar
             keyFn: `k${globalKN++}`,
             renderItem: opts.render as ListItemFactory,
+            poolSize: opts.poolSize,
+            virtual: opts.virtual
+                ? { rowHeight: opts.virtual.rowHeight, overscan: opts.virtual.overscan }
+                : undefined,
         },
     };
-    node.__repeat = { items: opts.items as Signal<unknown>, keyFn: opts.key };
+    node.__repeat = {
+        items: opts.items as Signal<unknown>,
+        keyFn: opts.key,
+        scrollSig: opts.virtual?.scroll,
+    };
     return node;
 }

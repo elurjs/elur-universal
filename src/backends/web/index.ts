@@ -832,15 +832,35 @@ function applyDisplayOp(
                     const domEvent = mapEvent(op.event);
                     // Idempotente: re-attach del mismo (nodo,evento)
                     // reemplaza el listener anterior, nunca acumula.
+                    // Orden: quitar el previo ANTES de añadir — si el fn
+                    // es el mismo, removeEventListener tras add lo
+                    // desconectaría.
                     const prev = listeners?.get(op.id)?.get(op.event);
                     if (prev) el.removeEventListener(prev.domEvent, prev.fn);
-                    el.addEventListener(domEvent, handler);
+                    // ADR-0033: el evento "scroll" entrega payload
+                    // normalizado {y, vh} en unidades lógicas (CSS px en
+                    // web), no el Event DOM — el reconciler es DOM-free.
+                    let fn = handler;
+                    if (op.event === "scroll") {
+                        const report = () => handler({
+                            y: el.scrollTop, vh: el.clientHeight,
+                        } as unknown as Event);
+                        fn = report;
+                        el.addEventListener(domEvent, report);
+                        // Viewport inicial: el reconciler arranca con
+                        // vh=0 (ventana mínima) — el primer reporte la
+                        // expande. Microtask para no reentrar en el
+                        // apply del flush en curso.
+                        queueMicrotask(report);
+                    } else {
+                        el.addEventListener(domEvent, handler);
+                    }
                     let perNode = listeners?.get(op.id);
                     if (!perNode) {
                         perNode = new Map();
                         listeners?.set(op.id, perNode);
                     }
-                    perNode.set(op.event, { domEvent, fn: handler });
+                    perNode.set(op.event, { domEvent, fn });
                 }
             }
             break;
