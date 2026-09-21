@@ -4,7 +4,7 @@
 import type { Signal } from "@elurjs/core/signals";
 
 /** Versión del contrato IR. Bumpear con cada cambio de schema (ADR). */
-export const IR_VERSION = 4;
+export const IR_VERSION = 5;
 
 export type IRDocument = {
     irVersion: number;                                  // siempre presente; == IR_VERSION
@@ -52,6 +52,12 @@ export type IRNode = {
          *  (ADR-0014: cada item produce su propio UIResult → sus handlers
          *  y signals cierran sobre el item real). */
         renderItem: IRNode | ListItemFactory;
+        /** ADR-0031 — pool LRU acotado de filas removidas. 0/ausente =
+         *  destroy directo (contrato F01). N>0: al salir del modelo la
+         *  fila se detiene (remove-child ya emitido) y se aparca; si la
+         *  key reaparece se re-adjunta la instancia (conserva estado y
+         *  handlers); al desbordar, la menos reciente se destruye. */
+        poolSize?: number;
     };
 };
 

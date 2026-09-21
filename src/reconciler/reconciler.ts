@@ -46,20 +46,83 @@ export interface ReconcilerHandle {
     moveNode: (nodeId: string, parentId: string, index: number) => void;
     /** Dispose de todos los effects (al destruir la pantalla/subárbol). */
     dispose: () => void;
+    /** Contadores de recursos vivos (R1.6) — nodos, listas, worklets,
+     *  entradas de idMap y effects aproximados activos. */
+    metrics: () => {
+        nodes: number;
+        lists: number;
+        worklets: number;
+        idMapEntries: number;
+        effects: number;
+    };
 }
 
 // Contexto interno del reconciler
+
+/**
+ * CONTRATO R1.1 — Scope: unidad de propiedad de recursos.
+ * Jerarquía app → pantalla → nodo/fila (el reconciler crea un scope por
+ * nodo bajo el scope del padre; `rootScope` es el scope de la instancia).
+ * Todo effect, handler, worklet, entrada de idMap y estado de lista se
+ * registra en el scope del nodo que lo creó y muere con él.
+ * `dispose()`: recursivo postorder, idempotente, se desliga del padre.
+ * `addDispose` sobre un scope ya dispuesto ejecuta el dispose al
+ * instante — un recurso no puede quedar registrado en un scope muerto.
+ */
+export class Scope {
+    /** id del nodo dueño de este scope (undefined en rootScope virtual). */
+    nodeId?: number;
+    private parent?: Scope;
+    private children: Set<Scope>;
+    private disposes: Array<() => void>;
+    private disposed: boolean;
+
+    // Sin class fields — prohibidos en código embebido (AGENTS.md/Hermes).
+    constructor(parent?: Scope, nodeId?: number) {
+        this.nodeId = nodeId;
+        this.parent = parent;
+        this.children = new Set();
+        this.disposes = [];
+        this.disposed = false;
+        parent?.children.add(this);
+    }
+
+    addDispose(fn: () => void): void {
+        if (this.disposed) { fn(); return; }
+        this.disposes.push(fn);
+    }
+
+    dispose(): void {
+        if (this.disposed) return;
+        this.disposed = true;
+        for (const c of [...this.children]) c.dispose();
+        this.children.clear();
+        for (const d of this.disposes) d();
+        this.disposes.length = 0;
+        this.parent?.children.delete(this);
+        this.parent = undefined;
+    }
+
+    /** Recursos vivos registrados en el subárbol (métricas R1.6). */
+    get liveDisposes(): number {
+        let n = this.disposes.length;
+        for (const c of this.children) n += c.liveDisposes;
+        return n;
+    }
+
+    get childScopes(): ReadonlySet<Scope> { return this.children; }
+}
 
 interface ReconcilerContext {
     signals: Record<string, Signal<unknown>>;
     emit: (op: DisplayOp) => void;
     idMap: IdMap;
+    /** scope virtual de la instancia — padre del scope del nodo raíz */
+    rootScope: Scope;
+    /** nodeId → scope del nodo (propiedad de recursos, R1.1) */
+    nodeScope: Map<number, Scope>;
     /** childId → parentId, para detach sin pasar el parent */
     nodeParents: Map<number, number>;
-    /** parentId → hijos, para destruir subárboles completos */
-    nodeChildren: Map<number, number[]>;
-    /** disposes de effects por nodo — se liberan al destruir su subárbol */
-    disposesByNode: Map<number, Array<() => void>>;
     /** handler names que aportó un nodo al registry (filas factory) */
     nodeHandlers: Map<number, string[]>;
     /** id numérico → clave del idMap, para liberarla al destruir */
@@ -95,38 +158,28 @@ const isWorkletAnimate = (v: unknown): v is { worklet: unknown; timing?: unknown
     typeof (v as { worklet?: unknown }).worklet === "object" &&
     (v as { worklet: { __isWorklet?: boolean } }).worklet.__isWorklet === true;
 
-/** Registra un dispose bajo el nodo que lo creó (muere con su subárbol). */
-function addDispose(ctx: ReconcilerContext, nodeId: number, d: () => void): void {
-    const bucket = ctx.disposesByNode.get(nodeId);
-    if (bucket) bucket.push(d);
-    else ctx.disposesByNode.set(nodeId, [d]);
+/** Scope del nodo — existe siempre tras renderNode (R1.1). */
+function scopeOf(ctx: ReconcilerContext, nodeId: number): Scope {
+    return ctx.nodeScope.get(nodeId) ?? ctx.rootScope;
 }
 
-/** Registra id como hijo de parentId en el bookkeeping de subárboles. */
+/** Registra un dispose en el scope del nodo que lo creó (R1.1). */
+function addDispose(ctx: ReconcilerContext, nodeId: number, d: () => void): void {
+    scopeOf(ctx, nodeId).addDispose(d);
+}
+
+/** Registra id como hijo de parentId (parent-link para detach). */
 function trackChild(ctx: ReconcilerContext, parentId: number, id: number): void {
     ctx.nodeParents.set(id, parentId);
-    const kids = ctx.nodeChildren.get(parentId);
-    if (kids) kids.push(id);
-    else ctx.nodeChildren.set(parentId, [id]);
 }
 
 /**
- * Destruye un subárbol en post-order: libera effects y handlers de cada
- * nodo, cancela worklets, limpia el bookkeeping y emite delete-node por
- * nodo (el backend solo borra el id recibido — los hijos no se liberan
- * solos de sus mapas). El estado del modelo ya no existe para estos
- * nodos: esto es destroy, no detach (F01).
+ * Teardown por nodo, registrado en su propio scope: cancela worklets,
+ * suelta handlers del registry, limpia bookkeeping y libera la clave
+ * del idMap. El emit de delete-node NO va aquí — es decisión de
+ * destroySubtree (dispose() del handle no emite ops).
  */
-function destroySubtree(id: number, ctx: ReconcilerContext): void {
-    const kids = ctx.nodeChildren.get(id);
-    if (kids) {
-        for (const k of kids) destroySubtree(k, ctx);
-    }
-    const ds = ctx.disposesByNode.get(id);
-    if (ds) {
-        for (const d of ds) d();
-        ctx.disposesByNode.delete(id);
-    }
+function teardownNode(id: number, ctx: ReconcilerContext): void {
     ctx.workletAnims.get(id)?.cancel();
     ctx.workletAnims.delete(id);
     const hs = ctx.nodeHandlers.get(id);
@@ -134,7 +187,6 @@ function destroySubtree(id: number, ctx: ReconcilerContext): void {
         if (ctx.handlers) for (const h of hs) delete ctx.handlers[h];
         ctx.nodeHandlers.delete(id);
     }
-    ctx.nodeChildren.delete(id);
     ctx.nodeParents.delete(id);
     ctx.listState.delete(id);
     const irKey = ctx.nodeIrIds.get(id);
@@ -142,7 +194,23 @@ function destroySubtree(id: number, ctx: ReconcilerContext): void {
         ctx.idMap.delete(irKey);
         ctx.nodeIrIds.delete(id);
     }
+    ctx.nodeScope.delete(id);
+}
+
+/**
+ * Destruye un subárbol en post-order: emit delete-node por cada nodo
+ * (hijos primero) y dispone sus scopes — effects, handlers, worklets e
+ * ids mueren con el nodo. El estado del modelo ya no existe para estos
+ * nodos: esto es destroy, no detach (F01/ADR-0030).
+ */
+function destroySubtree(id: number, ctx: ReconcilerContext): void {
+    const scope = ctx.nodeScope.get(id);
+    if (!scope) return;
+    for (const child of [...scope.childScopes]) {
+        if (child.nodeId !== undefined) destroySubtree(child.nodeId, ctx);
+    }
     ctx.emit({ op: "delete-node", id });
+    scope.dispose();
 }
 
 // Funciones compartidas (antes duplicadas en web.ts y elurApp.js)
@@ -309,6 +377,20 @@ function lisIndices(seq: number[]): number[] {
     return out;
 }
 
+/** Copia los campos de un item nuevo a los signals de la fila (F04).
+ *  Un signal en el item aporta su valor actual; la fila conserva SU
+ *  signal — la suscripción viva del binding no se reemplaza. */
+function refreshRowFields(
+    fields: Record<string, Signal<unknown>> | undefined,
+    newItem: unknown,
+): void {
+    if (!fields || !newItem || typeof newItem !== "object") return;
+    for (const [field, sig] of Object.entries(fields)) {
+        const v = (newItem as Record<string, unknown>)[field];
+        sig.value = isSignalLike(v) ? v.value : v;
+    }
+}
+
 /**
  * CONTRATO F04/R5.2 — keys duplicadas son error de programación: la
  * identidad keyed exige unicidad. Política determinista: gana la
@@ -355,6 +437,17 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
 
     const keyFn = ctx.keyFns[keyFnName] ?? ((item: any) => String(item.id ?? item.key ?? item));
 
+    // Pool LRU de filas removidas (ADR-0031/R1.5): solo en template-mode.
+    // Una fila aparcada conserva scope (effects, handlers, estado local)
+    // y su elemento backend — reaparecer la key la re-adjunta intacta.
+    // Al desbordar poolSize se destruye la menos reciente (postorder).
+    const poolSize = Math.max(0, listDef.poolSize ?? 0);
+    const pool = new Map<string, {
+        id: number;
+        item: unknown;
+        fields?: Record<string, Signal<unknown>>;
+    }>();
+
     // Estado inicial de la lista (keys validadas — F04/R5.2)
     const initialRaw = (itemsSignal.value as any[]) ?? [];
     const initial = dedupeKeys(initialRaw, initialRaw.map(keyFn));
@@ -397,20 +490,48 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
 
         for (const op of diffOps) {
             if (op.type === "create") {
-                const itemTempId = ++ctx.listItemCounter;
-                const rendered = renderListItem(renderItemTemplate, itemTempId, listId, op.newIndex, op.item, ctx);
-                state.keyToId.set(op.key, rendered.id);
-                keyToItem.set(op.key, { item: op.item, fields: rendered.fields });
-                trackChild(ctx, listId, rendered.id);
+                const parked = pool.get(op.key);
+                if (parked) {
+                    // Reattach (R1.5): la key reaparece — re-adjuntar la
+                    // instancia viva (scope, handlers y estado conservados)
+                    // y refrescar sus campos desde el nuevo item.
+                    pool.delete(op.key);
+                    state.keyToId.set(op.key, parked.id);
+                    keyToItem.set(op.key, { item: op.item, fields: parked.fields });
+                    ctx.emit({ op: "insert-child", parentId: listId, childId: parked.id, index: op.newIndex });
+                    refreshRowFields(parked.fields, op.item);
+                } else {
+                    const itemTempId = ++ctx.listItemCounter;
+                    const rendered = renderListItem(renderItemTemplate, itemTempId, listId, op.newIndex, op.item, ctx);
+                    state.keyToId.set(op.key, rendered.id);
+                    keyToItem.set(op.key, { item: op.item, fields: rendered.fields });
+                    trackChild(ctx, listId, rendered.id);
+                }
             } else if (op.type === "remove") {
                 const itemId = state.keyToId.get(op.key);
                 if (itemId !== undefined) {
                     ctx.emit({ op: "remove-child", parentId: listId, childId: itemId });
-                    state.keyToId.delete(op.key);
-                    keyToItem.delete(op.key);
-                    // El item salió del modelo: destruir su subárbol —
-                    // effects, handlers, worklets e ids (F01).
-                    destroySubtree(itemId, ctx);
+                    const rec = keyToItem.get(op.key);
+                    if (poolSize > 0 && rec) {
+                        // Aparcar (detach ya emitido arriba). Reinsertar en
+                        // el Map mantiene el orden LRU = último uso.
+                        pool.set(op.key, { id: itemId, item: rec.item, fields: rec.fields });
+                        keyToItem.delete(op.key);
+                        state.keyToId.delete(op.key);
+                        if (pool.size > poolSize) {
+                            const evictKey = pool.keys().next().value as string;
+                            const evicted = pool.get(evictKey)!;
+                            pool.delete(evictKey);
+                            // Expulsada del pool → destroy completo (F01).
+                            destroySubtree(evicted.id, ctx);
+                        }
+                    } else {
+                        state.keyToId.delete(op.key);
+                        keyToItem.delete(op.key);
+                        // El item salió del modelo: destruir su subárbol —
+                        // effects, handlers, worklets e ids (F01).
+                        destroySubtree(itemId, ctx);
+                    }
                 }
             } else if (op.type === "move") {
                 const itemId = state.keyToId.get(op.key);
@@ -426,19 +547,12 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
         // handlers y estado local (foco) sin recrear el subárbol.
         for (let i = 0; i < newKeys.length; i++) {
             const key = newKeys[i];
-            if (!oldSet.has(key)) continue;            // recién creado
+            if (!oldSet.has(key)) continue;            // recién creado/reattach
             const rec = keyToItem.get(key);
             const newItem = newItems[i];
             if (!rec || !rec.fields || rec.item === newItem) continue;
             rec.item = newItem;
-            if (newItem && typeof newItem === "object") {
-                for (const [field, sig] of Object.entries(rec.fields)) {
-                    const v = (newItem as Record<string, unknown>)[field];
-                    // Un signal nuevo en el item aporta su valor actual;
-                    // la fila conserva SU signal (la suscripción viva).
-                    sig.value = isSignalLike(v) ? v.value : v;
-                }
-            }
+            refreshRowFields(rec.fields, newItem);
         }
 
         state.keys = newKeys;
@@ -532,6 +646,16 @@ function renderNode(
         ctx.idMap.set(irKey, id);
     }
     ctx.nodeIrIds.set(id, irKey);
+
+    // Scope del nodo (R1.1): hijo del scope del padre — el padre ya tiene
+    // scope porque los hijos se renderizan tras esta línea en el padre.
+    // Su teardown libera recursos por nodo al disponer (postorder).
+    const nodeScope = new Scope(
+        parentId !== undefined ? scopeOf(ctx, parentId) : ctx.rootScope,
+        id,
+    );
+    ctx.nodeScope.set(id, nodeScope);
+    nodeScope.addDispose(() => teardownNode(id, ctx));
 
     // platform-view resuelve módulo nativo por factory — op dedicada (ABI 14).
     // Selectores: los campos canónicos del schema son node.module/node.view
@@ -714,9 +838,9 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         signals: options.signals,
         emit: options.emit,
         idMap: options.idMap ?? createIdMap(),
+        rootScope: new Scope(),
+        nodeScope: new Map(),
         nodeParents: new Map(),
-        nodeChildren: new Map(),
-        disposesByNode: new Map(),
         nodeHandlers: new Map(),
         nodeIrIds: new Map(),
         keyFns: options.keyFns ?? {},
@@ -738,18 +862,26 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         rootId,
 
         dispose: () => {
-            for (const ds of ctx.disposesByNode.values()) {
-                for (const d of ds) d();
-            }
-            ctx.disposesByNode.clear();
-            for (const h of ctx.workletAnims.values()) h.cancel();
-            ctx.workletAnims.clear();
-            ctx.nodeChildren.clear();
+            // Dispose del scope raíz — cascada por el árbol de scopes
+            // (R1.1): cada nodo libera effects, worklets, handlers e ids.
+            // No emite ops: es teardown del reconciler, no del modelo.
+            ctx.rootScope.dispose();
+            ctx.nodeScope.clear();
             ctx.nodeParents.clear();
             ctx.nodeHandlers.clear();
             ctx.nodeIrIds.clear();
             ctx.listState.clear();
         },
+
+        /** Métricas vivas del reconciler (R1.6) — para tests e invariantes. */
+        metrics: () => ({
+            nodes: ctx.nodeScope.size,
+            lists: ctx.listState.size,
+            worklets: ctx.workletAnims.size,
+            idMapEntries: ctx.idMap.size,
+            // Disposes vivos menos los teardowns por nodo ≈ effects activos.
+            effects: Math.max(0, ctx.rootScope.liveDisposes - ctx.nodeScope.size),
+        }),
 
         detachFromParent: (nodeId: string) => {
             const id = ctx.idMap.get(ctx.idPrefix + nodeId);

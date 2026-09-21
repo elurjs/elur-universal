@@ -34,3 +34,4 @@ maestro §A.3.1.
 | ADR-0028 | commit por frame en host embebido (batching real, F02) | Aceptado (implementado — lado JS; verificación en host Android pendiente) |
 | ADR-0029 | render commit latest-wins en ScreenHost (F07) | Aceptado (implementado) |
 | ADR-0030 | destrucción recursiva explícita + IDs monotónicos (F01/R1.3/R1.4) | Aceptado (implementado) |
+| ADR-0031 | scopes formales de propiedad + pool LRU de filas + métricas (R1.1/R1.2/R1.5/R1.6, IR v5) | Aceptado (implementado) |
