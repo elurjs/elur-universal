@@ -11,9 +11,20 @@
 //   nativo → JS:  __elurCallHandler(name)          — evento discreto
 //                 __elurCallHandlerWithString(n,v) — evento con payload (input)
 //                 __elurFlush()                    — pide flush pendiente
+//                 __elur_commit_ack (payload=frame) — ack de commit aplicado
 //   frames:       ElurBridge.requestFrame() → nativo postea un callback de
 //                 Choreographer one-shot → __elurCallHandler("__elur_frame")
 //                 → tick del WorkletRunner (ADR-0025 MainThreadRunner).
+//
+// R2.3/R2.4/R2.5 — outbound lane:
+//   · commitId = `frame` (monotónico por host); el nativo confirma la
+//     aplicación con __elur_commit_ack — pendingAcks mide el lag.
+//   · surfaceEpoch vive en el host: los apply posteados tras destroy se
+//     descartan allí (ElurRenderer.destroyed) — no viaja por el wire.
+//   · Continuo = update-text/style/props por (op,id): latest-wins con
+//     merge in-place dentro del batch del frame — nunca se descartan
+//     estructurales ni discretos (la semántica no se puede dropear;
+//     el desborde se cuenta en metrics.droppedContinuous).
 
 import type { DisplayOp } from "../../transport/format";
 import { encodeDisplayList } from "../../transport/format";
@@ -35,6 +46,54 @@ export interface EmbeddedHost {
     emit: (op: DisplayOp) => void;
     flush: () => void;
     dispatchEvent: (handlerName: string, payload?: string) => void;
+    /** Métricas del lane outbound (R2.5): profundidad, coalescencia, acks. */
+    metrics: () => {
+        depth: number;
+        maxDepth: number;
+        commits: number;
+        acked: number;
+        pendingAcks: number;
+        coalescedOps: number;
+        droppedContinuous: number;
+        emittedOps: number;
+    };
+}
+
+/** Cota del lane outbound (R2.4): ops continuas nuevas por encima se
+ *  dropean (latest-wins no alcanza a claves no vistas). Estructurales
+ *  y discretos NUNCA se descartan — son semántica, no señal. */
+const MAX_PENDING = 8192;
+
+/** Ops coalescibles por (op,id): valores continuos — style/props/text.
+ *  Structural y eventos discretos quedan fuera por diseño. */
+function mergeableKey(op: DisplayOp): string | undefined {
+    const id = (op as { id?: number }).id;
+    if (id === undefined) return undefined;
+    switch (op.op) {
+        case "update-text":
+        case "update-style":
+        case "update-props":
+        case "update-platform-view-props":
+            return `${op.op}:${id}`;
+        default:
+            return undefined;
+    }
+}
+
+/** Merge in-place de una op continua nueva sobre la ya pendiente (R2.4):
+ *  text reemplaza; style/props mergean por clave — nada se pierde. */
+function mergeInto(prev: DisplayOp, next: DisplayOp): void {
+    if (next.op === "update-text") {
+        (prev as { value?: unknown }).value = (next as { value?: unknown }).value;
+    } else if (next.op === "update-style") {
+        const p = prev as { style?: Record<string, unknown> };
+        p.style = Object.assign(p.style ?? {}, (next as { style?: object }).style);
+    } else {
+        const p = prev as { changedProps?: Record<string, unknown> };
+        p.changedProps = Object.assign(
+            p.changedProps ?? {}, (next as { changedProps?: object }).changedProps,
+        );
+    }
 }
 
 /**
@@ -51,12 +110,40 @@ export function createEmbeddedHost(
     // "__elur_frame" una vez por requestFrame; se re-suscriben por frame.
     let frameCbs: Array<(now: number) => void> = [];
 
+    // R2.4/R2.5 — estado del lane outbound
+    const pendingKeys = new Map<string, number>(); // mergeableKey → índice
+    let lastAcked = 0;                             // commitId confirmado por el host
+    let coalescedOps = 0;
+    let droppedContinuous = 0;
+    let emittedOps = 0;
+    let maxDepth = 0;
+
     const bridge = (): NativeBridge | undefined =>
         (globalThis as { ElurBridge?: NativeBridge }).ElurBridge;
 
     const host: EmbeddedHost = {
         emit(op) {
-            pending.push(op);
+            // Latest-wins por (op,id) en continuas (R2.4): merge in-place
+            // — orden conservado, la op pendiente absorbe el valor nuevo.
+            const key = mergeableKey(op);
+            if (key !== undefined) {
+                const at = pendingKeys.get(key);
+                if (at !== undefined) {
+                    mergeInto(pending[at], op);
+                    coalescedOps++;
+                } else if (pending.length >= MAX_PENDING) {
+                    // Cota de cola: continua sin slot → descartada (R2.4).
+                    // Estructural/discreto jamás entra por esta rama.
+                    droppedContinuous++;
+                } else {
+                    pendingKeys.set(key, pending.length);
+                    pending.push(op);
+                }
+            } else {
+                pending.push(op);
+            }
+            emittedOps++;
+            if (pending.length > maxDepth) maxDepth = pending.length;
             // CONTRATO F02: el commit ocurre en la frontera de frame —
             // requestFrame postea un callback de Choreographer (__elur_frame)
             // y todas las ops acumuladas viajan en UN flush por frame.
@@ -79,6 +166,7 @@ export function createEmbeddedHost(
             frame++;
             const ops = pending;
             pending = [];
+            pendingKeys.clear();
             const b = bridge();
             // Binario ABI v2 default (ADR-0008/0015). P1-ENC: si el bridge
             // expone flushOps, encode+apply en C++ sin ArrayBuffer intermedio.
@@ -91,6 +179,12 @@ export function createEmbeddedHost(
             }
         },
         dispatchEvent(handlerName, payload) {
+            // R2.3: ack de commit aplicado por el host (main thread).
+            if (handlerName === "__elur_commit_ack") {
+                const n = parseInt(String(payload), 10);
+                if (n > lastAcked) lastAcked = n;
+                return;
+            }
             if (handlerName === "__elur_frame") {
                 // Los cbs (worklet ticks) emiten sus ops ANTES del commit:
                 // viajan en el mismo flush — una llamada nativa por frame.
@@ -106,6 +200,17 @@ export function createEmbeddedHost(
             const fn = handlers[handlerName];
             if (fn) fn(payload);
         },
+        // R2.5 — métricas del lane outbound, exportables al cerrar sesión.
+        metrics: () => ({
+            depth: pending.length,
+            maxDepth,
+            commits: frame,
+            acked: lastAcked,
+            pendingAcks: frame - lastAcked,
+            coalescedOps,
+            droppedContinuous,
+            emittedOps,
+        }),
     };
 
     // MainThreadRunner con frame source nativa: ElurBridge.requestFrame()

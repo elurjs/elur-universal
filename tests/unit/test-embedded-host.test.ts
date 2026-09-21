@@ -83,3 +83,70 @@ describe("F02 — EmbeddedHost: commit por frame, no por microtask", () => {
         expect(bridge.flushCalls.length).toBe(1);
     });
 });
+
+describe("R2.4/R2.5 — outbound: latest-wins continuo + cota + métricas", () => {
+    it("update-* del mismo nodo en un frame → una op merged", () => {
+        const bridge = makeBridge();
+        const host = createEmbeddedHost({});
+        host.emit({ op: "create-node", id: 2, type: "row" });
+        // Dos updates de style en el mismo frame — latest-wins por clave
+        host.emit({ op: "update-style", id: 2, style: { width: 10, opacity: 0.5 } });
+        host.emit({ op: "update-style", id: 2, style: { width: 40 } });
+        host.emit({ op: "update-text", id: 2, value: "v1" });
+        host.emit({ op: "update-text", id: 2, value: "v2" });
+        bridge.fireFrame();
+
+        const ops = bridge.flushCalls[0].ops;
+        expect(ops).toHaveLength(3);   // create + style merged + text latest
+        expect(ops[1]).toEqual({
+            op: "update-style", id: 2,
+            style: { width: 40, opacity: 0.5 },   // merge por clave — opacity no se pierde
+        });
+        expect(ops[2]).toEqual({ op: "update-text", id: 2, value: "v2" });
+        expect(host.metrics().coalescedOps).toBe(2);   // 2 merges (style + text)
+    });
+
+    it("ops estructurales nunca se coalescen ni descartan", () => {
+        const bridge = makeBridge();
+        const host = createEmbeddedHost({});
+        host.emit({ op: "create-node", id: 2, type: "row" });
+        host.emit({ op: "create-node", id: 2, type: "row" });   // mismo id — se respeta
+        host.emit({ op: "insert-child", parentId: 1, childId: 2, index: 0 });
+        host.emit({ op: "delete-node", id: 2 });
+        host.emit({ op: "attach-event", id: 2, event: "press", handler: "h" });
+        bridge.fireFrame();
+        expect(bridge.flushCalls[0].ops).toHaveLength(5);
+        expect(host.metrics().coalescedOps).toBe(0);
+    });
+
+    it("cota: continuas nuevas por encima de MAX_PENDING se dropean", () => {
+        const bridge = makeBridge();
+        const host = createEmbeddedHost({});
+        for (let i = 0; i < 9000; i++) {
+            host.emit({ op: "update-text", id: i + 100, value: `v${i}` });
+        }
+        const m = host.metrics();
+        expect(m.depth).toBeLessThanOrEqual(8192);
+        expect(m.droppedContinuous).toBe(9000 - m.depth);
+        bridge.fireFrame();
+        expect(bridge.flushCalls[0].ops.length).toBe(m.depth);
+        expect(host.metrics().depth).toBe(0);
+    });
+
+    it("__elur_commit_ack actualiza pendingAcks (R2.3)", () => {
+        const bridge = makeBridge();
+        const host = createEmbeddedHost({});
+        host.emit({ op: "update-text", id: 5, value: "x" });
+        bridge.fireFrame();
+        host.emit({ op: "update-text", id: 5, value: "y" });
+        bridge.fireFrame();
+        expect(host.metrics().commits).toBe(2);
+        expect(host.metrics().pendingAcks).toBe(2);
+
+        // El host confirma el primer commit
+        (globalThis as { __elurCallHandlerWithString?: (n: string, v: string) => void })
+            .__elurCallHandlerWithString!("__elur_commit_ack", "1");
+        expect(host.metrics().acked).toBe(1);
+        expect(host.metrics().pendingAcks).toBe(1);
+    });
+});

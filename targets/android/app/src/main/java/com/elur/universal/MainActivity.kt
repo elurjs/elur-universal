@@ -200,6 +200,9 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        // R2.3: marcar la superficie ANTES de cerrar el bridge — los
+        // apply posteados en vuelo se descartan como stale commits.
+        if (::renderer.isInitialized) renderer.destroy()
         bridge?.destroy()
     }
 }

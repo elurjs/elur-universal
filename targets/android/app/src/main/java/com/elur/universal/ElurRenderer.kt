@@ -62,6 +62,27 @@ class ElurRenderer(
     private val shellDepth = HashMap<String, Int>()
     var onNavDepthChanged: ((Int) -> Unit)? = null
 
+    /**
+     * R2.3 — surfaceEpoch: commits posteados antes de destroy() que aterrizan después se descartan
+     * aquí (apply en una superficie muerta = trabajo perdido o crash). Tras apply real se devuelve
+     * `__elur_commit_ack` al hilo JS — el host mide pendingAcks.
+     */
+    @Volatile private var destroyed = false
+    private var staleCommits = 0
+
+    fun destroy() {
+        destroyed = true
+    }
+
+    private fun ackCommit(frame: Int) {
+        if (destroyed) return
+        try {
+            bridge.callHandlerWithString("__elur_commit_ack", frame.toString())
+        } catch (_: Exception) {
+            // el hilo JS puede estar cerrándose — el ack es best-effort
+        }
+    }
+
     private fun bumpShellDepth(shellId: String, delta: Int) {
         val d = shellDepth[shellId] ?: 0
         shellDepth[shellId] = (d + delta).coerceAtLeast(1)
@@ -128,6 +149,7 @@ class ElurRenderer(
                 "[applyDisplayList] merged ${mergedOps.length()} ops from frame=$frame"
         )
         applyOps(mergedOps)
+        ackCommit(frame)
         val t2 = System.nanoTime()
 
         val parseMs = (t1 - t0) / 1_000_000.0
@@ -185,6 +207,12 @@ class ElurRenderer(
     fun applyDisplayList(json: String) {
         Log.i("ElurRenderer", "[applyDisplayList] queued: $json")
         container.post {
+            // R2.3: commit posteado antes de destroy que aterriza después
+            // — la superficie ya no existe, descartar (stale commit).
+            if (destroyed) {
+                staleCommits++
+                return@post
+            }
             pendingBatches.add(json)
             scheduleFrameCallback()
         }
@@ -369,7 +397,13 @@ class ElurRenderer(
     // Views en main. El post mantiene orden FIFO entre frames.
     @Keep
     fun applyDisplayListBinary(data: ByteArray) {
-        container.post { applyBinaryNow(data) }
+        container.post {
+            if (destroyed) {
+                staleCommits++
+                return@post
+            }
+            applyBinaryNow(data)
+        }
     }
 
     private fun applyBinaryNow(data: ByteArray) {
@@ -574,6 +608,8 @@ class ElurRenderer(
         if (dirtyLeaves.isNotEmpty()) {
             bridge.requestLeafRemeasure(dirtyLeaves.toIntArray())
         }
+
+        ackCommit(frame)
     }
 
     private fun applyOps(ops: org.json.JSONArray) {
