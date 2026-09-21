@@ -183,6 +183,18 @@ interface ReconcilerContext {
     scrollerStack: number[];
     /** ADR-0034 — modo estricto de estilos (ver ReconcilerOptions). */
     strictStyles: boolean;
+    /** Disposers de los effects de binding por nodo (ADR-0033 pool
+     *  estructural): reciclar una fila re-renderiza el IR del item nuevo
+     *  sobre los ids vivos — antes hay que matar SOLO las suscripciones
+     *  (las views y scopes sobreviven). Wrappers idempotentes: el teardown
+     *  real del scope no los dispara dos veces. */
+    bindDisposes: Map<number, Array<() => void>>;
+    /** Remap activo durante un render reciclado: ids del subárbol
+     *  aparcado en orden DFS — renderNode toma el id de la cola y omite
+     *  create-node/insert-child/trackChild/scope (la estructura nativa
+     *  ya existe; solo se re-emiten bindings y eventos). */
+    remapIds: number[] | undefined;
+    remapPos: number;
 }
 
 // Driver de worklets inyectado por animations/ (ADR-0025) — reconciler
@@ -210,6 +222,19 @@ function scopeOf(ctx: ReconcilerContext, nodeId: number): Scope {
 /** Registra un dispose en el scope del nodo que lo creó (R1.1). */
 function addDispose(ctx: ReconcilerContext, nodeId: number, d: () => void): void {
     scopeOf(ctx, nodeId).addDispose(d);
+}
+
+/** Registra el dispose de un effect de binding: va al scope del nodo
+ *  (teardown normal) y además a `bindDisposes` — el pool estructural
+ *  (ADR-0033) mata solo las suscripciones al reciclar la fila, sin
+ *  destruir views. El wrapper es idempotente para el teardown posterior. */
+function trackBinding(ctx: ReconcilerContext, nodeId: number, d: () => void): void {
+    let done = false;
+    const wrapped = () => { if (!done) { done = true; d(); } };
+    addDispose(ctx, nodeId, wrapped);
+    let arr = ctx.bindDisposes.get(nodeId);
+    if (!arr) ctx.bindDisposes.set(nodeId, (arr = []));
+    arr.push(wrapped);
 }
 
 /** Punto único de emisión de update-style (ADR-0034): en modo estricto
@@ -263,6 +288,7 @@ function teardownNode(id: number, ctx: ReconcilerContext): void {
     }
     ctx.nodeParents.delete(id);
     ctx.listState.delete(id);
+    ctx.bindDisposes.delete(id);
     const irKey = ctx.nodeIrIds.get(id);
     if (irKey !== undefined) {
         ctx.idMap.delete(irKey);
@@ -691,6 +717,7 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
         id: number;
         item: unknown;
         fields?: Record<string, Signal<unknown>>;
+        struct?: RowStruct;
     }>();
 
     // Ventana virtual (ADR-0033): solo se materializan las filas del
@@ -700,12 +727,12 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
     const virt = listDef.virtual;
     const rowH = virt ? Math.max(1, virt.rowHeight) : 0;
     const overscan = virt ? Math.max(0, virt.overscan ?? 4) : 0;
-    let feedSig: Signal<{ y: number; vh: number }> | undefined;
+    let feedSig: Signal<{ y: number; vh: number; ty?: number }> | undefined;
     if (virt) {
         const sb = virt.scroll;
         if (sb && (sb.kind === "signal" || sb.kind === "computed")) {
             feedSig = ctx.signals[sb.signal] as
-                Signal<{ y: number; vh: number }> | undefined;
+                Signal<{ y: number; vh: number; ty?: number }> | undefined;
             if (!feedSig && typeof console !== "undefined" && console.warn) {
                 console.warn(
                     `[elur] list.virtual.scroll: signal '${sb.signal}' no resuelta — auto-wire`,
@@ -723,8 +750,8 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
                 const feed = feedSig;
                 ctx.handlers[hname] = (e?: unknown) => {
                     const p = (typeof e === "string" ? JSON.parse(e) : e) as
-                        { y?: number; vh?: number } | undefined;
-                    feed.value = { y: p?.y ?? 0, vh: p?.vh ?? 0 };
+                        { y?: number; vh?: number; ty?: number } | undefined;
+                    feed.value = { y: p?.y ?? 0, vh: p?.vh ?? 0, ty: p?.ty };
                 };
                 ctx.emit({
                     op: "attach-event", id: scrollerId,
@@ -783,6 +810,7 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
     const keyToItem = new Map<string, {
         item: unknown;
         fields?: Record<string, Signal<unknown>>;
+        struct?: RowStruct;
     }>();
 
     const state = { keys: initialKeys, keyToId };
@@ -796,7 +824,7 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
         // renderListItem retorna el ID real asignado por toId()
         const rendered = renderListItem(renderItemTemplate, itemTempId, listId, i, item, ctx);
         keyToId.set(key, rendered.id);
-        keyToItem.set(key, { item, fields: rendered.fields });
+        keyToItem.set(key, { item, fields: rendered.fields, struct: rendered.struct });
         trackChild(ctx, listId, rendered.id);
     }
     if (virt) emitWindowGeometry(initialKeys, winStart0, initialRaw.length);
@@ -838,15 +866,41 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
             lastFeedY = f.y;
             const maxY = Math.max(0, rawItems.length * rowH - f.vh);
             const atEdge = f.y <= 0 || f.y >= maxY - rowH;
+            const jump = Math.max(f.vh * 0.4, rowH * 4);
             let targetY = f.y;
             let targetVh = f.vh;
-            if (streaming && !atEdge && ady > Math.max(f.vh * 0.4, rowH * 4)) {
-                // En fling: aplicar como mucho una ventana cada 100ms. La
-                // ventana cubre el rango CONTINUO viewport→predicho (lead
-                // acotado a 2.5×vh): predecir solo el destino dejaría el
-                // viewport actual sin montar durante todo el fling. Umbral
-                // 0.4·vh — un fling real mueve ~200-600dp por evento
-                // coalesced; exigir un viewport entero lo haría inalcanzable.
+            const ty = f.ty;
+            if (
+                ty !== undefined && ty >= 0 && !atEdge &&
+                Math.abs(ty - f.y) > jump && nowMs - lastApplyAt >= 60
+            ) {
+                // Fling con destino EXACTO (ElurScrollView replica el
+                // OverScroller del gesto): cubrir el path [y → ty+vh].
+                // Si excede el presupuesto (4×vh) la ventana es una
+                // alfombra rodante ANCLADA EN LA POSICIÓN ACTUAL — el
+                // tramo sin materializar queda por delante del dedo pero
+                // el borde visible nunca queda desnudo (anclar al destino
+                // desmontaba la región que el usuario estaba viendo).
+                const lo = Math.min(f.y, ty);
+                const hi = Math.max(f.y + f.vh, ty + f.vh);
+                // Presupuesto 2.5×vh (~29 filas/commit): un salto mayor
+                // concentra tanto diff en un solo commit que el hilo JS se
+                // bloquea más que lo que dura el propio fling.
+                const maxSpan = f.vh * 2.5;
+                if (hi - lo <= maxSpan) {
+                    targetY = lo;
+                    targetVh = hi - lo;
+                } else if (ty > f.y) {
+                    targetY = f.y;
+                    targetVh = maxSpan;
+                } else {
+                    targetY = f.y + f.vh - maxSpan;
+                    targetVh = maxSpan;
+                }
+            } else if (streaming && !atEdge && ady > jump) {
+                // Drag rápido (sin fling → sin ty): aplicar como mucho una
+                // ventana cada 100ms cubriendo el rango CONTINUO
+                // viewport→predicho (lead por velocidad, cap 2.5×vh).
                 if (nowMs - lastApplyAt < 100) return;
                 const cap = f.vh * 2.5;
                 const lead = Math.max(-cap, Math.min(cap, velocity * 120));
@@ -875,15 +929,50 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
                     // y refrescar sus campos desde el nuevo item.
                     pool.delete(op.key);
                     state.keyToId.set(op.key, parked.id);
-                    keyToItem.set(op.key, { item: op.item, fields: parked.fields });
+                    keyToItem.set(op.key, { item: op.item, fields: parked.fields, struct: parked.struct });
                     ctx.emit({ op: "insert-child", parentId: listId, childId: parked.id, index: op.newIndex });
                     refreshRowFields(parked.fields, op.item);
                 } else {
+                    // Pool estructural (ADR-0033): la key no reaparece —
+                    // se vende la fila aparcada más reciente con struct
+                    // capturada y el item nuevo se renderiza SOBRE sus
+                    // views (rebind: update-ops + nuevas suscripciones,
+                    // cero inflación nativa). Es el mecanismo de FlashList
+                    // adaptado al diff keyed: en un salto de ventana el
+                    // costo por fila cae de ~8 creates+inflation a ~rebind.
+                    let candKey: string | undefined;
+                    let cand: { id: number; item: unknown; struct?: RowStruct } | undefined;
+                    if (pool.size) {
+                        const pk = Array.from(pool.keys());
+                        for (let i = pk.length - 1; i >= 0; i--) {
+                            const e = pool.get(pk[i])!;
+                            if (e.struct) { candKey = pk[i]; cand = e; break; }
+                        }
+                    }
                     const itemTempId = ++ctx.listItemCounter;
-                    const rendered = renderListItem(renderItemTemplate, itemTempId, listId, op.newIndex, op.item, ctx);
-                    state.keyToId.set(op.key, rendered.id);
-                    keyToItem.set(op.key, { item: op.item, fields: rendered.fields });
-                    trackChild(ctx, listId, rendered.id);
+                    const rendered = renderListItem(
+                        renderItemTemplate, itemTempId, listId, op.newIndex,
+                        op.item, ctx, cand?.struct);
+                    if (cand && rendered.recycled) {
+                        pool.delete(candKey!);
+                        state.keyToId.set(op.key, cand.id);
+                        keyToItem.set(op.key, {
+                            item: op.item, fields: rendered.fields,
+                            struct: cand.struct,
+                        });
+                    } else {
+                        if (cand) {
+                            // Estructura incompatible — la aparcada no sirve.
+                            pool.delete(candKey!);
+                            destroySubtree(cand.id, ctx);
+                        }
+                        state.keyToId.set(op.key, rendered.id);
+                        keyToItem.set(op.key, {
+                            item: op.item, fields: rendered.fields,
+                            struct: rendered.struct,
+                        });
+                        trackChild(ctx, listId, rendered.id);
+                    }
                 }
             } else if (op.type === "remove") {
                 const itemId = state.keyToId.get(op.key);
@@ -891,13 +980,16 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
                     ctx.emit({ op: "remove-child", parentId: listId, childId: itemId });
                     keyTop.delete(op.key);
                     const rec = keyToItem.get(op.key);
-                    // Pool solo en template-mode: una fila factory cierra
-                    // sobre su item — reattach sin refresh dejaría el
-                    // objeto viejo vivo en el closure (V05).
-                    if (poolSize > 0 && rec && rec.fields) {
+                    // Aparcar: template-mode conserva fields (rebind por
+                    // nombre); cualquier fila con struct capturada es
+                    // reutilizable estructuralmente para OTRO item (V05
+                    // resuelto por el rebind: handlers y signals se
+                    // re-renderizan contra el item nuevo, no queda
+                    // closure vieja).
+                    if (poolSize > 0 && rec && (rec.fields || rec.struct)) {
                         // Aparcar (detach ya emitido arriba). Reinsertar en
                         // el Map mantiene el orden LRU = último uso.
-                        pool.set(op.key, { id: itemId, item: rec.item, fields: rec.fields });
+                        pool.set(op.key, { id: itemId, item: rec.item, fields: rec.fields, struct: rec.struct });
                         keyToItem.delete(op.key);
                         state.keyToId.delete(op.key);
                         if (pool.size > poolSize) {
@@ -953,7 +1045,7 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
                 const rendered = renderListItem(
                     renderItemTemplate, itemTempId, listId, i, newItem, ctx);
                 state.keyToId.set(key, rendered.id);
-                keyToItem.set(key, { item: newItem, fields: rendered.fields });
+                keyToItem.set(key, { item: newItem, fields: rendered.fields, struct: rendered.struct });
                 trackChild(ctx, listId, rendered.id);
                 keyTop.delete(key);   // geometría virtual → reemitir
             }
@@ -965,6 +1057,20 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
     addDispose(ctx, listId, dispose);
 }
 
+/** Estructura capturada de una fila: ids nativos + tipos en orden DFS.
+ *  El pool estructural (ADR-0033) la usa para reciclar el subárbol de
+ *  views de una fila detachada sobre un item distinto — el patrón de
+ *  reciclaje por tipo de FlashList/RecyclerView adaptado al modelo
+ *  keyed: las views no se recrean, solo se re-bindean signals y handlers. */
+type RowStruct = { ids: number[]; types: string[] };
+
+/** Tipos del subárbol IR en orden DFS preorder — mismo orden que los
+ *  create-node emitidos por renderNode. */
+function collectRowTypes(node: IRNode, out: string[]): void {
+    out.push(node.type);
+    if (node.children) for (const c of node.children) collectRowTypes(c, out);
+}
+
 /** Renderiza un item de lista. Dos modos (ADR-0014):
  *  - IRNode template: merge de itemSignals (campos → signals por nombre).
  *  - factory(item) → UIResult: cada fila renderiza su propio ui`` — sus
@@ -972,7 +1078,13 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
  *    así un @press de la fila cierra sobre el item real.
  *  Retorna el ID real del nodo raíz del item y, en template-mode, los
  *  signals por campo — el diff los usa para refrescar datos cuando la
- *  key sobrevive con otro objeto (F04). */
+ *  key sobrevive con otro objeto (F04).
+ *  Con `recycle` (ADR-0033): si el IR del item nuevo tiene exactamente
+ *  la misma estructura de tipos que la fila aparcada, el render se hace
+ *  sobre sus ids vivos (remap — sin create-node/insert ni scopes nuevos)
+ *  tras disponer sus effects de binding viejos; el resultado es un
+ *  rebind, no una recreación. Estructura distinta → render normal y
+ *  `recycled=false` para que el llamador destruya la aparcada. */
 function renderListItem(
     template: IRNode | ListItemFactory,
     itemTempId: number,
@@ -980,7 +1092,13 @@ function renderListItem(
     index: number,
     item: any,
     ctx: ReconcilerContext,
-): { id: number; fields?: Record<string, Signal<unknown>> } {
+    recycle?: RowStruct,
+): {
+    id: number;
+    fields?: Record<string, Signal<unknown>>;
+    struct?: RowStruct;
+    recycled: boolean;
+} {
     const savedSignals = ctx.signals;
     const savedKeyFns = ctx.keyFns;
     const savedFactories = ctx.factories;
@@ -1018,13 +1136,84 @@ function renderListItem(
         root = template;
     }
 
+    // Decisión de reciclaje: el IR nuevo debe tener la MISMA estructura
+    // de tipos que la fila aparcada (mismo template ⇒ mismo árbol; el
+    // check defiende contra condicionales por item).
+    let remapIds: number[] | undefined;
+    if (recycle) {
+        const types: string[] = [];
+        collectRowTypes(root, types);
+        if (types.length === recycle.types.length) {
+            let same = true;
+            for (let i = 0; i < types.length; i++) {
+                if (types[i] !== recycle.types[i]) { same = false; break; }
+            }
+            if (same) remapIds = recycle.ids;
+        }
+    }
+
+    let struct: RowStruct | undefined;
+    let actualId: number;
     const rootWithId: IRNode = { ...root, id: root.id ?? `item-${itemTempId}` };
-    const actualId = renderNode(rootWithId, parentId, index, ctx);
+    if (remapIds) {
+        // Rebind: matar las suscripciones viejas (las views sobreviven),
+        // luego re-renderizar sobre los mismos ids.
+        for (const nid of remapIds) {
+            const ds = ctx.bindDisposes.get(nid);
+            if (ds) {
+                for (const d of ds) d();
+                ctx.bindDisposes.delete(nid);
+            }
+            const wa = ctx.workletAnims.get(nid);
+            if (wa) { wa.cancel(); ctx.workletAnims.delete(nid); }
+        }
+        ctx.remapIds = remapIds;
+        ctx.remapPos = 0;
+        try {
+            actualId = renderNode(rootWithId, parentId, index, ctx);
+        } finally {
+            ctx.remapIds = undefined;
+            ctx.remapPos = 0;
+        }
+        // El único attach estructural: la raíz de la fila vuelve a la lista.
+        ctx.emit({ op: "insert-child", parentId, childId: actualId, index });
+        // Los handler names viejos del registry mueren — apuntaban a
+        // closures del item anterior.
+        const old = ctx.nodeHandlers.get(actualId);
+        if (old && ctx.handlers) for (const n of old) delete ctx.handlers[n];
+        struct = recycle;
+    } else {
+        // Captura de estructura para el pool: intercepta los create-*
+        // emitidos durante el render (orden DFS). Una lista anidada o un
+        // platform-view dentro de la fila la hacen no reciclable.
+        const ids: number[] = [];
+        const types: string[] = [];
+        let recyclable = true;
+        const origEmit = ctx.emit;
+        ctx.emit = (op) => {
+            if (op.op === "create-node" || op.op === "create-platform-view") {
+                const t = (op as { type?: string }).type;
+                if (t === "list" || op.op === "create-platform-view") {
+                    recyclable = false;
+                } else {
+                    ids.push((op as { id: number }).id);
+                    types.push(t ?? "");
+                }
+            }
+            origEmit(op);
+        };
+        try {
+            actualId = renderNode(rootWithId, parentId, index, ctx);
+        } finally {
+            ctx.emit = origEmit;
+        }
+        if (recyclable && ids.length > 0) struct = { ids, types };
+    }
     if (factoryHandlers?.length) ctx.nodeHandlers.set(actualId, factoryHandlers);
     ctx.signals = savedSignals;
     ctx.keyFns = savedKeyFns;
     ctx.factories = savedFactories;
-    return { id: actualId, fields: itemFields };
+    return { id: actualId, fields: itemFields, struct, recycled: remapIds !== undefined };
 }
 
 function isSignalLike(v: unknown): v is Signal<unknown> {
@@ -1045,9 +1234,16 @@ function renderNode(
     // Nodos sin id de autor: la key se deriva de un id reservado del
     // contador monotónico del mapa — nunca del size (R1.4, tras un
     // destroy el size decrece y la key colisionaría con una viva).
+    // Con remap activo (pool estructural, ADR-0033) el id sale de la
+    // cola del subárbol aparcado: ni create, ni scope, ni trackChild —
+    // la view nativa ya existe; solo se re-emiten bindings y eventos.
+    const remap = ctx.remapIds;
     let id: number;
     let irKey: string;
-    if (node.id) {
+    if (remap) {
+        id = remap[ctx.remapPos++];
+        irKey = ctx.nodeIrIds.get(id) ?? `auto-${id}`;
+    } else if (node.id) {
         irKey = ctx.idPrefix + node.id;
         id = toId(ctx.idMap, irKey);
     } else {
@@ -1055,17 +1251,20 @@ function renderNode(
         irKey = `auto-${id}`;
         ctx.idMap.set(irKey, id);
     }
-    ctx.nodeIrIds.set(id, irKey);
+    if (!remap) ctx.nodeIrIds.set(id, irKey);
 
     // Scope del nodo (R1.1): hijo del scope del padre — el padre ya tiene
     // scope porque los hijos se renderizan tras esta línea en el padre.
     // Su teardown libera recursos por nodo al disponer (postorder).
-    const nodeScope = new Scope(
-        parentId !== undefined ? scopeOf(ctx, parentId) : ctx.rootScope,
-        id,
-    );
-    ctx.nodeScope.set(id, nodeScope);
-    nodeScope.addDispose(() => teardownNode(id, ctx));
+    // En remap el scope ya vive (la fila aparcada conserva su ciclo).
+    if (!remap) {
+        const nodeScope = new Scope(
+            parentId !== undefined ? scopeOf(ctx, parentId) : ctx.rootScope,
+            id,
+        );
+        ctx.nodeScope.set(id, nodeScope);
+        nodeScope.addDispose(() => teardownNode(id, ctx));
+    }
 
     // platform-view resuelve módulo nativo por factory — op dedicada (ABI 14).
     // Selectores: los campos canónicos del schema son node.module/node.view
@@ -1082,18 +1281,18 @@ function renderNode(
         const statics = Object.fromEntries(
             Object.entries(rest).filter(([, v]) => !(v && typeof v === "object" && "kind" in v)),
         );
-        ctx.emit({
+        if (!remap) ctx.emit({
             op: "create-platform-view", id,
             module: String(module ?? ""),
             view: String(view ?? ""),
             props: statics,
         });
-    } else {
+    } else if (!remap) {
         ctx.emit({ op: "create-node", id, type: node.type });
     }
 
     // Track parent para detach e hijos para destroy en cascada
-    if (parentId !== undefined) {
+    if (parentId !== undefined && !remap) {
         trackChild(ctx, parentId, id);
     }
 
@@ -1116,7 +1315,7 @@ function renderNode(
                         sig.value; // suscribirse
                         emitStyle(ctx, nodeId, { [styleKey]: sig.value });
                     });
-                    addDispose(ctx, id, dispose);
+                    trackBinding(ctx, id, dispose);
                 }
             } else {
                 staticStyle[key] = value;
@@ -1150,7 +1349,7 @@ function renderNode(
                                 ? { op: "update-platform-view-props", id: nodeId, changedProps: { [propKey]: sig.value } }
                                 : { op: "update-props", id: nodeId, changedProps: { [propKey]: sig.value } });
                         });
-                        addDispose(ctx, id, dispose);
+                        trackBinding(ctx, id, dispose);
                     }
                 }
             } else if (key === "animate" && isWorkletAnimate(value)) {
@@ -1207,7 +1406,7 @@ function renderNode(
                     ctx.emit({ op: "update-text", id, value: v });
                 }
             });
-            addDispose(ctx, id, dispose);
+            trackBinding(ctx, id, dispose);
         }
     }
 
@@ -1231,8 +1430,11 @@ function renderNode(
     const isScroller = node.type === "scroll-view";
     if (isScroller) ctx.scrollerStack.push(id);
 
-    // Lista keyed (A.6.4) — diff por key, no re-render de todo
-    if (node.list) {
+    // Lista keyed (A.6.4) — diff por key, no re-render de todo.
+    // Una fila con lista anidada no es reciclable estructuralmente
+    // (la suscripción interna pertenece al item viejo): el flag del
+    // pool la excluye antes de llegar aquí — el guard es defensa.
+    if (node.list && !remap) {
         renderList(node, id, ctx);
     }
 
@@ -1245,8 +1447,10 @@ function renderNode(
 
     if (isScroller) ctx.scrollerStack.pop();
 
-    // insert-child al final (como en elurApp.js)
-    if (parentId !== undefined) {
+    // insert-child al final (como en elurApp.js). En remap la jerarquía
+    // interna ya está montada — el único insert lo emite el llamador
+    // para la raíz de la fila.
+    if (parentId !== undefined && !remap) {
         ctx.emit({ op: "insert-child", parentId, childId: id, index });
     }
 
@@ -1282,6 +1486,9 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         workletAnims: new Map(),
         scrollerStack: [],
         strictStyles: options.strictStyles ?? false,
+        bindDisposes: new Map(),
+        remapIds: undefined,
+        remapPos: 0,
     };
 
     // Render pass: walk del IR. Los effects se registran y emiten,

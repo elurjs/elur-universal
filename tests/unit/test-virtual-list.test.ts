@@ -4,10 +4,11 @@
 // ancestro). El reconciler emite la geometría de fila (absolute/top)
 // y el height total del contenedor.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { signal, batch } from "@elurjs/core/signals";
 import { createReconciler, virtualWindow } from "../../src/reconciler/reconciler";
 import { IR_VERSION, type IRDocument } from "../../src/ir/schema";
+import { ui, repeat } from "../../src/ir/ui";
 import type { DisplayOp } from "../../src/transport/format";
 
 const ROW_H = 10;
@@ -141,10 +142,11 @@ describe("R5.4 — lista virtual (ADR-0033)", () => {
 
         // Reportar viewport real + scroll a y=200
         batch(() => scrollHandler({ y: 200, vh: 30 }));
-        // Ventana [18, 25): las 2 iniciales salen (removes) y las 7
-        // nuevas se crean (el pool estaba vacío para esas keys).
+        // Ventana [18, 25): las 2 iniciales salen (removes → pool con
+        // struct) y de las 7 nuevas 2 se RECICLAN sobre las aparcadas
+        // (rebind sin create-node); 5 se crean porque el pool se agota.
         expect(removes()).toBe(2);
-        expect(creates()).toBe(7);
+        expect(creates()).toBe(5);
         // Las filas visibles llevan top = index*rowH
         const tops = ops.filter(isStyleOp)
             .map(topOf)
@@ -161,12 +163,13 @@ describe("R5.4 — lista virtual (ADR-0033)", () => {
         batch(() => scrollHandler({ y: 200, vh: 30 }));
         clear();
         // Volver a y=0 → ventana [0,5): k0,k1 reaparecen desde el pool
-        // (reattach sin create-node); k2..k4 se crean nuevas.
+        // (reattach sin create-node); k2..k4 RECICLAN filas aparcadas
+        // (rebind sobre views vivas — ni create ni inserts de hijos).
         batch(() => scrollHandler({ y: 0, vh: 30 }));
-        expect(creates()).toBe(3);           // solo las que nunca existieron
+        expect(creates()).toBe(0);
         expect(removes()).toBe(7);           // k18..k24 salen (al pool)
         expect(ops.filter((op) => op.op === "insert-child").length)
-            .toBe(8);   // 2 reattach + 3 filas nuevas (fila + texto hijo)
+            .toBe(5);   // 2 reattach + 3 rebind (solo raíz de la fila)
     });
 
     it("binding scroll explícito alimenta la ventana sin auto-wire", () => {
@@ -199,4 +202,77 @@ describe("R5.4 — lista virtual (ADR-0033)", () => {
             .filter((h): h is number => typeof h === "number");
         expect(heights[heights.length - 1]).toBe(10 * ROW_H);
     });
+
+    it("pool estructural: salto de ventana re-bindea filas vivas sin create-node (factory)", () => {
+        // ADR-0033 — filas aparcadas conservan sus views nativas; un item
+        // nuevo se renderiza SOBRE esos ids (remap): cero create-node,
+        // update-text/update-style con el contenido nuevo y attach-event
+        // re-emitido con el closure del item nuevo.
+        vi.useFakeTimers();
+        try {
+            const seen: string[] = [];
+            const feed = signal({ y: 0, vh: 0 });
+            const itemsSig = signal(makeItems(N));
+            const result = ui`
+                <scroll-view>
+                    ${repeat({
+                items: itemsSig,
+                key: (it: any) => String(it.id),
+                poolSize: 20,
+                virtual: { rowHeight: ROW_H, overscan: OVERSCAN, scroll: feed },
+                render: (it: any) => ui`
+                            <row>
+                                <text>${it.label}</text>
+                                <button @press=${() => seen.push(String(it.id))}><text>Ver</text></button>
+                            </row>`,
+            })}
+                </scroll-view>`;
+            const ops: DisplayOp[] = [];
+            const handlers: Record<string, (e?: unknown) => void> = {};
+            createReconciler({
+                ir: result.document,
+                signals: { ...result.signals, feed },
+                keyFns: result.keyFns,
+                factories: result.factories,
+                handlers,
+                emit: (op) => ops.push(op),
+            });
+            ops.length = 0;
+
+            // t0: primer salto — pool casi vacío (2 aparcadas) → mixto
+            vi.setSystemTime(1000);
+            batch(() => { feed.value = { y: 200, vh: 30 }; });
+            ops.length = 0;
+
+            // t0+200ms (fuera de la ventana streaming): salto a [38,45).
+            // Las 7 de [18,25) se aparcan con struct; las 7 nuevas deben
+            // reciclarse — cero create-node.
+            vi.setSystemTime(1300);
+            batch(() => { feed.value = { y: 400, vh: 30 }; });
+            expect(ops.filter((o) => o.op === "create-node").length).toBe(0);
+            expect(removesOf(ops)).toBe(7);
+
+            // Rebind: los textos del nuevo rango llegan por update-text…
+            const texts = ops
+                .filter((o) => o.op === "update-text")
+                .map((o) => String(o.value));
+            expect(texts).toContain("Item 38");
+            expect(texts).toContain("Item 44");
+            // …y los press de las filas recicladas despachan el closure
+            // del item NUEVO (re-attach-event con handler fresco).
+            const attaches = ops.filter((o) => o.op === "attach-event");
+            expect(attaches.length).toBe(7);
+            handlers[(attaches[0] as { handler: string }).handler]();
+            // Los creates del diff corren de derecha a izquierda — el
+            // primer attach es la fila del fondo (k44). Lo importante:
+            // el closure despacha el item NUEVO, no el del item viejo.
+            expect(seen).toEqual(["k44"]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });
+
+function removesOf(ops: DisplayOp[]): number {
+    return ops.filter((o) => o.op === "remove-child").length;
+}

@@ -160,7 +160,9 @@ function test_scroll_shifts_window() {
     batcher.clear();
     h({ y: 200, vh: 30 });
     assertEq(batcher.count("remove-child"), 2, "scroll a 200 → 2 filas salen");
-    assertEq(batcher.rowCreates(), 7, "scroll a 200 → 7 filas nuevas (18..24)");
+    // 5 creates + 2 rebinding sobre el pool (ADR-0033 pool estructural:
+    // las 2 filas aparcadas se reciclan en vez de recrearse).
+    assertEq(batcher.rowCreates(), 5, "scroll a 200 → 5 filas nuevas + 2 recicladas");
     var tops = topsEmitted(batcher.ops);
     assertEq(tops[0], 180, "top mínimo = 18*rowH");
     assertEq(tops[tops.length - 1], 240, "top máximo = 24*rowH");
@@ -178,9 +180,11 @@ function test_pool_reattach_on_scroll_back() {
     h({ y: 200, vh: 30 });
     batcher.clear();
     h({ y: 0, vh: 30 });
-    assertEq(batcher.rowCreates(), 3, "vuelta: solo k2..k4 se crean");
+    // Pool estructural: k2..k4 se RECICLAN sobre filas aparcadas — cero
+    // create-node, un solo insert-child por raíz de fila (sin hijos).
+    assertEq(batcher.rowCreates(), 0, "vuelta: k2..k4 reciclan, 0 creates");
     assertEq(batcher.count("remove-child"), 7, "vuelta: k18..k24 salen");
-    assertEq(batcher.count("insert-child"), 8, "vuelta: 2 reattach + 3×2 nuevas");
+    assertEq(batcher.count("insert-child"), 5, "vuelta: 2 reattach + 3 rebind");
 }
 
 function test_explicit_binding_no_autowire() {

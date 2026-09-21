@@ -48,11 +48,11 @@ const items = signal<Item[]>(Array.from({ length: 600 }, (_, i) => makeItem(i)))
 // unidades lógicas, idéntico en web y Android. La ventana la calcula el
 // reconciler — la app solo alimenta scrollFeed y lo reusa para stats.
 
-const scrollFeed = signal({ y: 0, vh: 0 });
+const scrollFeed = signal({ y: 0, vh: 0, ty: undefined as number | undefined });
 const scrollEv = signal(0);
 const onScrollNode = (e?: unknown) => {
-    const d = (e as { data?: { y?: number; vh?: number } } | undefined)?.data;
-    scrollFeed.value = { y: d?.y ?? 0, vh: d?.vh ?? 0 };
+    const d = (e as { data?: { y?: number; vh?: number; ty?: number } } | undefined)?.data;
+    scrollFeed.value = { y: d?.y ?? 0, vh: d?.vh ?? 0, ty: d?.ty };
     scrollEv.value++;
 };
 

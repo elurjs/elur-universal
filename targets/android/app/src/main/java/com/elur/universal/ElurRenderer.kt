@@ -1057,11 +1057,13 @@ class ElurRenderer(
     private var transitionOverlay: View? = null
 
     /**
-     * Transición de navegación (ADR-0013): crossfade rápido — la entrante funde sobre la saliente
-     * (montada debajo a alpha completo, sin corte espacial). En pop la saliente funde hacia fuera
-     * encima con un leve drift a la derecha para direccionalidad y la entrante regresa desde alpha
-     * 0.85. Sin slide ni parallax: una pantalla a media posición parecía un modal roto; el fundido
-     * es el patrón fade-through de Material. La saliente ya está detached cuando la op llega.
+     * Transición de navegación (ADR-0013): fade-through secuencial de Material — la saliente funde
+     * hacia fuera primero y la entrante aparece después, de modo que nunca hay dos pantallas
+     * semitransparentes mezcladas a la vez (el blend de un crossfade se leía como "una pantalla
+     * encima de la otra" y un slide a media posición parecía un modal). En pop la entrante ya está
+     * completa debajo y la saliente funde+drift hacia fuera encima — un reveal nunca muestra dos
+     * pantallas porque la inferior está entera y estática. La saliente ya está detached cuando la
+     * op llega.
      */
     private fun applyNavTransition(isPush: Boolean) {
         val top =
@@ -1071,7 +1073,6 @@ class ElurRenderer(
         val w =
                 if (container.width > 0) container.width.toFloat()
                 else container.resources.displayMetrics.widthPixels.toFloat()
-        val dur = 200L
         val interp = android.view.animation.DecelerateInterpolator()
 
         // Overlay stale de una transición anterior — barrer antes de
@@ -1089,21 +1090,13 @@ class ElurRenderer(
         if (outgoing == null || outgoing === top || outgoing.parent != null) {
             // Sin saliente disponible: fundido simple de la entrante.
             top.alpha = 0f
-            top.animate().alpha(1f).setDuration(dur).setInterpolator(interp).start()
+            top.animate().alpha(1f).setDuration(160).setInterpolator(interp).start()
             return
         }
 
         outgoing.translationX = 0f
         outgoing.alpha = 1f
-        if (isPush) {
-            // Debajo de la entrante — queda a alpha completo mientras la
-            // entrante funde encima; se retira al terminar.
-            val idx = container.indexOfChild(top)
-            container.addView(outgoing, if (idx >= 0) idx else 0)
-        } else {
-            // Encima — funde hacia fuera revelando la entrante.
-            container.addView(outgoing)
-        }
+        container.addView(outgoing)
         transitionOverlay = outgoing
         val removeOutgoing = {
             if (outgoing.parent === container) container.removeView(outgoing)
@@ -1113,21 +1106,36 @@ class ElurRenderer(
         }
 
         if (isPush) {
+            // Saliente encima funde hacia fuera (110ms); entrante aparece a partir
+            // de ~80ms (130ms). El punto medio casi coincide con la retirada de la
+            // saliente, así que el frame intermedio es fondo sólido + entrante
+            // emergiendo — sin blend de dos pantallas.
             top.alpha = 0f
-            top.animate().alpha(1f).setDuration(dur).setInterpolator(interp).start()
-            container.postDelayed({ removeOutgoing() }, dur + 100)
+            outgoing.animate()
+                    .alpha(0f)
+                    .setDuration(110)
+                    .setInterpolator(interp)
+                    .withEndAction { removeOutgoing() }
+                    .start()
+            top.animate()
+                    .alpha(1f)
+                    .setStartDelay(80)
+                    .setDuration(130)
+                    .setInterpolator(interp)
+                    .start()
+            container.postDelayed({ removeOutgoing() }, 500)
         } else {
-            top.alpha = 0.85f
-            top.animate().alpha(1f).setDuration(dur).setInterpolator(interp).start()
+            // Reveal: la entrante completa queda debajo; la saliente funde hacia
+            // fuera encima con un leve drift a la derecha para direccionalidad.
             outgoing.animate()
                     .alpha(0f)
                     .translationX(0.08f * w)
-                    .setDuration(dur)
+                    .setDuration(170)
                     .setInterpolator(interp)
                     .withEndAction { removeOutgoing() }
                     .start()
             // Fallback: un endAction perdido no debe dejar el overlay fijo.
-            container.postDelayed({ removeOutgoing() }, dur + 300)
+            container.postDelayed({ removeOutgoing() }, 500)
         }
     }
 
@@ -1194,21 +1202,26 @@ class ElurRenderer(
                             }
                     "canvas" -> ElurCanvasView(container.context) // draw-list (ADR-0020)
                     "scroll-view" ->
-                            android.widget.ScrollView(container.context).apply {
+                            ElurScrollView(container.context).apply {
                                 isFillViewport = true
                                 val density = context.resources.displayMetrics.density
                                 var densityReported = false
                                 var lastViewportHeight = -1
                                 // ADR-0033: reporte por nodo al handler
                                 // "scroll" registrado via attachEvent —
-                                // unidades lógicas (px/density).
+                                // unidades lógicas (px/density). `ty` es el
+                                // destino exacto del fling (ElurScrollView) —
+                                // la ventana virtual puede cubrir el path
+                                // completo de una vez; -1/ausente = sin fling.
                                 fun reportScroll() {
                                     val h = scrollHandlers[id] ?: return
+                                    val ty = flingTargetY
+                                    val tyF = if (ty >= 0) ",\"ty\":${ty / density}" else ""
                                     callEventHandler(
                                             h,
                                             "scroll",
                                             "user",
-                                            "{\"y\":${scrollY / density},\"vh\":${height / density}}",
+                                            "{\"y\":${scrollY / density},\"vh\":${height / density}$tyF}",
                                             true
                                     )
                                 }
