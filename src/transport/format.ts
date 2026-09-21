@@ -327,3 +327,8 @@ export function encodeDisplayList(list: DisplayList): ArrayBuffer {
     for (const op of list.ops) encodeOp(op, w);
     return new Uint8Array(w.bytes).buffer;
 }
+
+// El envelope de evento es también wire contract host↔JS (ADR-0047) —
+// se re-exporta aquí para que el bundle elurTransport lo exponga a los
+// motores embebidos junto al resto del ABI.
+export { makeEnvelope, parseEnvelope, EVENT_CONTRACT_VERSION } from "../events";

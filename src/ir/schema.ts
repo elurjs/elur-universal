@@ -249,6 +249,84 @@ export const TRANSFORM_STYLE_KEYS: ReadonlySet<string> = new Set<string>([
     "translateX", "translateY", "scaleX", "scaleY", "rotate",
 ]);
 
+// V14 — validación de VALORES en modo estricto (no solo claves). La
+// tabla acota al contrato portátil: lo que Yoga (elurYoga.cpp) y el
+// applyStyle de Kotlin interpretan de verdad — un valor fuera de la
+// tabla sería aceptado por CSS en web e ignorado silencioso en Android.
+// DOM-free: corre en el reconciler (QuickJS/Hermes).
+
+const PCT_RE = /^-?\d+(\.\d+)?%$/;
+
+/** number | "<n>%" — y opcionalmente "auto". */
+function dimValue(v: unknown, allowAuto: boolean): boolean {
+    if (typeof v === "number") return true;
+    if (typeof v !== "string") return false;
+    if (PCT_RE.test(v)) return true;
+    return allowAuto && v === "auto";
+}
+
+const DIM_AUTO = new Set([
+    "width", "height", "flexBasis",
+    "margin", "marginTop", "marginRight", "marginBottom", "marginLeft",
+]);
+const DIM_NO_AUTO = new Set([
+    "minWidth", "maxWidth", "minHeight", "maxHeight",
+    "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+    "top", "right", "bottom", "left",
+]);
+const NUM_ONLY = new Set([
+    "gap", "rowGap", "columnGap", "flexGrow", "flexShrink", "zIndex",
+    "fontSize", "lineHeight", "letterSpacing",
+    "borderRadius", "borderWidth", "opacity",
+    "translateX", "translateY", "scaleX", "scaleY", "rotate",
+]);
+const STRING_FREE = new Set([
+    "fontFamily", "boxShadow", "color", "backgroundColor", "borderColor",
+]);
+const ENUMS: Record<string, ReadonlySet<string>> = {
+    // Intersección portátil — Yoga solo mapea row/column (los reverse no
+    // llegan al árbol nativo; en web sí renderizarían → divergencia).
+    flexDirection: new Set(["row", "column"]),
+    flexWrap: new Set(["wrap", "nowrap"]),
+    justifyContent: new Set([
+        "flex-start", "center", "flex-end", "space-between", "space-around",
+    ]),
+    alignItems: new Set(["flex-start", "center", "flex-end", "stretch"]),
+    alignSelf: new Set([
+        "flex-start", "center", "flex-end", "stretch", "baseline",
+    ]),
+    position: new Set(["relative", "absolute"]),
+    display: new Set(["flex", "none"]),
+    overflow: new Set(["visible", "hidden", "scroll", "auto"]),
+    fontStyle: new Set(["normal", "italic"]),
+    textAlign: new Set(["auto", "left", "right", "center", "justify", "start", "end"]),
+    textTransform: new Set(["none", "uppercase", "lowercase", "capitalize"]),
+    textDecoration: new Set(["none", "underline", "line-through"]),
+    borderStyle: new Set(["solid", "dashed", "dotted", "none"]),
+    // Kotlin mapea cover/contain/fill; web además none/scale-down —
+    // estricto acota al set que ambos interpretan.
+    objectFit: new Set(["cover", "contain", "fill"]),
+};
+
+/** Valida el VALOR de una clave de estilo contra el contrato portátil
+ *  (V14). `null`/`undefined` siempre válidos — retirada de parte. */
+export function validateStyleValue(key: string, value: unknown): boolean {
+    if (value == null) return true;
+    const en = ENUMS[key];
+    if (en) return typeof value === "string" && en.has(value);
+    if (key === "fontWeight") {
+        // Kotlin: "bold" o número ≥600; web: normal/bold/100..900.
+        return typeof value === "number" || value === "normal" || value === "bold";
+    }
+    if (DIM_AUTO.has(key)) return dimValue(value, true);
+    if (DIM_NO_AUTO.has(key)) return dimValue(value, false);
+    if (NUM_ONLY.has(key)) return typeof value === "number";
+    if (STRING_FREE.has(key)) return typeof value === "string";
+    // Clave fuera de las tablas pero dentro del vocabulario (ninguna
+    // hoy) → aceptar: la clave ya pasó el filtro STRICT_FLEXBOX_KEYS.
+    return true;
+}
+
 /** Validación runtime en el lado embebido (stand-in del linter de Capa 7). */
 export const STRICT_FLEXBOX_KEYS: ReadonlySet<string> = new Set<string>([
     "width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight",

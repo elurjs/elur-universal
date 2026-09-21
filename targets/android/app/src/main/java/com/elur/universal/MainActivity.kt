@@ -18,6 +18,7 @@ class MainActivity : Activity() {
     private var backCallback: OnBackInvokedCallback? = null
     private var navDepth = 0
     private var currentAsset = "elurApp.js"
+    private var currentEngine = "quickjs"
 
     private sealed class EngineBridge(val jsBridge: JsBridge) {
         abstract fun init(renderer: Any, signalsSource: String, appSource: String)
@@ -75,6 +76,7 @@ class MainActivity : Activity() {
                     .apply()
         }
         currentAsset = appAsset
+        currentEngine = engine
         bridge =
                 when {
                     engine != "hermes" -> EngineBridge.QuickJS
@@ -157,12 +159,16 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: android.content.Intent?) {
         super.onNewIntent(intent)
-        // Relaunch con otro bundle (dev loop): finish+start recrea la
-        // activity — onDestroy postea destroy al JsThread y el nuevo
-        // onCreate re-inicializa sobre el hilo recreado. Mismo asset:
-        // la activity ya corre encima — traer al frente sin tocar nada.
+        // Relaunch con otro bundle u OTRO MOTOR (dev loop): finish+start
+        // recrea la activity — onDestroy postea destroy al JsThread y el
+        // nuevo onCreate re-inicializa sobre el hilo recreado. V13: sin
+        // esto, `am start -e engine hermes` sobre una sesión quickjs se
+        // tragaba el extra y seguía corriendo el engine viejo.
         val newAsset = intent?.getStringExtra("appAsset")
-        if (newAsset != null && newAsset != currentAsset) {
+        val newEngine = intent?.getStringExtra("engine")
+        if ((newAsset != null && newAsset != currentAsset) ||
+                        (newEngine != null && newEngine != currentEngine)
+        ) {
             finish()
             startActivity(intent)
             return
@@ -215,11 +221,28 @@ class MainActivity : Activity() {
         if (::renderer.isInitialized) renderer.onConfigurationChanged()
     }
 
+    override fun onPause() {
+        super.onPause()
+        // V13: sesión JS suspendida — el frame source deja de programar
+        // commits mientras la app está en background (emit sigue
+        // acumulando; resume() los vacía en un flush).
+        bridge?.jsBridge?.callHandler("__elur_suspend")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        bridge?.jsBridge?.callHandler("__elur_resume")
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         // R2.3: marcar la superficie ANTES de cerrar el bridge — los
         // apply posteados en vuelo se descartan como stale commits.
         if (::renderer.isInitialized) renderer.destroy()
+        // V13: cierre formal de la sesión JS ANTES de nativeDestroy —
+        // FIFO en el JsThread: drop de pendientes, globals y worklet
+        // runner liberados mientras el runtime aún está sano.
+        bridge?.jsBridge?.callHandler("__elur_close")
         bridge?.destroy()
     }
 }

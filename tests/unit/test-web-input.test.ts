@@ -99,11 +99,12 @@ describe("PoC 0.8.3 — Web text input", () => {
         const charCount = signal(0);
         const container = setupDOM();
 
-        const handlers: Record<string, (e: Event) => void> = {
-            onInput: (e: Event) => {
-                const target = e.target as HTMLInputElement;
-                searchText.value = target.value;
-                charCount.value = target.value.length;
+        const handlers: Record<string, (e: unknown) => void> = {
+            onInput: (e: unknown) => {
+                // ADR-0047: el handler recibe el envelope — data.text.
+                const text = (e as { data?: { text?: string } })?.data?.text ?? "";
+                searchText.value = text;
+                charCount.value = text.length;
             },
             onFocus: () => {},
             onBlur: () => {},
@@ -139,11 +140,12 @@ describe("PoC 0.8.3 — Web text input", () => {
         const focusState = signal("not focused");
         const container = setupDOM();
 
-        const handlers: Record<string, (e: Event) => void> = {
-            onInput: (e: Event) => {
-                const target = e.target as HTMLInputElement;
-                searchText.value = target.value;
-                charCount.value = target.value.length;
+        const handlers: Record<string, (e: unknown) => void> = {
+            onInput: (e: unknown) => {
+                // ADR-0047: el handler recibe el envelope — data.text.
+                const text = (e as { data?: { text?: string } })?.data?.text ?? "";
+                searchText.value = text;
+                charCount.value = text.length;
             },
             onFocus: () => { focusState.value = "focused"; },
             onBlur: () => { focusState.value = "not focused"; },
@@ -181,11 +183,12 @@ describe("PoC 0.8.3 — Web text input", () => {
         const charCount = signal(0);
         const container = setupDOM();
 
-        const handlers: Record<string, (e: Event) => void> = {
-            onInput: (e: Event) => {
-                const target = e.target as HTMLInputElement;
-                searchText.value = target.value;
-                charCount.value = target.value.length;
+        const handlers: Record<string, (e: unknown) => void> = {
+            onInput: (e: unknown) => {
+                // ADR-0047: el handler recibe el envelope — data.text.
+                const text = (e as { data?: { text?: string } })?.data?.text ?? "";
+                searchText.value = text;
+                charCount.value = text.length;
             },
             onFocus: () => {},
             onBlur: () => {},

@@ -58,9 +58,10 @@ describe("text-input props (ADR-0021)", () => {
     });
 
     it("evento select → handler invocado al cambiar selección", () => {
+        // ADR-0047: el handler recibe el envelope — data {start,end}.
         let got: { s?: number; e?: number } = {};
         const app = ui`<text-input value="hola mundo" @select=${(e: any) => {
-            got = { s: e?.target?.selectionStart, e: e?.target?.selectionEnd };
+            got = { s: e?.data?.start, e: e?.data?.end };
         }}/>`;
         const c = render(app);
         const i = c.querySelector("input")!;

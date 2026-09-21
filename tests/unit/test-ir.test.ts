@@ -159,4 +159,44 @@ describe("strictStyles (R4.6)", () => {
         const styleOp = ops.find((op) => op.op === "update-style");
         expect(styleOp?.style).toEqual({ gap: 8, futureKey: 1 });
     });
+
+    // V14 — el modo estricto también valida VALORES (no solo claves):
+    // un valor no portable renderizaría en web y se ignoraría en Android.
+    it("valor no portable se elimina; los portables pasan", async () => {
+        const { createReconciler } = await import("../../src/reconciler/reconciler");
+        const { signal } = await import("@elurjs/core/signals");
+        const ops: { op: string; style?: Record<string, unknown> }[] = [];
+        const warns: string[] = [];
+        const origWarn = console.warn;
+        console.warn = (m: string) => warns.push(m);
+        try {
+            createReconciler({
+                strictStyles: true,
+                ir: {
+                    irVersion: IR_VERSION,
+                    root: {
+                        id: "root", type: "column",
+                        style: {
+                            width: "12em",          // unidad fuera del contrato (num|%|auto)
+                            height: "50%",          // portable ✓
+                            flexDirection: "row-reverse", // Yoga no lo mapea — no portable
+                            gap: 8,                 // ✓
+                            opacity: "mucho",       // num requerido
+                            rotate: 45,             // ✓
+                        } as never,
+                    },
+                    handlers: {},
+                },
+                signals: { s: signal(0) },
+                emit: (op) => ops.push(op as never),
+            });
+        } finally {
+            console.warn = origWarn;
+        }
+        const styleOp = ops.find((op) => op.op === "update-style");
+        expect(styleOp?.style).toEqual({ height: "50%", gap: 8, rotate: 45 });
+        expect(warns.filter((w) => w.includes("12em"))).toHaveLength(1);
+        expect(warns.filter((w) => w.includes("row-reverse"))).toHaveLength(1);
+        expect(warns.filter((w) => w.includes("mucho"))).toHaveLength(1);
+    });
 });

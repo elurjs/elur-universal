@@ -34,6 +34,7 @@ import type { DisplayOp } from "../../transport/format";
 import { DL_ABI_VERSION, encodeDisplayList } from "../../transport/format";
 import { IR_VERSION } from "../../ir/schema";
 import { NAV_STATE_VERSION } from "../../router/types";
+import { parseEnvelope } from "../../events";
 import { createMainThreadRunner, setWorkletRunner } from "../../animations/runner";
 
 // Tipo del host object nativo (lo provee el .cpp — no es código nuestro)
@@ -80,10 +81,36 @@ export interface RuntimeDescriptor {
     caps: HostCapabilities;
 }
 
+/**
+ * V13 — ciclo de vida de la sesión JS (el análogo DOM-free de la
+ * sesión nativa de JsThread). Transiciones:
+ *
+ *   init → active → suspended ⇄ active → closing → closed
+ *
+ * `init`: construido, globals aún no registrados.
+ * `active`: recibe emit/dispatchEvent normalmente.
+ * `suspended`: pausa el frame source (emit acumula sin programar
+ *   flush; resume() lo programa) — para background del host.
+ * `closing`/`closed`: emit y dispatchEvent son no-op contados en
+ *   metrics.droppedAfterClose — trabajo tardío nunca toca el bridge
+ *   ni re-enciende scheduling. close() además suelta globals y el
+ *   worklet runner: una segunda sesión sobre el mismo globalThis no
+ *   hereda handlers ni cbs de la anterior.
+ */
+export type SessionState =
+    "init" | "active" | "suspended" | "closing" | "closed";
+
 export interface EmbeddedHost {
     emit: (op: DisplayOp) => void;
     flush: () => void;
     dispatchEvent: (handlerName: string, payload?: string) => void;
+    /** Estado de sesión (V13) — ver SessionState. */
+    state: () => SessionState;
+    suspend: () => void;
+    resume: () => void;
+    /** Cierre idempotente: drop de pendientes, desinstala el runner y
+     *  borra los globals __elur_* — nada sobrevive a la sesión. */
+    close: () => void;
     /** Métricas del lane outbound (R2.5): profundidad, coalescencia, acks. */
     metrics: () => {
         depth: number;
@@ -96,6 +123,8 @@ export interface EmbeddedHost {
         emittedOps: number;
         /** Frames cuyo flush se difirió al próximo ack (backpressure). */
         deferredByAck: number;
+        /** Ops/eventos llegados tras close() — se descartan, se cuentan. */
+        droppedAfterClose: number;
     };
     /**
      * R7.3 — descriptor del contrato que este runtime publica: el host
@@ -180,12 +209,20 @@ export function createEmbeddedHost(
     let emittedOps = 0;
     let maxDepth = 0;
     let deferredByAck = 0;                         // frames diferidos por stall
+    let droppedAfterClose = 0;                     // trabajo tardío tras close
+    let sessionState: SessionState = "init";
 
     const bridge = (): NativeBridge | undefined =>
         (globalThis as { ElurBridge?: NativeBridge }).ElurBridge;
 
     const host: EmbeddedHost = {
         emit(op) {
+            // V13: trabajo tardío tras el cierre — se cuenta, nunca
+            // toca el bridge ni re-enciende el scheduling.
+            if (sessionState === "closing" || sessionState === "closed") {
+                droppedAfterClose++;
+                return;
+            }
             // Latest-wins por (op,id) en continuas (R2.4): merge in-place
             // — orden conservado, la op pendiente absorbe el valor nuevo.
             const key = mergeableKey(op);
@@ -216,7 +253,9 @@ export function createEmbeddedHost(
             // requestFrame postea un callback de Choreographer (__elur_frame)
             // y todas las ops acumuladas viajan en UN flush por frame.
             // Sin frame source (bridge legacy o test) se cae al microtask.
-            if (!flushScheduled) {
+            // Suspended: acumula sin programar — resume() programa el
+            // flush (V13: sesión en background no consume frames).
+            if (!flushScheduled && sessionState !== "suspended") {
                 flushScheduled = true;
                 const b = bridge();
                 if (b?.requestFrame) {
@@ -248,6 +287,15 @@ export function createEmbeddedHost(
             }
         },
         dispatchEvent(handlerName, payload) {
+            // V13: controles de sesión reservados — el host los invoca
+            // desde el ciclo de vida nativo (onPause/onResume/onDestroy).
+            if (handlerName === "__elur_suspend") { host.suspend(); return; }
+            if (handlerName === "__elur_resume") { host.resume(); return; }
+            if (handlerName === "__elur_close") { host.close(); return; }
+            if (sessionState === "closing" || sessionState === "closed") {
+                droppedAfterClose++;
+                return;
+            }
             // R2.3: ack de commit aplicado por el host (main thread).
             if (handlerName === "__elur_commit_ack") {
                 const n = parseInt(String(payload), 10);
@@ -281,7 +329,43 @@ export function createEmbeddedHost(
                 return;
             }
             const fn = handlers[handlerName];
-            if (fn) fn(payload);
+            if (fn) {
+                // ADR-0047: los eventos de app llegan como envelope JSON
+                // {v,event,origin,ts,data} — el handler recibe el envelope
+                // tipado, igual que en web. Payloads sin sobre (handlers
+                // __elur_* de plataforma, bridge legacy) pasan en crudo.
+                const env = payload !== undefined ? parseEnvelope(payload) : null;
+                fn(env ?? payload);
+            }
+        },
+        state: () => sessionState,
+        suspend() {
+            if (sessionState === "active") sessionState = "suspended";
+        },
+        resume() {
+            if (sessionState !== "suspended") return;
+            sessionState = "active";
+            // Ops acumuladas durante la suspensión salen en un flush —
+            // el estado final nunca se pierde por estar en background.
+            if (pending.length > 0) host.flush();
+        },
+        close() {
+            if (sessionState === "closing" || sessionState === "closed") return;
+            sessionState = "closing";
+            pending = [];
+            pendingKeys.clear();
+            barrier = 0;
+            flushScheduled = false;
+            frameCbs = [];
+            // El runner y los globals son de ESTA sesión — sin limpiarlos
+            // una segunda sesión (mismo globalThis) heredaría handlers y
+            // callbacks del muerto.
+            setWorkletRunner(undefined);
+            const g = globalThis as Record<string, unknown>;
+            delete g.__elurCallHandler;
+            delete g.__elurCallHandlerWithString;
+            delete g.__elurFlush;
+            sessionState = "closed";
         },
         // R2.5 — métricas del lane outbound, exportables al cerrar sesión.
         metrics: () => ({
@@ -294,6 +378,7 @@ export function createEmbeddedHost(
             droppedContinuous,
             emittedOps,
             deferredByAck,
+            droppedAfterClose,
         }),
         versions: () => {
             const b = bridge();
@@ -348,6 +433,10 @@ export function createEmbeddedHost(
         name: string, value: string,
     ) => host.dispatchEvent(name, value);
     (globalThis as Record<string, unknown>).__elurFlush = () => host.flush();
+
+    // init → active: globals registrados y runner instalado — la sesión
+    // ya puede recibir emit/dispatchEvent.
+    sessionState = "active";
 
     return host;
 }

@@ -1,0 +1,80 @@
+// src/events.ts — CONTRATO DOM-free del envelope de evento (V14, ADR-0047).
+//
+// Toda entrega de evento a la app usa la MISMA forma en todas las
+// plataformas: el backend normaliza el evento nativo (DOM Event en web,
+// strings sueltos en Android) a EventEnvelope ANTES de invocar el
+// handler. La app nunca ve `e.target.value` ni parsea "true"/"3,5" —
+// `ev.data` ya es el payload tipado del vocabulario.
+//
+// DOM-free: este módulo es puro — corre en QuickJS/Hermes.
+
+/** Versión del contrato de eventos — bump si cambia la forma. */
+export const EVENT_CONTRACT_VERSION = 1;
+
+/** Origen declarado del evento (V14): gesto/IME real vs. aplicación
+ *  programática. Los backends lo rellenan honestamente — un setText
+ *  programático suprimido no llega, un SeekBar.fromUser=false sí lo
+ *  declara. */
+export type EventOrigin = "user" | "program";
+
+/** Payload tipado por vocabulario de evento. `composing` refleja
+ *  composición IME en curso (InputEvent.isComposing en web; spans
+ *  SPAN_COMPOSING en Android) — la app decide si tratar el texto como
+ *  provisional. */
+export interface EventDataMap {
+    press: Record<string, never>;
+    /** `text` siempre presente; `progress` solo en sliders (range). */
+    input: { text: string; progress?: number; composing: boolean };
+    change: { checked: boolean };
+    scroll: { y: number; vh: number };
+    select: { start: number; end: number };
+    focus: Record<string, never>;
+    blur: Record<string, never>;
+}
+
+export type EventName = keyof EventDataMap;
+
+/** Envelope uniforme — la única forma que recibe un handler de app. */
+export interface EventEnvelope<E extends EventName = EventName> {
+    v: number;
+    event: E;
+    origin: EventOrigin;
+    /** Reloj del host en ms (no del engine) — comparable entre eventos. */
+    ts: number;
+    data: EventDataMap[E];
+}
+
+/** Construye el envelope — los backends lo usan al despachar. */
+export function makeEnvelope<E extends EventName>(
+    event: E,
+    origin: EventOrigin,
+    data: EventDataMap[E],
+    ts: number,
+): EventEnvelope<E> {
+    return { v: EVENT_CONTRACT_VERSION, event, origin, ts, data };
+}
+
+/** Parsea un envelope serializado (Android lo envía como JSON por el
+ *  bridge). Devuelve null si la forma no es la del contrato — el caller
+ *  decide el fallback (payload legacy sin sobre). Fail-closed: exige
+ *  los 5 campos del contrato, no un subconjunto — un envelope sin
+ *  `origin` declarado no es admisible (la app no puede distinguir
+ *  gesto real de mutación programática). */
+export function parseEnvelope(json: string): EventEnvelope | null {
+    if (typeof json !== "string" || json.charCodeAt(0) !== 0x7b /* { */) {
+        return null;
+    }
+    try {
+        const o = JSON.parse(json) as Partial<EventEnvelope> | null;
+        if (o && o.v === EVENT_CONTRACT_VERSION &&
+            typeof o.event === "string" &&
+            (o.origin === "user" || o.origin === "program") &&
+            typeof o.ts === "number" &&
+            typeof o.data === "object" && o.data !== null) {
+            return o as EventEnvelope;
+        }
+        return null;
+    } catch {
+        return null;
+    }
+}

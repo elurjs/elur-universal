@@ -15,7 +15,7 @@ describe("counter app (tracer bullet)", () => {
             container,
             ir: app.document,
             signals: app.signals,
-            handlers: app.handlers as Record<string, (e: Event) => void>,
+            handlers: app.handlers,
         });
 
         // Estado inicial: "Contador: 0" — `as="h1"` materializa tag semántico

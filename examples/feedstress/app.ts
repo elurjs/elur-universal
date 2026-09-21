@@ -43,18 +43,16 @@ function makeItem(id: number): Item {
 
 const items = signal<Item[]>(Array.from({ length: 600 }, (_, i) => makeItem(i)));
 
-// ── Scroll → virtualización (ADR-0033) ────────────────────────────────
-// El evento "scroll" del scroll-view entrega {y, vh} en unidades
-// lógicas en ambas plataformas (web: scrollTop/clientHeight; Android:
-// px/density en JSON). La ventana la calcula el reconciler — la app solo
-// alimenta scrollFeed y lo reusa para las stats.
+// ── Scroll → virtualización (ADR-0033/0047) ───────────────────────────
+// El evento "scroll" llega como EventEnvelope — ev.data = {y, vh} en
+// unidades lógicas, idéntico en web y Android. La ventana la calcula el
+// reconciler — la app solo alimenta scrollFeed y lo reusa para stats.
 
 const scrollFeed = signal({ y: 0, vh: 0 });
 const scrollEv = signal(0);
 const onScrollNode = (e?: unknown) => {
-    const p = (typeof e === "string" ? JSON.parse(e) : e) as
-        { y?: number; vh?: number } | undefined;
-    scrollFeed.value = { y: p?.y ?? 0, vh: p?.vh ?? 0 };
+    const d = (e as { data?: { y?: number; vh?: number } } | undefined)?.data;
+    scrollFeed.value = { y: d?.y ?? 0, vh: d?.vh ?? 0 };
     scrollEv.value++;
 };
 

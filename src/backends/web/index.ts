@@ -15,6 +15,7 @@ import { type Signal } from "@elurjs/core/signals";
 import { composeTransformCss, TRANSFORM_STYLE_KEYS } from "../../ir/schema";
 import type { IRDocument, ListItemFactory, Style } from "../../ir/schema";
 import { type DisplayOp, type IdMap, type TransitionSpec } from "../../transport/format";
+import { makeEnvelope, type EventDataMap, type EventName } from "../../events";
 import { createDisplayListBatcher } from "./batcher";
 import { createReconciler } from "../../reconciler/reconciler";
 
@@ -24,7 +25,7 @@ export interface RenderOptions {
     container: HTMLElement;
     ir: IRDocument;
     signals?: Record<string, Signal<unknown>>;
-    handlers?: Record<string, (e: Event) => void>;
+    handlers?: Record<string, (e?: unknown) => void>;
     /** Funciones extractoras de keys para listas keyed */
     keyFns?: Record<string, (item: any) => string>;
     /** ADR-0037 — factories de repeat() por id (IR serializable). */
@@ -62,7 +63,7 @@ export function renderIR(options: RenderOptions) {
     // Batcher: recibe ops del reconciler y las aplica al DOM
     const ctx: DomApplyCtx = {
         elementMap,
-        handlers: handlerRegistry as Record<string, (e: Event) => void>,
+        handlers: handlerRegistry as Record<string, (e?: unknown) => void>,
         container,
         listeners,
     };
@@ -126,7 +127,7 @@ export function createWebApplier(
 ) {
     const elementMap = new Map<number, HTMLElement>();
     const listeners: ListenerRegistry = new Map();
-    const ctx: DomApplyCtx = { elementMap, handlers: handlers as Record<string, (e: Event) => void>, container, listeners };
+    const ctx: DomApplyCtx = { elementMap, handlers: handlers as Record<string, (e?: unknown) => void>, container, listeners };
     const batcher = createDisplayListBatcher((op) => applyDomOp(op, ctx));
     return {
         emit: (op: DisplayOp) => batcher.emit(op),
@@ -410,6 +411,41 @@ function mapEvent(event: string): string {
     return map[event] ?? event;
 }
 
+/** ADR-0047 — extrae el payload tipado del DOM hacia el envelope.
+ *  `el` es la fuente de verdad (el Event puede faltar en el reporte
+ *  inicial de scroll). */
+function pickEventData(
+    event: string,
+    el: HTMLElement,
+    e?: Event,
+): EventDataMap[EventName] {
+    const input = el as HTMLInputElement;
+    switch (event) {
+        case "scroll":
+            return { y: el.scrollTop, vh: el.clientHeight };
+        case "input":
+            return {
+                text: input.value ?? "",
+                // Slider (type=range) reporta además progress numérico —
+                // misma clave que el SeekBar de Android.
+                ...(input.type === "range"
+                    ? { progress: Number(input.value) }
+                    : {}),
+                // Composición IME en curso — el dato es provisional.
+                composing: (e as InputEvent | undefined)?.isComposing ?? false,
+            };
+        case "change":
+            return { checked: input.checked === true };
+        case "select":
+            return {
+                start: input.selectionStart ?? 0,
+                end: input.selectionEnd ?? 0,
+            };
+        default:
+            return {};
+    }
+}
+
 // Shell kind=tabs → <nav> con un <button> por tab (semántico).
 // Tab click → handlers["__elur_tab:<id>"] (ScreenHost lo registra → setTab).
 /** Materialización del shell tabs (V09 — ÚNICA para mount e hydrate):
@@ -418,7 +454,7 @@ function mapEvent(event: string): string {
 function materializeShell(
     el: HTMLElement,
     def: { kind?: string; tabs?: Array<{ id: string; label: string }> },
-    handlers: Record<string, (e: Event) => void>,
+    handlers: Record<string, (e?: unknown) => void>,
 ) {
     if (def.kind !== "tabs" || !def.tabs) return;
     el.style.display = "flex";
@@ -638,7 +674,7 @@ function applyStyle(el: HTMLElement, style: Style): void {
 /** Registro real de listeners por (nodo, evento universal) — R2.2/F13:
  *  detach-event y delete-node deben poder llamar removeEventListener con
  *  la función exacta; sin el registro el listener quedaba vivo. */
-export type ListenerRegistry = Map<number, Map<string, { domEvent: string; fn: (e: Event) => void }>>;
+export type ListenerRegistry = Map<number, Map<string, { domEvent: string; fn: (e?: unknown) => void }>>;
 
 /** Contexto del aplicador DOM único (V09): mount e hidratación corren el
  *  MISMO switch — `adopt` decide create-vs-adopt en create-node (la
@@ -650,7 +686,7 @@ export type ListenerRegistry = Map<number, Map<string, { domEvent: string; fn: (
  *  height) se aplican igual en ambos modos — son el contrato Yoga. */
 export type DomApplyCtx = {
     elementMap: Map<number, HTMLElement>;
-    handlers: Record<string, (e: Event) => void>;
+    handlers: Record<string, (e?: unknown) => void>;
     container: HTMLElement;
     idMap?: IdMap;
     listeners?: ListenerRegistry;
@@ -949,24 +985,22 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                     // desconectaría.
                     const prev = listeners?.get(op.id)?.get(op.event);
                     if (prev) el.removeEventListener(prev.domEvent, prev.fn);
-                    // ADR-0033: el evento "scroll" entrega payload
-                    // normalizado {y, vh} en unidades lógicas (CSS px en
-                    // web), no el Event DOM — el reconciler es DOM-free.
-                    let fn = handler;
-                    if (op.event === "scroll") {
-                        const report = () => handler({
-                            y: el.scrollTop, vh: el.clientHeight,
-                        } as unknown as Event);
-                        fn = report;
-                        el.addEventListener(domEvent, report);
-                        // Viewport inicial: el reconciler arranca con
-                        // vh=0 (ventana mínima) — el primer reporte la
-                        // expande. Microtask para no reentrar en el
-                        // apply del flush en curso.
-                        queueMicrotask(report);
-                    } else {
-                        el.addEventListener(domEvent, handler);
-                    }
+                    // ADR-0047: TODA entrega pasa por el envelope
+                    // normalizado — la app recibe {v,event,origin,ts,data}
+                    // igual que en Android; nunca el Event DOM crudo.
+                    // origin:"user" — un set programático no dispara el
+                    // listener DOM.
+                    const fn = (e?: unknown) => handler(makeEnvelope(
+                        op.event as EventName,
+                        "user",
+                        pickEventData(op.event, el, e as Event | undefined),
+                        Date.now(),
+                    ));
+                    el.addEventListener(domEvent, fn as EventListener);
+                    // Viewport inicial: el reconciler arranca con vh=0
+                    // (ventana mínima) — el primer reporte la expande.
+                    // Microtask para no reentrar en el apply en curso.
+                    if (op.event === "scroll") queueMicrotask(() => fn());
                     let perNode = listeners?.get(op.id);
                     if (!perNode) {
                         perNode = new Map();

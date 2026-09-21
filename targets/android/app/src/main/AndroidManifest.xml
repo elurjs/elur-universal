@@ -15,6 +15,12 @@
             android:exported="true"
             android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|fontScale|keyboard|keyboardHidden|navigation"
+            android:windowSoftInputMode="adjustResize"
+            <!-- V13: adjustResize — el IME encoge el contenedor, el
+                 layout listener reporta el viewport reducido a Yoga y
+                 la app recoloca el contenido sobre el teclado. Sin el
+                 flag el sistema hace pan: la ventana se desplaza sin
+                 resize y el árbol nunca se entera del teclado. -->
         >
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

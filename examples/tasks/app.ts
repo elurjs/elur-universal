@@ -1,7 +1,7 @@
 // Elur Tasks Pro — app real MVP: lista keyed (repeat), text-input,
 // switch por fila, tabs (pendientes/hechas) + stack detail.
-// Mismo source en web y Android; el payload de eventos difiere por
-// plataforma (web=Event, android=string) → helpers textOf/boolOf.
+// Mismo source en web y Android: los handlers reciben EventEnvelope
+// (ADR-0047) — ev.data tipado, sin ramas por plataforma.
 
 import { signal, computed } from "@elurjs/core/signals";
 import { ui, repeat } from "../../src/ir/ui";
@@ -18,12 +18,14 @@ const tasks = signal<Task[]>([
 ]);
 let nextId = 5;
 
+import type { EventEnvelope } from "../../src/events";
+
+// ADR-0047: el envelope es uniforme — data tipado por vocabulario,
+// sin parseos por plataforma.
 const textOf = (e: unknown): string =>
-    typeof e === "string" ? e : ((e as { target?: { value?: string } })?.target?.value ?? "");
+    (e as EventEnvelope<"input"> | undefined)?.data?.text ?? "";
 const boolOf = (e: unknown): boolean =>
-    typeof e === "string"
-        ? e === "true"
-        : !!(e as { target?: { checked?: boolean } })?.target?.checked;
+    (e as EventEnvelope<"change"> | undefined)?.data?.checked === true;
 
 function toggleTask(id: number, done: boolean) {
     tasks.value = tasks.value.map((t) => (t.id === id ? { ...t, done } : t));

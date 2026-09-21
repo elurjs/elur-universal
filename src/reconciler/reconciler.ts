@@ -14,6 +14,7 @@ import { EVENT_DEFAULT_CLASS } from "../ir/events";
 import {
     IR_VERSION,
     STRICT_FLEXBOX_KEYS,
+    validateStyleValue,
     type Binding, type IRDocument, type IRNode, type ListItemFactory,
     type Style,
 } from "../ir/schema";
@@ -219,10 +220,18 @@ function emitStyle(
 ): void {
     if (ctx.strictStyles) {
         for (const key of Object.keys(style)) {
-            if (!STRICT_FLEXBOX_KEYS.has(key)) {
+            const badKey = !STRICT_FLEXBOX_KEYS.has(key);
+            // V14: también el VALOR — una dimensión "12em" o un enum
+            // fuera del set portátil renderizaría en web y se ignoraría
+            // en Android silenciosamente.
+            const badValue = !badKey && !validateStyleValue(key, style[key]);
+            if (badKey || badValue) {
                 if (typeof console !== "undefined" && console.warn) {
                     console.warn(
-                        `[elur] strictStyles: clave '${key}' fuera del vocabulario — eliminada (nodo ${id})`,
+                        `[elur] strictStyles: ${badKey
+                            ? `clave '${key}' fuera del vocabulario`
+                            : `valor '${style[key]}' no portable para '${key}'`
+                        } — eliminada (nodo ${id})`,
                     );
                 }
                 delete style[key];

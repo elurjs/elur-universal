@@ -86,7 +86,7 @@ export async function hydrateUniversal(opts: HydrateOptions): Promise<void> {
     // hydrated() gatea las transiciones nav durante el replay.
     const applyCtx: DomApplyCtx = {
         elementMap,
-        handlers: handlers as Record<string, (e: Event) => void>,
+        handlers,
         container,
         listeners: new Map(),
         adopt: true,

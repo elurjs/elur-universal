@@ -316,3 +316,62 @@ describe("R7.3 — superficie de versiones del runtime", () => {
         }
     });
 });
+
+describe("V13 — sesión embebida: init/active/suspended/closing/closed", () => {
+    it("arranca en active; emit tras close es no-op contado", () => {
+        const bridge = makeBridge();
+        const host = createEmbeddedHost({});
+        expect(host.state()).toBe("active");
+
+        host.close();
+        expect(host.state()).toBe("closed");
+        host.close();   // idempotente
+        expect(host.state()).toBe("closed");
+
+        host.emit({ op: "create-node", id: 1, type: "row" });
+        host.dispatchEvent("h1", "{}");
+        expect(host.metrics().droppedAfterClose).toBe(2);
+        expect(bridge.flushCalls).toHaveLength(0);
+    });
+
+    it("close borra los globals __elur_* — sin herencia entre sesiones", () => {
+        const g = globalThis as Record<string, unknown>;
+        makeBridge();
+        const host = createEmbeddedHost({});
+        expect(g.__elurCallHandler).toBeDefined();
+        host.close();
+        expect(g.__elurCallHandler).toBeUndefined();
+        expect(g.__elurCallHandlerWithString).toBeUndefined();
+        expect(g.__elurFlush).toBeUndefined();
+    });
+
+    it("suspended pausa el frame source; resume vacía lo acumulado", () => {
+        const bridge = makeBridge();
+        const host = createEmbeddedHost({});
+        host.suspend();
+        expect(host.state()).toBe("suspended");
+
+        host.emit({ op: "update-text", id: 1, value: "en background" });
+        expect(bridge.frameRequests).toBe(0);   // sin frames en background
+        expect(bridge.flushCalls).toHaveLength(0);
+
+        host.resume();
+        expect(host.state()).toBe("active");
+        // resume() flush directo — el estado pendiente no se pierde.
+        expect(bridge.flushCalls).toHaveLength(1);
+        expect(bridge.flushCalls[0].ops[0]).toMatchObject({
+            op: "update-text", value: "en background",
+        });
+    });
+
+    it("__elur_suspend/resume/close via dispatchEvent (ciclo de vida nativo)", () => {
+        makeBridge();
+        const host = createEmbeddedHost({});
+        host.dispatchEvent("__elur_suspend");
+        expect(host.state()).toBe("suspended");
+        host.dispatchEvent("__elur_resume");
+        expect(host.state()).toBe("active");
+        host.dispatchEvent("__elur_close");
+        expect(host.state()).toBe("closed");
+    });
+});

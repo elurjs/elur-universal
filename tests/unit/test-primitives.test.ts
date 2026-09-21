@@ -23,7 +23,10 @@ describe("primitivas switch/slider/image", () => {
 
         sw.checked = true;
         sw.dispatchEvent(new Event("change", { bubbles: true }));
-        expect((got as Event).type).toBe("change");
+        // ADR-0047: el handler recibe el envelope, no el Event DOM.
+        const env = got as { event: string; data: { checked: boolean } };
+        expect(env.event).toBe("change");
+        expect(env.data.checked).toBe(true);
     });
 
     it("slider → input[type=range], input dispara handler", () => {
@@ -41,7 +44,10 @@ describe("primitivas switch/slider/image", () => {
 
         sl.value = "75";
         sl.dispatchEvent(new Event("input", { bubbles: true }));
-        expect((got as Event).type).toBe("input");
+        // ADR-0047: envelope uniforme — slider reporta progress numérico.
+        const env = got as { event: string; data: { progress?: number } };
+        expect(env.event).toBe("input");
+        expect(env.data.progress).toBe(75);
     });
 
     it("image → img con src", () => {

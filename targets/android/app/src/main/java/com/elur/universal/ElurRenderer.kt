@@ -409,10 +409,11 @@ class ElurRenderer(
      * invocations and after applyDisplayList.
      */
     fun scheduleFrameCallback() {
-        if (!frameCallbackScheduled) {
-            frameCallbackScheduled = true
-            Choreographer.getInstance().postFrameCallback(frameCallback)
-        }
+        // V13: un schedule post-destroy no registra callback — el frame
+        // huérfano re-entraría a JS sobre un runtime cerrado.
+        if (destroyed || frameCallbackScheduled) return
+        frameCallbackScheduled = true
+        Choreographer.getInstance().postFrameCallback(frameCallback)
     }
 
     // ADR-0025: worklet frame source. ElurBridge.requestFrame() pide UN
@@ -427,7 +428,8 @@ class ElurRenderer(
         // viven en main — posteamos el registro; el tick vuelve a JS via
         // callHandler/flushPending (posteados por el bridge).
         container.post {
-            if (workletFrameRequested) return@post
+            // V13: post-destroy no registra frame ni re-entra a JS.
+            if (destroyed || workletFrameRequested) return@post
             workletFrameRequested = true
             Choreographer.getInstance().postFrameCallback {
                 workletFrameRequested = false
@@ -577,7 +579,11 @@ class ElurRenderer(
     }
 
     fun getViewCount(): Int = views.size
-    fun getYogaCount(): Int = views.size
+
+    // V13: NO exponer "yogaCount" devolviendo views.size — el registro
+    // real es g_nodes en elurYoga.cpp (hilo JS). Una lectura síncrona
+    // desde main sería data race; la métrica honesta sería un post
+    // generation-guarded al JsThread — se añade cuando haya consumidor.
 
     // ADR-0026: el callback C++ corre en el hilo JS — las ops aplican
     // Views en main. El post mantiene orden FIFO entre frames.
@@ -1062,9 +1068,12 @@ class ElurRenderer(
                                 // unidades lógicas (px/density).
                                 fun reportScroll() {
                                     val h = scrollHandlers[id] ?: return
-                                    bridge.callHandlerWithStringCoalesced(
+                                    callEventHandler(
                                             h,
-                                            "{\"y\":${scrollY / density},\"vh\":${height / density}}"
+                                            "scroll",
+                                            "user",
+                                            "{\"y\":${scrollY / density},\"vh\":${height / density}}",
+                                            true
                                     )
                                 }
                                 viewTreeObserver.addOnGlobalLayoutListener {
@@ -1210,7 +1219,15 @@ class ElurRenderer(
                     // Guard contra loop: solo actualizar si el valor es diferente
                     val et = view as? EditText
                     if (et != null && et.text.toString() != value.toString()) {
+                        // V14: origen programático — el watcher de input
+                        // lee el tag y reporta origin:"program" (la app
+                        // puede distinguir un eco de una escritura real).
+                        // Se preserva el tag previo: un restore fijo
+                        // pisaría cualquier otro uso del tag.
+                        val prevTag = et.tag
+                        et.tag = "elur-program"
                         et.setText(value.toString())
+                        et.tag = prevTag
                     }
                     // slider: value = progreso
                     (view as? android.widget.SeekBar)?.progress =
@@ -1312,6 +1329,14 @@ class ElurRenderer(
                     view.importantForAccessibility =
                             if (value.toString() == "false") View.IMPORTANT_FOR_ACCESSIBILITY_NO
                             else View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                }
+                "as" -> {
+                    // V14: semántica portable — web hace swap de tag real
+                    // (h1→<h1>); en Android el equivalente es heading
+                    // para TalkBack/lectores (API 28+, compat via
+                    // ViewCompat para <28).
+                    val heading = value.toString().matches(Regex("h[1-6]"))
+                    androidx.core.view.ViewCompat.setAccessibilityHeading(view, heading)
                 }
                 "shell" -> materializeShell(value)
                 "animate" ->
@@ -1823,13 +1848,24 @@ class ElurRenderer(
     }
 
     /**
-     * ADR-0034: `continuous` = la clase de entrega del evento (viaja en la op attach-event, ABI v4)
-     * — los payloads string de eventos continuos se despachan coalescidos latest-wins por frame;
-     * los discretos garantizan cada invocación.
+     * ADR-0034/0047: `continuous` = la clase de entrega del evento (viaja en la op attach-event,
+     * ABI v4) — los continuos se despachan coalescidos latest-wins; los discretos garantizan cada
+     * invocación. V14: TODA entrega es un envelope `{v,event,origin,ts,data}` — el handler JS
+     * recibe la misma forma que en web. `dataJson` es JSON ya serializado del payload tipado del
+     * evento.
      */
-    private fun callEventHandler(handler: String, payload: String, continuous: Boolean) {
-        if (continuous) bridge.callHandlerWithStringCoalesced(handler, payload)
-        else bridge.callHandlerWithString(handler, payload)
+    private fun callEventHandler(
+            handler: String,
+            event: String,
+            origin: String,
+            dataJson: String,
+            continuous: Boolean
+    ) {
+        val env =
+                "{\"v\":1,\"event\":\"$event\",\"origin\":\"$origin\"," +
+                        "\"ts\":${android.os.SystemClock.uptimeMillis()},\"data\":$dataJson}"
+        if (continuous) bridge.callHandlerWithStringCoalesced(handler, env)
+        else bridge.callHandlerWithString(handler, env)
     }
 
     private fun attachEvent(id: Int, event: String, handler: String, continuous: Boolean = false) {
@@ -1840,7 +1876,7 @@ class ElurRenderer(
                 if (view != null) {
                     view.isClickable = true
                     view.setOnClickListener {
-                        bridge.callHandler(handler)
+                        callEventHandler(handler, "press", "user", "{}", continuous)
                         scheduleFrameCallback()
                     }
                 }
@@ -1855,13 +1891,20 @@ class ElurRenderer(
                                         progress: Int,
                                         fromUser: Boolean
                                 ) {
-                                    if (fromUser) {
-                                        bridge.callHandlerWithStringCoalesced(
-                                                handler,
-                                                progress.toString()
-                                        )
-                                        scheduleFrameCallback()
-                                    }
+                                    // V14: la clase de entrega la declara
+                                    // el binding (continuous), no el tipo
+                                    // de widget — y el origen viaja en el
+                                    // envelope (fromUser honesto).
+                                    callEventHandler(
+                                            handler,
+                                            "input",
+                                            if (fromUser) "user" else "program",
+                                            "{\"text\":\"$progress\"," +
+                                                    "\"progress\":$progress," +
+                                                    "\"composing\":false}",
+                                            continuous
+                                    )
+                                    scheduleFrameCallback()
                                 }
                                 override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
                                 override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
@@ -1870,6 +1913,9 @@ class ElurRenderer(
                     return
                 }
                 val et = views[id] as? EditText ?: return
+                // V14: re-attach retira el watcher ANTERIOR — dos watchers
+                // sobre el mismo EditText duplicarían cada entrega.
+                inputWatchers.remove(id)?.let { et.removeTextChangedListener(it) }
                 // R2.2: el watcher se guarda para poder retirarlo en
                 // detachEvent — un listener anónimo sin referencia no se
                 // puede desconectar y seguiría emitiendo tras el detach.
@@ -1888,14 +1934,26 @@ class ElurRenderer(
                                     count: Int
                             ) {}
                             override fun afterTextChanged(s: android.text.Editable?) {
-                                // afterTextChanged = composition committed (IME-safe)
                                 val value = s?.toString() ?: ""
-                                // Guard contra loop: no re-disparar si el cambio vino de
-                                // updateProps
-                                if (et.tag == "elur-text-input") {
-                                    callEventHandler(handler, value, continuous)
-                                    scheduleFrameCallback()
-                                }
+                                // Composición IME en curso: spans con
+                                // SPAN_COMPOSING marcan el tramo
+                                // provisional (el dato no está confirmado).
+                                val composing =
+                                        s != null &&
+                                                android.view.inputmethod.BaseInputConnection
+                                                        .getComposingSpanStart(s) >= 0
+                                // Origen honesto (V14): updateProps marca
+                                // el tag "elur-program" durante setText.
+                                val origin = if (et.tag == "elur-program") "program" else "user"
+                                callEventHandler(
+                                        handler,
+                                        "input",
+                                        origin,
+                                        "{\"text\":${org.json.JSONObject.quote(value)}," +
+                                                "\"composing\":$composing}",
+                                        continuous
+                                )
+                                scheduleFrameCallback()
                             }
                         }
                 inputWatchers[id] = watcher
@@ -1904,14 +1962,26 @@ class ElurRenderer(
             "change" -> {
                 val sw = views[id] as? android.widget.Switch ?: return
                 sw.setOnCheckedChangeListener { _, isChecked ->
-                    callEventHandler(handler, isChecked.toString(), continuous)
+                    callEventHandler(
+                            handler,
+                            "change",
+                            "user",
+                            "{\"checked\":$isChecked}",
+                            continuous
+                    )
                     scheduleFrameCallback()
                 }
             }
             "select" -> {
-                // ADR-0021: selección de texto → payload "start,end"
-                (views[id] as? ElurEditText)?.onSelect = { payload ->
-                    callEventHandler(handler, payload, continuous)
+                // ADR-0021/0047: selección de texto → data {start,end}
+                (views[id] as? ElurEditText)?.onSelect = { selStart, selEnd ->
+                    callEventHandler(
+                            handler,
+                            "select",
+                            "user",
+                            "{\"start\":$selStart,\"end\":$selEnd}",
+                            continuous
+                    )
                     scheduleFrameCallback()
                 }
             }
@@ -1921,8 +1991,9 @@ class ElurRenderer(
                 focusHandlers[id] = handler to (existing?.second)
                 v.setOnFocusChangeListener { _, hasFocus ->
                     val (focusH, blurH) = focusHandlers[id] ?: (null to null)
-                    if (hasFocus) focusH?.let { bridge.callHandler(it) }
-                    else blurH?.let { bridge.callHandler(it) }
+                    if (hasFocus)
+                            focusH?.let { callEventHandler(it, "focus", "user", "{}", continuous) }
+                    else blurH?.let { callEventHandler(it, "blur", "user", "{}", continuous) }
                     scheduleFrameCallback()
                 }
             }
@@ -1932,8 +2003,9 @@ class ElurRenderer(
                 focusHandlers[id] = (existing?.first) to handler
                 v.setOnFocusChangeListener { _, hasFocus ->
                     val (focusH, blurH) = focusHandlers[id] ?: (null to null)
-                    if (hasFocus) focusH?.let { bridge.callHandler(it) }
-                    else blurH?.let { bridge.callHandler(it) }
+                    if (hasFocus)
+                            focusH?.let { callEventHandler(it, "focus", "user", "{}", continuous) }
+                    else blurH?.let { callEventHandler(it, "blur", "user", "{}", continuous) }
                     scheduleFrameCallback()
                 }
             }
@@ -1946,20 +2018,46 @@ class ElurRenderer(
                 val sv = views[id] as? android.widget.ScrollView
                 if (sv != null && sv.height > 0) {
                     val d = sv.context.resources.displayMetrics.density
-                    bridge.callHandlerWithStringCoalesced(
+                    callEventHandler(
                             handler,
-                            "{\"y\":${sv.scrollY / d},\"vh\":${sv.height / d}}"
+                            "scroll",
+                            "user",
+                            "{\"y\":${sv.scrollY / d},\"vh\":${sv.height / d}}",
+                            true
                     )
                 }
             }
         }
     }
 
+    /**
+     * V14: detach cubre TODO el vocabulario — cada attach guarda una referencia retirable; un
+     * detach sin efecto es una fuga (el listener seguiría emitiendo a un handler desconectado).
+     * Idempotente: detacher dos veces no lanza.
+     */
     private fun detachEvent(id: Int, event: String) {
         when (event) {
             "press" -> {
                 handlers.remove(id)
                 views[id]?.setOnClickListener(null)
+            }
+            "input" -> {
+                inputWatchers.remove(id)?.let { w ->
+                    (views[id] as? EditText)?.removeTextChangedListener(w)
+                }
+                (views[id] as? android.widget.SeekBar)?.setOnSeekBarChangeListener(null)
+            }
+            "change" -> (views[id] as? android.widget.Switch)?.setOnCheckedChangeListener(null)
+            "select" -> (views[id] as? ElurEditText)?.onSelect = null
+            "focus", "blur" -> {
+                val pair = focusHandlers[id]
+                if (pair != null) {
+                    val next = if (event == "focus") null to pair.second else pair.first to null
+                    if (next.first == null && next.second == null) {
+                        focusHandlers.remove(id)
+                        views[id]?.setOnFocusChangeListener(null)
+                    } else focusHandlers[id] = next
+                }
             }
             "scroll" -> scrollHandlers.remove(id)
         }
@@ -1981,10 +2079,16 @@ class ElurRenderer(
             }
         }
 
+        // V13: toda referencia por nodo se purga — listeners, watchers,
+        // medidas y scroll handlers no sobreviven al delete (un mapa que
+        // solo crece retiene el View y re-emite sobre un id muerto).
+        inputWatchers.remove(id)?.let { w -> (view as? EditText)?.removeTextChangedListener(w) }
         views.remove(id)
         handlers.remove(id)
         focusHandlers.remove(id)
-        inputWatchers.remove(id)
+        scrollHandlers.remove(id)
+        textTransforms.remove(id)
+        measuredIds.remove(id)
         // V11: si el nodo esperaba una imagen remota, su waiter sale YA —
         // no retener el View hasta que el fetch termine (la entrega además
         // comprueba views[wid] === wview por si la carrera ya pasó).
