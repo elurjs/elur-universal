@@ -89,8 +89,12 @@ export async function renderUniversalBody(opts: {
     shellId?: string;
     /** Loader de módulos (kit: native import; tests: fake). */
     importer?: (path: string) => Promise<unknown>;
-    /** Request entrante — para page.data.ts loaders (kit). */
-    request?: { headers?: { get(name: string): string | null } };
+    /** Request entrante — para page.data.ts loaders (kit) y
+     *  cancelación del render si el cliente aborta (R3.6). */
+    request?: {
+        headers?: { get(name: string): string | null };
+        signal?: { aborted: boolean };
+    };
 }): Promise<RenderUniversalBodyResult> {
     const importer = opts.importer ?? ((p: string) => import(/* @vite-ignore */ p));
     const shells = opts.shells ?? [];
@@ -120,96 +124,109 @@ export async function renderUniversalBody(opts: {
     const emit = (op: DisplayOp) => { ops.push(op); };
     const handlers: Record<string, (e?: unknown) => void> = {};
 
-    // Secuencia idéntica a screen-host: shell primero (id=1).
-    const idMap = createIdMap();
-    const shellId = toId(idMap, `shell-${shellKey}`);
-    const shellDef = shells.find((s) => s.id === shellKey);
-    emit({ op: "create-node", id: shellId, type: "shell" });
-    if (shellDef) {
-        emit({ op: "update-props", id: shellId, changedProps: { shell: shellDef } });
-    }
-    emit({ op: "insert-child", parentId: 0, childId: shellId, index: 0 });
+    // R3.6: cancelación ligada al Request — si el cliente colgó mid-await
+    // el render restante es trabajo muerto; se corta y se dispone.
+    const aborted = () => opts.request?.signal?.aborted === true;
 
-    // Loader data (kit page.data.ts) + layouts (kit layout.ts universal).
-    let data: unknown;
-    let result: UIResult | null = null;
-    const meta = record?.meta as
-        | { dataPath?: string; layouts?: string[] }
-        | undefined;
+    try {
+        // Secuencia idéntica a screen-host: shell primero (id=1).
+        const idMap = createIdMap();
+        const shellId = toId(idMap, `shell-${shellKey}`);
+        const shellDef = shells.find((s) => s.id === shellKey);
+        emit({ op: "create-node", id: shellId, type: "shell" });
+        if (shellDef) {
+            emit({ op: "update-props", id: shellId, changedProps: { shell: shellDef } });
+        }
+        emit({ op: "insert-child", parentId: 0, childId: shellId, index: 0 });
 
-    if (record?.component) {
-        const mod = (await record.component()) as UniversalPageModule;
-        if (typeof mod.default !== "function") return { kind: "kit" };
-        // UNA invocación de la factory por render (F11): cuando hay
-        // dataPath el loader corre PRIMERO y la factory recibe data real
-        // desde el inicio — antes un probe sin data + re-run la invocaban
-        // dos veces (trabajo y side-effects duplicados).
-        // Coste aceptado: una página KIT con dataPath ejecuta su loader
-        // aquí y otra vez en el render de kit — se detecta por el tipo
-        // de retorno solo tras invocar la factory.
-        if (meta?.dataPath) {
-            const dmod = (await importer(meta.dataPath)) as {
-                load?: (a: unknown) => Promise<unknown>;
-            };
-            if (dmod.load) {
-                data = await dmod.load({
-                    params: top.match.params,
-                    searchParams: new URLSearchParams(top.match.url.split("?")[1] ?? ""),
-                    request: opts.request,
+        // Loader data (kit page.data.ts) + layouts (kit layout.ts universal).
+        let data: unknown;
+        let result: UIResult | null = null;
+        const meta = record?.meta as
+            | { dataPath?: string; layouts?: string[] }
+            | undefined;
+
+        if (record?.component) {
+            const mod = (await record.component()) as UniversalPageModule;
+            if (typeof mod.default !== "function") return { kind: "kit" };
+            if (aborted()) return { kind: "not-found" };
+            // UNA invocación de la factory por render (F11): cuando hay
+            // dataPath el loader corre PRIMERO y la factory recibe data real
+            // desde el inicio — antes un probe sin data + re-run la invocaban
+            // dos veces (trabajo y side-effects duplicados).
+            // Coste aceptado: una página KIT con dataPath ejecuta su loader
+            // aquí y otra vez en el render de kit — se detecta por el tipo
+            // de retorno solo tras invocar la factory.
+            if (meta?.dataPath) {
+                const dmod = (await importer(meta.dataPath)) as {
+                    load?: (a: unknown) => Promise<unknown>;
+                };
+                if (dmod.load) {
+                    data = await dmod.load({
+                        params: top.match.params,
+                        searchParams: new URLSearchParams(top.match.url.split("?")[1] ?? ""),
+                        request: opts.request,
+                    });
+                }
+            }
+            if (aborted()) return { kind: "not-found" };
+            // ctx incluye searchParams además de query: las páginas kit lo
+            // consumen — así una factory kit llega a retornar su template
+            // (y delegar) en vez de romper antes de la detección.
+            result = await mod.default({
+                params: top.match.params,
+                query: top.match.query,
+                data,
+                searchParams: new URLSearchParams(
+                    top.match.url.split("?")[1] ?? ""),
+                router,
+            } as UniversalPageProps);
+            if (result != null && !isUIResult(result)) return { kind: "kit" };
+            // Kit compone layouts de dentro hacia fuera: el último del array
+            // envuelve primero la página → layouts[0] queda más externo.
+            const layoutPaths = meta?.layouts ?? [];
+            for (let i = layoutPaths.length - 1; i >= 0; i--) {
+                const lmod = (await importer(layoutPaths[i])) as UniversalLayoutModule;
+                if (lmod.default && result) {
+                    result = lmod.default({ children: result, data });
+                }
+            }
+        }
+
+        if (result) {
+            for (const [n, fn] of Object.entries(result.handlers)) handlers[n] = fn;
+            // El root auto-id usa idMap.size ANTES del reconcile (mismo
+            // cálculo que screen-host — la captura post-hoc rompe el id).
+            const reconciler = createReconciler({
+                ir: result.document,
+                signals: result.signals,
+                emit,
+                idMap,
+                idPrefix: top.id + ":",
+                handlers,
+                keyFns: result.keyFns,
+            });
+            try {
+                const rootId = reconciler.rootId;
+                if (rootId >= 0) {
+                    emit({ op: "insert-child", parentId: shellId, childId: rootId, index: stack.length - 1 });
+                }
+                // ADR-0032: payload nav autoritativo — el SSR conoce el stack real.
+                emit({
+                    op: "nav-replace", shellId: shellKey, fromId: "", toId: top.id,
+                    depth: stack.length, v: NAV_STATE_VERSION,
+                    stack: stack.map((e) => e.id),
                 });
+            } finally {
+                reconciler.dispose();
             }
         }
-        // ctx incluye searchParams además de query: las páginas kit lo
-        // consumen — así una factory kit llega a retornar su template
-        // (y delegar) en vez de romper antes de la detección.
-        result = await mod.default({
-            params: top.match.params,
-            query: top.match.query,
-            data,
-            searchParams: new URLSearchParams(
-                top.match.url.split("?")[1] ?? ""),
-            router,
-        } as UniversalPageProps);
-        if (result != null && !isUIResult(result)) return { kind: "kit" };
-        // Kit compone layouts de dentro hacia fuera: el último del array
-        // envuelve primero la página → layouts[0] queda más externo.
-        const layoutPaths = meta?.layouts ?? [];
-        for (let i = layoutPaths.length - 1; i >= 0; i--) {
-            const lmod = (await importer(layoutPaths[i])) as UniversalLayoutModule;
-            if (lmod.default && result) {
-                result = lmod.default({ children: result, data });
-            }
-        }
+
+        for (const op of ops) app.apply(op);
+        return { kind: "ok", body: app.serialize(shellId), nav, data };
+    } finally {
+        // R3.6: dispose incondicional — un throw de factory/loader/importer
+        // ya no fuga el router (suscripciones y effects de la request).
+        router.dispose();
     }
-
-    if (result) {
-        for (const [n, fn] of Object.entries(result.handlers)) handlers[n] = fn;
-        // El root auto-id usa idMap.size ANTES del reconcile (mismo
-        // cálculo que screen-host — la captura post-hoc rompe el id).
-        const reconciler = createReconciler({
-            ir: result.document,
-            signals: result.signals,
-            emit,
-            idMap,
-            idPrefix: top.id + ":",
-            handlers,
-            keyFns: result.keyFns,
-        });
-        const rootId = reconciler.rootId;
-        if (rootId >= 0) {
-            emit({ op: "insert-child", parentId: shellId, childId: rootId, index: stack.length - 1 });
-        }
-        // ADR-0032: payload nav autoritativo — el SSR conoce el stack real.
-        emit({
-            op: "nav-replace", shellId: shellKey, fromId: "", toId: top.id,
-            depth: stack.length, v: NAV_STATE_VERSION,
-            stack: stack.map((e) => e.id),
-        });
-        reconciler.dispose();
-    }
-
-    for (const op of ops) app.apply(op);
-    router.dispose();
-
-    return { kind: "ok", body: app.serialize(shellId), nav, data };
 }

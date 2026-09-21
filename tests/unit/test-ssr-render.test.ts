@@ -151,6 +151,41 @@ describe("SSR universal render", () => {
         expect(r.body.match(/data-elur-type="row"/g)?.length).toBe(2);
     });
 
+    it("request abortada → not-found sin invocar la factory (R3.6)", async () => {
+        let called = 0;
+        const abortRoutes: RouteRecord[] = [{
+            path: "/",
+            shell: "main",
+            component: async () => ({
+                default: () => { called++; return ui`<column />`; },
+            }),
+        }];
+        const res = await renderUniversalBody({
+            url: "/", routes: abortRoutes, shells,
+            request: { signal: { aborted: true } },
+        });
+        expect(res.kind).toBe("not-found");
+        expect(called).toBe(0);
+    });
+
+    it("factory que lanza no contamina la siguiente request (R3.6 try/finally)", async () => {
+        const boomRoutes: RouteRecord[] = [{
+            path: "/boom", shell: "main",
+            component: async () => ({
+                default: () => { throw new Error("boom"); },
+            }),
+        }];
+        await expect(renderUniversalBody({
+            url: "/boom", routes: boomRoutes, shells,
+        })).rejects.toThrow("boom");
+        // La request siguiente renderiza limpio — el router de la
+        // request fallida quedó dispuesto en el finally.
+        const res = await renderUniversalBody({
+            url: "/", routes: routes(), shells,
+        });
+        expect(res.kind).toBe("ok");
+    });
+
     it("redirect → 302 y not-found sin match", async () => {
         const guarded: RouteRecord[] = [
             { path: "/", component: async () => ({ default: () => ui`<text>x</text>` }) },
