@@ -839,14 +839,22 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
             const maxY = Math.max(0, rawItems.length * rowH - f.vh);
             const atEdge = f.y <= 0 || f.y >= maxY - rowH;
             let targetY = f.y;
-            if (streaming && !atEdge && ady > Math.max(f.vh, rowH * 4)) {
-                // En fling: aplicar como mucho una ventana cada 150ms,
-                // posicionada ~120ms por delante (prefetch por velocidad).
-                if (nowMs - lastApplyAt < 150) return;
-                targetY = Math.min(maxY, Math.max(0, f.y + velocity * 120));
+            let targetVh = f.vh;
+            if (streaming && !atEdge && ady > Math.max(f.vh * 0.4, rowH * 4)) {
+                // En fling: aplicar como mucho una ventana cada 100ms. La
+                // ventana cubre el rango CONTINUO viewport→predicho (lead
+                // acotado a 2.5×vh): predecir solo el destino dejaría el
+                // viewport actual sin montar durante todo el fling. Umbral
+                // 0.4·vh — un fling real mueve ~200-600dp por evento
+                // coalesced; exigir un viewport entero lo haría inalcanzable.
+                if (nowMs - lastApplyAt < 100) return;
+                const cap = f.vh * 2.5;
+                const lead = Math.max(-cap, Math.min(cap, velocity * 120));
+                targetY = Math.min(f.y, f.y + lead);
+                targetVh = Math.abs(lead) + f.vh;
             }
             lastApplyAt = nowMs;
-            const w = virtualWindow(rawItems.length, targetY, f.vh, rowH, overscan);
+            const w = virtualWindow(rawItems.length, targetY, targetVh, rowH, overscan);
             wStart = w.start;
             view = rawItems.slice(w.start, w.end);
         }

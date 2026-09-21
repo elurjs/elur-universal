@@ -1057,11 +1057,11 @@ class ElurRenderer(
     private var transitionOverlay: View? = null
 
     /**
-     * Transición de navegación (ADR-0013): patrón slide+parallax estándar de Android. Push: la
-     * entrante desliza ENCIMA desde la derecha con elevación (sombra) mientras la saliente
-     * retrocede en parallax (−30%) y se atenúa debajo — sin hueco entre ambas. Pop: la saliente
-     * sale encima hacia la derecha revelando la entrante, que regresa desde −30% con el dim
-     * inverso. La saliente ya está detached cuando la op llega.
+     * Transición de navegación (ADR-0013): crossfade rápido — la entrante funde sobre la saliente
+     * (montada debajo a alpha completo, sin corte espacial). En pop la saliente funde hacia fuera
+     * encima con un leve drift a la derecha para direccionalidad y la entrante regresa desde alpha
+     * 0.85. Sin slide ni parallax: una pantalla a media posición parecía un modal roto; el fundido
+     * es el patrón fade-through de Material. La saliente ya está detached cuando la op llega.
      */
     private fun applyNavTransition(isPush: Boolean) {
         val top =
@@ -1071,11 +1071,8 @@ class ElurRenderer(
         val w =
                 if (container.width > 0) container.width.toFloat()
                 else container.resources.displayMetrics.widthPixels.toFloat()
-        val dur = 300L
+        val dur = 200L
         val interp = android.view.animation.DecelerateInterpolator()
-        val density = container.resources.displayMetrics.density
-        val parallax = -0.30f * w
-        val elev = 8f * density
 
         // Overlay stale de una transición anterior — barrer antes de
         // montar la nueva (un endAction perdido no debe dejarlo fijo).
@@ -1089,54 +1086,48 @@ class ElurRenderer(
         val outgoing = detachedScreen
         detachedScreen = null
 
-        // Entrante: push entra por la derecha elevada (sombra sobre la
-        // saliente); pop se revela desde el parallax −30% con dim inverso.
-        top.translationX = if (isPush) w else parallax
-        top.elevation = if (isPush) elev else 0f
-        if (!isPush) top.alpha = 0.9f
-        top.animate()
-                .translationX(0f)
-                .alpha(1f)
-                .setDuration(dur)
-                .setInterpolator(interp)
-                .withEndAction { top.elevation = 0f }
-                .start()
+        if (outgoing == null || outgoing === top || outgoing.parent != null) {
+            // Sin saliente disponible: fundido simple de la entrante.
+            top.alpha = 0f
+            top.animate().alpha(1f).setDuration(dur).setInterpolator(interp).start()
+            return
+        }
 
-        if (outgoing != null && outgoing !== top && outgoing.parent == null) {
+        outgoing.translationX = 0f
+        outgoing.alpha = 1f
+        if (isPush) {
+            // Debajo de la entrante — queda a alpha completo mientras la
+            // entrante funde encima; se retira al terminar.
+            val idx = container.indexOfChild(top)
+            container.addView(outgoing, if (idx >= 0) idx else 0)
+        } else {
+            // Encima — funde hacia fuera revelando la entrante.
+            container.addView(outgoing)
+        }
+        transitionOverlay = outgoing
+        val removeOutgoing = {
+            if (outgoing.parent === container) container.removeView(outgoing)
             outgoing.translationX = 0f
             outgoing.alpha = 1f
-            val idx = container.indexOfChild(top)
-            if (isPush) container.addView(outgoing, if (idx >= 0) idx else 0)
-            else container.addView(outgoing)
-            transitionOverlay = outgoing
-            val removeOutgoing = {
-                if (outgoing.parent === container) container.removeView(outgoing)
-                outgoing.translationX = 0f
-                outgoing.alpha = 1f
-                if (transitionOverlay === outgoing) transitionOverlay = null
-            }
-            if (isPush) {
-                // Debajo: parallax −30% + dim — queda cubierta por la
-                // entrante; se retira al terminar (o por el fallback).
-                outgoing.animate()
-                        .translationX(parallax)
-                        .alpha(0.8f)
-                        .setDuration(dur)
-                        .setInterpolator(interp)
-                        .withEndAction { removeOutgoing() }
-                        .start()
-                container.postDelayed({ removeOutgoing() }, dur + 300)
-            } else {
-                // Encima: sale hacia la derecha.
-                outgoing.elevation = elev
-                outgoing.animate()
-                        .translationX(w)
-                        .setDuration(dur)
-                        .setInterpolator(interp)
-                        .withEndAction { removeOutgoing() }
-                        .start()
-                container.postDelayed({ removeOutgoing() }, dur + 300)
-            }
+            if (transitionOverlay === outgoing) transitionOverlay = null
+        }
+
+        if (isPush) {
+            top.alpha = 0f
+            top.animate().alpha(1f).setDuration(dur).setInterpolator(interp).start()
+            container.postDelayed({ removeOutgoing() }, dur + 100)
+        } else {
+            top.alpha = 0.85f
+            top.animate().alpha(1f).setDuration(dur).setInterpolator(interp).start()
+            outgoing.animate()
+                    .alpha(0f)
+                    .translationX(0.08f * w)
+                    .setDuration(dur)
+                    .setInterpolator(interp)
+                    .withEndAction { removeOutgoing() }
+                    .start()
+            // Fallback: un endAction perdido no debe dejar el overlay fijo.
+            container.postDelayed({ removeOutgoing() }, dur + 300)
         }
     }
 
