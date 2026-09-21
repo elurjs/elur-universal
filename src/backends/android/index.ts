@@ -44,9 +44,41 @@ interface NativeBridge {
     flushOps?(frame: number, ops: DisplayOp[]): void;
     /** ADR-0025: postea un frame callback nativo → __elur_frame. */
     requestFrame?(): void;
+    /**
+     * Identidad del motor DECLARADA por el host al registrar el bridge
+     * (ADR-0041): "quickjs-ng" | "hermes" | … El runtime nunca la
+     * infiere del global (la heurística HermesInternal informaba
+     * "quickjs" bajo cualquier engine sin el global — p.ej. Bun/JSC).
+     */
+    engine?: string;
 }
 
 declare const ElurBridge: NativeBridge;
+
+/**
+ * Capacidades del host object declaradas por presencia de método —
+ * nunca asumidas (ADR-0041). Un host sin flushBinary solo tiene el
+ * carril JSON; sin requestFrame el batching cae al microtask.
+ */
+export interface HostCapabilities {
+    flushJson: boolean;
+    flushBinary: boolean;
+    flushOps: boolean;
+    requestFrame: boolean;
+}
+
+/**
+ * Descriptor explícito del runtime embebido (ADR-0041): lo que el
+ * host dice ser y lo que expone. `engine` viene del bridge (o del
+ * opts del composition root); las caps se leen del bridge real.
+ */
+export interface RuntimeDescriptor {
+    ir: number;
+    dlAbi: number;
+    nav: number;
+    engine: string;
+    caps: HostCapabilities;
+}
 
 export interface EmbeddedHost {
     emit: (op: DisplayOp) => void;
@@ -66,17 +98,13 @@ export interface EmbeddedHost {
         deferredByAck: number;
     };
     /**
-     * R7.3 — versiones del contrato que este runtime publica: el host
-     * nativo las consulta en diagnóstico (un mismatch de ABI ya falla
-     * ruidoso en el decoder; esto las hace VISIBLES antes del fallo).
-     * `engine` se detecta por HermesInternal (solo Hermes lo expone).
+     * R7.3 — descriptor del contrato que este runtime publica: el host
+     * nativo lo consulta en diagnóstico (un mismatch de ABI ya falla
+     * ruidoso en el decoder; esto lo hace VISIBLE antes del fallo).
+     * `engine` lo declara el host (bridge.engine o opts) — "unknown"
+     * cuando ninguno lo declara (ADR-0041).
      */
-    versions: () => {
-        ir: number;
-        dlAbi: number;
-        nav: number;
-        engine: string;
-    };
+    versions: () => RuntimeDescriptor;
 }
 
 /** Cota del lane outbound (R2.4/V04): al alcanzarla se hace commit
@@ -124,9 +152,12 @@ function mergeInto(prev: DisplayOp, next: DisplayOp): void {
 /**
  * Crea el host embebido: batching por frame + dispatch de handlers.
  * `handlers` es el registro de la app (nombre → función JS).
+ * `opts.engine` declara el motor cuando el host object no lo expone
+ * (tests, bridge legacy) — tiene prioridad sobre `bridge.engine`.
  */
 export function createEmbeddedHost(
     handlers: Record<string, (e?: unknown) => void>,
+    opts?: { engine?: string },
 ): EmbeddedHost {
     let pending: DisplayOp[] = [];
     let frame = 0;
@@ -264,25 +295,36 @@ export function createEmbeddedHost(
             emittedOps,
             deferredByAck,
         }),
-        versions: () => ({
-            ir: IR_VERSION,
-            dlAbi: DL_ABI_VERSION,
-            nav: NAV_STATE_VERSION,
-            engine:
-                typeof (globalThis as { HermesInternal?: unknown })
-                    .HermesInternal !== "undefined"
-                    ? "hermes"
-                    : "quickjs",
-        }),
+        versions: () => {
+            const b = bridge();
+            return {
+                ir: IR_VERSION,
+                dlAbi: DL_ABI_VERSION,
+                nav: NAV_STATE_VERSION,
+                // ADR-0041: identidad declarada, nunca inferida —
+                // "unknown" es una respuesta honesta cuando el host
+                // no declara (heurística ausente ≠ quickjs).
+                engine: opts?.engine ?? b?.engine ?? "unknown",
+                caps: {
+                    flushJson: typeof b?.flush === "function",
+                    flushBinary: typeof b?.flushBinary === "function",
+                    flushOps: typeof b?.flushOps === "function",
+                    requestFrame: typeof b?.requestFrame === "function",
+                },
+            };
+        },
     };
 
     // R7.3: publicación en diagnóstico — una línea al boot, visible en
     // logcat junto a las versiones que el host declara de su lado.
     if (typeof console !== "undefined" && console.log) {
         const v = host.versions();
+        const caps = Object.keys(v.caps)
+            .filter((k) => v.caps[k as keyof HostCapabilities])
+            .join(",");
         console.log(
-            `[elur] runtime versions: ir=${v.ir} dlAbi=${v.dlAbi} ` +
-            `nav=${v.nav} engine=${v.engine}`,
+            `[elur] runtime: ir=${v.ir} dlAbi=${v.dlAbi} nav=${v.nav} ` +
+            `engine=${v.engine} caps=${caps || "none"}`,
         );
     }
 

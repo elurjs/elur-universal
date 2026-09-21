@@ -343,6 +343,8 @@ static void register_host_objects(jsi::Runtime& rt) {
         jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "encodeOps"), 2, js_elur_encode_ops));
     elurBridge.setProperty(rt, "requestFrame",
         jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "requestFrame"), 0, js_elur_request_frame));
+    // ADR-0041: el host declara el motor — el runtime JS no lo infiere.
+    elurBridge.setProperty(rt, "engine", jsi::String::createFromAscii(rt, "hermes"));
     rt.global().setProperty(rt, "ElurBridge", elurBridge);
     rt.global().setProperty(rt, "setImmediate",
         jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "setImmediate"), 1, js_set_immediate));

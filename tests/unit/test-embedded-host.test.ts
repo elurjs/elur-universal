@@ -217,7 +217,9 @@ describe("R3.4 — contrato de APIs del runtime embebido", () => {
         // puede leer estos nombres del host object. Un acceso fuera del
         // contrato (typo, API nueva sin declarar) lanza — el runtime no
         // depende de APIs extra del host.
-        const declared = new Set(["flushOps", "flushBinary", "flush", "requestFrame"]);
+        // ADR-0041: `engine` es la declaración de identidad del host —
+        // parte del contrato declarado desde V15.
+        const declared = new Set(["flushOps", "flushBinary", "flush", "requestFrame", "engine"]);
         const inner = makeBridge();
         const strict = new Proxy(inner, {
             get(t, p) {
@@ -257,7 +259,7 @@ describe("R3.4 — contrato de APIs del runtime embebido", () => {
 });
 
 describe("R7.3 — superficie de versiones del runtime", () => {
-    it("versions() publica ir/dlAbi/nav/engine del contrato vigente", async () => {
+    it("versions() publica ir/dlAbi/nav del contrato vigente", async () => {
         const { createEmbeddedHost } = await import("../../src/backends/android");
         const { IR_VERSION } = await import("../../src/ir/schema");
         const { DL_ABI_VERSION } = await import("../../src/transport/format");
@@ -267,8 +269,50 @@ describe("R7.3 — superficie de versiones del runtime", () => {
         expect(v.ir).toBe(IR_VERSION);
         expect(v.dlAbi).toBe(DL_ABI_VERSION);
         expect(v.nav).toBe(NAV_STATE_VERSION);
-        // jsdom/node no tiene HermesInternal → quickjs (detección por
-        // ausencia del global de Hermes).
-        expect(v.engine).toBe("quickjs");
+    });
+
+    it("V15: engine no se infiere del global — sin declaración es 'unknown'", async () => {
+        const { createEmbeddedHost } = await import("../../src/backends/android");
+        // vitest no expone ElurBridge ni declara engine: la respuesta
+        // honesta es "unknown", no "quickjs" (la heurística HermesInternal
+        // mentía bajo cualquier engine sin ese global — Bun/JSC/etc.).
+        const v = createEmbeddedHost({}).versions();
+        expect(v.engine).toBe("unknown");
+        expect(v.caps).toEqual({
+            flushJson: false,
+            flushBinary: false,
+            flushOps: false,
+            requestFrame: false,
+        });
+    });
+
+    it("V15: engine declarado por opts tiene prioridad", async () => {
+        const { createEmbeddedHost } = await import("../../src/backends/android");
+        expect(createEmbeddedHost({}, { engine: "hermes" }).versions().engine)
+            .toBe("hermes");
+        expect(createEmbeddedHost({}, { engine: "quickjs-ng" }).versions().engine)
+            .toBe("quickjs-ng");
+    });
+
+    it("V15: engine declarado por el bridge se publica tal cual", async () => {
+        const { createEmbeddedHost } = await import("../../src/backends/android");
+        const g = globalThis as {
+            ElurBridge?: {
+                flush(json: string): void;
+                flushBinary?(b: ArrayBuffer): void;
+                engine?: string;
+            };
+        };
+        g.ElurBridge = { flush: () => { }, engine: "quickjs-ng" };
+        try {
+            const v = createEmbeddedHost({}).versions();
+            expect(v.engine).toBe("quickjs-ng");
+            // caps se leen del bridge real — flush presente, resto no.
+            expect(v.caps.flushJson).toBe(true);
+            expect(v.caps.flushBinary).toBe(false);
+            expect(v.caps.requestFrame).toBe(false);
+        } finally {
+            delete g.ElurBridge;
+        }
     });
 });

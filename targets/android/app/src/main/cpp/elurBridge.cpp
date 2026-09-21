@@ -268,6 +268,9 @@ Java_com_elur_universal_ElurBridge_nativeInit(JNIEnv* env, jobject thiz,
         JS_NewCFunction(g_ctx, js_elur_encode_ops, "encodeOps", 2));
     JS_SetPropertyStr(g_ctx, elurBridge, "requestFrame",
         JS_NewCFunction(g_ctx, js_elur_request_frame, "requestFrame", 0));
+    // ADR-0041: el host declara el motor — el runtime JS no lo infiere.
+    JS_SetPropertyStr(g_ctx, elurBridge, "engine",
+        JS_NewString(g_ctx, "quickjs-ng"));
     JS_SetPropertyStr(g_ctx, global_obj, "ElurBridge", elurBridge);
     JS_FreeValue(g_ctx, global_obj);
 
