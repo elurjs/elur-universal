@@ -585,12 +585,20 @@ class ElurRenderer(
                     val styleJson = String(jsonBytes, Charsets.UTF_8)
                     val styleObj = JSONObject(styleJson)
                     val styleMap = mutableMapOf<String, Any>()
+                    var affectsMeasure = false
                     val keys = styleObj.keys()
                     while (keys.hasNext()) {
                         val key = keys.next()
                         styleMap[key] = styleObj.get(key)
+                        if (!affectsMeasure && TEXT_MEASURE_KEYS.contains(key)) {
+                            affectsMeasure = true
+                        }
                     }
                     updateStyle(id, styleMap)
+                    // R4.5: tipografía invalida la medida de la hoja —
+                    // fontSize vía update-style quedaba con geometría
+                    // obsoleta (solo update-text/props re-medían).
+                    if (affectsMeasure) dirtyLeaves.add(id)
                 }
                 4 -> { // OP_UPDATE_PROPS
                     val id = buf.getInt()
@@ -763,12 +771,17 @@ class ElurRenderer(
                 "update-style" -> {
                     val styleObj = op.getJSONObject("style")
                     val styleMap = mutableMapOf<String, Any>()
+                    var affectsMeasure = false
                     val keys = styleObj.keys()
                     while (keys.hasNext()) {
                         val key = keys.next()
                         styleMap[key] = styleObj.get(key)
+                        if (!affectsMeasure && TEXT_MEASURE_KEYS.contains(key)) {
+                            affectsMeasure = true
+                        }
                     }
                     updateStyle(op.getInt("id"), styleMap)
+                    if (affectsMeasure) dirtyLeaves.add(op.getInt("id"))
                 }
                 "insert-child" -> {
                     insertChild(op.getInt("parentId"), op.getInt("childId"), op.getInt("index"))
@@ -1790,3 +1803,21 @@ class ElurRenderer(
         }
     }
 }
+
+/**
+ * R4.5 — claves de style que cambian la medida de una hoja de texto (espejo de StyleKey
+ * tipográficas en src/ir/schema.ts). Un update-style que las toca marca la hoja para re-medida;
+ * color/fondo no miden.
+ */
+private val TEXT_MEASURE_KEYS =
+        setOf(
+                "fontSize",
+                "fontWeight",
+                "lineHeight",
+                "fontFamily",
+                "fontStyle",
+                "letterSpacing",
+                "textTransform",
+                "textAlign",
+                "textDecoration"
+        )
