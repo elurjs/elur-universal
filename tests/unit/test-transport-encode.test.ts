@@ -16,6 +16,7 @@ function makeReader(buf: ArrayBuffer) {
         u8: () => view.getUint8(pos++),
         u16: () => { const v = view.getUint16(pos, false); pos += 2; return v; },
         i32: () => { const v = view.getInt32(pos, false); pos += 4; return v; },
+        f64: () => { const v = view.getFloat64(pos, false); pos += 8; return v; },
         str16() {
             const len = this.u16();
             const bytes = new Uint8Array(buf, pos, len);
@@ -31,13 +32,13 @@ function makeReader(buf: ArrayBuffer) {
     };
 }
 
-describe("encodeDisplayList (ABI v3)", () => {
-    it("header ABI v4: magic EL + abiVersion + flags + frame + opCount", () => {
+describe("encodeDisplayList (ABI v5)", () => {
+    it("header ABI v5: magic EL + abiVersion + flags + frame + opCount", () => {
         const buf = encodeDisplayList({ frame: 7, ops: [] });
         const r = makeReader(buf);
         expect(r.u8()).toBe(0x45);            // 'E'
         expect(r.u8()).toBe(0x4c);            // 'L'
-        expect(r.u8()).toBe(DL_ABI_VERSION);  // 4
+        expect(r.u8()).toBe(DL_ABI_VERSION);  // 5
         expect(r.u8()).toBe(0);               // flags
         expect(r.i32()).toBe(7);              // frame
         expect(r.i32()).toBe(0);              // opCount
@@ -48,7 +49,11 @@ describe("encodeDisplayList (ABI v3)", () => {
         const ops: DisplayOp[] = [
             { op: "create-node", id: 1, type: "column" },
             { op: "update-text", id: 5, value: "Héllo 🌍" },
-            { op: "update-style", id: 1, style: { gap: 12, padding: 16 } },
+            {
+                op: "update-style", id: 1,
+                // v5: num + str + null (retirada de parte de transform)
+                style: { gap: 12, flexDirection: "row", translateX: null } as never,
+            },
             { op: "update-props", id: 2, changedProps: { placeholder: "a…b" } },
             { op: "insert-child", parentId: 1, childId: 2, index: 0 },
             { op: "remove-child", parentId: 1, childId: 2 },
@@ -78,7 +83,14 @@ describe("encodeDisplayList (ABI v3)", () => {
         expect(r.u8()).toBe(1); expect(r.i32()).toBe(1); expect(r.str16()).toBe("column");
         expect(r.u8()).toBe(2); expect(r.i32()).toBe(5); expect(r.str32()).toBe("Héllo 🌍");
         expect(r.u8()).toBe(3); expect(r.i32()).toBe(1);
-        expect(JSON.parse(r.str32())).toEqual({ gap: 12, padding: 16 });
+        // ABI v5 (ADR-0050): i32 count + [str16 key · u8 tag · payload]
+        expect(r.i32()).toBe(3);                              // 3 entradas
+        expect(r.str16()).toBe("gap");
+        expect(r.u8()).toBe(0); expect(r.f64()).toBe(12);     // tag num
+        expect(r.str16()).toBe("flexDirection");
+        expect(r.u8()).toBe(1); expect(r.str16()).toBe("row"); // tag str
+        expect(r.str16()).toBe("translateX");
+        expect(r.u8()).toBe(2);                               // tag null
         expect(r.u8()).toBe(4); expect(r.i32()).toBe(2);
         expect(JSON.parse(r.str32())).toEqual({ placeholder: "a…b" });
         expect(r.u8()).toBe(5);

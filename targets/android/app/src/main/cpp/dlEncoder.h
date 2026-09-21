@@ -22,7 +22,7 @@ enum class DLOp : uint8_t {
     SetPlatformViewVisible = 16, Layout = 17,
 };
 
-constexpr uint8_t DL_ABI_VERSION = 4;  // ADR-0034: attach-event lleva u8 class
+constexpr uint8_t DL_ABI_VERSION = 5;  // ADR-0050: update-style tipado (sin JSON)
 constexpr uint8_t DL_MAGIC_HI = 0x45;  // 'E'
 constexpr uint8_t DL_MAGIC_LO = 0x4c;  // 'L'
 
@@ -46,6 +46,14 @@ public:
         uint32_t u;
         std::memcpy(&u, &v, 4);
         i32(static_cast<int32_t>(u));
+    }
+    // f64 big-endian (ABI v5 — payload numérico de update-style).
+    void f64(double v) {
+        uint64_t u;
+        std::memcpy(&u, &v, 8);
+        for (int i = 7; i >= 0; i--) {
+            bytes.push_back(static_cast<uint8_t>((u >> (i * 8)) & 0xff));
+        }
     }
     void str16(const std::string& s) {
         u16(static_cast<uint32_t>(s.size()));

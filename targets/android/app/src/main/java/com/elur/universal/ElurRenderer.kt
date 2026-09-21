@@ -140,10 +140,15 @@ class ElurRenderer(
         imageExecutor.shutdownNow()
         imageInFlight.clear()
         imageCache.evictAll()
+        lastMeasures.clear()
     }
 
     private fun ackCommit(frame: Int) {
         if (destroyed) return
+        // V12: frames host-initiated (layout de re-medida/resize) llevan
+        // id ≤0 — no son commits de JS y no deben ack-earse (un ack con
+        // id 0/negativo sería ruido para el contador lastAcked del lane).
+        if (frame <= 0) return
         try {
             bridge.callHandlerWithString("__elur_commit_ack", frame.toString())
         } catch (_: Exception) {
@@ -206,9 +211,25 @@ class ElurRenderer(
                     buf.getInt()
                     skipStr16(buf)
                 }
-                2, 3, 4 -> {
+                2, 4 -> {
                     buf.getInt()
                     skipStr32(buf)
+                }
+                3 -> {
+                    // ABI v5 (ADR-0050): i32 id · i32 count ·
+                    // entry[str16 key · u8 tag · f64|str16|∅]
+                    buf.getInt()
+                    val count = buf.getInt()
+                    require(count >= 0) { "update-style count=$count" }
+                    for (e in 0 until count) {
+                        skipStr16(buf)
+                        when (buf.get().toInt() and 0xFF) {
+                            0 -> buf.getDouble()
+                            1 -> skipStr16(buf)
+                            2 -> {} // null — sin payload
+                            else -> throw IllegalArgumentException("update-style: tag desconocido")
+                        }
+                    }
                 }
                 5, 7 -> {
                     buf.getInt()
@@ -353,10 +374,24 @@ class ElurRenderer(
     // así que el bloqueo no puede deadlockear; timeout como cinturón.
     // `views` es ConcurrentHashMap (único acceso cross-thread).
     // Packs: (measuredWidth << 32) | measuredHeight
+    /**
+     * V12: timeouts de medida observables — un await agotado ya no devuelve 0 silencioso (hoja
+     * medida a cero = contenido invisible sin rastro). Se cuenta y se devuelve la última medida
+     * conocida del nodo (stale > cero: layout aproximado en vez de vacío).
+     */
+    @Volatile
+    var measureTimeouts = 0
+        private set
+    @Volatile
+    var measureCalls = 0
+        private set
+    private val lastMeasures = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+
     @Keep
     fun measureNode(id: Int, w: Float, wMode: Int, h: Float, hMode: Int): Long {
         val view = views[id] ?: return 0L
-        if (view === container) return 0L
+        if (view === container || destroyed) return 0L
+        measureCalls++
         // R4.5: el set de hojas medidas se descubre aquí — solo nodos con
         // MeasureFunc (texto, input, imagen…) llegan a este callback.
         measuredIds.add(id)
@@ -370,22 +405,43 @@ class ElurRenderer(
                 }
         fun doMeasure(): Long {
             view.measure(spec(w, wMode), spec(h, hMode))
-            return (view.measuredWidth.toLong() shl 32) or
-                    (view.measuredHeight.toLong() and 0xffffffffL)
+            val packed =
+                    (view.measuredWidth.toLong() shl 32) or
+                            (view.measuredHeight.toLong() and 0xffffffffL)
+            lastMeasures[id] = packed
+            return packed
         }
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
             return doMeasure()
         }
         val latch = java.util.concurrent.CountDownLatch(1)
         var packed = 0L
-        mainHandler.post {
-            try {
-                packed = doMeasure()
-            } finally {
-                latch.countDown()
-            }
+        var posted = false
+        try {
+            posted =
+                    mainHandler.post {
+                        try {
+                            packed = doMeasure()
+                        } finally {
+                            latch.countDown()
+                        }
+                    }
+        } catch (_: RuntimeException) {
+            // mainHandler moribundo (destroy en curso) — cae al timeout path.
         }
-        latch.await(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        val ok = posted && latch.await(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        if (!ok) {
+            measureTimeouts++
+            val stale = lastMeasures[id]
+            if (stale != null) {
+                Log.w(
+                        "ElurRenderer",
+                        "measureNode timeout nodo=$id — devuelvo última medida conocida"
+                )
+                return stale
+            }
+            Log.w("ElurRenderer", "measureNode timeout nodo=$id sin medida previa — 0")
+        }
         return packed
     }
 
@@ -657,19 +713,22 @@ class ElurRenderer(
                     updateText(id, value)
                     dirtyLeaves.add(id)
                 }
-                3 -> { // OP_UPDATE_STYLE
+                3 -> { // OP_UPDATE_STYLE — ABI v5: entradas tipadas
+                    // (i32 count · [str16 key · u8 tag · f64|str16|∅]) —
+                    // cero JSONObject en el camino caliente (ADR-0050).
                     val id = buf.getInt()
-                    val jsonLen = buf.getInt()
-                    val jsonBytes = ByteArray(jsonLen)
-                    buf.get(jsonBytes)
-                    val styleJson = String(jsonBytes, Charsets.UTF_8)
-                    val styleObj = JSONObject(styleJson)
+                    val count = buf.getInt()
                     val styleMap = mutableMapOf<String, Any>()
                     var affectsMeasure = false
-                    val keys = styleObj.keys()
-                    while (keys.hasNext()) {
-                        val key = keys.next()
-                        styleMap[key] = styleObj.get(key)
+                    for (e in 0 until count) {
+                        val key = readStr16(buf)
+                        when (buf.get().toInt() and 0xFF) {
+                            0 -> styleMap[key] = buf.getDouble()
+                            1 -> styleMap[key] = readStr16(buf)
+                            // tag 2 = null → retira la clave (transforms);
+                            // JSONObject.NULL conserva la semántica previa.
+                            else -> styleMap[key] = JSONObject.NULL
+                        }
                         if (!affectsMeasure && TEXT_MEASURE_KEYS.contains(key)) {
                             affectsMeasure = true
                         }
@@ -2089,6 +2148,7 @@ class ElurRenderer(
         scrollHandlers.remove(id)
         textTransforms.remove(id)
         measuredIds.remove(id)
+        lastMeasures.remove(id)
         // V11: si el nodo esperaba una imagen remota, su waiter sale YA —
         // no retener el View hasta que el fetch termine (la entrega además
         // comprueba views[wid] === wview por si la carrera ya pasó).
@@ -2194,7 +2254,7 @@ class ElurRenderer(
  * Display List ABI esperado por el decoder binario (src/transport/format.ts DL_ABI_VERSION).
  * Mismatch → require() falla ruidoso — nunca parseo de un formato distinto (R7.3).
  */
-private const val DL_ABI_VERSION = 4
+private const val DL_ABI_VERSION = 5
 
 /**
  * V11 — presupuestos del pipeline de imágenes: cola de trabajo acotada (rechazo → inFlight

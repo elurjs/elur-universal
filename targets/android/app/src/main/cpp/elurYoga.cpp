@@ -396,8 +396,13 @@ void yogaFlushLayoutFrame() {
     DLBuf w;
     int layoutOps = yogaLayoutIfDirty(w);
     if (layoutOps == 0) return;
+    // V12: id negativo monotónico — frame host-initiated (re-medida,
+    // resize), distinguible de los commits JS (positivos) y versionado:
+    // el renderer los aplica pero nunca los ack-ea (ackCommit(frame<=0)
+    // es no-op) ni los confunde con trabajo del lane outbound.
+    static int g_layoutFrameSeq = 0;
     DLBuf frame;
-    frame.header(0, layoutOps);   // frame=0 — layout-only
+    frame.header(--g_layoutFrameSeq, layoutOps);
     frame.bytes.insert(frame.bytes.end(), w.bytes.begin(), w.bytes.end());
 
     if (!g_renderer) return;

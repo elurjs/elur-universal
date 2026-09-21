@@ -48,6 +48,45 @@ static std::string jsonStringify(JSContext* ctx, JSValueConst v) {
     return out;
 }
 
+// ABI v5 (ADR-0050): style como entradas tipadas — i32 count +
+// [str16 key · u8 tag · f64|str16|∅]. El objeto Style solo admite
+// number|string|null — no hay JSON embebido en el camino caliente.
+static void encodeStyleQjs(JSContext* ctx, JSValueConst style, DLBuf& w) {
+    JSPropertyEnum* ptab = nullptr;
+    uint32_t plen = 0;
+    if (!JS_IsObject(style) ||
+        JS_GetOwnPropertyNames(ctx, &ptab, &plen, style,
+                               JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0) {
+        w.i32(0);
+        return;
+    }
+    w.i32(static_cast<int32_t>(plen));
+    for (uint32_t i = 0; i < plen; i++) {
+        JSAtom atom = ptab[i].atom;
+        JSValue kval = JS_AtomToValue(ctx, atom);
+        const char* kstr = JS_ToCString(ctx, kval);
+        w.str16(kstr ? kstr : "");
+        JS_FreeCString(ctx, kstr);
+        JS_FreeValue(ctx, kval);
+        JSValue v = JS_GetProperty(ctx, style, atom);
+        if (JS_IsNumber(v)) {
+            double d = 0;
+            JS_ToFloat64(ctx, &d, v);
+            w.u8(0);
+            w.f64(d);
+        } else if (JS_IsString(v)) {
+            const char* s = JS_ToCString(ctx, v);
+            w.u8(1);
+            w.str16(s ? s : "");
+            JS_FreeCString(ctx, s);
+        } else {
+            w.u8(2);  // null/undefined/otro → retirada de la clave
+        }
+        JS_FreeValue(ctx, v);
+    }
+    JS_FreePropertyEnum(ctx, ptab, plen);
+}
+
 static uint8_t transitionCode(JSContext* ctx, JSValueConst op) {
     JSValue t = JS_GetPropertyStr(ctx, op, "transition");
     uint8_t code = 0;
@@ -111,7 +150,7 @@ static void encodeOpQjs(JSContext* ctx, JSValueConst op, DLBuf& w) {
         w.u8(static_cast<uint8_t>(DLOp::UpdateStyle));
         w.i32(propI32(ctx, op, "id"));
         JSValue s = JS_GetPropertyStr(ctx, op, "style");
-        w.str32(jsonStringify(ctx, s));
+        encodeStyleQjs(ctx, s, w);
         JS_FreeValue(ctx, s);
     } else if (kind == "update-props") {
         w.u8(static_cast<uint8_t>(DLOp::UpdateProps));

@@ -18,7 +18,10 @@
 // Payloads por opcode:
 //   1  create-node    i32 id · u16 len · utf8 type
 //   2  update-text    i32 id · i32 len · utf8 value
-//   3  update-style   i32 id · i32 len · utf8 json (Style)
+//   3  update-style   i32 id · i32 count · entry[count]     (ABI v5, ADR-0050)
+//                     entry = str16 key · u8 tag · payload:
+//                       tag 0 → f64 (big-endian)   tag 1 → str16
+//                       tag 2 → null (retira la clave — transforms)
 //   4  update-props   i32 id · i32 len · utf8 json (changedProps)
 //   5  insert-child   i32 parentId · i32 childId · i32 index
 //   6  remove-child   i32 parentId · i32 childId        (detach: conserva nodo)
@@ -43,9 +46,12 @@
 //   17 layout         i32 id · f32 x · f32 y · f32 w · f32 h   (reservado:
 //                     resultados de Yoga; el path Skia los emite nativo-side)
 //
-// Notas del ABI v1:
-// - style/props viajan como JSON embebido (validado; tabla tipada de props
-//   es optimización futura — CESM no necesario a la escala medida, §20).
+// Notas del ABI:
+// - update-style viaja TIPADO desde v5 (ADR-0050): los valores de Style
+//   son planos (number|string|null) — un JSON embebido obligaba al host
+//   a re-parsear por op en el camino caliente. props/platform-view siguen
+//   como JSON: payloads anidados (tabs, draw) no son aplanables sin un
+//   mini-formato propio que no se justifica a la escala medida.
 // - Strings cortos (type, event, handler, shellId, entryId, module, view)
 //   usan u16; payloads largos (value, json) usan i32.
 // - JS no tiene TextEncoder en QuickJS/Hermes: el encoder JS de referencia
@@ -53,7 +59,7 @@
 //   encoder nativo (P1-ENC, ADR-0017: ElurBridge.flushOps/encodeOps) —
 //   byte-exacto con esta implementación, verificado en enc-parity.
 
-export const DL_ABI_VERSION = 4;   // ADR-0034: attach-event lleva u8 class (discrete/continuous)
+export const DL_ABI_VERSION = 5;   // ADR-0050: update-style tipado (sin JSON embebido)
 export const DL_MAGIC_HI = 0x45;   // 'E'
 export const DL_MAGIC_LO = 0x4c;   // 'L'
 export const DL_HEADER_SIZE = 12;  // magic(2) + abi(1) + flags(1) + i32 frame + i32 count
@@ -244,9 +250,28 @@ function encodeOp(op: DisplayOp, w: ReturnType<typeof createWriter>) {
             w.u8(OpCode.CreateNode); w.i32(op.id); w.str16(op.type); break;
         case "update-text":
             w.u8(OpCode.UpdateText); w.i32(op.id); w.str32(op.value); break;
-        case "update-style":
+        case "update-style": {
+            // ABI v5 (ADR-0050): entradas tipadas — sin JSON embebido.
+            // tag 0=f64, 1=str16, 2=null (null retira la clave — las
+            // transforms la usan para retirar partes, ADR-0038).
             w.u8(OpCode.UpdateStyle); w.i32(op.id);
-            w.str32(JSON.stringify(op.style)); break;
+            const entries = Object.entries(op.style);
+            w.i32(entries.length);
+            const scratch = new DataView(new ArrayBuffer(8));
+            for (const [k, v] of entries) {
+                w.str16(k);
+                if (v == null) {
+                    w.u8(2);
+                } else if (typeof v === "number") {
+                    w.u8(0);
+                    scratch.setFloat64(0, v, false);
+                    for (let i = 0; i < 8; i++) w.u8(scratch.getUint8(i));
+                } else {
+                    w.u8(1); w.str16(String(v));
+                }
+            }
+            break;
+        }
         case "update-props":
             w.u8(OpCode.UpdateProps); w.i32(op.id);
             w.str32(JSON.stringify(op.changedProps)); break;

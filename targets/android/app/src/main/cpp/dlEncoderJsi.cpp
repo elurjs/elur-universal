@@ -66,6 +66,33 @@ static void navStateJsi(jsi::Runtime& rt, const jsi::Object& op, DLBuf& w) {
     }
 }
 
+// ABI v5 (ADR-0050): style como entradas tipadas — i32 count +
+// [str16 key · u8 tag · f64|str16|∅]. Mismo layout que el encoder JS
+// y el QJS — la paridad byte-exacta la verifica enc-parity on-device.
+static void encodeStyleJsi(jsi::Runtime& rt, const jsi::Value& styleV, DLBuf& w) {
+    if (!styleV.isObject()) { w.i32(0); return; }
+    auto obj = styleV.asObject(rt);
+    auto names = obj.getPropertyNames(rt);
+    size_t n = names.size(rt);
+    w.i32(static_cast<int32_t>(n));
+    for (size_t i = 0; i < n; i++) {
+        auto kv = names.getValueAtIndex(rt, i);
+        if (!kv.isString()) continue;
+        auto kstr = kv.asString(rt).utf8(rt);
+        w.str16(kstr);
+        auto v = obj.getProperty(rt, kstr.c_str());
+        if (v.isNumber()) {
+            w.u8(0);
+            w.f64(v.asNumber());
+        } else if (v.isString()) {
+            w.u8(1);
+            w.str16(v.asString(rt).utf8(rt));
+        } else {
+            w.u8(2);  // null/undefined/otro → retirada de la clave
+        }
+    }
+}
+
 // Expande batch-update (igual que el encoder JS: op contenedora no viaja).
 static void encodeOpJsi(jsi::Runtime& rt, const jsi::Object& op, DLBuf& w);
 
@@ -89,7 +116,8 @@ static void encodeOpJsi(jsi::Runtime& rt, const jsi::Object& op, DLBuf& w) {
         w.i32(propI32(rt, op, "id")); w.str32(propStr(rt, op, "value"));
     } else if (kind == "update-style") {
         w.u8(static_cast<uint8_t>(DLOp::UpdateStyle));
-        w.i32(propI32(rt, op, "id")); w.str32(jsonStringify(rt, prop("style")));
+        w.i32(propI32(rt, op, "id"));
+        encodeStyleJsi(rt, prop("style"), w);
     } else if (kind == "update-props") {
         w.u8(static_cast<uint8_t>(DLOp::UpdateProps));
         w.i32(propI32(rt, op, "id")); w.str32(jsonStringify(rt, prop("changedProps")));
