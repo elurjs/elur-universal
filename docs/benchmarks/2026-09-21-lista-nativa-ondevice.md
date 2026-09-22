@@ -2,9 +2,11 @@
 
 - **Fecha**: 2026-09-21
 - **Commit**: `aa64d3f` (incluye los fixes de esta sesión — ver abajo).
-- **Entorno**: emulador `sdk_gphone64_x86_64`, Android 15 (API 35),
-  EGL `emulation` (SwiftShader — rasterizado por CPU), build `debug`,
-  engine **QuickJS-ng** (default del intent).
+- **Entorno A (físico)**: Xiaomi/Redmi `charoite` (25100RA69G,
+  MediaTek gama media), Android **16 (API 36)**, arm64-v8a, GPU real,
+  1080×2392, display 60Hz, build `debug`, engine **QuickJS-ng**.
+- **Entorno B (emulador)**: `sdk_gphone64_x86_64`, Android 15 (API 35),
+  EGL `emulation` (SwiftShader — rasterizado por CPU), x86_64.
 - **App**: `examples/feedstress` embebida en `elurApp.js` — feed de
   600→1600 items, filas template (`policy:"native"`), pump LIVE de
   likes, `+500`, `BURST×300`, navegación a detalle.
@@ -44,34 +46,52 @@ calculaba esas posiciones en su treap — ahora las emite como
 
 ## On-device — `dumpsys gfxinfo framestats`
 
+### Hardware real — Redmi `charoite` (Android 16, GPU real)
+
+| Escenario | frames | janky | p50 | p90 | p99 | GPU p50/p99 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Idle baseline | 598 | **0.00%** | 17ms | 25ms | 34ms | 3ms/— |
+| **Nativo — estrés completo** | 972 | **0.00%** | **8ms** | 13ms | 17ms | 2ms/5ms |
+| **JS — estrés completo** | 1534 | **0.00%** | **9ms** | 13ms | 16ms | 2ms/6ms |
+
+Protocolo idéntico en ambos: 5 flings largos + `+500` (600→1100) +
+`BURST×300` + 2 flings duros + fling de vuelta + navegación a
+detalle. **Cero frames perdidos en los dos paths** — p99 ≤ 17ms, en
+el límite del vsync de 60Hz (16.6ms). La app reporta ~40fps propios
+durante el churn (su contador mide frames que ella agenda, no vsync).
+
+### Emulador SwiftShader (solo como referencia — no vale para claims)
+
 | Escenario | frames | janky | p50 | p90 | p99 |
 | --- | --- | --- | --- | --- | --- |
-| **Idle baseline** (sin tocar nada) | 154 | 76.6% | 40ms | 46ms | 65ms |
+| Idle baseline | 154 | 76.6% | 40ms | 46ms | 65ms |
 | Nativo — estrés completo | 408 | 76.5% | 46ms | 73ms | 101ms |
-| Nativo — solo flings ×4 | 100 | 76.3% | 61ms | 77ms | 89ms |
 | JS — estrés completo | 524 | 74.8% | 44ms | 65ms | 97ms |
-| JS — solo flings ×4 | ~similar | ~75% | ~45ms | — | — |
 
-**Lectura honesta**: el suelo del emulador es ~40ms/frame *sin hacer
-nada* (SwiftShader rasteriza por CPU; `gpu percentile` reporta 4950ms
-constante — métrica no interpretable). Ambos paths rinden **en el
-baseline del emulador**: el overhead medible del framework es ≤6ms
-mediana. Estas cifras no prueban nada sobre hardware real — para eso
-hace falta el dispositivo físico + Perfetto (ver "pendiente").
+El suelo del emulador es ~40ms/frame *sin hacer nada* (SwiftShader
+rasteriza por CPU). Ambos paths quedan en el baseline — las cifras
+del emulador no prueban nada sobre producción; las del Redmi sí.
 
 ## Hallazgos cualitativos (donde sí hay diferencia real)
 
 | Observación | Nativo | JS |
 | --- | --- | --- |
-| Filas completas mid-flight | siempre (bind síncrono en UI) | sí en esta sesión — el pool estructural ya evita el blanco aquí |
-| `vis` bajo congestión | correcto siempre (49-85 con filas #61-71) | **stale**: mostró `0-23` mostrando #179-189 bajo BURST — el scroll handling se encoló tras 300 updates |
+| Filas completas mid-flight | siempre (bind síncrono en UI) | sí — el pool estructural evita el blanco en ambos dispositivos |
+| `vis` bajo congestión | correcto siempre (49-85 con #61-71; 128-163 con #141-150) | **stale en AMBOS dispositivos**: `0-23` mostrando #179-189 (emulador) y #298-307 (Redmi) bajo BURST — el scroll handling se encola tras los updates |
 | Dependencia de la cola JS en scroll | **ninguna** — scroll/bind/notify nativos | total — scroll event → JS → diff → ops → JNI |
 | Animación de reorder/insert | ItemAnimator nativo (gratis) | salto instantáneo |
+| Jank medido (Redmi) | 0.00% | 0.00% |
 
-El blanco mid-flight del path JS (documentado en sesiones previas)
-**no se reprodujo** en esta sesión — ADR-0053 ya lo mitiga bajo estas
-condiciones. La diferencia que sí se observó es la **resistencia a la
-congestión**: en nativo el scroll no compite con la cola JS, punto.
+Lectura: en hardware real **los dos paths llegan a 0% jank** — la CPU
+del Redmi procesa el pipeline JS entero dentro del vsync. La
+diferencia observable es la **resistencia a la congestión**: el `vis`
+stale del path JS bajo BURST se reproduce en ambos dispositivos y es
+el síntoma visible de que el scroll depende de la cola JS. Hoy la
+cola se vacía a tiempo en este workload; bajo una app real (más JS
+por frame) ese margen desaparece — en nativo el margen no existe
+porque el scroll no pasa por JS. El blanco mid-flight del path JS
+documentado en sesiones previas no se reprodujo (ADR-0053 ya lo
+mitiga en este workload).
 
 ## Fixes aplicados en esta sesión (commit aa64d3f)
 
@@ -88,10 +108,11 @@ congestión**: en nativo el scroll no compite con la cola JS, punto.
 
 ## Pendiente (medición honesta)
 
-- **Dispositivo físico**: repetir esta tabla en el Xiaomi `charoite`
-  de `2026-09-12-feed-stress-interactivo.md` — allí sí hay GPU real y
-  las cifras de jank significan algo.
 - **Perfetto/FrameTimeline**: separar UI-thread vs raster vs JNI por
-  frame durante el fling.
+  frame durante el fling — gfxinfo da el agregado, no la composición.
+- **Carga JS adversa**: el claim "el scroll no depende de JS" se
+  probaría definitivo con un workload que sature el hilo JS (worklets
+  + loader pesado simultáneos al fling) — aquí la cola se vació a
+  tiempo en ambos paths.
 - **A11y**: los hijos del RecyclerView no aparecen como nodos en el
   dump de uiautomator — gate de accesibilidad pendiente (ADR-0054).
