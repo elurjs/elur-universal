@@ -177,6 +177,16 @@ static void encodeOpQjs(JSContext* ctx, JSValueConst op, DLBuf& w) {
         w.str16(propStr(ctx, op, "event")); w.str16(propStr(ctx, op, "handler"));
         // ADR-0034 (ABI v4): clase de entrega — 1=continuous (coalescible).
         w.u8(propStr(ctx, op, "class") == "continuous" ? 1 : 0);
+        // ABI v6 (ADR-0054): contexto de entrega opcional (JSON objeto) —
+        // filas template de lista llevan {"key"} del item bindeado.
+        JSValue p = JS_GetPropertyStr(ctx, op, "payload");
+        if (JS_IsString(p)) {
+            w.u8(1);
+            w.str32(propStr(ctx, op, "payload"));
+        } else {
+            w.u8(0);
+        }
+        JS_FreeValue(ctx, p);
     } else if (kind == "detach-event") {
         w.u8(static_cast<uint8_t>(DLOp::DetachEvent));
         w.i32(propI32(ctx, op, "id")); w.str16(propStr(ctx, op, "event"));
@@ -219,6 +229,42 @@ static void encodeOpQjs(JSContext* ctx, JSValueConst op, DLBuf& w) {
             w.f32(static_cast<float>(d));
             JS_FreeValue(ctx, v);
         }
+    } else if (kind == "set-list-template") {
+        // ADR-0054: i32 id · f64 rowHeight · str32 template JSON.
+        w.u8(static_cast<uint8_t>(DLOp::SetListTemplate));
+        w.i32(propI32(ctx, op, "id"));
+        JSValue rh = JS_GetPropertyStr(ctx, op, "rowHeight");
+        double rd = 0;
+        JS_ToFloat64(ctx, &rd, rh);
+        w.f64(rd);
+        JS_FreeValue(ctx, rh);
+        JSValue t = JS_GetPropertyStr(ctx, op, "template");
+        w.str32(jsonStringify(ctx, t));
+        JS_FreeValue(ctx, t);
+    } else if (kind == "set-list-items") {
+        w.u8(static_cast<uint8_t>(DLOp::SetListItems));
+        w.i32(propI32(ctx, op, "id"));
+        JSValue it = JS_GetPropertyStr(ctx, op, "items");
+        w.str32(jsonStringify(ctx, it));
+        JS_FreeValue(ctx, it);
+    } else if (kind == "list-splice") {
+        w.u8(static_cast<uint8_t>(DLOp::ListSplice));
+        w.i32(propI32(ctx, op, "id"));
+        w.i32(propI32(ctx, op, "index")); w.i32(propI32(ctx, op, "removeCount"));
+        JSValue it = JS_GetPropertyStr(ctx, op, "items");
+        w.str32(JS_IsArray(it) ? jsonStringify(ctx, it) : "");
+        JS_FreeValue(ctx, it);
+    } else if (kind == "list-update") {
+        w.u8(static_cast<uint8_t>(DLOp::ListUpdate));
+        w.i32(propI32(ctx, op, "id"));
+        w.str16(propStr(ctx, op, "key"));
+        JSValue f = JS_GetPropertyStr(ctx, op, "fields");
+        w.str32(jsonStringify(ctx, f));
+        JS_FreeValue(ctx, f);
+    } else if (kind == "list-move") {
+        w.u8(static_cast<uint8_t>(DLOp::ListMove));
+        w.i32(propI32(ctx, op, "id"));
+        w.i32(propI32(ctx, op, "from")); w.i32(propI32(ctx, op, "to"));
     } else if (kind == "batch-update") {
         JSValue inner = JS_GetPropertyStr(ctx, op, "ops");
         if (JS_IsArray(inner)) encodeOpsQjs(ctx, inner, w);

@@ -990,10 +990,21 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                     // igual que en Android; nunca el Event DOM crudo.
                     // origin:"user" — un set programático no dispara el
                     // listener DOM.
+                    // ADR-0054: attach-event puede llevar `payload`
+                    // (JSON objeto) — contexto del item para filas
+                    // template de una lista; se mergea en `data` del
+                    // envelope igual que en el host nativo.
+                    const extra = op.payload !== undefined
+                        ? JSON.parse(op.payload) as Record<string, unknown>
+                        : undefined;
                     const fn = (e?: unknown) => handler(makeEnvelope(
                         op.event as EventName,
                         "user",
-                        pickEventData(op.event, el, e as Event | undefined),
+                        {
+                            ...(pickEventData(op.event, el, e as Event | undefined) as
+                                Record<string, unknown>),
+                            ...extra,
+                        } as EventDataMap[EventName],
                         Date.now(),
                     ));
                     el.addEventListener(domEvent, fn as EventListener);

@@ -48,6 +48,13 @@ interface NativeBridge {
     /** ADR-0025: postea un frame callback nativo → __elur_frame. */
     requestFrame?(): void;
     /**
+     * ADR-0054: el host declara la cap "native-list" — entiende las ops
+     * set-list-template / set-list-items / list-splice / list-update /
+     * list-move y posee ventana+recycle+bind a nivel item. Sin el método
+     * el reconciler usa el path JS (ventana + pool estructural).
+     */
+    supportsNativeList?(): boolean;
+    /**
      * ADR-0043/0051: invoca un comando de módulo nativo. El host
      * responde por `__elur_module_result` con
      * `{callId,ok,data|error}` — asíncrono, nunca bloquea el hilo JS.
@@ -76,6 +83,8 @@ export interface HostCapabilities {
     flushBinary: boolean;
     flushOps: boolean;
     requestFrame: boolean;
+    /** ADR-0054 — ops de lista nativa (nivel item) soportadas. */
+    nativeList: boolean;
 }
 
 /**
@@ -461,6 +470,8 @@ export function createEmbeddedHost(
                     flushBinary: typeof b?.flushBinary === "function",
                     flushOps: typeof b?.flushOps === "function",
                     requestFrame: typeof b?.requestFrame === "function",
+                    nativeList: typeof b?.supportsNativeList === "function" &&
+                        b.supportsNativeList() === true,
                 },
             };
         },

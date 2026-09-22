@@ -8,9 +8,10 @@
 // web llega por @scroll DOM (Event → scrollTop, ya en px lógicos).
 // Ambos se normalizan a unidades lógicas (dp) antes de virtualizar.
 
-import { signal, computed, batch } from "@elurjs/core/signals";
+import { signal, computed, batch, watch } from "@elurjs/core/signals";
 import type { Signal } from "@elurjs/core/signals";
 import { ui, repeat } from "../../src/ir/ui";
+import type { IRNode } from "../../src/ir/schema";
 import { createRouter, defineRoutes, defineShells } from "../../src/router";
 import type { ScreenCtx } from "../../src/router/screen-host";
 import { worklet, animate, withSpring, getWorkletRunner } from "../../src/animations/index";
@@ -23,19 +24,29 @@ const log = (m: string) => console.log(`[feed] ${m}`);
 const ROW_H = 72; // unidades lógicas por fila (dp Android / px web)
 const BUFFER = 12; // filas extra arriba/abajo del viewport
 
+// ADR-0054 — los items son el CONTRATO DE DATOS de la fila template:
+// cada bind de la plantilla referencia un campo por nombre. Los signals
+// por item viajan desenvueltos (peek) y suscriben list-update en el
+// path nativo — el JS path los enlaza directo. `img`/`bg` se precomputan
+// porque la plantilla no evalúa expresiones: solo nombra campos.
 type Item = {
     id: number;
     title: string;
     seed: number;
+    img: string;
+    bg: string;
     likes: Signal<number>;
     on: Signal<boolean>;
 };
 
 function makeItem(id: number): Item {
+    const seed = (id * 7919) % 1000;
     return {
         id,
         title: `Publicación #${id} — ${["foto", "video", "post", "noticia"][id % 4]}`,
-        seed: (id * 7919) % 1000,
+        seed,
+        img: `https://picsum.photos/seed/e${seed}/96/96`,
+        bg: id % 2 ? "#ffffff" : "#f2f2f6",
         likes: signal((id * 37) % 500),
         on: signal(id % 5 === 0),
     };
@@ -50,10 +61,14 @@ const items = signal<Item[]>(Array.from({ length: 600 }, (_, i) => makeItem(i)))
 
 const scrollFeed = signal({ y: 0, vh: 0, ty: undefined as number | undefined });
 const scrollEv = signal(0);
+// ADR-0054: con la lista nativa el RecyclerView reporta scrollFeed
+// directo (la scroll-view ancestro ya no scrollea) — el contador de
+// eventos se deriva del feed para que sea igual en ambos paths.
+watch(scrollFeed, () => { scrollEv.value++; });
+// Path JS: la scroll-view reporta {y,vh} y alimenta el binding.
 const onScrollNode = (e?: unknown) => {
     const d = (e as { data?: { y?: number; vh?: number; ty?: number } } | undefined)?.data;
     scrollFeed.value = { y: d?.y ?? 0, vh: d?.vh ?? 0, ty: d?.ty };
-    scrollEv.value++;
 };
 
 // Registry compartido — entry.ts lo usa como `app.handlers` (Android
@@ -135,39 +150,86 @@ const statsLine = () =>
             `· items ${items.value.length}`,
     );
 
+// ADR-0054 — fila template: un IRNode con binds por NOMBRE de campo.
+// El mismo IR corre en los tres paths: nativo (RecyclerView la compila
+// una vez y bindea fields), JS (signals por campo enlazados a cada fila)
+// y web (mismo JS path). Un press de fila despacha con `data.key`.
+const rowTemplate: IRNode = {
+    type: "row",
+    style: {
+        padding: 8,
+        gap: 10,
+        alignItems: "center",
+        backgroundColor: { kind: "signal", signal: "bg" },
+    },
+    children: [
+        {
+            type: "image",
+            props: { src: { kind: "signal", signal: "img" } },
+            style: { width: 52, height: 52 },
+        },
+        {
+            type: "column",
+            style: { flexGrow: 1, flexShrink: 1 },
+            children: [
+                {
+                    type: "text",
+                    style: { fontSize: 13 },
+                    text: {
+                        binding: { kind: "signal", signal: "title" },
+                        initial: "",
+                    },
+                },
+                {
+                    type: "text",
+                    style: { fontSize: 11, color: "#cc2255" },
+                    text: {
+                        binding: {
+                            kind: "template",
+                            parts: ["♥ ", ""],
+                            expressions: [{ signal: "likes" }],
+                        },
+                        initial: "",
+                    },
+                },
+            ],
+        },
+        { type: "switch", props: { checked: { kind: "signal", signal: "on" } } },
+        {
+            type: "button",
+            style: { height: 100 },
+            events: { press: { handler: "feedRow" } },
+            children: [{ type: "text", text: "Ver" }],
+        },
+    ],
+};
+
 function feedScreen(ctx: ScreenCtx) {
     if (!pumpStarted) {
         pumpStarted = true;
         animate(pump, { duration: 60 * 60 * 1000 });
     }
     const stats = statsLine();
-    // La raíz se ancla al shell por insets absolutos: flexGrow no basta —
-    // en un padre content-sized el hijo flexGrow crece al contenido
-    // (el ScrollView mediría 43k dp de alto y no habría nada que scrollear).
-    // ADR-0033: la lista virtualiza a nivel framework — el reconciler
-    // materializa solo la ventana visible + overscan, posiciona las filas
-    // (absolute, top=index*rowH) y fija el height del contenedor. El feed
-    // llega por el @scroll del scroll-view (payload {y,vh} normalizado).
+    // El press de fila llega con data.key (payload del item ligado) —
+    // mismo envelope en nativo (dispatchRowEvent) y en JS (attach-event
+    // payload mergeado al data del envelope).
+    handlers["feedRow"] = (e) => {
+        const key = (e as { data?: { key?: string } } | undefined)?.data?.key;
+        if (key !== undefined) void ctx.router.push(`/item/${key}`);
+    };
+    // ADR-0054: policy "native" + filas template → en Android el
+    // RecyclerView posee ventana/recycle/bind (cero ops por fila en
+    // scroll); en web —o sin la cap— cae al path JS (ventana + pool
+    // estructural) con el MISMO IR. La lista queda dentro de scroll-view:
+    // en nativo el hijo se mide al alto exacto del viewport (la lista es
+    // la scroller real); en JS el scroll-view reporta el feed igual.
     const listNode = repeat({
         items,
         key: (it: Item) => String(it.id),
+        template: rowTemplate,
+        policy: "native",
         poolSize: BUFFER * 4,
         virtual: { rowHeight: ROW_H, overscan: BUFFER, scroll: scrollFeed },
-        render: (it: Item) => ui`
-            <row style=${{
-                padding: 8, gap: 10, alignItems: "center",
-                backgroundColor: it.id % 2 ? "#ffffff" : "#f2f2f6",
-            }}>
-                <image src=${`https://picsum.photos/seed/e${it.seed}/96/96`} style=${{ width: 52, height: 52 }}/>
-                <column style=${{ flexGrow: 1, flexShrink: 1 }}>
-                    <text style=${{ fontSize: 13 }}>${it.title}</text>
-                    <text style=${{ fontSize: 11, color: "#cc2255" }}>♥ ${it.likes}</text>
-                </column>
-                <row style=${{ width: barW, height: 5, backgroundColor: "#e66" }}/>
-                <switch checked=${it.on}/>
-                <button style=${{ height: 100 }} @press=${() => void ctx.router.push(`/item/${it.id}`)}><text>Ver</text></button>
-            </row>
-        `,
     });
     // La lista queda en flujo normal: el reconciler emite su height
     // (items*rowH) — eso da el rango de scroll. Las filas van absolutas

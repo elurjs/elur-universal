@@ -20,9 +20,12 @@ enum class DLOp : uint8_t {
     NavPush = 11, NavPop = 12, NavReplace = 13,
     CreatePlatformView = 14, UpdatePlatformViewProps = 15,
     SetPlatformViewVisible = 16, Layout = 17,
+    // ADR-0054 — lista nativa (nivel item): plantilla + datos + mutaciones.
+    SetListTemplate = 18, SetListItems = 19,
+    ListSplice = 20, ListUpdate = 21, ListMove = 22,
 };
 
-constexpr uint8_t DL_ABI_VERSION = 5;  // ADR-0050: update-style tipado (sin JSON)
+constexpr uint8_t DL_ABI_VERSION = 6;  // ADR-0054: ops lista nativa + attach-event payload
 constexpr uint8_t DL_MAGIC_HI = 0x45;  // 'E'
 constexpr uint8_t DL_MAGIC_LO = 0x4c;  // 'L'
 

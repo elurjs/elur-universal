@@ -282,6 +282,8 @@ class ElurRenderer(
                     skipStr16(buf)
                     skipStr16(buf)
                     buf.get() // u8 class (ADR-0034)
+                    // ABI v6 (ADR-0054): u8 hasPayload · str32 payload?
+                    if (buf.get().toInt() == 1) skipStr32(buf)
                 }
                 10 -> {
                     buf.getInt()
@@ -320,6 +322,37 @@ class ElurRenderer(
                     buf.getFloat()
                     buf.getFloat()
                     buf.getFloat()
+                }
+                // ABI v6 (ADR-0054) — ops de lista nativa:
+                //   18 set-list-template i32 id · f64 rowHeight · str32 template
+                //   19 set-list-items    i32 id · str32 itemsJson
+                //   20 list-splice       i32 id · i32 index · i32 removeCount · str32 itemsJson
+                //   21 list-update       i32 id · str16 key · str32 fieldsJson
+                //   22 list-move         i32 id · i32 from · i32 to
+                18 -> {
+                    buf.getInt()
+                    buf.getDouble()
+                    skipStr32(buf)
+                }
+                19 -> {
+                    buf.getInt()
+                    skipStr32(buf)
+                }
+                20 -> {
+                    buf.getInt()
+                    buf.getInt()
+                    buf.getInt()
+                    skipStr32(buf)
+                }
+                21 -> {
+                    buf.getInt()
+                    skipStr16(buf)
+                    skipStr32(buf)
+                }
+                22 -> {
+                    buf.getInt()
+                    buf.getInt()
+                    buf.getInt()
                 }
                 else -> throw IllegalArgumentException("opcode desconocido: $op")
             }
@@ -822,7 +855,17 @@ class ElurRenderer(
                     val handler = String(handlerBytes, Charsets.UTF_8)
                     // ABI v4 (ADR-0034): clase de entrega del evento.
                     val continuous = buf.get().toInt() == 1
-                    attachEvent(id, event, handler, continuous)
+                    // ABI v6 (ADR-0054): contexto de entrega (JSON objeto)
+                    // mergeado en `data` del envelope — filas template de
+                    // lista llevan {"key"} del item bindeado.
+                    val payload =
+                            if (buf.get().toInt() == 1) {
+                                val pl = buf.getInt()
+                                val pb = ByteArray(pl)
+                                buf.get(pb)
+                                String(pb, Charsets.UTF_8)
+                            } else null
+                    attachEvent(id, event, handler, continuous, payload)
                 }
                 10 -> { // OP_DETACH_EVENT
                     val id = buf.getInt()
@@ -895,6 +938,42 @@ class ElurRenderer(
                     val h = buf.getFloat()
                     applyLayout(id, x, y, w, h)
                 }
+                18 -> { // OP_SET_LIST_TEMPLATE (ADR-0054)
+                    val id = buf.getInt()
+                    val rowHeight = buf.getDouble()
+                    val tl = buf.getInt()
+                    val tb = ByteArray(tl)
+                    buf.get(tb)
+                    setListTemplate(id, String(tb, Charsets.UTF_8), rowHeight)
+                }
+                19 -> { // OP_SET_LIST_ITEMS
+                    val id = buf.getInt()
+                    val il = buf.getInt()
+                    val ib = ByteArray(il)
+                    buf.get(ib)
+                    setListItems(id, String(ib, Charsets.UTF_8))
+                }
+                20 -> { // OP_LIST_SPLICE
+                    val id = buf.getInt()
+                    val index = buf.getInt()
+                    val removeCount = buf.getInt()
+                    val il = buf.getInt()
+                    val ib = ByteArray(il)
+                    buf.get(ib)
+                    listSplice(id, index, removeCount, String(ib, Charsets.UTF_8))
+                }
+                21 -> { // OP_LIST_UPDATE
+                    val id = buf.getInt()
+                    val key = readStr16(buf)
+                    val fl = buf.getInt()
+                    val fb = ByteArray(fl)
+                    buf.get(fb)
+                    listUpdate(id, key, String(fb, Charsets.UTF_8))
+                }
+                22 -> { // OP_LIST_MOVE
+                    val id = buf.getInt()
+                    listMove(id, buf.getInt(), buf.getInt())
+                }
             }
         }
 
@@ -966,7 +1045,8 @@ class ElurRenderer(
                                 op.getInt("id"),
                                 op.getString("event"),
                                 op.getString("handler"),
-                                op.optString("class") == "continuous"
+                                op.optString("class") == "continuous",
+                                op.optString("payload").takeIf { it.isNotEmpty() }
                         )
                 "delete-node" -> {
                     deleteNode(op.getInt("id"))
@@ -1144,7 +1224,18 @@ class ElurRenderer(
             views[id] = container
             return
         }
+        views[id] = createViewOfType(type, id)
+        // Las hojas (text, image, text-input, switch, slider) se miden
+        // via measureNode() — callback JNI del árbol Yoga C++ (P1-TREE).
+    }
 
+    /**
+     * Fábrica de views por tipo IR — compartida por create-node y por la inflación de filas
+     * template de ElurListView (ADR-0054). En filas nativas `id` es un pseudo-id negativo: nunca
+     * está en `views` (su ciclo de vida lo posee el RecyclerView) — sirve solo como clave de
+     * scrollHandlers/textTransforms.
+     */
+    internal fun createViewOfType(type: String, id: Int): View {
         val view: View =
                 when (type) {
                     "column" ->
@@ -1268,9 +1359,7 @@ class ElurRenderer(
                             }
                     else -> TextView(container.context)
                 }
-        views[id] = view
-        // Las hojas (text, image, text-input, switch, slider) se miden
-        // via measureNode() — callback JNI del árbol Yoga C++ (P1-TREE).
+        return view
     }
 
     /**
@@ -1373,6 +1462,14 @@ class ElurRenderer(
 
     private fun updateProps(id: Int, props: Map<String, Any>) {
         val view = views[id] ?: return
+        applyPropsOnView(id, view, props)
+    }
+
+    /**
+     * Aplicación de props sobre una view concreta — compartida por updateProps (nodos con id real)
+     * y por el bind de filas nativas (ADR-0054), donde `id` es un pseudo-id negativo.
+     */
+    internal fun applyPropsOnView(id: Int, view: View, props: Map<String, Any>) {
         for ((key, value) in props) {
             when (key) {
                 "placeholder" -> (view as? EditText)?.hint = value.toString()
@@ -1605,6 +1702,15 @@ class ElurRenderer(
     private fun updateStyle(id: Int, style: Map<String, Any>) {
         val view = views[id]
         if (view == null) return
+        applyStyleOnView(view, style, id)
+    }
+
+    /**
+     * Aplicación de estilos visuales sobre una view — compartida por updateStyle (nodos con id
+     * real) y por el bind de filas nativas (ADR-0054). `transformKey` clavea textTransforms: en
+     * filas es un pseudo-id negativo estable por holder.
+     */
+    internal fun applyStyleOnView(view: View, style: Map<String, Any>, transformKey: Int) {
         val density = container.context.resources.displayMetrics.density
         for ((key, value) in style) {
             when (key) {
@@ -1682,7 +1788,7 @@ class ElurRenderer(
                     (view as? TextView)?.setLineSpacing(0f, (value as? Number)?.toFloat() ?: 1f)
                 }
                 "textTransform" -> {
-                    textTransforms[id] = value.toString()
+                    textTransforms[transformKey] = value.toString()
                     // re-aplicar sobre el texto actual
                     (view as? TextView)?.let {
                         it.text = applyTransform(it.text.toString(), value.toString())
@@ -1869,9 +1975,12 @@ class ElurRenderer(
                         }
                 mainHandler.post {
                     if (destroyed) return@post
-                    if (view.tag == src && views[id] === view && bmp != null) {
+                    // ADR-0054: pseudo-ids negativos = views de fila nativa
+                    // (fuera del map `views`) — el tag es el guard real.
+                    val alive = if (id < 0) true else views[id] === view
+                    if (view.tag == src && alive && bmp != null) {
                         view.setImageBitmap(bmp)
-                        bridge.requestLeafRemeasure(intArrayOf(id))
+                        if (id >= 0) bridge.requestLeafRemeasure(intArrayOf(id))
                     }
                 }
             }
@@ -1967,14 +2076,18 @@ class ElurRenderer(
                         imageInFlight.remove(src)?.forEach { (wid, wview) ->
                             // Generación por contenido (`==`) + nodo vivo:
                             // delete-node / reasignación de src cancelan la
-                            // entrega a este waiter.
-                            if (wview.tag == src && views[wid] === wview) {
+                            // entrega a este waiter. Pseudo-ids negativos
+                            // (filas nativas, ADR-0054) viven fuera de
+                            // `views` — el tag es el guard real.
+                            if (wview.tag == src && (wid < 0 || views[wid] === wview)) {
                                 if (bmp != null) {
                                     wview.setImageBitmap(bmp)
                                     // El bitmap llega async — cambia la
                                     // medida intrínseca de la hoja:
                                     // re-medir para el tamaño real.
-                                    bridge.requestLeafRemeasure(intArrayOf(wid))
+                                    if (wid >= 0) {
+                                        bridge.requestLeafRemeasure(intArrayOf(wid))
+                                    }
                                 } else {
                                     wview.setImageDrawable(
                                             android.graphics.drawable.ColorDrawable(
@@ -1990,7 +2103,7 @@ class ElurRenderer(
                     mainHandler.post {
                         if (destroyed) return@post
                         imageInFlight.remove(src)?.forEach { (wid, wview) ->
-                            if (wview.tag == src && views[wid] === wview) {
+                            if (wview.tag == src && (wid < 0 || views[wid] === wview)) {
                                 wview.setImageDrawable(
                                         android.graphics.drawable.ColorDrawable(0xFFE0E0E0.toInt())
                                 )
@@ -2020,16 +2133,31 @@ class ElurRenderer(
             event: String,
             origin: String,
             dataJson: String,
-            continuous: Boolean
+            continuous: Boolean,
+            extraJson: String? = null
     ) {
+        // ADR-0054: el contexto del attach (p.ej. {"key"} de una fila
+        // template) se mergea en `data` — ambos son objetos JSON.
+        val data =
+                if (extraJson != null && extraJson.length > 2) {
+                    val inner = extraJson.substring(1, extraJson.length - 1)
+                    val base = dataJson.substring(0, dataJson.length - 1)
+                    if (base.endsWith("{")) "$base$inner}" else "$base,$inner}"
+                } else dataJson
         val env =
                 "{\"v\":1,\"event\":\"$event\",\"origin\":\"$origin\"," +
-                        "\"ts\":${android.os.SystemClock.uptimeMillis()},\"data\":$dataJson}"
+                        "\"ts\":${android.os.SystemClock.uptimeMillis()},\"data\":$data}"
         if (continuous) bridge.callHandlerWithStringCoalesced(handler, env)
         else bridge.callHandlerWithString(handler, env)
     }
 
-    private fun attachEvent(id: Int, event: String, handler: String, continuous: Boolean = false) {
+    private fun attachEvent(
+            id: Int,
+            event: String,
+            handler: String,
+            continuous: Boolean = false,
+            payload: String? = null
+    ) {
         when (event) {
             "press" -> {
                 handlers[id] = handler
@@ -2037,7 +2165,7 @@ class ElurRenderer(
                 if (view != null) {
                     view.isClickable = true
                     view.setOnClickListener {
-                        callEventHandler(handler, "press", "user", "{}", continuous)
+                        callEventHandler(handler, "press", "user", "{}", continuous, payload)
                         scheduleFrameCallback()
                     }
                 }
@@ -2063,7 +2191,8 @@ class ElurRenderer(
                                             "{\"text\":\"$progress\"," +
                                                     "\"progress\":$progress," +
                                                     "\"composing\":false}",
-                                            continuous
+                                            continuous,
+                                            payload
                                     )
                                     scheduleFrameCallback()
                                 }
@@ -2112,7 +2241,8 @@ class ElurRenderer(
                                         origin,
                                         "{\"text\":${org.json.JSONObject.quote(value)}," +
                                                 "\"composing\":$composing}",
-                                        continuous
+                                        continuous,
+                                        payload
                                 )
                                 scheduleFrameCallback()
                             }
@@ -2128,7 +2258,8 @@ class ElurRenderer(
                             "change",
                             "user",
                             "{\"checked\":$isChecked}",
-                            continuous
+                            continuous,
+                            payload
                     )
                     scheduleFrameCallback()
                 }
@@ -2141,7 +2272,8 @@ class ElurRenderer(
                             "select",
                             "user",
                             "{\"start\":$selStart,\"end\":$selEnd}",
-                            continuous
+                            continuous,
+                            payload
                     )
                     scheduleFrameCallback()
                 }
@@ -2153,8 +2285,13 @@ class ElurRenderer(
                 v.setOnFocusChangeListener { _, hasFocus ->
                     val (focusH, blurH) = focusHandlers[id] ?: (null to null)
                     if (hasFocus)
-                            focusH?.let { callEventHandler(it, "focus", "user", "{}", continuous) }
-                    else blurH?.let { callEventHandler(it, "blur", "user", "{}", continuous) }
+                            focusH?.let {
+                                callEventHandler(it, "focus", "user", "{}", continuous, payload)
+                            }
+                    else
+                            blurH?.let {
+                                callEventHandler(it, "blur", "user", "{}", continuous, payload)
+                            }
                     scheduleFrameCallback()
                 }
             }
@@ -2165,8 +2302,13 @@ class ElurRenderer(
                 v.setOnFocusChangeListener { _, hasFocus ->
                     val (focusH, blurH) = focusHandlers[id] ?: (null to null)
                     if (hasFocus)
-                            focusH?.let { callEventHandler(it, "focus", "user", "{}", continuous) }
-                    else blurH?.let { callEventHandler(it, "blur", "user", "{}", continuous) }
+                            focusH?.let {
+                                callEventHandler(it, "focus", "user", "{}", continuous, payload)
+                            }
+                    else
+                            blurH?.let {
+                                callEventHandler(it, "blur", "user", "{}", continuous, payload)
+                            }
                     scheduleFrameCallback()
                 }
             }
@@ -2176,6 +2318,23 @@ class ElurRenderer(
                 // Reporte inmediato = primer viewport (vh>0 expande la
                 // ventana virtual).
                 scrollHandlers[id] = handler
+                // ADR-0054: si el nodo aloja una lista nativa, el
+                // RecyclerView reporta el mismo payload {y,vh}.
+                val lv = nativeLists[id]
+                if (lv != null) {
+                    lv.onScrollReport = { y, vh ->
+                        callEventHandler(
+                                handler,
+                                "scroll",
+                                "user",
+                                "{\"y\":$y,\"vh\":$vh}",
+                                true,
+                                payload
+                        )
+                        scheduleFrameCallback()
+                    }
+                    return
+                }
                 val sv = views[id] as? android.widget.ScrollView
                 if (sv != null && sv.height > 0) {
                     val d = sv.context.resources.displayMetrics.density
@@ -2184,7 +2343,8 @@ class ElurRenderer(
                             "scroll",
                             "user",
                             "{\"y\":${sv.scrollY / d},\"vh\":${sv.height / d}}",
-                            true
+                            true,
+                            payload
                     )
                 }
             }
@@ -2224,6 +2384,106 @@ class ElurRenderer(
         }
     }
 
+    // ── ADR-0054 — lista nativa (cap "native-list") ──────────────────
+    // El host posee ventana/recycle/bind a nivel item: recibe la
+    // plantilla de fila (IR serializable) + datos y los traduce a un
+    // RecyclerView — nunca llegan create-node por fila. Las views de
+    // fila viven fuera de `views`; se identifican por pseudo-id
+    // negativo (estable por holder) en las rutas compartidas
+    // (imágenes, transforms).
+
+    /** Nodos lista materializados como RecyclerView (listId → widget). */
+    private val nativeLists = mutableMapOf<Int, ElurListView>()
+
+    /** Declaración de la cap para el bridge JS (versions().caps). */
+    fun supportsNativeList(): Boolean = true
+
+    private fun setListTemplate(id: Int, templateJson: String, rowHeight: Double) {
+        val host = views[id] as? ViewGroup ?: return
+        // ADR-0054: si el nodo lista cuelga de un ScrollView, el padre lo
+        // mide con alto exacto del viewport — la RecyclerView interna es
+        // la scroller real (sin la marca el hijo se mediría wrap-content).
+        host.tag = ElurScrollView.NATIVE_LIST_CHILD
+        val lv =
+                nativeLists.getOrPut(id) {
+                    ElurListView(
+                                    host.context,
+                                    object : ElurListHost {
+                                        override fun createRowView(type: String, key: Int) =
+                                                createViewOfType(type, key)
+
+                                        override fun applyRowStyles(
+                                                view: View,
+                                                style: Map<String, Any?>,
+                                                pid: Int
+                                        ) {
+                                            @Suppress("UNCHECKED_CAST")
+                                            applyStyleOnView(view, style as Map<String, Any>, pid)
+                                        }
+
+                                        override fun applyRowProps(
+                                                view: View,
+                                                pid: Int,
+                                                props: Map<String, Any?>
+                                        ) {
+                                            @Suppress("UNCHECKED_CAST")
+                                            applyPropsOnView(pid, view, props as Map<String, Any>)
+                                        }
+
+                                        override fun loadRowImage(
+                                                view: android.widget.ImageView,
+                                                src: String
+                                        ) = loadImage(-System.identityHashCode(view), view, src)
+
+                                        override fun dispatchRowEvent(
+                                                handler: String,
+                                                event: String,
+                                                keyJson: String,
+                                                continuous: Boolean
+                                        ) {
+                                            callEventHandler(
+                                                    handler,
+                                                    event,
+                                                    "user",
+                                                    "{}",
+                                                    continuous,
+                                                    keyJson
+                                            )
+                                            scheduleFrameCallback()
+                                        }
+
+                                        override fun scheduleFrame() = scheduleFrameCallback()
+                                    }
+                            )
+                            .also {
+                                host.addView(
+                                        it,
+                                        FrameLayout.LayoutParams(
+                                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                                FrameLayout.LayoutParams.MATCH_PARENT
+                                        )
+                                )
+                            }
+                }
+        lv.setTemplate(templateJson, rowHeight)
+    }
+
+    private fun setListItems(id: Int, itemsJson: String) {
+        nativeLists[id]?.setItems(itemsJson)
+    }
+
+    private fun listSplice(id: Int, index: Int, removeCount: Int, itemsJson: String) {
+        nativeLists[id]?.splice(index, removeCount, itemsJson)
+    }
+
+    private fun listUpdate(id: Int, key: String, fieldsJson: String) {
+        nativeLists[id]?.updateItem(key, fieldsJson)
+    }
+
+    private fun listMove(id: Int, from: Int, to: Int) {
+        nativeLists[id]?.move(from, to)
+    }
+
     private fun deleteNode(id: Int) {
         val view = views[id]
         // ADR-0002: destroy libera el nodo (detach no) — el árbol Yoga
@@ -2252,6 +2512,9 @@ class ElurRenderer(
         textTransforms.remove(id)
         measuredIds.remove(id)
         lastMeasures.remove(id)
+        // ADR-0054: la lista nativa muere con su nodo — el RecyclerView
+        // (hijo del contenedor) sale con la vista; la entrada se libera.
+        nativeLists.remove(id)
         // V11: si el nodo esperaba una imagen remota, su waiter sale YA —
         // no retener el View hasta que el fetch termine (la entrega además
         // comprueba views[wid] === wview por si la carrera ya pasó).
@@ -2357,7 +2620,7 @@ class ElurRenderer(
  * Display List ABI esperado por el decoder binario (src/transport/format.ts DL_ABI_VERSION).
  * Mismatch → require() falla ruidoso — nunca parseo de un formato distinto (R7.3).
  */
-private const val DL_ABI_VERSION = 5
+private const val DL_ABI_VERSION = 6
 
 /**
  * V11 — presupuestos del pipeline de imágenes: cola de trabajo acotada (rechazo → inFlight

@@ -113,6 +113,12 @@ export function createScreenHost(opts: {
      * propagarse por sync(). Sin handler: console.error.
      */
     onError?: (err: unknown, entry?: RouteEntry) => void;
+    /**
+     * ADR-0054 — el host declara la cap "native-list" (ops de lista a
+     * nivel item). Se propaga a cada reconciler de pantalla; sin ella
+     * las listas usan el path JS (ventana + pool estructural).
+     */
+    nativeList?: boolean;
 }) {
     const { router, routes, emit, handlers } = opts;
     const shellKey = opts.shellId ?? "main";
@@ -279,6 +285,7 @@ export function createScreenHost(opts: {
             handlers,
             keyFns: uiResult.keyFns,
             factories: uiResult.factories,
+            nativeList: opts.nativeList,
         });
         // Cleanups del factory → scope raíz del reconciler: mueren con la
         // entry (destroy/dispose), sin depender de que el diff los toque.

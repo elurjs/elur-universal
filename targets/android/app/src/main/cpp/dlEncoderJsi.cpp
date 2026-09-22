@@ -140,6 +140,14 @@ static void encodeOpJsi(jsi::Runtime& rt, const jsi::Object& op, DLBuf& w) {
         w.str16(propStr(rt, op, "event")); w.str16(propStr(rt, op, "handler"));
         // ADR-0034 (ABI v4): clase de entrega — 1=continuous (coalescible).
         w.u8(propStr(rt, op, "class") == "continuous" ? 1 : 0);
+        // ABI v6 (ADR-0054): contexto de entrega opcional (JSON objeto).
+        auto p = prop("payload");
+        if (p.isString()) {
+            w.u8(1);
+            w.str32(propStr(rt, op, "payload"));
+        } else {
+            w.u8(0);
+        }
     } else if (kind == "detach-event") {
         w.u8(static_cast<uint8_t>(DLOp::DetachEvent));
         w.i32(propI32(rt, op, "id")); w.str16(propStr(rt, op, "event"));
@@ -175,6 +183,33 @@ static void encodeOpJsi(jsi::Runtime& rt, const jsi::Object& op, DLBuf& w) {
             auto v = prop(f);
             w.f32(v.isNumber() ? static_cast<float>(v.asNumber()) : 0.f);
         }
+    } else if (kind == "set-list-template") {
+        // ADR-0054: i32 id · f64 rowHeight · str32 template JSON.
+        w.u8(static_cast<uint8_t>(DLOp::SetListTemplate));
+        w.i32(propI32(rt, op, "id"));
+        auto rh = prop("rowHeight");
+        w.f64(rh.isNumber() ? rh.asNumber() : 0.0);
+        w.str32(jsonStringify(rt, prop("template")));
+    } else if (kind == "set-list-items") {
+        w.u8(static_cast<uint8_t>(DLOp::SetListItems));
+        w.i32(propI32(rt, op, "id"));
+        w.str32(jsonStringify(rt, prop("items")));
+    } else if (kind == "list-splice") {
+        w.u8(static_cast<uint8_t>(DLOp::ListSplice));
+        w.i32(propI32(rt, op, "id"));
+        w.i32(propI32(rt, op, "index")); w.i32(propI32(rt, op, "removeCount"));
+        auto it = prop("items");
+        w.str32(it.isObject() && it.asObject(rt).isArray(rt)
+                ? jsonStringify(rt, it) : std::string());
+    } else if (kind == "list-update") {
+        w.u8(static_cast<uint8_t>(DLOp::ListUpdate));
+        w.i32(propI32(rt, op, "id"));
+        w.str16(propStr(rt, op, "key"));
+        w.str32(jsonStringify(rt, prop("fields")));
+    } else if (kind == "list-move") {
+        w.u8(static_cast<uint8_t>(DLOp::ListMove));
+        w.i32(propI32(rt, op, "id"));
+        w.i32(propI32(rt, op, "from")); w.i32(propI32(rt, op, "to"));
     } else if (kind == "batch-update") {
         auto inner = prop("ops");
         if (inner.isObject() && inner.asObject(rt).isArray(rt)) {

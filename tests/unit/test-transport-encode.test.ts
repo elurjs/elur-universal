@@ -101,6 +101,7 @@ describe("encodeDisplayList (ABI v5)", () => {
         expect(r.u8()).toBe(9); expect(r.i32()).toBe(2);
         expect(r.str16()).toBe("press"); expect(r.str16()).toBe("h7");
         expect(r.u8()).toBe(0); // ADR-0034: class (0=discrete, sin class en el literal)
+        expect(r.u8()).toBe(0); // ADR-0054: payload-flag (0=sin payload)
         expect(r.u8()).toBe(10); expect(r.i32()).toBe(2); expect(r.str16()).toBe("press");
         expect(r.u8()).toBe(8); expect(r.i32()).toBe(9);
         expect(r.u8()).toBe(11);

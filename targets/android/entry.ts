@@ -11,6 +11,10 @@ const app: AppResult = createApp();
 const handlers: Record<string, (e?: unknown) => void> =
     "handlers" in app ? app.handlers : {};
 const host = createEmbeddedHost(handlers);
+// ADR-0054: la cap "native-list" la DECLARA el host en versions() —
+// nunca se asume por plataforma (un build viejo sin ElurListView cae
+// al path JS automáticamente).
+const nativeList = host.versions().caps.nativeList;
 
 if ("router" in app) {
     const screenHost = createScreenHost({
@@ -19,6 +23,7 @@ if ("router" in app) {
         shells: app.shells,
         emit: host.emit,
         handlers,
+        nativeList,
     });
     handlers["__elur_back"] = () => { void app.router.back(); };
     // Swipe-back nativo (ADR-0013): ElurShellView detecta el edge-drag y
@@ -48,6 +53,7 @@ if ("router" in app) {
         handlers,
         keyFns: app.keyFns,
         factories: app.factories,
+        nativeList,
     });
 }
 

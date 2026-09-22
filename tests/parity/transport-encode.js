@@ -31,9 +31,9 @@ var buf = encodeDisplayList({
 });
 
 var bytes = new Uint8Array(buf);
-// Header ABI v5 (ADR-0015/0032/0034/0050): 'E','L' + abiVersion + flags + frame + count
+// Header ABI v6 (ADR-0015/0032/0034/0050/0054): 'E','L' + abiVersion + flags + frame + count
 assert(bytes[0] === 0x45 && bytes[1] === 0x4c, "magic EL");
-assert(bytes[2] === 5, "abiVersion=5");
+assert(bytes[2] === 6, "abiVersion=6");
 assert(bytes[3] === 0, "flags=0");
 assert(bytes[4] === 0 && bytes[7] === 7, "frame=7 BE");
 assert(bytes[11] === 7, "opCount=7");
@@ -52,11 +52,12 @@ assert(bytes[29] === 5, "op1.id=5");
 assert(bytes[33] === 6, "op1.valueLen=6 (utf8)");
 
 // Offsets: create-node 12..24 (13B), update-text 25..39 (15B),
-// insert-child 40..52 (13B), attach-event 53..69 (17B: +u8 class,
-// ADR-0034), nav-push 70..108
+// insert-child 40..52 (13B), attach-event 53..70 (18B: +u8 class
+// ADR-0034 +u8 payload-flag ADR-0054), nav-push 71..109
 // (39B: opcode+shell6+entry9+trans1+depth2+navV1+n1+stack18).
 assert(bytes[69] === 0, "attach-event class=discrete(0)");
-var NP = 70;
+assert(bytes[70] === 0, "attach-event payload-flag=ausente");
+var NP = 71;
 assert(bytes[NP] === 11, "op4=nav-push");
 assert(bytes[NP + 1] === 0 && bytes[NP + 2] === 4, "nav shellLen=4");
 assert(bytes[NP + 7] === 0 && bytes[NP + 8] === 7, "nav entryLen=7");
@@ -67,13 +68,13 @@ assert(bytes[NP + 19] === 1, "nav navV=1");
 assert(bytes[NP + 20] === 2, "nav stack n=2");
 assert(bytes[NP + 21] === 0 && bytes[NP + 22] === 7, "nav stack[0] len=7");
 
-// delete-node: opcode 8 + i32 9 — tras nav-push (109..113), antes del style
-assert(bytes[109] === 8, "op5=delete-node");
-assert(bytes[113] === 9, "op5.id=9");
+// delete-node: opcode 8 + i32 9 — tras nav-push (110..114), antes del style
+assert(bytes[110] === 8, "op5=delete-node");
+assert(bytes[114] === 9, "op5.id=9");
 
 // update-style tipado (ABI v5): opcode 3 + id 3 + count 3 +
 //   "gap"·tag0·f64(12) + "flexDirection"·tag1·"row" + "rotate"·tag2
-var SP = 114;
+var SP = 115;
 assert(bytes[SP] === 3, "op6=update-style");
 assert(bytes[SP + 4] === 3, "style.id=3");
 assert(bytes[SP + 8] === 3, "style count=3");

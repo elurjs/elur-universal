@@ -9,7 +9,7 @@
 // Este módulo NO conoce el DOM ni Android. Solo emite ops via `emit()`.
 // El backend decide qué hacer con cada op.
 
-import { effect, signal, type Signal } from "@elurjs/core/signals";
+import { effect, signal, watch, type Signal } from "@elurjs/core/signals";
 import { EVENT_DEFAULT_CLASS } from "../ir/events";
 import {
     IR_VERSION,
@@ -18,7 +18,10 @@ import {
     type Binding, type IRDocument, type IRNode, type ListItemFactory,
     type Style,
 } from "../ir/schema";
-import { type DisplayOp, type IdMap, allocId, createIdMap, toId } from "../transport/format";
+import {
+    type DisplayOp, type IdMap, type NativeListItem,
+    allocId, createIdMap, toId,
+} from "../transport/format";
 
 // Tipos públicos
 
@@ -43,6 +46,12 @@ export interface ReconcilerOptions {
      *  claves fuera de STRICT_FLEXBOX_KEYS se eliminan del update-style
      *  con warn (default false = pasan — contrato best-effort visual). */
     strictStyles?: boolean;
+    /** ADR-0054 — el host declara la cap "native-list": una `list` con
+     *  filas template emite plantilla + datos a nivel item
+     *  (set-list-template / set-list-items / list-splice / list-update /
+     *  list-move) y el host posee ventana, recycle y bind. Sin la cap,
+     *  o con filas factory, se usa el path JS (ventana + pool). */
+    nativeList?: boolean;
 }
 
 export interface ReconcilerHandle {
@@ -195,6 +204,13 @@ interface ReconcilerContext {
      *  ya existe; solo se re-emiten bindings y eventos). */
     remapIds: number[] | undefined;
     remapPos: number;
+    /** ADR-0054 — cap "native-list" negociada por el host. */
+    nativeList: boolean;
+    /** ADR-0054 — payload de entrega (JSON) que se estampa en cada
+     *  attach-event emitido durante el render de una fila template:
+     *  `{"key": "<itemKey>"}` — el host lo mergea en `data` del envelope
+     *  para que el handler compartido identifique el item bindeado. */
+    rowEventPayload: string | undefined;
 }
 
 // Driver de worklets inyectado por animations/ (ADR-0025) — reconciler
@@ -708,6 +724,28 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
 
     const keyFn = ctx.keyFns[keyFnName] ?? ((item: any) => String(item.id ?? item.key ?? item));
 
+    // ADR-0054 — política de materialización. `native` exige filas
+    // template (un closure factory no es serializable como plantilla +
+    // datos) y la cap del host; `custom` (Skia) sigue reservado. En
+    // `auto` la cap decide. El fallback es el path JS de abajo, intacto.
+    const policy = node.renderPolicy ?? "auto";
+    if (policy !== "custom" &&
+        typeof renderItemTemplate !== "function" &&
+        ctx.nativeList) {
+        renderListNative(
+            node, listId, renderItemTemplate, itemsSignal, keyFn,
+            listDef.virtual, ctx,
+        );
+        return;
+    }
+    if (policy === "native" && typeof console !== "undefined" && console.warn) {
+        console.warn(
+            "[elur] renderPolicy='native' sin cap 'native-list' en el host" +
+            (typeof renderItemTemplate === "function" ? " o con filas factory" : "") +
+            " — fallback al path JS",
+        );
+    }
+
     // Pool LRU de filas removidas (ADR-0031/R1.5): solo en template-mode.
     // Una fila aparcada conserva scope (effects, handlers, estado local)
     // y su elemento backend — reaparecer la key la re-adjunta intacta.
@@ -749,8 +787,13 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
                 const hname = `__elur_vscroll:${listId}`;
                 const feed = feedSig;
                 ctx.handlers[hname] = (e?: unknown) => {
-                    const p = (typeof e === "string" ? JSON.parse(e) : e) as
-                        { y?: number; vh?: number; ty?: number } | undefined;
+                    // El payload llega como envelope {data:{y,vh,ty?}} en
+                    // el carril nativo (ADR-0047) — se tolera el objeto
+                    // crudo para hosts/tests que lo entregan desenvuelto.
+                    const env = (typeof e === "string" ? JSON.parse(e) : e) as
+                        { data?: { y?: number; vh?: number; ty?: number } } | undefined;
+                    const p = (env && env.data) ??
+                        (env as { y?: number; vh?: number; ty?: number } | undefined);
                     feed.value = { y: p?.y ?? 0, vh: p?.vh ?? 0, ty: p?.ty };
                 };
                 ctx.emit({
@@ -822,7 +865,7 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
         const key = initialKeys[i];
         const itemTempId = ++ctx.listItemCounter;
         // renderListItem retorna el ID real asignado por toId()
-        const rendered = renderListItem(renderItemTemplate, itemTempId, listId, i, item, ctx);
+        const rendered = renderListItem(renderItemTemplate, itemTempId, listId, i, item, ctx, undefined, key);
         keyToId.set(key, rendered.id);
         keyToItem.set(key, { item, fields: rendered.fields, struct: rendered.struct });
         trackChild(ctx, listId, rendered.id);
@@ -952,7 +995,7 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
                     const itemTempId = ++ctx.listItemCounter;
                     const rendered = renderListItem(
                         renderItemTemplate, itemTempId, listId, op.newIndex,
-                        op.item, ctx, cand?.struct);
+                        op.item, ctx, cand?.struct, op.key);
                     if (cand && rendered.recycled) {
                         pool.delete(candKey!);
                         state.keyToId.set(op.key, cand.id);
@@ -1043,7 +1086,8 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
                 }
                 const itemTempId = ++ctx.listItemCounter;
                 const rendered = renderListItem(
-                    renderItemTemplate, itemTempId, listId, i, newItem, ctx);
+                    renderItemTemplate, itemTempId, listId, i, newItem, ctx,
+                    undefined, key);
                 state.keyToId.set(key, rendered.id);
                 keyToItem.set(key, { item: newItem, fields: rendered.fields, struct: rendered.struct });
                 trackChild(ctx, listId, rendered.id);
@@ -1055,6 +1099,170 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
         state.keys = newKeys;
     });
     addDispose(ctx, listId, dispose);
+}
+
+/** ADR-0054 — path nativo de `list`: el host (cap "native-list") posee
+ *  ventana, recycle y bind; el reconciler emite la plantilla de fila una
+ *  vez y luego solo datos a nivel item. Las mutaciones del array viajan
+ *  como splice/move calculados por el MISMO diffKeyed que el path JS —
+ *  semántica keyed idéntica en ambos backends. Los campos Signal del
+ *  item se traducen a list-update por key (watch — sin primer disparo).
+ *  `nativeKeys` es el estado espejo del array del adapter del host: los
+ *  índices de splice se emiten contra él en orden de aplicación. */
+function renderListNative(
+    node: IRNode,
+    listId: number,
+    template: IRNode,
+    itemsSignal: Signal<any[]>,
+    keyFn: (item: any) => string,
+    virt: { rowHeight: number; overscan?: number; scroll?: Binding } | undefined,
+    ctx: ReconcilerContext,
+) {
+    const rowH = virt ? Math.max(1, virt.rowHeight) : 0;
+    ctx.emit({ op: "set-list-template", id: listId, template, rowHeight: rowH });
+
+    // El widget nativo ES el contenedor scrolleable — reporta el mismo
+    // payload {y, vh, ty?} que el scroll-view del path JS. `data` llega
+    // en el envelope (ADR-0047); se tolera también el objeto crudo.
+    const sb = virt?.scroll;
+    if (sb && (sb.kind === "signal" || sb.kind === "computed") && ctx.handlers) {
+        const target = ctx.signals[sb.signal] as
+            Signal<{ y: number; vh: number; ty?: number }> | undefined;
+        if (target) {
+            // El nodo lista ES la scroller en modo nativo: si la app
+            // también ligó `events.scroll` al nodo, el attach interno lo
+            // sobrescribe en el host (un solo handler por id+evento) —
+            // el handler interno reenvía el mismo envelope a la app.
+            const appScroll = node.events?.["scroll"];
+            const appFn = appScroll ? ctx.handlers[appScroll.handler] : undefined;
+            const hname = `__elur_vscroll:${listId}`;
+            ctx.handlers[hname] = (e?: unknown) => {
+                const env = (typeof e === "string" ? JSON.parse(e) : e) as
+                    { data?: { y?: number; vh?: number; ty?: number } } | undefined;
+                const d = (env && env.data) ??
+                    (env as { y?: number; vh?: number; ty?: number } | undefined);
+                target.value = { y: d?.y ?? 0, vh: d?.vh ?? 0, ty: d?.ty };
+                appFn?.(env);
+            };
+            ctx.emit({
+                op: "attach-event", id: listId, event: "scroll",
+                handler: hname, class: "continuous",
+            });
+            addDispose(ctx, listId, () => {
+                ctx.emit({ op: "detach-event", id: listId, event: "scroll" });
+                if (ctx.handlers) delete ctx.handlers[hname];
+            });
+        }
+    }
+
+    const toItem = (item: any, key: string): NativeListItem => {
+        const fields: Record<string, unknown> = {};
+        if (item && typeof item === "object") {
+            for (const [fk, fv] of Object.entries(item)) {
+                // peek, no .value: toItem corre dentro del effect de items
+                // — un .value suscribiría el diff completo a cada signal
+                // de campo (un like re-diferenciaría el array entero).
+                fields[fk] = isSignalLike(fv) ? (fv as Signal<unknown>).peek() : fv;
+            }
+        }
+        return { key, fields };
+    };
+
+    const itemsByKey = new Map<string, any>();
+    const fieldSubs = new Map<string, Array<() => void>>();
+    const emitUpdate = (key: string) => {
+        const cur = itemsByKey.get(key);
+        if (cur !== undefined) {
+            ctx.emit({
+                op: "list-update", id: listId, key,
+                fields: toItem(cur, key).fields,
+            });
+        }
+    };
+    const subFields = (key: string, item: any) => {
+        const ds: Array<() => void> = [];
+        if (item && typeof item === "object") {
+            for (const fv of Object.values(item)) {
+                if (isSignalLike(fv)) {
+                    ds.push(watch(fv as Signal<unknown>, () => emitUpdate(key)));
+                }
+            }
+        }
+        if (ds.length) fieldSubs.set(key, ds);
+    };
+    const unsubFields = (key: string) => {
+        const ds = fieldSubs.get(key);
+        if (ds) { for (const d of ds) d(); fieldSubs.delete(key); }
+    };
+
+    const nativeKeys: string[] = [];
+    const initRaw = (itemsSignal.value as any[]) ?? [];
+    const init = dedupeKeys(initRaw, initRaw.map(keyFn));
+    for (let i = 0; i < init.keys.length; i++) {
+        nativeKeys.push(init.keys[i]);
+        itemsByKey.set(init.keys[i], init.items[i]);
+        subFields(init.keys[i], init.items[i]);
+    }
+    ctx.emit({
+        op: "set-list-items", id: listId,
+        items: init.items.map((it, i) => toItem(it, init.keys[i])),
+    });
+
+    const dispose = effect(() => {
+        const rawItems = (itemsSignal.value as any[]) ?? [];
+        const deduped = dedupeKeys(rawItems, rawItems.map(keyFn));
+        const prevItems = new Map(itemsByKey);
+        const diffOps = diffKeyed(nativeKeys, deduped.keys, deduped.items);
+        for (const op of diffOps) {
+            if (op.type === "remove") {
+                const idx = nativeKeys.indexOf(op.key);
+                if (idx >= 0) {
+                    nativeKeys.splice(idx, 1);
+                    ctx.emit({
+                        op: "list-splice", id: listId,
+                        index: idx, removeCount: 1,
+                    });
+                }
+                itemsByKey.delete(op.key);
+                unsubFields(op.key);
+            } else if (op.type === "create") {
+                nativeKeys.splice(op.newIndex, 0, op.key);
+                itemsByKey.set(op.key, op.item);
+                subFields(op.key, op.item);
+                ctx.emit({
+                    op: "list-splice", id: listId,
+                    index: op.newIndex, removeCount: 0,
+                    items: [toItem(op.item, op.key)],
+                });
+            } else if (op.type === "move") {
+                const from = nativeKeys.indexOf(op.key);
+                if (from >= 0) {
+                    nativeKeys.splice(from, 1);
+                    nativeKeys.splice(op.newIndex, 0, op.key);
+                    ctx.emit({
+                        op: "list-move", id: listId, from, to: op.newIndex,
+                    });
+                }
+            }
+        }
+        // Refresh por key (F04): misma key con objeto distinto →
+        // list-update de sus fields; los subs se rearman por si el item
+        // nuevo trae otros signals.
+        for (let i = 0; i < deduped.keys.length; i++) {
+            const key = deduped.keys[i];
+            const prev = prevItems.get(key);
+            const next = deduped.items[i];
+            if (prev === undefined || prev === next) continue;
+            itemsByKey.set(key, next);
+            unsubFields(key);
+            subFields(key, next);
+            if (!sameShallowItem(prev, next)) emitUpdate(key);
+        }
+    });
+    addDispose(ctx, listId, dispose);
+    addDispose(ctx, listId, () => {
+        for (const key of [...fieldSubs.keys()]) unsubFields(key);
+    });
 }
 
 /** Estructura capturada de una fila: ids nativos + tipos en orden DFS.
@@ -1093,6 +1301,7 @@ function renderListItem(
     item: any,
     ctx: ReconcilerContext,
     recycle?: RowStruct,
+    itemKey?: string,
 ): {
     id: number;
     fields?: Record<string, Signal<unknown>>;
@@ -1155,59 +1364,70 @@ function renderListItem(
     let struct: RowStruct | undefined;
     let actualId: number;
     const rootWithId: IRNode = { ...root, id: root.id ?? `item-${itemTempId}` };
-    if (remapIds) {
-        // Rebind: matar las suscripciones viejas (las views sobreviven),
-        // luego re-renderizar sobre los mismos ids.
-        for (const nid of remapIds) {
-            const ds = ctx.bindDisposes.get(nid);
-            if (ds) {
-                for (const d of ds) d();
-                ctx.bindDisposes.delete(nid);
-            }
-            const wa = ctx.workletAnims.get(nid);
-            if (wa) { wa.cancel(); ctx.workletAnims.delete(nid); }
-        }
-        ctx.remapIds = remapIds;
-        ctx.remapPos = 0;
-        try {
-            actualId = renderNode(rootWithId, parentId, index, ctx);
-        } finally {
-            ctx.remapIds = undefined;
-            ctx.remapPos = 0;
-        }
-        // El único attach estructural: la raíz de la fila vuelve a la lista.
-        ctx.emit({ op: "insert-child", parentId, childId: actualId, index });
-        // Los handler names viejos del registry mueren — apuntaban a
-        // closures del item anterior.
-        const old = ctx.nodeHandlers.get(actualId);
-        if (old && ctx.handlers) for (const n of old) delete ctx.handlers[n];
-        struct = recycle;
-    } else {
-        // Captura de estructura para el pool: intercepta los create-*
-        // emitidos durante el render (orden DFS). Una lista anidada o un
-        // platform-view dentro de la fila la hacen no reciclable.
-        const ids: number[] = [];
-        const types: string[] = [];
-        let recyclable = true;
-        const origEmit = ctx.emit;
-        ctx.emit = (op) => {
-            if (op.op === "create-node" || op.op === "create-platform-view") {
-                const t = (op as { type?: string }).type;
-                if (t === "list" || op.op === "create-platform-view") {
-                    recyclable = false;
-                } else {
-                    ids.push((op as { id: number }).id);
-                    types.push(t ?? "");
+    // ADR-0054: en template-mode los attach-event de la fila llevan la key
+    // del item — el handler compartido la recibe en `data` del envelope.
+    // Las filas factory cierran sobre el item en sus closures — sin stamp.
+    const prevPayload = ctx.rowEventPayload;
+    if (typeof template !== "function") {
+        ctx.rowEventPayload = JSON.stringify({ key: itemKey ?? "" });
+    }
+    try {
+        if (remapIds) {
+            // Rebind: matar las suscripciones viejas (las views sobreviven),
+            // luego re-renderizar sobre los mismos ids.
+            for (const nid of remapIds) {
+                const ds = ctx.bindDisposes.get(nid);
+                if (ds) {
+                    for (const d of ds) d();
+                    ctx.bindDisposes.delete(nid);
                 }
+                const wa = ctx.workletAnims.get(nid);
+                if (wa) { wa.cancel(); ctx.workletAnims.delete(nid); }
             }
-            origEmit(op);
-        };
-        try {
-            actualId = renderNode(rootWithId, parentId, index, ctx);
-        } finally {
-            ctx.emit = origEmit;
+            ctx.remapIds = remapIds;
+            ctx.remapPos = 0;
+            try {
+                actualId = renderNode(rootWithId, parentId, index, ctx);
+            } finally {
+                ctx.remapIds = undefined;
+                ctx.remapPos = 0;
+            }
+            // El único attach estructural: la raíz de la fila vuelve a la lista.
+            ctx.emit({ op: "insert-child", parentId, childId: actualId, index });
+            // Los handler names viejos del registry mueren — apuntaban a
+            // closures del item anterior.
+            const old = ctx.nodeHandlers.get(actualId);
+            if (old && ctx.handlers) for (const n of old) delete ctx.handlers[n];
+            struct = recycle;
+        } else {
+            // Captura de estructura para el pool: intercepta los create-*
+            // emitidos durante el render (orden DFS). Una lista anidada o un
+            // platform-view dentro de la fila la hacen no reciclable.
+            const ids: number[] = [];
+            const types: string[] = [];
+            let recyclable = true;
+            const origEmit = ctx.emit;
+            ctx.emit = (op) => {
+                if (op.op === "create-node" || op.op === "create-platform-view") {
+                    const t = (op as { type?: string }).type;
+                    if (t === "list" || op.op === "create-platform-view") {
+                        recyclable = false;
+                    } else {
+                        ids.push((op as { id: number }).id);
+                        types.push(t ?? "");
+                    }
+                }
+                origEmit(op);
+            };
+            try {
+                actualId = renderNode(rootWithId, parentId, index, ctx);
+            } finally {
+                ctx.emit = origEmit;
+            }
+            if (recyclable && ids.length > 0) struct = { ids, types };
         }
-        if (recyclable && ids.length > 0) struct = { ids, types };
+    } finally {
+        ctx.rowEventPayload = prevPayload;
     }
     if (factoryHandlers?.length) ctx.nodeHandlers.set(actualId, factoryHandlers);
     ctx.signals = savedSignals;
@@ -1420,6 +1640,11 @@ function renderNode(
                 class: binding.class ??
                     (EVENT_DEFAULT_CLASS as Record<string, "discrete" | "continuous">)[eventName] ??
                     "discrete",
+                // ADR-0054: dentro de una fila template, el attach lleva
+                // el contexto del item — el host lo mergea en data del
+                // envelope al despachar (la misma key viaja al handler).
+                ...(ctx.rowEventPayload !== undefined
+                    ? { payload: ctx.rowEventPayload } : {}),
             });
         }
     }
@@ -1489,6 +1714,8 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         bindDisposes: new Map(),
         remapIds: undefined,
         remapPos: 0,
+        nativeList: options.nativeList === true,
+        rowEventPayload: undefined,
     };
 
     // Render pass: walk del IR. Los effects se registran y emiten,

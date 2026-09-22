@@ -275,7 +275,11 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
                 keyFns[child.list!.keyFn] = meta.keyFn;
                 // ADR-0037: la factory viaja en __repeat hasta la
                 // interpolación — el IR queda con solo su id.
-                factories[child.list!.renderItem as string] = meta.factory;
+                // ADR-0054: en template-mode renderItem ya es IRNode —
+                // no hay factory que registrar.
+                if (meta.factory) {
+                    factories[child.list!.renderItem as string] = meta.factory;
+                }
                 delete child.__repeat;
             }
             (cur().children ??= []).push(child);
@@ -421,7 +425,15 @@ type RepeatMeta = {
 export function repeat<T>(opts: {
     items: Signal<T[]>;
     key: (item: T) => string;
-    render: (item: T) => UIResult;
+    /** Fila factory — closure por item (poder total JS, path reconciler). */
+    render?: (item: T) => UIResult;
+    /** ADR-0054 — fila template: IRNode serializable con binds por campo
+     *  (`{kind:"signal", signal:"<field>"}`). Excluyente con `render`.
+     *  Habilita el path nativo (RecyclerView &c.) cuando el host declara
+     *  la cap "native-list"; sin cap cae al path JS idéntico. */
+    template?: IRNode;
+    /** ADR-0054 — política de materialización (default "auto"). */
+    policy?: "auto" | "native" | "custom";
     /** ADR-0031 — pool LRU acotado de filas removidas. */
     poolSize?: number;
     /** ADR-0033 — ventana virtualizada. Sin `scroll` el reconciler
@@ -432,14 +444,19 @@ export function repeat<T>(opts: {
         scroll?: Signal<{ y: number; vh: number }>;
     };
 }): IRNode {
+    if (!opts.render && !opts.template) {
+        throw new Error("[elur] repeat() requiere `render` (factory) o `template` (IR)");
+    }
     const node: IRNode & { __repeat?: RepeatMeta } = {
         type: "list",
+        ...(opts.policy ? { renderPolicy: opts.policy } : {}),
         list: {
             items: { kind: "signal", signal: "" },   // se rellena al insertar
             keyFn: `k${globalKN++}`,
             // ADR-0037: id serializable — la función vive en
             // __repeat.factory → UIResult.factories al interpolar.
-            renderItem: `f${globalFN++}`,
+            // ADR-0054: en template-mode el IRNode viaja directo en el IR.
+            renderItem: opts.template ?? `f${globalFN++}`,
             poolSize: opts.poolSize,
             virtual: opts.virtual
                 ? { rowHeight: opts.virtual.rowHeight, overscan: opts.virtual.overscan }

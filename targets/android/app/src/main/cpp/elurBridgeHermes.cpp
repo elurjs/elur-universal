@@ -242,6 +242,24 @@ static jsi::Value js_elur_request_frame(
     return jsi::Value::undefined();
 }
 
+// ElurBridge.supportsNativeList() — ADR-0054: cap "native-list" (ElurListView/
+// RecyclerView a nivel item). Lo decide Kotlin — sin el método, false.
+static jsi::Value js_supports_native_list(
+    jsi::Runtime& rt,
+    const jsi::Value& thisVal,
+    const jsi::Value* args,
+    size_t count
+) {
+    bool attached;
+    JNIEnv* env = get_env(attached);
+    jclass cls = env->GetObjectClass(g_renderer);
+    jmethodID mid = env->GetMethodID(cls, "supportsNativeList", "()Z");
+    jboolean ok = mid ? env->CallBooleanMethod(g_renderer, mid) : JNI_FALSE;
+    env->DeleteLocalRef(cls);
+    if (attached) g_jvm->DetachCurrentThread();
+    return jsi::Value(ok == JNI_TRUE);
+}
+
 // ElurBridge.callCommand(callId, module, command, argsJson) — ADR-0043/0051:
 // mismo contrato que el bridge QuickJS — respuesta async por
 // __elur_module_result.
@@ -399,6 +417,9 @@ static void register_host_objects(jsi::Runtime& rt) {
         jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "callCommand"), 4, js_elur_call_command));
     elurBridge.setProperty(rt, "cancelCommand",
         jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "cancelCommand"), 1, js_elur_cancel_command));
+    // ADR-0054: cap "native-list" declarada por el host (Kotlin decide).
+    elurBridge.setProperty(rt, "supportsNativeList",
+        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "supportsNativeList"), 0, js_supports_native_list));
     // ADR-0041: el host declara el motor — el runtime JS no lo infiere.
     elurBridge.setProperty(rt, "engine", jsi::String::createFromAscii(rt, "hermes"));
     rt.global().setProperty(rt, "ElurBridge", elurBridge);

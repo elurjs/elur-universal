@@ -72,5 +72,8 @@ dependencies {
     implementation("com.facebook.soloader:soloader:0.10.5")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.annotation:annotation:1.9.1")
+    // ADR-0054 — RecyclerView: host nativo de `list` con renderPolicy
+    // "native" (ventana/recycle/bind a nivel item, cero round-trip JS).
+    implementation("androidx.recyclerview:recyclerview:1.4.0")
     testImplementation(libs.junit)
 }

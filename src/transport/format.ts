@@ -59,7 +59,7 @@
 //   encoder nativo (P1-ENC, ADR-0017: ElurBridge.flushOps/encodeOps) —
 //   byte-exacto con esta implementación, verificado en enc-parity.
 
-export const DL_ABI_VERSION = 5;   // ADR-0050: update-style tipado (sin JSON embebido)
+export const DL_ABI_VERSION = 6;   // ADR-0054: ops de lista nativa + attach-event payload
 export const DL_MAGIC_HI = 0x45;   // 'E'
 export const DL_MAGIC_LO = 0x4c;   // 'L'
 export const DL_HEADER_SIZE = 12;  // magic(2) + abi(1) + flags(1) + i32 frame + i32 count
@@ -82,6 +82,11 @@ export enum OpCode {
     UpdatePlatformViewProps = 15,
     SetPlatformViewVisible = 16,
     Layout = 17,                   // reservado — Yoga resuelto (path Skia, nativo)
+    SetListTemplate = 18,          // ADR-0054: plantilla de fila (nivel item, no view)
+    SetListItems = 19,             // ADR-0054: datos [{key, fields}] de la lista nativa
+    ListSplice = 20,               // ADR-0054: insert/remove granular por índice
+    ListUpdate = 21,               // ADR-0054: refresh de fields de un item por key
+    ListMove = 22,                 // ADR-0054: reorden por key (notifyItemMoved)
 }
 
 // Ops (vista TS; el wire es lo de arriba)
@@ -101,7 +106,11 @@ export type DisplayOp =
         op: "attach-event"; id: number; event: string; handler: string;
         /** ADR-0034: clase de entrega — continuous se coalesca por frame
          *  en el host; discrete garantiza cada invocación. */
-        class?: "discrete" | "continuous"
+        class?: "discrete" | "continuous";
+        /** ADR-0054: contexto de la entrega (JSON objeto) mergeado en
+         *  `data` del envelope — filas template de lista llevan `{"key"}`
+         *  para que el handler compartido identifique el item. */
+        payload?: string;
     }
     | { op: "detach-event"; id: number; event: string }
     | {
@@ -120,7 +129,23 @@ export type DisplayOp =
     | { op: "update-platform-view-props"; id: number; changedProps: Record<string, unknown> }
     | { op: "set-platform-view-visible"; id: number; visible: boolean }
     | { op: "layout"; id: number; x: number; y: number; w: number; h: number }
+    // ADR-0054 — ops de lista nativa (nivel item): el host que declara la
+    // cap "native-list" recibe plantilla + datos y posee ventana/recycle/
+    // bind; nunca llegan create-node por fila. `fields` es un objeto plano
+    // serializable (signals desenvueltos a su valor actual).
+    | { op: "set-list-template"; id: number; template: unknown; rowHeight: number }
+    | { op: "set-list-items"; id: number; items: NativeListItem[] }
+    | { op: "list-splice"; id: number; index: number; removeCount: number; items?: NativeListItem[] }
+    | { op: "list-update"; id: number; key: string; fields: Record<string, unknown> }
+    | { op: "list-move"; id: number; from: number; to: number }
     | { op: "batch-update"; ops: DisplayOp[] };   // contenedor JS-side; no viaja al wire
+
+/** ADR-0054 — un item de lista nativa: identidad por key + campos que la
+ *  plantilla bindea por nombre (`{kind:"signal", signal:"<field>"}`). */
+export interface NativeListItem {
+    key: string;
+    fields: Record<string, unknown>;
+}
 
 /** Phase 1: system/none. custom reservado para Capa 6 (ADR-0013, Phase 1.5). */
 export type TransitionSpec =
@@ -288,7 +313,11 @@ function encodeOp(op: DisplayOp, w: ReturnType<typeof createWriter>) {
         case "attach-event":
             w.u8(OpCode.AttachEvent); w.i32(op.id);
             w.str16(op.event); w.str16(op.handler);
-            w.u8(op.class === "continuous" ? 1 : 0); break;
+            w.u8(op.class === "continuous" ? 1 : 0);
+            // ABI v6 (ADR-0054): contexto de entrega opcional (JSON objeto).
+            w.u8(op.payload !== undefined ? 1 : 0);
+            if (op.payload !== undefined) w.str32(op.payload);
+            break;
         case "detach-event":
             w.u8(OpCode.DetachEvent); w.i32(op.id); w.str16(op.event); break;
         case "nav-push":
@@ -320,6 +349,27 @@ function encodeOp(op: DisplayOp, w: ReturnType<typeof createWriter>) {
                 for (let i = 0; i < 4; i++) w.u8(scratch.getUint8(i));
             }
             break;
+        case "set-list-template": {
+            w.u8(OpCode.SetListTemplate); w.i32(op.id);
+            // f64 big-endian — mismo patrón que update-style (ABI v5)
+            const scratch = new DataView(new ArrayBuffer(8));
+            scratch.setFloat64(0, op.rowHeight, false);
+            for (let i = 0; i < 8; i++) w.u8(scratch.getUint8(i));
+            w.str32(JSON.stringify(op.template)); break;
+        }
+        case "set-list-items":
+            w.u8(OpCode.SetListItems); w.i32(op.id);
+            w.str32(JSON.stringify(op.items)); break;
+        case "list-splice":
+            w.u8(OpCode.ListSplice); w.i32(op.id);
+            w.i32(op.index); w.i32(op.removeCount);
+            w.str32(op.items ? JSON.stringify(op.items) : ""); break;
+        case "list-update":
+            w.u8(OpCode.ListUpdate); w.i32(op.id);
+            w.str16(op.key); w.str32(JSON.stringify(op.fields)); break;
+        case "list-move":
+            w.u8(OpCode.ListMove); w.i32(op.id);
+            w.i32(op.from); w.i32(op.to); break;
         case "batch-update":
             // contenedor JS-side — se expande, no viaja como op al wire
             for (const inner of op.ops) encodeOp(inner, w);

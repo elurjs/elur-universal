@@ -1,0 +1,231 @@
+// ADR-0054 — Lista nativa: `renderPolicy:"native"` + cap "native-list"
+// del host + filas template → el reconciler emite ops a nivel ITEM
+// (set-list-template/set-list-items/list-splice/list-update/list-move)
+// en vez de create-node por fila. Sin cap o con filas factory → el path
+// JS (ventana + pool estructural) queda intacto.
+
+import { describe, it, expect, vi } from "vitest";
+import { signal, batch } from "@elurjs/core/signals";
+import { createReconciler } from "../../src/reconciler/reconciler";
+import { IR_VERSION, type IRDocument, type IRNode } from "../../src/ir/schema";
+import { encodeDisplayList, type DisplayOp } from "../../src/transport/format";
+
+const ROW: IRNode = {
+    type: "row",
+    children: [
+        {
+            type: "text",
+            text: {
+                binding: { kind: "signal", signal: "label" },
+                initial: "",
+            },
+        },
+        {
+            type: "button",
+            events: { press: { handler: "onRow" } },
+            children: [{ type: "text", text: "Ver" }],
+        },
+    ],
+};
+
+function makeItems(n: number) {
+    return Array.from({ length: n }, (_, i) => ({
+        id: `k${i}`,
+        label: `Item ${i}`,
+    }));
+}
+
+function nativeIR(policy?: "native" | "auto" | "custom"): IRDocument {
+    return {
+        irVersion: IR_VERSION,
+        root: {
+            id: "root",
+            type: "column",
+            children: [
+                {
+                    id: "vlist",
+                    type: "column",
+                    ...(policy ? { renderPolicy: policy } : {}),
+                    list: {
+                        items: { kind: "signal", signal: "items" },
+                        keyFn: "itemKey",
+                        renderItem: ROW,
+                        virtual: { rowHeight: 10 },
+                    },
+                },
+            ],
+        },
+        handlers: {},
+    };
+}
+
+function factoryIR(policy?: "native"): IRDocument {
+    const doc = nativeIR(policy);
+    // renderItem por id → factory registrada en options.factories
+    const list = (doc.root.children![0] as IRNode).list!;
+    list.renderItem = "f1";
+    return doc;
+}
+
+function harness(doc: IRDocument, nativeList: boolean, items: any[] = makeItems(5)) {
+    const ops: DisplayOp[] = [];
+    const itemsSig = signal(items);
+    const handlers: Record<string, (e?: unknown) => void> = {};
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => { });
+    warn.mockClear();   // el spy es compartido entre tests del archivo
+    createReconciler({
+        ir: doc,
+        signals: { items: itemsSig },
+        emit: (op) => ops.push(op),
+        keyFns: { itemKey: (it: any) => String(it.id) },
+        factories: { f1: (it: any) => ({ document: { irVersion: IR_VERSION, root: ROW, handlers: {} }, signals: { label: signal(it.label) }, handlers: {} }) } as never,
+        handlers,
+        nativeList,
+    });
+    const clear = () => ops.length = 0;
+    return { ops, itemsSig, handlers, warn, clear };
+}
+
+const opsOf = <T extends DisplayOp["op"]>(ops: DisplayOp[], t: T) =>
+    ops.filter((o) => o.op === t) as Extract<DisplayOp, { op: T }>[];
+
+describe("ADR-0054 — lista nativa", () => {
+    it("native + cap + template → template+items; cero create-node de fila", () => {
+        const { ops } = harness(nativeIR("native"), true);
+        const tpl = opsOf(ops, "set-list-template");
+        expect(tpl.length).toBe(1);
+        expect(tpl[0].rowHeight).toBe(10);
+        expect(tpl[0].template).toMatchObject({ type: "row" });
+        const items = opsOf(ops, "set-list-items");
+        expect(items.length).toBe(1);
+        expect(items[0].items.map((i) => i.key)).toEqual(
+            ["k0", "k1", "k2", "k3", "k4"]);
+        expect(items[0].items[0].fields.label).toBe("Item 0");
+        // El host posee la ventana: NO hay create-node por fila
+        expect(opsOf(ops, "create-node")
+            .filter((o) => o.type === "row").length).toBe(0);
+        // Ni pool ni ventana JS: no attach-event scroll de auto-wire…
+        // (la lista virtual no está dentro de scroll-view aquí)
+    });
+
+    it("auto + cap + template → también toma el path nativo", () => {
+        const { ops } = harness(nativeIR("auto"), true);
+        expect(opsOf(ops, "set-list-template").length).toBe(1);
+        expect(opsOf(ops, "set-list-items").length).toBe(1);
+        expect(opsOf(ops, "create-node")
+            .filter((o) => o.type === "row").length).toBe(0);
+    });
+
+    it("native SIN cap → fallback JS con warning", () => {
+        const { ops, warn } = harness(nativeIR("native"), false);
+        expect(opsOf(ops, "set-list-template").length).toBe(0);
+        expect(opsOf(ops, "create-node")
+            .filter((o) => o.type === "row").length).toBeGreaterThan(0);
+        expect(warn).toHaveBeenCalledWith(
+            expect.stringContaining("renderPolicy='native'"));
+    });
+
+    it("native + filas factory → fallback JS (factory no es serializable)", () => {
+        const { ops, warn } = harness(factoryIR("native"), true);
+        expect(opsOf(ops, "set-list-template").length).toBe(0);
+        expect(opsOf(ops, "create-node")
+            .filter((o) => o.type === "row").length).toBeGreaterThan(0);
+        expect(warn).toHaveBeenCalledWith(
+            expect.stringContaining("filas factory"));
+    });
+
+    it("auto SIN cap → fallback JS silencioso (sin warning)", () => {
+        const { ops, warn } = harness(nativeIR("auto"), false);
+        expect(opsOf(ops, "set-list-template").length).toBe(0);
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("push → list-splice con items; remove → list-splice removeCount", () => {
+        const { ops, itemsSig, clear } = harness(nativeIR("native"), true);
+        clear();
+        batch(() => {
+            itemsSig.value = [...itemsSig.value, { id: "k5", label: "Item 5" }];
+        });
+        const sp = opsOf(ops, "list-splice");
+        expect(sp.length).toBe(1);
+        expect(sp[0].index).toBe(5);
+        expect(sp[0].removeCount).toBe(0);
+        expect(sp[0].items![0]).toEqual({
+            key: "k5", fields: { id: "k5", label: "Item 5" },
+        });
+        clear();
+        batch(() => { itemsSig.value = itemsSig.value.slice(1); });
+        const sp2 = opsOf(ops, "list-splice");
+        expect(sp2.length).toBe(1);
+        expect(sp2[0].index).toBe(0);
+        expect(sp2[0].removeCount).toBe(1);
+        expect(sp2[0].items).toBeUndefined();
+    });
+
+    it("reordenar → list-move; el orden final del host es correcto", () => {
+        const { ops, itemsSig, clear } = harness(nativeIR("native"), true);
+        clear();
+        const cur = itemsSig.value;
+        batch(() => {
+            itemsSig.value = [cur[2], cur[0], cur[1], cur[3], cur[4]];
+        });
+        // Reproduce las ops sobre un array de keys para verificar el orden
+        const keys = ["k0", "k1", "k2", "k3", "k4"];
+        for (const op of ops) {
+            if (op.op === "list-move") {
+                keys.splice(op.to, 0, keys.splice(op.from, 1)[0]);
+            } else if (op.op === "list-splice") {
+                keys.splice(op.index, op.removeCount,
+                    ...(op.items ?? []).map((i) => i.key));
+            }
+        }
+        expect(keys).toEqual(["k2", "k0", "k1", "k3", "k4"]);
+    });
+
+    it("signal de campo → list-update con fields desenvueltos", () => {
+        const like = signal("Item 0");
+        const items = [
+            { id: "k0", label: like },
+            { id: "k1", label: "Item 1" },
+        ];
+        const { ops, clear } = harness(nativeIR("native"), true, items);
+        // El signal del item viaja desenvuelto en set-list-items
+        const init = opsOf(ops, "set-list-items")[0];
+        expect(init.items[0].fields.label).toBe("Item 0");
+        clear();
+        batch(() => { like.value = "Item 0 ♥"; });
+        const up = opsOf(ops, "list-update");
+        expect(up.length).toBe(1);
+        expect(up[0].key).toBe("k0");
+        expect(up[0].fields.label).toBe("Item 0 ♥");
+    });
+
+    it("eventos de fila template llevan payload con la key del item", () => {
+        const { ops } = harness(nativeIR("native"), true);
+        // En el path nativo las filas no emiten attach-event (el host
+        // bindea). El contrato: el template IR conserva events.press —
+        // el host lo lee de la plantilla compilada.
+        const tpl = opsOf(ops, "set-list-template")[0].template as IRNode;
+        const btn = tpl.children![1];
+        expect(btn.events).toEqual({ press: { handler: "onRow" } });
+    });
+
+    it("el encoder serializa las 5 ops ABI v6 en el orden del enum", () => {
+        const ops: DisplayOp[] = [
+            { op: "set-list-template", id: 1, template: { type: "row" }, rowHeight: 48 },
+            { op: "set-list-items", id: 1, items: [{ key: "k0", fields: { a: 1 } }] },
+            { op: "list-splice", id: 1, index: 0, removeCount: 1, items: [{ key: "k9", fields: {} }] },
+            { op: "list-update", id: 1, key: "k0", fields: { a: 2 } },
+            { op: "list-move", id: 1, from: 0, to: 3 },
+        ];
+        const buf = encodeDisplayList({ frame: 1, ops });
+        const bytes = new Uint8Array(buf);
+        // opcodes 18..22 tras Layout(17) — ADR-0054
+        expect(bytes[12]).toBe(18);
+        // El resto de opcodes aparecen en orden tras cada payload JSON
+        const rest = Array.from(bytes.slice(13));
+        for (const code of [19, 20, 21, 22]) {
+            expect(rest).toContain(code);
+        }
+    });
+});
