@@ -52,6 +52,15 @@ path nativo. Emite a nivel **item**:
 - `set-list-items { id, items }` — `[{ key, fields: Record<string, value> }]`.
 - `list-splice { id, index, removeCount, items? }` — mutaciones granulares
   (inserciones, borrados, refresh por key) sin reenviar la lista entera.
+- `list-move { id, from, to }` — reorden por key; índices vivos en el
+  orden de aplicación (los emite el mismo `diffKeyed` que el path JS,
+  que ahora expone `oldIndex`/`newIndex` desde su treap — recomputar
+  con `indexOf` por op sería O(n²) en reversas).
+- `list-update { id, key, fields }` — refresh por campo. El host hace
+  rebind **quirúrgico**: solo los binds que leen los campos del patch,
+  sin `notifyItemChanged` — un tick de datos no es un "item changed"
+  (nada de fade ~250ms ni rebind completo con imagen por un like).
+  Insert/remove/move sí conservan su animación nativa.
 - `attach-event` sobre nodos del template — el host cablea listeners
   por fila y despacha el handler con payload `{key}` del item bound.
 
@@ -108,7 +117,8 @@ opt-in hasta que esos gates se cierren.
 ## Consecuencias
 
 - `DL_ABI_VERSION` 5 → 6 (ops `set-list-template`, `set-list-items`,
-  `list-splice`); decoder viejo rechaza — bump obligatorio.
+  `list-splice`, `list-move`, `list-update`); decoder viejo rechaza —
+  bump obligatorio.
 - `IR_VERSION` sin cambio: `renderPolicy` ya existe en el schema; la
   semántica de `list` se extiende, no cambia.
 - Reconciler: en path nativo no materializa ventana ni pool — emite
