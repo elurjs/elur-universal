@@ -68,6 +68,13 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
         // ya tiene observers y el flag es inmutable (IllegalStateException).
         adapter.setHasStableIds(true)
         recycler.adapter = adapter
+        // ADR-0054: las updates de campo (list-update) re-bindean datos —
+        // no son un "cambio de item" semántico. Sin esto cada list-update
+        // disparaba la animación change (fade cruzado ~250ms) del
+        // DefaultItemAnimator: un like = 15 frames de alpha-blend por fila.
+        // Insert/remove/move siguen animados por el ItemAnimator.
+        (recycler.itemAnimator as? androidx.recyclerview.widget.SimpleItemAnimator)
+                ?.supportsChangeAnimations = false
         // La lista ES la scroller — no participa en nested scrolling con
         // un ancestro (un fling dentro de un ScrollView host quedaría
         // repartido entre dos scrollers).
@@ -227,7 +234,7 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
     private fun inflateRow(
             t: TNode,
             keyRef: Array<String>,
-            binds: MutableList<(JSONObject) -> Unit>
+            binds: MutableList<Pair<Set<String>, (JSONObject) -> Unit>>
     ): View {
         val pid = rowPseudoId(t)
         // Contenedores flex → LinearLayout; el resto sale de la fábrica común.
@@ -245,22 +252,34 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
         if (t.props.isNotEmpty()) host.applyRowProps(view, pid, t.props)
         if (view is TextView && t.staticText != null) view.text = t.staticText
         for (ev in t.events) wireEvent(view, ev, keyRef)
-        // Binds por campo — se resuelven en cada onBindViewHolder.
+        // Binds por campo — cada uno declara los campos que lee, para que
+        // updateFields re-bind SOLO lo que cambió (sin notifyItemChanged:
+        // un tick de texto no es un "item changed" — no anima ni re-corre
+        // binds ajenos como la imagen).
         if (view is TextView && (t.textField != null || t.textParts != null)) {
-            binds.add { fields -> view.text = resolveText(t, fields) }
+            val deps = if (t.textField != null) setOf(t.textField!!) else t.textExprs!!.toSet()
+            binds.add(deps to { fields -> view.text = resolveText(t, fields) })
         }
         for ((k, f) in t.propBinds) {
-            binds.add { fields ->
-                val v = fields.opt(f)
-                if (k == "src" && view is ImageView) {
-                    host.loadRowImage(view, v?.toString() ?: "")
-                } else {
-                    host.applyRowProps(view, pid, mapOf(k to v))
-                }
-            }
+            binds.add(
+                    setOf(f) to
+                            { fields ->
+                                val v = fields.opt(f)
+                                if (k == "src" && view is ImageView) {
+                                    host.loadRowImage(view, v?.toString() ?: "")
+                                } else {
+                                    host.applyRowProps(view, pid, mapOf(k to v))
+                                }
+                            }
+            )
         }
         for ((k, f) in t.styleBinds) {
-            binds.add { fields -> host.applyRowStyles(view, mapOf(k to fields.opt(f)), pid) }
+            binds.add(
+                    setOf(f) to
+                            { fields ->
+                                host.applyRowStyles(view, mapOf(k to fields.opt(f)), pid)
+                            }
+            )
         }
         if (view is ViewGroup) {
             val gap = (t.style["gap"] as? Number)?.toFloat()?.times(density)?.toInt() ?: 0
@@ -276,7 +295,10 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             if (label != null) {
                 if (label.staticText != null) view.text = label.staticText
                 if (label.textField != null || label.textParts != null) {
-                    binds.add { fields -> view.text = resolveText(label, fields) }
+                    val deps =
+                            if (label.textField != null) setOf(label.textField!!)
+                            else label.textExprs!!.toSet()
+                    binds.add(deps to { fields -> view.text = resolveText(label, fields) })
                 }
                 host.applyRowStyles(view, label.style, rowPseudoId(label))
             }
@@ -442,7 +464,8 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
     private inner class RowVH(
             itemView: View,
             val keyRef: Array<String>,
-            val binds: List<(JSONObject) -> Unit>
+            /** (campos leídos, aplicador) — deps permiten el rebind parcial. */
+            val binds: List<Pair<Set<String>, (JSONObject) -> Unit>>
     ) : RecyclerView.ViewHolder(itemView)
 
     private inner class RowAdapter : RecyclerView.Adapter<RowVH>() {
@@ -474,11 +497,21 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
         }
 
         fun updateFields(key: String, fields: JSONObject) {
+            // ADR-0054: update a nivel campo. El item se mergea siempre
+            // (un bind futuro — reciclaje — lee el estado completo); el
+            // rebind visual es quirúrgico: solo los binds que leen campos
+            // del patch y solo si la fila está materializada. Sin
+            // notifyItemChanged — evita el fade "change" de 250ms y el
+            // rebind completo (imagen incluida) por un tick de texto.
             val pos = items.indexOfFirst { it.key == key }
             if (pos < 0) return
             val merged = items[pos].fields
-            for (k in fields.keys()) merged.put(k, fields.get(k))
-            notifyItemChanged(pos)
+            val changed = fields.keys().asSequence().toList()
+            for (k in changed) merged.put(k, fields.get(k))
+            val vh = recycler.findViewHolderForAdapterPosition(pos) as? RowVH ?: return
+            for ((deps, fn) in vh.binds) {
+                if (deps.any { it in changed }) fn(merged)
+            }
         }
 
         fun move(from: Int, to: Int) {
@@ -491,7 +524,7 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RowVH {
             val t = template ?: throw IllegalStateException("set-list-items antes de template")
             val keyRef = arrayOf("")
-            val binds = mutableListOf<(JSONObject) -> Unit>()
+            val binds = mutableListOf<Pair<Set<String>, (JSONObject) -> Unit>>()
             // La raíz de la fila ES la itemView — LP explícito con ancho
             // MATCH_PARENT: una view sin params llega al LayoutManager con
             // el default del parent y queda wrap-content (filas más
@@ -508,7 +541,7 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
         override fun onBindViewHolder(vh: RowVH, position: Int) {
             val item = items[position]
             vh.keyRef[0] = item.key
-            for (b in vh.binds) b(item.fields)
+            for ((_, fn) in vh.binds) fn(item.fields)
         }
     }
 }

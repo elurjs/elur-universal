@@ -2043,7 +2043,9 @@ class ElurRenderer(
     private fun loadRemoteImage(id: Int, view: android.widget.ImageView, src: String) {
         imageCache.get(src)?.let { bmp ->
             view.setImageBitmap(bmp)
-            bridge.requestLeafRemeasure(intArrayOf(id))
+            // Pseudo-ids negativos (filas nativas, ADR-0054) no existen en
+            // Yoga — un remeasure sería un post+JNI a un nodo inexistente.
+            if (id >= 0) bridge.requestLeafRemeasure(intArrayOf(id))
             return
         }
         val waiters =

@@ -7,9 +7,12 @@
 //
 // Cobertura del recorrido DOM-free:
 //   diff     — reconciler keyed (treap implícito, ADR-0039)
-//   encode   — Display List binario ABI v5 (ADR-0050)
+//   encode   — Display List binario ABI v6 (ADR-0050/0054)
 //   envelope — parseEnvelope (ADR-0047)
 //   router   — matchUrl sobre rutas compiladas
+//   natlist  — path de datos ADR-0054 (nativeList cap): mismo diff
+//              keyed pero ops a nivel item (splice/move/update), sin
+//              ops por subárbol de views
 
 var SEED = 0x9e3779b9;
 function prng() { // xorshift32 determinista — mismo corpus en cada run
@@ -166,6 +169,32 @@ function benchRouter(iter) {
     return hits;
 }
 
+// ── 6. native-list (ADR-0054): mismo array diff con cap native-list —
+// el reconciler emite ops a nivel item; el host posee ventana/recycle.
+// Comparar ops_per_update con diff-reverse: aquí no hay ops por fila.
+function benchNativeList(N, iter) {
+    var items = signal(makeItems("k", N));
+    var ops = [];
+    createReconciler({
+        ir: createListIR(), signals: { items: items },
+        emit: function (op) { ops.push(op); }, keyFns: { itemKey: itemKey },
+        nativeList: true,
+    });
+    var fwd = makeItems("k", N);
+    var rev = fwd.slice().reverse();
+    ops.length = 0;
+    var emitted = 0;
+    var t0 = now();
+    for (var r = 0; r < iter; r++) {
+        items.value = r % 2 ? fwd : rev;
+        emitted += ops.length;
+        ops.length = 0;
+    }
+    var name = "natlist-reverse-n" + N;
+    emit(name, iter, now() - t0, iter * N);
+    console.log("BENCH-NOTE " + name + " ops_per_update=" + (emitted / iter).toFixed(0));
+}
+
 // Warmup corto por workload (JIT/alloc steady-ish) + medición.
 benchDiffReverse(200, 3);            // warmup
 benchDiffReverse(200, 10);
@@ -174,5 +203,6 @@ benchDiffRefresh(400, 10);
 benchEncode(500, 20);
 benchEnvelope(5000, 3);
 benchRouter(5000, 3);
+benchNativeList(1600, 5);
 
 console.log("BENCH-END");

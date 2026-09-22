@@ -4,7 +4,7 @@
 // ES5→hermesc→hbc), registra entorno (commit, engine, fecha, host) y
 // agrega estadísticos sobre muestras crudas conservadas.
 //
-// QUÉ MIDE: coste JS del diff keyed, encode binario ABI v5, parse del
+// QUÉ MIDE: coste JS del diff keyed, encode binario ABI v6, parse del
 // envelope de eventos y matchUrl — el recorrido DOM-free.
 // QUÉ NO MIDE (documentado, pendiente de dispositivo): apply a Views,
 // Choreographer/presentación, Perfetto/FrameTimeline, energía, startup
@@ -202,7 +202,7 @@ const md = [
     `- engines: ${Object.entries(env.engines).map(([k, v]) => `${k} (${v.version}, ${v.bytecode})`).join(" · ")}`,
     `- runs por benchmark: ${runs} (muestras crudas en bench-report.json)`,
     "",
-    "Mide coste **JS** por op del pipeline DOM-free (diff keyed, encode ABI v5,",
+    "Mide coste **JS** por op del pipeline DOM-free (diff keyed, encode ABI v6,",
     "envelope, matchUrl). NO mide apply/presentación/energía — eso requiere",
     "dispositivo + Perfetto/FrameTimeline (pendiente V18-device).",
     "",

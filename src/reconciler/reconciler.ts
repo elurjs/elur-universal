@@ -382,6 +382,10 @@ interface ListDiffOp {
     key: string;
     item?: any;
     newIndex: number;
+    /** Posición viva en el array del host al momento de aplicar la op
+     *  (ADR-0054: list-splice/list-move la necesitan — recomputarla con
+     *  indexOf por op sería O(n²) en reversas). -1 en create. */
+    oldIndex: number;
     oldId?: number;
 }
 
@@ -531,6 +535,7 @@ function diffKeyed(
     let size = 0;
     const nodeOf = new Map<string, TreapNode>();
     const nextPri = makePriGen();
+    let removed = 0;
     for (const k of oldKeys) {
         if (newSet.has(k)) {
             const n: TreapNode = {
@@ -541,7 +546,13 @@ function diffKeyed(
             root = treapMerge(root, n);
             size++;
         } else {
-            ops.push({ type: "remove", key: k, newIndex: -1 });
+            // Se emiten en orden ascendente de posición: el índice vivo
+            // del k-ésimo remove es su posición vieja menos los removes
+            // ya aplicados.
+            ops.push({
+                type: "remove", key: k, newIndex: -1,
+                oldIndex: (oldPos.get(k) ?? 0) - removed++
+            });
         }
     }
 
@@ -568,7 +579,10 @@ function diffKeyed(
             nodeOf.set(key, n);
             root = treapInsert(root, n, anchorRank);
             size++;
-            ops.push({ type: "create", key, item: items[i], newIndex: anchorRank });
+            ops.push({
+                type: "create", key, item: items[i], newIndex: anchorRank,
+                oldIndex: -1
+            });
             continue;
         }
 
@@ -580,12 +594,13 @@ function diffKeyed(
 
         // Move: extraer y reinsertar antes del ancla. El índice emitido
         // es el rank del ancla tras la extracción.
+        const from = treapRank(node);
         root = treapRemove(node);
         size--;
         const target = anchor ? treapRank(anchor) : size;
         root = treapInsert(root, node, target);
         size++;
-        ops.push({ type: "move", key, newIndex: target });
+        ops.push({ type: "move", key, newIndex: target, oldIndex: from });
     }
 
     return ops;
@@ -1107,8 +1122,9 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
  *  como splice/move calculados por el MISMO diffKeyed que el path JS —
  *  semántica keyed idéntica en ambos backends. Los campos Signal del
  *  item se traducen a list-update por key (watch — sin primer disparo).
- *  `nativeKeys` es el estado espejo del array del adapter del host: los
- *  índices de splice se emiten contra él en orden de aplicación. */
+ *  `curKeys` es el estado espejo del array del adapter del host; las
+ *  posiciones llegan en `op.oldIndex`/`newIndex` desde el treap de
+ *  diffKeyed (válidas en el orden de emisión — sin indexOf por op). */
 function renderListNative(
     node: IRNode,
     listId: number,
@@ -1195,11 +1211,14 @@ function renderListNative(
         if (ds) { for (const d of ds) d(); fieldSubs.delete(key); }
     };
 
-    const nativeKeys: string[] = [];
     const initRaw = (itemsSignal.value as any[]) ?? [];
     const init = dedupeKeys(initRaw, initRaw.map(keyFn));
+    // Espejo del array del host para el diff — solo keys; las posiciones
+    // de cada op llegan en oldIndex/newIndex (calculadas por el treap de
+    // diffKeyed), así no hay indexOf lineal por mutación.
+    let curKeys: string[] = [];
     for (let i = 0; i < init.keys.length; i++) {
-        nativeKeys.push(init.keys[i]);
+        curKeys.push(init.keys[i]);
         itemsByKey.set(init.keys[i], init.items[i]);
         subFields(init.keys[i], init.items[i]);
     }
@@ -1212,21 +1231,16 @@ function renderListNative(
         const rawItems = (itemsSignal.value as any[]) ?? [];
         const deduped = dedupeKeys(rawItems, rawItems.map(keyFn));
         const prevItems = new Map(itemsByKey);
-        const diffOps = diffKeyed(nativeKeys, deduped.keys, deduped.items);
+        const diffOps = diffKeyed(curKeys, deduped.keys, deduped.items);
         for (const op of diffOps) {
             if (op.type === "remove") {
-                const idx = nativeKeys.indexOf(op.key);
-                if (idx >= 0) {
-                    nativeKeys.splice(idx, 1);
-                    ctx.emit({
-                        op: "list-splice", id: listId,
-                        index: idx, removeCount: 1,
-                    });
-                }
+                ctx.emit({
+                    op: "list-splice", id: listId,
+                    index: op.oldIndex, removeCount: 1,
+                });
                 itemsByKey.delete(op.key);
                 unsubFields(op.key);
             } else if (op.type === "create") {
-                nativeKeys.splice(op.newIndex, 0, op.key);
                 itemsByKey.set(op.key, op.item);
                 subFields(op.key, op.item);
                 ctx.emit({
@@ -1235,16 +1249,14 @@ function renderListNative(
                     items: [toItem(op.item, op.key)],
                 });
             } else if (op.type === "move") {
-                const from = nativeKeys.indexOf(op.key);
-                if (from >= 0) {
-                    nativeKeys.splice(from, 1);
-                    nativeKeys.splice(op.newIndex, 0, op.key);
-                    ctx.emit({
-                        op: "list-move", id: listId, from, to: op.newIndex,
-                    });
-                }
+                ctx.emit({
+                    op: "list-move", id: listId, from: op.oldIndex, to: op.newIndex,
+                });
             }
         }
+        // El array del host ya quedó transformado por las ops — el espejo
+        // del próximo diff es deduped.keys (sin splice por op = O(n²)).
+        curKeys = deduped.keys;
         // Refresh por key (F04): misma key con objeto distinto →
         // list-update de sus fields; los subs se rearman por si el item
         // nuevo trae otros signals.
