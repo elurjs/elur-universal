@@ -14,18 +14,16 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Material3.Light.NoActionBar"
     >
+        <!-- resizeableActivity=false: workaround bajo investigación —
+             HyperOS/MIUI monta en apps resizables un caption freeform
+             (MiuiDecorationRootViewHost) sospechoso de interceptar toques
+             reales en la zona superior (~y<300); los events inyectados por
+             `input` lo saltan. Además el renderer no soporta relayout de
+             ventana libre hoy. -->
         <activity
             android:name="com.elur.universal.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            <!-- resizeableActivity=false: HyperOS/MIUI habilita para
-                 apps resizables el "caption" de freeform — un handler
-                 embebido (MiuiDecorationRootViewHost) que intercepta los
-                 toques reales en la zona superior de la ventana antes de
-                 despacharlos al app (los events inyectados por `input`
-                 lo saltan, el dedo no). Con resizeable=true los taps
-                 del usuario en ~y<300 nunca llegaban a la Activity.
-                 Además no soportamos relayout de ventana libre. -->
             android:resizeableActivity="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|fontScale|keyboard|keyboardHidden|navigation"
             android:windowSoftInputMode="adjustResize"
