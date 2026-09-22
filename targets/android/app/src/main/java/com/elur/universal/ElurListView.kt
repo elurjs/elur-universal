@@ -439,10 +439,11 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
 
     // ── Adapter ──────────────────────────────────────────────────────
 
-    private inner class RowVH(itemView: View) : RecyclerView.ViewHolder(itemView) {
-        val keyRef = arrayOf("")
-        val binds = mutableListOf<(JSONObject) -> Unit>()
-    }
+    private inner class RowVH(
+            itemView: View,
+            val keyRef: Array<String>,
+            val binds: List<(JSONObject) -> Unit>
+    ) : RecyclerView.ViewHolder(itemView)
 
     private inner class RowAdapter : RecyclerView.Adapter<RowVH>() {
         var template: TNode? = null
@@ -489,16 +490,19 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RowVH {
             val t = template ?: throw IllegalStateException("set-list-items antes de template")
-            val vh = RowVH(LinearLayout(context))
-            val root = inflateRow(t, vh.keyRef, vh.binds)
-            (vh.itemView as ViewGroup).addView(
-                    root,
-                    LinearLayout.LayoutParams(
+            val keyRef = arrayOf("")
+            val binds = mutableListOf<(JSONObject) -> Unit>()
+            // La raíz de la fila ES la itemView — LP explícito con ancho
+            // MATCH_PARENT: una view sin params llega al LayoutManager con
+            // el default del parent y queda wrap-content (filas más
+            // estrechas que el RecyclerView).
+            val root = inflateRow(t, keyRef, binds)
+            root.layoutParams =
+                    RecyclerView.LayoutParams(
                             LayoutParams.MATCH_PARENT,
                             if (rowHeightPx > 0) rowHeightPx else LayoutParams.WRAP_CONTENT
                     )
-            )
-            return vh
+            return RowVH(root, keyRef, binds)
         }
 
         override fun onBindViewHolder(vh: RowVH, position: Int) {

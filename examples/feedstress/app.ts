@@ -197,7 +197,7 @@ const rowTemplate: IRNode = {
         { type: "switch", props: { checked: { kind: "signal", signal: "on" } } },
         {
             type: "button",
-            style: { height: 100 },
+            style: { height: 40 },
             events: { press: { handler: "feedRow" } },
             children: [{ type: "text", text: "Ver" }],
         },
@@ -241,9 +241,9 @@ function feedScreen(ctx: ScreenCtx) {
                 <text style=${{ color: "#7fd", fontSize: 11 }}>${stats}</text>
                 <row style=${{ width: barW, height: 5, backgroundColor: "#4af" }}/>
                 <row style=${{ gap: 8 }}>
-                    <button style=${{ height: 100 }} @press=${add500}><text>+500</text></button>
-                    <button style=${{ height: 100 }} @press=${toggleLive}><text>live</text></button>
-                    <button style=${{ height: 100 }} @press=${burst}><text>burst×300</text></button>
+                    <button style=${{ height: 48 }} @press=${add500}><text>+500</text></button>
+                    <button style=${{ height: 48 }} @press=${toggleLive}><text>live</text></button>
+                    <button style=${{ height: 48 }} @press=${burst}><text>burst×300</text></button>
                 </row>
             </column>
             <scroll-view style=${{ flexGrow: 1, flexShrink: 1 }} @scroll=${onScrollNode}>
