@@ -10,9 +10,45 @@
 - **App**: `examples/feedstress` embebida en `elurApp.js` — feed de
   600→1600 items, filas template (`policy:"native"`), pump LIVE de
   likes, `+500`, `BURST×300`, navegación a detalle.
-- **A/B**: el mismo build con `policy:"custom"` fuerza el path JS
-  (ventana + pool estructural ADR-0033/0053) — misma app, mismo
-  dispositivo, mismos gestos.
+- **A/B**: se intentó `policy:"custom"` para forzar el path JS —
+  **inválido**: el procedimiento (`gen:all` + Gradle) no reconstruye el
+  bundle de la app ni verifica qué política llevaba el APK instalado.
+  Las filas "JS" de abajo pueden ser el mismo path nativo. Ver Errata.
+
+## Errata 2026-09-22 (auditoría §12.3, commit `e12198b`)
+
+La auditoría posterior reproduce fallos que invalidan parte de las
+conclusiones. Las mediciones quedan como registro; las interpretaciones
+corregidas:
+
+1. **El reorder nativo era incorrecto.** `natlist-reverse` medía un
+   diff que emite índices inválidos (caso mínimo n=6 → `from=6`; 73/300
+   permutaciones aleatorias terminan en orden erróneo — U02). Los µs
+   miden velocidad de una implementación que no preserva el orden.
+   Re-medir tras el fix.
+2. **"µs/op" es µs/item.** El bench divide por `iter*N`; 50 µs/item ×1600
+   ≈ 80 ms por reversa completa — no 50 µs totales.
+3. **"~20 bytes vs un subárbol por fila" es falso.** `list-move` y
+   `move-child` (el path JS) ocupan 13 bytes cada uno; un reorder JS no
+   emite subárboles.
+4. **"Rebind quirúrgico" solo existe en el host.** El transporte envía el
+   snapshot completo de fields por cada `list-update` — un tick de `likes`
+   sigue serializando `img` (U05). El ahorro real fue omitir la animación
+   "change" y no re-asignar bindings en el View.
+5. **El A/B nativo/JS no está verificado** (ver nota de A/B arriba — U13).
+   Las dos filas "0% jank" pueden medir el mismo path dos veces.
+6. **`vis` stale no demuestra congestión de cola.** Existe una causa
+   alternativa confirmada en código: RecyclerView y el ScrollView ancestro
+   escriben el mismo signal `scrollFeed` (U08) — falta la traza que
+   discrimine.
+7. **`Janky frames: 0` de gfxinfo ≠ certificación.** Es la heurística de
+   gfxinfo sobre framestats, sin Perfetto/FrameTimeline ni presupuesto por
+   fase; y el "idle baseline" no era idle (barra animando width).
+8. **"O(n)" del fix era O(n log n)** (treap) — y el espejo de keys no era
+   el único defecto: ver punto 1.
+
+Queda pendiente re-ejecutar todo el protocolo tras cerrar U02/U05/U08/U13
+con el procedimiento de medición corregido (auditoría §12.3-U14).
 
 ## Qué ejercita
 
@@ -21,7 +57,7 @@
 | Diff nativo JS-side | `benchNativeList`: reverse n=1600 → 1599 `list-move` |
 | Scroll físico | RecyclerView posee ventana/bind — cero ops por fila |
 | Churn estructural | `+500` → `list-splice`; reverse → `list-move` por key |
-| Updates por campo | pump LIVE → `list-update` por key → rebind parcial |
+| Updates por campo | pump LIVE → `list-update` con snapshot completo → rebind host solo de binds afectados |
 | Congestión de cola | `BURST×300` + fling simultáneo |
 | Navegación | tap fila → `data.key` → detalle → atrás |
 
@@ -33,16 +69,19 @@
 | **natlist-reverse-n1600** | **50.0 µs/op** | **18.9 µs/op** |
 | encode-ops-m500 | 14.7 µs/op | 20.9 µs/op |
 
-Paridad total: el path nativo cuesta lo mismo que el diff JS *en CPU*,
-pero cada `list-move` son ~20 bytes de payload vs un subárbol de ops
-por fila — y **durante el scroll el nativo emite 0 ops** (la ventana
-no pasa por JS).
+Coste de CPU equivalente al diff JS *en este benchmark* — sin ventaja
+de payload (ambas ops de move son 13 bytes; errata 3). La ventaja real
+del nativo es que **durante el scroll emite 0 ops** (la ventana no pasa
+por JS). Los índices emitidos eran incorrectos (errata 1): este número
+mide una implementación que no preserva orden.
 
 **Regresión encontrada y corregida en esta sesión**: la primera
 implementación re-simulaba posiciones con `indexOf`+`splice` por op →
-`natlist-reverse-n1600` = **263.6 µs/op** (5.3× peor). `diffKeyed` ya
+`natlist-reverse-n1600` = **263.6 µs/item** (5.3× peor). `diffKeyed` ya
 calculaba esas posiciones en su treap — ahora las emite como
 `oldIndex`/`newIndex` y el espejo de keys se asigna una vez al final.
+*Post-data 2026-09-22: los índices que el treap emite son inválidos en
+reorders (errata 1) — el fix de velocidad queda, el de corrección no.*
 
 ## On-device — `dumpsys gfxinfo framestats`
 
@@ -56,9 +95,11 @@ calculaba esas posiciones en su treap — ahora las emite como
 
 Protocolo idéntico en ambos: 5 flings largos + `+500` (600→1100) +
 `BURST×300` + 2 flings duros + fling de vuelta + navegación a
-detalle. **Cero frames perdidos en los dos paths** — p99 ≤ 17ms, en
-el límite del vsync de 60Hz (16.6ms). La app reporta ~40fps propios
-durante el churn (su contador mide frames que ella agenda, no vsync).
+detalle. `gfxinfo` reporta **0% janky frames en los dos paths** bajo su
+heurística (errata 7) — p99 ≤ 17ms, en el límite del vsync de 60Hz
+(16.6ms). La app reporta ~40fps propios durante el churn (su contador
+mide frames que ella agenda, no vsync). El A/B no está verificado
+(errata 5): tratar ambas filas como una sola medición del build nativo.
 
 ### Emulador SwiftShader (solo como referencia — no vale para claims)
 
@@ -77,28 +118,28 @@ del emulador no prueban nada sobre producción; las del Redmi sí.
 | Observación | Nativo | JS |
 | --- | --- | --- |
 | Filas completas mid-flight | siempre (bind síncrono en UI) | sí — el pool estructural evita el blanco en ambos dispositivos |
-| `vis` bajo congestión | correcto siempre (49-85 con #61-71; 128-163 con #141-150) | **stale en AMBOS dispositivos**: `0-23` mostrando #179-189 (emulador) y #298-307 (Redmi) bajo BURST — el scroll handling se encola tras los updates |
+| `vis` bajo congestión | correcto siempre (49-85 con #61-71; 128-163 con #141-150) | **stale en AMBOS dispositivos**: `0-23` mostrando #179-189 (emulador) y #298-307 (Redmi) bajo BURST — causa no demostrada: congestión de cola *o* doble productor de scroll (RecyclerView y ScrollView ancestro escriben el mismo signal, U08) |
 | Dependencia de la cola JS en scroll | **ninguna** — scroll/bind/notify nativos | total — scroll event → JS → diff → ops → JNI |
 | Animación de reorder/insert | ItemAnimator nativo (gratis) | salto instantáneo |
 | Jank medido (Redmi) | 0.00% | 0.00% |
 
-Lectura: en hardware real **los dos paths llegan a 0% jank** — la CPU
-del Redmi procesa el pipeline JS entero dentro del vsync. La
-diferencia observable es la **resistencia a la congestión**: el `vis`
-stale del path JS bajo BURST se reproduce en ambos dispositivos y es
-el síntoma visible de que el scroll depende de la cola JS. Hoy la
-cola se vacía a tiempo en este workload; bajo una app real (más JS
-por frame) ese margen desaparece — en nativo el margen no existe
-porque el scroll no pasa por JS. El blanco mid-flight del path JS
-documentado en sesiones previas no se reprodujo (ADR-0053 ya lo
-mitiga en este workload).
+Lectura corregida: en hardware real **ambas mediciones dan 0% jank**,
+pero el A/B no verificó que el APK llevara la política alterna (errata
+5) — la comparativa nativo-vs-JS on-device sigue abierta. El `vis`
+stale observado tiene dos causas candidatas sin discriminar (errata 6).
+Lo que sí sostiene la diferencia estructural: en el path nativo el
+scroll/bind/notify no transita la cola JS *por construcción* — eso es
+verdadero independientemente de la medición, pero su beneficio visible
+en este workload no está demostrado.
 
 ## Fixes aplicados en esta sesión (commit aa64d3f)
 
-1. **O(n²)→O(n)** en el diff nativo (arriba).
-2. **Rebind quirúrgico**: cada bind declara los campos que lee;
-   `list-update` solo re-corre los binds del patch — antes un tick de
-   `likes` re-bindeaba la fila entera (imagen incluida).
+1. **O(n²)→O(n log n)** en el diff nativo (arriba) — velocidad
+   recuperada, orden aún incorrecto (errata 1).
+2. **Rebind por campos en el host**: cada bind declara los campos que
+   lee y `list-update` solo re-corre esos binds en el View — pero el
+   wire sigue llevando el snapshot completo de fields (errata 4); el
+   ahorro real es no re-asignar la imagen ni disparar animación.
 3. **`supportsChangeAnimations=false`**: `notifyItemChanged` disparaba
    el fade "change" de ~250ms por cada update — semánticamente
    incorrecto para datos por campo. Insert/remove/move siguen animados.
