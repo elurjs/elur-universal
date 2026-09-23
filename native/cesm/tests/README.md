@@ -21,7 +21,7 @@ cmake -B build -S . && cmake --build build && ./build/cesm_tests
 ```
 
 | Test | Qué prueba |
-|---|---|
+| --- | --- |
 | core_create_attach_release | create/attach/release, handle inválido tras release, proyección viva sigue válida |
 | core_capability_gate | sin gate → Denied; gate por requester |
 | core_duplicate_and_invalid | duplicado, byteLength 0, ring no implementado, handle desconocido |

@@ -90,7 +90,7 @@ capability `"elur.shared-memory"`; bump `NATIVE_ABI_VERSION` 1 → 2.
 ## Alternativas descartadas
 
 | Opción | Por qué no |
-|---|---|
+| --- | --- |
 | Mensajería serializada para todo | Correcta como fallback; un signal por frame por worklet la convierte en la cola que CESM existe para evitar |
 | Segundo runtime Hermes para worklets | Confirmado 2026-09-23: QuickJS-ng — instanciación barata y refcount sin pausas de GC en frame |
 | `SharedArrayBuffer` estándar | Hermes no lo soporta completo; ataría el contrato a un motor |
