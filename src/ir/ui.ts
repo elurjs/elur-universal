@@ -432,7 +432,11 @@ export function repeat<T>(opts: {
      *  Habilita el path nativo (RecyclerView &c.) cuando el host declara
      *  la cap "native-list"; sin cap cae al path JS idéntico. */
     template?: IRNode;
-    /** ADR-0054 — política de materialización (default "auto"). */
+    /** ADR-0054 — tecnología de render de la superficie de la lista
+     *  (default "auto"). `custom` = renderer Skia (100 %), no el path JS:
+     *  sin renderer Skia debe fallar con diagnóstico, nunca caer en
+     *  silencio al path JS. La virtualización JS es el fallback de
+     *  `native`/`auto`, no un modo de render. Ver `RenderPolicy`. */
     policy?: "auto" | "native" | "custom";
     /** ADR-0031 — pool LRU acotado de filas removidas. */
     poolSize?: number;

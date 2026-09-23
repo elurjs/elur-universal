@@ -760,6 +760,12 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
             " — fallback al path JS",
         );
     }
+    if (policy === "custom" && typeof console !== "undefined" && console.warn) {
+        console.warn(
+            "[elur] renderPolicy='custom' exige el renderer Skia (100 %), ausente" +
+            " en este host — degradando al path JS (no es un modo equivalente)",
+        );
+    }
 
     // Pool LRU de filas removidas (ADR-0031/R1.5): solo en template-mode.
     // Una fila aparcada conserva scope (effects, handlers, estado local)

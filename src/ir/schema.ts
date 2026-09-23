@@ -110,6 +110,13 @@ export type IRNodeType =
     | "shell";                                          // nodo estructural (ADR-0011)
 
 export type ShellKind = "stack" | "tabs" | "drawer" | "split";
+/** ADR-0009, doc maestro §7.2 — tecnología de render para un nodo/subárbol.
+ *  `native` = vistas del SO; `custom` = renderer propio Skia (100 %);
+ *  `auto` = lo decide el host según capacidades. El camino JS (ventana
+ *  virtualizada en JS) NO es un valor de este dial: es la implementación
+ *  de respaldo de `native`/`auto` cuando el host no declara la capacidad.
+ *  `custom` sin renderer Skia disponible debe fallar con diagnóstico,
+ *  nunca caer en silencio al path JS. */
 export type RenderPolicy = "auto" | "custom" | "native";
 
 // Binding reactivo (inline en el nodo que lo consume)
