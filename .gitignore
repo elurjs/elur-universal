@@ -13,6 +13,9 @@ targets/android/app/src/main/assets/*.js
 targets/android/app/src/main/assets/elur-manifest.json
 targets/android/app/.cxx/
 
+# Tests nativos CESM (harness cmake local)
+native/cesm/tests/build/
+
 # Android / Gradle
 targets/android/.gradle/
 targets/android/**/build/

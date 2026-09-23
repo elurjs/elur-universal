@@ -1,40 +1,46 @@
-// elurBridgeHermes.cpp — bridge JNI Hermes (V1) para Elur Universal (targets/android)
-// Mismo contrato JS ↔ nativo que elurBridge.cpp (QuickJS):
+// elurBridgeHermes.cpp — bridge JNI Hermes (V1) para Elur Universal
+// (targets/android) Mismo contrato JS ↔ nativo que elurBridge.cpp (QuickJS):
 //   nativo → JS:  __elurCallHandler(name)           — evento discreto
 //                 __elurCallHandlerWithString(n, v) — evento con payload
 //                 __elurFlush()                     — pide flush pendiente
 //   JS → nativo:  ElurBridge.flush(json)            — Display List JSON/frame
-//                 ElurBridge.flushBinary(bytes)     — Display List binario ABI v2
+//                 ElurBridge.flushBinary(bytes)     — Display List binario ABI
+//                 v2
 //
 // Runtime: libhermesvm.so (hermes-android 260318099.0.2, HBC 99 — ADR-0016)
 // + libjsi.so propio (jsi.cpp de hermes 260318099.0.0-stable).
 // init() evalúa source JS; initBytecode() evalúa .hbc (HBC 99).
 
-#include <jni.h>
 #include <android/log.h>
 #include <cstring>
 #include <ctime>
+#include <hermes/hermes.h>
+#include <jni.h>
+#include <jsi/jsi.h>
 #include <memory>
 #include <vector>
-#include <hermes/hermes.h>
-#include <jsi/jsi.h>
 
 using namespace facebook;
 
 #include "dlEncoder.h"
 #include "elurYoga.h"
 
+// CESM (ADR-0055): core + adapter Hermes/JSI desde framework/native/cesm.
+#include "cesm/adapters/hermes/HermesAdapter.h"
+#include "cesm/core/Core.h"
+#include <atomic>
+
 // P1-ENC: encoder nativo del Display List (byte-exacto al encoder JS)
-void elurEncodeFrameJsi(
-    jsi::Runtime& rt, int32_t frame, const jsi::Array& ops, elur::DLBuf& out);
+void elurEncodeFrameJsi(jsi::Runtime &rt, int32_t frame, const jsi::Array &ops,
+                        elur::DLBuf &out);
 // P1-TREE: observa ops → árbol Yoga C++ y emite ops layout (ABI 17)
-void elurYogaObserveAndLayoutJsi(
-    jsi::Runtime& rt, const jsi::Array& ops, elur::DLBuf& buf);
+void elurYogaObserveAndLayoutJsi(jsi::Runtime &rt, const jsi::Array &ops,
+                                 elur::DLBuf &buf);
 
 static double now_ms() {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1000000.0;
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return ts.tv_sec * 1000.0 + ts.tv_nsec / 1000000.0;
 }
 
 #define TAG "elur-bridge-hermes"
@@ -42,7 +48,7 @@ static double now_ms() {
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
-static JavaVM* g_jvm = nullptr;
+static JavaVM *g_jvm = nullptr;
 static jobject g_renderer = nullptr;
 static std::unique_ptr<facebook::hermes::HermesRuntime> g_runtime;
 static bool g_pending_flush = false;
@@ -53,571 +59,629 @@ static int g_gc_runs = 0;
 // usa como scheduler. Se drena al final de cada entrada JNI (≈ drain_jobs).
 static std::vector<jsi::Value> g_pending_jobs;
 
-static JNIEnv* get_env(bool& attached) {
-    JNIEnv* env;
-    attached = false;
-    if (g_jvm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-        g_jvm->AttachCurrentThread(&env, nullptr);
-        attached = true;
-    }
-    return env;
+// CESM: core compartido del proceso; el gate es opt-in (host decide).
+static elur::cesm::Core g_cesm;
+static std::atomic<bool> g_cesm_enabled{false};
+
+static bool cesmGate(void *, std::string_view) { return g_cesm_enabled.load(); }
+
+static JNIEnv *get_env(bool &attached) {
+  JNIEnv *env;
+  attached = false;
+  if (g_jvm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) !=
+      JNI_OK) {
+    g_jvm->AttachCurrentThread(&env, nullptr);
+    attached = true;
+  }
+  return env;
 }
 
 // console.{log,warn,error} → logcat. Misma razón que el bridge QuickJS:
 // console incompleta rompe libs que llaman warn/error en eval.
-static jsi::Value js_console_log(
-    jsi::Runtime& rt,
-    const jsi::Value& thisVal,
-    const jsi::Value* args,
-    size_t count
-) {
-    for (size_t i = 0; i < count; i++) {
-        std::string str = args[i].toString(rt).utf8(rt);
-        LOGI("[js] %s", str.c_str());
-    }
-    return jsi::Value::undefined();
+static jsi::Value js_console_log(jsi::Runtime &rt, const jsi::Value &thisVal,
+                                 const jsi::Value *args, size_t count) {
+  for (size_t i = 0; i < count; i++) {
+    std::string str = args[i].toString(rt).utf8(rt);
+    LOGI("[js] %s", str.c_str());
+  }
+  return jsi::Value::undefined();
 }
 
-static jsi::Value js_console_warn(
-    jsi::Runtime& rt,
-    const jsi::Value& thisVal,
-    const jsi::Value* args,
-    size_t count
-) {
-    for (size_t i = 0; i < count; i++) {
-        std::string str = args[i].toString(rt).utf8(rt);
-        LOGW("[js] %s", str.c_str());
-    }
-    return jsi::Value::undefined();
+static jsi::Value js_console_warn(jsi::Runtime &rt, const jsi::Value &thisVal,
+                                  const jsi::Value *args, size_t count) {
+  for (size_t i = 0; i < count; i++) {
+    std::string str = args[i].toString(rt).utf8(rt);
+    LOGW("[js] %s", str.c_str());
+  }
+  return jsi::Value::undefined();
 }
 
-static jsi::Value js_console_error(
-    jsi::Runtime& rt,
-    const jsi::Value& thisVal,
-    const jsi::Value* args,
-    size_t count
-) {
-    for (size_t i = 0; i < count; i++) {
-        std::string str = args[i].toString(rt).utf8(rt);
-        LOGE("[js] %s", str.c_str());
-    }
-    return jsi::Value::undefined();
+static jsi::Value js_console_error(jsi::Runtime &rt, const jsi::Value &thisVal,
+                                   const jsi::Value *args, size_t count) {
+  for (size_t i = 0; i < count; i++) {
+    std::string str = args[i].toString(rt).utf8(rt);
+    LOGE("[js] %s", str.c_str());
+  }
+  return jsi::Value::undefined();
 }
 
 // ElurBridge.flush(json) — JS → C++ → Kotlin applyDisplayList(String)
-static jsi::Value js_elur_flush(
-    jsi::Runtime& rt,
-    const jsi::Value& thisVal,
-    const jsi::Value* args,
-    size_t count
-) {
-    if (count < 1 || !args[0].isString()) {
-        throw jsi::JSError(rt, "flush(jsonString) expected string");
-    }
-    std::string json = args[0].asString(rt).utf8(rt);
+static jsi::Value js_elur_flush(jsi::Runtime &rt, const jsi::Value &thisVal,
+                                const jsi::Value *args, size_t count) {
+  if (count < 1 || !args[0].isString()) {
+    throw jsi::JSError(rt, "flush(jsonString) expected string");
+  }
+  std::string json = args[0].asString(rt).utf8(rt);
 
-    bool attached;
-    JNIEnv* env = get_env(attached);
+  bool attached;
+  JNIEnv *env = get_env(attached);
 
-    jclass cls = env->GetObjectClass(g_renderer);
-    jmethodID mid = env->GetMethodID(cls, "applyDisplayList", "(Ljava/lang/String;)V");
-    if (mid) {
-        jstring jstr = env->NewStringUTF(json.c_str());
-        env->CallVoidMethod(g_renderer, mid, jstr);
-        env->DeleteLocalRef(jstr);
-    }
-    env->DeleteLocalRef(cls);
-    if (attached) g_jvm->DetachCurrentThread();
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid =
+      env->GetMethodID(cls, "applyDisplayList", "(Ljava/lang/String;)V");
+  if (mid) {
+    jstring jstr = env->NewStringUTF(json.c_str());
+    env->CallVoidMethod(g_renderer, mid, jstr);
+    env->DeleteLocalRef(jstr);
+  }
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
 
-    return jsi::Value::undefined();
+  return jsi::Value::undefined();
 }
 
-// ElurBridge.flushBinary(ArrayBuffer) — JS → C++ → Kotlin applyDisplayListBinary(byte[])
-static jsi::Value js_elur_flush_binary(
-    jsi::Runtime& rt,
-    const jsi::Value& thisVal,
-    const jsi::Value* args,
-    size_t count
-) {
-    if (count < 1) {
-        throw jsi::JSError(rt, "flushBinary(arrayBuffer) expected 1 arg");
-    }
-    jsi::ArrayBuffer buf = args[0].asObject(rt).getArrayBuffer(rt);
-    size_t size = buf.size(rt);
-    uint8_t* data = buf.data(rt);
+// ElurBridge.flushBinary(ArrayBuffer) — JS → C++ → Kotlin
+// applyDisplayListBinary(byte[])
+static jsi::Value js_elur_flush_binary(jsi::Runtime &rt,
+                                       const jsi::Value &thisVal,
+                                       const jsi::Value *args, size_t count) {
+  if (count < 1) {
+    throw jsi::JSError(rt, "flushBinary(arrayBuffer) expected 1 arg");
+  }
+  jsi::ArrayBuffer buf = args[0].asObject(rt).getArrayBuffer(rt);
+  size_t size = buf.size(rt);
+  uint8_t *data = buf.data(rt);
 
-    bool attached;
-    JNIEnv* env = get_env(attached);
+  bool attached;
+  JNIEnv *env = get_env(attached);
 
-    jclass cls = env->GetObjectClass(g_renderer);
-    jmethodID mid = env->GetMethodID(cls, "applyDisplayListBinary", "([B)V");
-    if (mid) {
-        jbyteArray jarr = env->NewByteArray(size);
-        env->SetByteArrayRegion(jarr, 0, size, reinterpret_cast<jbyte*>(data));
-        env->CallVoidMethod(g_renderer, mid, jarr);
-        env->DeleteLocalRef(jarr);
-    }
-    env->DeleteLocalRef(cls);
-    if (attached) g_jvm->DetachCurrentThread();
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "applyDisplayListBinary", "([B)V");
+  if (mid) {
+    jbyteArray jarr = env->NewByteArray(size);
+    env->SetByteArrayRegion(jarr, 0, size, reinterpret_cast<jbyte *>(data));
+    env->CallVoidMethod(g_renderer, mid, jarr);
+    env->DeleteLocalRef(jarr);
+  }
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
 
-    return jsi::Value::undefined();
+  return jsi::Value::undefined();
 }
 
-static void send_binary_to_kotlin(const uint8_t* data, size_t size) {
-    bool attached;
-    JNIEnv* env = get_env(attached);
-    jclass cls = env->GetObjectClass(g_renderer);
-    jmethodID mid = env->GetMethodID(cls, "applyDisplayListBinary", "([B)V");
-    if (mid) {
-        jbyteArray jarr = env->NewByteArray(size);
-        env->SetByteArrayRegion(jarr, 0, size, reinterpret_cast<const jbyte*>(data));
-        env->CallVoidMethod(g_renderer, mid, jarr);
-        env->DeleteLocalRef(jarr);
-    }
-    env->DeleteLocalRef(cls);
-    if (attached) g_jvm->DetachCurrentThread();
+static void send_binary_to_kotlin(const uint8_t *data, size_t size) {
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "applyDisplayListBinary", "([B)V");
+  if (mid) {
+    jbyteArray jarr = env->NewByteArray(size);
+    env->SetByteArrayRegion(jarr, 0, size,
+                            reinterpret_cast<const jbyte *>(data));
+    env->CallVoidMethod(g_renderer, mid, jarr);
+    env->DeleteLocalRef(jarr);
+  }
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
 }
 
 // ElurBridge.flushOps(frame, ops) — P1-ENC: encode nativo + apply en un
 // solo cruce (sin ArrayBuffer JS intermedio). Byte-exacto a format.ts.
-static jsi::Value js_elur_flush_ops(
-    jsi::Runtime& rt,
-    const jsi::Value& thisVal,
-    const jsi::Value* args,
-    size_t count
-) {
-    if (count < 2 || !args[0].isNumber()
-            || !args[1].isObject() || !args[1].asObject(rt).isArray(rt)) {
-        throw jsi::JSError(rt, "flushOps(frame, ops) expected (number, array)");
-    }
-    elur::DLBuf w;
-    elurEncodeFrameJsi(
-        rt, static_cast<int32_t>(args[0].asNumber()),
-        args[1].asObject(rt).asArray(rt), w);
-    elurYogaObserveAndLayoutJsi(rt, args[1].asObject(rt).asArray(rt), w);
-    send_binary_to_kotlin(w.bytes.data(), w.bytes.size());
-    return jsi::Value::undefined();
+static jsi::Value js_elur_flush_ops(jsi::Runtime &rt, const jsi::Value &thisVal,
+                                    const jsi::Value *args, size_t count) {
+  if (count < 2 || !args[0].isNumber() || !args[1].isObject() ||
+      !args[1].asObject(rt).isArray(rt)) {
+    throw jsi::JSError(rt, "flushOps(frame, ops) expected (number, array)");
+  }
+  elur::DLBuf w;
+  elurEncodeFrameJsi(rt, static_cast<int32_t>(args[0].asNumber()),
+                     args[1].asObject(rt).asArray(rt), w);
+  elurYogaObserveAndLayoutJsi(rt, args[1].asObject(rt).asArray(rt), w);
+  send_binary_to_kotlin(w.bytes.data(), w.bytes.size());
+  return jsi::Value::undefined();
 }
 
 // ElurBridge.encodeOps(frame, ops) → ArrayBuffer — hook de verificación
 // (paridad byte-exacta contra el encoder JS, tests/device/enc-parity).
-static jsi::Value js_elur_encode_ops(
-    jsi::Runtime& rt,
-    const jsi::Value& thisVal,
-    const jsi::Value* args,
-    size_t count
-) {
-    if (count < 2 || !args[0].isNumber()
-            || !args[1].isObject() || !args[1].asObject(rt).isArray(rt)) {
-        throw jsi::JSError(rt, "encodeOps(frame, ops) expected (number, array)");
-    }
-    elur::DLBuf w;
-    elurEncodeFrameJsi(
-        rt, static_cast<int32_t>(args[0].asNumber()),
-        args[1].asObject(rt).asArray(rt), w);
+static jsi::Value js_elur_encode_ops(jsi::Runtime &rt,
+                                     const jsi::Value &thisVal,
+                                     const jsi::Value *args, size_t count) {
+  if (count < 2 || !args[0].isNumber() || !args[1].isObject() ||
+      !args[1].asObject(rt).isArray(rt)) {
+    throw jsi::JSError(rt, "encodeOps(frame, ops) expected (number, array)");
+  }
+  elur::DLBuf w;
+  elurEncodeFrameJsi(rt, static_cast<int32_t>(args[0].asNumber()),
+                     args[1].asObject(rt).asArray(rt), w);
 
-    auto ctor = rt.global().getPropertyAsFunction(rt, "ArrayBuffer");
-    auto bufVal = ctor.callAsConstructor(rt, static_cast<double>(w.bytes.size()));
-    auto buf = bufVal.asObject(rt).getArrayBuffer(rt);
-    std::memcpy(buf.data(rt), w.bytes.data(), w.bytes.size());
-    return bufVal;
+  auto ctor = rt.global().getPropertyAsFunction(rt, "ArrayBuffer");
+  auto bufVal = ctor.callAsConstructor(rt, static_cast<double>(w.bytes.size()));
+  auto buf = bufVal.asObject(rt).getArrayBuffer(rt);
+  std::memcpy(buf.data(rt), w.bytes.data(), w.bytes.size());
+  return bufVal;
 }
 
 // ElurBridge.requestFrame() — ADR-0025: el worklet runner pide el
 // próximo vsync; Kotlin postea un Choreographer one-shot que vuelve a
 // JS vía __elurCallHandler("__elur_frame").
-static jsi::Value js_elur_request_frame(
-    jsi::Runtime& rt,
-    const jsi::Value& thisVal,
-    const jsi::Value* args,
-    size_t count
-) {
-    bool attached;
-    JNIEnv* env = get_env(attached);
-    jclass cls = env->GetObjectClass(g_renderer);
-    jmethodID mid = env->GetMethodID(cls, "requestFrame", "()V");
-    if (mid) env->CallVoidMethod(g_renderer, mid);
-    env->DeleteLocalRef(cls);
-    if (attached) g_jvm->DetachCurrentThread();
-    return jsi::Value::undefined();
+static jsi::Value js_elur_request_frame(jsi::Runtime &rt,
+                                        const jsi::Value &thisVal,
+                                        const jsi::Value *args, size_t count) {
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "requestFrame", "()V");
+  if (mid)
+    env->CallVoidMethod(g_renderer, mid);
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return jsi::Value::undefined();
 }
 
 // ElurBridge.supportsNativeList() — ADR-0054: cap "native-list" (ElurListView/
 // RecyclerView a nivel item). Lo decide Kotlin — sin el método, false.
-static jsi::Value js_supports_native_list(
-    jsi::Runtime& rt,
-    const jsi::Value& thisVal,
-    const jsi::Value* args,
-    size_t count
-) {
-    bool attached;
-    JNIEnv* env = get_env(attached);
-    jclass cls = env->GetObjectClass(g_renderer);
-    jmethodID mid = env->GetMethodID(cls, "supportsNativeList", "()Z");
-    jboolean ok = mid ? env->CallBooleanMethod(g_renderer, mid) : JNI_FALSE;
-    env->DeleteLocalRef(cls);
-    if (attached) g_jvm->DetachCurrentThread();
-    return jsi::Value(ok == JNI_TRUE);
+static jsi::Value js_supports_native_list(jsi::Runtime &rt,
+                                          const jsi::Value &thisVal,
+                                          const jsi::Value *args,
+                                          size_t count) {
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "supportsNativeList", "()Z");
+  jboolean ok = mid ? env->CallBooleanMethod(g_renderer, mid) : JNI_FALSE;
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return jsi::Value(ok == JNI_TRUE);
 }
 
 // ElurBridge.callCommand(callId, module, command, argsJson) — ADR-0043/0051:
 // mismo contrato que el bridge QuickJS — respuesta async por
 // __elur_module_result.
-static jsi::Value js_elur_call_command(
-    jsi::Runtime& rt,
-    const jsi::Value& thisVal,
-    const jsi::Value* args,
-    size_t count
-) {
-    if (count < 4) return jsi::Value::undefined();
-    int32_t call_id = static_cast<int32_t>(args[0].asNumber());
-    std::string mod = args[1].asString(rt).utf8(rt);
-    std::string cmd = args[2].asString(rt).utf8(rt);
-    std::string jargs = args[3].asString(rt).utf8(rt);
-    bool attached;
-    JNIEnv* env = get_env(attached);
-    jclass cls = env->GetObjectClass(g_renderer);
-    jmethodID mid = env->GetMethodID(cls, "callCommand",
-        "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
-    if (mid) {
-        jstring jm = env->NewStringUTF(mod.c_str());
-        jstring jc = env->NewStringUTF(cmd.c_str());
-        jstring ja = env->NewStringUTF(jargs.c_str());
-        env->CallVoidMethod(g_renderer, mid, call_id, jm, jc, ja);
-        env->DeleteLocalRef(jm);
-        env->DeleteLocalRef(jc);
-        env->DeleteLocalRef(ja);
-    }
-    env->DeleteLocalRef(cls);
-    if (attached) g_jvm->DetachCurrentThread();
+static jsi::Value js_elur_call_command(jsi::Runtime &rt,
+                                       const jsi::Value &thisVal,
+                                       const jsi::Value *args, size_t count) {
+  if (count < 4)
     return jsi::Value::undefined();
+  int32_t call_id = static_cast<int32_t>(args[0].asNumber());
+  std::string mod = args[1].asString(rt).utf8(rt);
+  std::string cmd = args[2].asString(rt).utf8(rt);
+  std::string jargs = args[3].asString(rt).utf8(rt);
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(
+      cls, "callCommand",
+      "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
+  if (mid) {
+    jstring jm = env->NewStringUTF(mod.c_str());
+    jstring jc = env->NewStringUTF(cmd.c_str());
+    jstring ja = env->NewStringUTF(jargs.c_str());
+    env->CallVoidMethod(g_renderer, mid, call_id, jm, jc, ja);
+    env->DeleteLocalRef(jm);
+    env->DeleteLocalRef(jc);
+    env->DeleteLocalRef(ja);
+  }
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return jsi::Value::undefined();
 }
 
 // ElurBridge.cancelCommand(callId) — cancelación cooperativa.
-static jsi::Value js_elur_cancel_command(
-    jsi::Runtime& rt,
-    const jsi::Value& thisVal,
-    const jsi::Value* args,
-    size_t count
-) {
-    if (count < 1) return jsi::Value::undefined();
-    int32_t call_id = static_cast<int32_t>(args[0].asNumber());
-    bool attached;
-    JNIEnv* env = get_env(attached);
-    jclass cls = env->GetObjectClass(g_renderer);
-    jmethodID mid = env->GetMethodID(cls, "cancelCommand", "(I)V");
-    if (mid) env->CallVoidMethod(g_renderer, mid, call_id);
-    env->DeleteLocalRef(cls);
-    if (attached) g_jvm->DetachCurrentThread();
+static jsi::Value js_elur_cancel_command(jsi::Runtime &rt,
+                                         const jsi::Value &thisVal,
+                                         const jsi::Value *args, size_t count) {
+  if (count < 1)
     return jsi::Value::undefined();
+  int32_t call_id = static_cast<int32_t>(args[0].asNumber());
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "cancelCommand", "(I)V");
+  if (mid)
+    env->CallVoidMethod(g_renderer, mid, call_id);
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return jsi::Value::undefined();
 }
 
 // setImmediate(fn) — encola; se ejecuta en drain_jobs() tras la entrada JNI
-static jsi::Value js_set_immediate(
-    jsi::Runtime& rt,
-    const jsi::Value& thisVal,
-    const jsi::Value* args,
-    size_t count
-) {
-    if (count < 1 || !args[0].isObject() || !args[0].asObject(rt).isFunction(rt)) {
-        throw jsi::JSError(rt, "setImmediate expected a function");
-    }
-    g_pending_jobs.emplace_back(rt, args[0]);
-    return jsi::Value::undefined();
+static jsi::Value js_set_immediate(jsi::Runtime &rt, const jsi::Value &thisVal,
+                                   const jsi::Value *args, size_t count) {
+  if (count < 1 || !args[0].isObject() ||
+      !args[0].asObject(rt).isFunction(rt)) {
+    throw jsi::JSError(rt, "setImmediate expected a function");
+  }
+  g_pending_jobs.emplace_back(rt, args[0]);
+  return jsi::Value::undefined();
 }
 
 static void drain_jobs() {
-    if (!g_runtime) return;
-    auto& rt = *g_runtime;
-    while (!g_pending_jobs.empty()) {
-        auto jobs = std::move(g_pending_jobs);
-        g_pending_jobs.clear();
-        for (auto& job : jobs) {
-            try {
-                job.asObject(rt).asFunction(rt).call(rt);
-            } catch (const jsi::JSError& e) {
-                LOGE("Job error: %s", e.getMessage().c_str());
-            } catch (const std::exception& e) {
-                LOGE("Job error: %s", e.what());
-            }
-        }
+  if (!g_runtime)
+    return;
+  auto &rt = *g_runtime;
+  while (!g_pending_jobs.empty()) {
+    auto jobs = std::move(g_pending_jobs);
+    g_pending_jobs.clear();
+    for (auto &job : jobs) {
+      try {
+        job.asObject(rt).asFunction(rt).call(rt);
+      } catch (const jsi::JSError &e) {
+        LOGE("Job error: %s", e.getMessage().c_str());
+      } catch (const std::exception &e) {
+        LOGE("Job error: %s", e.what());
+      }
     }
+  }
 }
 
-static bool evalSource(
-    jsi::Runtime& rt,
-    const char* source,
-    size_t length,
-    const char* filename,
-    const char* label
-) {
-    double t0 = now_ms();
-    try {
-        auto buf = std::make_unique<jsi::StringBuffer>(std::string(source, length));
-        rt.evaluateJavaScript(std::move(buf), filename);
-        LOGI("[perf] %s eval: %.2f ms (%zu bytes)", label, now_ms() - t0, length);
-        return true;
-    } catch (const jsi::JSError& e) {
-        LOGE("%s evaluation error: %s", label, e.getMessage().c_str());
-        return false;
-    } catch (const std::exception& e) {
-        LOGE("%s error: %s", label, e.what());
-        return false;
-    }
+static bool evalSource(jsi::Runtime &rt, const char *source, size_t length,
+                       const char *filename, const char *label) {
+  double t0 = now_ms();
+  try {
+    auto buf = std::make_unique<jsi::StringBuffer>(std::string(source, length));
+    rt.evaluateJavaScript(std::move(buf), filename);
+    LOGI("[perf] %s eval: %.2f ms (%zu bytes)", label, now_ms() - t0, length);
+    return true;
+  } catch (const jsi::JSError &e) {
+    LOGE("%s evaluation error: %s", label, e.getMessage().c_str());
+    return false;
+  } catch (const std::exception &e) {
+    LOGE("%s error: %s", label, e.what());
+    return false;
+  }
 }
 
 // evalBytecode: Hermes detecta HBC por el magic 0xC61FBC03 al inicio del
 // buffer — mismo camino que source, sin parseo. Versión debe matchear el
 // runtime (HBC 99, ADR-0016) o aborta en BCProvider.
-static bool evalBytecode(
-    jsi::Runtime& rt,
-    const uint8_t* data,
-    size_t length,
-    const char* filename,
-    const char* label
-) {
-    double t0 = now_ms();
-    try {
-        auto buf = std::make_unique<jsi::StringBuffer>(
-            std::string(reinterpret_cast<const char*>(data), length));
-        rt.evaluateJavaScript(std::move(buf), filename);
-        LOGI("[perf] %s hbc-eval: %.2f ms (%zu bytes)", label, now_ms() - t0, length);
-        return true;
-    } catch (const jsi::JSError& e) {
-        LOGE("%s bytecode error: %s", label, e.getMessage().c_str());
-        return false;
-    } catch (const std::exception& e) {
-        LOGE("%s bytecode error: %s", label, e.what());
-        return false;
-    }
-}
-
-static void register_host_objects(jsi::Runtime& rt) {
-    auto console = jsi::Object(rt);
-    console.setProperty(rt, "log",
-        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "log"), 1, js_console_log));
-    console.setProperty(rt, "warn",
-        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "warn"), 1, js_console_warn));
-    console.setProperty(rt, "error",
-        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "error"), 1, js_console_error));
-    rt.global().setProperty(rt, "console", console);
-
-    auto elurBridge = jsi::Object(rt);
-    elurBridge.setProperty(rt, "flush",
-        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "flush"), 1, js_elur_flush));
-    elurBridge.setProperty(rt, "flushBinary",
-        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "flushBinary"), 1, js_elur_flush_binary));
-    elurBridge.setProperty(rt, "flushOps",
-        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "flushOps"), 2, js_elur_flush_ops));
-    elurBridge.setProperty(rt, "encodeOps",
-        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "encodeOps"), 2, js_elur_encode_ops));
-    elurBridge.setProperty(rt, "requestFrame",
-        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "requestFrame"), 0, js_elur_request_frame));
-    elurBridge.setProperty(rt, "callCommand",
-        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "callCommand"), 4, js_elur_call_command));
-    elurBridge.setProperty(rt, "cancelCommand",
-        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "cancelCommand"), 1, js_elur_cancel_command));
-    // ADR-0054: cap "native-list" declarada por el host (Kotlin decide).
-    elurBridge.setProperty(rt, "supportsNativeList",
-        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "supportsNativeList"), 0, js_supports_native_list));
-    // ADR-0041: el host declara el motor — el runtime JS no lo infiere.
-    elurBridge.setProperty(rt, "engine", jsi::String::createFromAscii(rt, "hermes"));
-    rt.global().setProperty(rt, "ElurBridge", elurBridge);
-    rt.global().setProperty(rt, "setImmediate",
-        jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "setImmediate"), 1, js_set_immediate));
-}
-
-static bool init_runtime(JNIEnv* env, jobject renderer) {
-    env->GetJavaVM(&g_jvm);
-    g_renderer = env->NewGlobalRef(renderer);
-    elur::yogaInit(g_jvm, g_renderer);
-
-    g_runtime = facebook::hermes::makeHermesRuntime();
-    if (!g_runtime) {
-        LOGE("Failed to create HermesRuntime");
-        return false;
-    }
-    register_host_objects(*g_runtime);
+static bool evalBytecode(jsi::Runtime &rt, const uint8_t *data, size_t length,
+                         const char *filename, const char *label) {
+  double t0 = now_ms();
+  try {
+    auto buf = std::make_unique<jsi::StringBuffer>(
+        std::string(reinterpret_cast<const char *>(data), length));
+    rt.evaluateJavaScript(std::move(buf), filename);
+    LOGI("[perf] %s hbc-eval: %.2f ms (%zu bytes)", label, now_ms() - t0,
+         length);
     return true;
+  } catch (const jsi::JSError &e) {
+    LOGE("%s bytecode error: %s", label, e.getMessage().c_str());
+    return false;
+  } catch (const std::exception &e) {
+    LOGE("%s bytecode error: %s", label, e.what());
+    return false;
+  }
+}
+
+static void register_host_objects(jsi::Runtime &rt) {
+  auto console = jsi::Object(rt);
+  console.setProperty(
+      rt, "log",
+      jsi::Function::createFromHostFunction(
+          rt, jsi::PropNameID::forAscii(rt, "log"), 1, js_console_log));
+  console.setProperty(
+      rt, "warn",
+      jsi::Function::createFromHostFunction(
+          rt, jsi::PropNameID::forAscii(rt, "warn"), 1, js_console_warn));
+  console.setProperty(
+      rt, "error",
+      jsi::Function::createFromHostFunction(
+          rt, jsi::PropNameID::forAscii(rt, "error"), 1, js_console_error));
+  rt.global().setProperty(rt, "console", console);
+
+  auto elurBridge = jsi::Object(rt);
+  elurBridge.setProperty(
+      rt, "flush",
+      jsi::Function::createFromHostFunction(
+          rt, jsi::PropNameID::forAscii(rt, "flush"), 1, js_elur_flush));
+  elurBridge.setProperty(rt, "flushBinary",
+                         jsi::Function::createFromHostFunction(
+                             rt, jsi::PropNameID::forAscii(rt, "flushBinary"),
+                             1, js_elur_flush_binary));
+  elurBridge.setProperty(
+      rt, "flushOps",
+      jsi::Function::createFromHostFunction(
+          rt, jsi::PropNameID::forAscii(rt, "flushOps"), 2, js_elur_flush_ops));
+  elurBridge.setProperty(rt, "encodeOps",
+                         jsi::Function::createFromHostFunction(
+                             rt, jsi::PropNameID::forAscii(rt, "encodeOps"), 2,
+                             js_elur_encode_ops));
+  elurBridge.setProperty(rt, "requestFrame",
+                         jsi::Function::createFromHostFunction(
+                             rt, jsi::PropNameID::forAscii(rt, "requestFrame"),
+                             0, js_elur_request_frame));
+  elurBridge.setProperty(rt, "callCommand",
+                         jsi::Function::createFromHostFunction(
+                             rt, jsi::PropNameID::forAscii(rt, "callCommand"),
+                             4, js_elur_call_command));
+  elurBridge.setProperty(rt, "cancelCommand",
+                         jsi::Function::createFromHostFunction(
+                             rt, jsi::PropNameID::forAscii(rt, "cancelCommand"),
+                             1, js_elur_cancel_command));
+  // ADR-0054: cap "native-list" declarada por el host (Kotlin decide).
+  elurBridge.setProperty(
+      rt, "supportsNativeList",
+      jsi::Function::createFromHostFunction(
+          rt, jsi::PropNameID::forAscii(rt, "supportsNativeList"), 0,
+          js_supports_native_list));
+  // ADR-0041: el host declara el motor — el runtime JS no lo infiere.
+  elurBridge.setProperty(rt, "engine",
+                         jsi::String::createFromAscii(rt, "hermes"));
+  rt.global().setProperty(rt, "ElurBridge", elurBridge);
+  rt.global().setProperty(rt, "setImmediate",
+                          jsi::Function::createFromHostFunction(
+                              rt, jsi::PropNameID::forAscii(rt, "setImmediate"),
+                              1, js_set_immediate));
+
+  // CESM (ADR-0055): ElurSharedMemory.attach disponible; gate opt-in.
+  g_cesm.setCapabilityGate(cesmGate, nullptr);
+  elur::cesm::hermes_adapter::installElurSharedMemory(rt, g_cesm, "main");
+}
+
+static bool init_runtime(JNIEnv *env, jobject renderer) {
+  env->GetJavaVM(&g_jvm);
+  g_renderer = env->NewGlobalRef(renderer);
+  elur::yogaInit(g_jvm, g_renderer);
+
+  g_runtime = facebook::hermes::makeHermesRuntime();
+  if (!g_runtime) {
+    LOGE("Failed to create HermesRuntime");
+    return false;
+  }
+  register_host_objects(*g_runtime);
+  return true;
 }
 
 // init(renderer, signalsSource, appSource)
 // El bundle app (elurApp.js) ya incluye reconciler + ui + host + app.
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_nativeInit(JNIEnv* env, jobject thiz,
-                                                jobject renderer,
-                                                jstring signalsSource,
-                                                jstring appSource) {
-    LOGI("ElurBridgeHermes init (source)");
-    if (!init_runtime(env, renderer)) return;
-    auto& rt = *g_runtime;
+Java_com_elur_universal_ElurBridgeHermes_nativeInit(JNIEnv *env, jobject thiz,
+                                                    jobject renderer,
+                                                    jstring signalsSource,
+                                                    jstring appSource) {
+  LOGI("ElurBridgeHermes init (source)");
+  if (!init_runtime(env, renderer))
+    return;
+  auto &rt = *g_runtime;
 
-    const char* sig_src = env->GetStringUTFChars(signalsSource, nullptr);
-    evalSource(rt, sig_src, strlen(sig_src), "elurSignals.js", "elurSignals");
-    env->ReleaseStringUTFChars(signalsSource, sig_src);
+  const char *sig_src = env->GetStringUTFChars(signalsSource, nullptr);
+  evalSource(rt, sig_src, strlen(sig_src), "elurSignals.js", "elurSignals");
+  env->ReleaseStringUTFChars(signalsSource, sig_src);
 
-    const char* app_src = env->GetStringUTFChars(appSource, nullptr);
-    double t0 = now_ms();
-    evalSource(rt, app_src, strlen(app_src), "elurApp.js", "elurApp");
-    LOGI("[perf] total app init: %.2f ms", now_ms() - t0);
-    env->ReleaseStringUTFChars(appSource, app_src);
-    drain_jobs();
+  const char *app_src = env->GetStringUTFChars(appSource, nullptr);
+  double t0 = now_ms();
+  evalSource(rt, app_src, strlen(app_src), "elurApp.js", "elurApp");
+  LOGI("[perf] total app init: %.2f ms", now_ms() - t0);
+  env->ReleaseStringUTFChars(appSource, app_src);
+  drain_jobs();
 }
 
 // initBytecode(renderer, signalsBc, appBc) — camino .hbc (HBC 99, ADR-0016)
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_nativeInitBytecode(JNIEnv* env, jobject thiz,
-                                                        jobject renderer,
-                                                        jbyteArray signalsBc,
-                                                        jbyteArray appBc) {
-    LOGI("ElurBridgeHermes init (hbc)");
-    if (!init_runtime(env, renderer)) return;
-    auto& rt = *g_runtime;
+Java_com_elur_universal_ElurBridgeHermes_nativeInitBytecode(
+    JNIEnv *env, jobject thiz, jobject renderer, jbyteArray signalsBc,
+    jbyteArray appBc) {
+  LOGI("ElurBridgeHermes init (hbc)");
+  if (!init_runtime(env, renderer))
+    return;
+  auto &rt = *g_runtime;
 
-    jbyte* sig_data = env->GetByteArrayElements(signalsBc, nullptr);
-    jsize sig_len = env->GetArrayLength(signalsBc);
-    evalBytecode(rt, reinterpret_cast<uint8_t*>(sig_data), sig_len, "elurSignals.hbc", "elurSignals");
-    env->ReleaseByteArrayElements(signalsBc, sig_data, JNI_ABORT);
+  jbyte *sig_data = env->GetByteArrayElements(signalsBc, nullptr);
+  jsize sig_len = env->GetArrayLength(signalsBc);
+  evalBytecode(rt, reinterpret_cast<uint8_t *>(sig_data), sig_len,
+               "elurSignals.hbc", "elurSignals");
+  env->ReleaseByteArrayElements(signalsBc, sig_data, JNI_ABORT);
 
-    jbyte* app_data = env->GetByteArrayElements(appBc, nullptr);
-    jsize app_len = env->GetArrayLength(appBc);
-    double t0 = now_ms();
-    evalBytecode(rt, reinterpret_cast<uint8_t*>(app_data), app_len, "elurApp.hbc", "elurApp");
-    LOGI("[perf] total app init: %.2f ms", now_ms() - t0);
-    env->ReleaseByteArrayElements(appBc, app_data, JNI_ABORT);
-    drain_jobs();
+  jbyte *app_data = env->GetByteArrayElements(appBc, nullptr);
+  jsize app_len = env->GetArrayLength(appBc);
+  double t0 = now_ms();
+  evalBytecode(rt, reinterpret_cast<uint8_t *>(app_data), app_len,
+               "elurApp.hbc", "elurApp");
+  LOGI("[perf] total app init: %.2f ms", now_ms() - t0);
+  env->ReleaseByteArrayElements(appBc, app_data, JNI_ABORT);
+  drain_jobs();
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_nativeCallHandler(JNIEnv* env, jobject thiz, jstring name) {
-    if (!g_runtime) return;
-    const char* handler_name = env->GetStringUTFChars(name, nullptr);
+Java_com_elur_universal_ElurBridgeHermes_nativeCallHandler(JNIEnv *env,
+                                                           jobject thiz,
+                                                           jstring name) {
+  if (!g_runtime)
+    return;
+  const char *handler_name = env->GetStringUTFChars(name, nullptr);
 
-    auto& rt = *g_runtime;
+  auto &rt = *g_runtime;
+  try {
+    auto call_fn = rt.global().getProperty(rt, "__elurCallHandler");
+    if (call_fn.isObject() && call_fn.asObject(rt).isFunction(rt)) {
+      call_fn.asObject(rt).asFunction(rt).call(
+          rt, {jsi::String::createFromAscii(rt, handler_name)});
+    }
+  } catch (const jsi::JSError &e) {
+    LOGE("Handler error: %s", e.getMessage().c_str());
+  } catch (const std::exception &e) {
+    LOGE("Handler error: %s", e.what());
+  }
+
+  env->ReleaseStringUTFChars(name, handler_name);
+  drain_jobs();
+  g_pending_flush = true;
+  g_flush_count++;
+  if (g_gc_enabled && g_flush_count % 60 == 0) {
     try {
-        auto call_fn = rt.global().getProperty(rt, "__elurCallHandler");
-        if (call_fn.isObject() && call_fn.asObject(rt).isFunction(rt)) {
-            call_fn.asObject(rt).asFunction(rt).call(
-                rt, {jsi::String::createFromAscii(rt, handler_name)});
+      auto hermesInternal = rt.global().getProperty(rt, "HermesInternal");
+      if (hermesInternal.isObject()) {
+        auto gcFn =
+            hermesInternal.asObject(rt).getProperty(rt, "collectGarbage");
+        if (gcFn.isObject() && gcFn.asObject(rt).isFunction(rt)) {
+          gcFn.asObject(rt).asFunction(rt).call(rt);
+          g_gc_runs++;
         }
-    } catch (const jsi::JSError& e) {
-        LOGE("Handler error: %s", e.getMessage().c_str());
-    } catch (const std::exception& e) {
-        LOGE("Handler error: %s", e.what());
+      }
+    } catch (...) {
     }
-
-    env->ReleaseStringUTFChars(name, handler_name);
-    drain_jobs();
-    g_pending_flush = true;
-    g_flush_count++;
-    if (g_gc_enabled && g_flush_count % 60 == 0) {
-        try {
-            auto hermesInternal = rt.global().getProperty(rt, "HermesInternal");
-            if (hermesInternal.isObject()) {
-                auto gcFn = hermesInternal.asObject(rt).getProperty(rt, "collectGarbage");
-                if (gcFn.isObject() && gcFn.asObject(rt).isFunction(rt)) {
-                    gcFn.asObject(rt).asFunction(rt).call(rt);
-                    g_gc_runs++;
-                }
-            }
-        } catch (...) {}
-    }
+  }
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_nativeCallHandlerWithString(JNIEnv* env, jobject thiz,
-                                                                 jstring name, jstring value) {
-    if (!g_runtime) return;
-    const char* handler_name = env->GetStringUTFChars(name, nullptr);
-    const char* str_value = env->GetStringUTFChars(value, nullptr);
+Java_com_elur_universal_ElurBridgeHermes_nativeCallHandlerWithString(
+    JNIEnv *env, jobject thiz, jstring name, jstring value) {
+  if (!g_runtime)
+    return;
+  const char *handler_name = env->GetStringUTFChars(name, nullptr);
+  const char *str_value = env->GetStringUTFChars(value, nullptr);
 
-    auto& rt = *g_runtime;
-    try {
-        auto call_fn = rt.global().getProperty(rt, "__elurCallHandlerWithString");
-        if (call_fn.isObject() && call_fn.asObject(rt).isFunction(rt)) {
-            call_fn.asObject(rt).asFunction(rt).call(rt, {
-                jsi::String::createFromAscii(rt, handler_name),
-                jsi::String::createFromAscii(rt, str_value)
-            });
-        }
-    } catch (const jsi::JSError& e) {
-        LOGE("Handler error: %s", e.getMessage().c_str());
-    } catch (const std::exception& e) {
-        LOGE("Handler error: %s", e.what());
+  auto &rt = *g_runtime;
+  try {
+    auto call_fn = rt.global().getProperty(rt, "__elurCallHandlerWithString");
+    if (call_fn.isObject() && call_fn.asObject(rt).isFunction(rt)) {
+      call_fn.asObject(rt).asFunction(rt).call(
+          rt, {jsi::String::createFromAscii(rt, handler_name),
+               jsi::String::createFromAscii(rt, str_value)});
     }
+  } catch (const jsi::JSError &e) {
+    LOGE("Handler error: %s", e.getMessage().c_str());
+  } catch (const std::exception &e) {
+    LOGE("Handler error: %s", e.what());
+  }
 
-    env->ReleaseStringUTFChars(name, handler_name);
-    env->ReleaseStringUTFChars(value, str_value);
-    drain_jobs();
-    g_pending_flush = true;
-    g_flush_count++;
+  env->ReleaseStringUTFChars(name, handler_name);
+  env->ReleaseStringUTFChars(value, str_value);
+  drain_jobs();
+  g_pending_flush = true;
+  g_flush_count++;
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_nativeFlushPending(JNIEnv* env, jobject thiz) {
-    if (!g_runtime || !g_pending_flush) return;
-    g_pending_flush = false;
+Java_com_elur_universal_ElurBridgeHermes_nativeFlushPending(JNIEnv *env,
+                                                            jobject thiz) {
+  if (!g_runtime || !g_pending_flush)
+    return;
+  g_pending_flush = false;
 
-    auto& rt = *g_runtime;
-    try {
-        auto flush_fn = rt.global().getProperty(rt, "__elurFlush");
-        if (flush_fn.isObject() && flush_fn.asObject(rt).isFunction(rt)) {
-            flush_fn.asObject(rt).asFunction(rt).call(rt);
-        }
-    } catch (const jsi::JSError& e) {
-        LOGE("Flush error: %s", e.getMessage().c_str());
-    } catch (const std::exception& e) {
-        LOGE("Flush error: %s", e.what());
+  auto &rt = *g_runtime;
+  try {
+    auto flush_fn = rt.global().getProperty(rt, "__elurFlush");
+    if (flush_fn.isObject() && flush_fn.asObject(rt).isFunction(rt)) {
+      flush_fn.asObject(rt).asFunction(rt).call(rt);
     }
+  } catch (const jsi::JSError &e) {
+    LOGE("Flush error: %s", e.getMessage().c_str());
+  } catch (const std::exception &e) {
+    LOGE("Flush error: %s", e.what());
+  }
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_nativeFlush(JNIEnv* env, jobject thiz) {
-    if (!g_runtime) return;
-    auto& rt = *g_runtime;
-    try {
-        auto flush_fn = rt.global().getProperty(rt, "__elurFlush");
-        if (flush_fn.isObject() && flush_fn.asObject(rt).isFunction(rt)) {
-            flush_fn.asObject(rt).asFunction(rt).call(rt);
-        }
-    } catch (const jsi::JSError& e) {
-        LOGE("Flush error: %s", e.getMessage().c_str());
-    } catch (const std::exception& e) {
-        LOGE("Flush error: %s", e.what());
+Java_com_elur_universal_ElurBridgeHermes_nativeFlush(JNIEnv *env,
+                                                     jobject thiz) {
+  if (!g_runtime)
+    return;
+  auto &rt = *g_runtime;
+  try {
+    auto flush_fn = rt.global().getProperty(rt, "__elurFlush");
+    if (flush_fn.isObject() && flush_fn.asObject(rt).isFunction(rt)) {
+      flush_fn.asObject(rt).asFunction(rt).call(rt);
     }
+  } catch (const jsi::JSError &e) {
+    LOGE("Flush error: %s", e.getMessage().c_str());
+  } catch (const std::exception &e) {
+    LOGE("Flush error: %s", e.what());
+  }
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_nativeSetGcEnabled(JNIEnv* env, jobject thiz, jboolean enabled) {
-    g_gc_enabled = enabled;
-    g_flush_count = 0;
-    g_gc_runs = 0;
+Java_com_elur_universal_ElurBridgeHermes_nativeSetGcEnabled(JNIEnv *env,
+                                                            jobject thiz,
+                                                            jboolean enabled) {
+  g_gc_enabled = enabled;
+  g_flush_count = 0;
+  g_gc_runs = 0;
 }
 
 // P1-TREE: Kotlin reporta el viewport (px + density); layout se emite
 // desde el módulo nativo cuando el árbol está dirty.
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_nativeSetViewport(JNIEnv* env, jobject thiz,
-        jfloat w, jfloat h, jfloat density) {
-    elur::yogaSetViewport(w, h, density);
+Java_com_elur_universal_ElurBridgeHermes_nativeSetViewport(JNIEnv *env,
+                                                           jobject thiz,
+                                                           jfloat w, jfloat h,
+                                                           jfloat density) {
+  elur::yogaSetViewport(w, h, density);
 }
 
 // Re-medida post-apply — ver ElurBridge_nativeMarkLeavesDirty.
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_nativeMarkLeavesDirty(JNIEnv* env, jobject thiz,
-        jintArray ids) {
-    jsize n = env->GetArrayLength(ids);
-    jint* elems = env->GetIntArrayElements(ids, nullptr);
-    if (!elems) return;
-    for (jsize i = 0; i < n; i++) elur::yogaMarkLeafDirty(elems[i]);
-    env->ReleaseIntArrayElements(ids, elems, JNI_ABORT);
-    elur::yogaFlushLayoutFrame();
+Java_com_elur_universal_ElurBridgeHermes_nativeMarkLeavesDirty(JNIEnv *env,
+                                                               jobject thiz,
+                                                               jintArray ids) {
+  jsize n = env->GetArrayLength(ids);
+  jint *elems = env->GetIntArrayElements(ids, nullptr);
+  if (!elems)
+    return;
+  for (jsize i = 0; i < n; i++)
+    elur::yogaMarkLeafDirty(elems[i]);
+  env->ReleaseIntArrayElements(ids, elems, JNI_ABORT);
+  elur::yogaFlushLayoutFrame();
+}
+
+// CESM JNI (ADR-0055): el host Kotlin crea regiones; JS adjunta por nombre.
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurBridgeHermes_nativeCesmSetEnabled(
+    JNIEnv *, jobject, jboolean enabled) {
+  g_cesm_enabled.store(enabled);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_elur_universal_ElurBridgeHermes_nativeCesmCreateRegion(
+    JNIEnv *env, jobject, jstring name, jlong byteLength,
+    jboolean workletSafe) {
+  const char *cname = env->GetStringUTFChars(name, nullptr);
+  elur::cesm::RegionOptions opts;
+  opts.access = elur::cesm::Access::ReadWrite;
+  opts.workletSafe = workletSafe == JNI_TRUE;
+  elur::cesm::Error err;
+  jlong h =
+      (jlong)g_cesm.createRegion(cname, (size_t)byteLength, opts, "host", &err);
+  if (h == 0)
+    LOGW("cesm createRegion '%s' → %s", cname, elur::cesm::errorName(err));
+  env->ReleaseStringUTFChars(name, cname);
+  return h;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_elur_universal_ElurBridgeHermes_nativeCesmRelease(JNIEnv *, jobject,
+                                                           jlong handle) {
+  elur::cesm::Error err;
+  return g_cesm.releaseRegion((elur::cesm::RegionHandle)handle, &err)
+             ? JNI_TRUE
+             : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_elur_universal_ElurBridgeHermes_nativeDestroy(JNIEnv* env, jobject thiz) {
-    LOGI("ElurBridgeHermes destroy");
-    g_runtime.reset();
-    elur::yogaReset();
-    if (g_renderer) { env->DeleteGlobalRef(g_renderer); g_renderer = nullptr; }
+Java_com_elur_universal_ElurBridgeHermes_nativeDestroy(JNIEnv *env,
+                                                       jobject thiz) {
+  LOGI("ElurBridgeHermes destroy");
+  g_runtime.reset();
+  elur::yogaReset();
+  if (g_renderer) {
+    env->DeleteGlobalRef(g_renderer);
+    g_renderer = nullptr;
+  }
 }

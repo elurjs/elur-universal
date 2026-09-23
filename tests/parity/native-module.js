@@ -10,7 +10,7 @@ function assert(cond, msg) {
     if (cond) { passed++; } else { failed++; console.log("FAIL: " + msg); }
 }
 
-assert(NATIVE_ABI_VERSION === 1, "NATIVE_ABI_VERSION=1");
+assert(NATIVE_ABI_VERSION === 2, "NATIVE_ABI_VERSION=2 (ADR-0055)");
 
 var cameraDef = {
     name: "elur.camera",
@@ -59,12 +59,12 @@ rt.dispatchResult(calls[0].callId, true, { uri: "file:///x.jpg" });
 // comando no declarado → ENOENT sin tocar el bridge
 var p2 = cam.invoke("zoom");
 var p2Rejected = null;
-p2.then(function () {}, function (e) { p2Rejected = e; });
+p2.then(function () { }, function (e) { p2Rejected = e; });
 
 // cancel → ECANCEL + notificación al host; respuesta tardía ignorada
 var p3 = cam.invoke("capture");
 var p3Rejected = null;
-p3.then(function () {}, function (e) { p3Rejected = e; });
+p3.then(function () { }, function (e) { p3Rejected = e; });
 p3.cancel();
 rt.dispatchResult(calls[1].callId, true, { uri: "tardío" });
 
@@ -79,7 +79,7 @@ assert(seen.length === 1 && seen[0].iso === 100, "evento a suscriptor, off corta
 // reset → ERESET en pendientes
 var p4 = cam.invoke("capture");
 var p4Rejected = null;
-p4.then(function () {}, function (e) { p4Rejected = e; });
+p4.then(function () { }, function (e) { p4Rejected = e; });
 rt.reset();
 
 var p1Value = null;

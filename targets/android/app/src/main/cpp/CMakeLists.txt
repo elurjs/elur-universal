@@ -31,8 +31,14 @@ target_include_directories(yogacore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(yogacore PRIVATE -fexceptions -frtti)
 set_target_properties(yogacore PROPERTIES CXX_STANDARD 17)
 
+# CESM (ADR-0055): core engine-agnostic + adapters en framework/native/cesm —
+# header-only, compartido por todos los hosts nativos; Android solo lo consume.
+set(ELUR_NATIVE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../native)
+add_library(elur-cesm INTERFACE)
+target_include_directories(elur-cesm INTERFACE ${ELUR_NATIVE_DIR})
+
 add_library(elur-bridge SHARED elurBridge.cpp dlEncoderQjs.cpp elurYoga.cpp)
-target_link_libraries(elur-bridge PRIVATE quickjs yogacore log)
+target_link_libraries(elur-bridge PRIVATE quickjs yogacore elur-cesm log)
 
 # Hermes V1 (libhermesvm.so, HBC 99 — matchea hermesc 260318099.0.2) vendorizado
 # en hermes-libs/<abi>/ desde com.facebook.hermes:hermes-android 260318099.0.2.
@@ -55,7 +61,7 @@ if(EXISTS "${HERMES_LIBS_DIR}/libhermesvm.so")
     target_include_directories(elur-bridge-hermes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/hermes-libs/include)
     target_compile_options(elur-bridge-hermes PRIVATE -fexceptions -frtti)
     set_target_properties(elur-bridge-hermes PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
-    target_link_libraries(elur-bridge-hermes PRIVATE hermesvm jsi yogacore log)
+    target_link_libraries(elur-bridge-hermes PRIVATE hermesvm jsi yogacore elur-cesm log)
     message(STATUS "Hermes V1 found for ${ANDROID_ABI} — building elur-bridge-hermes")
 else()
     message(STATUS "Hermes V1 not found for ${ANDROID_ABI} — skipping elur-bridge-hermes")

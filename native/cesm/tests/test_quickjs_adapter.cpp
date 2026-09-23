@@ -1,0 +1,123 @@
+// Tests del adapter QuickJS con runtime real: attach/get/set/readAll/
+// writeAll/version/dispose desde JS, dos runtimes compartiendo región
+// (el caso Hermes↔QuickJS simulado con dos QuickJS), GC de proyecciones
+// y capability denegada (ADR-0055).
+#include "test_util.h"
+#include "../adapters/quickjs/QuickJsAdapter.h"
+#include "quickjs.h"
+using namespace elur::cesm;
+
+static bool allowAll(void*, std::string_view) { return true; }
+static bool denyWorklet(void*, std::string_view r) { return r != "wk"; }
+
+static JSValue eval(JSContext* ctx, const char* src) {
+    return JS_Eval(ctx, src, std::strlen(src), "<test>", JS_EVAL_TYPE_GLOBAL);
+}
+
+static double evalNumber(JSContext* ctx, const char* src) {
+    JSValue v = eval(ctx, src);
+    if (JS_IsException(v)) {
+        JSValue e = JS_GetException(ctx);
+        const char* m = JS_ToCString(ctx, e);
+        std::printf("  JS exc: %s\n", m ? m : "?");
+        JS_FreeCString(ctx, m);
+        JS_FreeValue(ctx, e);
+        return -999999;
+    }
+    double d;
+    JS_ToFloat64(ctx, &d, v);
+    JS_FreeValue(ctx, v);
+    return d;
+}
+
+TEST(qjs_attach_and_slots_from_js) {
+    JSRuntime* rt = JS_NewRuntime();
+    JSContext* ctx = JS_NewContext(rt);
+    Core core;
+    core.setCapabilityGate(allowAll, nullptr);
+    Error err;
+    core.createRegion("anim", 24, {}, "ui", &err);
+
+    quickjs_adapter::Env env;
+    quickjs_adapter::installElurSharedMemory(ctx, core, "wk", &env);
+
+    CHECK(evalNumber(ctx, "var r = ElurSharedMemory.attach('anim'); r.set(0, 7.5); r.get(0)") == 7.5);
+    CHECK(evalNumber(ctx, "r.writeAll([1,2,3]); r.readAll().join(',') === '1,2,3'") == 1);
+    CHECK(evalNumber(ctx, "r.version() > 0") == 1);
+    CHECK(evalNumber(ctx, "r.dispose(); typeof r.get(0)") == -999999);  // lanza
+
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
+TEST(qjs_two_runtimes_share_region) {
+    // Dos runtimes = dos heaps: la región nativa es el único punto de
+    // contacto (modelo del canal Hermes↔QuickJS de §5.7).
+    JSRuntime* rtA = JS_NewRuntime();
+    JSContext* ctxA = JS_NewContext(rtA);
+    JSRuntime* rtB = JS_NewRuntime();
+    JSContext* ctxB = JS_NewContext(rtB);
+    Core core;
+    core.setCapabilityGate(allowAll, nullptr);
+    Error err;
+    core.createRegion("signal", 8, {}, "ui", &err);
+
+    quickjs_adapter::Env envA, envB;
+    quickjs_adapter::installElurSharedMemory(ctxA, core, "hermes-side", &envA);
+    quickjs_adapter::installElurSharedMemory(ctxB, core, "worklet", &envB);
+
+    // Hermes-side escribe; worklet lee el último valor (latest-wins).
+    CHECK(evalNumber(ctxA, "var r = ElurSharedMemory.attach('signal'); r.set(0, 42.25); 1") == 1);
+    CHECK(evalNumber(ctxB, "var r2 = ElurSharedMemory.attach('signal'); r2.get(0)") == 42.25);
+    CHECK(evalNumber(ctxA, "r.set(0, 43.0); 1") == 1);
+    CHECK(evalNumber(ctxB, "r2.get(0)") == 43.0);
+
+    JS_FreeContext(ctxA); JS_FreeRuntime(rtA);
+    JS_FreeContext(ctxB); JS_FreeRuntime(rtB);
+}
+
+TEST(qjs_capability_denied_throws) {
+    JSRuntime* rt = JS_NewRuntime();
+    JSContext* ctx = JS_NewContext(rt);
+    Core core;
+    core.setCapabilityGate(denyWorklet, nullptr);
+    Error err;
+    core.createRegion("x", 8, {}, "ui", &err);
+
+    quickjs_adapter::Env env;
+    quickjs_adapter::installElurSharedMemory(ctx, core, "wk", &env);
+    // attach debe lanzar shared_memory_access_denied.
+    CHECK(evalNumber(ctx,
+        "try { ElurSharedMemory.attach('x'); 0 }"
+        "catch (e) { String(e.message).indexOf('denied') >= 0 ? 1 : -1 }") == 1);
+    CHECK(evalNumber(ctx,
+        "try { ElurSharedMemory.attach('nope'); 0 }"
+        "catch (e) { String(e.message).indexOf('not_found') >= 0 ? 1 : -1 }") == -1);
+    // 'nope' no existe pero requester 'wk' está denegado antes de lookup
+    // → denied gana a not-found (política: capability primero).
+
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
+TEST(qjs_projection_keeps_region_alive) {
+    JSRuntime* rt = JS_NewRuntime();
+    JSContext* ctx = JS_NewContext(rt);
+    Core core;
+    core.setCapabilityGate(allowAll, nullptr);
+    Error err;
+    RegionHandle h = core.createRegion("live", 8, {}, "ui", &err);
+
+    quickjs_adapter::Env env;
+    quickjs_adapter::installElurSharedMemory(ctx, core, "wk", &env);
+    eval(ctx, "var r = ElurSharedMemory.attach('live'); r.set(0, 9);");
+    // Release del registry: la proyección JS sigue viva y funcional.
+    CHECK(core.releaseRegion(h, &err));
+    CHECK(evalNumber(ctx, "r.get(0)") == 9);
+    // GC: la proyección se cobra, la región se libera sin leaks.
+    eval(ctx, "r = undefined;");
+    JS_RunGC(rt);
+
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}

@@ -19,6 +19,13 @@ object ElurBridgeHermes : JsBridge {
         private external fun nativeSetGcEnabled(enabled: Boolean)
         private external fun nativeSetViewport(w: Float, h: Float, density: Float)
         private external fun nativeMarkLeavesDirty(ids: IntArray)
+        private external fun nativeCesmSetEnabled(enabled: Boolean)
+        private external fun nativeCesmCreateRegion(
+                name: String,
+                byteLength: Long,
+                workletSafe: Boolean
+        ): Long
+        private external fun nativeCesmRelease(handle: Long): Boolean
 
         fun init(renderer: Any, signalsSource: String, appSource: String) =
                 JsThread.post { nativeInit(renderer, signalsSource, appSource) }
@@ -50,6 +57,15 @@ object ElurBridgeHermes : JsBridge {
 
         override fun requestLeafRemeasure(ids: IntArray) =
                 JsThread.post { nativeMarkLeavesDirty(ids) }
+
+        // CESM (ADR-0055): opt-in — el host habilita la capability y crea
+        // regiones; JS adjunta vía ElurSharedMemory.attach(name).
+        fun cesmSetEnabled(enabled: Boolean) = JsThread.post { nativeCesmSetEnabled(enabled) }
+
+        fun cesmCreateRegion(name: String, byteLength: Long, workletSafe: Boolean): Long =
+                nativeCesmCreateRegion(name, byteLength, workletSafe)
+
+        fun cesmRelease(handle: Long): Boolean = nativeCesmRelease(handle)
 
         init {
                 System.loadLibrary("elur-bridge-hermes")

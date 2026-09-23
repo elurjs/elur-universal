@@ -8,10 +8,15 @@
 //                  '{"module":"x","event":"y","data":…}')
 // Los nombres __elur_module_* están reservados por el host embebido.
 
-import { NATIVE_ABI_VERSION } from "./manifest";
+import { NATIVE_ABI_VERSION, SHARED_MEMORY_CAPABILITY } from "./manifest";
 import type { NativeModuleDef, CommandSpec, PermissionDecl } from "./manifest";
 
-export { NATIVE_ABI_VERSION };
+export { NATIVE_ABI_VERSION, SHARED_MEMORY_CAPABILITY };
+export {
+    attachSharedRegion,
+    sharedMemoryAvailable,
+} from "./sharedMemory";
+export type { SharedRegion, SharedRegionDecl } from "./sharedMemory";
 export type { NativeModuleDef, CommandSpec, PermissionDecl };
 
 /** Valida el manifiesto contra el ABI vigente. Fall-loud. */
@@ -29,8 +34,25 @@ export function defineNativeModule(def: NativeModuleDef): NativeModuleDef {
     if (!Array.isArray(def.capabilities) || def.capabilities.length === 0) {
         throw new Error("[native] capabilities[] vacío en " + def.name);
     }
-    if (!def.commands && !def.hostObjects && !def.platformViews && !def.events) {
+    if (!def.commands && !def.hostObjects && !def.platformViews && !def.events && !def.sharedMemory) {
         throw new Error("[native] " + def.name + " no declara ninguna primitiva");
+    }
+    if (def.sharedMemory) {
+        if (def.capabilities.indexOf(SHARED_MEMORY_CAPABILITY) < 0) {
+            throw new Error(
+                "[native] " + def.name + " declara sharedMemory sin la capability " +
+                SHARED_MEMORY_CAPABILITY,
+            );
+        }
+        for (const region in def.sharedMemory) {
+            const d = def.sharedMemory[region];
+            if (!d || typeof d.byteLength !== "number" || d.byteLength <= 0) {
+                throw new Error("[native] " + def.name + "." + region + " sin byteLength > 0");
+            }
+            if (d.mode === "ring") {
+                throw new Error("[native] " + def.name + "." + region + ": mode ring sin implementar (ADR-0055)");
+            }
+        }
     }
     if (def.commands) {
         for (const cmd in def.commands) {
