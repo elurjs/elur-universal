@@ -87,6 +87,35 @@ JS facade devuelve `null` y el llamador usa el camino de mensajes.
 `NativeModuleDef` gana `sharedMemory?: Record<string, RegionDecl>` y la
 capability `"elur.shared-memory"`; bump `NATIVE_ABI_VERSION` 1 → 2.
 
+### Canal de eventos continuos (aplicación inmediata)
+
+Los eventos continuos con payload **numérico** viajan por región en vez
+de serializarse por tick:
+
+- El host escribe slots con `cesmWrite` (JNI directo al core — el host
+  también es "motor" en este contrato) y envía el envelope con marcador
+  `data = {"$cesm":"ev:<handler>:<event>","keys":[...]}`.
+- El backend resuelve el marcador en `dispatchEvent`:
+  `{keys[i]: slots[i]}` + campos extra del marcador (contexto de attach
+  como `key` de filas) → el handler recibe **el mismo objeto** que con
+  JSON. El valor leído es el último escrito, aunque el tick coalescido
+  fuera más viejo.
+- Fallback intacto: con CESM deshabilitado o si create/write falla, el
+  host emite el JSON `{y,vh}`/`{start,end}` de siempre — el marcador
+  nunca llega a JS sin región creada.
+- Aplicado hoy a: scroll por nodo (`{y,vh[,ty]}` — `ty` solo en ticks
+  de fling) y `select` (`{start,end}`). No aplican: payloads con
+  strings (`input`, row events), eventos discretos (`press`, `change`),
+  ni canales de payload escalar sin envelope (`onScroll`,
+  `onViewportResize`, `onDensity` — su contrato es el número crudo).
+- Las regiones `ev:*` viven por sesión: release en `renderer.destroy()`
+  + `Core.clear()` en `nativeDestroy` + `disposeSharedRegions()` en el
+  `close()` del backend JS.
+
+La decisión de API JS: el marcador se resuelve dentro del envelope y el
+handler ve `env.data` idéntico al fallback — cero cambio de contrato
+visible para la app.
+
 ## Alternativas descartadas
 
 | Opción | Por qué no |

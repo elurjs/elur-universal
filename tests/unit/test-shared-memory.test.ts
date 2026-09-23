@@ -4,6 +4,8 @@
 import { describe, it, expect, afterEach } from "vitest";
 import {
     attachSharedRegion,
+    disposeSharedRegions,
+    resolveSharedMarker,
     sharedMemoryAvailable,
     SHARED_MEMORY_CAPABILITY,
 } from "../../src/native/sharedMemory";
@@ -48,6 +50,60 @@ describe("facade CESM", () => {
     it("nombre inválido falla antes de llamar al host", () => {
         stubHost();
         expect(() => attachSharedRegion("")).toThrow(/nombre requerido/);
+    });
+});
+
+describe("marcador $cesm en envelopes (ADR-0055)", () => {
+    it("resuelve el marcador al objeto de datos del fallback", () => {
+        stubHost({
+            get: () => 0,
+        } as never);
+        (globalThis as Record<string, unknown>).ElurSharedMemory = {
+            attach: () => ({
+                get: () => 0, set: () => { }, version: () => 0,
+                dispose: () => { }, writeAll: () => { },
+                readAll: () => [120.5, 640],
+            }),
+        };
+        const out = resolveSharedMarker({
+            $cesm: "ev:h42:scroll", keys: ["y", "vh"], key: "item-7",
+        }) as Record<string, number | string>;
+        expect(out.y).toBe(120.5);
+        expect(out.vh).toBe(640);
+        expect(out.key).toBe("item-7"); // campos extra del marcador se preservan
+    });
+
+    it("cachea la proyección y la libera en disposeSharedRegions", () => {
+        let attaches = 0;
+        let disposed = 0;
+        (globalThis as Record<string, unknown>).ElurSharedMemory = {
+            attach: () => {
+                attaches++;
+                return {
+                    get: () => 0, set: () => { }, version: () => 0,
+                    dispose: () => { disposed++; }, writeAll: () => { },
+                    readAll: () => [1],
+                };
+            },
+        };
+        resolveSharedMarker({ $cesm: "ev:a:scroll", keys: ["y"] });
+        resolveSharedMarker({ $cesm: "ev:a:scroll", keys: ["y"] });
+        expect(attaches).toBe(1); // cachea por nombre
+        disposeSharedRegions();
+        expect(disposed).toBe(1);
+    });
+
+    it("marcador sin región posible → fail-loud (host/JS desincronizados)", () => {
+        expect(() =>
+            resolveSharedMarker({ $cesm: "ev:x:scroll", keys: ["y"] })
+        ).toThrow(/desincronizados/);
+    });
+
+    it("datos sin marcador pasan intactos", () => {
+        const d = { y: 10, vh: 300 };
+        expect(resolveSharedMarker(d)).toBe(d);
+        expect(resolveSharedMarker(null)).toBeNull();
+        expect(resolveSharedMarker("texto")).toBe("texto");
     });
 });
 

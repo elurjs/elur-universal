@@ -40,6 +40,14 @@ host con lado C++ propio; web no consume CESM (un solo motor).
 - Contrato de módulo: `NativeModuleDef.sharedMemory` +
   `SHARED_MEMORY_CAPABILITY` (`NATIVE_ABI_VERSION` 2).
 
+## Canal de eventos continuos (aplicado en Android)
+
+El host escribe slots (`cesmWrite`) y envía el envelope con marcador
+`{"$cesm":region,"keys":[...]}`; `resolveSharedMarker` reconstruye el
+mismo objeto de datos que el fallback JSON. Aplicado a scroll por nodo
+(`{y,vh[,ty]}`) y `select` (`{start,end}`). Sin CESM → JSON idéntico
+de siempre (fallback §6.4.10). Detalle en ADR-0055.
+
 ## Diferido explícitamente
 
 Regiones `ring` (audio/cámara), `waitForSignal`/`notify`/CAS expuestos,

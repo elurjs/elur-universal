@@ -17,4 +17,11 @@ interface JsBridge {
      * hilo JS (post interno).
      */
     fun requestLeafRemeasure(ids: IntArray)
+
+    // CESM (ADR-0055): opt-in del host + regiones por nombre. El write
+    // es directo (no postea — llamarlo desde el hilo productor).
+    fun cesmSetEnabled(enabled: Boolean)
+    fun cesmCreateRegion(name: String, byteLength: Long, workletSafe: Boolean): Long
+    fun cesmWrite(handle: Long, values: DoubleArray): Boolean
+    fun cesmRelease(handle: Long): Boolean
 }

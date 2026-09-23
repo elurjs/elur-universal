@@ -14,6 +14,8 @@ import type { NativeModuleDef, CommandSpec, PermissionDecl } from "./manifest";
 export { NATIVE_ABI_VERSION, SHARED_MEMORY_CAPABILITY };
 export {
     attachSharedRegion,
+    disposeSharedRegions,
+    resolveSharedMarker,
     sharedMemoryAvailable,
 } from "./sharedMemory";
 export type { SharedRegion, SharedRegionDecl } from "./sharedMemory";

@@ -107,6 +107,12 @@ class MainActivity : Activity() {
         renderer = ElurRenderer(container, bridge!!.jsBridge, benchmark)
         container.swipeDriver = renderer
 
+        // CESM (ADR-0055): opt-in del host — habilita el gate de
+        // capability y el canal de eventos continuos por región
+        // (scroll/select). Sin esto, todo cae al path JSON normal.
+        bridge!!.jsBridge.cesmSetEnabled(true)
+        renderer.cesmEnabled = true
+
         // API 33+: el back lo gobierna OnBackInvokedDispatcher — el
         // override onBackPressed() ya no se invoca (API 36 lo fuerza,
         // enableOnBackInvokedCallback implícito). El callback se

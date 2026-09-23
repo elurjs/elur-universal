@@ -21,6 +21,7 @@
 // El gate es opt-in: el host habilita vía nativeCesmSetEnabled.
 #include "cesm/adapters/quickjs/QuickJsAdapter.h"
 #include "cesm/core/Core.h"
+#include "cesm/core/Slots.h"
 #include <atomic>
 
 // P1-ENC: encoder nativo del Display List (byte-exacto al encoder JS)
@@ -597,6 +598,24 @@ Java_com_elur_universal_ElurBridge_nativeCesmRelease(JNIEnv *, jobject,
              : JNI_FALSE;
 }
 
+// Escritura host → slots (eventos continuos: scroll, viewport…). Una
+// transacción seqlock por llamada — el lector ve el lote completo.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_elur_universal_ElurBridge_nativeCesmWriteAll(JNIEnv *env, jobject,
+                                                      jlong handle,
+                                                      jdoubleArray vals) {
+  auto region = g_cesm.get((elur::cesm::RegionHandle)handle);
+  if (!region)
+    return JNI_FALSE;
+  jsize n = env->GetArrayLength(vals);
+  jdouble *elems = env->GetDoubleArrayElements(vals, nullptr);
+  if (!elems)
+    return JNI_FALSE;
+  bool ok = elur::cesm::slots::writeAll(*region, elems, (size_t)n);
+  env->ReleaseDoubleArrayElements(vals, elems, JNI_ABORT);
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_elur_universal_ElurBridge_nativeDestroy(JNIEnv *env, jobject thiz) {
   LOGI("ElurBridge destroy");
@@ -608,6 +627,7 @@ Java_com_elur_universal_ElurBridge_nativeDestroy(JNIEnv *env, jobject thiz) {
     JS_FreeRuntime(g_rt);
     g_rt = nullptr;
   }
+  g_cesm.clear(); // frontera de sesión: ninguna región sobrevive al destroy
   elur::yogaReset();
   if (g_renderer) {
     env->DeleteGlobalRef(g_renderer);

@@ -17,7 +17,7 @@ cmake -B build -S . && cmake --build build && ./build/cesm_tests
 ## Resultado — 2026-09-23, x86_64, GCC 13.3.0, quickjs-ng v0.16.2
 
 ```
-== 14 tests, 0 fallos ==
+== 15 tests, 0 fallos ==
 ```
 
 | Test | Qué prueba |
@@ -36,6 +36,7 @@ cmake -B build -S . && cmake --build build && ./build/cesm_tests
 | qjs_two_runtimes_share_region | dos JSRuntime (dos heaps) comparten región — modelo del canal Hermes↔worklet |
 | qjs_capability_denied_throws | attach denegado lanza `shared_memory_access_denied` en JS |
 | qjs_projection_keeps_region_alive | release del registry + proyección viva + GC |
+| core_clear_session_boundary | clear() retira el registry; proyección viva conserva datos; nombre reutilizable |
 
 Adapter Hermes: `cesm_hermes_compile_check` compila `RegionObject`/
 `SharedMemoryObject`/`installElurSharedMemory` contra `jsi/jsi.h`

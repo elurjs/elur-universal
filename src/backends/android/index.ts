@@ -38,6 +38,10 @@ import { parseEnvelope } from "../../events";
 import { createMainThreadRunner, setWorkletRunner } from "../../animations/runner";
 import { createModuleRuntime } from "../../native/module";
 import type { ModuleRuntime } from "../../native/module";
+import {
+    disposeSharedRegions,
+    resolveSharedMarker,
+} from "../../native/sharedMemory";
 
 // Tipo del host object nativo (lo provee el .cpp — no es código nuestro)
 interface NativeBridge {
@@ -407,6 +411,12 @@ export function createEmbeddedHost(
                 // tipado, igual que en web. Payloads sin sobre (handlers
                 // __elur_* de plataforma, bridge legacy) pasan en crudo.
                 const env = payload !== undefined ? parseEnvelope(payload) : null;
+                // ADR-0055: data {"$cesm":name,"keys":[...]} = canal
+                // continuo por región — se resuelve a su objeto de datos.
+                if (env && typeof env === "object" && "data" in env) {
+                    (env as { data: unknown }).data =
+                        resolveSharedMarker((env as { data: unknown }).data);
+                }
                 fn(env ?? payload);
             }
         },
@@ -433,6 +443,9 @@ export function createEmbeddedHost(
             // una segunda sesión (mismo globalThis) heredaría handlers y
             // callbacks del muerto.
             setWorkletRunner(undefined);
+            // ADR-0055: las proyecciones CESM mueren con la sesión —
+            // suelta los shared_ptr del lado JS.
+            disposeSharedRegions();
             // Las invocaciones pendientes rechazan ERESET — ninguna
             // promesa de módulo queda colgada tras el cierre (V13).
             modules.reset();

@@ -25,6 +25,7 @@ object ElurBridgeHermes : JsBridge {
                 byteLength: Long,
                 workletSafe: Boolean
         ): Long
+        private external fun nativeCesmWriteAll(handle: Long, values: DoubleArray): Boolean
         private external fun nativeCesmRelease(handle: Long): Boolean
 
         fun init(renderer: Any, signalsSource: String, appSource: String) =
@@ -59,13 +60,19 @@ object ElurBridgeHermes : JsBridge {
                 JsThread.post { nativeMarkLeavesDirty(ids) }
 
         // CESM (ADR-0055): opt-in — el host habilita la capability y crea
-        // regiones; JS adjunta vía ElurSharedMemory.attach(name).
-        fun cesmSetEnabled(enabled: Boolean) = JsThread.post { nativeCesmSetEnabled(enabled) }
+        // regiones; JS adjunta vía ElurSharedMemory.attach(name). El write
+        // es directo (no postea): se llama desde el hilo productor del
+        // valor continuo (main para scroll/pointer).
+        override fun cesmSetEnabled(enabled: Boolean) =
+                JsThread.post { nativeCesmSetEnabled(enabled) }
 
-        fun cesmCreateRegion(name: String, byteLength: Long, workletSafe: Boolean): Long =
+        override fun cesmCreateRegion(name: String, byteLength: Long, workletSafe: Boolean): Long =
                 nativeCesmCreateRegion(name, byteLength, workletSafe)
 
-        fun cesmRelease(handle: Long): Boolean = nativeCesmRelease(handle)
+        override fun cesmWrite(handle: Long, values: DoubleArray): Boolean =
+                nativeCesmWriteAll(handle, values)
+
+        override fun cesmRelease(handle: Long): Boolean = nativeCesmRelease(handle)
 
         init {
                 System.loadLibrary("elur-bridge-hermes")

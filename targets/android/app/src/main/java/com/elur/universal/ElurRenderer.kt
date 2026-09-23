@@ -145,6 +145,10 @@ class ElurRenderer(
         // ADR-0051: los módulos mueren con la sesión — las respuestas
         // tardías se descartan en JS (sesión closed) y aquí (destroyed).
         moduleRegistry.clear()
+        // ADR-0055: las regiones de eventos son por sesión — release
+        // (las proyecciones JS vivas conservan sus datos, ver §6.4.7).
+        for ((_, h) in eventRegions) bridge.cesmRelease(h)
+        eventRegions.clear()
     }
 
     // ADR-0043/0051: superficie de módulos nativos. JS llama
@@ -1307,14 +1311,32 @@ class ElurRenderer(
                                 fun reportScroll() {
                                     val h = scrollHandlers[id] ?: return
                                     val ty = flingTargetY
-                                    val tyF = if (ty >= 0) ",\"ty\":${ty / density}" else ""
-                                    callEventHandler(
-                                            h,
-                                            "scroll",
-                                            "user",
-                                            "{\"y\":${scrollY / density},\"vh\":${height / density}$tyF}",
-                                            true
-                                    )
+                                    // CESM: [y, vh, ty] — ty solo viaja en
+                                    // ticks de fling (sentinela -1 fuera).
+                                    if (ty >= 0) {
+                                        callEventHandlerSlots(
+                                                h,
+                                                "scroll",
+                                                "user",
+                                                arrayOf("y", "vh", "ty"),
+                                                doubleArrayOf(
+                                                        (scrollY / density).toDouble(),
+                                                        (height / density).toDouble(),
+                                                        (ty / density).toDouble()
+                                                )
+                                        )
+                                    } else {
+                                        callEventHandlerSlots(
+                                                h,
+                                                "scroll",
+                                                "user",
+                                                arrayOf("y", "vh"),
+                                                doubleArrayOf(
+                                                        (scrollY / density).toDouble(),
+                                                        (height / density).toDouble()
+                                                )
+                                        )
+                                    }
                                 }
                                 viewTreeObserver.addOnGlobalLayoutListener {
                                     if (height > 0) {
@@ -2130,6 +2152,56 @@ class ElurRenderer(
      * recibe la misma forma que en web. `dataJson` es JSON ya serializado del payload tipado del
      * evento.
      */
+    // CESM (ADR-0055): eventos continuos con payload numérico van por
+    // región compartida — el envelope lleva {"$cesm":name,"keys":[...]}
+    // y JS resuelve los slots. Sin CESM habilitado → mismo JSON de
+    // siempre (fallback obligatorio §6.4.10). Región por canal
+    // ("ev:<handler>:<event>") creada al primer tick y liberada en destroy.
+    @Volatile var cesmEnabled = false
+    private val eventRegions = HashMap<String, Long>()
+
+    private fun cesmRegionFor(key: String, slots: Int): Long {
+        eventRegions[key]?.let {
+            return it
+        }
+        val h = bridge.cesmCreateRegion("ev:$key", slots * 8L, true)
+        if (h != 0L) eventRegions[key] = h
+        return h
+    }
+
+    private fun callEventHandlerSlots(
+            handler: String,
+            event: String,
+            origin: String,
+            keys: Array<String>,
+            values: DoubleArray,
+            extraJson: String? = null
+    ) {
+        if (cesmEnabled) {
+            val name = "ev:$handler:$event"
+            val h = cesmRegionFor("$handler:$event", values.size)
+            if (h != 0L && bridge.cesmWrite(h, values)) {
+                val keysJson = keys.joinToString(",") { "\"$it\"" }
+                callEventHandler(
+                        handler,
+                        event,
+                        origin,
+                        "{\"\$cesm\":\"$name\",\"keys\":[$keysJson]}",
+                        true,
+                        extraJson
+                )
+                return
+            }
+        }
+        val sb = StringBuilder("{")
+        for (i in keys.indices) {
+            if (i > 0) sb.append(',')
+            sb.append('"').append(keys[i]).append("\":").append(values[i])
+        }
+        sb.append('}')
+        callEventHandler(handler, event, origin, sb.toString(), true, extraJson)
+    }
+
     private fun callEventHandler(
             handler: String,
             event: String,
@@ -2269,13 +2341,12 @@ class ElurRenderer(
             "select" -> {
                 // ADR-0021/0047: selección de texto → data {start,end}
                 (views[id] as? ElurEditText)?.onSelect = { selStart, selEnd ->
-                    callEventHandler(
+                    callEventHandlerSlots(
                             handler,
                             "select",
                             "user",
-                            "{\"start\":$selStart,\"end\":$selEnd}",
-                            continuous,
-                            payload
+                            arrayOf("start", "end"),
+                            doubleArrayOf(selStart.toDouble(), selEnd.toDouble())
                     )
                     scheduleFrameCallback()
                 }
@@ -2325,13 +2396,12 @@ class ElurRenderer(
                 val lv = nativeLists[id]
                 if (lv != null) {
                     lv.onScrollReport = { y, vh ->
-                        callEventHandler(
+                        callEventHandlerSlots(
                                 handler,
                                 "scroll",
                                 "user",
-                                "{\"y\":$y,\"vh\":$vh}",
-                                true,
-                                payload
+                                arrayOf("y", "vh"),
+                                doubleArrayOf(y.toDouble(), vh.toDouble())
                         )
                         scheduleFrameCallback()
                     }
@@ -2340,13 +2410,12 @@ class ElurRenderer(
                 val sv = views[id] as? android.widget.ScrollView
                 if (sv != null && sv.height > 0) {
                     val d = sv.context.resources.displayMetrics.density
-                    callEventHandler(
+                    callEventHandlerSlots(
                             handler,
                             "scroll",
                             "user",
-                            "{\"y\":${sv.scrollY / d},\"vh\":${sv.height / d}}",
-                            true,
-                            payload
+                            arrayOf("y", "vh"),
+                            doubleArrayOf((sv.scrollY / d).toDouble(), (sv.height / d).toDouble())
                     )
                 }
             }

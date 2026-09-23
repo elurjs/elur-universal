@@ -74,6 +74,22 @@ TEST(core_projection_outlives_release) {
   CHECK(core.regionNames().empty());
 }
 
+TEST(core_clear_session_boundary) {
+  Core core;
+  core.setCapabilityGate(allowAll, nullptr);
+  Error err;
+  core.createRegion("s1", 8, {}, "ui", &err);
+  core.createRegion("s2", 16, {}, "ui", &err);
+  auto alive = core.attachRegion("s1", "wk", &err); // proyección viva
+  core.clear();                                     // fin de sesión
+  CHECK(core.regionNames().empty());
+  CHECK(core.attachRegion("s1", "wk", &err) == nullptr);
+  CHECK(err == Error::NotFound);
+  CHECK(alive->byteLength() == 8); // proyección sigue válida
+  // Nueva sesión puede recrear el mismo nombre.
+  CHECK(core.createRegion("s1", 8, {}, "ui", &err) != kInvalidHandle);
+}
+
 TEST(core_engine_registry) {
   Core core;
   struct FakeAdapter : EngineAdapter {

@@ -36,5 +36,14 @@ try {
 } catch (e) { threw++; }
 assert(threw === 1, "sharedMemory sin capability → throw");
 
+// Marcador $cesm (ADR-0055): sin host → fail-loud; datos normales pasan.
+var threw = 0;
+try { resolveSharedMarker({ "$cesm": "ev:h:scroll", "keys": ["y"] }); }
+catch (e) { threw++; }
+assert(threw === 1, "marcador sin región → throw");
+var plain = { y: 5 };
+assert(resolveSharedMarker(plain) === plain, "sin marcador → mismo objeto");
+assert(typeof disposeSharedRegions === "function", "disposeSharedRegions existe");
+
 console.log("PARITY-END shared-memory passed=" + passed + " failed=" + failed);
 if (failed > 0) throw new Error("parity failed");

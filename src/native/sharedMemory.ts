@@ -47,3 +47,52 @@ export function attachSharedRegion(name: string): SharedRegion | null {
     if (!sharedMemoryAvailable()) return null;
     return g.ElurSharedMemory!.attach(name);
 }
+
+// ── Canal de eventos continuos por región (ADR-0055) ────────────────
+// El host escribe slots numéricos y envía un envelope cuyo `data` es un
+// marcador {"$cesm":region,"keys":[...]} en vez del objeto serializado.
+// La resolución reconstruye el MISMO objeto que el fallback JSON:
+// {keys[i]: slots[i]} + campos extra del marcador (payload del evento).
+// Las proyecciones se cachean por nombre y se disponen al cerrar sesión.
+
+const attachedRegions: Record<string, SharedRegion | null> = {};
+
+type SharedMarker = { $cesm: string; keys: string[] } & Record<string, unknown>;
+
+function isMarker(d: unknown): d is SharedMarker {
+    return !!d && typeof d === "object" &&
+        typeof (d as SharedMarker).$cesm === "string" &&
+        Array.isArray((d as SharedMarker).keys);
+}
+
+/** Si `data` es un marcador CESM lo resuelve a su objeto de datos;
+ *  si no, lo devuelve intacto. Región inalcanzable = inconsistencia
+ *  host↔JS → fail-loud (el host solo emite marcadores con CESM activo). */
+export function resolveSharedMarker(data: unknown): unknown {
+    if (!isMarker(data)) return data;
+    let region = attachedRegions[data.$cesm];
+    if (region === undefined) {
+        region = attachSharedRegion(data.$cesm);
+        attachedRegions[data.$cesm] = region;
+    }
+    if (!region) {
+        throw new Error("[cesm] marcador " + data.$cesm + " sin región — host/JS desincronizados");
+    }
+    const slots = region.readAll();
+    const out: Record<string, unknown> = {};
+    for (let i = 0; i < data.keys.length && i < slots.length; ++i) {
+        out[data.keys[i]] = slots[i];
+    }
+    for (const k in data) {
+        if (k !== "$cesm" && k !== "keys") out[k] = data[k];
+    }
+    return out;
+}
+
+/** Libera todas las proyecciones cacheadas — llamar al cerrar sesión. */
+export function disposeSharedRegions(): void {
+    for (const name in attachedRegions) {
+        attachedRegions[name]?.dispose();
+        delete attachedRegions[name];
+    }
+}
