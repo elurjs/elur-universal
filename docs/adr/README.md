@@ -62,3 +62,4 @@ maestro §A.3.1.
 | ADR-0060 | `list-update` como patch preciso por campo (U05) — campos ligados por plantilla, effect por key, `removed[]` (DL_ABI v8) | Aceptado (implementado) |
 | ADR-0061 | Elegibilidad de plantilla para lista nativa (U06) — bindings de entorno, tipos, eventos y layout del perfil de fila | Aceptado (implementado) |
 | ADR-0062 | Invalidación del adapter de lista nativa (U07) — notifyItemChanged+payload, viewType=versión de plantilla, keyToIndex O(1), pseudo-id por holder, onViewRecycled + bindGuard | Aceptado (implementado) |
+| ADR-0063 | Autoridad por fuente de eventos (U08) — coalescencia `name|identidad`, `data.node`, CESM por fuente, origen honesto en filas, detach/reconnect real de scroll | Aceptado (implementado) |

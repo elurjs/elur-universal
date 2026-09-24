@@ -4,10 +4,12 @@ interface JsBridge {
     fun callHandler(name: String)
     fun callHandlerWithString(name: String, value: String)
     /**
-     * Variante latest-wins para eventos continuos (onScroll, seek): entregas pendientes con el
-     * mismo name se coalescen — ver JsThread.
+     * Variante latest-wins para eventos continuos (onScroll, seek): entregas pendientes con la
+     * misma clave se coalescen — ver JsThread. `coalesceKey` discrimina por identidad del origen
+     * (nodo/item): sin ella dos scroll-views o dos filas con el mismo handler continuo se
+     * sobrescriben (U08).
      */
-    fun callHandlerWithStringCoalesced(name: String, value: String)
+    fun callHandlerWithStringCoalesced(name: String, value: String, coalesceKey: String = name)
     fun flushPending()
     /** P1-TREE: viewport del container en px reales + density (árbol Yoga en C++). */
     fun setViewport(w: Float, h: Float, density: Float)

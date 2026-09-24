@@ -46,8 +46,20 @@ interface ElurListHost {
     /** Props sobre la view de fila — misma aplicación que update-props. */
     fun applyRowProps(view: View, pid: Int, props: Map<String, Any?>)
     fun loadRowImage(view: ImageView, src: String)
-    /** Despacha el evento de la fila con `keyJson` mergeado en data del envelope. */
-    fun dispatchRowEvent(handler: String, event: String, keyJson: String, continuous: Boolean)
+    /**
+     * Despacha el evento de la fila con `keyJson` mergeado en data del envelope. `itemKey`+`origin`
+     * (U08): la clave alimenta la coalescencia por fila (dos filas con el mismo handler continuo no
+     * se descartan) y el origen es honesto — un write programático de `progress` reporta "program",
+     * no "user".
+     */
+    fun dispatchRowEvent(
+            handler: String,
+            event: String,
+            keyJson: String,
+            continuous: Boolean,
+            itemKey: String,
+            origin: String
+    )
     fun scheduleFrame()
 }
 
@@ -447,7 +459,14 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
                 view.isClickable = true
                 view.setOnClickListener {
                     if (guard[0]) return@setOnClickListener
-                    host.dispatchRowEvent(ev.handler, "press", keyJson(), ev.continuous)
+                    host.dispatchRowEvent(
+                            ev.handler,
+                            "press",
+                            keyJson(),
+                            ev.continuous,
+                            keyRef[0],
+                            "user"
+                    )
                     host.scheduleFrame()
                 }
             }
@@ -458,7 +477,9 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
                                 ev.handler,
                                 "change",
                                 "{\"key\":${JSONObject.quote(keyRef[0])},\"checked\":$c}",
-                                ev.continuous
+                                ev.continuous,
+                                keyRef[0],
+                                "user"
                         )
                         host.scheduleFrame()
                     }
@@ -471,13 +492,18 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
                                         fromUser: Boolean
                                 ) {
                                     if (guard[0]) return
+                                    // Origen honesto (U08): un write
+                                    // programático de progress no se
+                                    // reporta como interacción.
                                     host.dispatchRowEvent(
                                             ev.handler,
                                             "input",
                                             "{\"key\":${JSONObject.quote(keyRef[0])}," +
                                                     "\"text\":\"$progress\",\"progress\":$progress," +
                                                     "\"composing\":false}",
-                                            ev.continuous
+                                            ev.continuous,
+                                            keyRef[0],
+                                            if (fromUser) "user" else "program"
                                     )
                                     host.scheduleFrame()
                                 }

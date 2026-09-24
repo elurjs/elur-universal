@@ -36,8 +36,14 @@ object ElurBridge : JsBridge {
         override fun callHandlerWithString(name: String, value: String) =
                 JsThread.post { nativeCallHandlerWithString(name, value) }
 
-        override fun callHandlerWithStringCoalesced(name: String, value: String) =
-                JsThread.postCoalesced(name) { nativeCallHandlerWithString(name, value) }
+        override fun callHandlerWithStringCoalesced(
+                name: String,
+                value: String,
+                coalesceKey: String
+        ) =
+                JsThread.postCoalesced("$name|$coalesceKey") {
+                        nativeCallHandlerWithString(name, value)
+                }
 
         override fun flushPending() = JsThread.post { nativeFlushPending() }
 

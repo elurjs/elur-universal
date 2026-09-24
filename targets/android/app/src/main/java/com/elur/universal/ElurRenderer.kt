@@ -1343,7 +1343,9 @@ class ElurRenderer(
                                                         (scrollY / density).toDouble(),
                                                         (height / density).toDouble(),
                                                         (ty / density).toDouble()
-                                                )
+                                                ),
+                                                "{\"node\":$id}",
+                                                "scroll:$id"
                                         )
                                     } else {
                                         callEventHandlerSlots(
@@ -1354,7 +1356,9 @@ class ElurRenderer(
                                                 doubleArrayOf(
                                                         (scrollY / density).toDouble(),
                                                         (height / density).toDouble()
-                                                )
+                                                ),
+                                                "{\"node\":$id}",
+                                                "scroll:$id"
                                         )
                                     }
                                 }
@@ -1386,7 +1390,8 @@ class ElurRenderer(
                                 onOwnScroll = {
                                     bridge.callHandlerWithStringCoalesced(
                                             "onScroll",
-                                            scrollY.toString()
+                                            scrollY.toString(),
+                                            "onScroll:$id"
                                     )
                                     reportScroll()
                                     scheduleFrameCallback()
@@ -2203,11 +2208,15 @@ class ElurRenderer(
             origin: String,
             keys: Array<String>,
             values: DoubleArray,
-            extraJson: String? = null
+            extraJson: String? = null,
+            coalesceKey: String? = null
     ) {
         if (cesmEnabled) {
-            val name = "ev:$handler:$event"
-            val h = cesmRegionFor("$handler:$event", values.size)
+            // Región por (handler, evento, identidad del origen): dos
+            // nodos con el mismo handler continuo no pueden compartir
+            // slots — se pisarían en memoria compartida (U08).
+            val name = "ev:$handler:$event:${coalesceKey ?: handler}"
+            val h = cesmRegionFor("$handler:$event:${coalesceKey ?: handler}", values.size)
             if (h != 0L && bridge.cesmWrite(h, values)) {
                 val keysJson = keys.joinToString(",") { "\"$it\"" }
                 callEventHandler(
@@ -2216,7 +2225,8 @@ class ElurRenderer(
                         origin,
                         "{\"\$cesm\":\"$name\",\"keys\":[$keysJson]}",
                         true,
-                        extraJson
+                        extraJson,
+                        coalesceKey
                 )
                 return
             }
@@ -2227,7 +2237,7 @@ class ElurRenderer(
             sb.append('"').append(keys[i]).append("\":").append(values[i])
         }
         sb.append('}')
-        callEventHandler(handler, event, origin, sb.toString(), true, extraJson)
+        callEventHandler(handler, event, origin, sb.toString(), true, extraJson, coalesceKey)
     }
 
     private fun callEventHandler(
@@ -2236,7 +2246,8 @@ class ElurRenderer(
             origin: String,
             dataJson: String,
             continuous: Boolean,
-            extraJson: String? = null
+            extraJson: String? = null,
+            coalesceKey: String? = null
     ) {
         // ADR-0054: el contexto del attach (p.ej. {"key"} de una fila
         // template) se mergea en `data` — ambos son objetos JSON.
@@ -2249,7 +2260,10 @@ class ElurRenderer(
         val env =
                 "{\"v\":1,\"event\":\"$event\",\"origin\":\"$origin\"," +
                         "\"ts\":${android.os.SystemClock.uptimeMillis()},\"data\":$data}"
-        if (continuous) bridge.callHandlerWithStringCoalesced(handler, env)
+        // La clave de coalescencia discrimina por origen (nodo/item):
+        // dos fuentes continuas con el mismo handler entregan su último
+        // estado cada una, no se descartan entre sí (U08).
+        if (continuous) bridge.callHandlerWithStringCoalesced(handler, env, coalesceKey ?: handler)
         else bridge.callHandlerWithString(handler, env)
     }
 
@@ -2267,7 +2281,15 @@ class ElurRenderer(
                 if (view != null) {
                     view.isClickable = true
                     view.setOnClickListener {
-                        callEventHandler(handler, "press", "user", "{}", continuous, payload)
+                        callEventHandler(
+                                handler,
+                                "press",
+                                "user",
+                                "{}",
+                                continuous,
+                                payload,
+                                "node:$id"
+                        )
                         scheduleFrameCallback()
                     }
                 }
@@ -2294,7 +2316,8 @@ class ElurRenderer(
                                                     "\"progress\":$progress," +
                                                     "\"composing\":false}",
                                             continuous,
-                                            payload
+                                            payload,
+                                            "node:$id"
                                     )
                                     scheduleFrameCallback()
                                 }
@@ -2344,7 +2367,8 @@ class ElurRenderer(
                                         "{\"text\":${org.json.JSONObject.quote(value)}," +
                                                 "\"composing\":$composing}",
                                         continuous,
-                                        payload
+                                        payload,
+                                        "node:$id"
                                 )
                                 scheduleFrameCallback()
                             }
@@ -2361,7 +2385,8 @@ class ElurRenderer(
                             "user",
                             "{\"checked\":$isChecked}",
                             continuous,
-                            payload
+                            payload,
+                            "node:$id"
                     )
                     scheduleFrameCallback()
                 }
@@ -2374,7 +2399,9 @@ class ElurRenderer(
                             "select",
                             "user",
                             arrayOf("start", "end"),
-                            doubleArrayOf(selStart.toDouble(), selEnd.toDouble())
+                            doubleArrayOf(selStart.toDouble(), selEnd.toDouble()),
+                            null,
+                            "node:$id"
                     )
                     scheduleFrameCallback()
                 }
@@ -2387,11 +2414,27 @@ class ElurRenderer(
                     val (focusH, blurH) = focusHandlers[id] ?: (null to null)
                     if (hasFocus)
                             focusH?.let {
-                                callEventHandler(it, "focus", "user", "{}", continuous, payload)
+                                callEventHandler(
+                                        it,
+                                        "focus",
+                                        "user",
+                                        "{}",
+                                        continuous,
+                                        payload,
+                                        "node:$id"
+                                )
                             }
                     else
                             blurH?.let {
-                                callEventHandler(it, "blur", "user", "{}", continuous, payload)
+                                callEventHandler(
+                                        it,
+                                        "blur",
+                                        "user",
+                                        "{}",
+                                        continuous,
+                                        payload,
+                                        "node:$id"
+                                )
                             }
                     scheduleFrameCallback()
                 }
@@ -2404,11 +2447,27 @@ class ElurRenderer(
                     val (focusH, blurH) = focusHandlers[id] ?: (null to null)
                     if (hasFocus)
                             focusH?.let {
-                                callEventHandler(it, "focus", "user", "{}", continuous, payload)
+                                callEventHandler(
+                                        it,
+                                        "focus",
+                                        "user",
+                                        "{}",
+                                        continuous,
+                                        payload,
+                                        "node:$id"
+                                )
                             }
                     else
                             blurH?.let {
-                                callEventHandler(it, "blur", "user", "{}", continuous, payload)
+                                callEventHandler(
+                                        it,
+                                        "blur",
+                                        "user",
+                                        "{}",
+                                        continuous,
+                                        payload,
+                                        "node:$id"
+                                )
                             }
                     scheduleFrameCallback()
                 }
@@ -2423,16 +2482,7 @@ class ElurRenderer(
                 // RecyclerView reporta el mismo payload {y,vh}.
                 val lv = nativeLists[id]
                 if (lv != null) {
-                    lv.onScrollReport = { y, vh ->
-                        callEventHandlerSlots(
-                                handler,
-                                "scroll",
-                                "user",
-                                arrayOf("y", "vh"),
-                                doubleArrayOf(y.toDouble(), vh.toDouble())
-                        )
-                        scheduleFrameCallback()
-                    }
+                    wireListScroll(id, lv)
                     return
                 }
                 val sv = views[id] as? android.widget.ScrollView
@@ -2443,7 +2493,9 @@ class ElurRenderer(
                             "scroll",
                             "user",
                             arrayOf("y", "vh"),
-                            doubleArrayOf((sv.scrollY / d).toDouble(), (sv.height / d).toDouble())
+                            doubleArrayOf((sv.scrollY / d).toDouble(), (sv.height / d).toDouble()),
+                            "{\"node\":$id}",
+                            "scroll:$id"
                     )
                 }
             }
@@ -2512,7 +2564,33 @@ class ElurRenderer(
                     } else focusHandlers[id] = next
                 }
             }
-            "scroll" -> scrollHandlers.remove(id)
+            "scroll" -> {
+                scrollHandlers.remove(id)
+                // Detach real (U08): el RecyclerView seguiría reportando
+                // a un handler desconectado si solo se retira el mapa.
+                nativeLists[id]?.onScrollReport = null
+            }
+        }
+    }
+
+    /**
+     * U08: cablea el reporte de scroll del RecyclerView al handler registrado para el nodo. Llamado
+     * desde attachEvent "scroll" y desde setListTemplate — el attach puede llegar ANTES de que la
+     * lista exista en `nativeLists` (sin reconexión el feed quedaba muerto).
+     */
+    private fun wireListScroll(id: Int, lv: ElurListView) {
+        val handler = scrollHandlers[id] ?: return
+        lv.onScrollReport = { y, vh ->
+            callEventHandlerSlots(
+                    handler,
+                    "scroll",
+                    "user",
+                    arrayOf("y", "vh"),
+                    doubleArrayOf(y.toDouble(), vh.toDouble()),
+                    "{\"node\":$id}",
+                    "scroll:$id"
+            )
+            scheduleFrameCallback()
         }
     }
 
@@ -2575,15 +2653,18 @@ class ElurRenderer(
                                                 handler: String,
                                                 event: String,
                                                 keyJson: String,
-                                                continuous: Boolean
+                                                continuous: Boolean,
+                                                itemKey: String,
+                                                origin: String
                                         ) {
                                             callEventHandler(
                                                     handler,
                                                     event,
-                                                    "user",
+                                                    origin,
                                                     "{}",
                                                     continuous,
-                                                    keyJson
+                                                    keyJson,
+                                                    "row:$itemKey"
                                             )
                                             scheduleFrameCallback()
                                         }
@@ -2602,6 +2683,9 @@ class ElurRenderer(
                             }
                 }
         lv.setTemplate(templateJson, rowHeight)
+        // El attach-event "scroll" pudo llegar antes de crear la lista
+        // (U08) — reconectar el reporte con el handler ya registrado.
+        wireListScroll(id, lv)
     }
 
     private fun setListItems(id: Int, itemsJson: String) {
