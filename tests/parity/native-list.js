@@ -514,6 +514,33 @@ function test_u06_eligible_no_warning() {
     assertEq(r.warns.length, 0, "U06: elegible → cero warnings");
 }
 
+// U12 / ADR-0066 — perfil de layout declarado: %/auto en dimensiones es
+// inelegible (fallback honesto); margin/padding/alignSelf entran al perfil.
+function test_u12_percent_dim_ineligible() {
+    var tpl = {
+        type: "row",
+        style: { width: "50%" },
+        children: [{ type: "text", text: "x" }],
+    };
+    var r = harnessSig(tpl);
+    assertEq(r.templates, 0, "U12: width '50%' → sin path nativo");
+    assert(warnHas(r.warns, "width"), "U12: motivo dimensión no numérica");
+}
+
+function test_u12_margin_padding_alignSelf_eligible() {
+    var tpl = {
+        type: "row",
+        style: { padding: 8, paddingLeft: 4, justifyContent: "space-between" },
+        children: [{
+            type: "text", text: "x",
+            style: { margin: 2, marginTop: 6, alignSelf: "center" },
+        }],
+    };
+    var r = harnessSig(tpl);
+    assertEq(r.templates, 1, "U12: margin/padding/alignSelf → path nativo");
+    assertEq(r.warns.length, 0, "U12: perfil declarado → cero warnings");
+}
+
 function test_u02_treap_corpus() {
     var h = harness(nativeIR("native"), true, makeItems(6));
     var model = ["k0", "k1", "k2", "k3", "k4", "k5"];
@@ -582,6 +609,8 @@ test_u06_unsupported_event_ineligible();
 test_u06_unsupported_layout_ineligible();
 test_u06_auto_ineligible_warns();
 test_u06_eligible_no_warning();
+test_u12_percent_dim_ineligible();
+test_u12_margin_padding_alignSelf_eligible();
 test_u02_treap_corpus();
 
 for (var i = 0; i < results.length; i++) print(results[i]);

@@ -402,7 +402,27 @@ class ElurRenderer(
         }
         container.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> reportViewport() }
         container.post { reportViewport() }
+
+        // U12: safe-area + IME para TODO shell — antes el padding del
+        // status bar solo se aplicaba dentro de materializeShell(tabs):
+        // el feed (stack) quedaba edge-to-edge bajo la status bar.
+        // shellBottomInset lo pone el shell con barra propia (tabs → bnv
+        // margin ya compensa el nav bar; no se suma dos veces).
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(container) { v, insets ->
+            val sys = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            val ime = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())
+            val bottom =
+                    if (ime.bottom > 0) ime.bottom else if (shellBottomInset == 0) sys.bottom else 0
+            v.setPadding(0, sys.top, 0, bottom)
+            insets
+        }
     }
+
+    /**
+     * Alto de la barra del shell que ya compensa el nav bar (tabs). 0 = ningún shell compensa → el
+     * inset listener aplica sys.bottom.
+     */
+    private var shellBottomInset = 0
 
     // Deferred render: batch multiple applyDisplayList calls into one VSync-aligned frame
     private val pendingBatches = mutableListOf<String>()
@@ -480,6 +500,23 @@ class ElurRenderer(
         private set
     private val lastMeasures = java.util.concurrent.ConcurrentHashMap<Int, Long>()
 
+    /**
+     * U12: cache de medidas por nodo — clave = constraints (w/wMode/h/hMode) + contenido
+     * (texto+textSize) + fontScale. Un relayout de Yoga con las mismas entradas no re-mide la view.
+     * Acotado por nodo (MAX_MEASURE_ENTRIES).
+     */
+    private val measureCache =
+            java.util.concurrent.ConcurrentHashMap<Int, java.util.LinkedHashMap<String, Long>>()
+    private val MAX_MEASURE_ENTRIES = 8
+
+    /** Identidad de contenido que afecta la medida (hoy: texto de hojas). */
+    private fun measureContentKey(view: View): String =
+            when (view) {
+                is EditText -> "${view.text}|${view.textSize}|${view.typeface?.hashCode() ?: 0}"
+                is TextView -> "${view.text}|${view.textSize}|${view.typeface?.hashCode() ?: 0}"
+                else -> ""
+            }
+
     @Keep
     fun measureNode(id: Int, w: Float, wMode: Int, h: Float, hMode: Int): Long {
         val view = views[id] ?: return 0L
@@ -488,6 +525,11 @@ class ElurRenderer(
         // R4.5: el set de hojas medidas se descubre aquí — solo nodos con
         // MeasureFunc (texto, input, imagen…) llegan a este callback.
         measuredIds.add(id)
+        val fontScale = view.resources.configuration.fontScale
+        val cacheKey = "$w|$wMode|$h|$hMode|${measureContentKey(view)}|$fontScale"
+        measureCache[id]?.get(cacheKey)?.let {
+            return it
+        }
         fun spec(v: Float, m: Int): Int =
                 when (m) {
                     1 -> // YGMeasureModeExactly
@@ -502,6 +544,17 @@ class ElurRenderer(
                     (view.measuredWidth.toLong() shl 32) or
                             (view.measuredHeight.toLong() and 0xffffffffL)
             lastMeasures[id] = packed
+            val cache =
+                    measureCache.getOrPut(id) {
+                        // LinkedHashMap accessOrder=false: evicción del más
+                        // viejo por orden de inserción.
+                        object : java.util.LinkedHashMap<String, Long>() {
+                            override fun removeEldestEntry(
+                                    e: MutableMap.MutableEntry<String, Long>?
+                            ) = size > MAX_MEASURE_ENTRIES
+                        }
+                    }
+            cache[cacheKey] = packed
             return packed
         }
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
@@ -1481,14 +1534,14 @@ class ElurRenderer(
                     clp.bottomMargin = v.height
                     container.layoutParams = clp
                 }
+                // U12: la barra del shell ya compensa el nav bar — el
+                // listener universal de container no debe sumar sys.bottom.
+                shellBottomInset = v.height
             }
             insets
         }
-        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(container) { v, insets ->
-            val sys = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
-            v.setPadding(0, sys.top, 0, 0)
-            insets
-        }
+        // El padding top del container lo aplica el listener universal de
+        // init{} (systemBars top para todos los shells, no solo tabs).
     }
 
     /** Nombre de icono del ShellTab → drawable builtin de Android. */
@@ -1779,10 +1832,16 @@ class ElurRenderer(
      */
     internal fun applyStyleOnView(view: View, style: Map<String, Any>, transformKey: Int) {
         val density = container.context.resources.displayMetrics.density
+        // U12: estado de style por nodo — el patch se fusiona antes de
+        // aplicar. Sin esto, applyBackground reconstruía el drawable solo
+        // con las keys del patch y perdía borderRadius/borderColor/
+        // backgroundColor previos.
+        val merged = styleStates.getOrPut(transformKey) { mutableMapOf() }
+        merged.putAll(style)
         for ((key, value) in style) {
             when (key) {
                 "backgroundColor" -> {
-                    applyBackground(view, style)
+                    applyBackground(view, merged)
                 }
                 "color" -> {
                     val color = parseElurColor(value, 0xFF000000.toInt())
@@ -1863,7 +1922,7 @@ class ElurRenderer(
                 }
                 "borderRadius", "borderWidth", "borderColor" -> {
                     // Se aplican juntos con backgroundColor via GradientDrawable
-                    applyBackground(view, style)
+                    applyBackground(view, merged)
                 }
                 "opacity" -> {
                     val opacity =
@@ -1923,6 +1982,12 @@ class ElurRenderer(
     }
 
     private val textTransforms = mutableMapOf<Int, String>()
+
+    /**
+     * U12: style acumulado por nodo/pseudo-id — los patches se fusionan aquí; los aplicadores que
+     * reconstruyen estado (GradientDrawable) leen el estado completo, no el patch.
+     */
+    private val styleStates = mutableMapOf<Int, MutableMap<String, Any>>()
 
     private fun applyTransform(text: String, transform: String): String {
         return when (transform) {
@@ -2745,8 +2810,10 @@ class ElurRenderer(
         scrollHandlers.remove(id)
         scrollSettle.remove(id)?.let { mainHandler.removeCallbacks(it) }
         textTransforms.remove(id)
+        styleStates.remove(id)
         measuredIds.remove(id)
         lastMeasures.remove(id)
+        measureCache.remove(id)
         // ADR-0054: la lista nativa muere con su nodo — el RecyclerView
         // (hijo del contenedor) sale con la vista; la entrada se libera.
         nativeLists.remove(id)

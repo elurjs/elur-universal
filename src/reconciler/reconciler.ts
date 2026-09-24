@@ -1226,12 +1226,26 @@ const NATIVE_ROW_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /** Layout que el mini-flex de fila expresa (LinearLayout + params):
- *  width/height, flexGrow→weight, gap, justify/align→gravity
- *  aproximado. Otras keys STRICT_FLEXBOX (position, edges, min/max,
- *  wrap, shrink/basis, alignSelf, zIndex, display, overflow…) se
- *  ignorarían en silencio. */
+ *  width/height, flexGrow→weight, gap, justify→gravity/spacers,
+ *  alignItems/alignSelf→stretch o gravity del eje cruzado, margins y
+ *  paddings con override longhand (ADR-0066). Otras keys STRICT_FLEXBOX
+ *  (position, edges, min/max, wrap, shrink/basis, zIndex, display,
+ *  overflow…) se ignorarían en silencio. */
 const NATIVE_ROW_LAYOUT_KEYS: ReadonlySet<string> = new Set([
     "width", "height", "flexGrow", "gap", "justifyContent", "alignItems",
+    "alignSelf",
+    "margin", "marginTop", "marginRight", "marginBottom", "marginLeft",
+    "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+]);
+
+/** Subset de NATIVE_ROW_LAYOUT_KEYS cuyo valor es una dimensión —
+ *  solo números (px lógicos) o bindings son expresables; "%"/"auto"
+ *  declarados inelegibles (U12). justify/align no entran: sus valores
+ *  son keywords válidas. */
+const NATIVE_ROW_DIM_KEYS: ReadonlySet<string> = new Set([
+    "width", "height", "flexGrow", "gap",
+    "margin", "marginTop", "marginRight", "marginBottom", "marginLeft",
+    "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
 ]);
 
 /** ADR-0061 (U06) — elegibilidad de la plantilla para el path nativo.
@@ -1275,6 +1289,17 @@ function nativeListEligibility(
         for (const [k, v] of Object.entries(t.style)) {
             if (STRICT_FLEXBOX_KEYS.has(k) && !NATIVE_ROW_LAYOUT_KEYS.has(k)) {
                 return `style '${k}' no expresable en el mini-flex de fila nativa`;
+            }
+            // U12: el mini-flex solo expresa dimensiones numéricas —
+            // "50%"/"auto" en una dimensión llegarían como string y
+            // caerían a un default silencioso. Se declara inelegible →
+            // fallback JS con Yoga. justify/align SÍ son strings
+            // legítimos (keywords), no dimensiones.
+            if (NATIVE_ROW_DIM_KEYS.has(k)
+                && v !== null && typeof v !== "number"
+                && !(v && typeof v === "object"
+                    && "kind" in (v as Record<string, unknown>))) {
+                return `style '${k}' con valor no numérico — el mini-flex no expresa %/auto`;
             }
             const r = envBind(v);
             if (r) return r;

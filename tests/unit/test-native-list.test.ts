@@ -366,6 +366,36 @@ describe("ADR-0054 — lista nativa", () => {
             expect(opsOf(ops, "set-list-template").length).toBe(1);
             expect(warn).not.toHaveBeenCalled();
         });
+
+        // U12 — el mini-flex declara su perfil: margin/padding/alignSelf
+        // son expresables; %/auto en keys de layout caen al fallback JS
+        // declarado en vez de ignorarse en silencio.
+        it("U12 — width '50%' → inelegible (el mini-flex no expresa %)", () => {
+            const tpl: IRNode = {
+                type: "row",
+                style: { width: "50%" as unknown as number },
+                children: [{ type: "text", text: "x" }],
+            };
+            const { ops, warn } = harnessSig(tpl);
+            expect(opsOf(ops, "set-list-template").length).toBe(0);
+            expect(warn).toHaveBeenCalledWith(
+                expect.stringContaining("width"));
+        });
+
+        it("U12 — margin/padding/alignSelf → elegibles (override CSS)", () => {
+            const tpl: IRNode = {
+                type: "row",
+                style: { padding: 8, paddingLeft: 4, justifyContent: "space-between" },
+                children: [{
+                    type: "text",
+                    text: "x",
+                    style: { margin: 2, marginTop: 6, alignSelf: "center" },
+                }],
+            };
+            const { ops, warn } = harnessSig(tpl);
+            expect(opsOf(ops, "set-list-template").length).toBe(1);
+            expect(warn).not.toHaveBeenCalled();
+        });
     });
 
     // U05 / ADR-0060 — el canal de datos nativo es un patch preciso:

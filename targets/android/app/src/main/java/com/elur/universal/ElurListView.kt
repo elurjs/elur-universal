@@ -310,15 +310,36 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             binds.add(
                     setOf(f) to
                             { fields ->
-                                host.applyRowStyles(view, mapOf(k to fields.opt(f)), pid)
+                                val v = fields.opt(f)
+                                // U12: un bind de style que toca layout
+                                // actualiza los LayoutParams — el aplicador
+                                // visual solo los ignoraba y el nodo quedaba
+                                // con la geometría vieja.
+                                if (k in ROW_LAYOUT_BIND_KEYS) {
+                                    applyLayoutPatch(view, k, v)
+                                } else {
+                                    host.applyRowStyles(view, mapOf(k to v), pid)
+                                }
                             }
             )
         }
         if (view is ViewGroup) {
             val gap = (t.style["gap"] as? Number)?.toFloat()?.times(density)?.toInt() ?: 0
+            val alignItems = t.style["alignItems"]?.toString() ?: "stretch"
+            val spaceBetween =
+                    t.style["justifyContent"]?.toString() == "space-between" && view is LinearLayout
             t.children.forEachIndexed { i, c ->
+                // U12: space-between se expresa con spacers de peso entre
+                // hijos — el gravity no lo puede (aproximación honesta del
+                // mini-flex, no silencio).
+                if (spaceBetween && i > 0) {
+                    val spacer = View(context)
+                    view.addView(spacer, LinearLayout.LayoutParams(0, 0).apply { weight = 1f })
+                }
                 val child = inflateRow(c, keyRef, binds, guard, seq)
-                val lp = childLayoutParams(view, c, i > 0, gap)
+                // gap aplica siempre: con space-between es el espacio
+                // mínimo y el spacer reparte el sobrante (CSS).
+                val lp = childLayoutParams(view, c, i > 0, gap, alignItems)
                 view.addView(child, lp)
             }
         } else if (view is android.widget.Button) {
@@ -344,21 +365,42 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             parent: View,
             c: TNode,
             withGap: Boolean,
-            gap: Int
+            gap: Int,
+            alignItems: String
     ): ViewGroup.LayoutParams {
         val horizontal = (parent as? LinearLayout)?.orientation == LinearLayout.HORIZONTAL
         // Flexbox: el eje principal (width en row, height en column) usa
-        // wrap — con flexGrow>0 la medida es 0+weight; el eje cruzado
-        // estira (stretch) salvo tamaño explícito.
+        // wrap — con flexGrow>0 la medida es 0+weight. El eje cruzado
+        // estira SOLO si la alineación efectiva es stretch (default);
+        // alignSelf del hijo gana sobre alignItems del padre (U12 —
+        // antes el cross-axis era MATCH_PARENT siempre y alignItems
+        // center/end quedaba como gravity no-op).
+        val align = c.style["alignSelf"]?.toString() ?: alignItems
+        val stretch = align == "stretch" || align == "auto"
         val weight = (c.style["flexGrow"] as? Number)?.toFloat() ?: 0f
-        val w = if (horizontal && weight > 0) 0 else dim(c.style["width"], !horizontal)
-        val h = if (!horizontal && weight > 0) 0 else dim(c.style["height"], horizontal)
+        val w = if (horizontal && weight > 0) 0 else dim(c.style["width"], !horizontal && stretch)
+        val h = if (!horizontal && weight > 0) 0 else dim(c.style["height"], horizontal && stretch)
         val lp: ViewGroup.MarginLayoutParams =
                 if (parent is LinearLayout) {
                     LinearLayout.LayoutParams(w, h).apply {
                         this.weight = weight
                         if (withGap && gap > 0) {
                             if (horizontal) marginStart = gap else topMargin = gap
+                        }
+                        // alignSelf/alignItems no-stretch → gravity del eje
+                        // cruzado por hijo (LinearLayout.LayoutParams.gravity
+                        // aplica al eje cruzado).
+                        if (!stretch) {
+                            gravity =
+                                    when (align) {
+                                        "center" ->
+                                                if (horizontal) android.view.Gravity.CENTER_VERTICAL
+                                                else android.view.Gravity.CENTER_HORIZONTAL
+                                        "flex-end", "end" ->
+                                                if (horizontal) android.view.Gravity.BOTTOM
+                                                else android.view.Gravity.END
+                                        else -> 0
+                                    }
                         }
                     }
                 } else FrameLayout.LayoutParams(w, h)
@@ -378,27 +420,98 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
                 else -> ViewGroup.LayoutParams.WRAP_CONTENT
             }
 
-    /** [left, top, right, bottom] en px desde margin* de style. */
+    /**
+     * Keys de style que cambian geometría — un bind reactivo sobre ellas debe re-layout, no solo
+     * repaint (U12).
+     */
+    private val ROW_LAYOUT_BIND_KEYS =
+            setOf(
+                    "width",
+                    "height",
+                    "flexGrow",
+                    "margin",
+                    "marginTop",
+                    "marginRight",
+                    "marginBottom",
+                    "marginLeft",
+                    "padding",
+                    "paddingTop",
+                    "paddingRight",
+                    "paddingBottom",
+                    "paddingLeft"
+            )
+
+    /** Patch reactivo de layout sobre una view de fila ya inflada. */
+    private fun applyLayoutPatch(view: View, key: String, value: Any?) {
+        val px = (value as? Number)?.toFloat()?.times(density)?.toInt()
+        when (key) {
+            "width", "height" -> {
+                val lp = view.layoutParams ?: return
+                if (key == "width") lp.width = px ?: ViewGroup.LayoutParams.WRAP_CONTENT
+                else lp.height = px ?: ViewGroup.LayoutParams.WRAP_CONTENT
+                view.layoutParams = lp
+            }
+            "flexGrow" -> {
+                val lp = view.layoutParams as? LinearLayout.LayoutParams ?: return
+                lp.weight = (value as? Number)?.toFloat() ?: 0f
+                view.layoutParams = lp
+            }
+            "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft" -> {
+                // Override por lado — el patch reemplaza ese edge, no suma.
+                view.setPadding(
+                        if (key == "padding" || key == "paddingLeft") px ?: 0 else view.paddingLeft,
+                        if (key == "padding" || key == "paddingTop") px ?: 0 else view.paddingTop,
+                        if (key == "padding" || key == "paddingRight") px ?: 0
+                        else view.paddingRight,
+                        if (key == "padding" || key == "paddingBottom") px ?: 0
+                        else view.paddingBottom
+                )
+            }
+            else -> {
+                // margin* — el lp puede no ser MarginLayoutParams en raíz de fila.
+                val lp = view.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+                val m = px ?: 0
+                when (key) {
+                    "margin" -> lp.setMargins(m, m, m, m)
+                    "marginLeft" -> lp.leftMargin = m
+                    "marginTop" -> lp.topMargin = m
+                    "marginRight" -> lp.rightMargin = m
+                    "marginBottom" -> lp.bottomMargin = m
+                }
+                view.layoutParams = lp
+            }
+        }
+    }
+
+    /**
+     * [left, top, right, bottom] en px desde margin* de style. U12: longhand hace override del
+     * shorthand (semántica CSS), no suma.
+     */
     private fun margins(s: Map<String, Any?>): IntArray {
-        fun px(k: String) = ((s[k] as? Number)?.toFloat()?.times(density))?.toInt() ?: 0
-        val all = px("margin")
+        fun px(k: String, fallback: Int) =
+                ((s[k] as? Number)?.toFloat()?.times(density))?.toInt() ?: fallback
+        val all = px("margin", 0)
         return intArrayOf(
-                px("marginLeft") + all,
-                px("marginTop") + all,
-                px("marginRight") + all,
-                px("marginBottom") + all
+                px("marginLeft", all),
+                px("marginTop", all),
+                px("marginRight", all),
+                px("marginBottom", all)
         )
     }
 
-    /** Padding + gravity del contenedor desde style estático. */
+    /**
+     * Padding + gravity del contenedor desde style estático. U12: paddingLeft/etc. hacen override
+     * de padding (CSS), no suman.
+     */
     private fun applyLayoutStyle(view: View, s: Map<String, Any?>) {
-        fun px(k: String) = ((s[k] as? Number)?.toFloat()?.times(density))?.toInt() ?: 0
-        val pAll = px("padding")
+        fun px(k: String, fallback: Int) =
+                ((s[k] as? Number)?.toFloat()?.times(density))?.toInt() ?: fallback
+        val pAll = px("padding", 0)
         view.setPadding(
-                px("paddingLeft") + pAll,
-                px("paddingTop") + pAll,
-                px("paddingRight") + pAll,
-                px("paddingBottom") + pAll
+                px("paddingLeft", pAll),
+                px("paddingTop", pAll),
+                px("paddingRight", pAll),
+                px("paddingBottom", pAll)
         )
         (view as? LinearLayout)?.let { ll ->
             val horizontal = ll.orientation == LinearLayout.HORIZONTAL
