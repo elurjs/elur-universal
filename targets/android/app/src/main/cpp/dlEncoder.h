@@ -41,7 +41,7 @@ enum class DLOp : uint8_t {
   ResetNode = 23,
 };
 
-constexpr uint8_t DL_ABI_VERSION = 7; // ADR-0057: reset-node
+constexpr uint8_t DL_ABI_VERSION = 8; // ADR-0060: list-update +removed[]
 constexpr uint8_t DL_MAGIC_HI = 0x45; // 'E'
 constexpr uint8_t DL_MAGIC_LO = 0x4c; // 'L'
 

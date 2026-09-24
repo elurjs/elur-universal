@@ -268,6 +268,138 @@ function replayCheck(ops, model, tag) {
     return model;
 }
 
+// U05 / ADR-0060 — patch preciso por campo: solo campos ligados por la
+// plantilla, solo campos cambiados, removals explícitos, cero
+// re-extracción de keys por un cambio local.
+var ROW2 = {
+    type: "row",
+    children: [
+        { type: "text", text: { binding: { kind: "signal", signal: "label" }, initial: "" } },
+        {
+            type: "text",
+            text: {
+                binding: {
+                    kind: "template",
+                    parts: ["♥ ", ""],
+                    expressions: [{ signal: "likes" }],
+                },
+                initial: "",
+            },
+        },
+        { type: "image", props: { src: { kind: "signal", signal: "img" } } },
+    ],
+};
+function doc2() {
+    return {
+        irVersion: 9,
+        root: {
+            id: "root", type: "column",
+            children: [{
+                id: "vlist", type: "column",
+                list: {
+                    items: { kind: "signal", signal: "items" },
+                    keyFn: "itemKey", renderItem: ROW2,
+                    virtual: { rowHeight: 10 }, materialization: "host",
+                },
+            }],
+        },
+        handlers: {},
+    };
+}
+function lastUpdate(ops) {
+    var up = null, n = 0;
+    for (var i = 0; i < ops.length; i++) {
+        if (ops[i].op === "list-update") { up = ops[i]; n++; }
+    }
+    return { op: up, count: n };
+}
+
+function test_u05_patch_only_changed_field() {
+    var likes = signal(0);
+    var h = harness(doc2(), true,
+        [{ id: "k0", label: "A", likes: likes, img: "a.png" }]);
+    h.clear();
+    likes.value = 5;
+    var r = lastUpdate(h.ops);
+    assertEq(r.count, 1, "U05: un like → un solo list-update");
+    assertEq(r.op.key, "k0", "U05: patch.key");
+    var ks = [];
+    for (var k in r.op.fields) ks.push(k);
+    assertEq(ks.join(","), "likes", "U05: patch solo lleva likes (img intacta no viaja)");
+    assertEq(r.op.fields.likes, 5, "U05: patch.fields.likes=5");
+}
+
+function test_u05_batch_two_fields_one_patch() {
+    var likes = signal(0);
+    var img = signal("a.png");
+    var h = harness(doc2(), true,
+        [{ id: "k0", label: "A", likes: likes, img: img }]);
+    h.clear();
+    batch(function () { likes.value = 7; img.value = "b.png"; });
+    var r = lastUpdate(h.ops);
+    assertEq(r.count, 1, "U05: 2 campos en batch → UN list-update");
+    assertEq(r.op.fields.likes, 7, "U05: patch.likes=7");
+    assertEq(r.op.fields.img, "b.png", "U05: patch.img=b.png");
+}
+
+function test_u05_field_removal() {
+    var h = harness(doc2(), true,
+        [{ id: "k0", label: "A", likes: signal(1), img: "a.png" }]);
+    h.clear();
+    h.itemsSig.value = [{ id: "k0", label: "A", likes: signal(1) }];
+    var r = lastUpdate(h.ops);
+    assertEq(r.count, 1, "U05: refresh sin img → un list-update");
+    assert(r.op.removed && r.op.removed.length === 1 && r.op.removed[0] === "img",
+        "U05: removed=['img'] explícito");
+    var ks = [];
+    for (var k in r.op.fields) ks.push(k);
+    assertEq(ks.length, 0, "U05: fields vacío en removal puro");
+}
+
+function test_u05_unbound_field_ignored() {
+    var secret = signal("x");
+    var h = harness(doc2(), true,
+        [{ id: "k0", label: "A", likes: signal(1), secret: secret }]);
+    var init = null;
+    for (var i = 0; i < h.ops.length; i++) {
+        if (h.ops[i].op === "set-list-items") init = h.ops[i];
+    }
+    assert(!("secret" in init.items[0].fields),
+        "U05: campo no ligado no se serializa");
+    h.clear();
+    secret.value = "y";
+    assertEq(lastUpdate(h.ops).count, 0,
+        "U05: campo no ligado no se observa (cero list-update)");
+}
+
+function test_u05_no_key_reextraction() {
+    var likes = signal(0);
+    var ops = [];
+    var itemsSig = signal([{ id: "k0", label: "A", likes: likes }]);
+    var keyFnCalls = 0;
+    createReconciler({
+        ir: doc2(),
+        signals: { items: itemsSig },
+        emit: function (op) { ops.push(op); },
+        keyFns: {
+            itemKey: function (it) { keyFnCalls++; return String(it.id); },
+        },
+        handlers: {},
+        nativeList: true,
+    });
+    // Refresh misma key, objeto nuevo → diff por peek, sin suscribir el
+    // diff del array al signal de campo.
+    itemsSig.value = [{ id: "k0", label: "A", likes: likes }];
+    var afterRefresh = keyFnCalls;
+    ops.length = 0;
+    likes.value = 9;
+    assertEq(keyFnCalls, afterRefresh,
+        "U05: escritura de campo no re-extrae keys (diff no suscrito)");
+    var r = lastUpdate(ops);
+    assertEq(r.count, 1, "U05: el campo sigue emitiendo su patch");
+    assertEq(r.op.fields.likes, 9, "U05: patch.fields.likes=9");
+}
+
 function test_u02_treap_corpus() {
     var h = harness(nativeIR("native"), true, makeItems(6));
     var model = ["k0", "k1", "k2", "k3", "k4", "k5"];
@@ -324,6 +456,11 @@ test_axes_are_orthogonal();
 test_splice_insert_remove();
 test_reorder_emits_moves();
 test_field_signal_emits_update();
+test_u05_patch_only_changed_field();
+test_u05_batch_two_fields_one_patch();
+test_u05_field_removal();
+test_u05_unbound_field_ignored();
+test_u05_no_key_reextraction();
 test_u02_treap_corpus();
 
 for (var i = 0; i < results.length; i++) print(results[i]);

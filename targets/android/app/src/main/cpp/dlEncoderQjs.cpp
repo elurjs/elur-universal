@@ -282,12 +282,16 @@ static void encodeOpQjs(JSContext *ctx, JSValueConst op, DLBuf &w) {
     w.str32(JS_IsArray(it) ? jsonStringify(ctx, it) : "");
     JS_FreeValue(ctx, it);
   } else if (kind == "list-update") {
+    // ADR-0060: patch por key — str32 fieldsJson + str32 removedJson.
     w.u8(static_cast<uint8_t>(DLOp::ListUpdate));
     w.i32(propI32(ctx, op, "id"));
     w.str16(propStr(ctx, op, "key"));
     JSValue f = JS_GetPropertyStr(ctx, op, "fields");
     w.str32(jsonStringify(ctx, f));
     JS_FreeValue(ctx, f);
+    JSValue rm = JS_GetPropertyStr(ctx, op, "removed");
+    w.str32(JS_IsArray(rm) ? jsonStringify(ctx, rm) : "[]");
+    JS_FreeValue(ctx, rm);
   } else if (kind == "list-move") {
     w.u8(static_cast<uint8_t>(DLOp::ListMove));
     w.i32(propI32(ctx, op, "id"));

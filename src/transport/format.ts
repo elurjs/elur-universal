@@ -67,7 +67,7 @@
 //   encoder nativo (P1-ENC, ADR-0017: ElurBridge.flushOps/encodeOps) —
 //   byte-exacto con esta implementación, verificado en enc-parity.
 
-export const DL_ABI_VERSION = 7;   // ADR-0057: reset-node (rebind del pool estructural)
+export const DL_ABI_VERSION = 8;   // ADR-0060: list-update patch — removed[] explícito
 export const DL_MAGIC_HI = 0x45;   // 'E'
 export const DL_MAGIC_LO = 0x4c;   // 'L'
 export const DL_HEADER_SIZE = 12;  // magic(2) + abi(1) + flags(1) + i32 frame + i32 count
@@ -145,7 +145,11 @@ export type DisplayOp =
     | { op: "set-list-template"; id: number; template: unknown; rowHeight: number }
     | { op: "set-list-items"; id: number; items: NativeListItem[] }
     | { op: "list-splice"; id: number; index: number; removeCount: number; items?: NativeListItem[] }
-    | { op: "list-update"; id: number; key: string; fields: Record<string, unknown> }
+    /** ADR-0060 (U05) — patch preciso por key: `fields` contiene SOLO los
+     *  campos que cambiaron en la transacción (un like no serializa img);
+     *  `removed` lista campos retirados del item — el host los elimina del
+     *  merge en vez de conservar el valor previo. */
+    | { op: "list-update"; id: number; key: string; fields: Record<string, unknown>; removed?: string[] }
     | { op: "list-move"; id: number; from: number; to: number }
     /** ADR-0057 — limpia el estado efímero de una view (foco, selección,
      *  checked no declarado, scroll interno, pressed, animaciones en
@@ -380,7 +384,8 @@ function encodeOp(op: DisplayOp, w: ReturnType<typeof createWriter>) {
             w.str32(op.items ? JSON.stringify(op.items) : ""); break;
         case "list-update":
             w.u8(OpCode.ListUpdate); w.i32(op.id);
-            w.str16(op.key); w.str32(JSON.stringify(op.fields)); break;
+            w.str16(op.key); w.str32(JSON.stringify(op.fields));
+            w.str32(JSON.stringify(op.removed ?? [])); break;
         case "list-move":
             w.u8(OpCode.ListMove); w.i32(op.id);
             w.i32(op.from); w.i32(op.to); break;

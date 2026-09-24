@@ -59,3 +59,4 @@ maestro §A.3.1.
 | ADR-0057 | Pool estructural: firma de reciclaje por keys aplicadas + op `reset-node` (U03, DL_ABI v7) | Aceptado (implementado) |
 | ADR-0058 | Scope provisional de montaje con commit/rollback — reconciler transaccional + teardown explícito (U10) | Aceptado (implementado) |
 | ADR-0059 | Traza on-device U01 + productor único de scroll por nodo (U08 parcial) — heap QuickJS 8→64 MiB | Aceptado (implementado) |
+| ADR-0060 | `list-update` como patch preciso por campo (U05) — campos ligados por plantilla, effect por key, `removed[]` (DL_ABI v8) | Aceptado (implementado) |

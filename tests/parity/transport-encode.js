@@ -29,16 +29,22 @@ var buf = encodeDisplayList({
             op: "update-style", id: 3,
             style: { gap: 12, flexDirection: "row", rotate: null },
         },
+        // ABI v8 (ADR-0060): list-update — opcode 21 + i32 id +
+        // str16 key + str32 fieldsJson + str32 removedJson.
+        {
+            op: "list-update", id: 9, key: "k0",
+            fields: { a: 2 }, removed: ["b"],
+        },
     ],
 });
 
 var bytes = new Uint8Array(buf);
-// Header ABI v7 (ADR-0015/0032/0034/0050/0054/0057): 'E','L' + abiVersion + flags + frame + count
+// Header ABI v8 (ADR-0015/0032/0034/0050/0054/0057/0060): 'E','L' + abiVersion + flags + frame + count
 assert(bytes[0] === 0x45 && bytes[1] === 0x4c, "magic EL");
-assert(bytes[2] === 7, "abiVersion=7");
+assert(bytes[2] === 8, "abiVersion=8");
 assert(bytes[3] === 0, "flags=0");
 assert(bytes[4] === 0 && bytes[7] === 7, "frame=7 BE");
-assert(bytes[11] === 8, "opCount=8");
+assert(bytes[11] === 9, "opCount=9");
 // primer op: opcode 1 (create-node) + id i32=1 + len u16=6 + "column"
 assert(bytes[12] === 1, "op0=create-node");
 assert(bytes[16] === 1, "op0.id=1");
@@ -99,7 +105,17 @@ assert(bytes[E1 + 17] === 3, "e1 valLen=3");
 var E2 = E1 + 21;
 assert(bytes[E2 + 1] === 6, "e2 keyLen=6");
 assert(bytes[E2 + 8] === 2, "e2 tag=null");
-assert(bytes.length === E2 + 9, "consumo exacto del frame");
+
+// list-update (ABI v8): opcode 21 · i32 id=9 · str16 "k0" ·
+// str32 '{"a":2}' (7B) · str32 '["b"]' (5B) — inicia en E2+9 = 173
+var LU = E2 + 9;
+assert(bytes[LU] === 21, "op7=list-update");
+assert(bytes[LU + 4] === 9, "lu.id=9");
+assert(bytes[LU + 5] === 0 && bytes[LU + 6] === 2, "lu keyLen=2");
+assert(bytes[LU + 7] === 107 && bytes[LU + 8] === 48, "lu key='k0'");
+assert(bytes[LU + 12] === 7, "lu fieldsLen=7");
+assert(bytes[LU + 23] === 5, "lu removedLen=5");
+assert(bytes.length === LU + 29, "consumo exacto del frame");
 
 console.log("PARITY-END transport-encode passed=" + passed + " failed=" + failed);
 if (failed > 0) { throw new Error("parity failed"); }

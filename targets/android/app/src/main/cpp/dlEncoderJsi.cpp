@@ -233,10 +233,14 @@ static void encodeOpJsi(jsi::Runtime &rt, const jsi::Object &op, DLBuf &w) {
     w.str32(it.isObject() && it.asObject(rt).isArray(rt) ? jsonStringify(rt, it)
                                                          : std::string());
   } else if (kind == "list-update") {
+    // ADR-0060: patch por key — str32 fieldsJson + str32 removedJson.
     w.u8(static_cast<uint8_t>(DLOp::ListUpdate));
     w.i32(propI32(rt, op, "id"));
     w.str16(propStr(rt, op, "key"));
     w.str32(jsonStringify(rt, prop("fields")));
+    auto rm = prop("removed");
+    w.str32(rm.isObject() && rm.asObject(rt).isArray(rt) ? jsonStringify(rt, rm)
+                                                         : "[]");
   } else if (kind == "list-move") {
     w.u8(static_cast<uint8_t>(DLOp::ListMove));
     w.i32(propI32(rt, op, "id"));

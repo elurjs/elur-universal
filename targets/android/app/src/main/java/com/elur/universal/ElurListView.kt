@@ -117,8 +117,8 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
         adapter.splice(index, removeCount, inserted)
     }
 
-    fun updateItem(key: String, fieldsJson: String) {
-        adapter.updateFields(key, JSONObject(fieldsJson))
+    fun updateItem(key: String, fieldsJson: String, removedJson: String) {
+        adapter.updateFields(key, JSONObject(fieldsJson), removedJson)
     }
 
     fun move(from: Int, to: Int) {
@@ -496,18 +496,27 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             }
         }
 
-        fun updateFields(key: String, fields: JSONObject) {
-            // ADR-0054: update a nivel campo. El item se mergea siempre
-            // (un bind futuro — reciclaje — lee el estado completo); el
-            // rebind visual es quirúrgico: solo los binds que leen campos
-            // del patch y solo si la fila está materializada. Sin
-            // notifyItemChanged — evita el fade "change" de 250ms y el
-            // rebind completo (imagen incluida) por un tick de texto.
+        fun updateFields(key: String, fields: JSONObject, removedJson: String) {
+            // ADR-0054/0060: patch a nivel campo. El item se mergea
+            // siempre (un bind futuro — reciclaje — lee el estado
+            // completo); `removed` retira campos que el item dejó de
+            // declarar (sin removal el merge conservaría el valor
+            // previo). El rebind visual es quirúrgico: solo los binds
+            // que leen campos del patch y solo si la fila está
+            // materializada. Sin notifyItemChanged — evita el fade
+            // "change" de 250ms y el rebind completo (imagen incluida)
+            // por un tick de texto.
             val pos = items.indexOfFirst { it.key == key }
             if (pos < 0) return
             val merged = items[pos].fields
-            val changed = fields.keys().asSequence().toList()
+            val changed = fields.keys().asSequence().toMutableList()
             for (k in changed) merged.put(k, fields.get(k))
+            val removed = JSONArray(removedJson)
+            for (i in 0 until removed.length()) {
+                val k = removed.getString(i)
+                merged.remove(k)
+                changed.add(k)
+            }
             val vh = recycler.findViewHolderForAdapterPosition(pos) as? RowVH ?: return
             for ((deps, fn) in vh.binds) {
                 if (deps.any { it in changed }) fn(merged)

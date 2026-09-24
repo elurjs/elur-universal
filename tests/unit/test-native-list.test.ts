@@ -193,8 +193,10 @@ describe("ADR-0054 — lista nativa", () => {
         expect(sp.length).toBe(1);
         expect(sp[0].index).toBe(5);
         expect(sp[0].removeCount).toBe(0);
+        // ADR-0060: solo viajan los campos que la plantilla bindea —
+        // `id` no está ligado en ROW (keyFn lo consume JS-side).
         expect(sp[0].items![0]).toEqual({
-            key: "k5", fields: { id: "k5", label: "Item 5" },
+            key: "k5", fields: { label: "Item 5" },
         });
         clear();
         batch(() => { itemsSig.value = itemsSig.value.slice(1); });
@@ -243,6 +245,125 @@ describe("ADR-0054 — lista nativa", () => {
         expect(up[0].fields.label).toBe("Item 0 ♥");
     });
 
+    // U05 / ADR-0060 — el canal de datos nativo es un patch preciso:
+    // solo campos ligados, solo campos cambiados, removals explícitos.
+    describe("U05 — patch preciso por campo", () => {
+        const ROW2: IRNode = {
+            type: "row",
+            children: [
+                { type: "text", text: { binding: { kind: "signal", signal: "label" }, initial: "" } },
+                {
+                    type: "text",
+                    text: {
+                        binding: {
+                            kind: "template",
+                            parts: ["♥ ", ""],
+                            expressions: [{ signal: "likes" }],
+                        },
+                        initial: "",
+                    },
+                },
+                { type: "image", props: { src: { kind: "signal", signal: "img" } } },
+            ],
+        };
+        const doc2 = (): IRDocument => ({
+            irVersion: IR_VERSION,
+            root: {
+                id: "root", type: "column",
+                children: [{
+                    id: "vlist", type: "column",
+                    list: {
+                        items: { kind: "signal", signal: "items" },
+                        keyFn: "itemKey", renderItem: ROW2,
+                        virtual: { rowHeight: 10 }, materialization: "host",
+                    },
+                }],
+            },
+            handlers: {},
+        });
+
+        it("un like no serializa img — el patch lleva solo el campo escrito", () => {
+            const likes = signal(0);
+            const img = signal("a.png");
+            const items = [{ id: "k0", label: "A", likes, img }];
+            const { ops, clear } = harness(doc2(), true, items);
+            clear();
+            batch(() => { likes.value = 5; });
+            const up = opsOf(ops, "list-update");
+            expect(up.length).toBe(1);
+            expect(up[0].key).toBe("k0");
+            expect(Object.keys(up[0].fields)).toEqual(["likes"]);
+            expect(up[0].fields.likes).toBe(5);
+        });
+
+        it("dos campos en un batch → UN list-update con ambos", () => {
+            const likes = signal(0);
+            const img = signal("a.png");
+            const items = [{ id: "k0", label: "A", likes, img }];
+            const { ops, clear } = harness(doc2(), true, items);
+            clear();
+            batch(() => { likes.value = 7; img.value = "b.png"; });
+            const up = opsOf(ops, "list-update");
+            expect(up.length).toBe(1);
+            expect(up[0].fields).toEqual({ likes: 7, img: "b.png" });
+        });
+
+        it("campo retirado del item → removed[] explícito", () => {
+            const items = [{ id: "k0", label: "A", likes: signal(1), img: "a.png" }];
+            const { ops, itemsSig, clear } = harness(doc2(), true, items);
+            clear();
+            batch(() => {
+                itemsSig.value = [{ id: "k0", label: "A", likes: signal(1) }];
+            });
+            const up = opsOf(ops, "list-update");
+            expect(up.length).toBe(1);
+            expect(up[0].removed).toEqual(["img"]);
+            expect(up[0].fields).toEqual({});
+        });
+
+        it("campo NO ligado por la plantilla: ni se serializa ni se observa", () => {
+            const secret = signal("x");
+            const items = [{ id: "k0", label: "A", likes: signal(1), secret }];
+            const { ops, clear } = harness(doc2(), true, items);
+            const init = opsOf(ops, "set-list-items")[0];
+            expect(init.items[0].fields).not.toHaveProperty("secret");
+            clear();
+            batch(() => { secret.value = "y"; });
+            expect(opsOf(ops, "list-update").length).toBe(0);
+        });
+
+        it("un cambio puramente local no re-extrae keys (sin tracking)", () => {
+            const likes = signal(0);
+            const items = [{ id: "k0", label: "A", likes }];
+            let keyFnCalls = 0;
+            const ops: DisplayOp[] = [];
+            const itemsSig = signal(items);
+            createReconciler({
+                ir: doc2(),
+                signals: { items: itemsSig },
+                emit: (op) => ops.push(op),
+                keyFns: { itemKey: (it: any) => { keyFnCalls++; return String(it.id); } },
+                handlers: {},
+                nativeList: true,
+            });
+            const afterInit = keyFnCalls;
+            // Refresh: misma key, objeto nuevo → diff de campos con peek
+            batch(() => {
+                itemsSig.value = [{ id: "k0", label: "A", likes }];
+            });
+            const afterRefresh = keyFnCalls;
+            expect(afterRefresh).toBeGreaterThan(afterInit);
+            ops.length = 0;
+            // Escritura de campo: un solo list-update; el diff del array
+            // NO se re-suscribió al signal de campo → keyFn intacto.
+            batch(() => { likes.value = 9; });
+            expect(keyFnCalls).toBe(afterRefresh);
+            const up = opsOf(ops, "list-update");
+            expect(up.length).toBe(1);
+            expect(up[0].fields).toEqual({ likes: 9 });
+        });
+    });
+
     it("eventos de fila template llevan payload con la key del item", () => {
         const { ops } = harness(nativeIR("native"), true);
         // En el path nativo las filas no emiten attach-event (el host
@@ -253,12 +374,12 @@ describe("ADR-0054 — lista nativa", () => {
         expect(btn.events).toEqual({ press: { handler: "onRow" } });
     });
 
-    it("el encoder serializa las 5 ops ABI v6 en el orden del enum", () => {
+    it("el encoder serializa las 5 ops de lista en el orden del enum", () => {
         const ops: DisplayOp[] = [
             { op: "set-list-template", id: 1, template: { type: "row" }, rowHeight: 48 },
             { op: "set-list-items", id: 1, items: [{ key: "k0", fields: { a: 1 } }] },
             { op: "list-splice", id: 1, index: 0, removeCount: 1, items: [{ key: "k9", fields: {} }] },
-            { op: "list-update", id: 1, key: "k0", fields: { a: 2 } },
+            { op: "list-update", id: 1, key: "k0", fields: { a: 2 }, removed: ["b"] },
             { op: "list-move", id: 1, from: 0, to: 3 },
         ];
         const buf = encodeDisplayList({ frame: 1, ops });

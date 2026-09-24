@@ -9,7 +9,7 @@
 // Este módulo NO conoce el DOM ni Android. Solo emite ops via `emit()`.
 // El backend decide qué hacer con cada op.
 
-import { effect, signal, watch, type Signal } from "@elurjs/core/signals";
+import { effect, signal, type Signal } from "@elurjs/core/signals";
 import { EVENT_DEFAULT_CLASS } from "../ir/events";
 import {
     IR_VERSION,
@@ -639,7 +639,10 @@ function lisIndices(seq: number[]): number[] {
 
 /** Igualdad superficial de items para decidir refresh vs recreate en
  *  factory-mode (V05): campos por `===`; un campo Signal se compara por
- *  `.value` (el item nuevo puede traer un signal equivalente). */
+ *  valor desenvuelto (el item nuevo puede traer un signal equivalente).
+ *  ADR-0060: las lecturas son `peek()` — esta función corre dentro del
+ *  effect estructural y un `.value` suscribiría el diff del array a cada
+ *  signal de campo (un like re-diferenciaría la lista entera). */
 function sameShallowItem(a: unknown, b: unknown): boolean {
     if (a === b) return true;
     if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
@@ -650,9 +653,9 @@ function sameShallowItem(a: unknown, b: unknown): boolean {
         const va = (a as Record<string, unknown>)[k];
         const vb = (b as Record<string, unknown>)[k];
         if (va === vb) continue;
-        if (isSignalLike(va) && va.value === (isSignalLike(vb) ? vb.value : vb)) continue;
-        if (isSignalLike(vb) && vb.value === va) continue;
-        return false;
+        const ua = isSignalLike(va) ? (va as Signal<unknown>).peek() : va;
+        const ub = isSignalLike(vb) ? (vb as Signal<unknown>).peek() : vb;
+        if (ua !== ub) return false;
     }
     return true;
 }
@@ -1134,12 +1137,75 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
     addDispose(ctx, listId, dispose);
 }
 
+/** ADR-0060 (U05) — campos del item que la plantilla puede leer: signals
+ *  referenciados por bindings de style/props/text (`{kind:"signal"|
+ *  "computed", signal:F}` y expresiones de `kind:"template"`). Solo estos
+ *  campos se serializan al host y solo sus signals se observan — un campo
+ *  no ligado (p.ej. `id` usado por keyFn) nunca viaja ni suscribe. */
+function collectTemplateFields(t: IRNode, out?: Set<string>): Set<string> {
+    const acc = out ?? new Set<string>();
+    const take = (v: unknown) => {
+        if (v && typeof v === "object") {
+            const k = (v as { kind?: string }).kind;
+            const s = (v as { signal?: unknown }).signal;
+            if ((k === "signal" || k === "computed") && typeof s === "string") {
+                acc.add(s);
+            }
+        }
+    };
+    if (t.style) for (const v of Object.values(t.style)) take(v);
+    if (t.props) for (const v of Object.values(t.props)) take(v);
+    const tx = t.text;
+    if (tx && typeof tx === "object" && "binding" in tx) {
+        const b = (tx as { binding: Binding }).binding;
+        if (b.kind === "template") {
+            // Las expresiones son {signal} sin `kind` — siempre dinámicas.
+            for (const e of b.expressions) acc.add(e.signal);
+        } else {
+            take(b);
+        }
+    }
+    for (const c of t.children ?? []) collectTemplateFields(c, acc);
+    return acc;
+}
+
+/** ADR-0060 — diff de campos requeridos entre dos versiones de un item:
+ *  `fields` = valores nuevos/cambiados (signals desenvueltos por peek —
+ *  lectura no rastreada), `removed` = campos requeridos presentes antes
+ *  y ausentes ahora. `undefined` si nada relevante cambió. */
+function diffTemplateFields(
+    prev: unknown,
+    next: unknown,
+    required: Set<string>,
+): { fields: Record<string, unknown>; removed: string[] } | undefined {
+    const p = (prev && typeof prev === "object" ? prev : {}) as Record<string, unknown>;
+    const n = (next && typeof next === "object" ? next : {}) as Record<string, unknown>;
+    const fields: Record<string, unknown> = {};
+    const removed: string[] = [];
+    for (const f of required) {
+        const hasN = f in n;
+        const nv = hasN ? n[f] : undefined;
+        const pv = p[f];
+        const uv = isSignalLike(nv) ? (nv as Signal<unknown>).peek() : nv;
+        const up = isSignalLike(pv) ? (pv as Signal<unknown>).peek() : pv;
+        if (!hasN) {
+            if (f in p) removed.push(f);
+        } else if (uv !== up) {
+            fields[f] = uv;
+        }
+    }
+    return removed.length || Object.keys(fields).length ? { fields, removed } : undefined;
+}
+
 /** ADR-0054 — path nativo de `list`: el host (cap "native-list") posee
  *  ventana, recycle y bind; el reconciler emite la plantilla de fila una
  *  vez y luego solo datos a nivel item. Las mutaciones del array viajan
  *  como splice/move calculados por el MISMO diffKeyed que el path JS —
- *  semántica keyed idéntica en ambos backends. Los campos Signal del
- *  item se traducen a list-update por key (watch — sin primer disparo).
+ *  semántica keyed idéntica en ambos backends.
+ *  ADR-0060 (U05): los updates son PATCHES por key — un `effect` por item
+ *  lee solo los campos que la plantilla bindea; el runtime deduplica por
+ *  batch (N campos en una transacción → un solo `list-update` con todos
+ *  los cambiados) y el patch nunca serializa campos intactos.
  *  `curKeys` es el estado espejo del array del adapter del host; las
  *  posiciones llegan en `op.oldIndex`/`newIndex` desde el treap de
  *  diffKeyed (válidas en el orden de emisión — sin indexOf por op). */
@@ -1189,14 +1255,20 @@ function renderListNative(
         }
     }
 
+    // Solo los campos que la plantilla puede leer viajan al host y se
+    // observan — un campo no ligado no se serializa ni suscribe (U05).
+    const required = collectTemplateFields(template);
     const toItem = (item: any, key: string): NativeListItem => {
         const fields: Record<string, unknown> = {};
         if (item && typeof item === "object") {
-            for (const [fk, fv] of Object.entries(item)) {
+            for (const fk of required) {
+                const fv = (item as Record<string, unknown>)[fk];
                 // peek, no .value: toItem corre dentro del effect de items
                 // — un .value suscribiría el diff completo a cada signal
                 // de campo (un like re-diferenciaría el array entero).
-                fields[fk] = isSignalLike(fv) ? (fv as Signal<unknown>).peek() : fv;
+                if (fv !== undefined) {
+                    fields[fk] = isSignalLike(fv) ? (fv as Signal<unknown>).peek() : fv;
+                }
             }
         }
         return { key, fields };
@@ -1204,25 +1276,37 @@ function renderListNative(
 
     const itemsByKey = new Map<string, any>();
     const fieldSubs = new Map<string, Array<() => void>>();
-    const emitUpdate = (key: string) => {
-        const cur = itemsByKey.get(key);
-        if (cur !== undefined) {
-            ctx.emit({
-                op: "list-update", id: listId, key,
-                fields: toItem(cur, key).fields,
-            });
-        }
-    };
+    // ADR-0060: UN effect por key sobre los signals requeridos. El
+    // runtime deduplica suscripciones por batch — N campos escritos en
+    // una transacción producen UN `list-update` con el patch exacto.
+    // `last` recuerda lo enviado: el patch lleva solo lo que cambió.
     const subFields = (key: string, item: any) => {
-        const ds: Array<() => void> = [];
+        const deps: Array<[string, Signal<unknown>]> = [];
         if (item && typeof item === "object") {
-            for (const fv of Object.values(item)) {
-                if (isSignalLike(fv)) {
-                    ds.push(watch(fv as Signal<unknown>, () => emitUpdate(key)));
-                }
+            for (const f of required) {
+                const v = (item as Record<string, unknown>)[f];
+                if (isSignalLike(v)) deps.push([f, v as Signal<unknown>]);
             }
         }
-        if (ds.length) fieldSubs.set(key, ds);
+        if (!deps.length) return;
+        const last = new Map<string, unknown>();
+        for (const [f, s] of deps) last.set(f, s.peek());
+        let first = true;
+        const dispose = effect(() => {
+            const patch: Record<string, unknown> = {};
+            for (const [f, s] of deps) {
+                const v = s.value;   // lectura rastreada — suscribe
+                if (!Object.is(v, last.get(f))) {
+                    patch[f] = v;
+                    last.set(f, v);
+                }
+            }
+            if (first) { first = false; return; }
+            if (Object.keys(patch).length) {
+                ctx.emit({ op: "list-update", id: listId, key, fields: patch });
+            }
+        });
+        fieldSubs.set(key, [dispose]);
     };
     const unsubFields = (key: string) => {
         const ds = fieldSubs.get(key);
@@ -1275,9 +1359,10 @@ function renderListNative(
         // El array del host ya quedó transformado por las ops — el espejo
         // del próximo diff es deduped.keys (sin splice por op = O(n²)).
         curKeys = deduped.keys;
-        // Refresh por key (F04): misma key con objeto distinto →
-        // list-update de sus fields; los subs se rearman por si el item
-        // nuevo trae otros signals.
+        // Refresh por key (F04): misma key con objeto distinto → patch
+        // list-update de sus fields (ADR-0060: solo cambiados + removed
+        // explícito); los subs se rearman por si el item nuevo trae
+        // otros signals.
         for (let i = 0; i < deduped.keys.length; i++) {
             const key = deduped.keys[i];
             const prev = prevItems.get(key);
@@ -1286,7 +1371,13 @@ function renderListNative(
             itemsByKey.set(key, next);
             unsubFields(key);
             subFields(key, next);
-            if (!sameShallowItem(prev, next)) emitUpdate(key);
+            const patch = diffTemplateFields(prev, next, required);
+            if (patch) {
+                ctx.emit({
+                    op: "list-update", id: listId, key,
+                    fields: patch.fields, removed: patch.removed,
+                });
+            }
         }
     });
     addDispose(ctx, listId, dispose);

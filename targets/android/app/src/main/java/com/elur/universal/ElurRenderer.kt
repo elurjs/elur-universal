@@ -331,7 +331,8 @@ class ElurRenderer(
                 //   18 set-list-template i32 id · f64 rowHeight · str32 template
                 //   19 set-list-items    i32 id · str32 itemsJson
                 //   20 list-splice       i32 id · i32 index · i32 removeCount · str32 itemsJson
-                //   21 list-update       i32 id · str16 key · str32 fieldsJson
+                //   21 list-update       i32 id · str16 key · str32 fieldsJson · str32 removedJson
+                // (ABI v8)
                 //   22 list-move         i32 id · i32 from · i32 to
                 18 -> {
                     buf.getInt()
@@ -349,8 +350,10 @@ class ElurRenderer(
                     skipStr32(buf)
                 }
                 21 -> {
+                    // ABI v8 (ADR-0060): fieldsJson + removedJson
                     buf.getInt()
                     skipStr16(buf)
+                    skipStr32(buf)
                     skipStr32(buf)
                 }
                 22 -> {
@@ -970,13 +973,16 @@ class ElurRenderer(
                     buf.get(ib)
                     listSplice(id, index, removeCount, String(ib, Charsets.UTF_8))
                 }
-                21 -> { // OP_LIST_UPDATE
+                21 -> { // OP_LIST_UPDATE (ADR-0060: patch + removed[])
                     val id = buf.getInt()
                     val key = readStr16(buf)
                     val fl = buf.getInt()
                     val fb = ByteArray(fl)
                     buf.get(fb)
-                    listUpdate(id, key, String(fb, Charsets.UTF_8))
+                    val rl = buf.getInt()
+                    val rb = ByteArray(rl)
+                    buf.get(rb)
+                    listUpdate(id, key, String(fb, Charsets.UTF_8), String(rb, Charsets.UTF_8))
                 }
                 22 -> { // OP_LIST_MOVE
                     val id = buf.getInt()
@@ -2606,8 +2612,8 @@ class ElurRenderer(
         nativeLists[id]?.splice(index, removeCount, itemsJson)
     }
 
-    private fun listUpdate(id: Int, key: String, fieldsJson: String) {
-        nativeLists[id]?.updateItem(key, fieldsJson)
+    private fun listUpdate(id: Int, key: String, fieldsJson: String, removedJson: String) {
+        nativeLists[id]?.updateItem(key, fieldsJson, removedJson)
     }
 
     private fun listMove(id: Int, from: Int, to: Int) {
@@ -2750,7 +2756,7 @@ class ElurRenderer(
  * Display List ABI esperado por el decoder binario (src/transport/format.ts DL_ABI_VERSION).
  * Mismatch → require() falla ruidoso — nunca parseo de un formato distinto (R7.3).
  */
-private const val DL_ABI_VERSION = 7
+private const val DL_ABI_VERSION = 8
 
 /**
  * V11 — presupuestos del pipeline de imágenes: cola de trabajo acotada (rechazo → inFlight
