@@ -199,7 +199,11 @@ const rowTemplate: IRNode = {
                 },
             ],
         },
-        { type: "switch", props: { checked: { kind: "signal", signal: "on" } } },
+        {
+            type: "switch",
+            props: { checked: { kind: "signal", signal: "on" } },
+            events: { change: { handler: "rowToggle" } },
+        },
         {
             type: "button",
             style: { height: 40 },
@@ -222,6 +226,14 @@ function feedScreen(ctx: ScreenCtx) {
         const key = (e as { data?: { key?: string } } | undefined)?.data?.key;
         log(`feedRow tap key=${String(key)}`);
         if (key !== undefined) void ctx.router.push(`/item/${key}`);
+    };
+    // El estado del switch vive en el modelo (item.on) — sin write-back
+    // el toggle es efímero y el reciclaje lo resetea al rebind.
+    handlers["rowToggle"] = (e) => {
+        const d = (e as { data?: { key?: string; checked?: boolean } } | undefined)?.data;
+        if (d?.key === undefined || d.checked === undefined) return;
+        const it = items.value.find((i) => String(i.id) === d.key);
+        if (it) it.on.value = d.checked;
     };
     // ADR-0054: policy "native" + filas template → en Android el
     // RecyclerView posee ventana/recycle/bind (cero ops por fila en
