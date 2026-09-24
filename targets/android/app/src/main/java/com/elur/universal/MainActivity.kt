@@ -21,26 +21,44 @@ class MainActivity : Activity() {
     private var currentEngine = "quickjs"
 
     private sealed class EngineBridge(val jsBridge: JsBridge) {
-        abstract fun init(renderer: Any, signalsSource: String, appSource: String)
+        /** U11: init reporta ready/failed real — onReady corre en main. */
+        abstract fun init(
+                renderer: Any,
+                signalsSource: String,
+                appSource: String,
+                onReady: (Boolean) -> Unit
+        )
         abstract fun destroy()
 
         object QuickJS : EngineBridge(ElurBridge) {
-            override fun init(renderer: Any, signalsSource: String, appSource: String) =
-                    ElurBridge.init(renderer, signalsSource, appSource)
+            override fun init(
+                    renderer: Any,
+                    signalsSource: String,
+                    appSource: String,
+                    onReady: (Boolean) -> Unit
+            ) = ElurBridge.init(renderer, signalsSource, appSource, onReady)
             override fun destroy() = ElurBridge.destroy()
         }
 
         object Hermes : EngineBridge(ElurBridgeHermes) {
-            override fun init(renderer: Any, signalsSource: String, appSource: String) =
-                    ElurBridgeHermes.init(renderer, signalsSource, appSource)
+            override fun init(
+                    renderer: Any,
+                    signalsSource: String,
+                    appSource: String,
+                    onReady: (Boolean) -> Unit
+            ) = ElurBridgeHermes.init(renderer, signalsSource, appSource, onReady)
             override fun destroy() = ElurBridgeHermes.destroy()
         }
 
         /** Camino .hbc: evalúa bytecode si los assets existen (ADR-0016) */
         class HermesHbc(private val signalsBc: ByteArray, private val appBc: ByteArray) :
                 EngineBridge(ElurBridgeHermes) {
-            override fun init(renderer: Any, signalsSource: String, appSource: String) =
-                    ElurBridgeHermes.initBytecode(renderer, signalsBc, appBc)
+            override fun init(
+                    renderer: Any,
+                    signalsSource: String,
+                    appSource: String,
+                    onReady: (Boolean) -> Unit
+            ) = ElurBridgeHermes.initBytecode(renderer, signalsBc, appBc, onReady)
             override fun destroy() = ElurBridgeHermes.destroy()
         }
     }
@@ -166,7 +184,18 @@ class MainActivity : Activity() {
                 dm.heightPixels.toFloat(),
                 dm.density
         )
-        bridge!!.init(renderer, signalsSource, appSource)
+        // U11: ready/failed real — un eval fallido no queda como "ready"
+        // silencioso: se reporta en logcat y la sesión queda degradada
+        // (el renderer no recibe ops porque el bundle no registró
+        // handlers — visible en vez de pantalla en blanco muda).
+        bridge!!.init(renderer, signalsSource, appSource) { ok ->
+            android.util.Log.i(
+                    "ElurBridge",
+                    "[elur] engine ${if (ok) "ready" else "FAILED"} " +
+                            "(engine=$currentEngine asset=$currentAsset)"
+            )
+            if (!ok) renderer.onEngineFailed()
+        }
         dispatchDeepLink(intent)
     }
 

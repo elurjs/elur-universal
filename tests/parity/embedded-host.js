@@ -120,6 +120,28 @@ function textOp(id, v) { return { op: "update-text", id: id, value: v }; }
     host.close();
 })();
 
+// U11 — suspend real: emit acumula sin programar, un frame tardío se
+// consume sin cbs ni flush, resume rearma y un frame commitea.
+(function () {
+    var bridge = makeBridge();
+    var host = createEmbeddedHost({});
+    host.suspend();
+    assertEq(host.state(), "suspended", "suspend → suspended");
+    host.emit(textOp(1, "a"));
+    host.emit(textOp(1, "b"));
+    assertEq(bridge.frameRequests, 0, "sin frames en background");
+    bridge.fireFrame(); // vsync tardío durante suspensión
+    assertEq(bridge.flushCalls.length, 0, "frame suspendido no commitea");
+    assertEq(host.metrics().depth, 1, "ops pendientes bajo suspensión");
+    globalThis.__elurCallHandler("__elur_resume");
+    assertEq(bridge.frameRequests, 1, "resume rearma el frame");
+    assertEq(bridge.flushCalls.length, 0, "resume no hace bypass");
+    bridge.fireFrame();
+    assertEq(bridge.flushCalls.length, 1, "commit único tras resume");
+    assertEq(bridge.flushCalls[0].ops[0].value, "b", "latest-wins viajó");
+    host.close();
+})();
+
 console.log("PARITY-END embedded-host passed=" + passed + " failed=" + failed);
 for (var r = 0; r < results.length; r++) console.log(results[r]);
 if (failed > 0 && typeof std !== "undefined" && std.exit) std.exit(1);

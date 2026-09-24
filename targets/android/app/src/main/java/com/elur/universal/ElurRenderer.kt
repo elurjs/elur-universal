@@ -133,6 +133,21 @@ class ElurRenderer(
         container.requestLayout()
     }
 
+    /**
+     * U11: init reportó failed — la sesión JS no registró handlers y nunca aplicará ops. Se muestra
+     * el fallo en vez de una pantalla en blanco muda (la sesión sigue viva para logs/diagnóstico).
+     */
+    fun onEngineFailed() {
+        container.post {
+            if (destroyed) return@post
+            val tv = android.widget.TextView(container.context)
+            tv.text = "elur: engine init failed — revisar logcat (eval de bundle)"
+            tv.setTextColor(0xffcc2255.toInt())
+            tv.setPadding(32, 96, 32, 32)
+            container.addView(tv)
+        }
+    }
+
     fun destroy() {
         destroyed = true
         // R5.5/V11: el executor muere con el renderer (sus posts a main

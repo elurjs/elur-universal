@@ -92,9 +92,20 @@ static void log_js_exception(JSContext *ctx, JSValueConst val,
   JS_FreeValue(ctx, val);
 }
 
+// U11: retorno <0 = job lanzó excepción (p.ej. rechazo sin handler) —
+// se reporta, no se traga.
 static void drain_jobs() {
   JSContext *pctx;
-  while (JS_ExecutePendingJob(g_rt, &pctx) > 0) {
+  for (;;) {
+    int ret = JS_ExecutePendingJob(g_rt, &pctx);
+    if (ret < 0) {
+      JSValue exc = JS_GetException(pctx);
+      log_js_exception(pctx, exc, "pending job");
+      JS_FreeValue(pctx, exc);
+      break;
+    }
+    if (ret == 0)
+      break;
   }
 }
 
@@ -354,9 +365,11 @@ static JSValue js_elur_cancel_command(JSContext *ctx, JSValueConst this_val,
 
 // init(renderer, signalsSource, appSource)
 // El bundle app (elurApp.js) ya incluye reconciler + ui + host + app.
-extern "C" JNIEXPORT void JNICALL Java_com_elur_universal_ElurBridge_nativeInit(
-    JNIEnv *env, jobject thiz, jobject renderer, jstring signalsSource,
-    jstring appSource) {
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_elur_universal_ElurBridge_nativeInit(JNIEnv *env, jobject thiz,
+                                              jobject renderer,
+                                              jstring signalsSource,
+                                              jstring appSource) {
   LOGI("ElurBridge init");
 
   env->GetJavaVM(&g_jvm);
@@ -366,7 +379,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_elur_universal_ElurBridge_nativeInit(
   g_rt = JS_NewRuntime();
   if (!g_rt) {
     LOGE("Failed to create JSRuntime");
-    return;
+    return JNI_FALSE;
   }
   // Techo del heap JS: acotado para detectar fugas desbocadas, pero
   // suficiente para apps reales — 8 MiB (heredado del tracer-bullet)
@@ -380,7 +393,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_elur_universal_ElurBridge_nativeInit(
     LOGE("Failed to create JSContext");
     JS_FreeRuntime(g_rt);
     g_rt = nullptr;
-    return;
+    return JNI_FALSE;
   }
 
   // Host objects: console.log + ElurBridge.{flush,flushBinary}
@@ -431,14 +444,18 @@ extern "C" JNIEXPORT void JNICALL Java_com_elur_universal_ElurBridge_nativeInit(
   JS_FreeValue(g_ctx, global_obj);
 
   // 1. signals (expone signal/effect/batch/computed/… en globalThis)
+  // U11: el init devuelve ready/failed real — un eval fallido reporta
+  // JNI_FALSE (el host ya no asume ready por ausencia de crash).
+  bool ok = true;
   const char *sig_src = env->GetStringUTFChars(signalsSource, nullptr);
   double t0 = now_ms();
   JSValue r = JS_Eval(g_ctx, sig_src, strlen(sig_src), "elurSignals.js",
                       JS_EVAL_TYPE_GLOBAL);
   double sig_ms = now_ms() - t0;
-  if (JS_IsException(r))
+  if (JS_IsException(r)) {
+    ok = false;
     log_js_exception(g_ctx, r, "elurSignals eval");
-  else {
+  } else {
     LOGI("[perf] elurSignals eval: %.2f ms", sig_ms);
     JS_FreeValue(g_ctx, r);
   }
@@ -450,15 +467,17 @@ extern "C" JNIEXPORT void JNICALL Java_com_elur_universal_ElurBridge_nativeInit(
   r = JS_Eval(g_ctx, app_src, strlen(app_src), "elurApp.js",
               JS_EVAL_TYPE_GLOBAL);
   double app_ms = now_ms() - t0;
-  if (JS_IsException(r))
+  if (JS_IsException(r)) {
+    ok = false;
     log_js_exception(g_ctx, r, "elurApp eval");
-  else {
+  } else {
     LOGI("[perf] elurApp eval: %.2f ms", app_ms);
     JS_FreeValue(g_ctx, r);
   }
   env->ReleaseStringUTFChars(appSource, app_src);
 
   drain_jobs();
+  return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 // Kotlin → JS
@@ -648,14 +667,22 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_elur_universal_ElurBridge_nativeDestroy(JNIEnv *env, jobject thiz) {
   LOGI("ElurBridge destroy");
   if (g_ctx) {
+    // U11: teardown ordenado — los jobs pendientes retienen JSValues y
+    // los ciclos (signals/handlers autorreferenciados) solo mueren con
+    // un GC explícito; JS_FreeRuntime aborta si queda gc_obj_list viva.
+    drain_jobs();
     JS_FreeContext(g_ctx);
     g_ctx = nullptr;
+    JS_RunGC(g_rt);
   }
   if (g_rt) {
     JS_FreeRuntime(g_rt);
     g_rt = nullptr;
   }
   g_cesm.clear(); // frontera de sesión: ninguna región sobrevive al destroy
+  // Los class ids de CESM son por-runtime: sin reset, el próximo init
+  // reutilizaría ids del runtime muerto (registerClasses haría early-return).
+  g_cesm_env = elur::cesm::quickjs_adapter::Env{};
   elur::yogaReset();
   if (g_renderer) {
     env->DeleteGlobalRef(g_renderer);

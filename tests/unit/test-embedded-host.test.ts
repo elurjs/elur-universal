@@ -3,6 +3,8 @@
 // ocurre en la frontera de frame (__elur_frame), un flush por frame.
 import { describe, it, expect, afterEach } from "vitest";
 import { createEmbeddedHost } from "../../src/backends/android";
+import { signal } from "@elurjs/core/signals";
+import { worklet, animate } from "../../src/animations";
 import type { DisplayOp } from "../../src/transport/format";
 
 type BridgeMock = {
@@ -446,7 +448,7 @@ describe("V13 — sesión embebida: init/active/suspended/closing/closed", () =>
         expect(g.__elurFlush).toBeUndefined();
     });
 
-    it("suspended pausa el frame source; resume vacía lo acumulado", () => {
+    it("suspended pausa el frame source; resume rearma y vacía en frame", () => {
         const bridge = makeBridge();
         const host = createEmbeddedHost({});
         host.suspend();
@@ -458,11 +460,59 @@ describe("V13 — sesión embebida: init/active/suspended/closing/closed", () =>
 
         host.resume();
         expect(host.state()).toBe("active");
-        // resume() flush directo — el estado pendiente no se pierde.
+        // U11: resume no hace bypass — rearma la frontera de frame.
+        expect(bridge.frameRequests).toBe(1);
+        expect(bridge.flushCalls).toHaveLength(0);
+        bridge.fireFrame();
         expect(bridge.flushCalls).toHaveLength(1);
         expect(bridge.flushCalls[0].ops[0]).toMatchObject({
             op: "update-text", value: "en background",
         });
+    });
+
+    it("U11: __elur_frame bajo suspensión se consume sin cbs ni flush", () => {
+        const bridge = makeBridge();
+        const host = createEmbeddedHost({});
+        host.emit({ op: "update-text", id: 1, value: "a" });
+        host.suspend();
+        // Un vsync tardío llega suspendido: se consume el frame (no queda
+        // programado) pero no corre cbs ni commitea — nada se pierde.
+        bridge.fireFrame();
+        expect(bridge.flushCalls).toHaveLength(0);
+        expect(host.metrics().depth).toBe(1);
+        // Emit en suspensión sigue sin pedir frames.
+        host.emit({ op: "update-text", id: 1, value: "b" });
+        expect(bridge.frameRequests).toBe(1); // solo el primero
+        host.resume();
+        expect(bridge.frameRequests).toBe(2);
+        bridge.fireFrame();
+        expect(bridge.flushCalls).toHaveLength(1);
+        expect(bridge.flushCalls[0].ops[0]).toMatchObject({ value: "b" });
+        host.close();
+    });
+
+    it("U11: worklet aparcado bajo suspensión — el runner no pide vsync", () => {
+        const bridge = makeBridge();
+        const host = createEmbeddedHost({});
+        const s = signal(0);
+        const seen: number[] = [];
+        const wk = worklet((t: number) => { s.value = t; seen.push(t); });
+        animate(wk, { duration: 1000, iterations: -1, easing: "linear" });
+        expect(bridge.frameRequests).toBe(1);   // runner pidió su frame
+        bridge.fireFrame();                      // tick 1 — re-pide
+        expect(bridge.frameRequests).toBe(2);
+        const ticksOnSuspend = seen.length;
+
+        host.suspend();
+        bridge.fireFrame();                      // tardío → cb aparcado
+        expect(bridge.frameRequests).toBe(2);    // sin re-request
+        expect(seen.length).toBe(ticksOnSuspend);
+
+        host.resume();
+        expect(bridge.frameRequests).toBe(3);    // resume rearma
+        bridge.fireFrame();
+        expect(seen.length).toBeGreaterThan(ticksOnSuspend);
+        host.close();
     });
 
     it("__elur_suspend/resume/close via dispatchEvent (ciclo de vida nativo)", () => {

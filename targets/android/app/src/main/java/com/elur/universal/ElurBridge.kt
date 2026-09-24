@@ -5,7 +5,12 @@ package com.elur.universal
  * Todos los métodos son fire-and-forget; las ops salen por callbacks C++→Kotlin que postean a main.
  */
 object ElurBridge : JsBridge {
-        private external fun nativeInit(renderer: Any, signalsSource: String, appSource: String)
+        /** U11: init reporta ready/failed real (eval de ambos bundles). */
+        private external fun nativeInit(
+                renderer: Any,
+                signalsSource: String,
+                appSource: String
+        ): Boolean
         private external fun nativeDestroy()
         private external fun nativeCallHandler(name: String)
         private external fun nativeCallHandlerWithString(name: String, value: String)
@@ -23,19 +28,39 @@ object ElurBridge : JsBridge {
         private external fun nativeCesmWriteAll(handle: Long, values: DoubleArray): Boolean
         private external fun nativeCesmRelease(handle: Long): Boolean
 
-        fun init(renderer: Any, signalsSource: String, appSource: String) =
-                JsThread.post { nativeInit(renderer, signalsSource, appSource) }
+        // init/destroy van SIN sello de generación (U11): son la frontera
+        // estructural de la sesión — quit() ya bump-ea generation y un
+        // destroy estampado se auto-descartaría. Todo lo demás es trabajo
+        // DE la sesión: estampado para que un callback viejo no entre al
+        // runtime de la sesión siguiente.
+        fun init(
+                renderer: Any,
+                signalsSource: String,
+                appSource: String,
+                onReady: (Boolean) -> Unit
+        ) =
+                JsThread.post {
+                        val ok = nativeInit(renderer, signalsSource, appSource)
+                        android.os.Handler(android.os.Looper.getMainLooper()).post { onReady(ok) }
+                }
 
         fun destroy() {
                 JsThread.post { nativeDestroy() }
                 JsThread.quit()
         }
 
-        override fun callHandler(name: String) = JsThread.post { nativeCallHandler(name) }
+        override fun callHandler(name: String) =
+                JsThread.postStamped { gen ->
+                        if (gen == JsThread.generation) nativeCallHandler(name)
+                }
 
         override fun callHandlerWithString(name: String, value: String) =
-                JsThread.post { nativeCallHandlerWithString(name, value) }
+                JsThread.postStamped { gen ->
+                        if (gen == JsThread.generation) nativeCallHandlerWithString(name, value)
+                }
 
+        // Coalesced: quit() vacía los mapas — un post previo al cierre
+        // ya no-op por mapa vacío (U11).
         override fun callHandlerWithStringCoalesced(
                 name: String,
                 value: String,
@@ -45,24 +70,34 @@ object ElurBridge : JsBridge {
                         nativeCallHandlerWithString(name, value)
                 }
 
-        override fun flushPending() = JsThread.post { nativeFlushPending() }
+        override fun flushPending() =
+                JsThread.postStamped { gen -> if (gen == JsThread.generation) nativeFlushPending() }
 
-        fun flush() = JsThread.post { nativeFlush() }
+        fun flush() = JsThread.postStamped { gen -> if (gen == JsThread.generation) nativeFlush() }
 
-        fun setGcEnabled(enabled: Boolean) = JsThread.post { nativeSetGcEnabled(enabled) }
+        fun setGcEnabled(enabled: Boolean) =
+                JsThread.postStamped { gen ->
+                        if (gen == JsThread.generation) nativeSetGcEnabled(enabled)
+                }
 
         override fun setViewport(w: Float, h: Float, density: Float) =
-                JsThread.post { nativeSetViewport(w, h, density) }
+                JsThread.postStamped { gen ->
+                        if (gen == JsThread.generation) nativeSetViewport(w, h, density)
+                }
 
         override fun requestLeafRemeasure(ids: IntArray) =
-                JsThread.post { nativeMarkLeavesDirty(ids) }
+                JsThread.postStamped { gen ->
+                        if (gen == JsThread.generation) nativeMarkLeavesDirty(ids)
+                }
 
         // CESM (ADR-0055): opt-in — el host habilita la capability y crea
         // regiones; JS adjunta vía ElurSharedMemory.attach(name). El write
         // es directo (no postea): se llama desde el hilo productor del
         // valor continuo (main para scroll/pointer).
         override fun cesmSetEnabled(enabled: Boolean) =
-                JsThread.post { nativeCesmSetEnabled(enabled) }
+                JsThread.postStamped { gen ->
+                        if (gen == JsThread.generation) nativeCesmSetEnabled(enabled)
+                }
 
         override fun cesmCreateRegion(name: String, byteLength: Long, workletSafe: Boolean): Long =
                 nativeCesmCreateRegion(name, byteLength, workletSafe)

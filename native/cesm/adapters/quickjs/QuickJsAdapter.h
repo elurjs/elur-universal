@@ -202,7 +202,9 @@ inline void installElurSharedMemory(JSContext *ctx, Core &core,
   JS_SetOpaque(mod, env);
   JS_SetPropertyStr(ctx, mod, "attach",
                     JS_NewCFunction(ctx, attach, "attach", 1));
-  JS_SetPropertyStr(ctx, JS_GetGlobalObject(ctx), "ElurSharedMemory", mod);
+  JSValue global = JS_GetGlobalObject(ctx);
+  JS_SetPropertyStr(ctx, global, "ElurSharedMemory", mod);
+  JS_FreeValue(ctx, global);
 }
 
 } // namespace elur::cesm::quickjs_adapter

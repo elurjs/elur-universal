@@ -64,3 +64,4 @@ maestro §A.3.1.
 | ADR-0062 | Invalidación del adapter de lista nativa (U07) — notifyItemChanged+payload, viewType=versión de plantilla, keyToIndex O(1), pseudo-id por holder, onViewRecycled + bindGuard | Aceptado (implementado) |
 | ADR-0063 | Autoridad por fuente de eventos (U08) — coalescencia `name|identidad`, `data.node`, CESM por fuente, origen honesto en filas, detach/reconnect real de scroll | Aceptado (implementado) |
 | ADR-0064 | Punto único de admisión de commits (U09) — `flush()` como única puerta, cota dura HARD_PENDING con fallo explícito, `list-update` coalescible por (id,key) | Aceptado (implementado) |
+| ADR-0065 | Runtime de sesión (U11) — suspend real, epochs estampados, ready/failed, teardown ordenado (GC explícito + fuga del global CESM), TCK de sesión | Aceptado (implementado) |

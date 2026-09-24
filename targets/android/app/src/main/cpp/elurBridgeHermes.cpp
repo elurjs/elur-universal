@@ -452,52 +452,61 @@ static bool init_runtime(JNIEnv *env, jobject renderer) {
 
 // init(renderer, signalsSource, appSource)
 // El bundle app (elurApp.js) ya incluye reconciler + ui + host + app.
-extern "C" JNIEXPORT void JNICALL
+// U11: devuelve ready/failed real — un eval fallido = JNI_FALSE.
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_elur_universal_ElurBridgeHermes_nativeInit(JNIEnv *env, jobject thiz,
                                                     jobject renderer,
                                                     jstring signalsSource,
                                                     jstring appSource) {
   LOGI("ElurBridgeHermes init (source)");
   if (!init_runtime(env, renderer))
-    return;
+    return JNI_FALSE;
   auto &rt = *g_runtime;
+  bool ok = true;
 
   const char *sig_src = env->GetStringUTFChars(signalsSource, nullptr);
-  evalSource(rt, sig_src, strlen(sig_src), "elurSignals.js", "elurSignals");
+  ok = evalSource(rt, sig_src, strlen(sig_src), "elurSignals.js",
+                  "elurSignals") &&
+       ok;
   env->ReleaseStringUTFChars(signalsSource, sig_src);
 
   const char *app_src = env->GetStringUTFChars(appSource, nullptr);
   double t0 = now_ms();
-  evalSource(rt, app_src, strlen(app_src), "elurApp.js", "elurApp");
+  ok = evalSource(rt, app_src, strlen(app_src), "elurApp.js", "elurApp") && ok;
   LOGI("[perf] total app init: %.2f ms", now_ms() - t0);
   env->ReleaseStringUTFChars(appSource, app_src);
   drain_jobs();
+  return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 // initBytecode(renderer, signalsBc, appBc) — camino .hbc (HBC 99, ADR-0016)
-extern "C" JNIEXPORT void JNICALL
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_elur_universal_ElurBridgeHermes_nativeInitBytecode(
     JNIEnv *env, jobject thiz, jobject renderer, jbyteArray signalsBc,
     jbyteArray appBc) {
   LOGI("ElurBridgeHermes init (hbc)");
   if (!init_runtime(env, renderer))
-    return;
+    return JNI_FALSE;
   auto &rt = *g_runtime;
+  bool ok = true;
 
   jbyte *sig_data = env->GetByteArrayElements(signalsBc, nullptr);
   jsize sig_len = env->GetArrayLength(signalsBc);
-  evalBytecode(rt, reinterpret_cast<uint8_t *>(sig_data), sig_len,
-               "elurSignals.hbc", "elurSignals");
+  ok = evalBytecode(rt, reinterpret_cast<uint8_t *>(sig_data), sig_len,
+                    "elurSignals.hbc", "elurSignals") &&
+       ok;
   env->ReleaseByteArrayElements(signalsBc, sig_data, JNI_ABORT);
 
   jbyte *app_data = env->GetByteArrayElements(appBc, nullptr);
   jsize app_len = env->GetArrayLength(appBc);
   double t0 = now_ms();
-  evalBytecode(rt, reinterpret_cast<uint8_t *>(app_data), app_len,
-               "elurApp.hbc", "elurApp");
+  ok = evalBytecode(rt, reinterpret_cast<uint8_t *>(app_data), app_len,
+                    "elurApp.hbc", "elurApp") &&
+       ok;
   LOGI("[perf] total app init: %.2f ms", now_ms() - t0);
   env->ReleaseByteArrayElements(appBc, app_data, JNI_ABORT);
   drain_jobs();
+  return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT void JNICALL

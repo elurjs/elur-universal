@@ -268,6 +268,23 @@ export function createEmbeddedHost(
     const bridge = (): NativeBridge | undefined =>
         (globalThis as { ElurBridge?: NativeBridge }).ElurBridge;
 
+    // Frame source: con requestFrame nativo postea un callback de
+    // Choreographer (__elur_frame); sin él (bridge legacy o test) cae
+    // al microtask. Un solo frame en vuelo — flushScheduled lo garantiza.
+    const scheduleFrame = () => {
+        if (flushScheduled) return;
+        flushScheduled = true;
+        const b = bridge();
+        if (b?.requestFrame) {
+            b.requestFrame();
+        } else {
+            Promise.resolve().then(() => {
+                flushScheduled = false;
+                host.flush();
+            });
+        }
+    };
+
     // ADR-0043/0051: SDK de módulos — el bridge es opcional; sin
     // callCommand las invocaciones rechazan EUNAVAILABLE en vez de
     // morir silenciosas.
@@ -334,21 +351,9 @@ export function createEmbeddedHost(
             // CONTRATO F02: el commit ocurre en la frontera de frame —
             // requestFrame postea un callback de Choreographer (__elur_frame)
             // y todas las ops acumuladas viajan en UN flush por frame.
-            // Sin frame source (bridge legacy o test) se cae al microtask.
-            // Suspended: acumula sin programar — resume() programa el
-            // flush (V13: sesión en background no consume frames).
-            if (!flushScheduled && sessionState !== "suspended") {
-                flushScheduled = true;
-                const b = bridge();
-                if (b?.requestFrame) {
-                    b.requestFrame();
-                } else {
-                    Promise.resolve().then(() => {
-                        flushScheduled = false;
-                        host.flush();
-                    });
-                }
-            }
+            // Suspended: acumula sin programar — resume() rearma el frame
+            // (U11: la sesión en background no consume vsyncs).
+            if (sessionState !== "suspended") scheduleFrame();
         },
         flush() {
             if (pending.length === 0) return;
@@ -425,6 +430,11 @@ export function createEmbeddedHost(
                 return;
             }
             if (handlerName === "__elur_frame") {
+                flushScheduled = false;
+                // U11 — suspend real: el frame se consume pero no ejecuta
+                // cbs ni flush — frameCbs y pending quedan para resume()
+                // y el frame source se detiene (nada re-pide vsyncs).
+                if (sessionState === "suspended") return;
                 // Los cbs (worklet ticks) emiten sus ops ANTES del commit:
                 // viajan en el mismo flush — una llamada nativa por frame.
                 flushScheduled = true;
@@ -461,9 +471,10 @@ export function createEmbeddedHost(
         resume() {
             if (sessionState !== "suspended") return;
             sessionState = "active";
-            // Ops acumuladas durante la suspensión salen en un flush —
-            // el estado final nunca se pierde por estar en background.
-            if (pending.length > 0) host.flush();
+            // U11: re-arma el frame source — los cbs aparcados y las ops
+            // acumuladas en suspensión salen por la frontera de frame
+            // normal (misma admisión, no un bypass).
+            if (pending.length > 0 || frameCbs.length > 0) scheduleFrame();
         },
         close() {
             if (sessionState === "closing" || sessionState === "closed") return;
@@ -540,14 +551,16 @@ export function createEmbeddedHost(
     }
 
     // MainThreadRunner con frame source nativa: ElurBridge.requestFrame()
-    // → Choreographer one-shot → __elur_frame. Si el bridge no lo expone
-    // (runtime viejo), el runner queda sin instalar y animate() no-opea.
+    // → Choreographer one-shot → __elur_frame. Suspendida, el cb se aparca
+    // sin pedir vsync — resume() rearma la cadena (U11). Si el bridge no
+    // lo expone (runtime viejo), el runner queda sin instalar y
+    // animate() no-opea.
     const b0 = bridge();
     if (b0?.requestFrame) {
         setWorkletRunner(
             createMainThreadRunner((cb) => {
                 frameCbs.push(cb);
-                b0.requestFrame!();
+                if (sessionState !== "suspended") b0.requestFrame!();
             }),
         );
     }

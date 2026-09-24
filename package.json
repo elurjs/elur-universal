@@ -10,6 +10,8 @@
     "gen:es5": "bun cli/gen-es5.mjs --dir generated/",
     "gen:hbc": "bun cli/gen-hbc.mjs --dir generated/",
     "test:parity": "bun cli/run-parity.mjs",
+    "gen:tck": "bun cli/gen-bundle.mjs tests/tck/entry.ts generated/elurTck.js && bun run gen:es5",
+    "test:tck": "bun cli/run-tck.mjs",
     "bench": "bun cli/run-bench.mjs",
     "test:stress": "bun cli/run-parity.mjs",
     "test:e2e": "playwright test",
