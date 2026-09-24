@@ -173,7 +173,9 @@ const rowTemplate: IRNode = {
         },
         {
             type: "column",
-            style: { flexGrow: 1, flexShrink: 1 },
+            // Sin flexShrink: el mini-flex de fila nativa no lo expresa
+            // (ADR-0061) — weight+0dp ya fija la medida.
+            style: { flexGrow: 1 },
             children: [
                 {
                     type: "text",

@@ -756,7 +756,15 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
     const policy = node.renderPolicy ?? "auto";
     const materialization = listDef.materialization ?? "auto";
     const templateRows = typeof renderItemTemplate !== "function";
-    const hostOk = policy !== "custom" && templateRows && ctx.nativeList;
+    // U06 (ADR-0061): la plantilla debe ser elegible para el perfil de
+    // fila del host — bindings de entorno, tipos, eventos y layout que
+    // el inflador nativo no expresa causan pérdida silenciosa de
+    // features en JS→nativo. `ineligible` lleva el motivo.
+    const ineligible = templateRows
+        ? nativeListEligibility(renderItemTemplate, ctx.signals)
+        : null;
+    const hostOk = policy !== "custom" && templateRows
+        && !ineligible && ctx.nativeList;
     if (materialization !== "js" && hostOk) {
         renderListNative(
             node, listId, renderItemTemplate, itemsSignal, keyFn,
@@ -764,16 +772,28 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
         );
         return;
     }
-    if (materialization === "host" && typeof console !== "undefined" && console.warn) {
-        console.warn(
-            "[elur] list.materialization='host' sin " +
-            (!ctx.nativeList
-                ? "cap 'native-list' en el host"
-                : !templateRows
-                    ? "filas template (factory no es serializable como datos)"
-                    : "cap 'canvas-list' (lista Skia inexistente en este host)") +
-            " — fallback al path JS",
-        );
+    if (typeof console !== "undefined" && console.warn) {
+        const reason = !ctx.nativeList
+            ? "cap 'native-list' en el host"
+            : !templateRows
+                ? "filas template (factory no es serializable como datos)"
+                : ineligible
+                    ? `plantilla inelegible (${ineligible})`
+                    : "cap 'canvas-list' (lista Skia inexistente en este host)";
+        if (materialization === "host") {
+            console.warn(
+                `[elur] list.materialization='host' sin ${reason}` +
+                " — fallback al path JS",
+            );
+        } else if (materialization === "auto" && ineligible
+            && policy !== "custom") {
+            // En 'auto' la ausencia de cap es rutinaria (silenciosa);
+            // una plantilla inelegible es pérdida real de feature —
+            // siempre con motivo (U06).
+            console.warn(
+                `[elur] lista nativa no usada: ${reason} — fallback al path JS`,
+            );
+        }
     }
     if (policy === "custom" && typeof console !== "undefined" && console.warn) {
         console.warn(
@@ -1195,6 +1215,96 @@ function diffTemplateFields(
         }
     }
     return removed.length || Object.keys(fields).length ? { fields, removed } : undefined;
+}
+
+/** ADR-0061 (U06) — perfil de fila nativa: tipos que el inflador del
+ *  host puede construir (los demás — list anidada, scroll-view, canvas,
+ *  text-input, platform-view, desconocidos — perderían función o
+ *  listeners en silencio). */
+const NATIVE_ROW_TYPES: ReadonlySet<string> = new Set([
+    "column", "row", "text", "image", "button", "switch", "slider",
+]);
+
+/** Layout que el mini-flex de fila expresa (LinearLayout + params):
+ *  width/height, flexGrow→weight, gap, justify/align→gravity
+ *  aproximado. Otras keys STRICT_FLEXBOX (position, edges, min/max,
+ *  wrap, shrink/basis, alignSelf, zIndex, display, overflow…) se
+ *  ignorarían en silencio. */
+const NATIVE_ROW_LAYOUT_KEYS: ReadonlySet<string> = new Set([
+    "width", "height", "flexGrow", "gap", "justifyContent", "alignItems",
+]);
+
+/** ADR-0061 (U06) — elegibilidad de la plantilla para el path nativo.
+ *  Devuelve el primer motivo de inelegibilidad, o `null`. Reglas:
+ *  - tipo de nodo dentro del perfil de fila del host;
+ *  - eventos cableables en fila: `press` universal, `change`→switch,
+ *    `input`→slider (cualquier otro moriría en silencio);
+ *  - bindings a signals de entorno (`ctx.signals`): el host solo
+ *    recibe campos del item — un `theme` global funcionaría en JS y
+ *    quedaría congelado en nativo;
+ *  - keys de layout STRICT_FLEXBOX que el mini-flex no expresa. */
+function nativeListEligibility(
+    t: IRNode,
+    env: Record<string, Signal<unknown>> | undefined,
+): string | null {
+    if (!NATIVE_ROW_TYPES.has(t.type)) {
+        return `tipo '${t.type}' no soportado en fila nativa`;
+    }
+    if (t.events) {
+        for (const name of Object.keys(t.events)) {
+            const ok = name === "press"
+                || (name === "change" && t.type === "switch")
+                || (name === "input" && t.type === "slider");
+            if (!ok) {
+                return `evento '${name}' sobre '${t.type}' sin listener en fila nativa`;
+            }
+        }
+    }
+    const envBind = (v: unknown): string | null => {
+        if (v && typeof v === "object") {
+            const k = (v as { kind?: string }).kind;
+            const s = (v as { signal?: unknown }).signal;
+            if ((k === "signal" || k === "computed")
+                && typeof s === "string" && env && s in env) {
+                return `binding '${s}' es de entorno — el host solo ve campos del item`;
+            }
+        }
+        return null;
+    };
+    if (t.style) {
+        for (const [k, v] of Object.entries(t.style)) {
+            if (STRICT_FLEXBOX_KEYS.has(k) && !NATIVE_ROW_LAYOUT_KEYS.has(k)) {
+                return `style '${k}' no expresable en el mini-flex de fila nativa`;
+            }
+            const r = envBind(v);
+            if (r) return r;
+        }
+    }
+    if (t.props) {
+        for (const v of Object.values(t.props)) {
+            const r = envBind(v);
+            if (r) return r;
+        }
+    }
+    const tx = t.text;
+    if (tx && typeof tx === "object" && "binding" in tx) {
+        const b = (tx as { binding: Binding }).binding;
+        if (b.kind === "template") {
+            for (const e of b.expressions) {
+                if (env && e.signal in env) {
+                    return `binding '${e.signal}' es de entorno — el host solo ve campos del item`;
+                }
+            }
+        } else {
+            const r = envBind(b);
+            if (r) return r;
+        }
+    }
+    for (const c of t.children ?? []) {
+        const r = nativeListEligibility(c, env);
+        if (r) return r;
+    }
+    return null;
 }
 
 /** ADR-0054 — path nativo de `list`: el host (cap "native-list") posee

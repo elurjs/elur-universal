@@ -400,6 +400,120 @@ function test_u05_no_key_reextraction() {
     assertEq(r.op.fields.likes, 9, "U05: patch.fields.likes=9");
 }
 
+// U06 / ADR-0061 — elegibilidad de plantilla: fallback con motivo cuando
+// el perfil de fila del host no puede expresar la plantilla.
+function docTpl(tpl, materialization) {
+    return {
+        irVersion: 9,
+        root: {
+            id: "root", type: "column",
+            children: [{
+                id: "vlist", type: "column",
+                list: {
+                    items: { kind: "signal", signal: "items" },
+                    keyFn: "itemKey", renderItem: tpl,
+                    virtual: { rowHeight: 10 },
+                    materialization: materialization || "host",
+                },
+            }],
+        },
+        handlers: {},
+    };
+}
+function harnessSig(tpl, extraSignals, materialization) {
+    var ops = [];
+    var warns = [];
+    var origWarn = (typeof console !== "undefined" && console.warn) || null;
+    if (typeof console !== "undefined") {
+        console.warn = function (m) { warns.push(m); };
+    }
+    try {
+        var sigs = { items: signal([{ id: "k0", label: "A" }]) };
+        if (extraSignals) for (var k in extraSignals) sigs[k] = extraSignals[k];
+        createReconciler({
+            ir: docTpl(tpl, materialization),
+            signals: sigs,
+            emit: function (op) { ops.push(op); },
+            keyFns: { itemKey: itemKey },
+            handlers: {},
+            nativeList: true,
+        });
+    } finally {
+        if (typeof console !== "undefined") console.warn = origWarn;
+    }
+    var templates = 0, rowCreates = 0;
+    for (var i = 0; i < ops.length; i++) {
+        if (ops[i].op === "set-list-template") templates++;
+        if (ops[i].op === "create-node" && ops[i].type === "row") rowCreates++;
+    }
+    return { warns: warns, templates: templates, rowCreates: rowCreates };
+}
+function warnHas(warns, sub) {
+    for (var i = 0; i < warns.length; i++) {
+        if (warns[i].indexOf(sub) >= 0) return true;
+    }
+    return false;
+}
+
+function test_u06_env_binding_falls_back() {
+    var tpl = {
+        type: "row",
+        children: [{
+            type: "text",
+            text: { binding: { kind: "signal", signal: "theme" }, initial: "" },
+        }],
+    };
+    var r = harnessSig(tpl, { theme: signal("#fff") });
+    assertEq(r.templates, 0, "U06: binding de entorno → sin path nativo");
+    assert(r.rowCreates > 0, "U06: fallback JS produce filas");
+    assert(warnHas(r.warns, "inelegible") && warnHas(r.warns, "theme"),
+        "U06: warning con motivo (entorno 'theme')");
+}
+
+function test_u06_nested_list_ineligible() {
+    var tpl = { type: "row", children: [{ type: "list", children: [] }] };
+    var r = harnessSig(tpl);
+    assertEq(r.templates, 0, "U06: lista anidada → sin path nativo");
+    assert(warnHas(r.warns, "'list'"), "U06: motivo lista anidada");
+}
+
+function test_u06_text_input_ineligible() {
+    var tpl = { type: "row", children: [{ type: "text-input" }] };
+    var r = harnessSig(tpl);
+    assertEq(r.templates, 0, "U06: text-input → sin path nativo");
+    assert(warnHas(r.warns, "'text-input'"), "U06: motivo text-input");
+}
+
+function test_u06_unsupported_event_ineligible() {
+    var tpl = { type: "text", text: "x", events: { input: { handler: "h" } } };
+    var r = harnessSig(tpl);
+    assertEq(r.templates, 0, "U06: evento input en text → inelegible");
+    assert(warnHas(r.warns, "input"), "U06: motivo evento input");
+}
+
+function test_u06_unsupported_layout_ineligible() {
+    var tpl = {
+        type: "row",
+        style: { position: "absolute", top: 0 },
+        children: [{ type: "text", text: "x" }],
+    };
+    var r = harnessSig(tpl);
+    assertEq(r.templates, 0, "U06: position:absolute → inelegible");
+    assert(warnHas(r.warns, "position"), "U06: motivo layout position");
+}
+
+function test_u06_auto_ineligible_warns() {
+    var r = harnessSig({ type: "canvas" }, null, "auto");
+    assertEq(r.templates, 0, "U06: auto+inelegible → fallback JS");
+    assert(warnHas(r.warns, "'canvas'"), "U06: auto con motivo, no silencioso");
+}
+
+function test_u06_eligible_no_warning() {
+    var r = harnessSig(ROW);
+    assertEq(r.templates, 1, "U06: plantilla elegible → path nativo");
+    assertEq(r.warns.length, 0, "U06: elegible → cero warnings");
+}
+
 function test_u02_treap_corpus() {
     var h = harness(nativeIR("native"), true, makeItems(6));
     var model = ["k0", "k1", "k2", "k3", "k4", "k5"];
@@ -461,6 +575,13 @@ test_u05_batch_two_fields_one_patch();
 test_u05_field_removal();
 test_u05_unbound_field_ignored();
 test_u05_no_key_reextraction();
+test_u06_env_binding_falls_back();
+test_u06_nested_list_ineligible();
+test_u06_text_input_ineligible();
+test_u06_unsupported_event_ineligible();
+test_u06_unsupported_layout_ineligible();
+test_u06_auto_ineligible_warns();
+test_u06_eligible_no_warning();
 test_u02_treap_corpus();
 
 for (var i = 0; i < results.length; i++) print(results[i]);

@@ -245,6 +245,129 @@ describe("ADR-0054 — lista nativa", () => {
         expect(up[0].fields.label).toBe("Item 0 ♥");
     });
 
+    // U06 / ADR-0061 — elegibilidad de plantilla: bindings de entorno,
+    // tipos, eventos y layout que el perfil de fila del host no expresa
+    // → fallback JS con motivo (nunca pérdida silenciosa).
+    describe("U06 — elegibilidad de plantilla", () => {
+        const docTpl = (tpl: IRNode, materialization: "auto" | "host" = "host"): IRDocument => ({
+            irVersion: IR_VERSION,
+            root: {
+                id: "root", type: "column",
+                children: [{
+                    id: "vlist", type: "column",
+                    list: {
+                        items: { kind: "signal", signal: "items" },
+                        keyFn: "itemKey", renderItem: tpl,
+                        virtual: { rowHeight: 10 }, materialization,
+                    },
+                }],
+            },
+            handlers: {},
+        });
+        const harnessSig = (
+            tpl: IRNode,
+            extraSignals: Record<string, ReturnType<typeof signal>> = {},
+            materialization: "auto" | "host" = "host",
+        ) => {
+            const ops: DisplayOp[] = [];
+            const itemsSig = signal([{ id: "k0", label: "A" }]);
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => { });
+            warn.mockClear();
+            createReconciler({
+                ir: docTpl(tpl, materialization),
+                signals: { items: itemsSig, ...extraSignals },
+                emit: (op) => ops.push(op),
+                keyFns: { itemKey: (it: any) => String(it.id) },
+                handlers: {},
+                nativeList: true,
+            });
+            return { ops, warn };
+        };
+        const rowCreates = (ops: DisplayOp[]) =>
+            ops.filter((o) => o.op === "create-node" && o.type === "row").length;
+
+        it("binding de entorno (signal global) → fallback JS con motivo", () => {
+            const theme = signal("#fff");
+            const tpl: IRNode = {
+                type: "row",
+                children: [{
+                    type: "text",
+                    text: {
+                        binding: { kind: "signal", signal: "theme" },
+                        initial: "",
+                    },
+                }],
+            };
+            const { ops, warn } = harnessSig(tpl, { theme });
+            expect(opsOf(ops, "set-list-template").length).toBe(0);
+            expect(rowCreates(ops)).toBeGreaterThan(0);
+            expect(warn).toHaveBeenCalledWith(
+                expect.stringContaining("inelegible"));
+            expect(warn).toHaveBeenCalledWith(
+                expect.stringContaining("theme"));
+        });
+
+        it("lista anidada → inelegible", () => {
+            const tpl: IRNode = {
+                type: "row",
+                children: [{ type: "list", children: [] }],
+            };
+            const { ops, warn } = harnessSig(tpl);
+            expect(opsOf(ops, "set-list-template").length).toBe(0);
+            expect(warn).toHaveBeenCalledWith(
+                expect.stringContaining("'list'"));
+        });
+
+        it("text-input → inelegible (su listener de texto no se cablea)", () => {
+            const tpl: IRNode = {
+                type: "row",
+                children: [{ type: "text-input" }],
+            };
+            const { ops, warn } = harnessSig(tpl);
+            expect(opsOf(ops, "set-list-template").length).toBe(0);
+            expect(warn).toHaveBeenCalledWith(
+                expect.stringContaining("'text-input'"));
+        });
+
+        it("evento no cableable (input en text) → inelegible", () => {
+            const tpl: IRNode = {
+                type: "text",
+                text: "x",
+                events: { input: { handler: "h" } },
+            };
+            const { ops, warn } = harnessSig(tpl);
+            expect(opsOf(ops, "set-list-template").length).toBe(0);
+            expect(warn).toHaveBeenCalledWith(
+                expect.stringContaining("input"));
+        });
+
+        it("layout no expresable (position:absolute) → inelegible", () => {
+            const tpl: IRNode = {
+                type: "row",
+                style: { position: "absolute", top: 0 },
+                children: [{ type: "text", text: "x" }],
+            };
+            const { ops, warn } = harnessSig(tpl);
+            expect(opsOf(ops, "set-list-template").length).toBe(0);
+            expect(warn).toHaveBeenCalledWith(
+                expect.stringContaining("position"));
+        });
+
+        it("auto + inelegible → fallback con motivo (no silencioso)", () => {
+            const tpl: IRNode = { type: "canvas" };
+            const { ops, warn } = harnessSig(tpl, {}, "auto");
+            expect(opsOf(ops, "set-list-template").length).toBe(0);
+            expect(warn).toHaveBeenCalledWith(
+                expect.stringContaining("'canvas'"));
+        });
+
+        it("plantilla elegible → path nativo sin warnings", () => {
+            const { ops, warn } = harnessSig(ROW);
+            expect(opsOf(ops, "set-list-template").length).toBe(1);
+            expect(warn).not.toHaveBeenCalled();
+        });
+    });
+
     // U05 / ADR-0060 — el canal de datos nativo es un patch preciso:
     // solo campos ligados, solo campos cambiados, removals explícitos.
     describe("U05 — patch preciso por campo", () => {

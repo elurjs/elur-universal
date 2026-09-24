@@ -60,3 +60,4 @@ maestro §A.3.1.
 | ADR-0058 | Scope provisional de montaje con commit/rollback — reconciler transaccional + teardown explícito (U10) | Aceptado (implementado) |
 | ADR-0059 | Traza on-device U01 + productor único de scroll por nodo (U08 parcial) — heap QuickJS 8→64 MiB | Aceptado (implementado) |
 | ADR-0060 | `list-update` como patch preciso por campo (U05) — campos ligados por plantilla, effect por key, `removed[]` (DL_ABI v8) | Aceptado (implementado) |
+| ADR-0061 | Elegibilidad de plantilla para lista nativa (U06) — bindings de entorno, tipos, eventos y layout del perfil de fila | Aceptado (implementado) |
