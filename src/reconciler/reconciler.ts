@@ -499,11 +499,15 @@ function treapInsert(
     return treapMerge(treapMerge(a, n), b);
 }
 
-/** Quita el nodo del árbol (merge de sus hijos en su lugar); devuelve raíz. */
+/** Quita el nodo del árbol (merge de sus hijos en su lugar); devuelve raíz.
+ *  El nodo sale como hoja detachada: `size=1` es obligatorio — conservar el
+ *  tamaño del subárbol viejo inflaba los pull de los ancestros al reinsertar
+ *  y `treapRank` dejaba de representar el array real (U02). */
 function treapRemove(n: TreapNode): TreapNode | undefined {
     const m = treapMerge(n.l, n.r);
     const p = n.p;
     n.l = n.r = n.p = undefined;
+    n.size = 1;
     if (m) m.p = p;
     if (!p) return m;
     if (p.l === n) p.l = m; else p.r = m;

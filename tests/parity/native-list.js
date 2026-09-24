@@ -226,6 +226,76 @@ function test_field_signal_emits_update() {
     assertEq(up.fields.label, "Item 0 ♥", "list-update.fields.label");
 }
 
+// U02 — replay del wire contract: cada list-splice/list-move debe ser
+// válida sobre el estado previo del modelo y el orden final exacto.
+// Mismo corpus en vitest; aquí certifica el treap en qjs/hermes.
+function replayCheck(ops, model, tag) {
+    for (var i = 0; i < ops.length; i++) {
+        var op = ops[i];
+        if (op.op === "list-splice") {
+            assert(op.index >= 0 && op.index + op.removeCount <= model.length,
+                tag + ": splice index=" + op.index + " remove=" + op.removeCount +
+                " válido sobre len=" + model.length);
+            var ins = [];
+            if (op.items) for (var j = 0; j < op.items.length; j++) ins.push(op.items[j].key);
+            model.splice.apply(model, [op.index, op.removeCount].concat(ins));
+        } else if (op.op === "list-move") {
+            assert(op.from >= 0 && op.from < model.length,
+                tag + ": move from=" + op.from + " válido sobre len=" + model.length);
+            var k = model.splice(op.from, 1)[0];
+            assert(op.to >= 0 && op.to <= model.length,
+                tag + ": move to=" + op.to + " válido sobre len=" + model.length);
+            model.splice(op.to, 0, k);
+        }
+    }
+    return model;
+}
+
+function test_u02_treap_corpus() {
+    var h = harness(nativeIR("native"), true, makeItems(6));
+    var model = ["k0", "k1", "k2", "k3", "k4", "k5"];
+    function drive(target, tag) {
+        h.clear();
+        var byKey = {};
+        for (var i = 0; i < h.itemsSig.value.length; i++) {
+            byKey[h.itemsSig.value[i].id] = h.itemsSig.value[i];
+        }
+        var next = [];
+        for (i = 0; i < target.length; i++) {
+            next.push(byKey[target[i]] || { id: target[i], label: target[i] });
+        }
+        h.itemsSig.value = next;
+        model = replayCheck(h.ops, model, tag);
+        assertEq(model.join(","), target.join(","),
+            tag + ": orden final exacto");
+    }
+    // Caso mínimo del audit: reverse completo.
+    drive(["k5", "k4", "k3", "k2", "k1", "k0"], "reverse");
+    // Rotaciones y mezclas deterministas.
+    drive(["k2", "k0", "k1", "k3", "k4", "k5"], "rot-mid-front");
+    drive(["k5", "k0", "k1", "k2", "k3", "k4"], "last-front");
+    drive(["k1", "k2", "k3", "k4", "k5", "k0"], "rot-left");
+    drive(["k0", "k2", "k4", "k1", "k3", "k5"], "interleave");
+    drive(["k0", "k1", "k2", "k3", "k4", "k5"], "identidad");
+    // Add/remove/move combinados (aceptación U02).
+    drive(["k1", "k3", "k5", "n0", "k0", "n1"], "combo-mixto");
+    drive(["n1", "n0", "k5", "k3", "k1", "k0"], "combo-reverse");
+    drive(["k0"], "combo-shrink");
+    drive(["k0", "n2", "n3", "k5", "k1"], "combo-regrowth");
+    // Corpus aleatorio seeded — LCG sin Math.imul (ES5-safe).
+    var s = 0x2f6e2b1;
+    var base = ["k0", "k1", "k2", "k3", "k4", "k5"];
+    for (var it = 0; it < 300; it++) {
+        var p = base.slice();
+        for (var j = p.length - 1; j > 0; j--) {
+            s = (s * 1103515245 + 12345) % 2147483648;
+            var k = Math.floor((s / 2147483648) * (j + 1));
+            var tmp = p[j]; p[j] = p[k]; p[k] = tmp;
+        }
+        drive(p, "rand#" + it);
+    }
+}
+
 print("=== ADR-0054 — lista nativa (QuickJS/Hermes) ===");
 print("");
 
@@ -236,6 +306,7 @@ test_factory_rows_fall_back();
 test_splice_insert_remove();
 test_reorder_emits_moves();
 test_field_signal_emits_update();
+test_u02_treap_corpus();
 
 for (var i = 0; i < results.length; i++) print(results[i]);
 print("");

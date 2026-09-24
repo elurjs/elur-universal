@@ -228,4 +228,98 @@ describe("ADR-0054 — lista nativa", () => {
             expect(rest).toContain(code);
         }
     });
+
+    describe("U02 — treap: cada op válida + orden final exacto", () => {
+        // Replay del wire contract sobre un modelo de keys. Cada op debe
+        // ser válida sobre el estado previo (índices en rango) y el orden
+        // final debe ser exactamente el pedido — el criterio de la
+        // auditoría §12.3, no "se emitieron N ops".
+        function replay(ops: DisplayOp[], model: string[]): string[] {
+            for (const op of ops) {
+                if (op.op === "list-splice") {
+                    expect(op.index).toBeGreaterThanOrEqual(0);
+                    expect(op.index + op.removeCount)
+                        .toBeLessThanOrEqual(model.length);
+                    model.splice(op.index, op.removeCount,
+                        ...(op.items ?? []).map((i) => i.key));
+                } else if (op.op === "list-move") {
+                    expect(op.from).toBeGreaterThanOrEqual(0);
+                    expect(op.from).toBeLessThan(model.length);
+                    const k = model.splice(op.from, 1)[0];
+                    expect(op.to).toBeGreaterThanOrEqual(0);
+                    expect(op.to).toBeLessThanOrEqual(model.length);
+                    model.splice(op.to, 0, k);
+                }
+            }
+            return model;
+        }
+
+        function drivePermutations(
+            seqs: string[][],
+            label: string,
+        ): void {
+            const n = seqs[0].filter((k) => k.startsWith("k")).length;
+            const { ops, itemsSig, clear } =
+                harness(nativeIR("native"), true, makeItems(6));
+            // Modelo vivo: el array del host persiste entre mutaciones.
+            let model = ["k0", "k1", "k2", "k3", "k4", "k5"];
+            for (const target of seqs) {
+                clear();
+                const byKey = new Map(
+                    itemsSig.value.map((it: any) => [it.id, it]));
+                batch(() => {
+                    itemsSig.value = target.map(
+                        (k) => byKey.get(k) ?? { id: k, label: k });
+                });
+                model = replay(ops, model);
+                expect(model).toEqual(target);
+            }
+            expect(model.length).toBe(seqs[seqs.length - 1].length);
+        }
+
+        it("caso mínimo del audit: [0..5] → reverse", () => {
+            drivePermutations(
+                [["k5", "k4", "k3", "k2", "k1", "k0"]], "reverse");
+        });
+
+        it("corpus determinista: rotaciones, swaps y mezclas", () => {
+            const base = ["k0", "k1", "k2", "k3", "k4", "k5"];
+            const seqs = [
+                [...base].reverse(),
+                [base[2], base[0], base[1], base[3], base[4], base[5]],
+                [base[5], base[0], base[1], base[2], base[3], base[4]],
+                [base[1], base[2], base[3], base[4], base[5], base[0]],
+                [base[0], base[2], base[4], base[1], base[3], base[5]],
+                [base[3], base[1], base[4], base[0], base[5], base[2]],
+                base, // idéntico — no debe emitir ops estructurales
+            ];
+            drivePermutations(seqs, "determinista");
+            // Add/remove/move combinados (aceptación U02).
+            drivePermutations(
+                [
+                    ["k1", "k3", "k5", "n0", "k0", "n1"], // -k2,-k4 +n0,n1 + reorder
+                    ["n1", "n0", "k5", "k3", "k1", "k0"], // reverse puro
+                    ["k0"],                              // remove casi todo
+                    ["k0", "n2", "n3", "k5", "k1"],      // regrowth con reorder
+                ],
+                "combinado");
+        });
+
+        it("corpus aleatorio seeded: 500 permutaciones", () => {
+            // LCG determinista — mismo corpus en todo motor.
+            let s = 0x2f6e2b1;
+            const rnd = () => (s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 0xffffffff;
+            const base = ["k0", "k1", "k2", "k3", "k4", "k5"];
+            const seqs: string[][] = [];
+            for (let i = 0; i < 500; i++) {
+                const p = [...base];
+                for (let j = p.length - 1; j > 0; j--) {
+                    const k = Math.floor(rnd() * (j + 1));
+                    [p[j], p[k]] = [p[k], p[j]];
+                }
+                seqs.push(p);
+            }
+            drivePermutations(seqs, "aleatorio");
+        });
+    });
 });
