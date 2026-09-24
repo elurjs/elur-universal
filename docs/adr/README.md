@@ -47,3 +47,12 @@ maestro §A.3.1.
 | ADR-0041 | diff keyed con treap implícito O(n log n) + rechazo estricto de `irVersion` en createReconciler (V06/V07) | Aceptado (implementado) |
 | ADR-0042 | `/__elur-js/data` endurecido: same-origin, Request sintético, no-store, errores genéricos + `meta.hasLoader` generado + `onError` en ScreenHost (V08) | Aceptado (implementado) |
 | ADR-0043 | Aplicador DOM único `applyDomOp` con estrategia create/adopt: mount e hidratación comparten switch, índices O(1) y reglas (V09) | Aceptado (implementado) |
+| ADR-0044 | Descriptor de runtime explícito: identidad de motor y capacidades declaradas por el host | Aceptado (implementado) |
+| ADR-0045 | NavStatePayload versionado y restauración de scroll settle-aware | Aceptado (implementado) |
+| ADR-0046 | Harness de paridad y build de assets fail-closed | Aceptado (implementado) |
+| ADR-0047 | Envelope de evento normalizado (web ≡ Android) | Aceptado (implementado) |
+| ADR-0048 | Sesión embebida con estados (EmbeddedHost) | Aceptado (implementado) |
+| ADR-0049 | strictStyles valida valores + semántica `as` portable | Aceptado (implementado) |
+| ADR-0054 | Lista nativa: `renderPolicy` sobre el nodo `list` (ABI v6) | Aceptado (implementado) — eje de ventana refinado por ADR-0056 |
+| ADR-0055 | CESM: CrossEngineSharedMemory, núcleo mínimo para worklets | Aceptado (implementado) |
+| ADR-0056 | Lista: dos ejes ortogonales — `renderPolicy` (superficie) vs `list.materialization` (propietario de ventana) — IR v9 | Aceptado (implementado) |

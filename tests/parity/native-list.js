@@ -1,7 +1,9 @@
 // tests/parity/native-list.js
-// ADR-0054 — lista nativa: `renderPolicy:"native"` + cap "native-list" +
-// filas template → ops a nivel ITEM (set-list-template/set-list-items/
-// list-splice/list-update/list-move); sin cap o con factory → fallback
+// ADR-0054/0056 — lista nativa: `list.materialization:"host"`/`"auto"` +
+// cap "native-list" + filas template + superficie views → ops a nivel
+// ITEM (set-list-template/set-list-items/list-splice/list-update/
+// list-move); `renderPolicy` es el eje de superficie (views/Skia), no el
+// de la ventana. Sin cap, con factory o materialization:"js" → fallback
 // al path JS. Espejo de tests/unit/test-native-list.test.ts bajo
 // QuickJS-ng/Hermes — el path es DOM-free.
 
@@ -41,9 +43,9 @@ function makeItems(n) {
 }
 function itemKey(item) { return String(item.id); }
 
-function nativeIR(policy) {
+function nativeIR(policy, materialization) {
     return {
-        irVersion: 8,
+        irVersion: 9,
         root: {
             id: "root",
             type: "column",
@@ -57,6 +59,7 @@ function nativeIR(policy) {
                         keyFn: "itemKey",
                         renderItem: ROW,
                         virtual: { rowHeight: 10 },
+                        materialization: materialization,
                     },
                 },
             ],
@@ -65,8 +68,8 @@ function nativeIR(policy) {
     };
 }
 
-function factoryIR(policy) {
-    var doc = nativeIR(policy);
+function factoryIR(policy, materialization) {
+    var doc = nativeIR(policy, materialization);
     doc.root.children[0].list.renderItem = "f1";
     return doc;
 }
@@ -89,7 +92,7 @@ function harness(doc, nativeList, items) {
             factories: {
                 f1: function (it) {
                     return {
-                        document: { irVersion: 8, root: ROW, handlers: {} },
+                        document: { irVersion: 9, root: ROW, handlers: {} },
                         signals: { label: signal(it.label) },
                         handlers: {},
                     };
@@ -140,20 +143,34 @@ function test_auto_with_cap_takes_native() {
     assertEq(h.rowCreates(), 0, "auto+cap → sin create-node de fila");
 }
 
-function test_native_without_cap_falls_back() {
-    var h = harness(nativeIR("native"), false);
+function test_host_without_cap_falls_back() {
+    var h = harness(nativeIR(undefined, "host"), false);
     assertEq(h.count("set-list-template"), 0, "sin cap → sin ops nativas");
     assert(h.rowCreates() > 0, "sin cap → filas por create-node (path JS)");
-    assert(h.warns.length === 1 && h.warns[0].indexOf("native") >= 0,
+    assert(h.warns.length === 1 && h.warns[0].indexOf("native-list") >= 0,
         "sin cap → warning explícito de fallback");
 }
 
 function test_factory_rows_fall_back() {
-    var h = harness(factoryIR("native"), true);
+    var h = harness(factoryIR(undefined, "host"), true);
     assertEq(h.count("set-list-template"), 0, "factory → sin ops nativas");
     assert(h.rowCreates() > 0, "factory → filas por create-node");
-    assert(h.warns.length === 1 && h.warns[0].indexOf("factory") >= 0,
-        "factory → warning menciona filas factory");
+    assert(h.warns.length === 1 && h.warns[0].indexOf("template") >= 0,
+        "factory → warning menciona filas template");
+}
+
+// ADR-0056 — los ejes son ortogonales: la superficie no elige la ventana.
+function test_axes_are_orthogonal() {
+    var h = harness(nativeIR("native", "js"), true);
+    assertEq(h.count("set-list-template"), 0,
+        "native+js → ventana JS pese a la cap (superficie views)");
+    assert(h.rowCreates() > 0, "native+js → filas por create-node");
+    assertEq(h.warns.length, 0, "native+js → combinación válida, sin warning");
+
+    var h2 = harness(nativeIR("custom", "host"), true);
+    assertEq(h2.count("set-list-template"), 0,
+        "custom+host → sin ops nativas (cap canvas-list ausente)");
+    assert(h2.warns.length === 2, "custom+host → warnings host y Skia");
 }
 
 function test_splice_insert_remove() {
@@ -301,8 +318,9 @@ print("");
 
 test_native_path_emits_item_ops();
 test_auto_with_cap_takes_native();
-test_native_without_cap_falls_back();
+test_host_without_cap_falls_back();
 test_factory_rows_fall_back();
+test_axes_are_orthogonal();
 test_splice_insert_remove();
 test_reorder_emits_moves();
 test_field_signal_emits_update();

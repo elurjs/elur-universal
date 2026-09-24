@@ -429,15 +429,20 @@ export function repeat<T>(opts: {
     render?: (item: T) => UIResult;
     /** ADR-0054 — fila template: IRNode serializable con binds por campo
      *  (`{kind:"signal", signal:"<field>"}`). Excluyente con `render`.
-     *  Habilita el path nativo (RecyclerView &c.) cuando el host declara
-     *  la cap "native-list"; sin cap cae al path JS idéntico. */
+     *  Requisito del propietario `host` (RecyclerView &c.) — la factory
+     *  no es expresable como datos y degrada a `materialization:"js"`. */
     template?: IRNode;
-    /** ADR-0054 — tecnología de render de la superficie de la lista
-     *  (default "auto"). `custom` = renderer Skia (100 %), no el path JS:
-     *  sin renderer Skia debe fallar con diagnóstico, nunca caer en
-     *  silencio al path JS. La virtualización JS es el fallback de
-     *  `native`/`auto`, no un modo de render. Ver `RenderPolicy`. */
+    /** ADR-0056 — superficie de render del subárbol (default "auto"):
+     *  `native` = vistas del SO, `custom` = renderer Skia (sin Skia debe
+     *  degradar con diagnóstico, nunca en silencio). SOLO elige quién
+     *  pinta — el propietario de la ventana es `materialization`. */
     policy?: "auto" | "native" | "custom";
+    /** ADR-0056 — propietario de la ventana de la lista (default "auto"):
+     *  `host` = widget de colección del host (RecyclerView…), exige cap
+     *  `native-list` + `template` + superficie de views; `js` = ventana +
+     *  pool en el reconciler; `auto` = `host` si se puede, si no `js`.
+     *  `host` sin requisitos degrada a `js` con warning + motivo. */
+    materialization?: "auto" | "host" | "js";
     /** ADR-0031 — pool LRU acotado de filas removidas. */
     poolSize?: number;
     /** ADR-0033 — ventana virtualizada. Sin `scroll` el reconciler
@@ -462,6 +467,7 @@ export function repeat<T>(opts: {
             // ADR-0054: en template-mode el IRNode viaja directo en el IR.
             renderItem: opts.template ?? `f${globalFN++}`,
             poolSize: opts.poolSize,
+            materialization: opts.materialization,
             virtual: opts.virtual
                 ? { rowHeight: opts.virtual.rowHeight, overscan: opts.virtual.overscan }
                 : undefined,

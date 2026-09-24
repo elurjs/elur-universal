@@ -105,7 +105,7 @@ var wk5 = worklet(function (t) { sx.value = t; }, { signals: { sx: sx } });
 var ops5 = [];
 createReconciler({
     ir: {
-        irVersion: 8,
+        irVersion: 9,
         root: { type: "box", props: { animate: { worklet: wk5, timing: { duration: 100 } } } },
         handlers: {},
     },

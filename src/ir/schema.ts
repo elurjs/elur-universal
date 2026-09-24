@@ -4,7 +4,7 @@
 import type { Signal } from "@elurjs/core/signals";
 
 /** Versión del contrato IR. Bumpear con cada cambio de schema (ADR). */
-export const IR_VERSION = 8;
+export const IR_VERSION = 9;
 
 export type IRDocument = {
     irVersion: number;                                  // siempre presente; == IR_VERSION
@@ -85,6 +85,29 @@ export type IRNode = {
             overscan?: number;                          // default 4
             scroll?: Binding;                           // signal {y, vh}
         };
+        /** ADR-0056 — propietario de la ventana (eje ORTOGONAL a
+         *  `renderPolicy`, que solo elige superficie views/Skia).
+         *  - `host`: widget de colección del host (RecyclerView,
+         *    UICollectionView…) — el reconciler emite ops a nivel item
+         *    (`set-list-template`, `set-list-items`, `list-splice`,
+         *    `list-move`, `list-update`) y el host posee ventana,
+         *    reciclaje y bind por campo. Exige cap `native-list` +
+         *    filas template elegibles + superficie de views. Sobre
+         *    `renderPolicy:"custom"` el equivalente es la lista pintada
+         *    por la superficie Skia (cap `canvas-list`, aún inexistente)
+         *    — nunca un widget nativo: bajo `custom` no hay nada nativo.
+         *  - `js`: ventana virtual + pool estructural en el reconciler —
+         *    las filas son ops de vista normales sobre cualquier
+         *    superficie. Es el único camino en hosts sin cap (web).
+         *  - `auto` (default): `host` si cap + template + views; si
+         *    no, `js` silencioso.
+         *  Pedir `host` sin reunir las condiciones degrada a `js` con
+         *  warning + motivo — la portabilidad manda sobre la preferencia.
+         *  El estilizado no cambia con el propietario: estáticos al
+         *  inflar, `{kind:"signal",signal:"<campo>"}` con rebind por
+         *  campo; bindings a signals ajenos al item hacen la fila
+         *  inelegible para `host` (U06). */
+        materialization?: ListMaterialization;
     };
 };
 
@@ -116,8 +139,16 @@ export type ShellKind = "stack" | "tabs" | "drawer" | "split";
  *  virtualizada en JS) NO es un valor de este dial: es la implementación
  *  de respaldo de `native`/`auto` cuando el host no declara la capacidad.
  *  `custom` sin renderer Skia disponible debe fallar con diagnóstico,
- *  nunca caer en silencio al path JS. */
+ *  nunca caer en silencio al path JS.
+ *  ADR-0056: este dial es SOLO la superficie (quién pinta). El propietario
+ *  de la ventana de una lista es `list.materialization`, eje separado —
+ *  `native` aquí no implica RecyclerView ni `custom` la lista Skia. */
 export type RenderPolicy = "auto" | "custom" | "native";
+
+/** ADR-0056 — propietario de la ventana/reciclaje/bind de una `list`.
+ *  Independiente de `RenderPolicy`: `native`+`js` es válido (vistas
+ *  nativas materializadas por la ventana JS). Ver `list.materialization`. */
+export type ListMaterialization = "auto" | "host" | "js";
 
 // Binding reactivo (inline en el nodo que lo consume)
 export type TextBinding = {

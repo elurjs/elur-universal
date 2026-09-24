@@ -1,8 +1,10 @@
-// ADR-0054 — Lista nativa: `renderPolicy:"native"` + cap "native-list"
-// del host + filas template → el reconciler emite ops a nivel ITEM
-// (set-list-template/set-list-items/list-splice/list-update/list-move)
-// en vez de create-node por fila. Sin cap o con filas factory → el path
-// JS (ventana + pool estructural) queda intacto.
+// ADR-0054/0056 — lista nativa: `list.materialization:"host"` (o "auto")
+// + cap "native-list" + filas template + superficie de views → el
+// reconciler emite ops a nivel ITEM (set-list-template/set-list-items/
+// list-splice/list-update/list-move) en vez de create-node por fila.
+// `renderPolicy` es eje separado (superficie views/Skia): no elige la
+// ventana. Sin cap, con filas factory o con materialization:"js" → el
+// path JS (ventana + pool estructural) queda intacto.
 
 import { describe, it, expect, vi } from "vitest";
 import { signal, batch } from "@elurjs/core/signals";
@@ -35,7 +37,10 @@ function makeItems(n: number) {
     }));
 }
 
-function nativeIR(policy?: "native" | "auto" | "custom"): IRDocument {
+function nativeIR(
+    policy?: "native" | "auto" | "custom",
+    materialization?: "auto" | "host" | "js",
+): IRDocument {
     return {
         irVersion: IR_VERSION,
         root: {
@@ -51,6 +56,7 @@ function nativeIR(policy?: "native" | "auto" | "custom"): IRDocument {
                         keyFn: "itemKey",
                         renderItem: ROW,
                         virtual: { rowHeight: 10 },
+                        ...(materialization ? { materialization } : {}),
                     },
                 },
             ],
@@ -59,8 +65,11 @@ function nativeIR(policy?: "native" | "auto" | "custom"): IRDocument {
     };
 }
 
-function factoryIR(policy?: "native"): IRDocument {
-    const doc = nativeIR(policy);
+function factoryIR(
+    policy?: "native" | "auto" | "custom",
+    materialization?: "auto" | "host" | "js",
+): IRDocument {
+    const doc = nativeIR(policy, materialization);
     // renderItem por id → factory registrada en options.factories
     const list = (doc.root.children![0] as IRNode).list!;
     list.renderItem = "f1";
@@ -116,28 +125,62 @@ describe("ADR-0054 — lista nativa", () => {
             .filter((o) => o.type === "row").length).toBe(0);
     });
 
-    it("native SIN cap → fallback JS con warning", () => {
-        const { ops, warn } = harness(nativeIR("native"), false);
+    it("host SIN cap → fallback JS con warning (motivo: cap)", () => {
+        const { ops, warn } = harness(nativeIR(undefined, "host"), false);
         expect(opsOf(ops, "set-list-template").length).toBe(0);
         expect(opsOf(ops, "create-node")
             .filter((o) => o.type === "row").length).toBeGreaterThan(0);
         expect(warn).toHaveBeenCalledWith(
-            expect.stringContaining("renderPolicy='native'"));
+            expect.stringContaining("materialization='host'"));
+        expect(warn).toHaveBeenCalledWith(
+            expect.stringContaining("native-list"));
     });
 
-    it("native + filas factory → fallback JS (factory no es serializable)", () => {
-        const { ops, warn } = harness(factoryIR("native"), true);
+    it("host + filas factory → fallback JS (motivo: no serializable)", () => {
+        const { ops, warn } = harness(factoryIR(undefined, "host"), true);
         expect(opsOf(ops, "set-list-template").length).toBe(0);
         expect(opsOf(ops, "create-node")
             .filter((o) => o.type === "row").length).toBeGreaterThan(0);
         expect(warn).toHaveBeenCalledWith(
-            expect.stringContaining("filas factory"));
+            expect.stringContaining("filas template"));
     });
 
     it("auto SIN cap → fallback JS silencioso (sin warning)", () => {
         const { ops, warn } = harness(nativeIR("auto"), false);
         expect(opsOf(ops, "set-list-template").length).toBe(0);
         expect(warn).not.toHaveBeenCalled();
+    });
+
+    // ADR-0056 — los dos ejes son ortogonales.
+    it("renderPolicy='native' + materialization='js' + cap → ventana JS sobre views nativas", () => {
+        const { ops, warn } = harness(nativeIR("native", "js"), true);
+        expect(opsOf(ops, "set-list-template").length).toBe(0);
+        expect(opsOf(ops, "create-node")
+            .filter((o) => o.type === "row").length).toBeGreaterThan(0);
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("renderPolicy='native' sin materialization → 'auto' sigue eligiendo host con cap", () => {
+        const { ops } = harness(nativeIR("native"), true);
+        expect(opsOf(ops, "set-list-template").length).toBe(1);
+    });
+
+    it("host + renderPolicy='custom' → fallback JS (cap canvas-list ausente)", () => {
+        const { ops, warn } = harness(nativeIR("custom", "host"), true);
+        expect(opsOf(ops, "set-list-template").length).toBe(0);
+        expect(warn).toHaveBeenCalledWith(
+            expect.stringContaining("canvas-list"));
+        expect(warn).toHaveBeenCalledWith(
+            expect.stringContaining("Skia"));
+    });
+
+    it("renderPolicy='custom' + materialization='js' → solo el warning de Skia", () => {
+        const { ops, warn } = harness(nativeIR("custom", "js"), true);
+        expect(opsOf(ops, "set-list-template").length).toBe(0);
+        expect(warn).toHaveBeenCalledWith(
+            expect.stringContaining("Skia"));
+        expect(warn).not.toHaveBeenCalledWith(
+            expect.stringContaining("materialization='host'"));
     });
 
     it("push → list-splice con items; remove → list-splice removeCount", () => {

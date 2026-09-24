@@ -227,7 +227,7 @@ function feedScreen(ctx: ScreenCtx) {
         items,
         key: (it: Item) => String(it.id),
         template: rowTemplate,
-        policy: "native",
+        materialization: "host",
         poolSize: BUFFER * 4,
         virtual: { rowHeight: ROW_H, overscan: BUFFER, scroll: scrollFeed },
     });

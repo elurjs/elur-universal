@@ -743,24 +743,32 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
 
     const keyFn = ctx.keyFns[keyFnName] ?? ((item: any) => String(item.id ?? item.key ?? item));
 
-    // ADR-0054 — política de materialización. `native` exige filas
-    // template (un closure factory no es serializable como plantilla +
-    // datos) y la cap del host; `custom` (Skia) sigue reservado. En
-    // `auto` la cap decide. El fallback es el path JS de abajo, intacto.
+    // ADR-0056 — dos ejes ortogonales. `renderPolicy` elige la superficie
+    // (views del SO vs Skia); `list.materialization` elige el propietario
+    // de la ventana (widget host vs ventana+pool JS). El widget host solo
+    // existe sobre views con filas template: la variante Skia sería la cap
+    // "canvas-list", aún inexistente — `custom`+`host` degrada igual que
+    // `custom` solo. `materialization:"js"` sobre superficie `native` es
+    // válido: vistas nativas materializadas por la ventana JS.
     const policy = node.renderPolicy ?? "auto";
-    if (policy !== "custom" &&
-        typeof renderItemTemplate !== "function" &&
-        ctx.nativeList) {
+    const materialization = listDef.materialization ?? "auto";
+    const templateRows = typeof renderItemTemplate !== "function";
+    const hostOk = policy !== "custom" && templateRows && ctx.nativeList;
+    if (materialization !== "js" && hostOk) {
         renderListNative(
             node, listId, renderItemTemplate, itemsSignal, keyFn,
             listDef.virtual, ctx,
         );
         return;
     }
-    if (policy === "native" && typeof console !== "undefined" && console.warn) {
+    if (materialization === "host" && typeof console !== "undefined" && console.warn) {
         console.warn(
-            "[elur] renderPolicy='native' sin cap 'native-list' en el host" +
-            (typeof renderItemTemplate === "function" ? " o con filas factory" : "") +
+            "[elur] list.materialization='host' sin " +
+            (!ctx.nativeList
+                ? "cap 'native-list' en el host"
+                : !templateRows
+                    ? "filas template (factory no es serializable como datos)"
+                    : "cap 'canvas-list' (lista Skia inexistente en este host)") +
             " — fallback al path JS",
         );
     }
