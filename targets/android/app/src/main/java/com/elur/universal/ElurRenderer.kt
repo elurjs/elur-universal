@@ -2165,7 +2165,10 @@ class ElurRenderer(
             return it
         }
         val h = bridge.cesmCreateRegion("ev:$key", slots * 8L, true)
-        if (h != 0L) eventRegions[key] = h
+        if (h != 0L) {
+            eventRegions[key] = h
+            android.util.Log.i("ElurCESM", "region ev:$key slots=$slots")
+        }
         return h
     }
 
@@ -2466,8 +2469,12 @@ class ElurRenderer(
     /** Nodos lista materializados como RecyclerView (listId → widget). */
     private val nativeLists = mutableMapOf<Int, ElurListView>()
 
-    /** Declaración de la cap para el bridge JS (versions().caps). */
-    fun supportsNativeList(): Boolean = true
+    /**
+     * Declaración de la cap para el bridge JS (versions().caps). El toggle existe para A/B de
+     * estrés: `false` antes de init → el reconciler cae al path JS de ventana+pool con el mismo IR.
+     */
+    @Volatile var nativeListEnabled = true
+    fun supportsNativeList(): Boolean = nativeListEnabled
 
     private fun setListTemplate(id: Int, templateJson: String, rowHeight: Double) {
         val host = views[id] as? ViewGroup ?: return

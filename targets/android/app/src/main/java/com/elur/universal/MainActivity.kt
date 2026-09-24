@@ -68,11 +68,25 @@ class MainActivity : Activity() {
         val benchmark =
                 if (intent.hasExtra("benchmark")) intent.getBooleanExtra("benchmark", false)
                 else prefs.getBoolean("benchmark", false)
-        if (intent.hasExtra("appAsset") || intent.hasExtra("engine")) {
+        // Toggles de prueba A/B: -e nativeList false fuerza el path JS de
+        // lista (cap negada); -e cesm false desactiva el canal CESM.
+        val nativeList =
+                if (intent.hasExtra("nativeList")) intent.getBooleanExtra("nativeList", true)
+                else prefs.getBoolean("nativeList", true)
+        val cesm =
+                if (intent.hasExtra("cesm")) intent.getBooleanExtra("cesm", true)
+                else prefs.getBoolean("cesm", true)
+        if (intent.hasExtra("appAsset") ||
+                        intent.hasExtra("engine") ||
+                        intent.hasExtra("nativeList") ||
+                        intent.hasExtra("cesm")
+        ) {
             prefs.edit()
                     .putString("engine", engine)
                     .putString("appAsset", appAsset)
                     .putBoolean("benchmark", benchmark)
+                    .putBoolean("nativeList", nativeList)
+                    .putBoolean("cesm", cesm)
                     .apply()
         }
         currentAsset = appAsset
@@ -110,8 +124,11 @@ class MainActivity : Activity() {
         // CESM (ADR-0055): opt-in del host — habilita el gate de
         // capability y el canal de eventos continuos por región
         // (scroll/select). Sin esto, todo cae al path JSON normal.
-        bridge!!.jsBridge.cesmSetEnabled(true)
-        renderer.cesmEnabled = true
+        renderer.nativeListEnabled = nativeList
+        if (cesm) {
+            bridge!!.jsBridge.cesmSetEnabled(true)
+            renderer.cesmEnabled = true
+        }
 
         // API 33+: el back lo gobierna OnBackInvokedDispatcher — el
         // override onBackPressed() ya no se invoca (API 36 lo fuerza,
