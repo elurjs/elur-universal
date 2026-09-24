@@ -39,7 +39,7 @@ import org.json.JSONObject
  * rowHeight (fija — el contrato virtual ya exige altura fija).
  */
 interface ElurListHost {
-    /** View por tipo IR; `key` es un pseudo-id negativo estable por nodo de plantilla. */
+    /** View por tipo IR; `key` es un pseudo-id negativo estable por (holder, nodo). */
     fun createRowView(type: String, key: Int): View
     /** Estilos sobre la view de fila — misma aplicación que update-style. */
     fun applyRowStyles(view: View, style: Map<String, Any?>, pid: Int)
@@ -103,12 +103,25 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
     fun setTemplate(templateJson: String, rowHeight: Double) {
         rowHeightPx = (rowHeight * density).toInt()
         val t = parseRow(JSONObject(templateJson))
+        indexTree(t, intArrayOf(0))
+        // ADR-0062: la versión de plantilla ES el viewType. Un cambio de
+        // plantilla con notifyDataSetChanged solo re-bindea los holders
+        // existentes sobre su estructura vieja; con viewType distinto
+        // RecyclerView no puede reciclarlos y los reinfla con el nuevo
+        // árbol.
+        adapter.templateVersion++
         adapter.template = t
         adapter.notifyDataSetChanged()
     }
 
+    /** Asigna `idx` DFS a cada nodo — base del pseudo-id por instancia. */
+    private fun indexTree(t: TNode, next: IntArray) {
+        t.idx = next[0]++
+        for (c in t.children) indexTree(c, next)
+    }
+
     fun setItems(itemsJson: String) {
-        adapter.items = parseItems(JSONArray(itemsJson))
+        adapter.setAll(parseItems(JSONArray(itemsJson)))
         adapter.notifyDataSetChanged()
     }
 
@@ -144,6 +157,8 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
 
     private class TNode(
             val type: String,
+            /** Índice DFS dentro de la plantilla — parte del pseudo-id por instancia. */
+            var idx: Int = 0,
             val style: MutableMap<String, Any?>,
             val styleBinds: MutableList<Pair<String, String>>,
             val props: MutableMap<String, Any?>,
@@ -228,15 +243,22 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
 
     // ── Inflado + bind ───────────────────────────────────────────────
 
-    /** Pseudo-id negativo estable por NODO de plantilla (imágenes/transforms). */
-    private fun rowPseudoId(t: TNode) = -(System.identityHashCode(t) and 0x3FFFFFFF) - 1
+    /**
+     * Pseudo-id negativo por (holder, nodo de plantilla): recursos keyed por id en el aplicador
+     * (textTransforms) son por INSTANCIA — con un id por nodo compartido entre holders, un bind de
+     * transform en la fila A pisaría la entrada de la fila B (mismo nodo, mismo id). `seq` es la
+     * secuencia de creación del holder.
+     */
+    private fun rowPseudoId(seq: Int, t: TNode) = -(seq * 0x10000 + t.idx) - 1
 
     private fun inflateRow(
             t: TNode,
             keyRef: Array<String>,
-            binds: MutableList<Pair<Set<String>, (JSONObject) -> Unit>>
+            binds: MutableList<Pair<Set<String>, (JSONObject) -> Unit>>,
+            guard: BooleanArray,
+            seq: Int
     ): View {
-        val pid = rowPseudoId(t)
+        val pid = rowPseudoId(seq, t)
         // Contenedores flex → LinearLayout; el resto sale de la fábrica común.
         val view: View =
                 when (t.type) {
@@ -251,11 +273,10 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
         host.applyRowStyles(view, t.style, pid)
         if (t.props.isNotEmpty()) host.applyRowProps(view, pid, t.props)
         if (view is TextView && t.staticText != null) view.text = t.staticText
-        for (ev in t.events) wireEvent(view, ev, keyRef)
-        // Binds por campo — cada uno declara los campos que lee, para que
-        // updateFields re-bind SOLO lo que cambió (sin notifyItemChanged:
-        // un tick de texto no es un "item changed" — no anima ni re-corre
-        // binds ajenos como la imagen).
+        for (ev in t.events) wireEvent(view, ev, keyRef, guard)
+        // Binds por campo — cada uno declara los campos que lee: un
+        // list-update re-bind solo los binds que leen campos del patch
+        // (ADR-0060/0062 — vía notifyItemChanged con payload).
         if (view is TextView && (t.textField != null || t.textParts != null)) {
             val deps = if (t.textField != null) setOf(t.textField!!) else t.textExprs!!.toSet()
             binds.add(deps to { fields -> view.text = resolveText(t, fields) })
@@ -284,7 +305,7 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
         if (view is ViewGroup) {
             val gap = (t.style["gap"] as? Number)?.toFloat()?.times(density)?.toInt() ?: 0
             t.children.forEachIndexed { i, c ->
-                val child = inflateRow(c, keyRef, binds)
+                val child = inflateRow(c, keyRef, binds, guard, seq)
                 val lp = childLayoutParams(view, c, i > 0, gap)
                 view.addView(child, lp)
             }
@@ -300,7 +321,7 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
                             else label.textExprs!!.toSet()
                     binds.add(deps to { fields -> view.text = resolveText(label, fields) })
                 }
-                host.applyRowStyles(view, label.style, rowPseudoId(label))
+                host.applyRowStyles(view, label.style, rowPseudoId(seq, label))
             }
         }
         return view
@@ -413,19 +434,26 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
         return sb.toString()
     }
 
-    /** Listeners de la fila: leen la key ligada via `keyRef` (mutable por bind). */
-    private fun wireEvent(view: View, ev: EvSpec, keyRef: Array<String>) {
+    /**
+     * Listeners de la fila: leen la key ligada via `keyRef` (mutable por bind). `guard` suprime el
+     * eco programático: un bind que escribe `isChecked`/`progress` dispara el listener
+     * sincrónicamente — sin guardia cada reciclaje emitiría un change/input espurio hacia la key
+     * nueva (ADR-0062).
+     */
+    private fun wireEvent(view: View, ev: EvSpec, keyRef: Array<String>, guard: BooleanArray) {
         val keyJson = { "{\"key\":${JSONObject.quote(keyRef[0])}}" }
         when (ev.event) {
             "press" -> {
                 view.isClickable = true
                 view.setOnClickListener {
+                    if (guard[0]) return@setOnClickListener
                     host.dispatchRowEvent(ev.handler, "press", keyJson(), ev.continuous)
                     host.scheduleFrame()
                 }
             }
             "change" ->
                     (view as? android.widget.Switch)?.setOnCheckedChangeListener { _, c ->
+                        if (guard[0]) return@setOnCheckedChangeListener
                         host.dispatchRowEvent(
                                 ev.handler,
                                 "change",
@@ -442,6 +470,7 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
                                         progress: Int,
                                         fromUser: Boolean
                                 ) {
+                                    if (guard[0]) return
                                     host.dispatchRowEvent(
                                             ev.handler,
                                             "input",
@@ -465,49 +494,74 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             itemView: View,
             val keyRef: Array<String>,
             /** (campos leídos, aplicador) — deps permiten el rebind parcial. */
-            val binds: List<Pair<Set<String>, (JSONObject) -> Unit>>
+            val binds: List<Pair<Set<String>, (JSONObject) -> Unit>>,
+            /** true mientras corren binds — suprime ecos programáticos de listeners. */
+            val bindGuard: BooleanArray
     ) : RecyclerView.ViewHolder(itemView)
 
     private inner class RowAdapter : RecyclerView.Adapter<RowVH>() {
         var template: TNode? = null
+        /** Parte del viewType — holders de una plantilla previa no se reciclan. */
+        var templateVersion = 0
         var items = mutableListOf<RowItem>()
         private val stableIds = mutableMapOf<String, Long>()
         private var nextStableId = 1L
+
+        /** Índice key→posición mantenido con cada cambio estructural (ADR-0062: update O(1)). */
+        private val keyToIndex = HashMap<String, Int>()
+
+        private var holderSeq = 0
 
         override fun getItemCount() = items.size
 
         override fun getItemId(position: Int): Long =
                 stableIds.getOrPut(items[position].key) { nextStableId++ }
 
+        override fun getItemViewType(position: Int) = templateVersion
+
+        private fun reindex() {
+            keyToIndex.clear()
+            items.forEachIndexed { i, it -> keyToIndex[it.key] = i }
+        }
+
         fun setAll(list: MutableList<RowItem>) {
             items = list
+            // El id por key es estable mientras el item vive; keys que ya
+            // no están en el modelo no conservan id ni índice.
+            val live = list.mapTo(HashSet()) { it.key }
+            stableIds.keys.retainAll(live)
+            reindex()
         }
 
         fun splice(index: Int, removeCount: Int, inserted: List<RowItem>) {
             val i = index.coerceIn(0, items.size)
             val rc = removeCount.coerceIn(0, items.size - i)
             if (rc > 0) {
-                repeat(rc) { items.removeAt(i) }
+                repeat(rc) {
+                    stableIds.remove(items[i].key)
+                    items.removeAt(i)
+                }
                 notifyItemRangeRemoved(i, rc)
             }
             if (inserted.isNotEmpty()) {
                 items.addAll(i, inserted)
                 notifyItemRangeInserted(i, inserted.size)
             }
+            reindex()
         }
 
         fun updateFields(key: String, fields: JSONObject, removedJson: String) {
-            // ADR-0054/0060: patch a nivel campo. El item se mergea
-            // siempre (un bind futuro — reciclaje — lee el estado
-            // completo); `removed` retira campos que el item dejó de
-            // declarar (sin removal el merge conservaría el valor
-            // previo). El rebind visual es quirúrgico: solo los binds
-            // que leen campos del patch y solo si la fila está
-            // materializada. Sin notifyItemChanged — evita el fade
-            // "change" de 250ms y el rebind completo (imagen incluida)
-            // por un tick de texto.
-            val pos = items.indexOfFirst { it.key == key }
-            if (pos < 0) return
+            // ADR-0060/0062: merge del modelo siempre (un bind futuro lee
+            // el estado completo); `removed` retira campos que el item
+            // dejó de declarar. La invalidación es notifyItemChanged con
+            // payload = campos del patch: marca dirty al holder sea cual
+            // sea su estado — attached (rebind parcial por payloads),
+            // scrap/prefetch (rebind al volver). El bind manual por
+            // findViewHolderForAdapterPosition dejaba al holder cacheado
+            // volver con el campo viejo. post() porque notify* durante
+            // layout/scroll lanza IllegalStateException — un like durante
+            // un fling cae dentro de un layout pass.
+            val pos = keyToIndex[key] ?: return
             val merged = items[pos].fields
             val changed = fields.keys().asSequence().toMutableList()
             for (k in changed) merged.put(k, fields.get(k))
@@ -517,9 +571,12 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
                 merged.remove(k)
                 changed.add(k)
             }
-            val vh = recycler.findViewHolderForAdapterPosition(pos) as? RowVH ?: return
-            for ((deps, fn) in vh.binds) {
-                if (deps.any { it in changed }) fn(merged)
+            if (changed.isEmpty()) return
+            recycler.post {
+                // La posición se re-resuelve: un splice posterior en el
+                // mismo batch pudo mover el item antes de este notify.
+                val p = keyToIndex[key] ?: return@post
+                notifyItemChanged(p, changed)
             }
         }
 
@@ -528,29 +585,79 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             val it = items.removeAt(from)
             items.add(to, it)
             notifyItemMoved(from, to)
+            reindex()
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RowVH {
             val t = template ?: throw IllegalStateException("set-list-items antes de template")
             val keyRef = arrayOf("")
+            val guard = booleanArrayOf(false)
             val binds = mutableListOf<Pair<Set<String>, (JSONObject) -> Unit>>()
             // La raíz de la fila ES la itemView — LP explícito con ancho
             // MATCH_PARENT: una view sin params llega al LayoutManager con
             // el default del parent y queda wrap-content (filas más
             // estrechas que el RecyclerView).
-            val root = inflateRow(t, keyRef, binds)
+            val root = inflateRow(t, keyRef, binds, guard, holderSeq++)
             root.layoutParams =
                     RecyclerView.LayoutParams(
                             LayoutParams.MATCH_PARENT,
                             if (rowHeightPx > 0) rowHeightPx else LayoutParams.WRAP_CONTENT
                     )
-            return RowVH(root, keyRef, binds)
+            return RowVH(root, keyRef, binds, guard)
         }
 
         override fun onBindViewHolder(vh: RowVH, position: Int) {
             val item = items[position]
             vh.keyRef[0] = item.key
-            for ((_, fn) in vh.binds) fn(item.fields)
+            vh.bindGuard[0] = true
+            try {
+                for ((_, fn) in vh.binds) fn(item.fields)
+            } finally {
+                vh.bindGuard[0] = false
+            }
+        }
+
+        override fun onBindViewHolder(vh: RowVH, position: Int, payloads: MutableList<Any>) {
+            if (payloads.isEmpty()) {
+                onBindViewHolder(vh, position)
+                return
+            }
+            // Payload = campos del patch (list-update): rebind parcial —
+            // solo binds que leen un campo cambiado. RecyclerView acumula
+            // los payloads de notifies consecutivos en esta lista.
+            val item = items[position]
+            vh.keyRef[0] = item.key
+            val changed = HashSet<String>()
+            for (p in payloads) @Suppress("UNCHECKED_CAST")
+            (p as? List<String>)?.let { changed.addAll(it) }
+            vh.bindGuard[0] = true
+            try {
+                for ((deps, fn) in vh.binds) {
+                    if (deps.any { it in changed }) fn(item.fields)
+                }
+            } finally {
+                vh.bindGuard[0] = false
+            }
+        }
+
+        override fun onViewRecycled(vh: RowVH) {
+            // Estado efímero por instancia (ADR-0062): sin reset una fila
+            // reciclada puede reaparecer pressed/focused o con el ripple
+            // a medio camino. Los campos ligados no se tocan — el rebind
+            // los escribe.
+            resetViewState(vh.itemView)
+        }
+    }
+
+    private fun resetViewState(v: View) {
+        v.isPressed = false
+        v.isSelected = false
+        v.isActivated = false
+        v.isHovered = false
+        v.jumpDrawablesToCurrentState()
+        if (v.hasFocus()) v.clearFocus()
+        (v as? ViewGroup)?.let { g ->
+            for (i in 0 until g.childCount) resetViewState(g.getChildAt(i))
         }
     }
 }
