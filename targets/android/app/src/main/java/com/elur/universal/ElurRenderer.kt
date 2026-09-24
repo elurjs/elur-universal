@@ -1318,6 +1318,12 @@ class ElurRenderer(
                                 // completo de una vez; -1/ausente = sin fling.
                                 fun reportScroll() {
                                     val h = scrollHandlers[id] ?: return
+                                    // U08 — un solo dueño del feed: con una
+                                    // lista nativa dentro el scroll propio
+                                    // es 0 estructural; reportarlo pisaría
+                                    // el y real del RecyclerView.
+                                    val c = if (childCount > 0) getChildAt(0) else null
+                                    if (c?.tag === ElurScrollView.NATIVE_LIST_CHILD) return
                                     val ty = flingTargetY
                                     // CESM: [y, vh, ty] — ty solo viaja en
                                     // ticks de fling (sentinela -1 fuera).
@@ -1366,7 +1372,12 @@ class ElurRenderer(
                                         scheduleFrameCallback()
                                     }
                                 }
-                                viewTreeObserver.addOnScrollChangedListener {
+                                // Scroll propio (U08): solo el desplazamiento
+                                // de ESTE scroll-view reporta — nunca el de
+                                // un hijo (el listener de ViewTreeObserver
+                                // disparaba por scroll ajeno y reportaba
+                                // y=0 encima del feed de la lista nativa).
+                                onOwnScroll = {
                                     bridge.callHandlerWithStringCoalesced(
                                             "onScroll",
                                             scrollY.toString()

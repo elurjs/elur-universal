@@ -125,6 +125,7 @@ let pumpStarted = false;
 // ── Controles ─────────────────────────────────────────────────────────
 
 const burst = () => {
+    log(`BURST tap items=${items.value.length}`);
     batch(() => {
         for (const it of items.value.slice(0, 300)) it.likes.value++;
     });
@@ -132,12 +133,14 @@ const burst = () => {
 };
 const add500 = () => {
     const base = items.value.length;
+    log(`+500 tap items=${base} → ${base + 500}`);
     items.value = items.value.concat(
         Array.from({ length: 500 }, (_, i) => makeItem(base + i)),
     );
 };
 const toggleLive = () => {
     liveOn.value = !liveOn.value;
+    log(`LIVE tap → ${liveOn.value}`);
 };
 
 // ── Router + screens ──────────────────────────────────────────────────
@@ -215,6 +218,7 @@ function feedScreen(ctx: ScreenCtx) {
     // payload mergeado al data del envelope).
     handlers["feedRow"] = (e) => {
         const key = (e as { data?: { key?: string } } | undefined)?.data?.key;
+        log(`feedRow tap key=${String(key)}`);
         if (key !== undefined) void ctx.router.push(`/item/${key}`);
     };
     // ADR-0054: policy "native" + filas template → en Android el

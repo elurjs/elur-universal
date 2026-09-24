@@ -77,6 +77,17 @@ static void log_js_exception(JSContext *ctx, JSValueConst val,
   const char *err = JS_ToCString(ctx, exc);
   LOGE("%s: %s", what, err ? err : "unknown");
   JS_FreeCString(ctx, err);
+  // Diagnóstico: un `throw <no-Error>` (p.ej. null bajo OOM — QuickJS no
+  // puede alocar el objeto Error) imprime el valor sin stack; un Error
+  // real además vuelca su traza para localizar el sitio del fallo.
+  if (JS_IsObject(exc)) {
+    JSValue stack = JS_GetPropertyStr(ctx, exc, "stack");
+    const char *s = JS_ToCString(ctx, stack);
+    if (s)
+      LOGE("%s stack: %s", what, s);
+    JS_FreeCString(ctx, s);
+    JS_FreeValue(ctx, stack);
+  }
   JS_FreeValue(ctx, exc);
   JS_FreeValue(ctx, val);
 }
@@ -217,6 +228,19 @@ static JSValue js_elur_flush_ops(JSContext *ctx, JSValueConst this_val,
   elurEncodeFrameQjs(ctx, frame, argv[1], w);
   elurYogaObserveAndLayoutQjs(ctx, argv[1], w);
   send_binary_to_kotlin(w.bytes.data(), w.bytes.size());
+  // Las lecturas JS del walker (JS_ToCString/JS_GetProperty*) pueden
+  // armar una excepción sin propagarla (p.ej. OOM al convertir): si se
+  // deja armada, el próximo JS_Call falla con un error ajeno. Se drena
+  // y se reporta — el frame ya se envió, el error es diagnóstico.
+  {
+    JSValue exc = JS_GetException(ctx);
+    if (!JS_IsNull(exc) && !JS_IsUndefined(exc) && !JS_IsUninitialized(exc)) {
+      const char *s = JS_ToCString(ctx, exc);
+      LOGE("flushOps encode: excepción armada drenada: %s", s ? s : "unknown");
+      JS_FreeCString(ctx, s);
+    }
+    JS_FreeValue(ctx, exc);
+  }
   return JS_UNDEFINED;
 }
 
@@ -344,7 +368,11 @@ extern "C" JNIEXPORT void JNICALL Java_com_elur_universal_ElurBridge_nativeInit(
     LOGE("Failed to create JSRuntime");
     return;
   }
-  JS_SetMemoryLimit(g_rt, 8 * 1024 * 1024);
+  // Techo del heap JS: acotado para detectar fugas desbocadas, pero
+  // suficiente para apps reales — 8 MiB (heredado del tracer-bullet)
+  // se agotaba con ~1.5k items × fields signal (InternalError: out of
+  // memory en _notify → commit abortado a mitad → modelo≠adapter).
+  JS_SetMemoryLimit(g_rt, 64 * 1024 * 1024);
   JS_SetMaxStackSize(g_rt, 2 * 1024 * 1024);
 
   g_ctx = JS_NewContext(g_rt);

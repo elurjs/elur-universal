@@ -21,6 +21,19 @@ class ElurScrollView(context: Context) : ScrollView(context) {
     var flingTargetY: Int = -1
         private set
 
+    /**
+     * Scroll PROPIO del widget (U08): el renderer lo cablea por nodo.
+     * `ViewTreeObserver.addOnScrollChangedListener` no sirve — dispara por el scroll de CUALQUIER
+     * vista del árbol (un RecyclerView hijo hacía que el scroll-view reportara y=0 encima del feed
+     * real).
+     */
+    var onOwnScroll: (() -> Unit)? = null
+
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        if (t != oldt) onOwnScroll?.invoke()
+    }
+
     private val probeScroller = OverScroller(context)
 
     override fun fling(velocityY: Int) {

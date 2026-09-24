@@ -38,6 +38,13 @@ static std::string jsonStringify(JSContext *ctx, JSValueConst v) {
   JSValue json = JS_GetPropertyStr(ctx, global, "JSON");
   JSValue stringify = JS_GetPropertyStr(ctx, json, "stringify");
   JSValue r = JS_Call(ctx, stringify, json, 1, &v);
+  // stringify puede lanzar (circular, BigInt, OOM): la excepción queda
+  // armada en el runtime aunque devolvamos "" — consumirla aquí o
+  // contamina el siguiente JS_Call con un error ajeno y tardío.
+  if (JS_IsException(r)) {
+    JSValue exc = JS_GetException(ctx);
+    JS_FreeValue(ctx, exc);
+  }
   const char *s = JS_IsString(r) ? JS_ToCString(ctx, r) : nullptr;
   std::string out = s ? s : "";
   JS_FreeCString(ctx, s);
