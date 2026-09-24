@@ -1791,9 +1791,30 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
 
     // Render pass: walk del IR. Los effects se registran y emiten,
     // pero NO flushean. El llamador llama flush() al final.
-    const rootId = options.ir.root
-        ? renderNode(options.ir.root, undefined, 0, ctx)
-        : -1;
+    // U10 — rollback si el walk lanza: un render parcial dejaba
+    // suscripciones vivas (emitiendo ops tras el fallo), handlers de
+    // filas factory en el registry y views huérfanas en el backend.
+    // Se emite delete-node postorder por lo creado y se dispone el
+    // scope raíz — el estado vuelve al baseline de antes de la llamada.
+    let rootId = -1;
+    try {
+        rootId = options.ir.root
+            ? renderNode(options.ir.root, undefined, 0, ctx)
+            : -1;
+    } catch (e) {
+        for (const child of [...ctx.rootScope.childScopes]) {
+            if (child.nodeId !== undefined) destroySubtree(child.nodeId, ctx);
+        }
+        ctx.rootScope.dispose();
+        ctx.nodeScope.clear();
+        ctx.nodeParents.clear();
+        ctx.nodeHandlers.clear();
+        ctx.nodeIrIds.clear();
+        ctx.listState.clear();
+        ctx.bindDisposes.clear();
+        ctx.workletAnims.clear();
+        throw e;
+    }
 
     return {
         idMap: ctx.idMap,

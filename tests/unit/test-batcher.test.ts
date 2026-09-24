@@ -82,18 +82,24 @@ describe("coalescer web — orden estable (F13/R2.1)", () => {
                 if (!coalesced) app.flush();   // flush por op = secuencial
             }
             app.flush();
-            app.destroy();
-            return c;
+            return { c, destroy: () => app.destroy() };
         };
 
         const seq = run(false);
         const coal = run(true);
-        expect(coal.innerHTML).toBe(seq.innerHTML);
-        expect(coal.querySelector("span")!.textContent).toBe("final");
+        try {
+            expect(coal.c.innerHTML).toBe(seq.c.innerHTML);
+            expect(coal.c.querySelector("span")!.textContent).toBe("final");
 
-        coal.querySelector("a")!.dispatchEvent(
-            new MouseEvent("click", { bubbles: true }));
-        expect(spy).toHaveBeenCalled();
+            // U10: dispatch ANTES de destroy — tras el teardown los
+            // listeners DOM están retirados explícitamente.
+            coal.c.querySelector("a")!.dispatchEvent(
+                new MouseEvent("click", { bubbles: true }));
+            expect(spy).toHaveBeenCalled();
+        } finally {
+            seq.destroy();
+            coal.destroy();
+        }
     });
 
     it("updates del mismo nodo coalescean solo dentro de su segmento", () => {

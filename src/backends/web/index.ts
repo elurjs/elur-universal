@@ -107,7 +107,22 @@ export function renderIR(options: RenderOptions) {
             // backend destruido.
             reconciler.dispose();
             batcher.destroy();
+            // U10: innerHTML solo retira el DOM — un elemento detachado
+            // retenido por referencia seguía despachando (el listener es
+            // una closure que captura el handler). Quitar los listeners
+            // DOM explícitamente antes de vaciar los índices.
+            for (const [id, perNode] of listeners) {
+                const el = elementMap.get(id);
+                if (el) {
+                    for (const entry of perNode.values()) {
+                        el.removeEventListener(
+                            entry.domEvent, entry.fn as EventListener);
+                    }
+                }
+            }
             container.innerHTML = "";
+            listeners.clear();
+            elementMap.clear();
         },
         batcher,
         elementMap,
@@ -133,7 +148,23 @@ export function createWebApplier(
         emit: (op: DisplayOp) => batcher.emit(op),
         flush: () => batcher.flushSync(),
         elementMap,
-        destroy: () => batcher.destroy(),
+        destroy: () => {
+            batcher.destroy();
+            // U10: teardown explícito — los listeners DOM son closures
+            // vivas sobre elementos detachados; un elemento retenido
+            // seguiría despachando tras el destroy.
+            for (const [id, perNode] of listeners) {
+                const el = elementMap.get(id);
+                if (el) {
+                    for (const entry of perNode.values()) {
+                        el.removeEventListener(
+                            entry.domEvent, entry.fn as EventListener);
+                    }
+                }
+            }
+            listeners.clear();
+            elementMap.clear();
+        },
     };
 }
 

@@ -195,6 +195,10 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
                 delete pending[+id];
                 slot.reject(moduleError("ERESET", "[native] runtime reiniciado"));
             }
+            // U10: los listeners son closures de la sesión muerta — sin
+            // vaciarlos, dispatchEvent post-reset invoca código de la
+            // runtime anterior.
+            for (const key in listeners) delete listeners[key];
         },
     };
 }

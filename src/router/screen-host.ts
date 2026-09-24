@@ -241,11 +241,25 @@ export function createScreenHost(opts: {
             restored: router.restoredState.value ?? undefined,
             onCleanup: (fn) => { entryCleanups.push(fn); },
         };
-        let uiResult = (await factory(ctx)) as UIResult;
+        // U10 — montaje con commit/rollback: cada fase que corre con
+        // recursos adquiridos (cleanups del factory, handlers mergeados)
+        // revierte al fallar la siguiente. Sin esto, un throw dejaba
+        // handlers registrados y suscripciones vivas emitiendo ops tras
+        // el dispose del host.
+        let uiResult: UIResult;
+        try {
+            uiResult = (await factory(ctx)) as UIResult;
+        } catch (e) {
+            try { runEntryCleanups(); } catch (ce) { reportError(ce, entry); }
+            throw e;
+        }
         if (closed) { runEntryCleanups(); return null; }
         // Página no-universal (ElurTemplate de kit u otro retorno):
-        // no hay IR que reconciliar — el host decide qué hacer.
+        // no hay IR que reconciliar — el host decide qué hacer. La
+        // delegación tampoco retiene cleanups: el factory corrió pero
+        // nada quedó montado para poseerlos.
         if (typeof uiResult?.document?.root?.type !== "string") {
+            runEntryCleanups();
             opts.onDelegate?.(entry);
             return null;
         }
@@ -260,13 +274,18 @@ export function createScreenHost(opts: {
                 "[screen-host] meta.layouts requiere opts.importer " +
                 "(los motores embebidos no soportan import() dinámico)");
         });
-        for (let i = layoutPaths.length - 1; i >= 0; i--) {
-            const lmod = (await imp(layoutPaths[i])) as {
-                default?: (p: { children: UIResult; data?: unknown }) => UIResult;
-            };
-            if (lmod.default) {
-                uiResult = lmod.default({ children: uiResult, data: entryData });
+        try {
+            for (let i = layoutPaths.length - 1; i >= 0; i--) {
+                const lmod = (await imp(layoutPaths[i])) as {
+                    default?: (p: { children: UIResult; data?: unknown }) => UIResult;
+                };
+                if (lmod.default) {
+                    uiResult = lmod.default({ children: uiResult, data: entryData });
+                }
             }
+        } catch (e) {
+            try { runEntryCleanups(); } catch (ce) { reportError(ce, entry); }
+            throw e;
         }
         if (closed) { runEntryCleanups(); return null; }
         // Handlers de la pantalla al registry global (nombres únicos: hN
@@ -276,17 +295,26 @@ export function createScreenHost(opts: {
 
         // ids prefijados por entry: los ids user-authored ("root") se
         // repiten entre pantallas y no pueden colisionar en el map compartido.
-        const reconciler = createReconciler({
-            ir: uiResult.document,
-            signals: uiResult.signals,
-            emit,
-            idMap,
-            idPrefix: entry.id + ":",
-            handlers,
-            keyFns: uiResult.keyFns,
-            factories: uiResult.factories,
-            nativeList: opts.nativeList,
-        });
+        let reconciler;
+        try {
+            reconciler = createReconciler({
+                ir: uiResult.document,
+                signals: uiResult.signals,
+                emit,
+                idMap,
+                idPrefix: entry.id + ":",
+                handlers,
+                keyFns: uiResult.keyFns,
+                factories: uiResult.factories,
+                nativeList: opts.nativeList,
+            });
+        } catch (e) {
+            // Rollback del merge de handlers (el reconciler ya revirtió
+            // su render parcial internamente — U10) + cleanups.
+            for (const n of handlerNames) delete handlers[n];
+            try { runEntryCleanups(); } catch (ce) { reportError(ce, entry); }
+            throw e;
+        }
         // Cleanups del factory → scope raíz del reconciler: mueren con la
         // entry (destroy/dispose), sin depender de que el diff los toque.
         for (const fn of entryCleanups) reconciler.onDispose(fn);

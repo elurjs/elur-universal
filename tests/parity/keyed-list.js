@@ -210,12 +210,62 @@ function test_duplicate_keys_first_wins() {
 print("=== F04 — keyed diff + texto compuesto (QuickJS/Hermes) ===");
 print("");
 
+// U10 — rollback de montaje: throw a mitad del render (binding vivo
+// antes de una factory de lista ausente) → delete-node por lo creado,
+// suscripciones muertas, cero ops al mutar signals después.
+function test_mount_rollback() {
+    var sig = signal("a");
+    var items = signal([{ id: "k0", label: "x" }]);
+    var doc = {
+        irVersion: 9,
+        root: {
+            id: "root", type: "column",
+            children: [
+                {
+                    id: "t", type: "text",
+                    text: { binding: { kind: "signal", signal: "sig" }, initial: "" },
+                },
+                {
+                    id: "l", type: "column",
+                    list: {
+                        items: { kind: "signal", signal: "items" },
+                        keyFn: "itemKey",
+                        renderItem: "missingFactory",
+                    },
+                },
+            ],
+        },
+        handlers: {},
+    };
+    var batcher = createBatcher();
+    var threw = false;
+    try {
+        createReconciler({
+            ir: doc, signals: { sig: sig, items: items },
+            emit: batcher.emit,
+            keyFns: { itemKey: itemKey }, factories: {}, handlers: {},
+        });
+    } catch (e) {
+        threw = /sin factory/.test(String(e && e.message || e));
+    }
+    assert(threw, "render con factory ausente lanza");
+    var creates = batcher.count("create-node");
+    var deletes = batcher.count("delete-node");
+    assert(creates > 0, "render parcial emitió creates");
+    assertEq(deletes, creates, "rollback: delete-node por cada create-node");
+    batcher.clear();
+    sig.value = "b";
+    items.value = [{ id: "k9", label: "z" }];
+    assertEq(batcher.ops.length, 0, "rollback: cero ops al mutar signals tras el fallo");
+}
+
 test_rotation_minimal_move();
 test_same_key_new_data_refresh();
 test_remove_no_spurious_moves();
 test_composed_text_single_op_per_batch();
 test_no_ops_to_destroyed_ids();
 test_duplicate_keys_first_wins();
+test_mount_rollback();
 
 for (var i = 0; i < results.length; i++) print(results[i]);
 print("");

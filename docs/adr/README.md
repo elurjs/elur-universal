@@ -57,3 +57,4 @@ maestro §A.3.1.
 | ADR-0055 | CESM: CrossEngineSharedMemory, núcleo mínimo para worklets | Aceptado (implementado) |
 | ADR-0056 | Lista: dos ejes ortogonales — `renderPolicy` (superficie) vs `list.materialization` (propietario de ventana) — IR v9 | Aceptado (implementado) |
 | ADR-0057 | Pool estructural: firma de reciclaje por keys aplicadas + op `reset-node` (U03, DL_ABI v7) | Aceptado (implementado) |
+| ADR-0058 | Scope provisional de montaje con commit/rollback — reconciler transaccional + teardown explícito (U10) | Aceptado (implementado) |
