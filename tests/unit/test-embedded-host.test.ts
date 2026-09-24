@@ -119,7 +119,7 @@ describe("R2.4/R2.5 — outbound: latest-wins continuo + cota + métricas", () =
         expect(host.metrics().coalescedOps).toBe(0);
     });
 
-    it("cota: overflow hace commit anticipado — jamás se descarta estado", () => {
+    it("cota: emit nunca publica por cuenta — commit único en la frontera (U09)", () => {
         const bridge = makeBridge();
         const host = createEmbeddedHost({});
         for (let i = 0; i < 9000; i++) {
@@ -127,9 +127,11 @@ describe("R2.4/R2.5 — outbound: latest-wins continuo + cota + métricas", () =
         }
         const m = host.metrics();
         expect(m.droppedContinuous).toBe(0);
-        // 8192 salieron en un commit anticipado; el resto sigue pendiente
+        // U09: sin overflow-flush — las 9000 ops esperan la frontera de
+        // frame (un lote estructural nunca se publica a medias).
         const sent = bridge.flushCalls.reduce((n, c) => n + c.ops.length, 0);
-        expect(sent + m.depth).toBe(9000);
+        expect(sent).toBe(0);
+        expect(m.depth).toBe(9000);
         bridge.fireFrame();
         const all = bridge.flushCalls.flatMap((c) => c.ops);
         const last = new Map<number, string>();
@@ -191,6 +193,103 @@ describe("R2.4/R2.5 — outbound: latest-wins continuo + cota + métricas", () =
         const last = bridge.flushCalls[bridge.flushCalls.length - 1]!;
         expect(last.ops).toEqual([{ op: "update-text", id: 1, value: "last" }]);
         expect(host.metrics().depth).toBe(0);
+    });
+
+    it("U09: overflow no elude MAX_IN_FLIGHT — stall sostenido + convergencia", () => {
+        const bridge = makeBridge();
+        const host = createEmbeddedHost({});
+        const ack = (n: number) =>
+            (globalThis as { __elurCallHandlerWithString?: (n: string, v: string) => void })
+                .__elurCallHandlerWithString!("__elur_commit_ack", String(n));
+
+        host.emit({ op: "update-text", id: 1, value: "a" });
+        bridge.fireFrame();
+        ack(1);
+        // MAX_IN_FLIGHT commits sin confirmar → stall
+        for (let i = 0; i < 4; i++) {
+            host.emit({ op: "update-text", id: 1, value: `b${i}` });
+            bridge.fireFrame();
+        }
+        expect(host.metrics().pendingAcks).toBe(4);
+        const sentSoFar = bridge.flushCalls.length;
+
+        // La ráfaga que antes disparaba el escape de overflow (8192)
+        // ahora se queda en cola — el consumidor detenido no recibe nada.
+        for (let i = 0; i < 9000; i++) {
+            host.emit({ op: "update-text", id: i + 1000, value: `v${i}` });
+        }
+        bridge.fireFrame();
+        expect(host.metrics().pendingAcks).toBe(4);
+        expect(bridge.flushCalls.length).toBe(sentSoFar);
+
+        // El ack libera: un solo commit converge al estado exacto.
+        ack(2);
+        expect(bridge.flushCalls.length).toBe(sentSoFar + 1);
+        const last = bridge.flushCalls[bridge.flushCalls.length - 1]!;
+        expect(last.ops.length).toBe(9000);
+        expect(host.metrics().depth).toBe(0);
+    });
+
+    it("U09: cota dura → fallo explícito (closing), no cola ilimitada", () => {
+        const bridge = makeBridge();
+        const host = createEmbeddedHost({});
+        // Sin acks ni frames el productor corre libre hasta la cota dura.
+        for (let i = 0; i < 65536; i++) {
+            host.emit({ op: "update-text", id: i + 1000, value: `v${i}` });
+        }
+        expect(host.state()).toBe("closing");
+        expect(host.metrics().overflowFailed).toBe(1);
+        // Trabajo posterior: descartado y contado — nunca toca el bridge.
+        host.emit({ op: "update-text", id: 1, value: "x" });
+        expect(host.metrics().droppedAfterClose).toBe(1);
+        bridge.fireFrame();
+        expect(bridge.flushCalls.length).toBe(0);
+    });
+
+    it("U09: list-update se fusiona por (id,key) — fields latest + removed ∪", () => {
+        const bridge = makeBridge();
+        const host = createEmbeddedHost({});
+        host.emit({
+            op: "list-update", id: 7, key: "k1",
+            fields: { likes: 1, img: "a" }, removed: ["tmp"],
+        } as unknown as DisplayOp);
+        host.emit({
+            op: "list-update", id: 7, key: "k1",
+            fields: { likes: 2, tmp: "b" }, removed: ["img"],
+        } as unknown as DisplayOp);
+        // Otra key del mismo list no se fusiona
+        host.emit({
+            op: "list-update", id: 7, key: "k2",
+            fields: { likes: 9 }, removed: [],
+        } as unknown as DisplayOp);
+        bridge.fireFrame();
+        const ops = bridge.flushCalls[0].ops;
+        expect(ops).toHaveLength(2);
+        // likes latest=2; tmp re-añadido sale de removed; img queda.
+        expect(ops[0]).toEqual({
+            op: "list-update", id: 7, key: "k1",
+            fields: { likes: 2, img: "a", tmp: "b" }, removed: ["img"],
+        });
+        expect(host.metrics().coalescedOps).toBe(1);
+    });
+
+    it("U09: list-update no se fusiona a través de un splice (barrera)", () => {
+        const bridge = makeBridge();
+        const host = createEmbeddedHost({});
+        host.emit({
+            op: "list-update", id: 7, key: "k1",
+            fields: { likes: 1 }, removed: [],
+        } as unknown as DisplayOp);
+        host.emit({
+            op: "list-splice", id: 7, index: 0, removeCount: 0, items: [],
+        } as unknown as DisplayOp);
+        host.emit({
+            op: "list-update", id: 7, key: "k1",
+            fields: { likes: 2 }, removed: [],
+        } as unknown as DisplayOp);
+        bridge.fireFrame();
+        expect(bridge.flushCalls[0].ops).toHaveLength(3);
+        expect(host.metrics().coalescedOps).toBe(0);
     });
 
     it("__elur_commit_ack actualiza pendingAcks (R2.3)", () => {

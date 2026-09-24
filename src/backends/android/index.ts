@@ -148,6 +148,8 @@ export interface EmbeddedHost {
         deferredByAck: number;
         /** Ops/eventos llegados tras close() — se descartan, se cuentan. */
         droppedAfterClose: number;
+        /** U09: desbordes de la cota dura — sesión pasó a closing. */
+        overflowFailed: number;
     };
     /**
      * R7.3 — descriptor del contrato que este runtime publica: el host
@@ -166,14 +168,16 @@ export interface EmbeddedHost {
     modules: ModuleRuntime;
 }
 
-/** Cota del lane outbound (R2.4/V04): al alcanzarla se hace commit
- *  anticipado — NUNCA se descarta una op (update-* es estado final,
- *  no una muestra prescindible). */
-const MAX_PENDING = 8192;
+/** Cota dura del lane outbound (U09): emit() nunca publica por cuenta —
+ *  el único punto de admisión es flush() en la frontera de frame o ack.
+ *  Un productor que excede la cota con el consumidor detenido falla
+ *  explícito (sesión closing): ni cola ilimitada ni descarte del estado
+ *  final ni lotes estructurales publicados a medias por un número
+ *  mágico. */
+const HARD_PENDING = 65536;
 /** Commits en vuelo sin ack tolerados (V04): por encima el lane difiere
  *  el flush al próximo ack — el runnable queue del host no crece sin
- *  límite. Solo aplica si el host demostró soportar acks; el escape por
- *  overflow (MAX_PENDING) impide deadlock si los acks se detienen. */
+ *  límite. Solo aplica si el host demostró soportar acks. */
 const MAX_IN_FLIGHT = 4;
 
 /** Ops coalescibles por (op,id): valores continuos — style/props/text.
@@ -187,6 +191,12 @@ function mergeableKey(op: DisplayOp): string | undefined {
         case "update-props":
         case "update-platform-view-props":
             return `${op.op}:${id}`;
+        case "list-update": {
+            // U09: dos patches al mismo item en un frame se fusionan —
+            // fields latest-wins por campo, removed ∪ menos reañadidos.
+            const key = (op as { key?: string }).key;
+            return key === undefined ? undefined : `${op.op}:${id}:${key}`;
+        }
         default:
             return undefined;
     }
@@ -200,6 +210,18 @@ function mergeInto(prev: DisplayOp, next: DisplayOp): void {
     } else if (next.op === "update-style") {
         const p = prev as { style?: Record<string, unknown> };
         p.style = Object.assign(p.style ?? {}, (next as { style?: object }).style);
+    } else if (next.op === "list-update") {
+        // Semántica de patch secuencial: fields del nuevo ganan por
+        // campo; un campo re-añadido por el patch nuevo sale de removed.
+        const p = prev as { fields?: Record<string, unknown>; removed?: string[] };
+        const n = next as { fields?: Record<string, unknown>; removed?: string[] };
+        p.fields = Object.assign(p.fields ?? {}, n.fields);
+        if (n.removed?.length || p.removed?.length) {
+            const rem = new Set(p.removed ?? []);
+            for (const r of n.removed ?? []) rem.add(r);
+            for (const f of Object.keys(n.fields ?? {})) rem.delete(f);
+            p.removed = [...rem];
+        }
     } else {
         const p = prev as { changedProps?: Record<string, unknown> };
         p.changedProps = Object.assign(
@@ -240,6 +262,7 @@ export function createEmbeddedHost(
     let maxDepth = 0;
     let deferredByAck = 0;                         // frames diferidos por stall
     let droppedAfterClose = 0;                     // trabajo tardío tras close
+    let overflowFailed = 0;                        // desbordes HARD_PENDING → closing
     let sessionState: SessionState = "init";
 
     const bridge = (): NativeBridge | undefined =>
@@ -290,13 +313,24 @@ export function createEmbeddedHost(
                 barrier = pending.length;  // esta op es barrera de merge
             }
             emittedOps++;
-            // Overflow (V04): commit anticipado en vez de descartar — la
-            // op ya está dentro; el estado final no se pierde jamás.
-            if (pending.length >= MAX_PENDING) {
-                flushScheduled = false;
-                host.flush();
-            }
             if (pending.length > maxDepth) maxDepth = pending.length;
+            // U09: emit nunca publica por cuenta — el commit anticipado
+            // por overflow partía lotes estructurales a mitad y eludía
+            // MAX_IN_FLIGHT (consumidor detenido seguía recibiendo
+            // commits). La cota dura falla explícito: sesión closing.
+            if (pending.length >= HARD_PENDING) {
+                overflowFailed++;
+                pending = [];
+                pendingKeys.clear();
+                barrier = 0;
+                flushScheduled = false;
+                sessionState = "closing";
+                console.error(
+                    "[elur] outbound lane overflow — sesión cerrada " +
+                    "(productor excedió la cota con consumidor detenido)",
+                );
+                return;
+            }
             // CONTRATO F02: el commit ocurre en la frontera de frame —
             // requestFrame postea un callback de Choreographer (__elur_frame)
             // y todas las ops acumuladas viajan en UN flush por frame.
@@ -318,6 +352,15 @@ export function createEmbeddedHost(
         },
         flush() {
             if (pending.length === 0) return;
+            // U09: único punto de admisión — frame cb, pull nativo,
+            // resume y ack convergen aquí. Con MAX_IN_FLIGHT commits sin
+            // confirmar se difiere al próximo ack (créditos desde ready);
+            // el consumer detenido deja de recibir commits y la cola se
+            // acota por HARD_PENDING en emit().
+            if (ackSeen && frame - lastAcked >= MAX_IN_FLIGHT) {
+                deferredByAck++;
+                return;
+            }
             frame++;
             const ops = pending;
             pending = [];
@@ -390,18 +433,9 @@ export function createEmbeddedHost(
                 const now = Date.now();
                 for (const cb of cbs) cb(now);
                 flushScheduled = false;
-                // V04 — backpressure por ack: con MAX_IN_FLIGHT commits
-                // sin confirmar se difiere el flush al próximo ack (el
-                // runnable queue del host no crece). El escape lo pone
-                // el overflow de emit() (MAX_PENDING) — jamás se pierde
-                // una op. Hosts sin acks nunca activan el defer.
-                const stalled =
-                    ackSeen && frame - lastAcked >= MAX_IN_FLIGHT;
-                if (stalled && pending.length < MAX_PENDING) {
-                    deferredByAck++;
-                } else {
-                    host.flush();
-                }
+                // V04/U09: la admisión vive en flush() — el stall de
+                // acks difiere aquí; un host sin acks nunca difiere.
+                host.flush();
                 return;
             }
             const fn = handlers[handlerName];
@@ -467,6 +501,7 @@ export function createEmbeddedHost(
             emittedOps,
             deferredByAck,
             droppedAfterClose,
+            overflowFailed,
         }),
         versions: () => {
             const b = bridge();
