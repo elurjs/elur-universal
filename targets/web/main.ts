@@ -8,9 +8,13 @@ import { createApp } from "../../examples/app";
 
 const app: AppResult = createApp();
 const container = document.getElementById("root")!;
+// Registry compartido: los handlers de nivel app (feedRow, etc.) viven
+// en app.handlers — un registry nuevo aquí los descartaría y los taps
+// no despacharían (U04). Mismo patrón que targets/android/entry.ts.
+const handlers: Record<string, (e?: unknown) => void> =
+    "handlers" in app ? app.handlers : {};
 
 if ("router" in app) {
-    const handlers: Record<string, (e?: unknown) => void> = {};
     const applier = createWebApplier(container, handlers);
     const host = createScreenHost({
         router: app.router,
@@ -44,7 +48,7 @@ if ("router" in app) {
         container,
         ir: app.document,
         signals: app.signals,
-        handlers: app.handlers,
+        handlers,
         keyFns: app.keyFns,
         factories: app.factories,
     });
