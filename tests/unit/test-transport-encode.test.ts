@@ -72,6 +72,7 @@ describe("encodeDisplayList (ABI v5)", () => {
             { op: "create-platform-view", id: 4, module: "web", view: "webview", props: { url: "x" } },
             { op: "update-platform-view-props", id: 4, changedProps: { url: "y" } },
             { op: "set-platform-view-visible", id: 4, visible: true },
+            { op: "reset-node", id: 6 },   // ABI v7 (ADR-0057)
         ];
         const buf = encodeDisplayList({ frame: 3, ops });
         const r = makeReader(buf);
@@ -124,6 +125,7 @@ describe("encodeDisplayList (ABI v5)", () => {
         expect(r.u8()).toBe(15); expect(r.i32()).toBe(4);
         expect(JSON.parse(r.str32())).toEqual({ url: "y" });
         expect(r.u8()).toBe(16); expect(r.i32()).toBe(4); expect(r.u8()).toBe(1);
+        expect(r.u8()).toBe(23); expect(r.i32()).toBe(6);   // reset-node
 
         expect(r.pos).toBe(buf.byteLength); // consumo exacto
     });

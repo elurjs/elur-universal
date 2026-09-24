@@ -1295,18 +1295,63 @@ function renderListNative(
     });
 }
 
-/** Estructura capturada de una fila: ids nativos + tipos en orden DFS.
- *  El pool estructural (ADR-0033) la usa para reciclar el subárbol de
- *  views de una fila detachada sobre un item distinto — el patrón de
- *  reciclaje por tipo de FlashList/RecyclerView adaptado al modelo
- *  keyed: las views no se recrean, solo se re-bindean signals y handlers. */
-type RowStruct = { ids: number[]; types: string[] };
+/** Estructura capturada de una fila: ids nativos + firma por nodo en
+ *  orden DFS. El pool estructural (ADR-0033) la usa para reciclar el
+ *  subárbol de views de una fila detachada sobre un item distinto — el
+ *  patrón de reciclaje por tipo de FlashList/RecyclerView adaptado al
+ *  modelo keyed: las views no se recrean, solo se re-bindean signals y
+ *  handlers.
+ *  ADR-0057 (U03): la firma incluye TODAS las claves que el render aplica
+ *  sobre la view — style, props, eventos y presencia de text. Reciclar
+ *  exige firmas idénticas por posición: todo estado declarado se
+ *  re-emite en el rebind y nada declarado puede quedar stale. Filas con
+ *  la misma forma de tipos pero keys aplicadas distintas (A con
+ *  `press`/`bg`, B sin ellos) no son compatibles: se destruyen, no se
+ *  reciclan. El estado efímero (foco, selección, checked, scroll,
+ *  animaciones) lo limpia la op `reset-node` emitida por nodo. */
+type RowStruct = { ids: number[]; sigs: string[] };
 
-/** Tipos del subárbol IR en orden DFS preorder — mismo orden que los
- *  create-node emitidos por renderNode. */
-function collectRowTypes(node: IRNode, out: string[]): void {
-    out.push(node.type);
-    if (node.children) for (const c of node.children) collectRowTypes(c, out);
+/** Firma de un nodo para compatibilidad de reciclaje: tipo + keys que el
+ *  render APLICA realmente. Un binding `{kind:"signal"}` cuyo signal no
+ *  resuelve en `signals` no emite nada — no cuenta como aplicada (dos
+ *  items con campos distintos producen firmas distintas aunque el IR
+ *  del template sea el mismo). */
+function rowNodeSig(node: IRNode, signals: Record<string, unknown>): string {
+    const pick = (obj: Record<string, unknown> | undefined): string => {
+        if (!obj) return "";
+        const keys: string[] = [];
+        for (const k of Object.keys(obj)) {
+            const v = obj[k] as { kind?: string; signal?: string } | null;
+            if (v && typeof v === "object" && v.kind === "signal") {
+                if (v.signal && signals[v.signal] !== undefined) keys.push(k);
+            } else {
+                keys.push(k);
+            }
+        }
+        return keys.sort().join(",");
+    };
+    return node.type +
+        "|s:" + pick(node.style as Record<string, unknown> | undefined) +
+        "|p:" + pick(node.props) +
+        "|e:" + (node.events ? Object.keys(node.events).sort().join(",") : "") +
+        (node.text !== undefined ? "|t" : "");
+}
+
+/** Firmas del subárbol IR en orden DFS preorder — mismo orden que los
+ *  create-node emitidos por renderNode. Una `list` o `platform-view`
+ *  dentro de la fila la hace no reciclable (devuelve false): la primera
+ *  posee su propio estado de ventana y la segunda es un widget opaco. */
+function collectRowSigs(
+    node: IRNode, signals: Record<string, unknown>, out: string[],
+): boolean {
+    if (node.type === "list" || node.type === "platform-view") return false;
+    out.push(rowNodeSig(node, signals));
+    if (node.children) {
+        for (const c of node.children) {
+            if (!collectRowSigs(c, signals, out)) return false;
+        }
+    }
+    return true;
 }
 
 /** Renderiza un item de lista. Dos modos (ADR-0014):
@@ -1375,20 +1420,21 @@ function renderListItem(
         root = template;
     }
 
-    // Decisión de reciclaje: el IR nuevo debe tener la MISMA estructura
-    // de tipos que la fila aparcada (mismo template ⇒ mismo árbol; el
-    // check defiende contra condicionales por item).
+    // Decisión de reciclaje (ADR-0057): la fila aparcada sirve solo si
+    // la firma por nodo — tipo + keys que el render aplica — coincide
+    // EXACTAMENTE. Todo lo declarado se re-emite en el rebind, así nada
+    // puede quedar stale. Misma forma de tipos con keys distintas (A con
+    // press/bg → B sin ellos) no es compatible: destroy, no recycle.
+    // Una list/platform-view dentro de la fila la hace no reciclable.
+    const newSigs: string[] = [];
+    const shapeOk = collectRowSigs(root, ctx.signals, newSigs);
     let remapIds: number[] | undefined;
-    if (recycle) {
-        const types: string[] = [];
-        collectRowTypes(root, types);
-        if (types.length === recycle.types.length) {
-            let same = true;
-            for (let i = 0; i < types.length; i++) {
-                if (types[i] !== recycle.types[i]) { same = false; break; }
-            }
-            if (same) remapIds = recycle.ids;
+    if (recycle && shapeOk && newSigs.length === recycle.sigs.length) {
+        let same = true;
+        for (let i = 0; i < newSigs.length; i++) {
+            if (newSigs[i] !== recycle.sigs[i]) { same = false; break; }
         }
+        if (same) remapIds = recycle.ids;
     }
 
     let struct: RowStruct | undefined;
@@ -1414,6 +1460,10 @@ function renderListItem(
                 const wa = ctx.workletAnims.get(nid);
                 if (wa) { wa.cancel(); ctx.workletAnims.delete(nid); }
             }
+            // ADR-0057 (U03): el estado efímero es por item, no por
+            // holder — reset-node limpia foco/selección/checked/scroll/
+            // animaciones antes de re-emitir los bindings del item nuevo.
+            for (const nid of remapIds) ctx.emit({ op: "reset-node", id: nid });
             ctx.remapIds = remapIds;
             ctx.remapPos = 0;
             try {
@@ -1430,23 +1480,12 @@ function renderListItem(
             if (old && ctx.handlers) for (const n of old) delete ctx.handlers[n];
             struct = recycle;
         } else {
-            // Captura de estructura para el pool: intercepta los create-*
-            // emitidos durante el render (orden DFS). Una lista anidada o un
-            // platform-view dentro de la fila la hacen no reciclable.
+            // Captura de estructura para el pool: ids nativos en orden
+            // DFS de create + firmas del IR (mismo orden preorder).
             const ids: number[] = [];
-            const types: string[] = [];
-            let recyclable = true;
             const origEmit = ctx.emit;
             ctx.emit = (op) => {
-                if (op.op === "create-node" || op.op === "create-platform-view") {
-                    const t = (op as { type?: string }).type;
-                    if (t === "list" || op.op === "create-platform-view") {
-                        recyclable = false;
-                    } else {
-                        ids.push((op as { id: number }).id);
-                        types.push(t ?? "");
-                    }
-                }
+                if (op.op === "create-node") ids.push(op.id);
                 origEmit(op);
             };
             try {
@@ -1454,7 +1493,9 @@ function renderListItem(
             } finally {
                 ctx.emit = origEmit;
             }
-            if (recyclable && ids.length > 0) struct = { ids, types };
+            if (shapeOk && ids.length === newSigs.length && ids.length > 0) {
+                struct = { ids, sigs: newSigs };
+            }
         }
     } finally {
         ctx.rowEventPayload = prevPayload;

@@ -358,6 +358,10 @@ class ElurRenderer(
                     buf.getInt()
                     buf.getInt()
                 }
+                // ABI v7 (ADR-0057): 23 reset-node — i32 id
+                23 -> {
+                    buf.getInt()
+                }
                 else -> throw IllegalArgumentException("opcode desconocido: $op")
             }
         }
@@ -978,6 +982,9 @@ class ElurRenderer(
                     val id = buf.getInt()
                     listMove(id, buf.getInt(), buf.getInt())
                 }
+                23 -> { // OP_RESET_NODE (ADR-0057)
+                    resetNode(buf.getInt())
+                }
             }
         }
 
@@ -1062,6 +1069,7 @@ class ElurRenderer(
                     moveChild(op.getInt("parentId"), op.getInt("childId"), op.getInt("index"))
                 }
                 "detach-event" -> detachEvent(op.getInt("id"), op.getString("event"))
+                "reset-node" -> resetNode(op.getInt("id"))
                 "create-platform-view" -> {
                     createPlatformView(
                             op.getInt("id"),
@@ -2430,6 +2438,39 @@ class ElurRenderer(
      * detach sin efecto es una fuga (el listener seguiría emitiendo a un handler desconectado).
      * Idempotente: detacher dos veces no lanza.
      */
+    /**
+     * ADR-0057 (U03) — reset de estado efímero al rebind del pool estructural: el estado es por
+     * item, no por holder. Los listeners del item saliente se retiran ANTES de tocar estado — un
+     * callback disparado por el propio reset (scrollTo→scroll, setChecked→change, clearFocus→blur,
+     * setText→input) no puede llegar al handler viejo; los del item nuevo se re-adjuntan después
+     * por attach-event (la igualdad de firmas garantiza que toda key vuelve).
+     */
+    private fun resetNode(id: Int) {
+        val view = views[id] ?: return
+        handlers.remove(id)
+        view.setOnClickListener(null)
+        inputWatchers.remove(id)?.let { w -> (view as? EditText)?.removeTextChangedListener(w) }
+        (view as? android.widget.SeekBar)?.setOnSeekBarChangeListener(null)
+        (view as? android.widget.Switch)?.setOnCheckedChangeListener(null)
+        (view as? ElurEditText)?.onSelect = null
+        view.setOnFocusChangeListener(null)
+        focusHandlers.remove(id)
+        scrollHandlers.remove(id)
+        view.clearFocus()
+        view.isPressed = false
+        view.isSelected = false
+        view.isActivated = false
+        view.jumpDrawablesToCurrentState()
+        view.clearAnimation()
+        view.animate().cancel()
+        if (view.scrollX != 0 || view.scrollY != 0) view.scrollTo(0, 0)
+        (view as? EditText)?.let {
+            it.setText("")
+            it.setSelection(0)
+        }
+        (view as? android.widget.Switch)?.isChecked = false
+    }
+
     private fun detachEvent(id: Int, event: String) {
         when (event) {
             "press" -> {
@@ -2698,7 +2739,7 @@ class ElurRenderer(
  * Display List ABI esperado por el decoder binario (src/transport/format.ts DL_ABI_VERSION).
  * Mismatch → require() falla ruidoso — nunca parseo de un formato distinto (R7.3).
  */
-private const val DL_ABI_VERSION = 6
+private const val DL_ABI_VERSION = 7
 
 /**
  * V11 — presupuestos del pipeline de imágenes: cola de trabajo acotada (rechazo → inFlight

@@ -45,6 +45,14 @@
 //   16 set-platform-view-visible   i32 id · u8 visible (0|1)
 //   17 layout         i32 id · f32 x · f32 y · f32 w · f32 h   (reservado:
 //                     resultados de Yoga; el path Skia los emite nativo-side)
+//   23 reset-node     i32 id                            (ABI v7, ADR-0057)
+//                     Limpia el estado EFÍMERO de la view — foco,
+//                     selección, checked no declarado, scroll interno,
+//                     pressed/ripple y animaciones en vuelo. Se emite por
+//                     cada nodo de una fila reciclada antes de re-emitir
+//                     sus bindings: el estado es por item, no por holder
+//                     (U03). No toca props/styles/eventos declarados —
+//                     los re-emitidos los sobrescriben a continuación.
 //
 // Notas del ABI:
 // - update-style viaja TIPADO desde v5 (ADR-0050): los valores de Style
@@ -59,7 +67,7 @@
 //   encoder nativo (P1-ENC, ADR-0017: ElurBridge.flushOps/encodeOps) —
 //   byte-exacto con esta implementación, verificado en enc-parity.
 
-export const DL_ABI_VERSION = 6;   // ADR-0054: ops de lista nativa + attach-event payload
+export const DL_ABI_VERSION = 7;   // ADR-0057: reset-node (rebind del pool estructural)
 export const DL_MAGIC_HI = 0x45;   // 'E'
 export const DL_MAGIC_LO = 0x4c;   // 'L'
 export const DL_HEADER_SIZE = 12;  // magic(2) + abi(1) + flags(1) + i32 frame + i32 count
@@ -87,6 +95,7 @@ export enum OpCode {
     ListSplice = 20,               // ADR-0054: insert/remove granular por índice
     ListUpdate = 21,               // ADR-0054: refresh de fields de un item por key
     ListMove = 22,                 // ADR-0054: reorden por key (notifyItemMoved)
+    ResetNode = 23,                // ADR-0057: reset de estado efímero (rebind pool)
 }
 
 // Ops (vista TS; el wire es lo de arriba)
@@ -138,6 +147,11 @@ export type DisplayOp =
     | { op: "list-splice"; id: number; index: number; removeCount: number; items?: NativeListItem[] }
     | { op: "list-update"; id: number; key: string; fields: Record<string, unknown> }
     | { op: "list-move"; id: number; from: number; to: number }
+    /** ADR-0057 — limpia el estado efímero de una view (foco, selección,
+     *  checked no declarado, scroll interno, pressed, animaciones en
+     *  vuelo) antes de re-bindear una fila reciclada del pool estructural.
+     *  El estado es por item, no por holder. */
+    | { op: "reset-node"; id: number }
     | { op: "batch-update"; ops: DisplayOp[] };   // contenedor JS-side; no viaja al wire
 
 /** ADR-0054 — un item de lista nativa: identidad por key + campos que la
@@ -370,6 +384,8 @@ function encodeOp(op: DisplayOp, w: ReturnType<typeof createWriter>) {
         case "list-move":
             w.u8(OpCode.ListMove); w.i32(op.id);
             w.i32(op.from); w.i32(op.to); break;
+        case "reset-node":
+            w.u8(OpCode.ResetNode); w.i32(op.id); break;
         case "batch-update":
             // contenedor JS-side — se expande, no viaja como op al wire
             for (const inner of op.ops) encodeOp(inner, w);

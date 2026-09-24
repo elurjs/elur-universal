@@ -1035,6 +1035,38 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
             }
             break;
         }
+        case "reset-node": {
+            // ADR-0057 (U03): estado efímero por item, no por holder —
+            // al rebind del pool estructural se limpia todo lo que no se
+            // deriva del IR antes de re-emitir los bindings del item
+            // nuevo. Los listeners salientes se quitan primero: ningún
+            // callback del reset puede despachar un handler viejo.
+            const el = elementMap.get(op.id);
+            if (!el) break;
+            const perNode = listeners?.get(op.id);
+            if (perNode) {
+                for (const [ev, entry] of perNode) {
+                    el.removeEventListener(entry.domEvent, entry.fn);
+                    el.removeAttribute(`data-elur-event-${ev}`);
+                    el.removeAttribute(`data-elur-on-${ev}`);
+                }
+                perNode.clear();
+            }
+            if (document.activeElement && el.contains(document.activeElement)) {
+                (document.activeElement as HTMLElement).blur();
+            }
+            if (el.scrollTop !== 0 || el.scrollLeft !== 0) {
+                el.scrollTop = 0;
+                el.scrollLeft = 0;
+            }
+            if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+                el.value = el.defaultValue;
+                el.setSelectionRange(0, 0);
+            }
+            if (el instanceof HTMLInputElement) el.checked = el.defaultChecked;
+            el.getAnimations?.().forEach((a) => a.cancel());
+            break;
+        }
         case "nav-push": case "nav-pop": case "nav-replace": {
             // Gate de hidratación (V09): durante el replay inicial el DOM
             // ya está servido — animar la transición nav sería un flash.

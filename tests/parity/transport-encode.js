@@ -21,6 +21,8 @@ var buf = encodeDisplayList({
             depth: 2, v: 1, stack: ["entry-1", "entry-2"]
         },
         { op: "delete-node", id: 9 },
+        // ABI v7 (ADR-0057): reset-node — opcode 23 + i32 id.
+        { op: "reset-node", id: 4 },
         // ABI v5 (ADR-0050): update-style tipado — count + entradas
         // [str16 key · u8 tag · f64|str16|∅], sin JSON embebido.
         {
@@ -31,12 +33,12 @@ var buf = encodeDisplayList({
 });
 
 var bytes = new Uint8Array(buf);
-// Header ABI v6 (ADR-0015/0032/0034/0050/0054): 'E','L' + abiVersion + flags + frame + count
+// Header ABI v7 (ADR-0015/0032/0034/0050/0054/0057): 'E','L' + abiVersion + flags + frame + count
 assert(bytes[0] === 0x45 && bytes[1] === 0x4c, "magic EL");
-assert(bytes[2] === 6, "abiVersion=6");
+assert(bytes[2] === 7, "abiVersion=7");
 assert(bytes[3] === 0, "flags=0");
 assert(bytes[4] === 0 && bytes[7] === 7, "frame=7 BE");
-assert(bytes[11] === 7, "opCount=7");
+assert(bytes[11] === 8, "opCount=8");
 // primer op: opcode 1 (create-node) + id i32=1 + len u16=6 + "column"
 assert(bytes[12] === 1, "op0=create-node");
 assert(bytes[16] === 1, "op0.id=1");
@@ -68,13 +70,17 @@ assert(bytes[NP + 19] === 1, "nav navV=1");
 assert(bytes[NP + 20] === 2, "nav stack n=2");
 assert(bytes[NP + 21] === 0 && bytes[NP + 22] === 7, "nav stack[0] len=7");
 
-// delete-node: opcode 8 + i32 9 — tras nav-push (110..114), antes del style
+// delete-node: opcode 8 + i32 9 — tras nav-push (110..114), antes del reset
 assert(bytes[110] === 8, "op5=delete-node");
 assert(bytes[114] === 9, "op5.id=9");
 
+// reset-node (ABI v7): opcode 23 + i32 4 — 115..119
+assert(bytes[115] === 23, "op6=reset-node");
+assert(bytes[119] === 4, "op6.id=4");
+
 // update-style tipado (ABI v5): opcode 3 + id 3 + count 3 +
 //   "gap"·tag0·f64(12) + "flexDirection"·tag1·"row" + "rotate"·tag2
-var SP = 115;
+var SP = 120;
 assert(bytes[SP] === 3, "op6=update-style");
 assert(bytes[SP + 4] === 3, "style.id=3");
 assert(bytes[SP + 8] === 3, "style count=3");

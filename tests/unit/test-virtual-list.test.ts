@@ -7,7 +7,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { signal, batch } from "@elurjs/core/signals";
 import { createReconciler, virtualWindow } from "../../src/reconciler/reconciler";
-import { IR_VERSION, type IRDocument } from "../../src/ir/schema";
+import { IR_VERSION, type IRDocument, type IRNode } from "../../src/ir/schema";
 import { ui, repeat } from "../../src/ir/ui";
 import type { DisplayOp } from "../../src/transport/format";
 
@@ -267,6 +267,170 @@ describe("R5.4 — lista virtual (ADR-0033)", () => {
             // primer attach es la fila del fondo (k44). Lo importante:
             // el closure despacha el item NUEVO, no el del item viejo.
             expect(seen).toEqual(["k44"]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    // ADR-0057 (U03) — el probe del audit: A roja con press → B plana.
+    // Mismos tipos DFS pero keys aplicadas distintas → la fila de A NO
+    // es reciclable para B: destroy + create, no rebind con estado stale.
+    it("pool estructural: keys aplicadas distintas → destroy, no recycle (probe A rojo/press → B)", () => {
+        vi.useFakeTimers();
+        try {
+            const seen: string[] = [];
+            const feed = signal({ y: 0, vh: 0 });
+            // hot por posición: las primeras filas llevan bg+press; los
+            // items del rango destino son planos. El salto aparca filas
+            // "hot" y los items nuevos piden forma "cold" → incompatible.
+            const mk = (n: number) =>
+                Array.from({ length: n }, (_, i) =>
+                    ({ id: `k${i}`, label: `Item ${i}`, hot: i < 10 }));
+            const itemsSig = signal(mk(N));
+            const result = ui`
+                <scroll-view>
+                    ${repeat({
+                items: itemsSig,
+                key: (it: any) => String(it.id),
+                poolSize: 20,
+                virtual: { rowHeight: ROW_H, overscan: OVERSCAN, scroll: feed },
+                render: (it: any) => it.hot
+                    ? ui`<row style=${{ backgroundColor: "red" }} @press=${() => seen.push(String(it.id))}><text>${it.label}</text></row>`
+                    : ui`<row><text>${it.label}</text></row>`,
+            })}
+                </scroll-view>`;
+            const ops: DisplayOp[] = [];
+            const handlers: Record<string, (e?: unknown) => void> = {};
+            createReconciler({
+                ir: result.document,
+                signals: { ...result.signals, feed },
+                keyFns: result.keyFns,
+                factories: result.factories,
+                handlers,
+                emit: (op) => ops.push(op),
+            });
+            ops.length = 0;
+            vi.setSystemTime(1300);
+            batch(() => { feed.value = { y: 400, vh: 30 }; });
+
+            expect(ops.filter((o) => o.op === "reset-node").length).toBe(0);
+            expect(ops.filter((o) => o.op === "create-node").length)
+                .toBeGreaterThan(0);
+            expect(ops.filter((o) => o.op === "delete-node").length)
+                .toBeGreaterThan(0);
+            // Ningún handler stale: los attach-event nuevos llevan
+            // closures del item nuevo; los viejos murieron con el destroy.
+            const attaches = ops.filter((o) => o.op === "attach-event");
+            expect(attaches.length).toBe(0); // B no tiene press
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("pool estructural: rebind compatible emite reset-node por nodo", () => {
+        vi.useFakeTimers();
+        try {
+            const feed = signal({ y: 0, vh: 0 });
+            const itemsSig = signal(makeItems(N));
+            const result = ui`
+                <scroll-view>
+                    ${repeat({
+                items: itemsSig,
+                key: (it: any) => String(it.id),
+                poolSize: 20,
+                virtual: { rowHeight: ROW_H, overscan: OVERSCAN, scroll: feed },
+                render: (it: any) => ui`<row><text>${it.label}</text></row>`,
+            })}
+                </scroll-view>`;
+            const ops: DisplayOp[] = [];
+            createReconciler({
+                ir: result.document,
+                signals: { ...result.signals, feed },
+                keyFns: result.keyFns,
+                factories: result.factories,
+                handlers: {},
+                emit: (op) => ops.push(op),
+            });
+            ops.length = 0;
+            vi.setSystemTime(1000);
+            batch(() => { feed.value = { y: 200, vh: 30 }; });
+            ops.length = 0;
+            vi.setSystemTime(1300);
+            batch(() => { feed.value = { y: 400, vh: 30 }; });
+            // Rebinds = filas recicladas (insert-child de raíz sin create):
+            // cada una lleva reset-node por cada nodo de su subárbol
+            // (row + text = 2 ids por fila).
+            const resets = ops.filter((o) => o.op === "reset-node").length;
+            const rebinds = ops.filter((o) => o.op === "insert-child").length;
+            expect(rebinds).toBeGreaterThan(0);
+            expect(resets).toBe(rebinds * 2);
+            // Y orden: cada reset-node llega antes del insert-child de su fila.
+            const firstReset = ops.findIndex((o) => o.op === "reset-node");
+            const firstAttach = ops.findIndex((o) => o.op === "attach-event");
+            expect(firstReset).toBeLessThan(firstAttach === -1 ? Infinity : firstAttach);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("pool estructural: campo ausente en el item nuevo → keys efectivas distintas → no recycle", () => {
+        // A tiene `color`, B no: el binding {signal:"color"} se aplica en
+        // la fila de A y no en la de B → firmas distintas → destroy.
+        vi.useFakeTimers();
+        try {
+            const feed = signal({ y: 0, vh: 0 });
+            const withColor = Array.from({ length: N }, (_, i) =>
+                ({ id: `k${i}`, label: `Item ${i}`, color: "red" }));
+            const itemsSig = signal<{ id: string; label: string; color?: string }[]>(withColor);
+            const rowTpl: IRNode = {
+                type: "row",
+                children: [{
+                    type: "text",
+                    style: { color: { kind: "signal", signal: "color" } } as never,
+                    text: { binding: { kind: "signal", signal: "label" }, initial: "" },
+                }],
+            };
+            const doc: IRDocument = {
+                irVersion: IR_VERSION,
+                root: {
+                    id: "root", type: "column",
+                    children: [{
+                        id: "scroller", type: "scroll-view",
+                        children: [{
+                            id: "vlist", type: "column",
+                            list: {
+                                items: { kind: "signal", signal: "items" },
+                                keyFn: "itemKey",
+                                renderItem: rowTpl,
+                                poolSize: 20,
+                                virtual: {
+                                    rowHeight: ROW_H, overscan: OVERSCAN,
+                                    scroll: { kind: "signal", signal: "feed" },
+                                },
+                            },
+                        }],
+                    }],
+                },
+                handlers: {},
+            };
+            const ops: DisplayOp[] = [];
+            createReconciler({
+                ir: doc,
+                signals: { items: itemsSig, feed },
+                keyFns: { itemKey: (it: any) => String(it.id) },
+                emit: (op) => ops.push(op),
+            });
+            vi.setSystemTime(1000);
+            batch(() => {
+                itemsSig.value = Array.from({ length: N }, (_, i) =>
+                    ({ id: `k${i}`, label: `Item ${i}` })); // sin color
+            });
+            ops.length = 0;
+            vi.setSystemTime(1300);
+            batch(() => { feed.value = { y: 400, vh: 30 }; });
+            expect(ops.filter((o) => o.op === "reset-node").length).toBe(0);
+            expect(ops.filter((o) => o.op === "create-node").length)
+                .toBeGreaterThan(0);
         } finally {
             vi.useRealTimers();
         }

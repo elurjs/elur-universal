@@ -204,6 +204,119 @@ function test_explicit_binding_no_autowire() {
     assertEq(tops[tops.length - 1], 540, "binding: top máximo = 54*rowH");
 }
 
+// ADR-0057 (U03) — reset-node + firma de reciclaje por keys aplicadas.
+
+function test_reset_node_on_rebind() {
+    var items = signal(makeItems(N));
+    var batcher = createBatcher();
+    var handlers = {};
+    createReconciler({
+        ir: virtIR(false), signals: { items: items },
+        emit: batcher.emit, keyFns: { itemKey: itemKey }, handlers: handlers,
+    });
+    var h = handlers[findAttachScroll(batcher.ops).handler];
+    batcher.clear();
+    h({ y: 200, vh: 30 });
+    // 2 filas aparcadas se reciclan (same-shape) — cada rebind emite
+    // reset-node por cada nodo del subárbol (row + text = 2).
+    assertEq(batcher.count("reset-node"), 4, "rebind: 2 filas × 2 nodos = 4 reset-node");
+    // El reset llega ANTES que cualquier update del item nuevo.
+    var firstReset = -1;
+    var firstUpdate = -1;
+    for (var i = 0; i < batcher.ops.length; i++) {
+        var op = batcher.ops[i];
+        if (firstReset < 0 && op.op === "reset-node") firstReset = i;
+        if (firstUpdate < 0 && op.op === "update-text") firstUpdate = i;
+    }
+    assert(firstReset >= 0 && firstReset < firstUpdate,
+        "reset-node precede a los updates del rebind");
+}
+
+function factoryRowIR() {
+    var doc = virtIR(true);
+    doc.root.children[0].children[0].list.renderItem = "f1";
+    return doc;
+}
+
+function test_pool_probe_shape_keys() {
+    // Probe U03: items i<10 renderizan row con bg+press; el resto plano.
+    // El salto aparca filas "hot" y los items nuevos piden forma "cold"
+    // — keys aplicadas distintas → destroy + create, cero reciclaje.
+    var items = [];
+    for (var i = 0; i < N; i++) items.push({ id: "k" + i, label: "Item " + i, hot: i < 10 });
+    var itemsSig = signal(items);
+    var feed = signal({ y: 0, vh: 0 });
+    var batcher = createBatcher();
+    createReconciler({
+        ir: factoryRowIR(),
+        signals: { items: itemsSig, feed: feed },
+        emit: batcher.emit,
+        keyFns: { itemKey: itemKey },
+        handlers: {},
+        factories: {
+            f1: function (it) {
+                var row = it.hot
+                    ? {
+                        type: "row", style: { backgroundColor: "red" }, events: { press: "p1" },
+                        children: [{ type: "text", text: { binding: { kind: "signal", signal: "label" }, initial: "" } }]
+                    }
+                    : {
+                        type: "row",
+                        children: [{ type: "text", text: { binding: { kind: "signal", signal: "label" }, initial: "" } }]
+                    };
+                return {
+                    document: { irVersion: 9, root: row, handlers: {} },
+                    signals: { label: signal(it.label) },
+                    handlers: { p1: function () { } },
+                };
+            },
+        },
+    });
+    batcher.clear();
+    feed.value = { y: 400, vh: 30 };
+    assertEq(batcher.count("reset-node"), 0, "probe A→B: keys distintas → 0 reset-node (sin rebind)");
+    assert(batcher.rowCreates() > 0, "probe A→B: filas nuevas creadas de cero");
+    assert(batcher.count("delete-node") > 0, "probe A→B: filas aparcadas incompatibles destruidas");
+}
+
+function colorIR() {
+    var doc = virtIR(true);
+    doc.root.children[0].children[0].list.renderItem = {
+        type: "row",
+        children: [{
+            type: "text",
+            style: { color: { kind: "signal", signal: "color" } },
+            text: { binding: { kind: "signal", signal: "label" }, initial: "" },
+        }],
+    };
+    return doc;
+}
+
+function test_pool_field_absent() {
+    // El campo `color` existe en los items iniciales pero no en los del
+    // rango destino → keys efectivas distintas → no reciclar.
+    var items = [];
+    for (var i = 0; i < N; i++) {
+        var it = { id: "k" + i, label: "Item " + i };
+        if (i < 10) it.color = "red";
+        items.push(it);
+    }
+    var itemsSig = signal(items);
+    var feed = signal({ y: 0, vh: 0 });
+    var batcher = createBatcher();
+    createReconciler({
+        ir: colorIR(),
+        signals: { items: itemsSig, feed: feed },
+        emit: batcher.emit,
+        keyFns: { itemKey: itemKey },
+        handlers: {},
+    });
+    batcher.clear();
+    feed.value = { y: 400, vh: 30 };
+    assertEq(batcher.count("reset-node"), 0, "campo ausente → 0 reset-node");
+    assert(batcher.rowCreates() > 0, "campo ausente → filas nuevas creadas");
+}
+
 print("=== R5.4 — lista virtual ADR-0033 (QuickJS/Hermes) ===");
 print("");
 
@@ -212,6 +325,9 @@ test_autowire_bounded_initial();
 test_scroll_shifts_window();
 test_pool_reattach_on_scroll_back();
 test_explicit_binding_no_autowire();
+test_reset_node_on_rebind();
+test_pool_probe_shape_keys();
+test_pool_field_absent();
 
 for (var i = 0; i < results.length; i++) print(results[i]);
 print("");
