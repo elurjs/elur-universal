@@ -3,7 +3,7 @@ package com.elur.universal
 import android.util.Log
 import org.json.JSONObject
 
-// Registro de módulos nativos — §6.2 · NATIVE_ABI_VERSION 1 (ADR-0043/0051)
+// Registro de módulos nativos — §6.2 · NATIVE_ABI_VERSION 2 (ADR-0043/0051/0055)
 //
 // Contrato JS↔host:
 //   JS → host:   ElurBridge.callCommand(callId, module, command, argsJson)

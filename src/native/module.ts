@@ -1,4 +1,4 @@
-// Primitivas del plugin SDK — §6.2 · NATIVE_ABI_VERSION 1 (ADR-0043)
+// Primitivas del plugin SDK — §6.2 · NATIVE_ABI_VERSION 2 (ADR-0043/0055)
 // Contrato JS↔host:
 //   JS → host:   ElurBridge.callCommand(callId, module, command, argsJson)
 //                ElurBridge.cancelCommand(callId)          [opcional]
