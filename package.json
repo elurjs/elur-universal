@@ -25,6 +25,7 @@
     "gen:tck": "bun cli/gen-bundle.mjs tests/tck/entry.ts generated/elurTck.js && bun run gen:es5",
     "test:tck": "bun cli/run-tck.mjs",
     "test:tck-platform": "bun cli/tck-platform.mjs",
+    "test:semantics": "bun cli/run-semantics.mjs",
     "bench": "bun cli/run-bench.mjs",
     "test:stress": "bun cli/run-parity.mjs",
     "test:e2e": "playwright test",

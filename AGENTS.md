@@ -94,6 +94,11 @@ directo (fallback a source JS si no existen).
   violarlo rompe QuickJS/Hermes. Tests de paridad lo verifican.
 - APIs prohibidas en código embebido: `TextEncoder`, `TextDecoder`,
   `SharedArrayBuffer`, class fields, class expressions anónimas (Hermes).
+- Semántica que el lowering ES5 elimina uniformemente en ambos motores
+  (medido por `test:semantics`, corpus de 45 probes): TDZ no lanza
+  (`let`/`const` leídos antes de su declaración devuelven `undefined`,
+  no `ReferenceError`) y `BigInt` no existe. Código embebido no puede
+  depender de que la TDZ falle ni usar literales `n`.
 - Cambios de contrato (IR, Display List, vocabulario de eventos, tabla de
   rutas) requieren ADR en `docs/adr/` y bump de `irVersion`/`abiVersion`.
 - Backends (`src/backends/*`, `targets/*`) son aplicadores puros: reciben ops,

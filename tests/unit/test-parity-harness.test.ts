@@ -36,5 +36,5 @@ describe("V16 — harness de paridad fail-closed", () => {
         ], { cwd: root, encoding: "utf8", timeout: 120_000 });
         expect(r.status).toBe(0);
         expect(r.stdout).toContain("0 FAIL");
-    });
+    }, 120_000);
 });
