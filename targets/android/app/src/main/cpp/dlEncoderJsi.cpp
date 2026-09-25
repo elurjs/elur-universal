@@ -258,7 +258,10 @@ static void encodeOpJsi(jsi::Runtime &rt, const jsi::Object &op, DLBuf &w) {
   }
 }
 
-// Cuenta ops reales tras expandir batch-update (header opCount).
+// Cuenta ops reales tras expandir batch-update recursivamente (header
+// opCount) — espejo de countExpandedOps en src/transport/format.ts: el
+// contenedor no viaja al wire, solo sus hojas; un batch anidado cuenta
+// sus propias hojas, no 1 (U15).
 static int32_t countOpsJsi(jsi::Runtime &rt, const jsi::Array &ops) {
   int32_t n = 0;
   size_t size = ops.size(rt);
@@ -269,9 +272,8 @@ static int32_t countOpsJsi(jsi::Runtime &rt, const jsi::Array &ops) {
     auto o = v.asObject(rt);
     if (propStr(rt, o, "op") == "batch-update") {
       auto inner = o.getProperty(rt, "ops");
-      n += inner.isObject() && inner.asObject(rt).isArray(rt)
-               ? static_cast<int32_t>(inner.asObject(rt).asArray(rt).size(rt))
-               : 0;
+      if (inner.isObject() && inner.asObject(rt).isArray(rt))
+        n += countOpsJsi(rt, inner.asObject(rt).asArray(rt));
     } else {
       n++;
     }

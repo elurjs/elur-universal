@@ -45,6 +45,11 @@
 //   16 set-platform-view-visible   i32 id · u8 visible (0|1)
 //   17 layout         i32 id · f32 x · f32 y · f32 w · f32 h   (reservado:
 //                     resultados de Yoga; el path Skia los emite nativo-side)
+//   18 set-list-template  i32 id · f64 rowHeight · str32 templateJson (ABI v6, ADR-0054)
+//   19 set-list-items    i32 id · str32 itemsJson                    (ABI v6, ADR-0054)
+//   20 list-splice       i32 id · i32 index · i32 removeCount · str32 itemsJson (ABI v6)
+//   21 list-update       i32 id · str16 key · str32 fieldsJson · str32 removedJson (ABI v8, ADR-0060)
+//   22 list-move         i32 id · i32 from · i32 to                  (ABI v6, ADR-0054)
 //   23 reset-node     i32 id                            (ABI v7, ADR-0057)
 //                     Limpia el estado EFÍMERO de la view — foco,
 //                     selección, checked no declarado, scroll interno,

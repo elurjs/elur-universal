@@ -309,7 +309,10 @@ static void encodeOpQjs(JSContext *ctx, JSValueConst op, DLBuf &w) {
   }
 }
 
-// Cuenta ops reales tras expandir batch-update (header opCount).
+// Cuenta ops reales tras expandir batch-update recursivamente (header
+// opCount) — espejo de countExpandedOps en src/transport/format.ts: el
+// contenedor no viaja al wire, solo sus hojas; un batch anidado cuenta
+// sus propias hojas, no 1 (U15).
 static int32_t countOpsQjs(JSContext *ctx, JSValueConst ops) {
   JSValue lv = JS_GetPropertyStr(ctx, ops, "length");
   int64_t size = 0;
@@ -320,11 +323,8 @@ static int32_t countOpsQjs(JSContext *ctx, JSValueConst ops) {
     JSValue v = JS_GetPropertyUint32(ctx, ops, static_cast<uint32_t>(i));
     if (JS_IsObject(v) && propStr(ctx, v, "op") == "batch-update") {
       JSValue inner = JS_GetPropertyStr(ctx, v, "ops");
-      JSValue il = JS_GetPropertyStr(ctx, inner, "length");
-      int64_t in = 0;
-      JS_ToInt64(ctx, &in, il);
-      n += static_cast<int32_t>(in);
-      JS_FreeValue(ctx, il);
+      if (JS_IsArray(inner))
+        n += countOpsQjs(ctx, inner);
       JS_FreeValue(ctx, inner);
     } else if (JS_IsObject(v)) {
       n++;

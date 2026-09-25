@@ -112,9 +112,9 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
         }
     }
 
-    fun setTemplate(templateJson: String, rowHeight: Double) {
+    fun setTemplate(template: JSONObject, rowHeight: Double) {
         rowHeightPx = (rowHeight * density).toInt()
-        val t = parseRow(JSONObject(templateJson))
+        val t = parseRow(template)
         indexTree(t, intArrayOf(0))
         // ADR-0062: la versión de plantilla ES el viewType. Un cambio de
         // plantilla con notifyDataSetChanged solo re-bindea los holders
@@ -132,18 +132,18 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
         for (c in t.children) indexTree(c, next)
     }
 
-    fun setItems(itemsJson: String) {
-        adapter.setAll(parseItems(JSONArray(itemsJson)))
+    fun setItems(items: JSONArray) {
+        adapter.setAll(parseItems(items))
         adapter.notifyDataSetChanged()
     }
 
-    fun splice(index: Int, removeCount: Int, itemsJson: String) {
-        val inserted = if (itemsJson.isNotEmpty()) parseItems(JSONArray(itemsJson)) else emptyList()
+    fun splice(index: Int, removeCount: Int, items: JSONArray) {
+        val inserted = if (items.length() > 0) parseItems(items) else emptyList()
         adapter.splice(index, removeCount, inserted)
     }
 
-    fun updateItem(key: String, fieldsJson: String, removedJson: String) {
-        adapter.updateFields(key, JSONObject(fieldsJson), removedJson)
+    fun updateItem(key: String, fields: JSONObject, removed: JSONArray) {
+        adapter.updateFields(key, fields, removed)
     }
 
     fun move(from: Int, to: Int) {
@@ -689,7 +689,7 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             reindex()
         }
 
-        fun updateFields(key: String, fields: JSONObject, removedJson: String) {
+        fun updateFields(key: String, fields: JSONObject, removed: JSONArray) {
             // ADR-0060/0062: merge del modelo siempre (un bind futuro lee
             // el estado completo); `removed` retira campos que el item
             // dejó de declarar. La invalidación es notifyItemChanged con
@@ -704,7 +704,6 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             val merged = items[pos].fields
             val changed = fields.keys().asSequence().toMutableList()
             for (k in changed) merged.put(k, fields.get(k))
-            val removed = JSONArray(removedJson)
             for (i in 0 until removed.length()) {
                 val k = removed.getString(i)
                 merged.remove(k)

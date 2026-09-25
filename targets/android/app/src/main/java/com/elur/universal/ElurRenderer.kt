@@ -13,8 +13,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.annotation.Keep
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import org.json.JSONArray
 import org.json.JSONObject
 
 class ElurRenderer(
@@ -209,181 +208,24 @@ class ElurRenderer(
         }
     }
 
-    private fun readStr16(buf: ByteBuffer): String {
-        val len = buf.getShort().toInt() and 0xFFFF
-        val bytes = ByteArray(len)
-        buf.get(bytes)
-        return String(bytes, Charsets.UTF_8)
-    }
-
     /**
-     * ADR-0032: consume el tramo autoritativo nav (u16 depth · u8 navV · u8 n · str16 stack[n]) y
-     * fija el estado del shell — sin deltas.
+     * ADR-0032: fija el estado autoritativo del shell desde la op nav decodificada (depth · stack
+     * base→top) — sin deltas.
      */
-    private fun readNavState(buf: ByteBuffer, shellId: String) {
-        val depth = buf.getShort().toInt() and 0xFFFF
-        buf.get() // navV — NAV_STATE_VERSION del emisor; v1 = ids planos
-        val n = buf.get().toInt() and 0xFF
-        val ids = ArrayList<String>(n)
-        for (i in 0 until n) ids.add(readStr16(buf))
+    private fun applyNavState(shellId: String, depth: Int, stack: List<String>) {
         shellDepth[shellId] = depth
-        shellStacks[shellId] = ids
+        shellStacks[shellId] = stack
         onNavDepthChanged?.invoke(shellDepth.values.maxOrNull() ?: 0)
     }
 
-    private fun skipStr16(buf: ByteBuffer) {
-        val len = buf.getShort().toInt() and 0xFFFF
-        require(len <= buf.remaining()) { "str16 len=$len > remaining=${buf.remaining()}" }
-        buf.position(buf.position() + len)
-    }
-
-    private fun skipStr32(buf: ByteBuffer) {
-        val len = buf.getInt()
-        require(len >= 0 && len <= buf.remaining()) {
-            "str32 len=$len > remaining=${buf.remaining()}"
+    private fun jsonToMap(o: JSONObject): Map<String, Any> {
+        val map = mutableMapOf<String, Any>()
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            map[k] = o.get(k)
         }
-        buf.position(buf.position() + len)
-    }
-
-    private fun skipNavState(buf: ByteBuffer) {
-        buf.getShort() // depth
-        buf.get() // navV
-        val n = buf.get().toInt() and 0xFF
-        for (i in 0 until n) skipStr16(buf)
-    }
-
-    /**
-     * R3.8 — validación estructural del frame antes de aplicar: opcode conocido, cada longitud
-     * dentro del buffer, consumo exacto. Espejo del layout de src/transport/format.ts (ABI v3).
-     */
-    private fun validateOps(buf: ByteBuffer, opCount: Int) {
-        require(opCount >= 0) { "opCount negativo: $opCount" }
-        for (i in 0 until opCount) {
-            when (val op = buf.get().toInt() and 0xFF) {
-                1 -> {
-                    buf.getInt()
-                    skipStr16(buf)
-                }
-                2, 4 -> {
-                    buf.getInt()
-                    skipStr32(buf)
-                }
-                3 -> {
-                    // ABI v5 (ADR-0050): i32 id · i32 count ·
-                    // entry[str16 key · u8 tag · f64|str16|∅]
-                    buf.getInt()
-                    val count = buf.getInt()
-                    require(count >= 0) { "update-style count=$count" }
-                    for (e in 0 until count) {
-                        skipStr16(buf)
-                        when (buf.get().toInt() and 0xFF) {
-                            0 -> buf.getDouble()
-                            1 -> skipStr16(buf)
-                            2 -> {} // null — sin payload
-                            else -> throw IllegalArgumentException("update-style: tag desconocido")
-                        }
-                    }
-                }
-                5, 7 -> {
-                    buf.getInt()
-                    buf.getInt()
-                    buf.getInt()
-                }
-                6 -> {
-                    buf.getInt()
-                    buf.getInt()
-                }
-                8 -> {
-                    buf.getInt()
-                }
-                9 -> {
-                    buf.getInt()
-                    skipStr16(buf)
-                    skipStr16(buf)
-                    buf.get() // u8 class (ADR-0034)
-                    // ABI v6 (ADR-0054): u8 hasPayload · str32 payload?
-                    if (buf.get().toInt() == 1) skipStr32(buf)
-                }
-                10 -> {
-                    buf.getInt()
-                    skipStr16(buf)
-                }
-                11, 12 -> {
-                    skipStr16(buf)
-                    skipStr16(buf)
-                    buf.get()
-                    skipNavState(buf)
-                }
-                13 -> {
-                    skipStr16(buf)
-                    skipStr16(buf)
-                    skipStr16(buf)
-                    buf.get()
-                    skipNavState(buf)
-                }
-                14 -> {
-                    buf.getInt()
-                    skipStr16(buf)
-                    skipStr16(buf)
-                    skipStr32(buf)
-                }
-                15 -> {
-                    buf.getInt()
-                    skipStr32(buf)
-                }
-                16 -> {
-                    buf.getInt()
-                    buf.get()
-                }
-                17 -> {
-                    buf.getInt()
-                    buf.getFloat()
-                    buf.getFloat()
-                    buf.getFloat()
-                    buf.getFloat()
-                }
-                // ABI v6 (ADR-0054) — ops de lista nativa:
-                //   18 set-list-template i32 id · f64 rowHeight · str32 template
-                //   19 set-list-items    i32 id · str32 itemsJson
-                //   20 list-splice       i32 id · i32 index · i32 removeCount · str32 itemsJson
-                //   21 list-update       i32 id · str16 key · str32 fieldsJson · str32 removedJson
-                // (ABI v8)
-                //   22 list-move         i32 id · i32 from · i32 to
-                18 -> {
-                    buf.getInt()
-                    buf.getDouble()
-                    skipStr32(buf)
-                }
-                19 -> {
-                    buf.getInt()
-                    skipStr32(buf)
-                }
-                20 -> {
-                    buf.getInt()
-                    buf.getInt()
-                    buf.getInt()
-                    skipStr32(buf)
-                }
-                21 -> {
-                    // ABI v8 (ADR-0060): fieldsJson + removedJson
-                    buf.getInt()
-                    skipStr16(buf)
-                    skipStr32(buf)
-                    skipStr32(buf)
-                }
-                22 -> {
-                    buf.getInt()
-                    buf.getInt()
-                    buf.getInt()
-                }
-                // ABI v7 (ADR-0057): 23 reset-node — i32 id
-                23 -> {
-                    buf.getInt()
-                }
-                else -> throw IllegalArgumentException("opcode desconocido: $op")
-            }
-        }
-        require(!buf.hasRemaining()) { "${buf.remaining()} bytes sin consumir" }
+        return map
     }
 
     init {
@@ -802,263 +644,71 @@ class ElurRenderer(
 
     private fun applyBinaryNow(data: ByteArray) {
         val t0 = System.nanoTime()
-        val buf = ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN)
-
-        // Header (ADR-0015/0032/0034): 'E','L' + abiVersion + flags +
-        // frame(i32) + opCount(i32). Magic/abi inválido → fallo explícito
-        // (nunca parseo corrupto silencioso).
-        val magicHi = buf.get().toInt() and 0xFF
-        val magicLo = buf.get().toInt() and 0xFF
-        val abiVersion = buf.get().toInt() and 0xFF
-        buf.get() // flags — reservado
-        require(magicHi == 0x45 && magicLo == 0x4C) { "display list: magic inválido" }
-        require(abiVersion == DL_ABI_VERSION) {
-            "display list: abiVersion=$abiVersion != $DL_ABI_VERSION"
-        }
-        val frame = buf.getInt()
-        val opCount = buf.getInt()
-
-        // R3.8: dos pasadas — primero se valida el frame entero (opcode
-        // conocido, longitudes dentro del buffer, consumo exacto); solo si
-        // pasa se aplica la segunda. Un frame corrupto a mitad ya no deja
-        // ops aplicadas a medias.
-        buf.mark()
-        try {
-            validateOps(buf, opCount)
-        } catch (e: RuntimeException) {
-            throw IllegalArgumentException(
-                    "display list: frame corrupto (opCount=$opCount) — ${e.message}",
-                    e
-            )
-        }
-        buf.reset()
+        // R3.8/U15: DlDecoder consume el frame ENTERO antes de tocar
+        // una view — magic/abi/longitudes/opcode/JSON malformado/consumo
+        // no exacto fallan sin apply parcial.
+        val decoded = DlDecoder.decode(data)
+        val frame = decoded.frame
+        val opCount = decoded.ops.size
 
         // Hojas cuyo contenido cambió este batch — se re-miden post-apply:
         // el layout del batch las midió vacías (el texto aterriza aquí, en
         // main, después de que C++ calculó). Sin el aviso quedan con h≈0.
         val dirtyLeaves = HashSet<Int>()
 
-        // Parse + apply ops directly (binary mode — no JSONObject)
-        for (i in 0 until opCount) {
-            val opCode = buf.get().toInt() and 0xFF
-            when (opCode) {
-                1 -> { // OP_CREATE_NODE
-                    val id = buf.getInt()
-                    val typeLen = buf.getShort().toInt() and 0xFFFF
-                    val typeBytes = ByteArray(typeLen)
-                    buf.get(typeBytes)
-                    val type = String(typeBytes, Charsets.UTF_8)
-                    createNode(id, type)
+        for (op in decoded.ops) {
+            when (op) {
+                is WireOp.CreateNode -> createNode(op.id, op.type)
+                is WireOp.UpdateText -> {
+                    updateText(op.id, op.value)
+                    dirtyLeaves.add(op.id)
                 }
-                2 -> { // OP_UPDATE_TEXT
-                    val id = buf.getInt()
-                    val valueLen = buf.getInt()
-                    val valueBytes = ByteArray(valueLen)
-                    buf.get(valueBytes)
-                    val value = String(valueBytes, Charsets.UTF_8)
-                    updateText(id, value)
-                    dirtyLeaves.add(id)
-                }
-                3 -> { // OP_UPDATE_STYLE — ABI v5: entradas tipadas
-                    // (i32 count · [str16 key · u8 tag · f64|str16|∅]) —
-                    // cero JSONObject en el camino caliente (ADR-0050).
-                    val id = buf.getInt()
-                    val count = buf.getInt()
-                    val styleMap = mutableMapOf<String, Any>()
-                    var affectsMeasure = false
-                    for (e in 0 until count) {
-                        val key = readStr16(buf)
-                        when (buf.get().toInt() and 0xFF) {
-                            0 -> styleMap[key] = buf.getDouble()
-                            1 -> styleMap[key] = readStr16(buf)
-                            // tag 2 = null → retira la clave (transforms);
-                            // JSONObject.NULL conserva la semántica previa.
-                            else -> styleMap[key] = JSONObject.NULL
-                        }
-                        if (!affectsMeasure && TEXT_MEASURE_KEYS.contains(key)) {
-                            affectsMeasure = true
-                        }
-                    }
-                    updateStyle(id, styleMap)
+                is WireOp.UpdateStyle -> {
+                    updateStyle(op.id, op.style)
                     // R4.5: tipografía invalida la medida de la hoja —
                     // fontSize vía update-style quedaba con geometría
                     // obsoleta (solo update-text/props re-medían).
-                    if (affectsMeasure) dirtyLeaves.add(id)
-                }
-                4 -> { // OP_UPDATE_PROPS
-                    val id = buf.getInt()
-                    val jsonLen = buf.getInt()
-                    val jsonBytes = ByteArray(jsonLen)
-                    buf.get(jsonBytes)
-                    val propsJson = String(jsonBytes, Charsets.UTF_8)
-                    val propsObj = JSONObject(propsJson)
-                    val propsMap = mutableMapOf<String, Any>()
-                    val keys = propsObj.keys()
-                    while (keys.hasNext()) {
-                        val key = keys.next()
-                        propsMap[key] = propsObj.get(key)
+                    if (op.style.keys.any { TEXT_MEASURE_KEYS.contains(it) }) {
+                        dirtyLeaves.add(op.id)
                     }
-                    updateProps(id, propsMap)
-                    dirtyLeaves.add(id)
                 }
-                5 -> { // OP_INSERT_CHILD
-                    val parentId = buf.getInt()
-                    val childId = buf.getInt()
-                    val index = buf.getInt()
-                    insertChild(parentId, childId, index)
+                is WireOp.UpdateProps -> {
+                    updateProps(op.id, jsonToMap(op.props))
+                    dirtyLeaves.add(op.id)
                 }
-                6 -> { // OP_REMOVE_CHILD
-                    val parentId = buf.getInt()
-                    val childId = buf.getInt()
-                    removeChild(parentId, childId)
+                is WireOp.InsertChild -> insertChild(op.parentId, op.childId, op.index)
+                is WireOp.RemoveChild -> removeChild(op.parentId, op.childId)
+                is WireOp.MoveChild -> moveChild(op.parentId, op.childId, op.index)
+                is WireOp.DeleteNode -> deleteNode(op.id)
+                is WireOp.AttachEvent ->
+                        attachEvent(op.id, op.event, op.handler, op.continuous, op.payload)
+                // R2.2: detach desconecta el listener — un skip dejaba el
+                // handler emitiendo tras el detach.
+                is WireOp.DetachEvent -> detachEvent(op.id, op.event)
+                is WireOp.CreatePlatformView ->
+                        createPlatformView(op.id, op.module, op.view, op.props)
+                is WireOp.UpdatePlatformViewProps -> updateProps(op.id, jsonToMap(op.props))
+                is WireOp.SetPlatformViewVisible ->
+                        views[op.id]?.visibility = if (op.visible) View.VISIBLE else View.GONE
+                // El stack físico ya se aplicó via remove/insert-child
+                // en este mismo frame → animar la top revelada (push/pop);
+                // replace no anima (ADR-0013).
+                is WireOp.NavPush -> {
+                    applyNavState(op.shellId, op.depth, op.stack)
+                    if (op.transition != 1) applyNavTransition(true)
                 }
-                7 -> { // OP_MOVE_CHILD
-                    val parentId = buf.getInt()
-                    val childId = buf.getInt()
-                    val index = buf.getInt()
-                    moveChild(parentId, childId, index)
+                is WireOp.NavPop -> {
+                    applyNavState(op.shellId, op.depth, op.stack)
+                    if (op.transition != 1) applyNavTransition(false)
                 }
-                8 -> { // OP_DELETE_NODE
-                    val id = buf.getInt()
-                    deleteNode(id)
-                }
-                9 -> { // OP_ATTACH_EVENT
-                    val id = buf.getInt()
-                    val eventLen = buf.getShort().toInt() and 0xFFFF
-                    val eventBytes = ByteArray(eventLen)
-                    buf.get(eventBytes)
-                    val event = String(eventBytes, Charsets.UTF_8)
-                    val handlerLen = buf.getShort().toInt() and 0xFFFF
-                    val handlerBytes = ByteArray(handlerLen)
-                    buf.get(handlerBytes)
-                    val handler = String(handlerBytes, Charsets.UTF_8)
-                    // ABI v4 (ADR-0034): clase de entrega del evento.
-                    val continuous = buf.get().toInt() == 1
-                    // ABI v6 (ADR-0054): contexto de entrega (JSON objeto)
-                    // mergeado en `data` del envelope — filas template de
-                    // lista llevan {"key"} del item bindeado.
-                    val payload =
-                            if (buf.get().toInt() == 1) {
-                                val pl = buf.getInt()
-                                val pb = ByteArray(pl)
-                                buf.get(pb)
-                                String(pb, Charsets.UTF_8)
-                            } else null
-                    attachEvent(id, event, handler, continuous, payload)
-                }
-                10 -> { // OP_DETACH_EVENT
-                    val id = buf.getInt()
-                    val eventLen = buf.getShort().toInt() and 0xFFFF
-                    val eventBytes = ByteArray(eventLen)
-                    buf.get(eventBytes)
-                    // R2.2: el nombre se decodifica y desconecta — antes se
-                    // saltaba y el listener quedaba emitiendo tras el detach.
-                    detachEvent(id, String(eventBytes, Charsets.UTF_8))
-                }
-                14 -> { // OP_CREATE_PLATFORM_VIEW
-                    val id = buf.getInt()
-                    val moduleLen = buf.getShort().toInt() and 0xFFFF
-                    val moduleBytes = ByteArray(moduleLen)
-                    buf.get(moduleBytes)
-                    val viewLen = buf.getShort().toInt() and 0xFFFF
-                    val viewBytes = ByteArray(viewLen)
-                    buf.get(viewBytes)
-                    val propsLen = buf.getInt()
-                    val propsBytes = ByteArray(propsLen)
-                    buf.get(propsBytes)
-                    val propsJson = String(propsBytes, Charsets.UTF_8)
-                    createPlatformView(
-                            id,
-                            String(moduleBytes, Charsets.UTF_8),
-                            String(viewBytes, Charsets.UTF_8),
-                            if (propsJson.isEmpty()) null else JSONObject(propsJson)
-                    )
-                }
-                15 -> { // OP_UPDATE_PLATFORM_VIEW_PROPS
-                    val id = buf.getInt()
-                    val jsonLen = buf.getInt()
-                    val jsonBytes = ByteArray(jsonLen)
-                    buf.get(jsonBytes)
-                    val propsObj = JSONObject(String(jsonBytes, Charsets.UTF_8))
-                    val propsMap = mutableMapOf<String, Any>()
-                    val keys = propsObj.keys()
-                    while (keys.hasNext()) {
-                        val k = keys.next()
-                        propsMap[k] = propsObj.get(k)
-                    }
-                    updateProps(id, propsMap)
-                }
-                16 -> { // OP_SET_PLATFORM_VIEW_VISIBLE
-                    val id = buf.getInt()
-                    val visible = buf.get().toInt() != 0
-                    views[id]?.visibility = if (visible) View.VISIBLE else View.GONE
-                }
-                11, 12 -> { // OP_NAV_PUSH / OP_NAV_POP (ADR-0013/0032)
-                    val shellId = readStr16(buf)
-                    readStr16(buf) // entryId — el top ya está en `stack`
-                    val transition = buf.get().toInt() // 0=system 1=none 2=custom
-                    readNavState(buf, shellId)
-                    // El stack físico ya se aplicó via remove/insert-child
-                    // en este mismo frame → animar la top revelada.
-                    if (transition != 1) applyNavTransition(opCode == 11)
-                }
-                13 -> { // OP_NAV_REPLACE — mount inicial o tab-switch
-                    val shellId = readStr16(buf)
-                    readStr16(buf) // fromId
-                    readStr16(buf) // toId
-                    buf.get() // transition — replace no anima (ADR-0013)
-                    readNavState(buf, shellId)
-                }
-                17 -> { // OP_LAYOUT — resultados del árbol Yoga C++ (P1-TREE)
-                    val id = buf.getInt()
-                    val x = buf.getFloat()
-                    val y = buf.getFloat()
-                    val w = buf.getFloat()
-                    val h = buf.getFloat()
-                    applyLayout(id, x, y, w, h)
-                }
-                18 -> { // OP_SET_LIST_TEMPLATE (ADR-0054)
-                    val id = buf.getInt()
-                    val rowHeight = buf.getDouble()
-                    val tl = buf.getInt()
-                    val tb = ByteArray(tl)
-                    buf.get(tb)
-                    setListTemplate(id, String(tb, Charsets.UTF_8), rowHeight)
-                }
-                19 -> { // OP_SET_LIST_ITEMS
-                    val id = buf.getInt()
-                    val il = buf.getInt()
-                    val ib = ByteArray(il)
-                    buf.get(ib)
-                    setListItems(id, String(ib, Charsets.UTF_8))
-                }
-                20 -> { // OP_LIST_SPLICE
-                    val id = buf.getInt()
-                    val index = buf.getInt()
-                    val removeCount = buf.getInt()
-                    val il = buf.getInt()
-                    val ib = ByteArray(il)
-                    buf.get(ib)
-                    listSplice(id, index, removeCount, String(ib, Charsets.UTF_8))
-                }
-                21 -> { // OP_LIST_UPDATE (ADR-0060: patch + removed[])
-                    val id = buf.getInt()
-                    val key = readStr16(buf)
-                    val fl = buf.getInt()
-                    val fb = ByteArray(fl)
-                    buf.get(fb)
-                    val rl = buf.getInt()
-                    val rb = ByteArray(rl)
-                    buf.get(rb)
-                    listUpdate(id, key, String(fb, Charsets.UTF_8), String(rb, Charsets.UTF_8))
-                }
-                22 -> { // OP_LIST_MOVE
-                    val id = buf.getInt()
-                    listMove(id, buf.getInt(), buf.getInt())
-                }
-                23 -> { // OP_RESET_NODE (ADR-0057)
-                    resetNode(buf.getInt())
-                }
+                is WireOp.NavReplace -> applyNavState(op.shellId, op.depth, op.stack)
+                is WireOp.Layout -> applyLayout(op.id, op.x, op.y, op.w, op.h)
+                is WireOp.SetListTemplate -> setListTemplate(op.id, op.template, op.rowHeight)
+                is WireOp.SetListItems -> setListItems(op.id, op.items)
+                is WireOp.ListSplice -> listSplice(op.id, op.index, op.removeCount, op.items)
+                is WireOp.ListUpdate -> listUpdate(op.id, op.key, op.fields, op.removed)
+                is WireOp.ListMove -> listMove(op.id, op.from, op.to)
+                is WireOp.ResetNode -> resetNode(op.id)
             }
         }
 
@@ -2692,7 +2342,7 @@ class ElurRenderer(
     @Volatile var nativeListEnabled = true
     fun supportsNativeList(): Boolean = nativeListEnabled
 
-    private fun setListTemplate(id: Int, templateJson: String, rowHeight: Double) {
+    private fun setListTemplate(id: Int, template: JSONObject, rowHeight: Double) {
         val host = views[id] as? ViewGroup ?: return
         // ADR-0054: si el nodo lista cuelga de un ScrollView, el padre lo
         // mide con alto exacto del viewport — la RecyclerView interna es
@@ -2766,22 +2416,22 @@ class ElurRenderer(
                                 Log.i("ElurRenderer", "[natlist] attach id=$id")
                             }
                 }
-        lv.setTemplate(templateJson, rowHeight)
+        lv.setTemplate(template, rowHeight)
         // El attach-event "scroll" pudo llegar antes de crear la lista
         // (U08) — reconectar el reporte con el handler ya registrado.
         wireListScroll(id, lv)
     }
 
-    private fun setListItems(id: Int, itemsJson: String) {
-        nativeLists[id]?.setItems(itemsJson)
+    private fun setListItems(id: Int, items: JSONArray) {
+        nativeLists[id]?.setItems(items)
     }
 
-    private fun listSplice(id: Int, index: Int, removeCount: Int, itemsJson: String) {
-        nativeLists[id]?.splice(index, removeCount, itemsJson)
+    private fun listSplice(id: Int, index: Int, removeCount: Int, items: JSONArray) {
+        nativeLists[id]?.splice(index, removeCount, items)
     }
 
-    private fun listUpdate(id: Int, key: String, fieldsJson: String, removedJson: String) {
-        nativeLists[id]?.updateItem(key, fieldsJson, removedJson)
+    private fun listUpdate(id: Int, key: String, fields: JSONObject, removed: JSONArray) {
+        nativeLists[id]?.updateItem(key, fields, removed)
     }
 
     private fun listMove(id: Int, from: Int, to: Int) {

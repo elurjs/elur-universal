@@ -22,11 +22,19 @@ export type EventOrigin = "user" | "program";
  *  SPAN_COMPOSING en Android) — la app decide si tratar el texto como
  *  provisional. */
 export interface EventDataMap {
-    press: Record<string, never>;
+    /** `key` llega cuando el press viene de una fila template de lista
+     *  nativa — el payload del attach (`{"key"}` del item bindeado,
+     *  ADR-0054) se mergea en `data` del envelope. Aditivo: ya viajaba
+     *  por el wire; la declaración de tipos lo expone. */
+    press: { key?: string };
     /** `text` siempre presente; `progress` solo en sliders (range). */
     input: { text: string; progress?: number; composing: boolean };
     change: { checked: boolean };
-    scroll: { y: number; vh: number };
+    /** `ty` solo viaja en ticks de fling (target Y del scroll) — ausente
+     *  fuera de fling (sentinela host -1 filtrada). `node` identifica el
+     *  scroll-view emisor cuando varios comparten handler (host Android;
+     *  web no lo envía). */
+    scroll: { y: number; vh: number; ty?: number; node?: number };
     select: { start: number; end: number };
     focus: Record<string, never>;
     blur: Record<string, never>;

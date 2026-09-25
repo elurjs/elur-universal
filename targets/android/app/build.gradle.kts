@@ -66,6 +66,11 @@ android {
             // libhermesvm.so + libfbjni.so (Hermes V1 runtime, HBC 99)
             jniLibs.srcDir("src/main/cpp/hermes-libs")
         }
+        named("test") {
+            // U15: corpus común del wire — mismo archivo que valida el
+            // encoder TS y la paridad nativa (ADR-0069).
+            resources.srcDir("../../../tests/wire")
+        }
     }
 }
 

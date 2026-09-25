@@ -43,11 +43,48 @@ const OPS: DisplayOp[] = [
     { op: "set-platform-view-visible", id: 9, visible: true },
     { op: "set-platform-view-visible", id: 9, visible: false },
     { op: "layout", id: 2, x: 1.5, y: -0.25, w: 100.125, h: 0 },
+    // ABI v6-v8 (ADR-0054/0057/0060) — ops de lista nativa + reset-node:
+    // cobertura on-device del vocabulario completo (U15).
+    { op: "reset-node", id: 2 },
+    {
+        op: "set-list-template", id: 5, rowHeight: 96,
+        template: {
+            type: "row",
+            style: { height: { kind: "const", value: 96 } },
+            children: [
+                { type: "text", props: { text: { kind: "signal", signal: "title" } } },
+            ],
+        },
+    },
+    {
+        op: "set-list-items", id: 5,
+        items: [
+            { key: "k0", fields: { title: "Café ☕", likes: 3 } },
+            { key: "k9", fields: { title: "你好 🚀" } },
+        ],
+    },
+    {
+        op: "list-splice", id: 5, index: 1, removeCount: 1,
+        items: [{ key: "kn", fields: { title: "nuevo — ñ" } }],
+    },
+    { op: "list-splice", id: 5, index: 0, removeCount: 2 },
+    { op: "list-update", id: 5, key: "k0", fields: { likes: 4 }, removed: ["img"] },
+    { op: "list-update", id: 5, key: "k9", fields: { likes: 1 } },
+    { op: "list-move", id: 5, from: 0, to: 2 },
     {
         op: "batch-update",
         ops: [
             { op: "create-node", id: 3, type: "button" },
-            { op: "delete-node", id: 3 },
+            // U15: batch ANIDADO — el opCount del header cuenta hojas
+            // recursivas; contarlo por largo inmediato desalinea el
+            // stream (bug countOps nativo).
+            {
+                op: "batch-update",
+                ops: [
+                    { op: "update-text", id: 3, value: "anidado" },
+                    { op: "delete-node", id: 3 },
+                ],
+            },
         ],
     },
     { op: "delete-node", id: 1 },
