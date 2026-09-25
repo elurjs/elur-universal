@@ -15,12 +15,15 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/Theme.Material3.Light.NoActionBar"
     >
-        <!-- resizeableActivity=false: workaround bajo investigación —
-             HyperOS/MIUI monta en apps resizables un caption freeform
-             (MiuiDecorationRootViewHost) sospechoso de interceptar toques
-             reales en la zona superior (~y<300); los events inyectados por
-             `input` lo saltan. Además el renderer no soporta relayout de
-             ventana libre hoy. -->
+        <!-- Resizeable (U21/ADR-0075): sin opt-out — con targetSdk 36 el
+             sistema lo ignora en pantallas ≥600dp y API 37 lo elimina.
+             El renderer soporta relayout: configChanges entrega el
+             resize a onConfigurationChanged → setViewport + re-medida
+             de hojas (multi-ventana, freeform y foldables cubiertos).
+             Nota MIUI: el caption freeform de HyperOS que motivó el
+             opt-out original no es base de arquitectura — si reaparece
+             se mitiga en el recognizer de toques, no desactivando
+             resize. -->
         <!-- singleTask: un `am start` (FLAG_ACTIVITY_NEW_TASK implícito)
              sobre la app viva reusa la task existente → onNewIntent →
              relaunch ordenado. Con singleTop creaba una SEGUNDA task y una
@@ -31,7 +34,6 @@
             android:name="com.elur.universal.MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:resizeableActivity="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|fontScale|keyboard|keyboardHidden|navigation"
             android:windowSoftInputMode="adjustResize"
         >

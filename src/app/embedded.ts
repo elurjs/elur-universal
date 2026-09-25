@@ -4,11 +4,19 @@
 // monta ScreenHost (routed) o reconciler (documento) e instala los
 // handlers reservados __elur_* del contrato embebido.
 
+import { effect } from "@elurjs/core/signals";
 import { createReconciler } from "../reconciler/reconciler";
 import { createEmbeddedHost, type EmbeddedHost } from "../backends/android";
 import { createScreenHost } from "../router/screen-host";
 import { createI18n } from "../i18n/index";
 import { loadI18nHostInfo } from "../i18n/host";
+import {
+    loadRestoreSnapshot,
+    persistSnapshot,
+    restoreNavStack,
+    snapshotState,
+    stateModuleDef,
+} from "./state";
 import type { AppDefinition, HostServices, MountHandle } from "./types";
 
 export interface EmbeddedMountHandle extends MountHandle {
@@ -73,15 +81,46 @@ export function mountEmbeddedApp(
         handlers["__elur_swipe_cancel"] = () => {
             screenHost.cancelPopPreview();
         };
+        // Restauración de proceso (U21/ADR-0075): el host retiene el
+        // último snapshot emitido y lo devuelve vía state.getRestore
+        // tras una recreación. La negociación corre ANTES del push
+        // inicial y de deeplinks en vuelo (restoreGate): un intent que
+        // aterriza durante el restore se encola tras él — nunca se
+        // intercala push a push con la reconstrucción del stack.
+        const restoreGate = loadRestoreSnapshot(host.modules);
         // Deep link (ADR-0022): el host envía path+query; el synthetic
         // stack del router construye parent→top para rutas anidadas.
         handlers["__elur_deeplink"] = (url) => {
-            void app.router.push(
-                typeof url === "string" && url ? url : "/");
+            void restoreGate.then(() => app.router.push(
+                typeof url === "string" && url ? url : "/"));
         };
-        const ready = app.router.push(services.initialUrl ?? "/")
-            .then(() => screenHost.settled())
-            .then(() => i18nReady);
+        let persistInstalled = false;
+        const installPersist = () => {
+            if (persistInstalled) return;
+            persistInstalled = true;
+            // Persistencia reactiva: cada commit de nav empuja
+            // {nav,app} al host — la muerte en background pierde como
+            // mucho el commit en vuelo.
+            effect(() => {
+                app.router.stack.value;
+                persistSnapshot(host.modules, snapshotState(app.router, services.state));
+            });
+        };
+        const ready = restoreGate.then((snapshot) => {
+            const afterRestore = () => {
+                installPersist();
+                return screenHost.settled();
+            };
+            if (snapshot) {
+                return restoreNavStack(app.router, snapshot.nav).then(() => {
+                    if (services.state && snapshot.app !== undefined) {
+                        services.state.restore(snapshot.app);
+                    }
+                    return afterRestore();
+                });
+            }
+            return app.router.push(services.initialUrl ?? "/").then(afterRestore);
+        }).then(() => i18nReady);
         return { host, screenHost, ready, i18n };
     }
 

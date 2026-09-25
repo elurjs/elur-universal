@@ -3,6 +3,16 @@
 // (mountWebApp) vive en ../web.ts — DOM-bound, fuera de este barrel.
 
 export { defineApp } from "./types";
-export type { AppDefinition, HostServices, MountHandle } from "./types";
+export type { AppDefinition, HostServices, MountHandle, AppStateContract } from "./types";
 export { mountEmbeddedApp } from "./embedded";
 export type { EmbeddedMountHandle } from "./embedded";
+export {
+    STATE_SNAPSHOT_VERSION,
+    stateModuleDef,
+    snapshotNavStack,
+    snapshotState,
+    restoreNavStack,
+    loadRestoreSnapshot,
+    persistSnapshot,
+} from "./state";
+export type { StateSnapshot, NavStackSnapshot } from "./state";

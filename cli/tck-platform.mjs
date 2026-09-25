@@ -18,7 +18,10 @@
 //   TCK-SCROLL     15 flings → filas nuevas visibles + imágenes de fila verdes
 //   TCK-MEM        dumpsys meminfo antes/después del scroll (evidencia)
 //   TCK-ENERGY     dumpsys batterystats del uid (evidencia)
+//   TCK-GEOM-*     corpus geométrico U21: 3 clases de ventana via wm size
 //   TCK-LIFECYCLE  force-stop + relaunch → sesión limpia re-init
+//   TCK-LC-*       carril U21: back reversible, back sistema, restauración
+//                  de NavState + estado declarado tras force-stop
 //
 // Uso:  bun cli/tck-platform.mjs [--engine quickjs|hermes] [--skip-build]
 // El server de imágenes corre en 127.0.0.1:8377 del host — el emulador lo
@@ -173,7 +176,10 @@ try {
     // ---- TCK-BOOT ----
     adb("logcat", "-c");
     adb("shell", "am", "force-stop", PKG);
-    adb("shell", "am", "start", "-n", `${PKG}/${ACT}`, "-e", "engine", engine, "--ez", "nativeList", "true", "-e", "benchmark", "true");
+    // -e appAsset elurApp.js: el prefs persiste el último asset (un
+    // carril lifecycle previo dejaría cargado el bundle equivocado).
+    adb("shell", "am", "start", "-n", `${PKG}/${ACT}`, "-e", "appAsset", "elurApp.js",
+        "-e", "engine", engine, "--ez", "nativeList", "true", "-e", "benchmark", "true");
     // Poll hasta 25s — tras reinstall el primer boot tarda variable.
     let log = "";
     for (let i = 0; i < 25; i++) {
@@ -359,6 +365,24 @@ try {
         ?? batt.split("\n").find((l) => l.includes(uid ?? "___")) ?? "";
     note("TCK-ENERGY", power.trim().slice(0, 140) || "sin sección por-uid en batterystats");
 
+    // ---- TCK-GEOM (U21/ADR-0075): corpus geométrico — tres clases de
+    // ventana. resizeableActivity ya no se opta out: wm size redimensiona
+    // el display, configChanges entrega el resize a onConfigurationChanged
+    // → setViewport + re-medida viva (sin relaunch). El ancho máximo del
+    // árbol debe seguir a la ventana en cada clase.
+    const geomBase = adbOk("shell", "wm", "size").stdout ?? "";
+    for (const [gw, gh] of [[1080, 2400], [840, 1600], [1600, 900]]) {
+        adb("shell", "wm", "size", `${gw}x${gh}`);
+        await sleep(2000);
+        const gns = uiDump().filter((n) => n.bounds);
+        const maxR = gns.reduce((m, n) => Math.max(m, n.bounds.r), 0);
+        const maxB = gns.reduce((m, n) => Math.max(m, n.bounds.b), 0);
+        const okW = Math.abs(maxR - gw) <= gw * 0.15;
+        check(`TCK-GEOM-${gw}x${gh}`, okW, `maxR=${maxR} maxB=${maxB} win=${gw}x${gh}`);
+    }
+    adb("shell", "wm", "size", "reset");
+    await sleep(1500);
+
     // ---- TCK-LIFECYCLE: force-stop + relaunch = sesión limpia ----
     adb("logcat", "-c");
     adb("shell", "am", "force-stop", PKG);
@@ -370,11 +394,111 @@ try {
     }
     check("TCK-LIFECYCLE", /engine ready/.test(log), "re-init tras force-stop");
 
+    // ---- Carril U21/ADR-0075: back reversible + restauración de proceso
+    // sobre la app lifecycle (routed, estado declarado marcado). El bundle
+    // viaja por el dev-loop /data/local/tmp — sin rebuild del APK.
+    execSync("bun cli/gen-bundle.mjs tests/tck/lifecycle-entry.ts generated/elurLifecycle.js");
+    execSync("bun cli/gen-es5.mjs generated/elurLifecycle.js generated/elurLifecycle.es5.js");
+    execSync(`${ADB} push generated/elurLifecycle.es5.js /data/local/tmp/elurLifecycle.js`, { stdio: "pipe" });
+    adb("logcat", "-c");
+    adb("shell", "am", "start", "-n", `${PKG}/${ACT}`,
+        "-e", "appAsset", "elurLifecycle.js", "-e", "engine", engine);
+    for (let i = 0; i < 25; i++) {
+        await sleep(1000);
+        log = logcatAll();
+        if (/engine ready/.test(log)) break;
+    }
+    await sleep(1500);
+    const atHome = () => uiDump().some((n) => /lifecycle-home/.test(n.text));
+    const atDetail = () => uiDump().some((n) => /lifecycle-detail/.test(n.text));
+    const estadoOf = () =>
+        (uiDump().find((n) => /^estado:/.test(n.text))?.text ?? "estado:?");
+    check("TCK-LC-BOOT", /engine ready/.test(log) && atHome(), `engine=${engine}`);
+
+    // Nav: tap "detalle →" → push /detail (stack depth 2). El botón
+    // materializa el label en mayúsculas — el match es case-insensitive.
+    const findDetalle = () => uiDump().find((n) => /detalle/i.test(n.text) && !/lifecycle-detail/i.test(n.text))?.bounds;
+    const detalleNode = findDetalle();
+    if (detalleNode) {
+        const [cx, cy] = center(detalleNode);
+        adb("shell", "input", "tap", String(cx), String(cy));
+        await sleep(1500);
+    }
+    check("TCK-LC-NAV", atDetail(), `estado=${estadoOf()}`);
+
+    // Back reversible — edge-drag corto y lento: ~4% del ancho, debajo
+    // del umbral de commit del recognizer (33%) y del gesto predictivo
+    // del sistema (que en API 34+ posee el borde) → cancel → detalle.
+    adb("shell", "input", "swipe", "8", "1500", "55", "1500", "900");
+    await sleep(1200);
+    check("TCK-LC-SWIPE-CANCEL", atDetail(), "cancel corto mantiene detalle");
+
+    // Edge-drag largo (>33% ancho → commit) → vuelve a home. En API 34+
+    // el sistema puede capturar el borde y conducir el mismo protocolo
+    // vía OnBackAnimationCallback — ambos paths terminan en home.
+    adb("shell", "input", "swipe", "8", "1500", "700", "1500", "400");
+    await sleep(1500);
+    check("TCK-LC-SWIPE-COMMIT", atHome(), "edge swipe commitea el pop");
+
+    // Back del sistema (botón/gesto concluido): OnBackAnimationCallback/
+    // OnBackInvokedCallback → __elur_back → pop.
+    const detalle2 = findDetalle();
+    if (detalle2) {
+        const [cx, cy] = center(detalle2);
+        adb("shell", "input", "tap", String(cx), String(cy));
+        await sleep(1500);
+    }
+    adb("shell", "input", "keyevent", "KEYCODE_BACK");
+    await sleep(1200);
+    check("TCK-LC-BACK", atHome(), "keyevent back → home");
+
+    // Restauración tras muerte de proceso: detalle + HOME (saveInstance
+    // escribe el último snapshot del módulo "state") → force-stop →
+    // relaunch → el stack [/,/detail] y el estado declarado vuelven.
+    const detalle3 = findDetalle();
+    if (detalle3) {
+        const [cx, cy] = center(detalle3);
+        adb("shell", "input", "tap", String(cx), String(cy));
+        await sleep(2000);
+    }
+    check("TCK-LC-ESTADO-FRESH", atDetail() && /estado:none/.test(estadoOf()),
+        `pre-kill: ${estadoOf()}`);
+    adb("shell", "input", "keyevent", "KEYCODE_HOME");
+    await sleep(2000);
+    // am kill = muerte de proceso en background (LMK): el registro de
+    // actividad y su savedInstanceState sobreviven. force-stop borra el
+    // registro — ahí el boot fresco ES el comportamiento correcto.
+    adb("shell", "am", "kill", PKG);
+    adb("logcat", "-c");
+    adb("shell", "am", "start", "-n", `${PKG}/${ACT}`,
+        "-e", "appAsset", "elurLifecycle.js", "-e", "engine", engine);
+    for (let i = 0; i < 25; i++) {
+        await sleep(1000);
+        log = logcatAll();
+        if (/engine ready/.test(log)) break;
+    }
+    await sleep(2000);
+    const restoredEstado = estadoOf();
+    check("TCK-LC-RESTORE", atDetail() && /estado:saved-session/.test(restoredEstado),
+        `post-kill: ${restoredEstado} atDetail=${atDetail()}`);
+
+    // El stack restaurado tiene depth 2 — hw back en detalle vuelve a
+    // home (no cierra la app).
+    adb("shell", "input", "keyevent", "KEYCODE_BACK");
+    await sleep(1200);
+    check("TCK-LC-BACK-RESTORED", atHome(), "back sobre stack restaurado → home");
+
+    // Devolver el asset por defecto — el prefs persiste el último
+    // appAsset y un launcher-tap posterior cargaría el bundle de test.
+    adb("shell", "am", "start", "-n", `${PKG}/${ACT}`, "-e", "appAsset", "elurApp.js", "-e", "engine", engine);
+
     // Crash check global — la sesión no murió en ningún carril.
     check("TCK-NO-CRASH", !/FATAL EXCEPTION|AndroidRuntime.*Process: com\.elur/s.test(logcatAll()));
 } catch (e) {
     check("TCK-HARNESS", false, `excepción: ${String(e?.message ?? e).split("\n")[0]}`);
 } finally {
+    // Dejar el dispositivo como estaba: display real y asset por defecto.
+    adb("shell", "wm", "size", "reset");
     const end = `[tck-platform] TCK-END passed=${passed} failed=${failed}`;
     report.push(end);
     console.log(end);

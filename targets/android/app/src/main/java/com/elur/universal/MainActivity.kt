@@ -16,7 +16,9 @@ class MainActivity : Activity() {
     private lateinit var container: ElurShellView
     private var bridge: EngineBridge? = null
     private var backCallback: OnBackInvokedCallback? = null
+    private var backDx = 0f
     private var navDepth = 0
+    private var stateModule: ElurStateModule? = null
     private var currentAsset = "elurApp.js"
     private var currentEngine = "quickjs"
     private var currentNativeList = true
@@ -217,6 +219,12 @@ class MainActivity : Activity() {
         // formateo vive en JS (perfil CLDR embebido), el host solo
         // publica estos dos datos por callCommand.
         renderer.registerModule(ElurI18nModule(this))
+        // U21/ADR-0075: módulo "state" — retiene el último snapshot de
+        // NavState que JS empuja tras cada commit y lo devuelve por
+        // getRestore cuando la activity renace con savedInstanceState.
+        val stateModule = ElurStateModule(savedInstanceState?.getString(KEY_NAV_SNAPSHOT))
+        this.stateModule = stateModule
+        renderer.registerModule(stateModule)
 
         // CESM (ADR-0055): opt-in del host — habilita el gate de
         // capability y el canal de eventos continuos por región
@@ -365,7 +373,44 @@ class MainActivity : Activity() {
         val canGoBack = navDepth > 1
         if (canGoBack == (backCallback != null)) return
         if (canGoBack) {
-            val cb = OnBackInvokedCallback { bridge?.jsBridge?.callHandler("__elur_back") }
+            // U21/ADR-0075: protocolo back inicio/progreso/cancel/commit.
+            // API 34+: OnBackAnimationCallback recibe BackEvent.progress
+            // del gesto predictivo del sistema — se conduce por el MISMO
+            // driver reversible del edge-drag (onSwipeBegin/Move/End):
+            // el preview sigue al dedo y commit/cancel caen en el mismo
+            // contrato __elur_swipe_*. API 33 no expone progreso — se
+            // queda con el commit directo (nav-pop con su transición).
+            val cb: OnBackInvokedCallback =
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        object : android.window.OnBackAnimationCallback {
+                            override fun onBackStarted(backEvent: android.window.BackEvent) {
+                                backDx = 0f
+                                if (::renderer.isInitialized) renderer.onSwipeBegin()
+                            }
+                            override fun onBackProgressed(backEvent: android.window.BackEvent) {
+                                if (!::renderer.isInitialized) return
+                                val w = container.width.toFloat().coerceAtLeast(1f)
+                                backDx = (backEvent.progress * w).coerceIn(0f, w)
+                                renderer.onSwipeMove(backDx)
+                            }
+                            override fun onBackInvoked() {
+                                if (::renderer.isInitialized && renderer.swipeActive()) {
+                                    renderer.onSwipeEnd(backDx, 400f, false)
+                                } else {
+                                    // Sin preview en vuelo (gesto instantáneo
+                                    // antes del mount) — commit directo.
+                                    bridge?.jsBridge?.callHandler("__elur_back")
+                                }
+                            }
+                            override fun onBackCancelled() {
+                                if (::renderer.isInitialized) {
+                                    renderer.onSwipeEnd(backDx, 0f, true)
+                                }
+                            }
+                        }
+                    } else {
+                        OnBackInvokedCallback { bridge?.jsBridge?.callHandler("__elur_back") }
+                    }
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                     cb
@@ -419,6 +464,23 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (sessionAlive()) bridge?.jsBridge?.callHandler("__elur_resume")
+    }
+
+    // U21/ADR-0075: el snapshot de NavState que JS empujó por el módulo
+    // "state" se escribe al Bundle — tras muerte de proceso en
+    // background el sistema lo devuelve y el mount lo restaura antes
+    // del push inicial (state.getRestore).
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        stateModule?.lastSnapshot?.let { outState.putString(KEY_NAV_SNAPSHOT, it) }
+        android.util.Log.i(
+                "ElurState",
+                "[state] onSaveInstanceState len=${stateModule?.lastSnapshot?.length ?: -1}"
+        )
+    }
+
+    private companion object {
+        const val KEY_NAV_SNAPSHOT = "elur_nav_snapshot"
     }
 
     override fun onDestroy() {

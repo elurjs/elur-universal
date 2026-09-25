@@ -99,6 +99,9 @@ describe("U16 — mountEmbeddedApp", () => {
         expect(top()?.match.url).toBe("/");
 
         app.handlers["__elur_deeplink"]("/detail/7");
+        // U21: el deeplink se serializa tras la negociación de
+        // restore — el push arranca un tick después del handler.
+        await tick();
         await screenHost!.settled();
         expect(top()?.match.params.id).toBe("7");
 

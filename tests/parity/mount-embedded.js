@@ -101,6 +101,12 @@ function top() {
     return s[s.length - 1];
 }
 
+function microtasks(n) {
+    var p = Promise.resolve();
+    for (var i = 0; i < n; i++) p = p.then(function () { });
+    return p;
+}
+
 // ready = push inicial commiteado + primera pantalla montada.
 m2.ready.then(function () {
     assertEq(top().match.url, "/", "push inicial a /");
@@ -111,7 +117,9 @@ m2.ready.then(function () {
         "routed: op nav emitida tras settled");
     assert(m2.screenHost.topEntry !== null, "routed: topEntry montada");
     routed.handlers["__elur_deeplink"]("/d/9");
-    return m2.screenHost.settled();
+    // U21: el deeplink se encola tras la negociación restoreGate —
+    // microtasks antes de settled para que el push arranque.
+    return microtasks(8).then(function () { return m2.screenHost.settled(); });
 }).then(function () {
     assertEq(top().match.params.id, "9", "deeplink navega con params");
     routed.handlers["__elur_back"]();

@@ -1,0 +1,44 @@
+package com.elur.universal
+
+import org.json.JSONObject
+
+// Módulo nativo "state" (U21/ADR-0075): retiene el último snapshot de
+// NavState emitido por JS (comando "save", fire-and-forget) y lo
+// devuelve por "getRestore" cuando la activity se recrea tras muerte
+// de proceso. La serialización es íntegramente JS (src/app/state.ts —
+// el host nunca inspecciona el payload, solo lo almacena en el Bundle).
+//
+// Flujo: JS empuja {v,nav,app} tras cada commit de nav → MainActivity
+// escribe lastSnapshot en onSaveInstanceState → tras force-stop el
+// sistema recrea con savedInstanceState → el módulo nace ya sembrado
+// con ese json → mount negocia getRestore antes del push inicial.
+class ElurStateModule(savedJson: String?) : ElurModule {
+    override val name = "state"
+
+    /** Último snapshot recibido — MainActivity lo vuelca a outState. */
+    var lastSnapshot: String? = null
+        private set
+
+    /** Snapshot rescatado del Bundle — inmutable tras la recreación. */
+    private val restoreJson: String? = savedJson
+
+    override fun onCommand(callId: Int, command: String, argsJson: String, reply: ModuleReply) {
+        when (command) {
+            // argsJson ya es el snapshot completo ({v,nav,app}) — se
+            // almacena tal cual, sin parsear campos.
+            "save" -> {
+                lastSnapshot = argsJson
+                android.util.Log.i("ElurState", "[state] save len=${argsJson.length}")
+            }
+            "getRestore" -> {
+                android.util.Log.i("ElurState", "[state] getRestore has=${restoreJson != null}")
+                if (restoreJson != null) {
+                    reply.ok(JSONObject().put("snapshot", JSONObject(restoreJson)).toString())
+                } else {
+                    reply.ok(JSONObject().put("snapshot", JSONObject.NULL).toString())
+                }
+            }
+            else -> reply.err("ENOENT", "comando desconocido: $command")
+        }
+    }
+}

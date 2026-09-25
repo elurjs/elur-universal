@@ -541,8 +541,16 @@ class ElurRenderer(
         swipePrev?.translationX = -0.3f * w * (1f - d / w)
     }
 
+    /** ¿Hay un gesto de back reversible en vuelo? (OnBackAnimationCallback). */
+    fun swipeActive(): Boolean = swiping
+
     fun onSwipeEnd(dx: Float, velocityX: Float, cancelled: Boolean) {
         if (!swiping) return
+        // U21: el back predictivo del sistema puede commitear sin un
+        // solo progress event (fling instantáneo) — el insert-child del
+        // preview es async y captureSwipePrev aún no corrió; capturar
+        // antes de decidir evita tragar el back.
+        captureSwipePrev()
         swiping = false
         val top = swipeTop
         val prev = swipePrev
