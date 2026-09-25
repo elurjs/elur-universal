@@ -7,6 +7,8 @@
 import { createReconciler } from "../reconciler/reconciler";
 import { createEmbeddedHost, type EmbeddedHost } from "../backends/android";
 import { createScreenHost } from "../router/screen-host";
+import { createI18n } from "../i18n/index";
+import { loadI18nHostInfo } from "../i18n/host";
 import type { AppDefinition, HostServices, MountHandle } from "./types";
 
 export interface EmbeddedMountHandle extends MountHandle {
@@ -25,6 +27,22 @@ export function mountEmbeddedApp(
     const handlers: Record<string, (e?: unknown) => void> = app.handlers;
     const host = createEmbeddedHost(handlers);
     const nativeList = host.versions().caps.nativeList;
+    const i18nDecl = services.i18n;
+    const i18n = i18nDecl ? createI18n({
+        messages: i18nDecl.messages,
+        requested: i18nDecl.hostInfo?.locales ?? [],
+        fallbackLocale: i18nDecl.fallbackLocale,
+        tzOffsetMinutes: i18nDecl.hostInfo?.tzOffsetMinutes ?? 0,
+    }) : null;
+    // Negociación con el host (módulo nativo "i18n"): el caller puede
+    // fijar hostInfo explícito; sin él se consulta al módulo. `ready`
+    // cubre esta negociación — tras ready el locale/tz son los del
+    // sistema o el fallback declarado.
+    const i18nReady: Promise<void> = i18n && !i18nDecl!.hostInfo
+        ? loadI18nHostInfo(host.modules).then((info) => {
+            i18n.setHostInfo(info);
+        })
+        : Promise.resolve();
 
     if ("router" in app) {
         const screenHost = createScreenHost({
@@ -62,8 +80,9 @@ export function mountEmbeddedApp(
                 typeof url === "string" && url ? url : "/");
         };
         const ready = app.router.push(services.initialUrl ?? "/")
-            .then(() => screenHost.settled());
-        return { host, screenHost, ready };
+            .then(() => screenHost.settled())
+            .then(() => i18nReady);
+        return { host, screenHost, ready, i18n };
     }
 
     createReconciler({
@@ -75,5 +94,5 @@ export function mountEmbeddedApp(
         factories: app.factories,
         nativeList,
     });
-    return { host, screenHost: null, ready: Promise.resolve() };
+    return { host, screenHost: null, ready: i18nReady, i18n };
 }

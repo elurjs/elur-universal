@@ -44,6 +44,16 @@ const items = signal<RowItem[]>(
 );
 
 const scrollFeed = signal({ y: 0, vh: 0, ty: undefined as number | undefined });
+
+// Carril i18n (U20): la entry rellena estas señales tras `ready` — la
+// negociación de locale/tz con el módulo nativo "i18n" va dentro. El
+// harness compara los textos con el corpus ECMA-402 del locale
+// negociado (tck:i18n-locale dice cuál se resolvió).
+export const i18nLocale = signal("");
+export const i18nNum = signal("");
+export const i18nDate = signal("");
+export const i18nPlural = signal("");
+export const i18nDir = signal("");
 const onScrollNode = (e: { data?: { y?: number; vh?: number; ty?: number } }) => {
     const d = e?.data;
     scrollFeed.value = { y: d?.y ?? 0, vh: d?.vh ?? 0, ty: d?.ty };
@@ -117,6 +127,14 @@ export function createPlatformTckApp(): UIResult {
                 <text-input placeholder="tck input" label="tck:input" style=${{ height: 48, backgroundColor: "#fff", borderColor: "#999", borderWidth: 1, padding: 8 }} />
 
                 <text label="tck:lane-a11y-hidden" accessible=${false} style=${{ fontSize: 12 }}>nodo oculto a11y</text>
+
+                <text label="tck:lane-i18n" style=${{ fontSize: 12, color: "#555" }}>i18n — perfil host-delegado</text>
+                <text label="tck:i18n-locale" style=${{ fontSize: 13 }}>${i18nLocale}</text>
+                <text label="tck:i18n-num" style=${{ fontSize: 13 }}>${i18nNum}</text>
+                <text label="tck:i18n-date" style=${{ fontSize: 13 }}>${i18nDate}</text>
+                <text label="tck:i18n-plural" style=${{ fontSize: 13 }}>${i18nPlural}</text>
+                <text label="tck:i18n-dir" style=${{ fontSize: 13 }}>${i18nDir}</text>
+
                 <text label="tck:lane-list" style=${{ fontSize: 12, color: "#555" }}>lista nativa — reciclaje</text>
             </column>
             <scroll-view style=${{ flexGrow: 1, flexShrink: 1 }} @scroll=${onScrollNode}>

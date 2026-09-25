@@ -258,6 +258,31 @@ try {
     note("TCK-A11Y-HIDDEN",
         `accessible=false → dump ${nodes.some((n) => n.desc === "tck:lane-a11y-hidden") ? "sí lo lista" : "no lo lista"} (limitación de uiautomator)`);
 
+    // ---- TCK-I18N (U20/ADR-0074) ----
+    // El servicio se negocia con el módulo nativo "i18n" y las señales
+    // rellenan los textos tras `ready`. Contrato: los strings formateados
+    // on-device son IDÉNTICOS al corpus ECMA-402 del perfil (referencia
+    // V8-Intl) para el locale resuelto — mismo JS+datos = misma salida.
+    const i18nCorpus = JSON.parse(readFileSync("tests/i18n/corpus.json", "utf8"));
+    const i18nLoc = byDesc(nodes, "tck:i18n-locale")?.text ?? "";
+    const i18nExp = i18nCorpus.locales[i18nLoc];
+    const i18nGot = {
+        num: byDesc(nodes, "tck:i18n-num")?.text ?? "",
+        date: byDesc(nodes, "tck:i18n-date")?.text ?? "",
+        plural: byDesc(nodes, "tck:i18n-plural")?.text ?? "",
+        dir: byDesc(nodes, "tck:i18n-dir")?.text ?? "",
+    };
+    const pluralWant = { "en-US": "2 items", "es-ES": "2 ítems", "ar-EG": "٢ عنصر" }[i18nLoc];
+    const dirWant = i18nLoc.split("-")[0] === "ar" ? "rtl" : "ltr";
+    const i18nOk = !!i18nExp
+        && i18nGot.num === i18nExp["num:1234567.891"]
+        && i18nGot.date === i18nExp["date:medium"]
+        && i18nGot.plural === pluralWant
+        && i18nGot.dir === dirWant;
+    check("TCK-I18N", i18nOk, i18nExp
+        ? `locale=${i18nLoc} num=${JSON.stringify(i18nGot.num)} date=${JSON.stringify(i18nGot.date)} plural=${JSON.stringify(i18nGot.plural)} dir=${i18nGot.dir}`
+        : `locale negociado fuera del perfil: "${i18nLoc}" num=${JSON.stringify(i18nGot.num)}`);
+
     // ---- TCK-IME ----
     const inp = byDesc(nodes, "tck:input")?.bounds;
     if (inp) {
@@ -298,7 +323,7 @@ try {
         const [cx] = center(listNode);
         const y1 = listNode.b - 120;
         const y2 = listNode.t + 120;
-        for (let i = 0; i < 15; i++) {
+        for (let i = 0; i < 20; i++) {
             adb("shell", "input", "swipe", String(cx), String(y1), String(cx), String(y2), "300");
             await sleep(350);
         }

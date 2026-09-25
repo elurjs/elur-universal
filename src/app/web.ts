@@ -9,6 +9,7 @@ import {
 } from "../backends/web";
 import { createWebHistoryAdapter } from "../adapters/web-history";
 import { createScreenHost } from "../router/screen-host";
+import { createI18n } from "../i18n/index";
 import type { AppDefinition, HostServices, MountHandle } from "./types";
 
 /** Servicios web: HostServices + ganchos específicos del target DOM. */
@@ -31,6 +32,19 @@ export async function mountWebApp(
     services: WebAppServices = {},
 ): Promise<WebMountHandle> {
     const handlers: Record<string, (e?: unknown) => void> = app.handlers;
+    // El host web aporta preferencia de locale y offset de zona desde
+    // navigator/Date — el formateo sigue siendo JS puro del perfil.
+    const i18nDecl = services.i18n;
+    const i18nInfo = i18nDecl?.hostInfo ?? {
+        locales: [...(navigator.languages ?? [navigator.language])],
+        tzOffsetMinutes: -new Date().getTimezoneOffset(),
+    };
+    const i18n = createI18n({
+        messages: i18nDecl?.messages,
+        requested: i18nInfo.locales,
+        fallbackLocale: i18nDecl?.fallbackLocale,
+        tzOffsetMinutes: i18nInfo.tzOffsetMinutes,
+    });
 
     if ("router" in app) {
         const applier = createWebApplier(container, handlers);
@@ -82,6 +96,7 @@ export async function mountWebApp(
         return {
             screenHost: host,
             ready: Promise.resolve(),
+            i18n,
             dispose() { adapter.dispose(); host.dispose(); },
         };
     }
@@ -94,7 +109,7 @@ export async function mountWebApp(
         keyFns: app.keyFns,
         factories: app.factories,
     });
-    return { screenHost: null, ready: Promise.resolve(), dispose() { } };
+    return { screenHost: null, ready: Promise.resolve(), i18n, dispose() { } };
 }
 
 /** Loader SPA por defecto: GET /__elur-js/data; !ok → error a onError

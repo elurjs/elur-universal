@@ -213,6 +213,10 @@ class MainActivity : Activity() {
         // logging por frame en mediciones). Ej: -e benchmark true
         renderer = ElurRenderer(container, bridge!!.jsBridge, benchmark)
         container.swipeDriver = renderer
+        // U20/ADR-0074: módulo "i18n" — locales + tz del sistema; el
+        // formateo vive en JS (perfil CLDR embebido), el host solo
+        // publica estos dos datos por callCommand.
+        renderer.registerModule(ElurI18nModule(this))
 
         // CESM (ADR-0055): opt-in del host — habilita el gate de
         // capability y el canal de eventos continuos por región

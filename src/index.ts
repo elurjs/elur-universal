@@ -65,3 +65,14 @@ export type {
 // U16/ADR-0070 — modelo público de aplicación + mount embebido
 // (la superficie web DOM-bound vive en ./web — ver src/web.ts)
 export * from "./app";
+
+// U20/ADR-0074 — perfil i18n DOM-free (formato idéntico por locale en
+// todos los motores; la negociación con el host vive en ./i18n/host)
+export {
+    createI18n, matchLocale, langDir, LOCALE_DATA, I18N_PROFILE_VERSION,
+    formatNumber, formatDate, selectPlural, formatMessage, parseMessage,
+} from "./i18n/index";
+export {
+    i18nModuleDef, loadI18nHostInfo, I18N_MODULE, I18N_FALLBACK,
+} from "./i18n/host";
+export type { I18n, I18nHostInfo, MessageTable, LocaleData, NumberOpts, DateOpts } from "./i18n/index";

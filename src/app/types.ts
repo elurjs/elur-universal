@@ -7,6 +7,7 @@
 
 import type { RouteEntry } from "../router/types";
 import type { AppResult } from "../router/screen-host";
+import type { I18n, I18nHostInfo, MessageTable } from "../i18n/index";
 
 /** Definición de app consumible por cualquier target. `"router" in app`
  *  discrimina la variante routed; en caso contrario es un documento. */
@@ -42,6 +43,22 @@ export interface HostServices {
     /** URL inicial del router; default "/" (embedded) o
      *  location.pathname+search (web). */
     initialUrl?: string;
+    /**
+     * i18n (U20/ADR-0074): declaración de la app — `messages` y
+     * `fallbackLocale`; `hostInfo` es explícito opcional (tests, host
+     * sin módulo). mount* crea el servicio en `handle.i18n`:
+     *  - web: sintetiza hostInfo desde navigator si falta.
+     *  - embedded: negocia vía módulo nativo "i18n" (locales + tz del
+     *    sistema) — `ready` cubre la negociación; sin módulo cae al
+     *    fallback declarado (la app nunca se queda sin texto).
+     * El formateo NO delega en Intl del host — es JS puro sobre el
+     * perfil: idéntico por locale en todos los motores y plataformas.
+     */
+    i18n?: {
+        messages?: MessageTable;
+        fallbackLocale?: string;
+        hostInfo?: I18nHostInfo;
+    };
 }
 
 /** Handle devuelto por mount*: expone la sesión montada al caller. */
@@ -61,6 +78,9 @@ export interface MountHandle {
      * effect arranque resuelve vacío; `ready` es el contrato.
      */
     ready: Promise<void>;
+    /** Servicio i18n del mount (services.i18n declarado) — null si la
+     *  app no lo pidió. */
+    i18n: I18n | null;
 }
 
 /**
