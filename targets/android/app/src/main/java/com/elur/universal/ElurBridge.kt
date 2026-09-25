@@ -28,25 +28,69 @@ object ElurBridge : JsBridge {
         private external fun nativeCesmWriteAll(handle: Long, values: DoubleArray): Boolean
         private external fun nativeCesmRelease(handle: Long): Boolean
 
-        // init/destroy van SIN sello de generación (U11): son la frontera
-        // estructural de la sesión — quit() ya bump-ea generation y un
-        // destroy estampado se auto-descartaría. Todo lo demás es trabajo
-        // DE la sesión: estampado para que un callback viejo no entre al
-        // runtime de la sesión siguiente.
+        // Token de sesión: dos MainActivity pueden coexistir (una segunda
+        // task deja la vieja viva sin onDestroy) y comparten los globals
+        // del .so. init asigna un token monotónico y abre época nueva —
+        // el trabajo estampado de la sesión vieja se descarta. destroy
+        // solo tumba el runtime si su token sigue vivo: un destroy tardío
+        // de la activity zombie no mata el runtime de la sesión nueva.
+        // sessionSeq se incrementa en main (llamadas de lifecycle);
+        // liveSession/cancelledSessions solo se tocan en el JsThread.
+        private val sessionSeq = java.util.concurrent.atomic.AtomicLong(0)
+        private var liveSession = 0L
+        // Generación de JsThread en la que abrió la sesión viva — un destroy
+        // solo invalida la época si la sesión aún la posee (JsThread-confined).
+        private var sessionGen = 0
+        private val cancelledSessions = HashSet<Long>()
+
+        /**
+         * ¿Es esta la sesión más reciente emitida por este bridge? Gate aproximado en main para
+         * suprimir posts de lifecycle de una activity zombie — el guard autoritativo vive en el
+         * JsThread.
+         */
+        fun isLiveSession(session: Long) = session != 0L && session == sessionSeq.get()
+
         fun init(
                 renderer: Any,
                 signalsSource: String,
                 appSource: String,
                 onReady: (Boolean) -> Unit
-        ) =
-                JsThread.post {
-                        val ok = nativeInit(renderer, signalsSource, appSource)
-                        android.os.Handler(android.os.Looper.getMainLooper()).post { onReady(ok) }
+        ): Long {
+                val session = sessionSeq.incrementAndGet()
+                val gen = JsThread.beginSession()
+                return session.also {
+                        JsThread.post {
+                                if (cancelledSessions.remove(session)) return@post
+                                liveSession = session
+                                sessionGen = gen
+                                val ok = nativeInit(renderer, signalsSource, appSource)
+                                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                        onReady(ok)
+                                }
+                        }
                 }
+        }
 
-        fun destroy() {
-                JsThread.post { nativeDestroy() }
-                JsThread.quit()
+        fun destroy(session: Long) {
+                JsThread.post {
+                        when {
+                                session != 0L && session == liveSession -> {
+                                        liveSession = 0
+                                        nativeCallHandler("__elur_close")
+                                        nativeDestroy()
+                                        // La época solo se invalida si esta
+                                        // sesión aún la posee: cuando otro
+                                        // bridge ya corrió beginSession
+                                        // (switch de engine) quit() aquí
+                                        // tumbaría el trabajo estampado de
+                                        // la sesión nueva.
+                                        if (sessionGen == JsThread.generation) JsThread.quit()
+                                }
+                                // destroy anterior a su propio init:
+                                // cancelar para no levantar un runtime huérfano.
+                                session > liveSession -> cancelledSessions += session
+                        }
+                }
         }
 
         override fun callHandler(name: String) =
@@ -80,10 +124,15 @@ object ElurBridge : JsBridge {
                         if (gen == JsThread.generation) nativeSetGcEnabled(enabled)
                 }
 
+        // Viewport va sin sello: g_vpW/g_vpH/g_density son globals de yoga
+        // (proceso), no estado del runtime — se postea ANTES de init() y el
+        // primer layout ya debe ver densidad y tamaño reales (una lista
+        // virtual con vh=0 nunca materializa filas). La corrección tardía
+        // del container no basta: un app event-driven no re-emite tras el
+        // relayout. Una activity zombie no reporta — sus posts de lifecycle
+        // están gated por sessionAlive en MainActivity.
         override fun setViewport(w: Float, h: Float, density: Float) =
-                JsThread.postStamped { gen ->
-                        if (gen == JsThread.generation) nativeSetViewport(w, h, density)
-                }
+                JsThread.post { nativeSetViewport(w, h, density) }
 
         override fun requestLeafRemeasure(ids: IntArray) =
                 JsThread.postStamped { gen ->
@@ -93,11 +142,10 @@ object ElurBridge : JsBridge {
         // CESM (ADR-0055): opt-in — el host habilita la capability y crea
         // regiones; JS adjunta vía ElurSharedMemory.attach(name). El write
         // es directo (no postea): se llama desde el hilo productor del
-        // valor continuo (main para scroll/pointer).
+        // valor continuo (main para scroll/pointer). setEnabled va sin
+        // sello: flag proceso-global, se postea antes de init().
         override fun cesmSetEnabled(enabled: Boolean) =
-                JsThread.postStamped { gen ->
-                        if (gen == JsThread.generation) nativeCesmSetEnabled(enabled)
-                }
+                JsThread.post { nativeCesmSetEnabled(enabled) }
 
         override fun cesmCreateRegion(name: String, byteLength: Long, workletSafe: Boolean): Long =
                 nativeCesmCreateRegion(name, byteLength, workletSafe)

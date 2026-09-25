@@ -60,6 +60,20 @@ object JsThread {
     }
 
     /**
+     * Nueva sesión = nueva época, igual que quit() pero desde el lado del nacimiento: dos
+     * MainActivity pueden coexistir (una segunda task deja la vieja viva sin onDestroy) y su
+     * trabajo estampado en vuelo no debe entrar al runtime de la sesión nueva. Los coalesced
+     * pendientes se descartan igual — invocarían handlers sobre el runtime nuevo.
+     */
+    fun beginSession(): Int {
+        val gen: Int
+        synchronized(this) { gen = ++generation }
+        coalescedBlocks.clear()
+        coalescedQueued.clear()
+        return gen
+    }
+
+    /**
      * Frontera de sesión: `generation++` es SÍNCRONO (el trabajo estampado con la generación vieja
      * puede descartarse) y `onClosed` corre posteado detrás del trabajo pendiente — p.ej. detrás de
      * `nativeDestroy` — confirmación ordenada en el único hilo. Las entradas JNI posteadas después

@@ -8,6 +8,7 @@
 // verificable: un checkout limpio debe producir los mismos hashes.
 // Se ejecuta con bun — importa las constantes TS directamente.
 
+import { execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
@@ -38,11 +39,24 @@ for (const f of readdirSync(dir).sort()) {
     };
 }
 
+// U13: fingerprint del conjunto — sha256 sobre los hashes declarados,
+// determinista (mismo contenido → mismo build id). El host lo loggea
+// por sesión: cada runtime queda atribuido a un artefacto verificable.
+const build = createHash("sha256")
+    .update(JSON.stringify(files))
+    .digest("hex");
+let git = null;
+try {
+    git = execSync("git rev-parse --short HEAD", { cwd: root, encoding: "utf8" }).trim() || null;
+} catch { /* checkout sin git — build id basta */ }
+
 const manifest = {
     ir: IR_VERSION,
     dlAbi: DL_ABI_VERSION,
     nav: NAV_STATE_VERSION,
     hbc: 99,
+    build,
+    git,
     files,
 };
 

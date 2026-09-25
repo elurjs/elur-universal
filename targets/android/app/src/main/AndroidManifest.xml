@@ -20,10 +20,16 @@
              reales en la zona superior (~y<300); los events inyectados por
              `input` lo saltan. Además el renderer no soporta relayout de
              ventana libre hoy. -->
+        <!-- singleTask: un `am start` (FLAG_ACTIVITY_NEW_TASK implícito)
+             sobre la app viva reusa la task existente → onNewIntent →
+             relaunch ordenado. Con singleTop creaba una SEGUNDA task y una
+             segunda instancia viva compartiendo los globals nativos del .so
+             → init sobre runtime ajeno = SIGSEGV. La defensa en el bridge
+             (token de sesión + teardown) queda como backstop. -->
         <activity
             android:name="com.elur.universal.MainActivity"
             android:exported="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:resizeableActivity="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|fontScale|keyboard|keyboardHidden|navigation"
             android:windowSoftInputMode="adjustResize"

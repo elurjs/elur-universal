@@ -92,6 +92,28 @@ static void log_js_exception(JSContext *ctx, JSValueConst val,
   JS_FreeValue(ctx, val);
 }
 
+// U13: promise rechazada sin handler (void main(), fire-and-forget). Sin
+// tracker QuickJS la descarta muda — la sesión queda viva pero parada y
+// el fallo es invisible. is_handled=1 es el re-disparo cuando un handler
+// se adjunta tarde (then/await posterior) — no es un fallo.
+static void promise_rejection_tracker(JSContext *ctx, JSValueConst promise,
+                                      JSValueConst reason, bool is_handled,
+                                      void *opaque) {
+  if (is_handled)
+    return;
+  const char *err = JS_ToCString(ctx, reason);
+  LOGE("unhandled rejection: %s", err ? err : "unknown");
+  JS_FreeCString(ctx, err);
+  if (JS_IsObject(reason)) {
+    JSValue stack = JS_GetPropertyStr(ctx, reason, "stack");
+    const char *s = JS_ToCString(ctx, stack);
+    if (s)
+      LOGE("unhandled rejection stack: %s", s);
+    JS_FreeCString(ctx, s);
+    JS_FreeValue(ctx, stack);
+  }
+}
+
 // U11: retorno <0 = job lanzó excepción (p.ej. rechazo sin handler) —
 // se reporta, no se traga.
 static void drain_jobs() {
@@ -363,6 +385,34 @@ static JSValue js_elur_cancel_command(JSContext *ctx, JSValueConst this_val,
   return JS_UNDEFINED;
 }
 
+// Teardown del runtime vivo. Llamado por nativeDestroy y defensivamente por
+// nativeInit: dos MainActivity pueden coexistir (una segunda task deja la
+// activity vieja viva sin onDestroy) y comparten estos globals del .so —
+// un init sobre runtime vivo pisaría g_ctx/g_rt y reusaría los class-ids
+// de g_cesm_env registrados en el runtime anterior (SIGSEGV observado en
+// JS_NewObjectClass/JS_SetPropertyStr).
+static void teardown_runtime(JNIEnv *env) {
+  if (g_ctx) {
+    drain_jobs();
+    JS_FreeContext(g_ctx);
+    g_ctx = nullptr;
+    JS_RunGC(g_rt);
+  }
+  if (g_rt) {
+    JS_FreeRuntime(g_rt);
+    g_rt = nullptr;
+  }
+  g_cesm.clear();
+  // Los class ids de CESM son por-runtime: sin reset, el próximo init
+  // reutilizaría ids del runtime muerto (registerClasses haría early-return).
+  g_cesm_env = elur::cesm::quickjs_adapter::Env{};
+  elur::yogaReset();
+  if (g_renderer) {
+    env->DeleteGlobalRef(g_renderer);
+    g_renderer = nullptr;
+  }
+}
+
 // init(renderer, signalsSource, appSource)
 // El bundle app (elurApp.js) ya incluye reconciler + ui + host + app.
 extern "C" JNIEXPORT jboolean JNICALL
@@ -371,6 +421,10 @@ Java_com_elur_universal_ElurBridge_nativeInit(JNIEnv *env, jobject thiz,
                                               jstring signalsSource,
                                               jstring appSource) {
   LOGI("ElurBridge init");
+  if (g_ctx || g_rt || g_renderer) {
+    LOGW("nativeInit con runtime vivo — teardown de la sesión anterior");
+    teardown_runtime(env);
+  }
 
   env->GetJavaVM(&g_jvm);
   g_renderer = env->NewGlobalRef(renderer);
@@ -387,6 +441,7 @@ Java_com_elur_universal_ElurBridge_nativeInit(JNIEnv *env, jobject thiz,
   // memory en _notify → commit abortado a mitad → modelo≠adapter).
   JS_SetMemoryLimit(g_rt, 64 * 1024 * 1024);
   JS_SetMaxStackSize(g_rt, 2 * 1024 * 1024);
+  JS_SetHostPromiseRejectionTracker(g_rt, promise_rejection_tracker, nullptr);
 
   g_ctx = JS_NewContext(g_rt);
   if (!g_ctx) {
@@ -666,26 +721,9 @@ Java_com_elur_universal_ElurBridge_nativeCesmWriteAll(JNIEnv *env, jobject,
 extern "C" JNIEXPORT void JNICALL
 Java_com_elur_universal_ElurBridge_nativeDestroy(JNIEnv *env, jobject thiz) {
   LOGI("ElurBridge destroy");
-  if (g_ctx) {
-    // U11: teardown ordenado — los jobs pendientes retienen JSValues y
-    // los ciclos (signals/handlers autorreferenciados) solo mueren con
-    // un GC explícito; JS_FreeRuntime aborta si queda gc_obj_list viva.
-    drain_jobs();
-    JS_FreeContext(g_ctx);
-    g_ctx = nullptr;
-    JS_RunGC(g_rt);
-  }
-  if (g_rt) {
-    JS_FreeRuntime(g_rt);
-    g_rt = nullptr;
-  }
-  g_cesm.clear(); // frontera de sesión: ninguna región sobrevive al destroy
-  // Los class ids de CESM son por-runtime: sin reset, el próximo init
-  // reutilizaría ids del runtime muerto (registerClasses haría early-return).
-  g_cesm_env = elur::cesm::quickjs_adapter::Env{};
-  elur::yogaReset();
-  if (g_renderer) {
-    env->DeleteGlobalRef(g_renderer);
-    g_renderer = nullptr;
-  }
+  // U11: teardown ordenado — los jobs pendientes retienen JSValues y
+  // los ciclos (signals/handlers autorreferenciados) solo mueren con
+  // un GC explícito; JS_FreeRuntime aborta si queda gc_obj_list viva.
+  // Frontera de sesión: ninguna región CESM sobrevive al destroy.
+  teardown_runtime(env);
 }

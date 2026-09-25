@@ -19,6 +19,11 @@ class MainActivity : Activity() {
     private var navDepth = 0
     private var currentAsset = "elurApp.js"
     private var currentEngine = "quickjs"
+    // Token de la sesión que esta activity inició — destroy solo cierra
+    // el runtime si sigue siendo la sesión viva (restart fuera de orden:
+    // una segunda task puede dejar esta activity zombie sin onDestroy
+    // mientras otra instancia reclama los globals nativos).
+    private var bridgeSession = 0L
 
     private sealed class EngineBridge(val jsBridge: JsBridge) {
         /** U11: init reporta ready/failed real — onReady corre en main. */
@@ -27,8 +32,9 @@ class MainActivity : Activity() {
                 signalsSource: String,
                 appSource: String,
                 onReady: (Boolean) -> Unit
-        )
-        abstract fun destroy()
+        ): Long
+        abstract fun destroy(session: Long)
+        abstract fun isLiveSession(session: Long): Boolean
 
         object QuickJS : EngineBridge(ElurBridge) {
             override fun init(
@@ -37,7 +43,8 @@ class MainActivity : Activity() {
                     appSource: String,
                     onReady: (Boolean) -> Unit
             ) = ElurBridge.init(renderer, signalsSource, appSource, onReady)
-            override fun destroy() = ElurBridge.destroy()
+            override fun destroy(session: Long) = ElurBridge.destroy(session)
+            override fun isLiveSession(session: Long) = ElurBridge.isLiveSession(session)
         }
 
         object Hermes : EngineBridge(ElurBridgeHermes) {
@@ -47,7 +54,8 @@ class MainActivity : Activity() {
                     appSource: String,
                     onReady: (Boolean) -> Unit
             ) = ElurBridgeHermes.init(renderer, signalsSource, appSource, onReady)
-            override fun destroy() = ElurBridgeHermes.destroy()
+            override fun destroy(session: Long) = ElurBridgeHermes.destroy(session)
+            override fun isLiveSession(session: Long) = ElurBridgeHermes.isLiveSession(session)
         }
 
         /** Camino .hbc: evalúa bytecode si los assets existen (ADR-0016) */
@@ -59,9 +67,17 @@ class MainActivity : Activity() {
                     appSource: String,
                     onReady: (Boolean) -> Unit
             ) = ElurBridgeHermes.initBytecode(renderer, signalsBc, appBc, onReady)
-            override fun destroy() = ElurBridgeHermes.destroy()
+            override fun destroy(session: Long) = ElurBridgeHermes.destroy(session)
+            override fun isLiveSession(session: Long) = ElurBridgeHermes.isLiveSession(session)
         }
     }
+
+    /**
+     * ¿Esta activity sigue siendo dueña de la sesión nativa? Gate para posts de lifecycle: una
+     * activity zombie (segunda task, sin onDestroy) no debe seguir conduciendo el runtime de la
+     * sesión nueva — suspend/resume/back/deeplink se ignoran.
+     */
+    private fun sessionAlive() = bridge?.isLiveSession(bridgeSession) == true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,28 +92,43 @@ class MainActivity : Activity() {
 
         // Launcher tap no lleva extras — persistir la última config para
         // que reabrir la app muestre el mismo bundle (no el default).
+        // U13: la superficie dev (extras + prefs + /data/local/tmp) solo
+        // existe en builds DEBUG — release fija engine/asset/perfil.
+        val dev = BuildConfig.DEBUG
         val prefs = getSharedPreferences("elur_shell", MODE_PRIVATE)
-        val engine = intent.getStringExtra("engine") ?: prefs.getString("engine", null) ?: "quickjs"
+        val engine =
+                if (dev)
+                        intent.getStringExtra("engine")
+                                ?: prefs.getString("engine", null) ?: "quickjs"
+                else "quickjs"
         // appAsset extra permite cargar bundles de verificación (p.ej.
         // elurEncParity.js para P1-ENC) sin tocar el runtime.
         val appAsset =
-                intent.getStringExtra("appAsset")
-                        ?: prefs.getString("appAsset", null) ?: "elurApp.js"
+                if (dev)
+                        intent.getStringExtra("appAsset")
+                                ?: prefs.getString("appAsset", null) ?: "elurApp.js"
+                else "elurApp.js"
         val benchmark =
-                if (intent.hasExtra("benchmark")) intent.getBooleanExtra("benchmark", false)
-                else prefs.getBoolean("benchmark", false)
+                dev &&
+                        (if (intent.hasExtra("benchmark"))
+                                intent.getBooleanExtra("benchmark", false)
+                        else prefs.getBoolean("benchmark", false))
         // Toggles de prueba A/B: -e nativeList false fuerza el path JS de
         // lista (cap negada); -e cesm false desactiva el canal CESM.
         val nativeList =
-                if (intent.hasExtra("nativeList")) intent.getBooleanExtra("nativeList", true)
-                else prefs.getBoolean("nativeList", true)
+                !dev ||
+                        (if (intent.hasExtra("nativeList"))
+                                intent.getBooleanExtra("nativeList", true)
+                        else prefs.getBoolean("nativeList", true))
         val cesm =
-                if (intent.hasExtra("cesm")) intent.getBooleanExtra("cesm", true)
-                else prefs.getBoolean("cesm", true)
-        if (intent.hasExtra("appAsset") ||
-                        intent.hasExtra("engine") ||
-                        intent.hasExtra("nativeList") ||
-                        intent.hasExtra("cesm")
+                !dev ||
+                        (if (intent.hasExtra("cesm")) intent.getBooleanExtra("cesm", true)
+                        else prefs.getBoolean("cesm", true))
+        if (dev &&
+                        (intent.hasExtra("appAsset") ||
+                                intent.hasExtra("engine") ||
+                                intent.hasExtra("nativeList") ||
+                                intent.hasExtra("cesm"))
         ) {
             prefs.edit()
                     .putString("engine", engine)
@@ -121,9 +152,27 @@ class MainActivity : Activity() {
                                 val appBc = assets.open("elurApp.hbc").use { it.readBytes() }
                                 EngineBridge.HermesHbc(signalsBc, appBc)
                             } catch (e: Exception) {
-                                EngineBridge.Hermes
+                                // U13: en release el fallback silencioso a
+                                // source JS desharía la promesa HBC — un asset
+                                // bytecode ilegible es fallo, no degradación.
+                                if (!dev) {
+                                    android.util.Log.e(
+                                            "ElurBridge",
+                                            "[elur] HBC assets ilegibles en release — no hay fallback a source"
+                                    )
+                                    null
+                                } else EngineBridge.Hermes
                             }
                 }
+        if (bridge == null) {
+            // Fallo estructural de selección — sin engine no hay sesión.
+            val tv = android.widget.TextView(this)
+            tv.text = "elur: engine init failed — HBC assets ilegibles"
+            tv.setTextColor(0xffcc2255.toInt())
+            tv.setPadding(32, 96, 32, 32)
+            setContentView(tv)
+            return
+        }
 
         // ElurShellView: edge-drag recognizer del swipe-back (ADR-0013)
         // — intercepta drag desde el borde izquierdo y lo conduce via
@@ -161,14 +210,57 @@ class MainActivity : Activity() {
         }
 
         val signalsSource = assets.open("elurSignals.js").bufferedReader().use { it.readText() }
-        // Dev loop on-device: un appAsset custom se lee primero de
-        // /data/local/tmp → `adb push` itera el bundle sin rebuild del APK.
+        // Dev loop on-device (solo DEBUG — U13): un appAsset custom se
+        // lee primero de /data/local/tmp → `adb push` itera el bundle
+        // sin rebuild del APK. En release no existe este camino.
         val tmpBundle = java.io.File("/data/local/tmp/$appAsset")
         val appSource =
-                if (appAsset != "elurApp.js" && tmpBundle.canRead()) {
+                if (dev && appAsset != "elurApp.js" && tmpBundle.canRead()) {
                     tmpBundle.readText()
                 } else {
                     assets.open(appAsset).bufferedReader().use { it.readText() }
+                }
+
+        // U13: manifiesto verificado antes de init — sha256 de los assets
+        // cargados + dlAbi del decoder. Release exige manifiesto válido;
+        // en debug un asset custom (fuera del manifiesto) solo advierte.
+        val manifestFp =
+                try {
+                    val mjson =
+                            assets.open("elur-manifest.json").bufferedReader().use { it.readText() }
+                    ElurManifest.verify(
+                            mjson,
+                            DL_ABI_VERSION,
+                            listOf("elurSignals.js", appAsset)
+                    ) { name ->
+                        try {
+                            assets.open(name).use { it.readBytes() }
+                        } catch (e: Exception) {
+                            null
+                        }
+                    }
+                } catch (e: ElurManifest.ManifestException) {
+                    if (!dev) {
+                        android.util.Log.e("ElurBridge", "[elur] manifest FAILED: ${e.message}")
+                        renderer.onEngineFailed()
+                        return
+                    }
+                    android.util.Log.w(
+                            "ElurBridge",
+                            "[elur] manifest no verifica (dev): ${e.message}"
+                    )
+                    null
+                } catch (e: Exception) {
+                    if (!dev) {
+                        android.util.Log.e(
+                                "ElurBridge",
+                                "[elur] sin manifiesto en release — no se inicia"
+                        )
+                        renderer.onEngineFailed()
+                        return
+                    }
+                    android.util.Log.w("ElurBridge", "[elur] sin elur-manifest.json (dev loop)")
+                    null
                 }
 
         // g_density se hornea en cada yogaSetStyle (C++): si el primer
@@ -188,14 +280,15 @@ class MainActivity : Activity() {
         // silencioso: se reporta en logcat y la sesión queda degradada
         // (el renderer no recibe ops porque el bundle no registró
         // handlers — visible en vez de pantalla en blanco muda).
-        bridge!!.init(renderer, signalsSource, appSource) { ok ->
-            android.util.Log.i(
-                    "ElurBridge",
-                    "[elur] engine ${if (ok) "ready" else "FAILED"} " +
-                            "(engine=$currentEngine asset=$currentAsset)"
-            )
-            if (!ok) renderer.onEngineFailed()
-        }
+        bridgeSession =
+                bridge!!.init(renderer, signalsSource, appSource) { ok ->
+                    android.util.Log.i(
+                            "ElurBridge",
+                            "[elur] engine ${if (ok) "ready" else "FAILED"} " +
+                                    "(engine=$currentEngine asset=$currentAsset fp=${manifestFp ?: "dev"})"
+                    )
+                    if (!ok) renderer.onEngineFailed()
+                }
         dispatchDeepLink(intent)
     }
 
@@ -205,6 +298,7 @@ class MainActivity : Activity() {
      */
     private fun dispatchDeepLink(intent: android.content.Intent?) {
         val uri = intent?.data ?: return
+        if (!sessionAlive()) return
         val path = (uri.path ?: "/") + (uri.query?.let { "?$it" } ?: "")
         bridge?.jsBridge?.callHandlerWithString("__elur_deeplink", path)
     }
@@ -249,7 +343,7 @@ class MainActivity : Activity() {
     // stack tiene profundidad; en la raíz super finaliza la activity.
     @Deprecated("Shell mínimo — el back real lo materializa el shell nativo (Phase 1)")
     override fun onBackPressed() {
-        if (navDepth > 1) {
+        if (navDepth > 1 && sessionAlive()) {
             bridge?.jsBridge?.callHandler("__elur_back")
         } else {
             super.onBackPressed()
@@ -264,12 +358,14 @@ class MainActivity : Activity() {
      */
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        val dm = resources.displayMetrics
-        bridge?.jsBridge?.setViewport(
-                dm.widthPixels.toFloat(),
-                dm.heightPixels.toFloat(),
-                dm.density
-        )
+        if (sessionAlive()) {
+            val dm = resources.displayMetrics
+            bridge?.jsBridge?.setViewport(
+                    dm.widthPixels.toFloat(),
+                    dm.heightPixels.toFloat(),
+                    dm.density
+            )
+        }
         if (::renderer.isInitialized) renderer.onConfigurationChanged()
     }
 
@@ -277,13 +373,14 @@ class MainActivity : Activity() {
         super.onPause()
         // V13: sesión JS suspendida — el frame source deja de programar
         // commits mientras la app está en background (emit sigue
-        // acumulando; resume() los vacía en un flush).
-        bridge?.jsBridge?.callHandler("__elur_suspend")
+        // acumulando; resume() los vacía en un flush). sessionAlive:
+        // una activity zombie no suspende la sesión de otra instancia.
+        if (sessionAlive()) bridge?.jsBridge?.callHandler("__elur_suspend")
     }
 
     override fun onResume() {
         super.onResume()
-        bridge?.jsBridge?.callHandler("__elur_resume")
+        if (sessionAlive()) bridge?.jsBridge?.callHandler("__elur_resume")
     }
 
     override fun onDestroy() {
@@ -291,10 +388,17 @@ class MainActivity : Activity() {
         // R2.3: marcar la superficie ANTES de cerrar el bridge — los
         // apply posteados en vuelo se descartan como stale commits.
         if (::renderer.isInitialized) renderer.destroy()
-        // V13: cierre formal de la sesión JS ANTES de nativeDestroy —
-        // FIFO en el JsThread: drop de pendientes, globals y worklet
-        // runner liberados mientras el runtime aún está sano.
-        bridge?.jsBridge?.callHandler("__elur_close")
-        bridge?.destroy()
+        // El callback de back queda registrado en el dispatcher del
+        // proceso — una activity zombie no debe interceptar el back
+        // de la instancia nueva.
+        backCallback?.let {
+            if (Build.VERSION.SDK_INT >= 33)
+                    onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
+            backCallback = null
+        }
+        // V13: __elur_close + nativeDestroy van dentro del guard de
+        // sesión en destroy() — un cierre estampado de una activity
+        // zombie llegaría al runtime de la sesión nueva.
+        bridge?.destroy(bridgeSession)
     }
 }

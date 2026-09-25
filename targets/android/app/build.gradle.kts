@@ -43,6 +43,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+    buildFeatures {
+        // U13: BuildConfig.DEBUG gatea la superficie dev (extras de
+        // intent, /data/local/tmp, prefs persistidas) — release la cierra.
+        buildConfig = true
+    }
     kotlinOptions {
         jvmTarget = "11"
     }
@@ -76,4 +81,7 @@ dependencies {
     // "native" (ventana/recycle/bind a nivel item, cero round-trip JS).
     implementation("androidx.recyclerview:recyclerview:1.4.0")
     testImplementation(libs.junit)
+    // U13: org.json en JVM para tests del verificador de manifiesto
+    // (ElurManifest es Kotlin puro — la API coincide con android).
+    testImplementation("org.json:json:20250107")
 }

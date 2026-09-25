@@ -66,3 +66,4 @@ maestro §A.3.1.
 | ADR-0064 | Punto único de admisión de commits (U09) — `flush()` como única puerta, cota dura HARD_PENDING con fallo explícito, `list-update` coalescible por (id,key) | Aceptado (implementado) |
 | ADR-0065 | Runtime de sesión (U11) — suspend real, epochs estampados, ready/failed, teardown ordenado (GC explícito + fuga del global CESM), TCK de sesión | Aceptado (implementado) |
 | ADR-0066 | Perfil de layout declarado (U12) — override shorthand/longhand, alignItems/alignSelf reales, space-between, style-state por nodo, safe-area/IME universal, cache de medidas | Aceptado (implementado) |
+| ADR-0067 | Sesión robusta y procedencia de build (U13) — singleTask, init idempotente con teardown defensivo, tokens de destroy, época con dueño cross-bridge, host state sin sello, rejection tracker, manifest verificado + fingerprint, perfil release | Aceptado (implementado) |

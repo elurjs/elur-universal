@@ -79,6 +79,7 @@ function mountSection(prefix: string, doc: UIResult, rootKey: string) {
         emit,
         handlers: doc.handlers,
         keyFns: doc.keyFns,
+        factories: doc.factories,
         idMap: sharedIds,
         idPrefix: prefix,
     });

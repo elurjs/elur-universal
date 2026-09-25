@@ -436,7 +436,24 @@ static void register_host_objects(jsi::Runtime &rt) {
   elur::cesm::hermes_adapter::installElurSharedMemory(rt, g_cesm, "main");
 }
 
+// Teardown del runtime vivo — compartido por nativeDestroy y el init
+// defensivo: dos MainActivity pueden coexistir (segunda task) y comparten
+// estos globals del .so; init sobre un runtime vivo pisaría g_runtime.
+static void teardown_runtime(JNIEnv *env) {
+  g_runtime.reset();
+  g_cesm.clear(); // frontera de sesión
+  elur::yogaReset();
+  if (g_renderer) {
+    env->DeleteGlobalRef(g_renderer);
+    g_renderer = nullptr;
+  }
+}
+
 static bool init_runtime(JNIEnv *env, jobject renderer) {
+  if (g_runtime || g_renderer) {
+    LOGW("init_runtime con runtime vivo — teardown de la sesión anterior");
+    teardown_runtime(env);
+  }
   env->GetJavaVM(&g_jvm);
   g_renderer = env->NewGlobalRef(renderer);
   elur::yogaInit(g_jvm, g_renderer);
@@ -707,11 +724,5 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_elur_universal_ElurBridgeHermes_nativeDestroy(JNIEnv *env,
                                                        jobject thiz) {
   LOGI("ElurBridgeHermes destroy");
-  g_runtime.reset();
-  g_cesm.clear(); // frontera de sesión
-  elur::yogaReset();
-  if (g_renderer) {
-    env->DeleteGlobalRef(g_renderer);
-    g_renderer = nullptr;
-  }
+  teardown_runtime(env);
 }
