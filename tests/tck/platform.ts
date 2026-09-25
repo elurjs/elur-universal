@@ -89,7 +89,7 @@ export function createPlatformTckApp(): UIResult {
                 <text label="tck:lane-images" style=${{ fontSize: 12, color: "#555" }}>carriles de imagen</text>
                 <row style=${{ gap: 8 }}>
                     <image src=${`${HOST}/img.png?lane=remote`} label="tck:img-remote" style=${{ width: 56, height: 56, backgroundColor: "#dde" }} />
-                    <image src=${`${HOST}/img.png?lane=slow&delay=8000`} label="tck:img-slow" style=${{ width: 56, height: 56, backgroundColor: "#dde" }} />
+                    <image src=${`${HOST}/img.png?lane=slow&hold=1`} label="tck:img-slow" style=${{ width: 56, height: 56, backgroundColor: "#dde" }} />
                     <image src="http://10.0.2.2:9/dead.png" label="tck:img-error" style=${{ width: 56, height: 56, backgroundColor: "#dde" }} />
                     <image src=${PIXEL_RED} label="tck:img-data" style=${{ width: 56, height: 56 }} />
                     <image src="tck_pixel.png" label="tck:img-asset" style=${{ width: 56, height: 56 }} />

@@ -45,26 +45,31 @@ const GREEN_PNG = Buffer.from(
     "base64"
 );
 
+// "Red lenta" determinista: el request hold= se retiene hasta que el
+// harness pide /release — ejercita waiters/async sin depender de timeouts.
+let releaseHold = null;
 const server = Bun.serve({
     port: PORT,
-    fetch(req) {
-        // "Red lenta" real: headers inmediatos + body streameado en chunks —
-        // la NAT del emulador mata conexiones ~8s sin bytes; streamear
-        // mantiene la conexión activa y ejercita waiters/timeout igual.
-        const delay = Number(new URL(req.url).searchParams.get("delay") ?? 0);
+    async fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === "/release") {
+            releaseHold?.();
+            releaseHold = null;
+            return new Response("released");
+        }
         const body = new ReadableStream({
             async start(c) {
-                if (delay <= 0) { c.enqueue(GREEN_PNG); c.close(); return; }
-                const half = Math.floor(GREEN_PNG.length / 2);
-                c.enqueue(GREEN_PNG.subarray(0, half));
-                await new Promise((r) => setTimeout(r, delay));
-                c.enqueue(GREEN_PNG.subarray(half));
+                if (url.searchParams.has("hold")) {
+                    await new Promise((r) => { releaseHold = r; });
+                }
+                c.enqueue(GREEN_PNG);
                 c.close();
             },
         });
         return new Response(body, { headers: { "content-type": "image/png" } });
     },
 });
+const releaseSlow = () => fetch(`http://localhost:${PORT}/release`).catch(() => { });
 console.log(`[tck-platform] img server :${PORT} (host → 10.0.2.2)`);
 
 let passed = 0;
@@ -177,10 +182,15 @@ try {
         if (/engine ready/.test(log)) break;
     }
     check("TCK-BOOT", /engine ready/.test(log) && /caps=.*nativeList/.test(log), `engine=${engine}`);
+    // U18/ADR-0072: el par de producción es npm-hermesc + hermes-android —
+    // con engine=hermes y el asset estándar debe correr bytecode, no source.
+    if (engine === "hermes") {
+        const m = log.match(/\[elur\] bridge=(\S+)/);
+        check("TCK-HERMES-PAIR", m?.[1]?.startsWith("hermes-hbc") === true,
+            `bridge=${m?.[1] ?? "?"} (hbc = par npm+device)`);
+    }
 
-    // ---- imágenes: remote/error llegan rápido; slow aún pendiente ----
-    // Ventana del slow: delay=8s > tiempo al primer sample (~6.5s tras la
-    // request) pero < read timeout del fetch (10s) — pending → delivered.
+    // ---- imágenes: remote/error llegan rápido; slow retenida por el server ----
     await sleep(4000);
     let nodes = uiDump();
     const shots = {};
@@ -196,15 +206,19 @@ try {
     check("TCK-IMG-DATA", isRed(lanePx("data")), JSON.stringify(lanePx("data")));
     check("TCK-IMG-ASSET", isBlue(lanePx("asset")), JSON.stringify(lanePx("asset")));
     check("TCK-IMG-ERROR", isGrey(lanePx("error")), JSON.stringify(lanePx("error")));
-    // El slow (delay 12s desde la petición ~1s post-boot) aún debe estar en
-    // vuelo al primer sample (~10s post-boot). Si ya estuviera verde, el
-    // delay no se aplicó o el byte vino de otro lado.
+    // El slow está retenido por el server hasta /release — no puede estar
+    // verde todavía sea cual sea el timing del dispositivo.
     check("TCK-IMG-SLOW-PENDING", !isGreen(lanePx("slow")), JSON.stringify(lanePx("slow")));
 
-    // ---- TCK-IMG-SLOW: tras el delay llega el bitmap ----
-    await sleep(8000);
-    pxmap = await screencapPixels([shots.slow]);
-    check("TCK-IMG-SLOW", isGreen(px(pxmap, ...shots.slow)), JSON.stringify(px(pxmap, ...shots.slow)));
+    // ---- TCK-IMG-SLOW: el harness libera y el waiter recibe el bitmap ----
+    await releaseSlow();
+    let slowGreen = false;
+    for (let i = 0; i < 15 && !slowGreen; i++) {
+        await sleep(800);
+        pxmap = await screencapPixels([shots.slow]);
+        slowGreen = isGreen(px(pxmap, ...shots.slow));
+    }
+    check("TCK-IMG-SLOW", slowGreen, JSON.stringify(px(pxmap, ...shots.slow)));
 
     // Error log en logcat — el carril de error no es silencioso.
     log = logcatAll();
@@ -257,11 +271,26 @@ try {
         const after = uiDump();
         const typed = after.some((n) => /tckhola/.test(n.text));
         check("TCK-IME", shown && typed, `shown=${shown} typed=${typed}`);
-        adb("shell", "input", "keyevent", "KEYCODE_BACK"); // cerrar IME
+        // Cerrar el IME sin KEYCODE_BACK: si el IME ya perdió foco el back
+        // va a la Activity y cierra la app — un tap en zona neutra baja el
+        // foco del input sin navegar.
+        const lane = byDesc(after, "tck:lane-list")?.bounds;
+        if (lane) {
+            const [tx, ty] = center(lane);
+            adb("shell", "input", "tap", String(tx), String(ty));
+        }
+        await sleep(800);
     } else check("TCK-IME", false, "text-input no encontrado");
 
     // ---- TCK-SCROLL: reciclaje bajo scroll sostenido ----
-    const listNode = nodes.find((n) => /RecyclerView|ElurListView/.test(n.cls))?.bounds;
+    // Si la app perdió el foreground (back accidental), relanzar.
+    const focus = adbOk("shell", "dumpsys", "window").stdout ?? "";
+    if (!focus.includes(PKG)) {
+        adb("shell", "am", "start", "-n", `${PKG}/${ACT}`, "-e", "engine", engine, "--ez", "nativeList", "true", "-e", "benchmark", "true");
+        await sleep(4000);
+    }
+    const nodesPre = uiDump();
+    const listNode = nodesPre.find((n) => /RecyclerView|ElurListView/.test(n.cls))?.bounds;
     const memBefore = adbOk("shell", "dumpsys", "meminfo", PKG).stdout ?? "";
     const totalBefore = Number(memBefore.match(/TOTAL\s+(\d+)/)?.[1] ?? 0);
 
@@ -274,9 +303,14 @@ try {
             await sleep(350);
         }
     }
-    await sleep(3000);
-    const nodesAfter = uiDump();
-    const visibleRows = nodesAfter.filter((n) => /^fila \d+/.test(n.text)).map((n) => n.text);
+    // Dumps parciales bajo carga — reintenta antes de declarar ausencia.
+    let nodesAfter = uiDump();
+    let visibleRows = nodesAfter.filter((n) => /^fila \d+/.test(n.text)).map((n) => n.text);
+    for (let i = 0; i < 3 && visibleRows.length === 0; i++) {
+        await sleep(1500);
+        nodesAfter = uiDump();
+        visibleRows = nodesAfter.filter((n) => /^fila \d+/.test(n.text)).map((n) => n.text);
+    }
     const moved = visibleRows.some((t) => !/^fila [0-9]\b/.test(t)); // salimos de las filas 0-9
     check("TCK-SCROLL", !!listNode && visibleRows.length > 0 && moved, `visibles=${visibleRows.slice(0, 4).join(",")}`);
 

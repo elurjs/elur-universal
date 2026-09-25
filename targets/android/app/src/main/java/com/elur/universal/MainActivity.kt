@@ -184,6 +184,22 @@ class MainActivity : Activity() {
             return
         }
 
+        // U18/ADR-0072: provenance del par — qué forma de asset corre.
+        // engine=hermes + asset=elurApp.js debe ser "hermes-hbc" (par
+        // npm+device de producción); "hermes-source" indica fallback o
+        // asset custom.
+        android.util.Log.i(
+                "ElurBridge",
+                "[elur] bridge=" +
+                        when (bridge) {
+                            EngineBridge.QuickJS -> "quickjs"
+                            is EngineBridge.HermesHbc -> "hermes-hbc"
+                            EngineBridge.Hermes -> "hermes-source"
+                            else -> "none"
+                        } +
+                        " asset=$appAsset"
+        )
+
         // ElurShellView: edge-drag recognizer del swipe-back (ADR-0013)
         // — intercepta drag desde el borde izquierdo y lo conduce via
         // renderer (translationX directo, sin JS por move).

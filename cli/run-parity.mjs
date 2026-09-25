@@ -29,6 +29,7 @@ import { join, resolve, dirname, basename } from "node:path";
 import { execFileSync, execSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
+import { resolveHermesPair } from "./hermes-pair.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
@@ -48,12 +49,12 @@ const QJS = process.env.QJS_BIN
         .map((p) => resolve(root, p))
         .find(existsSync);
 
-const HERMES = process.env.HERMES_BIN
-    ?? [resolve(root, "../hermes/build/bin/hermes")].find(existsSync);
-const HERMESC = process.env.HERMESC_BIN
-    ?? [resolve(root, "../hermes/build/bin/hermesc"),
-    join(root, "node_modules/hermes-compiler/hermesc/linux64-bin/hermesc")]
-        .find(existsSync);
+// U18/ADR-0072: el par hermesc+hermes debe ser consistente — el bytecode
+// del compilador npm rompe bajo el runtime del clon (probado en auditoría).
+// resolveHermesPair solo admite pares declarados y registra sus hashes.
+const HERMES_PAIR = resolveHermesPair(root);
+const HERMES = HERMES_PAIR?.hermes;
+const HERMESC = HERMES_PAIR?.hermesc;
 
 if (!skipGen) {
     console.log("[parity] generando bundles (gen:all)…");
@@ -79,9 +80,10 @@ if ((engineFlag === "all" || engineFlag === "qjs")) {
 
 if ((engineFlag === "all" || engineFlag === "hermes")) {
     if (!HERMES || !HERMESC) {
-        console.error("[parity] hermes/hermesc no encontrados. Setear HERMES_BIN/HERMESC_BIN o compilar ../hermes");
+        console.error("[parity] sin par Hermes declarado (U18): clone ../hermes/build/bin/{hermesc,hermes} o HERMESC_BIN+HERMES_BIN ambos — no se mezcla npm-compiler con otro runtime");
         if (engineFlag === "hermes") process.exit(1);
     } else {
+        console.log(`[parity:hermes] par: ${HERMES_PAIR.note}`);
         const tmp = join(tmpdir(), "elur-parity-hermes");
         mkdirSync(tmp, { recursive: true });
         // ES5 sources → concatenar includes + test → hermesc -emit-binary → hermes

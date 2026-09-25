@@ -32,6 +32,7 @@ import { execFileSync, execSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
+import { resolveHermesPair } from "./hermes-pair.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
@@ -55,12 +56,10 @@ const QJS = process.env.QJS_BIN
     ?? ["../quickjs-ng/build/qjs", "./quickjs/build/qjs", "../PoC/quickjs/build/qjs"]
         .map((p) => resolve(root, p))
         .find(existsSync);
-const HERMES = process.env.HERMES_BIN
-    ?? [resolve(root, "../hermes/build/bin/hermes")].find(existsSync);
-const HERMESC = process.env.HERMESC_BIN
-    ?? [resolve(root, "../hermes/build/bin/hermesc"),
-    join(root, "node_modules/hermes-compiler/hermesc/linux64-bin/hermesc")]
-        .find(existsSync);
+// U18/ADR-0072: par declarado consistente — nunca npm-hermesc con otro runtime.
+const HERMES_PAIR = resolveHermesPair(root);
+const HERMES = HERMES_PAIR?.hermes;
+const HERMESC = HERMES_PAIR?.hermesc;
 
 function engineVersion(cmd, flag) {
     try {
@@ -150,6 +149,9 @@ for (const l of lanes) {
             ? engineVersion(l.bin, "-h").match(/version[:\s]*(\S+)/i)?.[1] ?? "unknown"
             : engineVersion(l.bin, "--version"),
         bytecode: l.name === "hermes" ? "hbc-99 (es5 + hermesc -O)" : "source",
+        // U18: el par declarado queda en el reporte — dos runs con pares
+        // distintos no son comparables aunque el commit coincida.
+        ...(l.name === "hermes" ? { pair: HERMES_PAIR.note, compiler: HERMESC } : {}),
     };
 }
 
