@@ -381,3 +381,18 @@ export const STRICT_FLEXBOX_KEYS: ReadonlySet<string> = new Set<string>([
     "borderRadius", "borderWidth", "borderColor", "borderStyle",
     "translateX", "translateY", "scaleX", "scaleY", "rotate",
 ]);
+
+/**
+ * Guard de Signal por API pública (U16, ADR-0070): `value` + `peek()` +
+ * `update()` son la superficie de Core — `_value`/`_subs` son privados
+ * de la implementación 3.x y romperían contra Core 4. Un objeto plano
+ * `{value: n}` no cuela: le faltan los métodos.
+ */
+export function isSignal(v: unknown): v is Signal<unknown> {
+    return (
+        typeof v === "object" && v !== null &&
+        "value" in v &&
+        typeof (v as Signal<unknown>).peek === "function" &&
+        typeof (v as Signal<unknown>).update === "function"
+    );
+}

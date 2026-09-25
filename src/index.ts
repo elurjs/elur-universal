@@ -19,15 +19,23 @@
  * Regla: `src/` = código que corre DENTRO del motor JS (V8/QJS/Hermes).
  * `targets/` = código del host (Kotlin/Gradle/html shell + entry).
  */
+// Reactividad (U16): la app escribe contra UN paquete — las primitivas
+// de @elurjs/core se re-exportan aquí; los internals de core quedan
+// fuera del contrato (isSignal usa solo la API pública de Signal).
+export {
+    signal, effect, computed, batch, watch, untrack, nextTick, Signal,
+} from "@elurjs/core";
+
 // Capa 0 — IR + authoring
 export * from "./ir/schema";
 export * from "./ir/events";
-export { ui } from "./ir/ui";
+export { ui, repeat } from "./ir/ui";
 export type { UIResult } from "./ir/ui";
 
 // Capa 3 — transporte + reconciler
 export * from "./transport/format";
 export { createReconciler } from "./reconciler/reconciler";
+export type { ReconcilerOptions } from "./reconciler/reconciler";
 
 // Capa 4 — backends (lado JS del aplicador por plataforma)
 export { createEmbeddedHost } from "./backends/android";
@@ -36,9 +44,9 @@ export type { EmbeddedHost } from "./backends/android";
 // Capa 6 — worklets (ADR-0025)
 export * from "./animations";
 
-// §12 — Router universal
-export * from "./router/types";
-export { defineRoutes, defineShells } from "./router/table";
+// §12 — Router universal (superficie completa de ./router)
+export * from "./router";
+export type { AppResult, RoutedApp, ScreenCtx } from "./router/screen-host";
 
 // §6.2 — Módulos nativos
 export * from "./native/manifest";
@@ -53,3 +61,7 @@ export type {
     CommandBridge,
     ModuleEvent,
 } from "./native/module";
+
+// U16/ADR-0070 — modelo público de aplicación + mount embebido
+// (la superficie web DOM-bound vive en ./web — ver src/web.ts)
+export * from "./app";

@@ -82,7 +82,11 @@ describe("U10 — rollback de montaje (fault injection por fase)", () => {
         await tick();
         expect(errors.length).toBeGreaterThan(0);
         expect(cleanup).toHaveBeenCalledOnce();
-        expect(container.children.length).toBe(0);
+        // El shell (chrome del host) puede estar aplicado o pendiente de
+        // rAF según timing — el contrato es que NINGUNA pantalla montó
+        // bajo él, no que el container esté vacío.
+        const shell = container.querySelector("[data-elur-type='shell']");
+        expect(shell?.children.length ?? 0).toBe(0);
     });
 
     it("factory delegada (no-UIResult) → cleanups corridos + onDelegate", async () => {

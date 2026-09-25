@@ -26,7 +26,7 @@ import type {
     IRNodeType,
     ListItemFactory,
 } from "./schema";
-import { IR_VERSION } from "./schema";
+import { IR_VERSION, isSignal } from "./schema";
 import { EVENT_DEFAULT_CLASS } from "./events";
 import { registerSignalName } from "./signal-names";
 import type { Signal } from "@elurjs/core/signals";
@@ -66,13 +66,7 @@ function isUIResult(v: unknown): v is UIResult {
     );
 }
 
-// Detección de Signal de @elurjs/core ({_value,_subs} + getter .value)
-function isSignal(v: unknown): v is Signal<unknown> {
-    return (
-        typeof v === "object" && v !== null &&
-        "_value" in v && "_subs" in v && "value" in v
-    );
-}
+
 
 // Contadores GLOBALES: los nombres de signals y handlers deben ser únicos
 // entre TODOS los templates — un screen puede mergear results de repeat()

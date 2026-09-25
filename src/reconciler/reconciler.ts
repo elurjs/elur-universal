@@ -14,6 +14,7 @@ import { EVENT_DEFAULT_CLASS } from "../ir/events";
 import {
     IR_VERSION,
     STRICT_FLEXBOX_KEYS,
+    isSignal,
     validateStyleValue,
     type Binding, type IRDocument, type IRNode, type ListItemFactory,
     type Style,
@@ -653,8 +654,8 @@ function sameShallowItem(a: unknown, b: unknown): boolean {
         const va = (a as Record<string, unknown>)[k];
         const vb = (b as Record<string, unknown>)[k];
         if (va === vb) continue;
-        const ua = isSignalLike(va) ? (va as Signal<unknown>).peek() : va;
-        const ub = isSignalLike(vb) ? (vb as Signal<unknown>).peek() : vb;
+        const ua = isSignal(va) ? (va as Signal<unknown>).peek() : va;
+        const ub = isSignal(vb) ? (vb as Signal<unknown>).peek() : vb;
         if (ua !== ub) return false;
     }
     return true;
@@ -670,7 +671,7 @@ function refreshRowFields(
     if (!fields || !newItem || typeof newItem !== "object") return;
     for (const [field, sig] of Object.entries(fields)) {
         const v = (newItem as Record<string, unknown>)[field];
-        sig.value = isSignalLike(v) ? v.value : v;
+        sig.value = isSignal(v) ? v.value : v;
     }
 }
 
@@ -1206,8 +1207,8 @@ function diffTemplateFields(
         const hasN = f in n;
         const nv = hasN ? n[f] : undefined;
         const pv = p[f];
-        const uv = isSignalLike(nv) ? (nv as Signal<unknown>).peek() : nv;
-        const up = isSignalLike(pv) ? (pv as Signal<unknown>).peek() : pv;
+        const uv = isSignal(nv) ? (nv as Signal<unknown>).peek() : nv;
+        const up = isSignal(pv) ? (pv as Signal<unknown>).peek() : pv;
         if (!hasN) {
             if (f in p) removed.push(f);
         } else if (uv !== up) {
@@ -1407,7 +1408,7 @@ function renderListNative(
                 // — un .value suscribiría el diff completo a cada signal
                 // de campo (un like re-diferenciaría el array entero).
                 if (fv !== undefined) {
-                    fields[fk] = isSignalLike(fv) ? (fv as Signal<unknown>).peek() : fv;
+                    fields[fk] = isSignal(fv) ? (fv as Signal<unknown>).peek() : fv;
                 }
             }
         }
@@ -1425,7 +1426,7 @@ function renderListNative(
         if (item && typeof item === "object") {
             for (const f of required) {
                 const v = (item as Record<string, unknown>)[f];
-                if (isSignalLike(v)) deps.push([f, v as Signal<unknown>]);
+                if (isSignal(v)) deps.push([f, v as Signal<unknown>]);
             }
         }
         if (!deps.length) return;
@@ -1642,7 +1643,7 @@ function renderListItem(
         itemFields = {};
         if (item && typeof item === "object") {
             for (const [key, value] of Object.entries(item)) {
-                itemFields[key] = isSignalLike(value)
+                itemFields[key] = isSignal(value)
                     ? (value as Signal<unknown>)
                     : signal(value);
             }
@@ -1738,12 +1739,7 @@ function renderListItem(
     return { id: actualId, fields: itemFields, struct, recycled: remapIds !== undefined };
 }
 
-function isSignalLike(v: unknown): v is Signal<unknown> {
-    return (
-        typeof v === "object" && v !== null &&
-        "_value" in v && "_subs" in v && "value" in v
-    );
-}
+
 
 // Render — walk del IR → emite ops del Display List
 
