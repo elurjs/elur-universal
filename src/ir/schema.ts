@@ -18,7 +18,9 @@ export type IRNode = {
     id?: string;                                        // identificador legible (dev, debugging, SDUI)
     type: IRNodeType;
 
-    // Props universales (as, accessible, label…). Pueden contener bindings inline.
+    // Props universales (as, accessible, label, dir…). Pueden contener bindings inline.
+    // dir = "ltr"|"rtl" — dirección de layout/texto (web: atributo dir; Android:
+    // layoutDirection + textDirection). §1.4 / ADR-0071.
     props?: Record<string, unknown | Binding>;
 
     // Estilo portable strict-flexbox. Solo props escritas; el backend resuelve shorthands (A.6.2).

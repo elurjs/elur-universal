@@ -859,6 +859,9 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                         // accessible=false → fuera del árbol a11y
                         if (value === false || value === "false") el.setAttribute("aria-hidden", "true");
                         else el.removeAttribute("aria-hidden");
+                    } else if (key === "dir") {
+                        // U17/ADR-0071: dir ltr|rtl — atributo HTML nativo.
+                        el.setAttribute("dir", String(value));
                     } else if (key === "keyboard" && el instanceof HTMLInputElement) {
                         // ADR-0021: intención → type + inputmode
                         const t = { email: "email", number: "number", decimal: "text", phone: "tel", url: "url", password: "password", default: "text" } as Record<string, string>;

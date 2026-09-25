@@ -736,6 +736,10 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             // el default del parent y queda wrap-content (filas más
             // estrechas que el RecyclerView).
             val root = inflateRow(t, keyRef, binds, guard, holderSeq++)
+            // U17: los ImageViews del holder se registran — si la lista
+            // muere (deleteNode del nodo lista), el renderer purga sus
+            // waiters de imagen por identidad de vista.
+            collectImageViews(root)
             root.layoutParams =
                     RecyclerView.LayoutParams(
                             LayoutParams.MATCH_PARENT,
@@ -786,6 +790,29 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             resetViewState(vh.itemView)
         }
     }
+
+    /**
+     * ImageViews creados para holders de esta lista (U17/ADR-0071): el renderer los usa para purgar
+     * waiters de imagen cuando el nodo de la lista muere — los pseudo-ids negativos no existen en
+     * `views`, así que la purga va por identidad de vista.
+     */
+    private val holderImageViews =
+            java.util.Collections.newSetFromMap(
+                    java.util.WeakHashMap<android.widget.ImageView, Boolean>()
+            )
+
+    private fun collectImageViews(root: View) {
+        if (root is android.widget.ImageView) holderImageViews.add(root)
+        (root as? ViewGroup)?.let { g ->
+            for (i in 0 until g.childCount) collectImageViews(g.getChildAt(i))
+        }
+    }
+
+    /**
+     * Vistas de imagen de todos los holders creados (para purga al destruir la lista). WeakHashMap:
+     * un holder GC'd sale solo.
+     */
+    fun collectImageViews(): Set<android.widget.ImageView> = holderImageViews
 
     private fun resetViewState(v: View) {
         v.isPressed = false

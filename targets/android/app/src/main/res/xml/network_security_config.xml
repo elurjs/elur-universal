@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- U17/ADR-0071 — cleartext acotado al host del emulador (10.0.2.2) para el
+     TCK de plataforma (cli/tck-platform.mjs sirve imágenes http sin TLS).
+     Todo otro dominio sigue exigiendo HTTPS. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
+</network-security-config>
