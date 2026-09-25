@@ -1,5 +1,10 @@
 // src/i18n/index.ts — servicio i18n del perfil (U20/ADR-0074)
 //
+// COLOCACIÓN PROVISIONAL: i18n es capacidad de dominio, no de core —
+// pendiente de extracción a paquete propio (@elurjs/i18n) cuando el
+// contrato de plugins/módulos declarables por la app se defina e
+// integre. Deuda documentada en docs/deuda/i18n-libreria-separada.md.
+//
 // CONTRATO I18N_PROFILE_VERSION 1 — capacidad i18n declarada:
 //
 //   const i18n = createI18n({

@@ -66,6 +66,9 @@ export interface HostServices {
      *    fallback declarado (la app nunca se queda sin texto).
      * El formateo NO delega en Intl del host — es JS puro sobre el
      * perfil: idéntico por locale en todos los motores y plataformas.
+     * PROVISIONAL: este campo es acoplamiento framework→dominio —
+     * pendiente de eliminar al extraer i18n a paquete propio
+     * (docs/deuda/i18n-libreria-separada.md).
      */
     i18n?: {
         messages?: MessageTable;
