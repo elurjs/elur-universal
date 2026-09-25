@@ -396,6 +396,29 @@ describe("ADR-0054 — lista nativa", () => {
             expect(opsOf(ops, "set-list-template").length).toBe(1);
             expect(warn).not.toHaveBeenCalled();
         });
+
+        // U14 — una key visual no es inelegibilidad: backgroundColor /
+        // color / opacity viajan por applyRowStyles (el mismo aplicador
+        // que update-style del path JS). Solo las estructurales fuera
+        // del mini-flex (position, min/max, wrap…) caen al fallback.
+        it("U14 — style visual ligado a campo → elegible (applyRowStyles)", () => {
+            const tpl: IRNode = {
+                type: "row",
+                style: {
+                    padding: 8,
+                    backgroundColor: { kind: "signal", signal: "bg" },
+                    opacity: { kind: "signal", signal: "op" },
+                },
+                children: [{
+                    type: "text",
+                    text: "x",
+                    style: { color: "#fff", fontSize: 14 },
+                }],
+            };
+            const { ops, warn } = harnessSig(tpl);
+            expect(opsOf(ops, "set-list-template").length).toBe(1);
+            expect(warn).not.toHaveBeenCalled();
+        });
     });
 
     // U05 / ADR-0060 — el canal de datos nativo es un patch preciso:

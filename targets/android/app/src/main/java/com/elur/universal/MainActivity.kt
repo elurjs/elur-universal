@@ -19,6 +19,8 @@ class MainActivity : Activity() {
     private var navDepth = 0
     private var currentAsset = "elurApp.js"
     private var currentEngine = "quickjs"
+    private var currentNativeList = true
+    private var currentCesm = true
     // Token de la sesión que esta activity inició — destroy solo cierra
     // el runtime si sigue siendo la sesión viva (restart fuera de orden:
     // una segunda task puede dejar esta activity zombie sin onDestroy
@@ -140,6 +142,14 @@ class MainActivity : Activity() {
         }
         currentAsset = appAsset
         currentEngine = engine
+        currentNativeList = nativeList
+        currentCesm = cesm
+        // Carril A/B resuelto (U14): el intent pedido no prueba el path —
+        // esto registra lo que la sesión realmente configuró.
+        android.util.Log.i(
+                "ElurBridge",
+                "[elur] toggles nativeList=$nativeList cesm=$cesm benchmark=$benchmark engine=$engine asset=$appAsset"
+        )
         bridge =
                 when {
                     engine != "hermes" -> EngineBridge.QuickJS
@@ -305,15 +315,23 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: android.content.Intent?) {
         super.onNewIntent(intent)
-        // Relaunch con otro bundle u OTRO MOTOR (dev loop): finish+start
-        // recrea la activity — onDestroy postea destroy al JsThread y el
-        // nuevo onCreate re-inicializa sobre el hilo recreado. V13: sin
+        // Relaunch con otro bundle u OTRO MOTOR o toggle A/B distinto
+        // (dev loop): finish+start recrea la activity — onDestroy postea
+        // destroy al JsThread y el nuevo onCreate re-inicializa. V13: sin
         // esto, `am start -e engine hermes` sobre una sesión quickjs se
-        // tragaba el extra y seguía corriendo el engine viejo.
+        // tragaba el extra y seguía corriendo el engine viejo. U14: igual
+        // para nativeList/cesm — un flip de carril sobre sesión viva no
+        // puede seguir midiendo el path viejo.
         val newAsset = intent?.getStringExtra("appAsset")
         val newEngine = intent?.getStringExtra("engine")
+        val toggleFlip =
+                (intent?.hasExtra("nativeList") == true &&
+                        intent.getBooleanExtra("nativeList", true) != currentNativeList) ||
+                        (intent?.hasExtra("cesm") == true &&
+                                intent.getBooleanExtra("cesm", true) != currentCesm)
         if ((newAsset != null && newAsset != currentAsset) ||
-                        (newEngine != null && newEngine != currentEngine)
+                        (newEngine != null && newEngine != currentEngine) ||
+                        toggleFlip
         ) {
             finish()
             startActivity(intent)

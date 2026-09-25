@@ -11,6 +11,18 @@
 // de engine, memoria retenida por pantallas. Nada de convertir
 // 1/latencia en "FPS" — son costes JS por op.
 //
+// U14 — correctness antes que timing + protocolo corregido:
+//   · los benches verifican el orden/resultado — un BENCH-FAIL cuenta
+//     como run fallido y no produce muestra (no se mide velocidad de
+//     una implementación incorrecta).
+//   · réplicas ALTERNADAS por benchmark (ronda r recorre todos los
+//     archivos, no r corridas seguidas del mismo) — la deriva térmica
+//     o de GC no se carga entera a un solo bench.
+//   · warmup emitido como <name>-warmup: conservado en raw JSON, fuera
+//     de los agregados — antes se sumaba a la medición de su nombre.
+//   · us_per_item (coste por ítem del workload) y us_per_op (coste por
+//     DisplayOp emitida) son métricas distintas — no se confunden.
+//
 // Uso: bun cli/run-bench.mjs [--engine qjs|hermes] [--runs N] [--no-gen]
 //      [--out docs/bench]   (default: generated/bench-report.*)
 
@@ -19,6 +31,7 @@ import { join, resolve, dirname, basename } from "node:path";
 import { execFileSync, execSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
@@ -34,8 +47,9 @@ const outDir = args.includes("--out")
 
 const MODULES = ["elurSignals", "elurRouter", "elurReconciler", "elurUi", "elurTransport", "elurSsr", "elurAnimations", "elurNative"];
 const BENCH_DIR = join(root, "tests/bench");
-const RESULT_RE = /BENCH-RESULT\s+(\S+)\s+iter=(\d+)\s+total_ms=([\d.]+)\s+us_per_op=([\d.]+)\s+ops=(\d+)/g;
+const RESULT_RE = /BENCH-RESULT\s+(\S+)\s+iter=(\d+)\s+total_ms=([\d.]+)\s+us_per_item=([\d.]+)\s+us_per_op=([\d.]+)\s+ops=(\d+)\s+items=(\d+)/g;
 const NOTE_RE = /BENCH-NOTE\s+(\S+)\s+(\S+)=(\S+)/g;
+const FAIL_RE = /BENCH-FAIL\s+(\S+)\s+(.*)/g;
 
 const QJS = process.env.QJS_BIN
     ?? ["../quickjs-ng/build/qjs", "./quickjs/build/qjs", "../PoC/quickjs/build/qjs"]
@@ -109,11 +123,24 @@ const commit = (() => {
     catch { return "unknown"; }
 })();
 
+// process.version reporta la capa Node-compat, no la versión de Bun.
+const bunVersion = globalThis.Bun?.version ?? `node ${process.version}`;
+
+// Fingerprint del set de módulos generados — dos reportes con hash
+// distinto no son comparables aunque el commit coincida.
+const modulesHash = createHash("sha256");
+for (const m of MODULES) {
+    for (const p of [join(GEN, `${m}.js`), join(GEN, `${m}.es5.js`), join(GEN, `${m}.es5.hbc`)]) {
+        if (existsSync(p)) modulesHash.update(readFileSync(p));
+    }
+}
+
 const env = {
     date: new Date().toISOString(),
     commit,
     host: `${process.platform}/${process.arch}`,
-    bun: process.version,
+    bun: bunVersion,
+    modulesSha256: modulesHash.digest("hex"),
     engines: {},
 };
 for (const l of lanes) {
@@ -129,17 +156,37 @@ for (const l of lanes) {
 console.log(`[bench] engines: ${lanes.map((l) => l.name).join(", ")} · runs=${runs}`);
 console.log(`[bench] commit=${commit} · ${env.host}`);
 
-// samples[bench][engine] = [{run, total_ms, us_per_op, ops}]
+// samples[bench][engine] = [{run, iter, total_ms, us_per_item, us_per_op, ops, items}]
+// warmups[bench][engine] = idem — los runs *-warmup se conservan en raw
+// pero jamás entran a median/min/max de la sección benchmarks.
 const samples = {};
+const warmups = {};
 const notes = {};
+const correctnessFails = [];
 let failed = 0;
 
+// Réplicas alternadas: la ronda r recorre todos los archivos antes de
+// pasar a r+1 — la deriva térmica/de GC no se carga entera a un bench.
 for (const lane of lanes) {
-    for (const f of files) {
-        const path = join(BENCH_DIR, f);
-        for (let r = 0; r < runs; r++) {
+    for (let r = 0; r < runs; r++) {
+        for (const f of files) {
+            const path = join(BENCH_DIR, f);
             const res = lane.run(path);
             const out = `${res.stdout ?? ""}\n${res.stderr ?? ""}`;
+            let benchFail = false;
+            FAIL_RE.lastIndex = 0;
+            let fm;
+            while ((fm = FAIL_RE.exec(out)) !== null) {
+                benchFail = true;
+                correctnessFails.push({ engine: lane.name, file: f, run: r + 1, bench: fm[1], detail: fm[2].trim() });
+            }
+            // Un run con BENCH-FAIL no produce muestras: no se mide la
+            // velocidad de una implementación incorrecta.
+            if (benchFail) {
+                console.error(`[bench:${lane.name}] CORRECTNESS FAIL ${f} run ${r + 1}`);
+                failed++;
+                continue;
+            }
             if (res.status !== 0 || !/BENCH-END/.test(out) || /Uncaught|InternalError/.test(out)) {
                 console.error(`[bench:${lane.name}] FAIL ${f} run ${r + 1} — exit=${res.status}`);
                 failed++;
@@ -152,11 +199,16 @@ for (const lane of lanes) {
             }
             RESULT_RE.lastIndex = 0;
             while ((m = RESULT_RE.exec(out)) !== null) {
-                const [, name, iter, totalMs, usPerOp, ops] = m;
-                (samples[name] ??= {})[lane.name] ??= [];
-                samples[name][lane.name].push({
+                const [, name, iter, totalMs, usPerItem, usPerOp, ops, items] = m;
+                const warmup = name.endsWith("-warmup");
+                const bucket = warmup ? warmups : samples;
+                const key = warmup ? name.slice(0, -7) : name;
+                (bucket[key] ??= {})[lane.name] ??= [];
+                bucket[key][lane.name].push({
                     run: r + 1, iter: Number(iter),
-                    total_ms: Number(totalMs), us_per_op: Number(usPerOp), ops: Number(ops),
+                    total_ms: Number(totalMs),
+                    us_per_item: Number(usPerItem), us_per_op: Number(usPerOp),
+                    ops: Number(ops), items: Number(items),
                 });
             }
         }
@@ -170,7 +222,7 @@ function median(xs) {
     return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
 
-const report = { env, runs, benchmarks: {} };
+const report = { env, runs, benchmarks: {}, warmup: warmups, correctnessFails };
 const rows = [];
 for (const [name, byEngine] of Object.entries(samples).sort()) {
     report.benchmarks[name] = {};
@@ -178,14 +230,22 @@ for (const [name, byEngine] of Object.entries(samples).sort()) {
     const cells = lanes.map((lane) => {
         const xs = byEngine[lane.name] ?? [];
         if (xs.length === 0) return "—";
-        const us = xs.map((x) => x.us_per_op);
+        // us_per_op = µs por DisplayOp emitida (0 ops → 0). us_per_item =
+        // µs por ítem del workload — lo que midió el informe anterior
+        // bajo la etiqueta incorrecta "µs/op".
+        const uo = xs.map((x) => x.us_per_op);
+        const ui = xs.map((x) => x.us_per_item);
         report.benchmarks[name][lane.name] = {
             samples: xs,
-            median_us_per_op: +median(us).toFixed(3),
-            min_us_per_op: +Math.min(...us).toFixed(3),
-            max_us_per_op: +Math.max(...us).toFixed(3),
+            median_us_per_op: +median(uo).toFixed(3),
+            min_us_per_op: +Math.min(...uo).toFixed(3),
+            max_us_per_op: +Math.max(...uo).toFixed(3),
+            median_us_per_item: +median(ui).toFixed(3),
+            min_us_per_item: +Math.min(...ui).toFixed(3),
+            max_us_per_item: +Math.max(...ui).toFixed(3),
+            ops_per_run_median: +median(xs.map((x) => x.ops)).toFixed(0),
         };
-        return `${median(us).toFixed(3)} µs/op (min ${Math.min(...us).toFixed(3)} · max ${Math.max(...us).toFixed(3)})`;
+        return `${median(uo).toFixed(3)} µs/op · ${median(ui).toFixed(3)} µs/item`;
     });
     const label = notes[name]?.ops_per_update
         ? `${name} (${notes[name].ops_per_update} ops/update)` : name;
@@ -200,10 +260,15 @@ const md = [
     "",
     `- commit: \`${commit}\` · fecha: ${env.date} · host: ${env.host} · bun: ${env.bun}`,
     `- engines: ${Object.entries(env.engines).map(([k, v]) => `${k} (${v.version}, ${v.bytecode})`).join(" · ")}`,
-    `- runs por benchmark: ${runs} (muestras crudas en bench-report.json)`,
+    `- modules sha256: \`${env.modulesSha256.slice(0, 16)}…\` · runs por benchmark: ${runs} (réplicas alternadas, muestras crudas en bench-report.json)`,
     "",
-    "Mide coste **JS** por op del pipeline DOM-free (diff keyed, encode ABI v6,",
-    "envelope, matchUrl). NO mide apply/presentación/energía — eso requiere",
+    "Mide coste **JS** del pipeline DOM-free (diff keyed, encode ABI v6,",
+    "envelope, matchUrl). `µs/op` = por DisplayOp emitida; `µs/item` = por",
+    "ítem del workload (la métrica que el informe 2026-09-21 etiquetó mal).",
+    "Warmup (`*-warmup`) queda en raw JSON fuera de los agregados.",
+    "Cada bench verifica correctness antes de medir — un fallo produce",
+    "BENCH-FAIL y la corrida se descarta.",
+    "NO mide apply/presentación/energía — eso requiere",
     "dispositivo + Perfetto/FrameTimeline (pendiente V18-device).",
     "",
     `| benchmark | ${lanes.map((l) => l.name).join(" | ")} |`,
@@ -215,4 +280,10 @@ writeFileSync(join(outDir, "bench-report.md"), md);
 
 console.log("\n" + md);
 console.log(`[bench] reporte → ${outDir}/bench-report.{json,md}`);
+if (correctnessFails.length > 0) {
+    for (const cf of correctnessFails) {
+        console.error(`[bench] CORRECTNESS FAIL ${cf.engine}/${cf.bench} run ${cf.run}: ${cf.detail}`);
+    }
+    process.exit(1);
+}
 if (failed > 0) { console.error(`[bench] ${failed} runs fallidos`); process.exit(1); }

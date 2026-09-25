@@ -24,13 +24,48 @@ function prng() { // xorshift32 determinista — mismo corpus en cada run
 
 function now() { return Date.now(); }
 
-function emit(name, iter, totalMs, ops) {
-    var us = ops > 0 ? (totalMs * 1000) / ops : 0;
-    console.log("BENCH-RESULT " + name +
+// U14 — métricas honestas: `us_per_item` es coste por ítem procesado
+// por el workload (iter×N); `us_per_op` es coste por DisplayOp emitida.
+// Eran la misma etiqueta antes — dividir por iter*N y llamarlo "por op"
+// ocultaba cuánto trabajo realmente produce el diff.
+// WARMUP: las corridas de calentamiento se emiten con sufijo -warmup —
+// conservadas en raw pero fuera de los agregados del reporte.
+var WARMUP = false;
+function emit(name, iter, totalMs, items, emittedOps) {
+    var n = WARMUP ? name + "-warmup" : name;
+    var usItem = items > 0 ? (totalMs * 1000) / items : 0;
+    var usOp = emittedOps > 0 ? (totalMs * 1000) / emittedOps : 0;
+    console.log("BENCH-RESULT " + n +
         " iter=" + iter +
         " total_ms=" + totalMs.toFixed(2) +
-        " us_per_op=" + us.toFixed(3) +
-        " ops=" + ops);
+        " us_per_item=" + usItem.toFixed(3) +
+        " us_per_op=" + usOp.toFixed(3) +
+        " ops=" + emittedOps +
+        " items=" + items);
+}
+
+// Correctness antes que timing (U14): un bench que produce orden inválido
+// falla en vez de medir velocidad de una implementación incorrecta.
+function benchFail(name, detail) {
+    console.log("BENCH-FAIL " + name + " " + detail);
+}
+
+// Aplica las ops emitidas a un shadow del orden del modelo: si el orden
+// final del shadow difiere del modelo, el diff emitió índices inválidos
+// (regresión U02) o reordenó mal — el tiempo medido no vale.
+function verifyOrder(name, shadowKeys, modelItems, keyFn) {
+    var ok = shadowKeys.length === modelItems.length;
+    if (ok) {
+        for (var i = 0; i < modelItems.length; i++) {
+            if (shadowKeys[i] !== keyFn(modelItems[i])) { ok = false; break; }
+        }
+    }
+    if (!ok) {
+        benchFail(name,
+            "orden-final shadow=" + shadowKeys.slice(0, 8).join(",") +
+            "… esperado=" + modelItems.slice(0, 8).map(keyFn).join(",") + "…");
+    }
+    return ok;
 }
 
 function makeItems(prefix, n) {
@@ -67,6 +102,9 @@ function itemKey(it) { return String(it.id); }
 // 1. diff: reverse de N keys — el caso O(n) del treap (ADR-0039).
 // El mount queda FUERA de la medición: se alterna fwd/rev sobre el
 // mismo reconciler y se cronometra solo items.value (diff puro).
+// Correctness (U14): el mount revela el contenedor lista (parentId con
+// más insert-child) y siembra un shadow childId→posición; las ops del
+// tramo medido lo mutan y el orden final se compara contra el modelo.
 function benchDiffReverse(N, iter) {
     var items = signal(makeItems("k", N));
     var ops = [];
@@ -76,18 +114,50 @@ function benchDiffReverse(N, iter) {
     });
     var fwd = makeItems("k", N);
     var rev = fwd.slice().reverse();
+    var i, op;
+    var perParent = {};
+    for (i = 0; i < ops.length; i++) {
+        op = ops[i];
+        if (op.op === "insert-child")
+            perParent[op.parentId] = (perParent[op.parentId] || 0) + 1;
+    }
+    var listParent = -1, best = 0;
+    for (var p in perParent) {
+        if (perParent[p] > best) { best = perParent[p]; listParent = +p; }
+    }
+    var shadow = [];
+    for (i = 0; i < ops.length; i++) {
+        op = ops[i];
+        if (op.op === "insert-child" && op.parentId === listParent)
+            shadow.splice(op.index, 0, op.childId);
+    }
+    var keyOf = {};
+    for (i = 0; i < shadow.length; i++) keyOf[shadow[i]] = "k" + i;
     ops.length = 0;
     var emitted = 0;
     var t0 = now();
     for (var r = 0; r < iter; r++) {
         items.value = r % 2 ? fwd : rev;
         emitted += ops.length;
+        for (i = 0; i < ops.length; i++) {
+            op = ops[i];
+            if (op.parentId !== listParent) continue;
+            var pos = shadow.indexOf(op.childId);
+            if (op.op === "move-child" || op.op === "insert-child") {
+                if (pos >= 0) shadow.splice(pos, 1);
+                shadow.splice(op.index, 0, op.childId);
+            } else if (op.op === "remove-child") {
+                if (pos >= 0) shadow.splice(pos, 1);
+            }
+        }
         ops.length = 0;
     }
     var name = "diff-reverse-n" + N;
-    emit(name, iter, now() - t0, iter * N);
+    emit(name, iter, now() - t0, iter * N, emitted);
     // ops emitidas por update — evidencia de move-mínimo junto al tiempo
     console.log("BENCH-NOTE " + name + " ops_per_update=" + (emitted / iter).toFixed(0));
+    var shadowKeys = shadow.map(function (cid) { return keyOf[cid] || "??"; });
+    verifyOrder(name, shadowKeys, items.value, itemKey);
 }
 
 // 2. diff: mismo key, contenido nuevo (refresh por shallow-equal)
@@ -105,9 +175,14 @@ function benchDiffRefresh(N, iter) {
         versions.push(next);
     }
     ops.length = 0;
+    var emitted = 0;
     var t0 = now();
-    for (var r = 0; r < iter; r++) items.value = versions[r % 4];
-    emit("diff-refresh-n" + N, iter, now() - t0, iter * N);
+    for (var r = 0; r < iter; r++) {
+        items.value = versions[r % 4];
+        emitted += ops.length;
+        ops.length = 0;
+    }
+    emit("diff-refresh-n" + N, iter, now() - t0, iter * N, emitted);
 }
 
 // ── 3. encode: Display List binario con ops mixtas ───────────────────
@@ -125,7 +200,7 @@ function benchEncode(M, iter) {
     for (var r = 0; r < iter; r++) {
         bytes += encodeDisplayList({ frame: r + 1, ops: ops }).byteLength;
     }
-    emit("encode-ops-m" + M, iter, now() - t0, iter * M);
+    emit("encode-ops-m" + M, iter, now() - t0, iter * M, iter * M);
     return bytes;
 }
 
@@ -139,7 +214,7 @@ function benchEnvelope(iter) {
         var e = parseEnvelope(src);
         if (e && e.data.text.length > 0) ok++;
     }
-    emit("envelope-parse", iter, now() - t0, iter);
+    emit("envelope-parse", iter, now() - t0, iter, iter);
     return ok;
 }
 
@@ -165,7 +240,7 @@ function benchRouter(iter) {
         var m = matchUrl(urls[r % urls.length], compiled);
         if (m) hits++;
     }
-    emit("router-match", iter, now() - t0, iter);
+    emit("router-match", iter, now() - t0, iter, iter);
     return hits;
 }
 
@@ -182,21 +257,49 @@ function benchNativeList(N, iter) {
     });
     var fwd = makeItems("k", N);
     var rev = fwd.slice().reverse();
+    // Shadow de keys: el mount siembra vía set-list-items; las ops
+    // medidas (list-move/list-splice) lo mutan. list-update no toca orden.
+    var shadow = [];
+    for (var i = 0; i < ops.length; i++) {
+        var op = ops[i];
+        if (op.op === "set-list-items" && op.items) {
+            for (var j = 0; j < op.items.length; j++)
+                shadow.push(op.items[j].key);
+        }
+    }
     ops.length = 0;
     var emitted = 0;
     var t0 = now();
     for (var r = 0; r < iter; r++) {
         items.value = r % 2 ? fwd : rev;
         emitted += ops.length;
+        for (i = 0; i < ops.length; i++) {
+            op = ops[i];
+            if (op.op === "list-move") {
+                shadow.splice(op.to, 0, shadow.splice(op.from, 1)[0]);
+            } else if (op.op === "list-splice") {
+                var ins = [];
+                if (op.items) {
+                    for (var q = 0; q < op.items.length; q++)
+                        ins.push(op.items[q].key);
+                }
+                shadow.splice.apply(shadow, [op.index, op.removeCount].concat(ins));
+            }
+        }
         ops.length = 0;
     }
     var name = "natlist-reverse-n" + N;
-    emit(name, iter, now() - t0, iter * N);
+    emit(name, iter, now() - t0, iter * N, emitted);
     console.log("BENCH-NOTE " + name + " ops_per_update=" + (emitted / iter).toFixed(0));
+    verifyOrder(name, shadow, items.value, itemKey);
 }
 
 // Warmup corto por workload (JIT/alloc steady-ish) + medición.
-benchDiffReverse(200, 3);            // warmup
+// U14: las corridas -warmup se conservan en raw pero nunca se agregan
+// a la medición del mismo nombre (antes contaminaban diff-reverse-n200).
+WARMUP = true;
+benchDiffReverse(200, 3);
+WARMUP = false;
 benchDiffReverse(200, 10);
 benchDiffReverse(1600, 5);
 benchDiffRefresh(400, 10);

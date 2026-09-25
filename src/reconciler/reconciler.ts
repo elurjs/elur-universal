@@ -1225,23 +1225,28 @@ const NATIVE_ROW_TYPES: ReadonlySet<string> = new Set([
     "column", "row", "text", "image", "button", "switch", "slider",
 ]);
 
-/** Layout que el mini-flex de fila expresa (LinearLayout + params):
- *  width/height, flexGrow→weight, gap, justify→gravity/spacers,
- *  alignItems/alignSelf→stretch o gravity del eje cruzado, margins y
- *  paddings con override longhand (ADR-0066). Otras keys STRICT_FLEXBOX
- *  (position, edges, min/max, wrap, shrink/basis, zIndex, display,
- *  overflow…) se ignorarían en silencio. */
-const NATIVE_ROW_LAYOUT_KEYS: ReadonlySet<string> = new Set([
-    "width", "height", "flexGrow", "gap", "justifyContent", "alignItems",
-    "alignSelf",
-    "margin", "marginTop", "marginRight", "marginBottom", "marginLeft",
-    "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+/** Keys estructurales de STRICT_FLEXBOX que el mini-flex NO expresa:
+ *  min/max, direction/wrap, shrink/basis, gaps por eje, posición y
+ *  zIndex — pasarían a ignorarse en silencio. El resto del vocabulario
+ *  (color, fondo, fuente, bordes, opacity, transforms, display,
+ *  overflow…) es visual: viaja por `applyRowStyles`, el mismo aplicador
+ *  que update-style del path JS — igual resultado, no es inelegibilidad.
+ *  (U14: la regla original rechazaba cualquier key fuera del mini-flex,
+ *  lo que hacía inelegible toda fila realista con estilo visual — el
+ *  carril "nativo" del A/B caía a JS sin que el intent lo delatara.) */
+const NATIVE_ROW_UNSUPPORTED_KEYS: ReadonlySet<string> = new Set([
+    "minWidth", "maxWidth", "minHeight", "maxHeight",
+    "flexDirection", "flexWrap", "flexShrink", "flexBasis",
+    "rowGap", "columnGap",
+    "position", "top", "right", "bottom", "left", "zIndex",
 ]);
 
-/** Subset de NATIVE_ROW_LAYOUT_KEYS cuyo valor es una dimensión —
- *  solo números (px lógicos) o bindings son expresables; "%"/"auto"
- *  declarados inelegibles (U12). justify/align no entran: sus valores
- *  son keywords válidas. */
+/** Keys de dimensión que el mini-flex expresa (LinearLayout + params):
+ *  width/height, flexGrow→weight, gap, margins y paddings con override
+ *  longhand (ADR-0066) — justify/align además por gravity/spacers.
+ *  Solo números (px lógicos) o bindings son expresables; "%"/"auto"
+ *  declarados inelegibles (U12). justify/align no entran aquí: sus
+ *  valores son keywords válidas, no dimensiones. */
 const NATIVE_ROW_DIM_KEYS: ReadonlySet<string> = new Set([
     "width", "height", "flexGrow", "gap",
     "margin", "marginTop", "marginRight", "marginBottom", "marginLeft",
@@ -1287,7 +1292,7 @@ function nativeListEligibility(
     };
     if (t.style) {
         for (const [k, v] of Object.entries(t.style)) {
-            if (STRICT_FLEXBOX_KEYS.has(k) && !NATIVE_ROW_LAYOUT_KEYS.has(k)) {
+            if (NATIVE_ROW_UNSUPPORTED_KEYS.has(k)) {
                 return `style '${k}' no expresable en el mini-flex de fila nativa`;
             }
             // U12: el mini-flex solo expresa dimensiones numéricas —

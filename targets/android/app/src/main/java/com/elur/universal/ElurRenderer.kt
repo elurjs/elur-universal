@@ -2760,6 +2760,10 @@ class ElurRenderer(
                                                 FrameLayout.LayoutParams.MATCH_PARENT
                                         )
                                 )
+                                // Evidencia de carril A/B (U14): el path
+                                // nativo solo se prueba por attach real —
+                                // el intent -e nativeList declara, esto prueba.
+                                Log.i("ElurRenderer", "[natlist] attach id=$id")
                             }
                 }
         lv.setTemplate(templateJson, rowHeight)
