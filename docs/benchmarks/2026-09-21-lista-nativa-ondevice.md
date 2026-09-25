@@ -1,159 +1,168 @@
 # Lista nativa on-device — stress + A/B nativo vs JS (ADR-0054)
 
-- **Fecha**: 2026-09-21
-- **Commit**: `aa64d3f` (incluye los fixes de esta sesión — ver abajo).
-- **Entorno A (físico)**: Xiaomi/Redmi `charoite` (25100RA69G,
-  MediaTek gama media), Android **16 (API 36)**, arm64-v8a, GPU real,
-  1080×2392, display 60Hz, build `debug`, engine **QuickJS-ng**.
-- **Entorno B (emulador)**: `sdk_gphone64_x86_64`, Android 15 (API 35),
-  EGL `emulation` (SwiftShader — rasterizado por CPU), x86_64.
-- **App**: `examples/feedstress` embebida en `elurApp.js` — feed de
-  600→1600 items, filas template (`policy:"native"`), pump LIVE de
-  likes, `+500`, `BURST×300`, navegación a detalle.
-- **A/B**: se intentó `policy:"custom"` para forzar el path JS —
-  **inválido**: el procedimiento (`gen:all` + Gradle) no reconstruye el
-  bundle de la app ni verifica qué política llevaba el APK instalado.
-  Las filas "JS" de abajo pueden ser el mismo path nativo. Ver Errata.
+- **Fecha original**: 2026-09-21 · **Re-medido**: 2026-09-24 (U14, ADR-0068)
+- **Commit de la re-medición**: `bc80afd`
+- **Entorno de re-medición**: `sdk_gphone64_x86_64`, Android 15 (API 35),
+  EGL `emulation` (SwiftShader — rasterizado por CPU), x86_64,
+  1080×2400 @420dpi, build `debug`, engine **QuickJS-ng**.
+  **No hay hardware físico en la re-medición** — el Redmi `charoite` de
+  la sesión original no estuvo disponible; las cifras de emulador son
+  evidencia **relativa entre carriles**, no de producción.
+- **Artefacto fijo**: APK `app-debug.apk` sha256
+  `23fc4e937f191ec75806d977e432cec240f48fd35ff8ffc27a83d03242932f9a`,
+  asset `elurApp.js` sha256 `abfdb83f825492c0f1ee064f24979870e1758b3c07eb59aea21d0a02b3cc7fd2`,
+  manifest `build=ffe197c8` (fp por sesión: `fp=ffe197c8`).
 
 ## Errata 2026-09-22 (auditoría §12.3, commit `e12198b`)
 
-La auditoría posterior reproduce fallos que invalidan parte de las
-conclusiones. Las mediciones quedan como registro; las interpretaciones
-corregidas:
+Las mediciones originales quedan abajo como registro; **no sustentan
+los claims con que se publicaron**:
 
 1. **El reorder nativo era incorrecto.** `natlist-reverse` medía un
    diff que emite índices inválidos (caso mínimo n=6 → `from=6`; 73/300
    permutaciones aleatorias terminan en orden erróneo — U02). Los µs
    miden velocidad de una implementación que no preserva el orden.
-   Re-medir tras el fix.
-2. **"µs/op" es µs/item.** El bench divide por `iter*N`; 50 µs/item ×1600
-   ≈ 80 ms por reversa completa — no 50 µs totales.
+2. **"µs/op" es µs/item.** El bench dividía por `iter*N`; 50 µs/item
+   ×1600 ≈ 80 ms por reversa completa — no 50 µs totales.
 3. **"~20 bytes vs un subárbol por fila" es falso.** `list-move` y
    `move-child` (el path JS) ocupan 13 bytes cada uno; un reorder JS no
    emite subárboles.
-4. **"Rebind quirúrgico" solo existe en el host.** El transporte envía el
-   snapshot completo de fields por cada `list-update` — un tick de `likes`
-   sigue serializando `img` (U05). El ahorro real fue omitir la animación
-   "change" y no re-asignar bindings en el View.
-5. **El A/B nativo/JS no está verificado** (ver nota de A/B arriba — U13).
-   Las dos filas "0% jank" pueden medir el mismo path dos veces.
-6. **`vis` stale no demuestra congestión de cola.** Existe una causa
-   alternativa confirmada en código: RecyclerView y el ScrollView ancestro
-   escriben el mismo signal `scrollFeed` (U08) — falta la traza que
-   discrimine.
-7. **`Janky frames: 0` de gfxinfo ≠ certificación.** Es la heurística de
-   gfxinfo sobre framestats, sin Perfetto/FrameTimeline ni presupuesto por
-   fase; y el "idle baseline" no era idle (barra animando width).
-8. **"O(n)" del fix era O(n log n)** (treap) — y el espejo de keys no era
-   el único defecto: ver punto 1.
+4. **"Rebind quirúrgico" solo existe en el host.** El transporte enviaba
+   el snapshot completo de fields por cada `list-update` (corregido en
+   U05/ADR-0060 — ahora el patch lleva solo campos cambiados).
+5. **El A/B nativo/JS no estaba verificado.** Además del procedimiento
+   que no reconstruía el bundle, `-e` manda *strings*: `getBooleanExtra`
+   ante un extra no-booleano devuelve el **default** — ambos carriles
+   corrían con el mismo `nativeList` resuelto. Y `onNewIntent` solo
+   relanzaba por `asset`/`engine`: un flip de toggle sobre sesión viva
+   se tragaba el extra. La evidencia de carril ahora es caps= +
+   `[natlist] attach` + toggles resueltos (ADR-0068).
+6. **`vis` stale no demuestra congestión de cola.** Causa alternativa
+   confirmada en código: doble productor de scroll (U08, cerrado).
+7. **`Janky frames: 0` de gfxinfo ≠ certificación.** Heurística agregada
+   sin FrameTimeline ni presupuesto por fase; el "idle baseline" no era
+   idle (barra animando width cada callback).
+8. **"O(n)" del fix era O(n log n)** (treap).
+9. **La fila feedstress era inelegible para la plantilla nativa**
+   (`backgroundColor` por signal): el carril "nativo" caía a JS con un
+   warning que nadie leía. La elegibilidad se corrigió en U14 — las keys
+   visuales viajan por `applyRowStyles`; solo las estructurales fuera
+   del mini-flex declaran inelegibilidad.
 
-Queda pendiente re-ejecutar todo el protocolo tras cerrar U02/U05/U08/U13
-con el procedimiento de medición corregido (auditoría §12.3-U14).
+## Protocolo corregido (U14 / ADR-0068)
 
-## Qué ejercita
+**CLI (`bun cli/run-bench.mjs`)**: commit + fecha + host + `Bun.version`
++ sha256 del set de módulos generados; ≥3 réplicas **alternadas** por
+benchmark; warmup emitido como `*-warmup`, conservado en raw JSON y
+excluido de median/min/max; **gate de correctness**: las ops emitidas se
+aplican a un shadow del orden del modelo y el orden final se compara —
+divergencia → `BENCH-FAIL` y la corrida no produce muestra. Métricas:
+`µs/op` (DisplayOp emitida) y `µs/item` (ítem del workload), separadas.
 
-| Área | Cómo |
-| --- | --- |
-| Diff nativo JS-side | `benchNativeList`: reverse n=1600 → 1599 `list-move` |
-| Scroll físico | RecyclerView posee ventana/bind — cero ops por fila |
-| Churn estructural | `+500` → `list-splice`; reverse → `list-move` por key |
-| Updates por campo | pump LIVE → `list-update` con snapshot completo → rebind host solo de binds afectados |
-| Congestión de cola | `BURST×300` + fling simultáneo |
-| Navegación | tap fila → `data.key` → detalle → atrás |
+**On-device (`cli/run-device-ab.sh`)**: mismo APK/engine/asset para
+ambos carriles; estado inicial = force-stop → cold start; escenario fijo
+= settle 4s + 8 swipes idénticos `540,1800→540,700` (250ms, 0.6s entre
+swipes) + settle 2s; carril verificado por `caps=…nativeList`,
+`[natlist] attach` y `[elur] toggles nativeList=…`; réplica cuya
+evidencia no coincide con lo pedido → descartada y reintentada.
+Extras con `--ez` (booleano real).
 
-## Coste JS por op — `bun run bench` (commit aa64d3f, linux/x64, 3 runs)
+**Qué NO mide esta revisión**: apply/presentación por fase (Perfetto),
+consumo de CPU del hilo JS, energía, startup de engine, memoria retenida
+por pantallas, ni nada en hardware de producción. `gfxinfo` es
+agregado de heurística — la evidencia de presentación por frame está en
+`framestats.csv` del raw. Nada de convertir latencia en "FPS".
+
+## Coste JS por op — `bun cli/run-bench.mjs` (commit `bc80afd`, linux/x64, 3 réplicas alternadas, correctness OK)
 
 | benchmark | quickjs | hermes |
 |---|---|---|
-| diff-reverse-n1600 (path JS) | 52.6 µs/op | 19.4 µs/op |
-| **natlist-reverse-n1600** | **50.0 µs/op** | **18.9 µs/op** |
-| encode-ops-m500 | 14.7 µs/op | 20.9 µs/op |
+| diff-refresh-n400 | 26.0 µs/op · 26.0 µs/item | 14.5 µs/op · 14.5 µs/item |
+| diff-reverse-n1600 (1599 ops/update) | 169.9 µs/op · 169.8 µs/item | 17.8 µs/op · 17.8 µs/item |
+| diff-reverse-n200 (199 ops/update) | 44.7 µs/op · 44.5 µs/item | 11.6 µs/op · 11.5 µs/item |
+| encode-ops-m500 | 11.0 µs/op · 11.0 µs/item | 13.6 µs/op · 13.6 µs/item |
+| envelope-parse | 2.8 µs/op · 2.8 µs/item | 2.0 µs/op · 2.0 µs/item |
+| natlist-reverse-n1600 (1599 ops/update) | 156.8 µs/op · 156.8 µs/item | 18.4 µs/op · 18.4 µs/item |
+| router-match | 6.0 µs/op · 6.0 µs/item | 4.4 µs/op · 4.4 µs/item |
 
-Coste de CPU equivalente al diff JS *en este benchmark* — sin ventaja
-de payload (ambas ops de move son 13 bytes; errata 3). La ventaja real
-del nativo es que **durante el scroll emite 0 ops** (la ventana no pasa
-por JS). Los índices emitidos eran incorrectos (errata 1): este número
-mide una implementación que no preserva orden.
+Lectura honesta:
 
-**Regresión encontrada y corregida en esta sesión**: la primera
-implementación re-simulaba posiciones con `indexOf`+`splice` por op →
-`natlist-reverse-n1600` = **263.6 µs/item** (5.3× peor). `diffKeyed` ya
-calculaba esas posiciones en su treap — ahora las emite como
-`oldIndex`/`newIndex` y el espejo de keys se asigna una vez al final.
-*Post-data 2026-09-22: los índices que el treap emite son inválidos en
-reorders (errata 1) — el fix de velocidad queda, el de corrección no.*
+- El orden final del reverse fue **verificado correcto** en ambos paths
+  (JS `move-child` y nativo `list-move`) — el gate habría descartado la
+  corrida si no.
+- El reverse de 1600 ítems emite ~1599 ops en ambos carriles — una
+  reversa completa cuesta ~272ms en QuickJS y ~28ms en Hermes en este
+  host (mediana × ops). `natlist` no es más barato en CPU de diff: su
+  ventaja estructural es no transitar la cola JS *durante el scroll*.
+- La varianza entre corridas del host es alta (el emulador convive en
+  la misma máquina) — tratar las medianas como orden de magnitud.
+- Raw: `generated/bench/bench-report.json` (muestras + warmup +
+  `correctnessFails` + `modulesSha256`).
 
-## On-device — `dumpsys gfxinfo framestats`
+## On-device A/B verificado — emulador, 3 réplicas alternadas por carril
+
+Feed `elurApp.js` (600 ítems, pump LIVE, scroll físico). Carril
+verificado por sesión en cada réplica (`caps=` + `[natlist] attach` +
+toggles log). Raw en `docs/benchmarks/raw/2026-09-24-ab-nativeList/`.
+
+| carril | réplica | frames | janky | p50 | p90 | p99 | deadline missed | native heap |
+|---|---|---|---|---|---|---|---|---|
+| native | r1 | 761 | 1.05% | 17ms | 22ms | 27ms | 8 | 25.4MB |
+| native | r2 | 801 | 1.00% | 16ms | 23ms | 31ms | 8 | 24.7MB |
+| native | r3 | 804 | 0.87% | 21ms | 23ms | 31ms | 7 | 25.1MB |
+| js | r1 | 781 | 2.18% | 16ms | 25ms | 77ms | 17 | 29.8MB |
+| js | r2 | 804 | 1.74% | 16ms | 20ms | 32ms | 14 | 29.0MB |
+| js | r3 | 789 | 2.15% | 21ms | 24ms | 40ms | 17 | 31.6MB |
+
+Medianas: **native** jank 1.00%, deadline-missed 8, heap ~25.1MB;
+**js** jank 2.15%, deadline-missed 17, heap ~29.8MB. HUD final (mismo
+scroll, ventana vis ~86-12x en ambos): r3-native `fps 38 scrollEv 624`;
+r3-js `fps 32 scrollEv 167` (el RecyclerView reporta scroll con mayor
+frecuencia que el path JS coalescido — los contadores no son
+intercambiables 1:1).
+
+**Lo que la tabla sostiene**: en este escenario fijo y emulador, el
+carril nativo muestra consistentemente ~la mitad de deadline-missed y
+~5MB menos de heap nativo. **Lo que NO sostiene**: certificación de
+frame-budget en producción (SwiftShader infla el baseline), ventaja
+bajo congestión adversa de JS (el workload no saturó la cola), ni
+superioridad frente a otros frameworks. La ventaja estructural del
+nativo — scroll/bind/notify sin transitar la cola JS — es cierta por
+construcción; su beneficio visible aquí es modesto y medido con
+evidencia de carril real.
+
+## Mediciones originales 2026-09-21 (registro histórico — inválidas para sus claims)
 
 ### Hardware real — Redmi `charoite` (Android 16, GPU real)
 
-| Escenario | frames | janky | p50 | p90 | p99 | GPU p50/p99 |
-| --- | --- | --- | --- | --- | --- | --- |
-| Idle baseline | 598 | **0.00%** | 17ms | 25ms | 34ms | 3ms/— |
-| **Nativo — estrés completo** | 972 | **0.00%** | **8ms** | 13ms | 17ms | 2ms/5ms |
-| **JS — estrés completo** | 1534 | **0.00%** | **9ms** | 13ms | 16ms | 2ms/6ms |
+| Escenario | frames | janky | p50 | p90 | p99 |
+| --- | --- | --- | --- | --- | --- |
+| Idle baseline (no idle real) | 598 | 0.00% | 17ms | 25ms | 34ms |
+| "Nativo" — estrés | 972 | 0.00% | 8ms | 13ms | 17ms |
+| "JS" — estrés | 1534 | 0.00% | 9ms | 13ms | 16ms |
 
-Protocolo idéntico en ambos: 5 flings largos + `+500` (600→1100) +
-`BURST×300` + 2 flings duros + fling de vuelta + navegación a
-detalle. `gfxinfo` reporta **0% janky frames en los dos paths** bajo su
-heurística (errata 7) — p99 ≤ 17ms, en el límite del vsync de 60Hz
-(16.6ms). La app reporta ~40fps propios durante el churn (su contador
-mide frames que ella agenda, no vsync). El A/B no está verificado
-(errata 5): tratar ambas filas como una sola medición del build nativo.
+Ambas filas pueden medir el mismo path (errata 5+9); `0%` es la
+heurística de gfxinfo (errata 7). Se conservan como registro del
+procedimiento, no como evidencia.
 
-### Emulador SwiftShader (solo como referencia — no vale para claims)
+### Emulador SwiftShader (referencia — nunca válida para claims)
 
 | Escenario | frames | janky | p50 | p90 | p99 |
 | --- | --- | --- | --- | --- | --- |
 | Idle baseline | 154 | 76.6% | 40ms | 46ms | 65ms |
-| Nativo — estrés completo | 408 | 76.5% | 46ms | 73ms | 101ms |
-| JS — estrés completo | 524 | 74.8% | 44ms | 65ms | 97ms |
-
-El suelo del emulador es ~40ms/frame *sin hacer nada* (SwiftShader
-rasteriza por CPU). Ambos paths quedan en el baseline — las cifras
-del emulador no prueban nada sobre producción; las del Redmi sí.
-
-## Hallazgos cualitativos (donde sí hay diferencia real)
-
-| Observación | Nativo | JS |
-| --- | --- | --- |
-| Filas completas mid-flight | siempre (bind síncrono en UI) | sí — el pool estructural evita el blanco en ambos dispositivos |
-| `vis` bajo congestión | correcto siempre (49-85 con #61-71; 128-163 con #141-150) | **stale en AMBOS dispositivos**: `0-23` mostrando #179-189 (emulador) y #298-307 (Redmi) bajo BURST — causa no demostrada: congestión de cola *o* doble productor de scroll (RecyclerView y ScrollView ancestro escriben el mismo signal, U08) |
-| Dependencia de la cola JS en scroll | **ninguna** — scroll/bind/notify nativos | total — scroll event → JS → diff → ops → JNI |
-| Animación de reorder/insert | ItemAnimator nativo (gratis) | salto instantáneo |
-| Jank medido (Redmi) | 0.00% | 0.00% |
-
-Lectura corregida: en hardware real **ambas mediciones dan 0% jank**,
-pero el A/B no verificó que el APK llevara la política alterna (errata
-5) — la comparativa nativo-vs-JS on-device sigue abierta. El `vis`
-stale observado tiene dos causas candidatas sin discriminar (errata 6).
-Lo que sí sostiene la diferencia estructural: en el path nativo el
-scroll/bind/notify no transita la cola JS *por construcción* — eso es
-verdadero independientemente de la medición, pero su beneficio visible
-en este workload no está demostrado.
-
-## Fixes aplicados en esta sesión (commit aa64d3f)
-
-1. **O(n²)→O(n log n)** en el diff nativo (arriba) — velocidad
-   recuperada, orden aún incorrecto (errata 1).
-2. **Rebind por campos en el host**: cada bind declara los campos que
-   lee y `list-update` solo re-corre esos binds en el View — pero el
-   wire sigue llevando el snapshot completo de fields (errata 4); el
-   ahorro real es no re-asignar la imagen ni disparar animación.
-3. **`supportsChangeAnimations=false`**: `notifyItemChanged` disparaba
-   el fade "change" de ~250ms por cada update — semánticamente
-   incorrecto para datos por campo. Insert/remove/move siguen animados.
-4. **Remeasure guard**: el cache-hit de imagen llamaba
-   `requestLeafRemeasure(pseudoId)` → post+JNI a un nodo Yoga
-   inexistente; ahora solo `id >= 0` (igual que el path async).
+| Nativo — estrés | 408 | 76.5% | 46ms | 73ms | 101ms |
+| JS — estrés | 524 | 74.8% | 44ms | 65ms | 97ms |
 
 ## Pendiente (medición honesta)
 
-- **Perfetto/FrameTimeline**: separar UI-thread vs raster vs JNI por
-  frame durante el fling — gfxinfo da el agregado, no la composición.
+- **Perfetto/FrameTimeline por fase** (UI vs raster vs JNI) durante el
+  fling — `framestats.csv` da la línea por frame, no la composición.
+- **Hardware físico**: repetir el protocolo `run-device-ab.sh` en el
+  Redmi — el emulador no certifica producción.
 - **Carga JS adversa**: el claim "el scroll no depende de JS" se
-  probaría definitivo con un workload que sature el hilo JS (worklets
-  + loader pesado simultáneos al fling) — aquí la cola se vació a
-  tiempo en ambos paths.
+  probaría con la cola saturada (worklets + loader pesado durante el
+  fling).
+- **Release profile**: esta corrida es `debug`; U14 pide perfiles
+  release para claims — pendiente.
 - **A11y**: los hijos del RecyclerView no aparecen como nodos en el
-  dump de uiautomator — gate de accesibilidad pendiente (ADR-0054).
+  dump de uiautomator — gate pendiente (ADR-0054).
