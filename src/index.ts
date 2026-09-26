@@ -65,6 +65,12 @@ export type {
     ModuleEntry,
     ModuleNegotiation,
 } from "./native/module";
+export {
+    defToPluginManifest,
+    verifyPluginManifest,
+    checkPluginManifestShape,
+    checkDuplicateCapabilities,
+} from "./native/pluginManifest";
 
 // U16/ADR-0070 — modelo público de aplicación + mount embebido
 // (la superficie web DOM-bound vive en ./web — ver src/web.ts)

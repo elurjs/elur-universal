@@ -50,19 +50,34 @@ export type SharedRegionDecl = {
     workletSafe?: boolean;
 };
 
-// Manifiesto del plugin (elur.plugin.json)
+// Manifiesto del plugin (elur.plugin.json — §6.2.7, ADR-0077)
+// Artefacto GENERADO del def TS por `elur plugin manifest` — nunca
+// fuente de autoría (D-A). `plugin sync` lo verifica contra el def y
+// las clases host presentes por plataforma declarada.
 
 export type PluginManifest = {
-    name: string;                                   // "elur.camera"
-    abiVersion: number;                             // == NATIVE_ABI_VERSION
-    version: string;                                // semver del plugin
-    capabilities: string[];                         // "elur.camera", "elur.camera.preview"…
-    permissions?: PermissionDecl[];
-    targets: {
-        android?: { package: string; minSdk?: number };
-        ios?: { module: string; minVersion?: string };
-        web?: { entry: string };                    // módulo JS/WASM
+    name: string;                    // paquete — "@elurjs/camera"
+    moduleName: string;              // nombre de módulo — == def.name
+    abiVersion: number;              // == NATIVE_ABI_VERSION
+    version: string;                 // semver del plugin
+    /** Plataformas con binding host en el paquete — subconjunto de
+     *  PLATFORM_NAMES (absorbe el `targets` de v2: los detalles por
+     *  plataforma — minSdk, minVersion — viven en su carpeta/build, no
+     *  en el manifest). La presencia de un nombre exige su carpeta —
+     *  `plugin sync` lo verifica. */
+    platforms: string[];
+    capabilities: string[];          // "elur.camera", "elur.camera.preview"…
+    permissions?: string[];          // ids de PermissionDecl del def
+    /** Claves espejan los campos del def — diff def↔manifest mecánico
+     *  (v4.1 usaba "views"; se unifica a `platformViews`). */
+    exports: {
+        commands: string[];
+        hostObjects: string[];
+        platformViews: string[];
+        sharedMemory: string[];
     };
+    /** D-F: entrada JS de la variante web del módulo, si existe. */
+    fallback?: { web?: string };
 };
 
 export type PermissionDecl = {

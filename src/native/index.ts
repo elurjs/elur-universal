@@ -1,0 +1,5 @@
+// Barrel DOM-free del subsistema nativo — entrada del bundle elurNative
+// (gen:all) para tests de paridad. src/index.ts sigue exportando por
+// archivo; este índice existe para el bundle, no para la API pública.
+export * from "./module";
+export * from "./pluginManifest";

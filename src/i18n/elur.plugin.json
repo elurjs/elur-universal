@@ -1,0 +1,20 @@
+{
+    "name": "@elurjs/i18n",
+    "moduleName": "i18n",
+    "abiVersion": 3,
+    "version": "1.0.0",
+    "platforms": [
+        "android"
+    ],
+    "capabilities": [
+        "i18n-host-info"
+    ],
+    "exports": {
+        "commands": [
+            "info"
+        ],
+        "hostObjects": [],
+        "platformViews": [],
+        "sharedMemory": []
+    }
+}

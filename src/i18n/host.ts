@@ -22,6 +22,9 @@ export const i18nModuleDef: NativeModuleDef = {
     abiVersion: NATIVE_ABI_VERSION,
     version: "1.0.0",
     capabilities: ["i18n-host-info"],
+    // Binding host solo existe en Android (ElurI18nModule) — declarado
+    // explícito; otra plataforma se añade al implementar su módulo.
+    platforms: ["android"],
     commands: {
         info: {
             input: {},

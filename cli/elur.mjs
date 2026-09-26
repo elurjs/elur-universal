@@ -31,8 +31,14 @@ if (cmd === "gen-ssr-client") {
     process.exit(0);
 }
 
+if (cmd === "plugin") {
+    // ADR-0077 — elur.plugin.json: gen | check | sync
+    run("bun", "cli/plugin-manifest.mjs", ...args.slice(1));
+    process.exit(0);
+}
+
 if (cmd !== "build") {
-    console.error(`uso: elur build --target web|android [--app entry.ts] [--apk] [--require-hbc] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file]`);
+    console.error(`uso: elur build --target web|android [--app entry.ts] [--apk] [--require-hbc] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file] | elur plugin manifest gen|check|sync …`);
     process.exit(1);
 }
 

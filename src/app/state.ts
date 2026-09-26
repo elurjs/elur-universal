@@ -38,6 +38,8 @@ export const stateModuleDef: NativeModuleDef = {
     abiVersion: NATIVE_ABI_VERSION,
     version: "1.0.0",
     capabilities: ["state-persistence"],
+    // Binding host solo en Android (ElurStateModule) — ADR-0076/0077.
+    platforms: ["android"],
     commands: {
         save: { input: { snapshot: "StateSnapshot" }, output: {} },
         getRestore: { input: {}, output: { snapshot: "StateSnapshot|null" } },
@@ -133,5 +135,5 @@ export function persistSnapshot(
     const handle = modules.module(stateModuleDef.name);
     if (!handle) return;
     void handle.invoke("save", snapshot as unknown as Record<string, unknown>)
-        .catch(() => {});
+        .catch(() => { });
 }
