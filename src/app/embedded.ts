@@ -10,6 +10,8 @@ import { createEmbeddedHost, type EmbeddedHost } from "../backends/android";
 import { createScreenHost } from "../router/screen-host";
 import { createI18n } from "../i18n/index";
 import { loadI18nHostInfo } from "../i18n/host";
+import { moduleError } from "../native/module";
+import type { ModuleEntry } from "../native/module";
 import {
     loadRestoreSnapshot,
     persistSnapshot,
@@ -52,6 +54,24 @@ export function mountEmbeddedApp(
         })
         : Promise.resolve();
 
+    // Negociación de módulos declarados (ADR-0076 §8.3): handshake contra
+    // __elur_module_ctl — abre el epoch de sesión en el host y prueba la
+    // presencia de cada def. required ausente → aborto transaccional:
+    // ready rechaza y la sesión se cierra antes de commitear nada.
+    const moduleHandles: Record<string, ModuleEntry> = {};
+    const moduleGate: Promise<void> = services.modules
+        ? host.modules.negotiate(services.modules).then((n) => {
+            for (const k in n.handles) moduleHandles[k] = n.handles[k];
+            if (!n.ok) {
+                host.close();
+                throw moduleError(
+                    "module_not_found",
+                    "[native] módulos requeridos ausentes en el host: " +
+                    n.missing.join(","));
+            }
+        })
+        : Promise.resolve();
+
     if ("router" in app) {
         const screenHost = createScreenHost({
             router: app.router,
@@ -87,7 +107,7 @@ export function mountEmbeddedApp(
         // inicial y de deeplinks en vuelo (restoreGate): un intent que
         // aterriza durante el restore se encola tras él — nunca se
         // intercala push a push con la reconstrucción del stack.
-        const restoreGate = loadRestoreSnapshot(host.modules);
+        const restoreGate = moduleGate.then(() => loadRestoreSnapshot(host.modules));
         // Deep link (ADR-0022): el host envía path+query; el synthetic
         // stack del router construye parent→top para rutas anidadas.
         handlers["__elur_deeplink"] = (url) => {
@@ -121,7 +141,7 @@ export function mountEmbeddedApp(
             }
             return app.router.push(services.initialUrl ?? "/").then(afterRestore);
         }).then(() => i18nReady);
-        return { host, screenHost, ready, i18n };
+        return { host, screenHost, ready, i18n, modules: moduleHandles };
     }
 
     createReconciler({
@@ -133,5 +153,11 @@ export function mountEmbeddedApp(
         factories: app.factories,
         nativeList,
     });
-    return { host, screenHost: null, ready: i18nReady, i18n };
+    return {
+        host,
+        screenHost: null,
+        ready: moduleGate.then(() => i18nReady),
+        i18n,
+        modules: moduleHandles,
+    };
 }

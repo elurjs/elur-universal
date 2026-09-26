@@ -8,6 +8,7 @@
 import type { RouteEntry } from "../router/types";
 import type { AppResult } from "../router/screen-host";
 import type { I18n, I18nHostInfo, MessageTable } from "../i18n/index";
+import type { ModuleEntry, NativeModuleDef } from "../native/module";
 
 /** Definición de app consumible por cualquier target. `"router" in app`
  *  discrimina la variante routed; en caso contrario es un documento. */
@@ -83,6 +84,25 @@ export interface HostServices {
      * framework); `state` cubre el estado global de la app.
      */
     state?: AppStateContract;
+    /**
+     * Módulos nativos declarados por la app (ADR-0076, spec
+     * docs/propuestas/modulos-nativos.md §8):
+     *  - `required`: ausente en el host (o fuera de `platforms`) → el
+     *    mount aborta — `ready` rechaza con `module_not_found` y la
+     *    sesión se cierra (nada visible se commitea).
+     *  - `optional`: ausente → `handle.modules.<name>` entrega el
+     *    sentinel `{status:"unavailable", reason:"capability"}` — la
+     *    app consulta capability antes de usarlo. Nunca null implícito.
+     * La verificación corre vía handshake del canal de control
+     * (`__elur_module_ctl`) — un host sin ctl no puede probar módulos y
+     * los required fallan cerrados. Web no tiene registry: required
+     * rechaza el mount igual que en embedded y optional entrega el
+     * sentinel `unavailable`.
+     */
+    modules?: {
+        required?: NativeModuleDef[];
+        optional?: NativeModuleDef[];
+    };
 }
 
 /** Handle devuelto por mount*: expone la sesión montada al caller. */
@@ -105,6 +125,14 @@ export interface MountHandle {
     /** Servicio i18n del mount (services.i18n declarado) — null si la
      *  app no lo pidió. */
     i18n: I18n | null;
+    /**
+     * Resultado de la negociación de `services.modules` (ADR-0076):
+     * `ModuleHandle` vivo o sentinel `{status:"unavailable"}` por nombre
+     * de módulo — nunca null implícito. Se puebla cuando el handshake
+     * resuelve (antes de que `ready` lo haga); un mount abortado por
+     * required ausente entrega el mapa con los sentinels correspondientes.
+     */
+    modules: Record<string, ModuleEntry>;
 }
 
 /**

@@ -2,10 +2,10 @@ package com.elur.universal
 
 import android.content.Context
 import android.os.Build
-import org.json.JSONArray
-import org.json.JSONObject
 import java.util.Locale
 import java.util.TimeZone
+import org.json.JSONArray
+import org.json.JSONObject
 
 // Módulo nativo "i18n" (U20/ADR-0074): el host aporta los dos datos que
 // JS no puede derivar — preferencia de locale del sistema (BCP-47 en
@@ -19,7 +19,7 @@ class ElurI18nModule(private val context: Context) : ElurModule {
     override fun onCommand(callId: Int, command: String, argsJson: String, reply: ModuleReply) {
         when (command) {
             "info" -> reply.ok(infoJson().toString())
-            else -> reply.err("ENOENT", "comando desconocido: $command")
+            else -> reply.err("unknown_command", "comando desconocido: $command")
         }
     }
 
@@ -40,8 +40,6 @@ class ElurI18nModule(private val context: Context) : ElurModule {
         if (locales.length() == 0) locales.put(Locale.getDefault().toLanguageTag())
         val tz = TimeZone.getDefault()
         val offsetMin = tz.getOffset(System.currentTimeMillis()) / 60000
-        return JSONObject()
-            .put("locales", locales)
-            .put("tzOffsetMinutes", offsetMin)
+        return JSONObject().put("locales", locales).put("tzOffsetMinutes", offsetMin)
     }
 }

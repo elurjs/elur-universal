@@ -29,6 +29,10 @@ class ElurStateModule(savedJson: String?) : ElurModule {
             "save" -> {
                 lastSnapshot = argsJson
                 android.util.Log.i("ElurState", "[state] save len=${argsJson.length}")
+                // §4.2.2: reply único por callId — aunque JS lo invoque
+                // fire-and-forget, una invocación sin respuesta deja el
+                // slot pending ocupado hasta reset (fuga de callIds).
+                reply.ok("{}")
             }
             "getRestore" -> {
                 android.util.Log.i("ElurState", "[state] getRestore has=${restoreJson != null}")
@@ -38,7 +42,7 @@ class ElurStateModule(savedJson: String?) : ElurModule {
                     reply.ok(JSONObject().put("snapshot", JSONObject.NULL).toString())
                 }
             }
-            else -> reply.err("ENOENT", "comando desconocido: $command")
+            else -> reply.err("unknown_command", "comando desconocido: $command")
         }
     }
 }

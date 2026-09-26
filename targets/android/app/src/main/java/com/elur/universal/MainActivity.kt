@@ -225,6 +225,9 @@ class MainActivity : Activity() {
         val stateModule = ElurStateModule(savedInstanceState?.getString(KEY_NAV_SNAPSHOT))
         this.stateModule = stateModule
         renderer.registerModule(stateModule)
+        // ADR-0076: el registro sigue siendo explícito del host, pero
+        // ya no es mudo — el handshake de __elur_module_ctl publica esta
+        // lista y services.modules.required la verifica en el mount.
 
         // CESM (ADR-0055): opt-in del host — habilita el gate de
         // capability y el canal de eventos continuos por región

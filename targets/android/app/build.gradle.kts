@@ -61,6 +61,12 @@ android {
             useLegacyPackaging = true
         }
     }
+    testOptions {
+        // ModuleRegistry/ElurStateModule llaman android.util.Log — en
+        // JVM los stubs de android.* devuelven default en vez de lanzar
+        // (los tests JVM cubren lógica, no el logcat).
+        unitTests.isReturnDefaultValues = true
+    }
     sourceSets {
         named("main") {
             // libhermesvm.so + libfbjni.so (Hermes V1 runtime, HBC 99)

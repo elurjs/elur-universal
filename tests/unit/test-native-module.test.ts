@@ -1,13 +1,20 @@
-// ADR-0043/0051 — plugin SDK: defineNativeModule + ModuleRuntime con
-// TestHost de referencia (CommandBridge fake que simula el lado nativo).
-import { describe, it, expect } from "vitest";
+// ADR-0043/0051/0076 — plugin SDK: defineNativeModule + ModuleRuntime
+// con TestHost de referencia (CommandBridge fake que simula el lado
+// nativo, incluido el canal de control __elur_module_ctl).
+import { describe, it, expect, beforeEach } from "vitest";
 import {
     defineNativeModule,
     createModuleRuntime,
     NATIVE_ABI_VERSION,
+    MODULE_CTL,
 } from "../../src/native/module";
-import type { NativeModuleDef, CommandBridge } from "../../src/native/module";
+import type {
+    CommandBridge,
+    ModuleHello,
+    NativeModuleDef,
+} from "../../src/native/module";
 import { createEmbeddedHost } from "../../src/backends/android";
+import { disposeSharedRegions } from "../../src/native/sharedMemory";
 
 const cameraDef: NativeModuleDef = {
     name: "elur.camera",
@@ -20,28 +27,51 @@ const cameraDef: NativeModuleDef = {
             output: { uri: "string" },
         },
     },
-    events: ["shutter"],
+    events: { shutter: { class: "discrete" } },
+};
+
+const HELLO: ModuleHello = {
+    sessionId: 1,
+    platform: "android",
+    primitives: ["commands", "events", "sharedMemory"],
+    modules: ["elur.camera"],
 };
 
 /** TestHost de referencia: simula el registro nativo (ModuleRegistry)
  *  en memoria — responde por dispatchResult como haría el host real
- *  vía __elur_module_result. */
-function createTestHost() {
-    const calls: Array<{ callId: number; module: string; command: string; args: unknown }> = [];
+ *  vía __elur_module_result. Con `hello` responde el handshake ctl y
+ *  auto-ack subscribe/unsubscribe. */
+function createTestHost(hello?: ModuleHello | null) {
+    const calls: Array<{
+        callId: number; module: string; command: string; args: Record<string, unknown>;
+    }> = [];
     const cancelled: number[] = [];
     let responder: ((callId: number, ok: boolean, payload: unknown) => void) | null = null;
     const bridge: CommandBridge = {
         callCommand(callId, module, command, argsJson) {
-            calls.push({ callId, module, command, args: JSON.parse(argsJson) });
+            const args = JSON.parse(argsJson) as Record<string, unknown>;
+            calls.push({ callId, module, command, args });
+            if (module !== MODULE_CTL || !responder) return;
+            if (command === "handshake" && hello) {
+                responder(callId, true, hello);
+            } else if (command === "handshake") {
+                responder(callId, false, {
+                    code: "unknown_command", msg: "ctl no implementado",
+                });
+            } else if (command === "subscribe" || command === "unsubscribe") {
+                responder(callId, true, {});
+            }
         },
         cancelCommand(callId) {
             cancelled.push(callId);
         },
     };
+    const ctl = () => calls.filter((c) => c.module === MODULE_CTL);
     return {
         bridge,
         calls,
         cancelled,
+        ctl,
         bind(rt: { dispatchResult: (i: number, ok: boolean, p: unknown) => void }) {
             responder = rt.dispatchResult;
         },
@@ -73,9 +103,71 @@ describe("defineNativeModule", () => {
             defineNativeModule({ ...cameraDef, commands: undefined, events: undefined }),
         ).toThrow(/ninguna primitiva/);
     });
+
+    it("rechaza evento sin clase discrete|continuous (ABI v3)", () => {
+        expect(() =>
+            defineNativeModule({
+                ...cameraDef,
+                events: { shutter: {} } as unknown as NativeModuleDef["events"],
+            }),
+        ).toThrow(/class/);
+    });
+
+    it("rechaza platform fuera del vocabulario canónico", () => {
+        expect(() =>
+            defineNativeModule({ ...cameraDef, platforms: ["amiga"] }),
+        ).toThrow(/vocabulario/);
+        expect(() =>
+            defineNativeModule({ ...cameraDef, platforms: ["android", "ios"] }),
+        ).not.toThrow();
+    });
+
+    it("rechaza threading/timeoutMs inválidos en CommandSpec", () => {
+        expect(() =>
+            defineNativeModule({
+                ...cameraDef,
+                commands: {
+                    capture: {
+                        input: {}, output: {},
+                        threading: "gpu" as "main",
+                    },
+                },
+            }),
+        ).toThrow(/threading/);
+        expect(() =>
+            defineNativeModule({
+                ...cameraDef,
+                commands: {
+                    capture: { input: {}, output: {}, timeoutMs: 0 },
+                },
+            }),
+        ).toThrow(/timeoutMs/);
+    });
+
+    it("rechaza defs no JSON-serializables (funciones, ciclos)", () => {
+        expect(() =>
+            defineNativeModule({
+                ...cameraDef,
+                commands: {
+                    capture: {
+                        input: {}, output: {},
+                        onProgress: () => { },
+                    } as never,
+                },
+            }),
+        ).toThrow(/serializable/);
+        const cyclic: Record<string, unknown> = { input: {}, output: {} };
+        cyclic.self = cyclic;
+        expect(() =>
+            defineNativeModule({
+                ...cameraDef,
+                commands: { capture: cyclic as never },
+            }),
+        ).toThrow(/serializable/);
+    });
 });
 
-describe("ModuleRuntime", () => {
+describe("ModuleRuntime — invoke/cancel", () => {
     it("invoke → callCommand con args JSON; resolve con data del host", async () => {
         const host = createTestHost();
         const rt = createModuleRuntime(host.bridge);
@@ -90,11 +182,11 @@ describe("ModuleRuntime", () => {
         await expect(p).resolves.toEqual({ uri: "file:///x.jpg" });
     });
 
-    it("comando no declarado rechaza ENOENT sin tocar el bridge", async () => {
+    it("comando no declarado rechaza unknown_command sin tocar el bridge", async () => {
         const host = createTestHost();
         const rt = createModuleRuntime(host.bridge);
         const cam = rt.register(cameraDef);
-        await expect(cam.invoke("zoom")).rejects.toMatchObject({ code: "ENOENT" });
+        await expect(cam.invoke("zoom")).rejects.toMatchObject({ code: "unknown_command" });
         expect(host.calls).toHaveLength(0);
     });
 
@@ -104,11 +196,11 @@ describe("ModuleRuntime", () => {
         host.bind(rt);
         const cam = rt.register(cameraDef);
         const p = cam.invoke("capture");
-        host.fail(host.calls[0].callId, "EPERM", "sin permiso de cámara");
-        await expect(p).rejects.toMatchObject({ code: "EPERM" });
+        host.fail(host.calls[0].callId, "permission_denied", "sin permiso de cámara");
+        await expect(p).rejects.toMatchObject({ code: "permission_denied" });
     });
 
-    it("cancel() notifica al host y rechaza ECANCEL; respuesta tardía se ignora", async () => {
+    it("cancel() notifica al host y rechaza cancelled; respuesta tardía se ignora", async () => {
         const host = createTestHost();
         const rt = createModuleRuntime(host.bridge);
         host.bind(rt);
@@ -117,29 +209,246 @@ describe("ModuleRuntime", () => {
         const callId = host.calls[0].callId;
         p.cancel();
         expect(host.cancelled).toEqual([callId]);
-        await expect(p).rejects.toMatchObject({ code: "ECANCEL" });
+        await expect(p).rejects.toMatchObject({ code: "cancelled" });
         host.respond(callId, { uri: "tardío" }); // no debe romper nada
     });
 
-    it("eventos de módulo llegan a suscriptores; unsubscribe corta", () => {
-        const host = createTestHost();
-        const rt = createModuleRuntime(host.bridge);
-        const cam = rt.register(cameraDef);
-        const seen: unknown[] = [];
-        const off = cam.on("shutter", (d) => seen.push(d));
-        rt.dispatchEvent({ module: "elur.camera", event: "shutter", data: { iso: 100 } });
-        off();
-        rt.dispatchEvent({ module: "elur.camera", event: "shutter", data: { iso: 200 } });
-        expect(seen).toEqual([{ iso: 100 }]);
-    });
-
-    it("reset() rechaza pendientes con ERESET", async () => {
+    it("reset() rechaza pendientes con session_reset", async () => {
         const host = createTestHost();
         const rt = createModuleRuntime(host.bridge);
         const cam = rt.register(cameraDef);
         const p = cam.invoke("capture");
         rt.reset();
-        await expect(p).rejects.toMatchObject({ code: "ERESET" });
+        await expect(p).rejects.toMatchObject({ code: "session_reset" });
+    });
+});
+
+describe("ModuleRuntime — suscripciones por ctl (ADR-0076)", () => {
+    it("on() emite subscribe por __elur_module_ctl; off() emite unsubscribe", () => {
+        const host = createTestHost();
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const cam = rt.register(cameraDef);
+        const off = cam.on("shutter", () => { });
+        expect(host.ctl()).toHaveLength(1);
+        expect(host.ctl()[0]).toMatchObject({
+            command: "subscribe",
+            args: { module: "elur.camera", event: "shutter" },
+        });
+        off();
+        expect(host.ctl()).toHaveLength(2);
+        expect(host.ctl()[1].command).toBe("unsubscribe");
+    });
+
+    it("la baja es idempotente: dos off() emiten un solo unsubscribe", () => {
+        const host = createTestHost();
+        const rt = createModuleRuntime(host.bridge);
+        const cam = rt.register(cameraDef);
+        const off = cam.on("shutter", () => { });
+        off();
+        off();
+        expect(host.ctl().filter((c) => c.command === "unsubscribe")).toHaveLength(1);
+    });
+
+    it("segundo listener no re-suscribe; la última baja desuscribe", () => {
+        const host = createTestHost();
+        const rt = createModuleRuntime(host.bridge);
+        const cam = rt.register(cameraDef);
+        const off1 = cam.on("shutter", () => { });
+        const off2 = cam.on("shutter", () => { });
+        expect(host.ctl()).toHaveLength(1); // un solo subscribe
+        off1();
+        expect(host.ctl()).toHaveLength(1); // aún hay un listener vivo
+        off2();
+        expect(host.ctl().filter((c) => c.command === "unsubscribe")).toHaveLength(1);
+    });
+
+    it("on() de evento no declarado lanza (fail-loud)", () => {
+        const host = createTestHost();
+        const rt = createModuleRuntime(host.bridge);
+        const cam = rt.register(cameraDef);
+        expect(() => cam.on("iso", () => { })).toThrow(/no declarado/);
+    });
+
+    it("reset() desuscribe del host (best-effort) y purga listeners", () => {
+        const host = createTestHost();
+        const rt = createModuleRuntime(host.bridge);
+        const cam = rt.register(cameraDef);
+        const seen: unknown[] = [];
+        cam.on("shutter", (d) => seen.push(d));
+        rt.reset();
+        expect(host.ctl().map((c) => c.command)).toContain("unsubscribe");
+        rt.dispatchEvent({ module: "elur.camera", event: "shutter", data: 1 });
+        expect(seen).toEqual([]);
+    });
+
+    it("el subscribe lleva el sessionId del handshake una vez resuelto", async () => {
+        const host = createTestHost(HELLO);
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        await rt.handshake();
+        const cam = rt.register(cameraDef);
+        cam.on("shutter", () => { });
+        const sub = host.ctl().filter((c) => c.command === "subscribe").pop();
+        expect(sub!.args).toMatchObject({ sessionId: 1 });
+    });
+});
+
+describe("ModuleRuntime — handshake + negociación", () => {
+    it("handshake entrega sessionId/platform/primitives/modules", async () => {
+        const host = createTestHost(HELLO);
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const hello = await rt.handshake();
+        expect(hello).toEqual(HELLO);
+        expect(rt.sessionInfo()).toEqual(HELLO);
+    });
+
+    it("host sin ctl → handshake null (no verificable) y required falla cerrado", async () => {
+        const host = createTestHost(); // sin hello → handshake err
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        expect(await rt.handshake()).toBeNull();
+        const n = await rt.negotiate({ required: [cameraDef] });
+        expect(n.ok).toBe(false);
+        expect(n.missing).toEqual(["elur.camera"]);
+        expect(n.handles["elur.camera"]).toEqual({
+            status: "unavailable", reason: "capability",
+        });
+    });
+
+    it("negotiate: presente → handle vivo; optional ausente → sentinel", async () => {
+        const host = createTestHost(HELLO);
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const n = await rt.negotiate({
+            required: [cameraDef],
+            optional: [{
+                ...cameraDef,
+                name: "elur.lidar",
+                capabilities: ["elur.lidar"],
+            }],
+        });
+        expect(n.ok).toBe(true);
+        expect(typeof (n.handles["elur.camera"] as { invoke?: unknown }).invoke)
+            .toBe("function");
+        expect(n.handles["elur.lidar"]).toEqual({
+            status: "unavailable", reason: "capability",
+        });
+    });
+
+    it("required ausente → ok:false con missing", async () => {
+        const host = createTestHost({ ...HELLO, modules: [] });
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const n = await rt.negotiate({ required: [cameraDef] });
+        expect(n.ok).toBe(false);
+        expect(n.missing).toEqual(["elur.camera"]);
+    });
+
+    it("platforms excluye la plataforma actual → unavailable", async () => {
+        const host = createTestHost(HELLO); // platform "android"
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const n = await rt.negotiate({
+            optional: [{ ...cameraDef, platforms: ["ios"] }],
+        });
+        expect(n.handles["elur.camera"]).toEqual({
+            status: "unavailable", reason: "capability",
+        });
+    });
+});
+
+describe("ModuleRuntime — eventos (epoch + marcadores)", () => {
+    it("evento con sessionId de otra sesión se descarta (epoch)", async () => {
+        const host = createTestHost(HELLO);
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        await rt.handshake();
+        const cam = rt.register(cameraDef);
+        const seen: unknown[] = [];
+        cam.on("shutter", (d) => seen.push(d));
+        rt.dispatchEvent({
+            module: "elur.camera", event: "shutter", sessionId: 99, data: 1,
+        });
+        rt.dispatchEvent({
+            module: "elur.camera", event: "shutter", sessionId: 1, data: 2,
+        });
+        expect(seen).toEqual([2]);
+    });
+
+    it("sin handshake previo no hay filtro de epoch (compat)", () => {
+        const host = createTestHost();
+        const rt = createModuleRuntime(host.bridge);
+        const cam = rt.register(cameraDef);
+        const seen: unknown[] = [];
+        cam.on("shutter", (d) => seen.push(d));
+        rt.dispatchEvent({
+            module: "elur.camera", event: "shutter", sessionId: 7, data: 3,
+        });
+        expect(seen).toEqual([3]);
+    });
+
+    const continuousDef: NativeModuleDef = {
+        name: "elur.sensor",
+        abiVersion: NATIVE_ABI_VERSION,
+        version: "1.0.0",
+        capabilities: ["elur.sensor", "elur.shared-memory"],
+        events: { tick: { class: "continuous" } },
+        sharedMemory: { tickbuf: { byteLength: 16 } },
+    };
+
+    beforeEach(() => {
+        disposeSharedRegions();
+        delete (globalThis as Record<string, unknown>).ElurSharedMemory;
+    });
+
+    it("evento continuous con marcador CESM resuelve la región", () => {
+        (globalThis as Record<string, unknown>).ElurSharedMemory = {
+            attach: () => ({
+                get: (i: number) => [10.5, 20.5][i],
+                set: () => { },
+                readAll: () => [10.5, 20.5],
+                writeAll: () => { },
+                version: () => 2,
+                dispose: () => { },
+            }),
+        };
+        const host = createTestHost();
+        const rt = createModuleRuntime(host.bridge);
+        const sensor = rt.register(continuousDef);
+        const seen: unknown[] = [];
+        sensor.on("tick", (d) => seen.push(d));
+        rt.dispatchEvent({
+            module: "elur.sensor",
+            event: "tick",
+            data: { $cesm: "tickbuf", keys: ["x", "y"], id: "s1" },
+        });
+        expect(seen).toEqual([{ x: 10.5, y: 20.5, id: "s1" }]);
+    });
+
+    it("marcador en evento discrete lanza (host deshonesto, fail-loud)", () => {
+        const host = createTestHost();
+        const rt = createModuleRuntime(host.bridge);
+        const cam = rt.register(cameraDef); // shutter = discrete
+        cam.on("shutter", () => { });
+        expect(() => rt.dispatchEvent({
+            module: "elur.camera",
+            event: "shutter",
+            data: { $cesm: "x", keys: ["a"] },
+        })).toThrow(/no-continuous/);
+    });
+
+    it("marcador de región no declarada en el def lanza", () => {
+        const host = createTestHost();
+        const rt = createModuleRuntime(host.bridge);
+        const sensor = rt.register(continuousDef);
+        sensor.on("tick", () => { });
+        expect(() => rt.dispatchEvent({
+            module: "elur.sensor",
+            event: "tick",
+            data: { $cesm: "otra", keys: ["a"] },
+        })).toThrow(/no declarada/);
     });
 });
 
@@ -147,11 +456,12 @@ describe("embedded host — routing de módulos", () => {
     function hostWithBridge() {
         const sent: Array<{ callId: number; module: string; command: string }> = [];
         (globalThis as Record<string, unknown>).ElurBridge = {
-            flush: () => {},
+            flush: () => { },
             callCommand(callId: number, module: string, command: string, argsJson: string) {
                 sent.push({ callId, module, command });
+                void argsJson;
             },
-            cancelCommand: () => {},
+            cancelCommand: () => { },
         };
         const host = createEmbeddedHost({});
         return { host, sent };
@@ -179,19 +489,49 @@ describe("embedded host — routing de módulos", () => {
         host.close();
     });
 
-    it("close() rechaza invocaciones pendientes (ERESET)", async () => {
+    it("__elur_module_event propaga sessionId al runtime", async () => {
+        const { host, sent } = hostWithBridge();
+        // handshake por el carril reservado → hello sessionId 3
+        const helloP = host.modules.handshake();
+        const ctl = sent.find((c) => c.module === MODULE_CTL);
+        expect(ctl).toBeDefined();
+        host.dispatchEvent("__elur_module_result", JSON.stringify({
+            callId: ctl!.callId,
+            ok: true,
+            data: {
+                sessionId: 3, platform: "android",
+                primitives: ["commands", "events"], modules: ["elur.camera"],
+            },
+        }));
+        expect(await helloP).toMatchObject({ sessionId: 3 });
+        const cam = host.modules.register(cameraDef);
+        const seen: unknown[] = [];
+        cam.on("shutter", (d) => seen.push(d));
+        host.dispatchEvent("__elur_module_event", JSON.stringify({
+            module: "elur.camera", event: "shutter", sessionId: 99, data: 1,
+        }));
+        host.dispatchEvent("__elur_module_event", JSON.stringify({
+            module: "elur.camera", event: "shutter", sessionId: 3, data: 2,
+        }));
+        expect(seen).toEqual([2]);
+        host.close();
+    });
+
+    it("close() rechaza invocaciones pendientes (session_reset)", async () => {
         const { host } = hostWithBridge();
         const cam = host.modules.register(cameraDef);
         const p = cam.invoke("capture");
         host.close();
-        await expect(p).rejects.toMatchObject({ code: "ERESET" });
+        await expect(p).rejects.toMatchObject({ code: "session_reset" });
     });
 
-    it("sin callCommand en el bridge, invoke rechaza EUNAVAILABLE-ish", async () => {
-        (globalThis as Record<string, unknown>).ElurBridge = { flush: () => {} };
+    it("sin callCommand en el bridge, invoke rechaza unavailable", async () => {
+        (globalThis as Record<string, unknown>).ElurBridge = { flush: () => { } };
         const host = createEmbeddedHost({});
         const cam = host.modules.register(cameraDef);
-        await expect(cam.invoke("capture")).rejects.toThrow(/callCommand/);
+        await expect(cam.invoke("capture")).rejects.toMatchObject({
+            code: "unavailable",
+        });
         host.close();
     });
 });

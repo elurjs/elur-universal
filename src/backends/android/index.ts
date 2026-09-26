@@ -36,7 +36,7 @@ import { IR_VERSION } from "../../ir/schema";
 import { NAV_STATE_VERSION } from "../../router/types";
 import { parseEnvelope } from "../../events";
 import { createMainThreadRunner, setWorkletRunner } from "../../animations/runner";
-import { createModuleRuntime } from "../../native/module";
+import { createModuleRuntime, moduleError } from "../../native/module";
 import type { ModuleRuntime } from "../../native/module";
 import {
     disposeSharedRegions,
@@ -59,9 +59,12 @@ interface NativeBridge {
      */
     supportsNativeList?(): boolean;
     /**
-     * ADR-0043/0051: invoca un comando de módulo nativo. El host
+     * ADR-0043/0051/0076: invoca un comando de módulo nativo. El host
      * responde por `__elur_module_result` con
      * `{callId,ok,data|error}` — asíncrono, nunca bloquea el hilo JS.
+     * module="__elur_module_ctl" es el canal de control reservado
+     * (handshake/subscribe/unsubscribe) — el registry del host lo
+     * atiende internamente.
      */
     callCommand?(callId: number, module: string, command: string, argsJson: string): void;
     /** Petición de cancelación cooperativa (el host puede ignorarla). */
@@ -285,14 +288,15 @@ export function createEmbeddedHost(
         }
     };
 
-    // ADR-0043/0051: SDK de módulos — el bridge es opcional; sin
-    // callCommand las invocaciones rechazan EUNAVAILABLE en vez de
-    // morir silenciosas.
+    // ADR-0043/0051/0076: SDK de módulos — el bridge es opcional; sin
+    // callCommand las invocaciones rechazan `unavailable` canónico en
+    // vez de morir silenciosas.
     const modules = createModuleRuntime({
         callCommand(callId, module, command, argsJson) {
             const b = bridge();
             if (!b?.callCommand) {
-                throw new Error(
+                throw moduleError(
+                    "unavailable",
                     "[native] host sin callCommand — módulo " + module + " no invocable",
                 );
             }
@@ -410,14 +414,27 @@ export function createEmbeddedHost(
                 return;
             }
             if (handlerName === "__elur_module_event") {
+                // try estrecho: solo el parse se traga — una violación
+                // de marcador/epoch dentro de dispatchEvent lanza
+                // fail-loud (ADR-0076 §11.3), nunca se descarta en
+                // silencio.
+                let e: {
+                    module?: string; event?: string;
+                    sessionId?: number; data?: unknown;
+                };
                 try {
-                    const e = JSON.parse(String(payload)) as {
-                        module?: string; event?: string; data?: unknown;
-                    };
-                    if (typeof e.module === "string" && typeof e.event === "string") {
-                        modules.dispatchEvent(e as { module: string; event: string; data: unknown });
-                    }
-                } catch { /* payload corrupto — ignorado */ }
+                    e = JSON.parse(String(payload));
+                } catch {
+                    return; // payload corrupto — ignorado
+                }
+                if (typeof e.module === "string" && typeof e.event === "string") {
+                    modules.dispatchEvent({
+                        module: e.module,
+                        event: e.event,
+                        sessionId: e.sessionId,
+                        data: e.data,
+                    });
+                }
                 return;
             }
             // R2.3: ack de commit aplicado por el host (main thread).
@@ -491,8 +508,9 @@ export function createEmbeddedHost(
             // ADR-0055: las proyecciones CESM mueren con la sesión —
             // suelta los shared_ptr del lado JS.
             disposeSharedRegions();
-            // Las invocaciones pendientes rechazan ERESET — ninguna
-            // promesa de módulo queda colgada tras el cierre (V13).
+            // Las invocaciones pendientes rechazan session_reset —
+            // ninguna promesa de módulo queda colgada tras el cierre
+            // (V13); los listeners se desuscriben best-effort (ADR-0076).
             modules.reset();
             const g = globalThis as Record<string, unknown>;
             delete g.__elurCallHandler;

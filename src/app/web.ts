@@ -10,6 +10,8 @@ import {
 import { createWebHistoryAdapter } from "../adapters/web-history";
 import { createScreenHost } from "../router/screen-host";
 import { createI18n } from "../i18n/index";
+import { defineNativeModule, moduleError } from "../native/module";
+import type { ModuleEntry } from "../native/module";
 import type { AppDefinition, HostServices, MountHandle } from "./types";
 
 /** Servicios web: HostServices + ganchos específicos del target DOM. */
@@ -45,6 +47,29 @@ export async function mountWebApp(
         fallbackLocale: i18nDecl?.fallbackLocale,
         tzOffsetMinutes: i18nInfo.tzOffsetMinutes,
     });
+
+    // ADR-0076 §8.3: web no tiene registry de módulos — la negociación
+    // aplica igual: required declarado aborta el mount (module_not_found)
+    // y optional entrega el sentinel `unavailable`, nunca null implícito.
+    const modules: Record<string, ModuleEntry> = {};
+    if (services.modules) {
+        const missing: string[] = [];
+        for (const def of services.modules.required ?? []) {
+            defineNativeModule(def);
+            missing.push(def.name);
+            modules[def.name] = { status: "unavailable", reason: "capability" };
+        }
+        for (const def of services.modules.optional ?? []) {
+            defineNativeModule(def);
+            modules[def.name] = { status: "unavailable", reason: "capability" };
+        }
+        if (missing.length) {
+            throw moduleError(
+                "module_not_found",
+                "[native] módulos requeridos sin registry en web: " +
+                missing.join(","));
+        }
+    }
 
     if ("router" in app) {
         const applier = createWebApplier(container, handlers);
@@ -97,6 +122,7 @@ export async function mountWebApp(
             screenHost: host,
             ready: Promise.resolve(),
             i18n,
+            modules,
             dispose() { adapter.dispose(); host.dispose(); },
         };
     }
@@ -109,7 +135,13 @@ export async function mountWebApp(
         keyFns: app.keyFns,
         factories: app.factories,
     });
-    return { screenHost: null, ready: Promise.resolve(), i18n, dispose() { } };
+    return {
+        screenHost: null,
+        ready: Promise.resolve(),
+        i18n,
+        modules,
+        dispose() { },
+    };
 }
 
 /** Loader SPA por defecto: GET /__elur-js/data; !ok → error a onError

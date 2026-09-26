@@ -1,14 +1,42 @@
-// Contrato de Módulos Nativos — §6.2 · CONTRATO CONGELADO v2
+// Contrato de Módulos Nativos — §6.2 · CONTRATO CONGELADO v3
 // Diseño validado en papel (Phase 0); implementación: Phase 1/2 cuando
 // la app real necesite cámara/mapas. Cambios requieren ADR + bump ABI.
 // v2: campo `sharedMemory` (regiones CESM declaradas por el módulo) —
 // ADR-0055.
+// v3: canal de control `__elur_module_ctl` (handshake/suscripciones),
+// errores canónicos, `events` con clase, `platforms`, `threading`,
+// `timeoutMs` — ADR-0076, spec consolidada en
+// docs/propuestas/modulos-nativos.md.
 
 /** Versión del ABI host ↔ módulo. */
-export const NATIVE_ABI_VERSION = 2;
+export const NATIVE_ABI_VERSION = 3;
 
 /** Capability que habilita regiones de memoria compartida (CESM). */
 export const SHARED_MEMORY_CAPABILITY = "elur.shared-memory";
+
+/** Módulo de control reservado (ADR-0076): handshake, subscribe y
+ *  unsubscribe viajan como commands ordinarios sobre él — el registry
+ *  del host lo atiende internamente, nunca despacha a módulos de
+ *  usuario. Cero glue nuevo por motor. */
+export const MODULE_CTL = "__elur_module_ctl";
+
+/** Códigos de error canónicos host↔JS (v4.1 §6.2.5 + adiciones
+ *  `module_not_found`/`session_reset` — modulos-nativos.md §10). */
+export type ModuleErrorCode =
+    | "permission_denied" | "unavailable" | "cancelled" | "timeout"
+    | "unknown_command" | "module_not_found" | "internal" | "session_reset"
+    | "shared_memory_unavailable" | "shared_memory_handle_invalid"
+    | "shared_memory_access_denied";
+
+/** Razones de `unavailable` — la app distingue causa (§10.1). */
+export type UnavailableReason =
+    "capability" | "permission" | "resource" | "handle_invalid";
+
+/** Vocabulario canónico de nombres de plataforma (D-A): un nombre fuera
+ *  de esta lista es error del def, no "plataforma desconocida". */
+export const PLATFORM_NAMES = [
+    "android", "ios", "windows", "macos", "linux", "web",
+];
 
 /** Declaración de una región CESM en el manifiesto (§6.4.11, ADR-0055).
  *  `ring` está reservado — no implementado aún (creación lanza
@@ -42,6 +70,9 @@ export type PermissionDecl = {
     required: boolean;
     ios?: string;                                   // "NSCameraUsageDescription"
     android?: string;                               // "android.permission.CAMERA"
+    windows?: string;                               // deviceCapability: "webcam"
+    macos?: string;                                 // "NSCameraUsageDescription"
+    linux?: string;                                 // portal/permission propio
     web?: string;                                   // "mediaDevices"
 };
 
@@ -50,7 +81,18 @@ export type PermissionDecl = {
 export type CommandSpec = {
     input: Record<string, string>;                  // { quality: "number?", facing: "'front'|'back'?" }
     output: Record<string, string>;                 // { uri: "string", width: "number" }
+    /** Cola declarada en el spec (ADR-0076 §12): default "main". El host
+     *  implementa las colas según su plataforma. */
+    threading?: "main" | "worker" | "any";
+    /** Presupuesto de la llamada — el host rechaza con `timeout` si se
+     *  excede. */
+    timeoutMs?: number;
 };
+
+/** Clase de evento obligatoria (v4.1 §6.3.3, ADR-0076 §11.3):
+ *  `discrete` = payload serializado en el envelope; `continuous` =
+ *  marcador CESM coalesced, con fallback a payload coalesced. */
+export type EventDecl = { class: "discrete" | "continuous" };
 
 export type NativeModuleDef = {
     name: string;
@@ -59,21 +101,37 @@ export type NativeModuleDef = {
     capabilities: string[];
     permissions?: PermissionDecl[];
 
+    /** Subconjunto de PLATFORM_NAMES que el módulo soporta (D-A); la
+     *  ausencia equivale a todas las conocidas — la negociación
+     *  `unavailable` se deriva de este campo (§8). */
+    platforms?: string[];
+
     /** Primitiva 1 — Commands: llamadas async request/response. */
     commands?: Record<string, CommandSpec>;
 
-    /** Primitiva 2 — Host Objects: objetos nativos expuestos a JS (syscalls). */
-    hostObjects?: Record<string, { methods: Record<string, CommandSpec> }>;
+    /** Primitiva 2 — Host Objects: objetos nativos expuestos a JS (syscalls).
+     *  `props` fija el estado inicial de la respuesta del create;
+     *  `events` declara sus emisiones con clase (ADR-0076). */
+    hostObjects?: Record<string, {
+        methods: Record<string, CommandSpec>;
+        props?: Record<string, string>;
+        events?: Record<string, EventDecl>;
+    }>;
 
     /** Primitiva 3 — Platform Views: vistas nativas embebibles en el árbol. */
-    platformViews?: Record<string, { props: Record<string, string> }>;
+    platformViews?: Record<string, {
+        props: Record<string, string>;
+        events?: Record<string, EventDecl>;
+        fallbackWeb?: boolean;
+    }>;
 
-    /** Eventos: capacidad transversal, no cuarta primitiva (§6.2.2). */
-    events?: string[];
+    /** Eventos: capacidad transversal, no cuarta primitiva (§6.2.2).
+     *  Cada evento declara su clase (ADR-0076) — antes `string[]` en v2. */
+    events?: Record<string, EventDecl>;
 
     /** Regiones CESM que el módulo crea/comparte (ADR-0055). Exige
      *  `capabilities` con "elur.shared-memory". No es una primitiva de
-     *  UI — es transporte runtime (§6.4). */
+     *  UI — es estado compartido entre contextos (§6.4). */
     sharedMemory?: Record<string, SharedRegionDecl>;
 };
 

@@ -181,18 +181,37 @@ class ElurRenderer(
         eventRegions.clear()
     }
 
-    // ADR-0043/0051: superficie de módulos nativos. JS llama
+    // ADR-0043/0051/0076: superficie de módulos nativos. JS llama
     // ElurBridge.callCommand → JNI → aquí (hilo JS) → dispatch en main.
-    // La respuesta vuelve por __elur_module_result vía JsBridge.
-    val moduleRegistry = ModuleRegistry { handler, payload ->
-        if (!destroyed) {
-            try {
-                bridge.callHandlerWithString(handler, payload)
-            } catch (e: Exception) {
-                Log.e("ElurRenderer", "[module] reply a hilo JS caído", e)
-            }
-        }
-    }
+    // La respuesta vuelve por __elur_module_result vía JsBridge. El canal
+    // de control __elur_module_ctl (handshake + suscripciones) lo atiende
+    // el propio registry — capabilities declara las primitivas que este
+    // host prueba (sharedMemory solo si CESM está activo en la sesión).
+    val moduleRegistry =
+            ModuleRegistry(
+                    postToJs = { handler, payload ->
+                        if (!destroyed) {
+                            try {
+                                bridge.callHandlerWithString(handler, payload)
+                            } catch (e: Exception) {
+                                Log.e("ElurRenderer", "[module] reply a hilo JS caído", e)
+                            }
+                        }
+                    },
+                    postToJsCoalesced = { handler, payload, key ->
+                        if (!destroyed) {
+                            try {
+                                bridge.callHandlerWithStringCoalesced(handler, payload, key)
+                            } catch (e: Exception) {
+                                Log.e("ElurRenderer", "[module] evento a hilo JS caído", e)
+                            }
+                        }
+                    },
+                    capabilities = {
+                        if (cesmEnabled) setOf("commands", "events", "sharedMemory")
+                        else setOf("commands", "events")
+                    },
+            )
 
     /** Registro público del host — MainActivity/plugins instalan módulos. */
     fun registerModule(module: ElurModule) = moduleRegistry.register(module)

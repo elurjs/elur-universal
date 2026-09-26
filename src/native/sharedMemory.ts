@@ -57,9 +57,10 @@ export function attachSharedRegion(name: string): SharedRegion | null {
 
 const attachedRegions: Record<string, SharedRegion | null> = {};
 
-type SharedMarker = { $cesm: string; keys: string[] } & Record<string, unknown>;
+export type SharedMarker = { $cesm: string; keys: string[] } & Record<string, unknown>;
 
-function isMarker(d: unknown): d is SharedMarker {
+/** true si `d` tiene forma de marcador CESM ({$cesm, keys}). */
+export function isSharedMarker(d: unknown): d is SharedMarker {
     return !!d && typeof d === "object" &&
         typeof (d as SharedMarker).$cesm === "string" &&
         Array.isArray((d as SharedMarker).keys);
@@ -69,7 +70,7 @@ function isMarker(d: unknown): d is SharedMarker {
  *  si no, lo devuelve intacto. Región inalcanzable = inconsistencia
  *  host↔JS → fail-loud (el host solo emite marcadores con CESM activo). */
 export function resolveSharedMarker(data: unknown): unknown {
-    if (!isMarker(data)) return data;
+    if (!isSharedMarker(data)) return data;
     let region = attachedRegions[data.$cesm];
     if (region === undefined) {
         region = attachSharedRegion(data.$cesm);

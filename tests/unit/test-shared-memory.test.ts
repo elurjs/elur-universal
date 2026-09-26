@@ -107,7 +107,7 @@ describe("marcador $cesm en envelopes (ADR-0055)", () => {
     });
 });
 
-describe("manifiesto: sharedMemory (ABI v2)", () => {
+describe("manifiesto: sharedMemory (ABI v3)", () => {
     const base = {
         name: "elur.anim", abiVersion: NATIVE_ABI_VERSION, version: "1.0.0",
         capabilities: [SHARED_MEMORY_CAPABILITY],

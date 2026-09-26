@@ -233,7 +233,7 @@ describe("U10 — teardown explícito de registries", () => {
         const rt = createModuleRuntime(bridge);
         rt.register({
             name: "m", abiVersion: NATIVE_ABI_VERSION, version: "1",
-            capabilities: ["m"], commands: {}, events: ["ev"],
+            capabilities: ["m"], commands: {}, events: { ev: { class: "discrete" } },
         });
         const cb = vi.fn();
         rt.module("m")!.on("ev", cb);

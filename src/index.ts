@@ -53,6 +53,7 @@ export * from "./native/manifest";
 export {
     defineNativeModule,
     createModuleRuntime,
+    moduleError,
 } from "./native/module";
 export type {
     ModuleRuntime,
@@ -60,6 +61,9 @@ export type {
     Invocation,
     CommandBridge,
     ModuleEvent,
+    ModuleHello,
+    ModuleEntry,
+    ModuleNegotiation,
 } from "./native/module";
 
 // U16/ADR-0070 — modelo público de aplicación + mount embebido

@@ -9,7 +9,7 @@ function assert(cond, msg) {
     if (cond) { passed++; } else { failed++; console.log("FAIL: " + msg); }
 }
 
-assert(NATIVE_ABI_VERSION === 2, "NATIVE_ABI_VERSION=2 (ADR-0055)");
+assert(NATIVE_ABI_VERSION === 3, "NATIVE_ABI_VERSION=3 (ADR-0076)");
 assert(SHARED_MEMORY_CAPABILITY === "elur.shared-memory", "capability CESM");
 
 // Sin host → null, nunca excepción (fallback serializado).
