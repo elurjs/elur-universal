@@ -1433,6 +1433,12 @@ class ElurRenderer(
                 "label" -> {
                     // §1.4 accesibilidad → contentDescription (TalkBack)
                     view.contentDescription = value.toString()
+                    if (ElurTrace.enabled) {
+                        Log.i(
+                                "ElurTrace",
+                                "[trace] a11y label=${view.contentDescription} view=${view.javaClass.simpleName}"
+                        )
+                    }
                 }
                 "accessible" -> {
                     // §1.4: false → fuera del árbol a11y

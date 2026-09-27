@@ -32,6 +32,8 @@ const BUFFER = 12; // filas extra arriba/abajo del viewport
 type Item = {
     id: number;
     title: string;
+    alabel: string;
+    vlabel: string;
     seed: number;
     img: string;
     bg: string;
@@ -41,9 +43,12 @@ type Item = {
 
 function makeItem(id: number): Item {
     const seed = (id * 7919) % 1000;
+    const title = `Publicación #${id} — ${["foto", "video", "post", "noticia"][id % 4]}`;
     return {
         id,
-        title: `Publicación #${id} — ${["foto", "video", "post", "noticia"][id % 4]}`,
+        title,
+        alabel: `Marcar ${title}`,
+        vlabel: `Ver ${title}`,
         seed,
         img: `https://picsum.photos/seed/e${seed}/96/96`,
         bg: id % 2 ? "#ffffff" : "#f2f2f6",
@@ -201,12 +206,18 @@ const rowTemplate: IRNode = {
         },
         {
             type: "switch",
-            props: { checked: { kind: "signal", signal: "on" } },
+            // §1.4: label bindea al campo estático del item → TalkBack
+            // anuncia "Marcar Publicación #N — tipo" (no genérico).
+            props: {
+                checked: { kind: "signal", signal: "on" },
+                label: { kind: "signal", signal: "alabel" },
+            },
             events: { change: { handler: "rowToggle" } },
         },
         {
             type: "button",
             style: { height: 40 },
+            props: { label: { kind: "signal", signal: "vlabel" } },
             events: { press: { handler: "feedRow" } },
             children: [{ type: "text", text: "Ver" }],
         },
@@ -260,9 +271,9 @@ function feedScreen(ctx: ScreenCtx) {
                 <text style=${{ color: "#7fd", fontSize: 11 }}>${stats}</text>
                 <row style=${{ width: barW, height: 5, backgroundColor: "#4af" }}/>
                 <row style=${{ gap: 8 }}>
-                    <button style=${{ height: 48 }} @press=${add500}><text>+500</text></button>
-                    <button style=${{ height: 48 }} @press=${toggleLive}><text>live</text></button>
-                    <button style=${{ height: 48 }} @press=${burst}><text>burst×300</text></button>
+                    <button style=${{ height: 48 }} label="Añadir 500 publicaciones" @press=${add500}><text>+500</text></button>
+                    <button style=${{ height: 48 }} label="Alternar actualizaciones en vivo" @press=${toggleLive}><text>live</text></button>
+                    <button style=${{ height: 48 }} label="Ráfaga de 300 actualizaciones" @press=${burst}><text>burst×300</text></button>
                 </row>
             </column>
             <scroll-view style=${{ flexGrow: 1, flexShrink: 1 }} @scroll=${onScrollNode}>
@@ -284,8 +295,8 @@ function detailScreen(ctx: ScreenCtx) {
     return ui`
         <column style=${{ padding: 14, gap: 10, backgroundColor: "#fff", position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
             <row style=${{ gap: 10 }}>
-                <button style=${{ height: 100 }} @press=${() => { log(`BACK tap id=${id}`); void ctx.router.back(); }}><text>← atrás</text></button>
-                <button style=${{ height: 100 }} @press=${() => { log(`ANIMAR tap id=${id} runner=${getWorkletRunner() ? "on" : "off"}`); fire(); }}><text>animar</text></button>
+                <button style=${{ height: 100 }} label="Volver al feed" @press=${() => { log(`BACK tap id=${id}`); void ctx.router.back(); }}><text>← atrás</text></button>
+                <button style=${{ height: 100 }} label="Animar barras" @press=${() => { log(`ANIMAR tap id=${id} runner=${getWorkletRunner() ? "on" : "off"}`); fire(); }}><text>animar</text></button>
             </row>
             <image src=${`https://picsum.photos/seed/e${item ? item.seed : id}/720/360`} style=${{ height: 200, backgroundColor: "#dde" }}/>
             <text style=${{ fontSize: 18 }}>Detalle — ${item ? item.title : `item ${id}`}</text>
