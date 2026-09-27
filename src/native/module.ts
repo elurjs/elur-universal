@@ -39,6 +39,7 @@ import type {
     PermissionDecl,
 } from "./manifest";
 import { isSharedMarker, resolveSharedMarker } from "./sharedMemory";
+import { parseSpecType } from "./specType";
 
 export { NATIVE_ABI_VERSION, SHARED_MEMORY_CAPABILITY, MODULE_CTL };
 export {
@@ -96,6 +97,30 @@ function checkSerializable(name: string, v: unknown, seen: unknown[]): void {
     seen.pop();
 }
 
+/** Valida un mapa campo→type-string contra la gramática cerrada del DSL
+ *  (§6.2, ADR-0081). Fall-loud: una type-string malformada es error del
+ *  def, no sorpresa del codegen. */
+function checkTypeMap(
+    name: string, field: string, map: Record<string, string> | undefined,
+): void {
+    if (!map) return;
+    for (const k in map) {
+        const t = map[k];
+        if (typeof t !== "string") {
+            throw new Error(
+                "[native] " + name + "." + field + "." + k +
+                " debe ser type-string del DSL (§6.2)");
+        }
+        try {
+            parseSpecType(t);
+        } catch (e) {
+            throw new Error(
+                "[native] " + name + "." + field + "." + k + ": " +
+                (e as Error).message);
+        }
+    }
+}
+
 function checkCommandSpecs(
     name: string, field: string, cmds: Record<string, CommandSpec> | undefined,
 ): void {
@@ -113,6 +138,8 @@ function checkCommandSpecs(
             throw new Error(
                 "[native] " + name + "." + cmd + " sin spec input/output");
         }
+        checkTypeMap(name, field + "." + cmd + ".input", spec.input);
+        checkTypeMap(name, field + "." + cmd + ".output", spec.output);
         const t = spec.threading;
         if (t !== undefined && t !== "main" && t !== "worker" && t !== "any") {
             throw new Error(
@@ -174,6 +201,15 @@ export function defineNativeModule(def: NativeModuleDef): NativeModuleDef {
             }
         }
     }
+    if (def.types) {
+        for (const t in def.types) {
+            if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(t)) {
+                throw new Error(
+                    "[native] " + def.name + ".types: nombre inválido '" + t + "'");
+            }
+            checkTypeMap(def.name, "types." + t, def.types[t]);
+        }
+    }
     checkCommandSpecs(def.name, "commands", def.commands);
     checkEventMap(def.name, "events", def.events);
     if (def.hostObjects) {
@@ -186,6 +222,7 @@ export function defineNativeModule(def: NativeModuleDef): NativeModuleDef {
             const ho = def.hostObjects[h];
             checkCommandSpecs(def.name, "hostObjects." + h, ho && ho.methods);
             checkEventMap(def.name, "hostObjects." + h, ho && ho.events);
+            checkTypeMap(def.name, "hostObjects." + h + ".props", ho && ho.props);
         }
     }
     if (def.platformViews) {
@@ -196,6 +233,7 @@ export function defineNativeModule(def: NativeModuleDef): NativeModuleDef {
                     "[native] " + def.name + ".platformViews." + v + " sin props");
             }
             checkEventMap(def.name, "platformViews." + v, pv.events);
+            checkTypeMap(def.name, "platformViews." + v + ".props", pv && pv.props);
         }
     }
     return def;

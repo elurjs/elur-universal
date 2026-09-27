@@ -38,7 +38,7 @@ if (cmd === "plugin") {
 }
 
 if (cmd !== "build") {
-    console.error(`uso: elur build --target web|android [--app entry.ts] [--apk] [--require-hbc] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file] | elur plugin manifest gen|check|sync …`);
+    console.error(`uso: elur build --target web|android [--app entry.ts] [--apk] [--require-hbc] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file] | elur plugin manifest|check|sync|codegen …`);
     process.exit(1);
 }
 

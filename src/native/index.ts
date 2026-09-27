@@ -5,3 +5,12 @@ export * from "./module";
 export * from "./pluginManifest";
 export { platformView } from "./platformView";
 export type { PlatformViewInit } from "./platformView";
+export { parseSpecType, specTypeToString } from "./specType";
+export type { SpecType, SpecPrimitive } from "./specType";
+export {
+    createModuleMock,
+    generateKotlinModule,
+    generateTsApi,
+    specTypeToTs,
+} from "./codegen";
+export type { MockReply, ModuleMock } from "./codegen";

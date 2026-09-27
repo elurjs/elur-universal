@@ -71,12 +71,14 @@ export type PluginManifest = {
     capabilities: string[];          // "elur.camera", "elur.camera.preview"…
     permissions?: string[];          // ids de PermissionDecl del def
     /** Claves espejan los campos del def — diff def↔manifest mecánico
-     *  (v4.1 usaba "views"; se unifica a `platformViews`). */
+     *  (v4.1 usaba "views"; se unifica a `platformViews`). `types` se
+     *  añadió en ADR-0081 (structs nombrados del DSL). */
     exports: {
         commands: string[];
         hostObjects: string[];
         platformViews: string[];
         sharedMemory: string[];
+        types: string[];
     };
     /** D-F: entrada JS de la variante web del módulo, si existe. */
     fallback?: { web?: string };
@@ -141,6 +143,14 @@ export type NativeModuleDef = {
         events?: Record<string, EventDecl>;
         fallbackWeb?: boolean;
     }>;
+
+    /** Tipos nombrados del módulo (spec §6.2 "objetos anidados",
+     *  ADR-0081): structs referenciables por nombre en cualquier
+     *  type-string del def — `input: { p: "GeoPoint" }` proyecta a una
+     *  clase/interface nombrada en el codegen. Un ident que NO aparece
+     *  aquí es una referencia opaca (payload JSON sin estructura
+     *  proyectada — p.ej. "StateSnapshot"). */
+    types?: Record<string, Record<string, string>>;
 
     /** Eventos: capacidad transversal, no cuarta primitiva (§6.2.2).
      *  Cada evento declara su clase (ADR-0076) — antes `string[]` en v2. */

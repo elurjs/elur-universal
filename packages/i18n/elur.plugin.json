@@ -15,6 +15,7 @@
         ],
         "hostObjects": [],
         "platformViews": [],
-        "sharedMemory": []
+        "sharedMemory": [],
+        "types": []
     }
 }

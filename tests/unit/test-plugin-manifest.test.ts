@@ -57,6 +57,7 @@ describe("defToPluginManifest", () => {
                 hostObjects: ["session"],
                 platformViews: ["preview"],
                 sharedMemory: ["frame"],
+                types: [],
             },
         });
     });

@@ -7,12 +7,18 @@
 //        [--pkg @scope/name] [--web <entry>] [--out <file>]
 //   elur plugin check    <defFile.ts> [--export NAME] [--manifest <file>]
 //   elur plugin sync     <dir...>
+//   elur plugin codegen  <defFile.ts> --lang ts|kotlin [--export NAME]
+//        [--pkg kotlin.pkg] [--out <file>]
 //
 // manifest — escribe elur.plugin.json junto al def (o --out).
 // check    — regenera y compara con el manifest existente: drift → exit 1.
 // sync     — por cada elur.plugin.json en los dirs: localiza el def del
 //            paquete, regenera y compara; reporta capabilities
 //            duplicadas entre manifests. Deriva o def ausente → exit 1.
+// codegen  — capa 4 (ADR-0081): facade TS tipado o esqueleto Kotlin del
+//            def, a stdout o --out. Los mocks NO se generan: son
+//            createModuleMock(def) en runtime — derivados del def, sin
+//            artefacto que derivar.
 
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -22,9 +28,13 @@ import {
     defToPluginManifest,
     verifyPluginManifest,
 } from "../src/native/pluginManifest";
+import {
+    generateKotlinModule,
+    generateTsApi,
+} from "../src/native/codegen";
 
 const args = process.argv.slice(2);
-const cmd = args[0];           // manifest | check | sync
+const cmd = args[0];           // manifest | check | sync | codegen
 const positional = args.slice(1).filter((a) => !a.startsWith("--"));
 
 function opt(name) {
@@ -32,12 +42,14 @@ function opt(name) {
     return i >= 0 ? args[i + 1] : undefined;
 }
 
-if (cmd !== "manifest" && cmd !== "check" && cmd !== "sync") {
+if (cmd !== "manifest" && cmd !== "check" && cmd !== "sync" && cmd !== "codegen") {
     console.error(
         "uso: elur plugin manifest <defFile.ts> [--export NAME] " +
         "[--pkg @scope/name] [--web entry] [--out elur.plugin.json]\n" +
         "     elur plugin check <defFile.ts> [--export NAME] [--manifest file]\n" +
-        "     elur plugin sync <dir...>",
+        "     elur plugin sync <dir...>\n" +
+        "     elur plugin codegen <defFile.ts> --lang ts|kotlin " +
+        "[--export NAME] [--pkg kotlin.pkg] [--out file]",
     );
     process.exit(1);
 }
@@ -214,6 +226,32 @@ async function cmdSync() {
     console.log(`[plugin] ${manifests.length} manifest(s) en sync, sin capabilities duplicadas`);
 }
 
+async function cmdCodegen() {
+    const defFile = positional[0];
+    if (!defFile || !existsSync(defFile)) {
+        console.error(`[plugin] defFile no encontrado: ${defFile}`);
+        process.exit(1);
+    }
+    const lang = opt("--lang");
+    if (lang !== "ts" && lang !== "kotlin") {
+        console.error("[plugin] codegen requiere --lang ts|kotlin " +
+            "(el mock es createModuleMock(def) — runtime, no artefacto)");
+        process.exit(1);
+    }
+    const def = await pickDef(defFile);
+    const out = lang === "ts"
+        ? generateTsApi(def)
+        : generateKotlinModule(def, { pkg: opt("--pkg") });
+    const f = opt("--out");
+    if (f) {
+        writeFileSync(f, out);
+        console.log(`[plugin] ${f} ← ${defFile} (${def.name}@${def.version}, ${lang})`);
+    } else {
+        process.stdout.write(out);
+    }
+}
+
 if (cmd === "manifest") await cmdManifest();
 else if (cmd === "check") await cmdCheck();
+else if (cmd === "codegen") await cmdCodegen();
 else await cmdSync();

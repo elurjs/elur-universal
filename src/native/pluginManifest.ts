@@ -46,6 +46,7 @@ export function defToPluginManifest(
             hostObjects: sortedKeys(def.hostObjects),
             platformViews: sortedKeys(def.platformViews),
             sharedMemory: sortedKeys(def.sharedMemory),
+            types: sortedKeys(def.types),
         },
     };
     const perms = (def.permissions ?? []).map((p) => p.id).sort();
@@ -78,7 +79,7 @@ export function verifyPluginManifest(
     if (manifest.version !== expect.version) {
         drift.push(`version ${manifest.version} != ${expect.version}`);
     }
-    for (const field of ["commands", "hostObjects", "platformViews", "sharedMemory"] as const) {
+    for (const field of ["commands", "hostObjects", "platformViews", "sharedMemory", "types"] as const) {
         const got = sortedCopy(manifest.exports?.[field] ?? []);
         const want = expect.exports[field];
         if (!sameList(got, want)) {
@@ -128,7 +129,7 @@ export function checkPluginManifestShape(manifest: unknown): string[] {
     if (!ex || typeof ex !== "object") {
         errs.push("exports requerido");
     } else {
-        for (const f of ["commands", "hostObjects", "platformViews", "sharedMemory"] as const) {
+        for (const f of ["commands", "hostObjects", "platformViews", "sharedMemory", "types"] as const) {
             if (!Array.isArray(ex[f])) errs.push(`exports.${f}[] requerido`);
         }
     }
