@@ -175,6 +175,9 @@ export interface EmbeddedHost {
         ackSamples: number;
         /** Ring de eventos de sesión (cola ≤64): suspend/resume/close/… */
         events: Array<{ t: number; ev: string }>;
+        /** Invocaciones de handlers de app (dispatchEvent fuera de
+         *  __elur_*) — volumen UI→JS real de la sesión (R4.1). */
+        handlersInvoked: number;
         /** Contadores del reconciler vivo (opts.gauges) — {} sin wiring. */
         screen: Record<string, number>;
     };
@@ -312,6 +315,7 @@ export function createEmbeddedHost(
     let bytesSent = 0;                             // bytes serializados en JS
     let ackLatencyMs = 0;                          // suma send→ack
     let ackSamples = 0;
+    let handlersInvoked = 0;                       // handlers de app (no __elur_*)
     let firstEmitAt = 0;                           // ts del primer emit del commit
     const sentAt = new Map<number, number>();      // frame→ts de envío (ack latency)
     const events: Array<{ t: number; ev: string }> = [];
@@ -581,6 +585,7 @@ export function createEmbeddedHost(
                     (env as { data: unknown }).data =
                         resolveSharedMarker((env as { data: unknown }).data);
                 }
+                handlersInvoked++;
                 fn(env ?? payload);
             }
         },
@@ -654,6 +659,7 @@ export function createEmbeddedHost(
             // Cola del ring — la historia completa queda en el proceso,
             // el snapshot exporta el tramo reciente.
             events: events.slice(-16),
+            handlersInvoked,
             screen: opts?.gauges ? opts.gauges() : {},
         }),
         versions: () => {

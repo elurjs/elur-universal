@@ -134,6 +134,22 @@ function textOp(id, v) { return { op: "update-text", id: id, value: v }; }
     assertEq(fin.events[fin.events.length - 1].ev, "close", "evento close en la cola");
 })();
 
+// handlersInvoked: solo handlers de app — los __elur_* internos no cuentan.
+(function () {
+    resetMetricCapture();
+    var bridge = makeBridge();
+    var calls = 0;
+    var host = createEmbeddedHost({ h1: function () { calls++; } });
+    host.dispatchEvent("h1", "{}");
+    host.dispatchEvent("h1", "{}");
+    host.emit(textOp(1, "x"));
+    bridge.fireFrame();
+    ack(1);
+    assertEq(calls, 2, "dos invocaciones de handler");
+    assertEq(host.metrics().handlersInvoked, 2, "__elur_* no cuentan");
+    host.close();
+})();
+
 // Gauges del reconciler bajo screen; sin gauges → {}.
 (function () {
     resetMetricCapture();

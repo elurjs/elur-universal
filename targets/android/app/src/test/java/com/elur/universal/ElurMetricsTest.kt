@@ -7,10 +7,9 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * R4.1/ADR-0084 — métricas acotadas del lado host: ring de commits,
- * contadores por sesión (Yoga, stale, remeasure, cola UI→JS) y dump()
- * JSON exportable. Las heaps salen de Debug.MemoryInfo (stub en JVM →
- * ceros; el contrato que se prueba es la forma del documento).
+ * R4.1/ADR-0084 — métricas acotadas del lado host: ring de commits, contadores por sesión (Yoga,
+ * stale, remeasure, cola UI→JS) y dump() JSON exportable. Las heaps salen de Debug.MemoryInfo (stub
+ * en JVM → ceros; el contrato que se prueba es la forma del documento).
  */
 class ElurMetricsTest {
 
@@ -25,8 +24,13 @@ class ElurMetricsTest {
     @Test
     fun `recordCommit acumula contadores y entra al ring`() {
         ElurMetrics.recordCommit(
-                frame = 3, ops = 12, bytes = 480,
-                decodeApplyMs = 1.5, queueWaitMs = 8.25, remeasured = 2)
+                frame = 3,
+                ops = 12,
+                bytes = 480,
+                decodeApplyMs = 1.5,
+                queueWaitMs = 8.25,
+                remeasured = 2
+        )
 
         assertEquals(1, ElurMetrics.commitsApplied)
         assertEquals(12, ElurMetrics.opsApplied)
@@ -46,6 +50,24 @@ class ElurMetricsTest {
         assertEquals(480, rec.getInt("b"))
         assertEquals(8.25, rec.getDouble("qw"), 0.001)
         assertEquals(2, rec.getInt("rm"))
+        assertTrue(rec.has("at"))
+    }
+
+    @Test
+    fun `at serializa el applyEndMs explícito del commit`() {
+        // En JVM el default uptimeMillis() sale 0 (stub) — se pasa explícito
+        // para fijar el contrato del campo.
+        ElurMetrics.recordCommit(
+                frame = 9,
+                ops = 1,
+                bytes = 8,
+                decodeApplyMs = 0.5,
+                queueWaitMs = 1.0,
+                remeasured = 0,
+                applyEndMs = 123_456L
+        )
+        val rec = JSONObject(ElurMetrics.dump()).getJSONArray("recentCommits").getJSONObject(0)
+        assertEquals(123_456L, rec.getLong("at"))
     }
 
     @Test
@@ -118,5 +140,24 @@ class ElurMetricsTest {
         for (k in listOf("javaKb", "nativeKb", "graphicsKb", "pssKb")) {
             assertTrue("$k presente", mem.getInt(k) >= 0)
         }
+    }
+
+    @Test
+    fun `dumpLogLines parte el dump y se reensambla a JSON idéntico`() {
+        repeat(ElurMetrics.COMMIT_RING) {
+            ElurMetrics.recordCommit(it.toLong(), 3, 300, 1.0, 2.0, 1)
+        }
+        val lines = ElurMetrics.dumpLogLines()
+        assertTrue("un ring lleno exige chunks", lines.size > 1)
+        for ((i, line) in lines.withIndex()) {
+            assertTrue(line.startsWith("[metrics-host] ${i + 1}/${lines.size} "))
+        }
+        val prefix = Regex("^\\[metrics-host\\] \\d+/\\d+ ")
+        val reassembled = lines.joinToString("") { prefix.replace(it, "") }
+        // Los heaps se muestrean en vivo — no se compara el dump entero,
+        // solo que el JSON reensamblado es válido y trae el ring completo.
+        val parsed = JSONObject(reassembled)
+        assertEquals(ElurMetrics.COMMIT_RING, parsed.getJSONArray("recentCommits").length())
+        assertEquals(ElurMetrics.COMMIT_RING.toLong(), parsed.getJSONObject("commits").getLong("n"))
     }
 }

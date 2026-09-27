@@ -122,6 +122,22 @@ describe("R4.1 — métricas del lane y tiempo JS vs cola", () => {
         expect(m.pendingAcks).toBe(0);
         host.close();
     });
+
+    it("handlersInvoked cuenta solo handlers de app (no __elur_*)", () => {
+        const bridge = makeBridge();
+        let calls = 0;
+        const host = createEmbeddedHost({ h1: () => calls++ });
+        host.dispatchEvent("h1", "{}");
+        host.dispatchEvent("h1", "{}");
+        // Los internos (__elur_frame vía fireFrame, __elur_commit_ack)
+        // no cuentan como handlers de app.
+        host.emit(textOp(1, "x"));
+        bridge.fireFrame();
+        ack(1);
+        expect(calls).toBe(2);
+        expect(host.metrics().handlersInvoked).toBe(2);
+        host.close();
+    });
 });
 
 describe("R4.1 — ring de eventos y push exportable", () => {

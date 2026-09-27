@@ -34,8 +34,13 @@ object ElurMetrics {
 
     const val COMMIT_RING = 128
     const val REPORT_EVERY = 600
+    private const val LOGCAT_MAX = 3600
 
-    /** Un commit aplicado en el hilo main. */
+    /**
+     * Un commit aplicado en el hilo main. `applyEndMs` es uptime (mismo reloj que
+     * FrameTimeline/framestats) — el ancla que permite correlacionar commit→present con una traza
+     * Perfetto sin marker por frame (R7.7).
+     */
     class CommitRec(
             val frame: Long,
             val ops: Int,
@@ -43,6 +48,7 @@ object ElurMetrics {
             val decodeApplyMs: Double,
             val queueWaitMs: Double,
             val remeasured: Int,
+            val applyEndMs: Long,
     ) {
         fun toJson(): JSONObject =
                 JSONObject()
@@ -52,6 +58,7 @@ object ElurMetrics {
                         .put("apply", decodeApplyMs)
                         .put("qw", queueWaitMs)
                         .put("rm", remeasured)
+                        .put("at", applyEndMs)
     }
 
     private val commits = ArrayDeque<CommitRec>()
@@ -121,9 +128,12 @@ object ElurMetrics {
             bytes: Int,
             decodeApplyMs: Double,
             queueWaitMs: Double,
-            remeasured: Int
+            remeasured: Int,
+            applyEndMs: Long = android.os.SystemClock.uptimeMillis()
     ) {
-        commits.addLast(CommitRec(frame, ops, bytes, decodeApplyMs, queueWaitMs, remeasured))
+        commits.addLast(
+                CommitRec(frame, ops, bytes, decodeApplyMs, queueWaitMs, remeasured, applyEndMs)
+        )
         while (commits.size > COMMIT_RING) commits.removeFirst()
         commitsApplied++
         opsApplied += ops
@@ -170,8 +180,8 @@ object ElurMetrics {
                     "stale=$staleCommits jsq=${JsThread.queueDepth}/${JsThread.queueDepthMax}"
 
     /**
-     * Snapshot completo exportable — JSON en una línea (cabe en logcat sin cortes hasta ~128 recs
-     * de commit).
+     * Snapshot completo exportable — JSON en una línea. Con ~128 recs supera el límite del logger
+     * (~4KB/entrada); para logcat usar [dumpLogLines], que lo parte en chunks etiquetados.
      */
     @Synchronized
     fun dump(): String {
@@ -209,6 +219,20 @@ object ElurMetrics {
                 .put("mem", memJson())
                 .put("recentCommits", recent)
                 .toString()
+    }
+
+    /**
+     * `dump()` partido para el logger: cada línea es `"[metrics-host] k/n <chunk>"` (k desde 1).
+     * Reensamblar concatenando los chunks en orden. LOGCAT_MAX guarda margen bajo el límite de
+     * ~4076B por entrada del kernel logger.
+     */
+    fun dumpLogLines(): List<String> {
+        val body = dump()
+        val n = (body.length + LOGCAT_MAX - 1) / LOGCAT_MAX
+        return (0 until n).map { i ->
+            "[metrics-host] ${i + 1}/$n " +
+                    body.substring(i * LOGCAT_MAX, minOf((i + 1) * LOGCAT_MAX, body.length))
+        }
     }
 
     private fun memJson(): JSONObject {

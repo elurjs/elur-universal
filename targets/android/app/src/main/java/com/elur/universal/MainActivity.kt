@@ -516,7 +516,7 @@ class MainActivity : Activity() {
         if (sessionAlive()) bridge?.jsBridge?.callHandler("__elur_suspend")
         // R4.1/ADR-0084: exportación en frontera de lifecycle — snapshot
         // JSON completo del lado host (commits/yoga/colas/heaps).
-        android.util.Log.i("ElurMetrics", "[metrics-host] " + ElurMetrics.dump())
+        for (line in ElurMetrics.dumpLogLines()) android.util.Log.i("ElurMetrics", line)
     }
 
     override fun onResume() {

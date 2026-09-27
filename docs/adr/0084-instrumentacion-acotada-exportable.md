@@ -52,8 +52,13 @@ puro — `metrics()` nunca loggea.
 `targets/android/.../ElurMetrics.kt`:
 
 - Ring de 128 `CommitRec` (frame/ops/bytes/decodeApplyMs/queueWaitMs/
-  remeasured) + contadores de sesión.
+  remeasured/**applyEndMs**) + contadores de sesión.
 - `queueWaitMs` = post JS→main → inicio de apply (cola JS→UI).
+- `applyEndMs` (campo `at`) = `SystemClock.uptimeMillis()` al terminar
+  el apply — CLOCK_MONOTONIC, el mismo dominio que FrameTimeline/
+  framestats/`getevent`. Es el ancla commit→present en release: sin
+  `ElurTrace` ni marker por frame, un commit se correlaciona con el
+  primer frame presentado posterior a `at` en la traza Perfetto (R7.7).
 - Yoga: `recordMeasureCall/Hit/Timeout` desde `measureNode`,
   `recordRemeasure(leaves)` en cada `requestLeafRemeasure` (dirtyLeaves
   post-apply, config change, bitmap async).
@@ -69,8 +74,11 @@ puro — `metrics()` nunca loggea.
 
 **Export**: `onReport` sink cada `REPORT_EVERY` (600) commits (una
 línea `summaryLine()`), y `MainActivity.onPause` emite
-`"[metrics-host] " + dump()` — el dump completo en la frontera de
-lifecycle, no por frame.
+`dumpLogLines()` — el dump partido en chunks `"[metrics-host] k/n "`
+(≤3600B c/u): el ring lleno supera el límite de ~4KB por entrada del
+kernel logger y saldría truncado. Reensamblar concatenando los chunks
+en orden. El dump completo sale en la frontera de lifecycle, no por
+frame.
 
 ### Atribución de tiempo resultante
 
@@ -96,7 +104,10 @@ acotado que sí es usable en release sin ahogar logcat.
 - En JVM tests `Debug.*`/`Log` devuelven defaults — `ElurMetricsTest`
   cubre la forma del documento, no los valores del SO.
 - `[metrics-js]` cabe en una línea de logcat (≤16 eventos + contadores);
-  `[metrics-host]` lleva el ring completo — sale solo en onPause.
+  `[metrics-host]` va chunked (`k/n`) porque el ring lleno no cabe en
+  una entrada — se verificó on-device que logcat truncaba el JSON.
+- `handlersInvoked` (JS) cuenta invocaciones de handlers de app vía
+  `dispatchEvent`; los `__elur_*` internos no cuentan.
 - Coste: un `Date.now()` extra por emit-en-batch-vacío y por flush; un
   `System.nanoTime()` por post/apply. Nada por op.
 
