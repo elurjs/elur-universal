@@ -85,11 +85,10 @@ registrar en su nombre.
 - `PluginManifest` cambia de forma (nadie lo consumía — era tipo
   huérfano desde v2).
 - `i18nModuleDef`/`stateModuleDef` declaran `platforms: ["android"]`
-  — el manifest de i18n (`src/i18n/elur.plugin.json`) ya existe y
-  `check`/`sync` lo verifican; el warning de carpeta `android/` ausente
-  documenta que su binding sigue en `targets/android/` hasta la
-  extracción a `@elurjs/i18n` (la deuda deja de ser de contrato/tooling
-  y pasa a ser solo de empaquetado).
+  — el manifest de i18n ya existe (hoy `packages/i18n/elur.plugin.json`
+  tras la extracción de ADR-0078) y `check`/`sync` lo verifican; el
+  warning de carpeta `android/` ausente marcaba exactamente el
+  pendiente que la extracción resolvió.
 - `elurNative` bundle expone las 4 funciones (paridad QJS/Hermes).
 - `src/native/index.ts` es barrel solo para el bundle — la API pública
   sigue exportando por archivo en `src/index.ts`.

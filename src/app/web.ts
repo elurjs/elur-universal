@@ -9,7 +9,6 @@ import {
 } from "../backends/web";
 import { createWebHistoryAdapter } from "../adapters/web-history";
 import { createScreenHost } from "../router/screen-host";
-import { createI18n } from "../i18n/index";
 import { defineNativeModule, moduleError } from "../native/module";
 import type { ModuleEntry } from "../native/module";
 import type { AppDefinition, HostServices, MountHandle } from "./types";
@@ -34,19 +33,6 @@ export async function mountWebApp(
     services: WebAppServices = {},
 ): Promise<WebMountHandle> {
     const handlers: Record<string, (e?: unknown) => void> = app.handlers;
-    // El host web aporta preferencia de locale y offset de zona desde
-    // navigator/Date — el formateo sigue siendo JS puro del perfil.
-    const i18nDecl = services.i18n;
-    const i18nInfo = i18nDecl?.hostInfo ?? {
-        locales: [...(navigator.languages ?? [navigator.language])],
-        tzOffsetMinutes: -new Date().getTimezoneOffset(),
-    };
-    const i18n = createI18n({
-        messages: i18nDecl?.messages,
-        requested: i18nInfo.locales,
-        fallbackLocale: i18nDecl?.fallbackLocale,
-        tzOffsetMinutes: i18nInfo.tzOffsetMinutes,
-    });
 
     // ADR-0076 §8.3: web no tiene registry de módulos — la negociación
     // aplica igual: required declarado aborta el mount (module_not_found)
@@ -121,7 +107,6 @@ export async function mountWebApp(
         return {
             screenHost: host,
             ready: Promise.resolve(),
-            i18n,
             modules,
             dispose() { adapter.dispose(); host.dispose(); },
         };
@@ -138,7 +123,6 @@ export async function mountWebApp(
     return {
         screenHost: null,
         ready: Promise.resolve(),
-        i18n,
         modules,
         dispose() { },
     };

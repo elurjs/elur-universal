@@ -37,12 +37,12 @@ for (var ci = 0; ci < CASES.length; ci++) {
 }
 
 // mensajes + matching en el engine embebido
-var i18n = createI18n({
+var i18n = createI18nSync({
     requested: ['es-MX'],
     messages: { 'es-ES': { items: '{n, plural, one{# ítem} other{# ítems}}' } },
 });
 assertEq(i18n.locale(), 'es-ES', 'negotiate es-MX→es-ES');
 assertEq(i18n.t('items', { n: 3 }), '3 ítems', 'plural en mensaje');
 assertEq(i18n.dir(), 'ltr', 'dir es');
-assertEq(createI18n({ requested: ['ar'] }).dir(), 'rtl', 'dir ar');
+assertEq(createI18nSync({ requested: ['ar'] }).dir(), 'rtl', 'dir ar');
 end();

@@ -9,7 +9,7 @@ import {
 } from "../../src/native/pluginManifest";
 import { NATIVE_ABI_VERSION } from "../../src/native/manifest";
 import type { NativeModuleDef } from "../../src/native/module";
-import { i18nModuleDef } from "../../src/i18n/host";
+import { i18nModuleDef } from "@elurjs/i18n";
 import { stateModuleDef } from "../../src/app/state";
 
 const cameraDef: NativeModuleDef = {

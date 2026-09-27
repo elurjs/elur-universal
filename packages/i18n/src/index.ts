@@ -1,18 +1,24 @@
-// src/i18n/index.ts — servicio i18n del perfil (U20/ADR-0074)
-//
-// COLOCACIÓN PROVISIONAL: i18n es capacidad de dominio, no de core —
-// pendiente de extracción a paquete propio (@elurjs/i18n) cuando el
-// contrato de plugins/módulos declarables por la app se defina e
-// integre. Deuda documentada en docs/deuda/i18n-libreria-separada.md.
+// @elurjs/i18n — perfil i18n DOM-free (U20/ADR-0074). Paquete propio
+// desde la extracción (ADR-0078): el framework transporta el canal de
+// módulos; la negociación del locale/tz con el host es de esta
+// librería, no del mount.
 //
 // CONTRATO I18N_PROFILE_VERSION 1 — capacidad i18n declarada:
 //
-//   const i18n = createI18n({
-//     messages: { "es-ES": {items: "{n, plural, one{# ítem} other{# ítems}}"} },
-//     requested: hostLocales,          // lista BCP-47 del host
-//     fallbackLocale: "en-US",
-//     tzOffsetMinutes: host.tzOffsetMinutes,  // offset local, 0 = UTC
+//   // embedded — el módulo se declara y negocia por services.modules:
+//   const mount = mountEmbeddedApp(app, {
+//       modules: { optional: [i18nModuleDef] },
 //   });
+//   await mount.ready;
+//   const i18n = await createI18n({
+//       module: mount.modules["i18n"],   // handle vivo o sentinel
+//       messages: { "es-ES": {items: "{n, plural, one{# ítem} other{# ítems}}"} },
+//       fallbackLocale: "en-US",
+//   });
+//
+//   // web — el entry aporta hostInfo (navigator/Date):
+//   const i18n = await createI18n({ hostInfo, messages, fallbackLocale });
+//
 //   i18n.locale()             → "es-ES"          (resuelto por matchLocale)
 //   i18n.t("items", {n: 3})   → "3 ítems"
 //   i18n.number(1234.5)       → "1.234,5"
@@ -34,10 +40,13 @@ import type { LocaleData } from "./data";
 import { formatNumber, formatDate, selectPlural } from "./format";
 import type { NumberOpts, DateOpts } from "./format";
 import { formatMessage } from "./messages";
+import type { ModuleEntry, ModuleHandle } from "../../../src/native/module";
+import { I18N_FALLBACK, queryHostInfo } from "./host";
 
 export { LOCALE_DATA, I18N_PROFILE_VERSION, matchLocale, langDir };
 export { formatNumber, formatDate, selectPlural } from "./format";
 export { formatMessage, parseMessage } from "./messages";
+export { I18N_MODULE, I18N_FALLBACK, i18nModuleDef, queryHostInfo } from "./host";
 export type { LocaleData, NumberOpts, DateOpts };
 export type { PluralRule } from "./data";
 
@@ -70,7 +79,50 @@ export interface I18n {
     dir(): "ltr" | "rtl";
 }
 
-export function createI18n(opts: {
+export type CreateI18nOpts = {
+    messages?: MessageTable;
+    fallbackLocale?: string;
+    /** Embedded: entrada negociada por services.modules — ModuleHandle
+     *  vivo (invoke "info") o sentinel `{status:"unavailable"}`. */
+    module?: ModuleEntry | ModuleHandle | null;
+    /** Explícito — web (navigator/Date del entry) o tests. */
+    hostInfo?: I18nHostInfo;
+    /** hostInfo por partes (tests, corpus): locales pedidos + tz. */
+    requested?: readonly string[];
+    tzOffsetMinutes?: number;
+};
+
+/** Orden de resolución: hostInfo > requested/tz > module > fallback. */
+function resolveHostInfo(opts: CreateI18nOpts): Promise<I18nHostInfo> | I18nHostInfo {
+    if (opts.hostInfo) return opts.hostInfo;
+    if (opts.requested !== undefined || opts.tzOffsetMinutes !== undefined) {
+        return {
+            locales: [...(opts.requested ?? [])],
+            tzOffsetMinutes: opts.tzOffsetMinutes ?? 0,
+        };
+    }
+    if (opts.module) return queryHostInfo(opts.module);
+    return I18N_FALLBACK;
+}
+
+/**
+ * Punto de entrada del paquete — negocia con el host si se entrega la
+ * entrada del módulo y construye el servicio. Siempre async: el shape
+ * es uniforme entre plataformas.
+ */
+export async function createI18n(opts: CreateI18nOpts): Promise<I18n> {
+    const info = await resolveHostInfo(opts);
+    return createI18nSync({
+        messages: opts.messages,
+        requested: info.locales,
+        fallbackLocale: opts.fallbackLocale,
+        tzOffsetMinutes: info.tzOffsetMinutes,
+    });
+}
+
+/** Constructor puro — sin negociación; para tests/corpus con info ya
+ *  resuelta. Mismo contrato que createI18n, menos la espera al host. */
+export function createI18nSync(opts: {
     messages?: MessageTable;
     requested?: readonly string[];
     fallbackLocale?: string;

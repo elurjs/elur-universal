@@ -1,6 +1,8 @@
 # AGENTS — Elur Universal framework
 
-Framework único (no monorepo de paquetes).
+Paquete raíz `@elurjs/universal` + bun workspace `packages/*`
+(librerías de dominio separadas del core — hoy `@elurjs/i18n`,
+ADR-0078).
 
 ## Regla de oro de ubicación
 
@@ -23,6 +25,11 @@ Framework único (no monorepo de paquetes).
   android; html + entry en web) + el **entry composition root**
   (`entry.ts`/`main.ts`) que enchufa app + reconciler + backend.
 - **`cli/`** = toolchain (gen-*, elur build). `examples/` = apps compartidas.
+- **`packages/<lib>/`** = librerías de dominio sobre el contrato de
+  módulos (ADR-0076/0077): `src/` DOM-free + `<plataforma>/` con el
+  binding host + `elur.plugin.json` en la raíz (generado del def,
+  verificado por `elur plugin sync`). El binding host lo compila el
+  target por sourceSet — la app lo registra explícitamente.
 - **`tests/`** = unit (vitest) + parity/stress (qjs) + e2e (playwright).
 
 ## Comandos

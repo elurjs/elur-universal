@@ -7,7 +7,6 @@
 
 import type { RouteEntry } from "../router/types";
 import type { AppResult } from "../router/screen-host";
-import type { I18n, I18nHostInfo, MessageTable } from "../i18n/index";
 import type { ModuleEntry, NativeModuleDef } from "../native/module";
 
 /** Definición de app consumible por cualquier target. `"router" in app`
@@ -58,25 +57,6 @@ export interface HostServices {
      *  location.pathname+search (web). */
     initialUrl?: string;
     /**
-     * i18n (U20/ADR-0074): declaración de la app — `messages` y
-     * `fallbackLocale`; `hostInfo` es explícito opcional (tests, host
-     * sin módulo). mount* crea el servicio en `handle.i18n`:
-     *  - web: sintetiza hostInfo desde navigator si falta.
-     *  - embedded: negocia vía módulo nativo "i18n" (locales + tz del
-     *    sistema) — `ready` cubre la negociación; sin módulo cae al
-     *    fallback declarado (la app nunca se queda sin texto).
-     * El formateo NO delega en Intl del host — es JS puro sobre el
-     * perfil: idéntico por locale en todos los motores y plataformas.
-     * PROVISIONAL: este campo es acoplamiento framework→dominio —
-     * pendiente de eliminar al extraer i18n a paquete propio
-     * (docs/deuda/i18n-libreria-separada.md).
-     */
-    i18n?: {
-        messages?: MessageTable;
-        fallbackLocale?: string;
-        hostInfo?: I18nHostInfo;
-    };
-    /**
      * Estado declarado (U21/ADR-0075): solo embedded — el mount
      * serializa {nav, app:state.save()} al módulo host "state" tras cada
      * commit de nav y lo restaura si la activity se recrea tras muerte
@@ -122,9 +102,6 @@ export interface MountHandle {
      * effect arranque resuelve vacío; `ready` es el contrato.
      */
     ready: Promise<void>;
-    /** Servicio i18n del mount (services.i18n declarado) — null si la
-     *  app no lo pidió. */
-    i18n: I18n | null;
     /**
      * Resultado de la negociación de `services.modules` (ADR-0076):
      * `ModuleHandle` vivo o sentinel `{status:"unavailable"}` por nombre

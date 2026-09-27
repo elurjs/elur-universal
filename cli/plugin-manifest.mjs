@@ -162,14 +162,22 @@ async function cmdSync() {
             for (const e of errs) console.error(`  - ${e}`);
             continue;
         }
-        // Def del paquete: el .ts vecino que exporte un def cuyo name
-        // coincida con moduleName (convención *.module.ts o cualquier .ts).
+        // Def del paquete: el .ts bajo el dir del manifest que exporte
+        // un def cuyo name coincida con moduleName — el manifest vive
+        // en la raíz del paquete, el def típicamente en src/.
         const dir = dirname(mPath);
-        const candidates = readdirSync(dir)
-            .filter((f) => f.endsWith(".ts") && !f.endsWith(".d.ts"));
+        const candidates = [];
+        (function walk(d) {
+            for (const e of readdirSync(d, { withFileTypes: true })) {
+                if (e.isDirectory() && e.name !== "node_modules" &&
+                    e.name[0] !== ".") walk(join(d, e.name));
+                else if (e.isFile() && e.name.endsWith(".ts") &&
+                    !e.name.endsWith(".d.ts")) candidates.push(join(d, e.name));
+            }
+        })(dir);
         let hit = null;
         for (const f of candidates) {
-            for (const d of await loadDefs(join(dir, f))) {
+            for (const d of await loadDefs(f)) {
                 if (d.def.name === manifest.moduleName) hit = d.def;
             }
         }

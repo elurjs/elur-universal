@@ -8,8 +8,6 @@ import { effect } from "@elurjs/core/signals";
 import { createReconciler } from "../reconciler/reconciler";
 import { createEmbeddedHost, type EmbeddedHost } from "../backends/android";
 import { createScreenHost } from "../router/screen-host";
-import { createI18n } from "../i18n/index";
-import { loadI18nHostInfo } from "../i18n/host";
 import { moduleError } from "../native/module";
 import type { ModuleEntry } from "../native/module";
 import {
@@ -37,23 +35,6 @@ export function mountEmbeddedApp(
     const handlers: Record<string, (e?: unknown) => void> = app.handlers;
     const host = createEmbeddedHost(handlers);
     const nativeList = host.versions().caps.nativeList;
-    const i18nDecl = services.i18n;
-    const i18n = i18nDecl ? createI18n({
-        messages: i18nDecl.messages,
-        requested: i18nDecl.hostInfo?.locales ?? [],
-        fallbackLocale: i18nDecl.fallbackLocale,
-        tzOffsetMinutes: i18nDecl.hostInfo?.tzOffsetMinutes ?? 0,
-    }) : null;
-    // Negociación con el host (módulo nativo "i18n"): el caller puede
-    // fijar hostInfo explícito; sin él se consulta al módulo. `ready`
-    // cubre esta negociación — tras ready el locale/tz son los del
-    // sistema o el fallback declarado.
-    const i18nReady: Promise<void> = i18n && !i18nDecl!.hostInfo
-        ? loadI18nHostInfo(host.modules).then((info) => {
-            i18n.setHostInfo(info);
-        })
-        : Promise.resolve();
-
     // Negociación de módulos declarados (ADR-0076 §8.3): handshake contra
     // __elur_module_ctl — abre el epoch de sesión en el host y prueba la
     // presencia de cada def. required ausente → aborto transaccional:
@@ -140,8 +121,8 @@ export function mountEmbeddedApp(
                 });
             }
             return app.router.push(services.initialUrl ?? "/").then(afterRestore);
-        }).then(() => i18nReady);
-        return { host, screenHost, ready, i18n, modules: moduleHandles };
+        });
+        return { host, screenHost, ready, modules: moduleHandles };
     }
 
     createReconciler({
@@ -156,8 +137,7 @@ export function mountEmbeddedApp(
     return {
         host,
         screenHost: null,
-        ready: moduleGate.then(() => i18nReady),
-        i18n,
+        ready: moduleGate,
         modules: moduleHandles,
     };
 }

@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Bundle
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import com.elurjs.i18n.ElurI18nModule
 import com.facebook.soloader.SoLoader
 
 /**
@@ -215,9 +216,11 @@ class MainActivity : Activity() {
         // logging por frame en mediciones). Ej: -e benchmark true
         renderer = ElurRenderer(container, bridge!!.jsBridge, benchmark)
         container.swipeDriver = renderer
-        // U20/ADR-0074: módulo "i18n" — locales + tz del sistema; el
-        // formateo vive en JS (perfil CLDR embebido), el host solo
-        // publica estos dos datos por callCommand.
+        // U20/ADR-0074: módulo "i18n" del paquete @elurjs/i18n
+        // (ADR-0078) — la app opta por la librería y registra su
+        // binding; el handshake ctl lo verifica contra
+        // services.modules. Locales + tz del sistema; el formateo vive
+        // en JS (perfil CLDR embebido).
         renderer.registerModule(ElurI18nModule(this))
         // U21/ADR-0075: módulo "state" — retiene el último snapshot de
         // NavState que JS empuja tras cada commit y lo devuelve por
