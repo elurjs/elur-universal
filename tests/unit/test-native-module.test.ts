@@ -8,6 +8,7 @@ import {
     NATIVE_ABI_VERSION,
     MODULE_CTL,
 } from "../../src/native/module";
+import { platformView } from "../../src/native/platformView";
 import type {
     CommandBridge,
     ModuleHello,
@@ -35,6 +36,24 @@ const HELLO: ModuleHello = {
     platform: "android",
     primitives: ["commands", "events", "sharedMemory"],
     modules: ["elur.camera"],
+};
+
+// ADR-0080 §13 — módulo con platformView "preview" para tests de
+// vistas por contrato.
+const mapDef: NativeModuleDef = {
+    name: "elur.map",
+    abiVersion: NATIVE_ABI_VERSION,
+    version: "1.0.0",
+    capabilities: ["elur.map"],
+    platformViews: {
+        map: {
+            props: { center: "string", zoom: "number?" },
+            events: {
+                ready: { class: "discrete" },
+                move: { class: "continuous" },
+            },
+        },
+    },
 };
 
 // ADR-0079 §7 — módulo con hostObject "session" para tests de handles.
@@ -330,6 +349,7 @@ describe("ModuleRuntime — handshake + negociación", () => {
         expect(n.missing).toEqual(["elur.camera"]);
         expect(n.handles["elur.camera"]).toEqual({
             status: "unavailable", reason: "capability",
+            name: "elur.camera",
         });
     });
 
@@ -350,6 +370,7 @@ describe("ModuleRuntime — handshake + negociación", () => {
             .toBe("function");
         expect(n.handles["elur.lidar"]).toEqual({
             status: "unavailable", reason: "capability",
+            name: "elur.lidar",
         });
     });
 
@@ -371,6 +392,7 @@ describe("ModuleRuntime — handshake + negociación", () => {
         });
         expect(n.handles["elur.camera"]).toEqual({
             status: "unavailable", reason: "capability",
+            name: "elur.camera",
         });
     });
 });
@@ -639,6 +661,78 @@ describe("ModuleRuntime — host objects por handle (ADR-0079)", () => {
                 ok: { methods: { "a/b": { input: {}, output: {} } } },
             },
         })).toThrow(/'\/' reservado/);
+    });
+});
+
+describe("platformView() — vista por contrato (ADR-0080 §13)", () => {
+    it("emite nodo platform-view validado contra el def", () => {
+        const rt = createModuleRuntime(createTestHost(HELLO).bridge);
+        const h = rt.register(mapDef);
+        const r = platformView(h, "map", {
+            props: { center: "0,0", zoom: 3 },
+            events: { ready: () => { } },
+            style: { width: 100 },
+        });
+        const root = r.document.root;
+        expect(root.type).toBe("platform-view");
+        expect(root.module).toBe("elur.map");
+        expect(root.view).toBe("map");
+        expect(root.props).toEqual({ center: "0,0", zoom: 3 });
+        // la clase del evento la fija el spec, no la app
+        expect(root.events!.ready.class).toBe("discrete");
+        expect(r.handlers[root.events!.ready.handler]).toBeTypeOf("function");
+        expect(r.document.handlers![root.events!.ready.handler].kind).toBe("js");
+    });
+
+    it("vista no declarada en platformViews → unknown_command", () => {
+        const rt = createModuleRuntime(createTestHost(HELLO).bridge);
+        const h = rt.register(mapDef);
+        expect(() => platformView(h, "ghost")).toThrow(/no declarado/);
+    });
+
+    it("prop fuera del spec → throw", () => {
+        const rt = createModuleRuntime(createTestHost(HELLO).bridge);
+        const h = rt.register(mapDef);
+        expect(() => platformView(h, "map", { props: { hack: 1 } }))
+            .toThrow(/fuera del spec/);
+    });
+
+    it("evento no declarado → throw", () => {
+        const rt = createModuleRuntime(createTestHost(HELLO).bridge);
+        const h = rt.register(mapDef);
+        expect(() => platformView(h, "map", { events: { fly: () => { } } }))
+            .toThrow(/platformViews.events/);
+    });
+
+    it("evento continuous hereda su clase del spec", () => {
+        const rt = createModuleRuntime(createTestHost(HELLO).bridge);
+        const h = rt.register(mapDef);
+        const r = platformView(h, "map", { events: { move: () => { } } });
+        expect(r.document.root.events!.move.class).toBe("continuous");
+    });
+
+    it("sentinel unavailable → nodo emitido sin validar (placeholder)", () => {
+        const r = platformView(
+            { status: "unavailable", reason: "capability", name: "elur.map" },
+            "map",
+            { props: { center: "9,9" } },
+        );
+        expect(r.document.root.module).toBe("elur.map");
+        expect(r.document.root.view).toBe("map");
+        expect(r.document.root.props).toEqual({ center: "9,9" });
+        expect(r.document.root.events).toBeUndefined();
+    });
+
+    it("fragmento se mergea en ui`` sin colisión de handlers", async () => {
+        const { ui } = await import("../../src/ir/ui");
+        const rt = createModuleRuntime(createTestHost(HELLO).bridge);
+        const h = rt.register(mapDef);
+        const frag = platformView(h, "map", { events: { ready: () => { } } });
+        const out = ui`<column>${frag}</column>`;
+        expect(out.document.root.children![0].type).toBe("platform-view");
+        const names = Object.keys(out.handlers);
+        // el handler del fragmento convive con los del template
+        expect(names).toContain(frag.document.root.events!.ready.handler);
     });
 });
 

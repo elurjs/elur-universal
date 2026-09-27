@@ -86,6 +86,22 @@ export function setContinuousWrapper(
     continuousWrap = w;
 }
 
+/** Registro global de handler — el nombre `h<N>` es único entre todos
+ *  los templates/fragmentos (el host comparte el registry por pantalla).
+ *  platformView() (ADR-0080) lo usa para que sus fragmentos UIResult se
+ *  mergeen en ui`` sin colisión. */
+export function registerUiHandler(
+    fn: (e?: unknown) => void, kind: "js" | "worklet" = "js",
+): { name: string; fn: (e?: unknown) => void; descriptor: HandlerDescriptor } {
+    const name = `h${globalHN++}`;
+    const real = isWorkletValue(fn) ? fn.fn : fn;
+    return {
+        name,
+        fn: kind === "worklet" && continuousWrap ? continuousWrap(real) : real,
+        descriptor: { kind, name: real.name || undefined },
+    };
+}
+
 export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResult {
     const signals: Record<string, Signal<unknown>> = {};
     const handlers: Record<string, (e?: unknown) => void> = {};
@@ -100,11 +116,10 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
         return name;
     };
     const regHandler = (fn: (e?: unknown) => void, kind: "js" | "worklet" = "js"): string => {
-        const name = `h${globalHN++}`;
-        const real = isWorkletValue(fn) ? fn.fn : fn;
-        handlers[name] = kind === "worklet" && continuousWrap ? continuousWrap(real) : real;
-        docHandlers[name] = { kind, name: real.name || undefined };
-        return name;
+        const r = registerUiHandler(fn, kind);
+        handlers[r.name] = r.fn;
+        docHandlers[r.name] = r.descriptor;
+        return r.name;
     };
 
     // Árbol en construcción

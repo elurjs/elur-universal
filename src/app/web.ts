@@ -43,11 +43,15 @@ export async function mountWebApp(
         for (const def of services.modules.required ?? []) {
             defineNativeModule(def);
             missing.push(def.name);
-            modules[def.name] = { status: "unavailable", reason: "capability" };
+            modules[def.name] = {
+                status: "unavailable", reason: "capability", name: def.name,
+            };
         }
         for (const def of services.modules.optional ?? []) {
             defineNativeModule(def);
-            modules[def.name] = { status: "unavailable", reason: "capability" };
+            modules[def.name] = {
+                status: "unavailable", reason: "capability", name: def.name,
+            };
         }
         if (missing.length) {
             throw moduleError(

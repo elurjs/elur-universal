@@ -3,3 +3,5 @@
 // archivo; este índice existe para el bundle, no para la API pública.
 export * from "./module";
 export * from "./pluginManifest";
+export { platformView } from "./platformView";
+export type { PlatformViewInit } from "./platformView";

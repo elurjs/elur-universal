@@ -25,6 +25,23 @@ var cameraDef = {
     events: { shutter: { class: "discrete" } },
 };
 
+// ADR-0080 §13 — módulo con platformView "map".
+var mapDef = {
+    name: "elur.map",
+    abiVersion: NATIVE_ABI_VERSION,
+    version: "1.0.0",
+    capabilities: ["elur.map"],
+    platformViews: {
+        map: {
+            props: { center: "string" },
+            events: {
+                ready: { class: "discrete" },
+                move: { class: "continuous" },
+            },
+        },
+    },
+};
+
 // ADR-0079 §7 — módulo con hostObject "session".
 var sessionDef = {
     name: "elur.camera",
@@ -247,6 +264,45 @@ Promise.resolve().then(function () {
             });
         });
     }).then(function () {
+        // Platform Views por contrato (ADR-0080 §13): platformView()
+        // valida vista/props/eventos contra el def y emite el fragmento.
+        var map = rt.register(mapDef);
+        var threw = 0;
+        try { platformView(map, "ghost"); } catch (e) { threw++; }
+        assert(threw === 1, "vista no declarada → throw");
+        threw = 0;
+        try {
+            platformView(map, "map", { props: { hack: 1 } });
+        } catch (e) { threw++; }
+        assert(threw === 1, "prop fuera del spec → throw");
+        threw = 0;
+        try {
+            platformView(map, "map", { events: { fly: function () { } } });
+        } catch (e) { threw++; }
+        assert(threw === 1, "evento no declarado → throw");
+        var pv = platformView(map, "map", {
+            props: { center: "0,0" },
+            events: {
+                ready: function () { },
+                move: function () { },
+            },
+        });
+        var root = pv.document.root;
+        assert(root.type === "platform-view" && root.module === "elur.map" &&
+            root.view === "map", "nodo platform-view con módulo/vista");
+        assert(root.props.center === "0,0", "props validadas al nodo");
+        assert(root.events.ready.class === "discrete" &&
+            root.events.move.class === "continuous",
+            "clase de evento fijada por el spec");
+        assert(typeof pv.handlers[root.events.ready.handler] === "function",
+            "handler registrado en el fragmento");
+        var pv2 = platformView(
+            { status: "unavailable", reason: "capability", name: "elur.map" },
+            "map", { props: { center: "9,9" } });
+        assert(pv2.document.root.module === "elur.map" &&
+            pv2.document.root.props.center === "9,9",
+            "sentinel → nodo placeholder sin validar");
+
         assert(hRef[0] !== null, "handle entregado");
         if (hRef[0]) {
             assert(typeof hRef[0].id === "string" && hRef[0].id.length > 0,

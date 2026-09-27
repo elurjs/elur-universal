@@ -3,6 +3,7 @@ package com.elur.universal
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -398,5 +399,47 @@ class ModuleRegistryTest {
         h.registry.register(m)
         h.registry.clear()
         assertEquals(1, m.sessionEnds)
+    }
+
+    // ── Platform Views por contrato (ADR-0080 §13) ───────────────────
+
+    /**
+     * Módulo dueño de una platform-view — Context/View no son instanciables en JVM puro: la factory
+     * se prueba por resolución, la invocación queda del lado del renderer.
+     */
+    private class PvModule : ElurModule, ElurPlatformViewSource {
+        override val name = "elur.map"
+        override val platformViews =
+                mapOf<String, (android.content.Context, PlatformViewEmit) -> android.view.View>(
+                        "map" to { _, _ -> error("JVM: no instanciable") },
+                )
+
+        override fun onCommand(
+                callId: Int,
+                command: String,
+                argsJson: String,
+                reply: ModuleReply,
+        ) = reply.err("unknown_command", command)
+    }
+
+    @Test
+    fun `platformViewFactory resuelve solo la vista declarada por el módulo`() {
+        val h = Harness()
+        h.registry.register(PvModule())
+        assertNotNull(h.registry.platformViewFactory("elur.map", "map"))
+        assertNull(h.registry.platformViewFactory("elur.map", "ghost"))
+        assertNull(h.registry.platformViewFactory("ghost", "map"))
+    }
+
+    @Test
+    fun `unregister cierra la sesión del módulo (handles incluidos)`() {
+        val h = Harness()
+        val m = SessionModule()
+        h.registry.register(m)
+        h.registry.dispatch(1, "cam", "session/create", "{}")
+        assertEquals(1, m.table.size)
+        h.registry.unregister("cam")
+        assertEquals(1, m.sessionEnds)
+        assertEquals(0, m.table.size)
     }
 }

@@ -255,6 +255,9 @@ export type HostObjectHandle = {
 
 export type ModuleHandle = {
     name: string;
+    /** El def validado — la app lo consulta para primitivas declaradas
+     *  (p.ej. platformView() valida props/eventos contra él — §13). */
+    readonly def: NativeModuleDef;
     invoke(command: string, args?: Record<string, unknown>): Invocation;
     on(event: string, cb: (data: unknown) => void): () => void;
     /** Crea un host object declarado en `def.hostObjects[object]` —
@@ -264,10 +267,11 @@ export type ModuleHandle = {
 };
 
 /** Entrada negociada: handle vivo o sentinel explícito — nunca null
- *  implícito (spec §8.3.3). */
+ *  implícito (spec §8.3.3). El sentinel porta `name` para que APIs
+ *  como platformView() puedan emitir el nodo placeholder igual. */
 export type ModuleEntry =
     | ModuleHandle
-    | { status: "unavailable"; reason: string };
+    | { status: "unavailable"; reason: string; name: string };
 
 export type ModuleNegotiation = {
     ok: boolean;
@@ -529,6 +533,7 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
                     handles[def.name] = {
                         status: "unavailable",
                         reason: "capability",
+                        name: def.name,
                     };
                 }
             }
@@ -575,6 +580,7 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
         defs[def.name] = def;
         const handle: ModuleHandle = {
             name: def.name,
+            def,
             invoke: (command, args) => invoke(def, command, args),
             createObject: (object, args) => createObject(def, object, args),
             on: (event, cb) => {

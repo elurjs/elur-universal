@@ -38,6 +38,12 @@ class ElurRenderer(
     private val views = java.util.concurrent.ConcurrentHashMap<Int, View>()
     private val handlers = mutableMapOf<Int, String>()
     /**
+     * Nodos que son platform-view — sus attach-event caen en pvHandlers ("$id:$event" → handler +
+     * continuous), no en el when estándar.
+     */
+    private val pvNodes = mutableSetOf<Int>()
+    private val pvHandlers = mutableMapOf<String, Pair<String, Boolean>>()
+    /**
      * R5.5/V11: pool de imágenes con cola ACOTADA — newFixedThreadPool usa LinkedBlockingQueue sin
      * cota (acepta 1000+ tareas pendientes con 4 workers). ArrayBlockingQueue(MAX_IMAGE_QUEUE) +
      * rechazo explícito: una src rechazada sale de inFlight y sus waiters conservan su tag — el
@@ -1250,12 +1256,19 @@ class ElurRenderer(
             }
 
     private fun createPlatformView(id: Int, module: String, view: String, props: JSONObject?) {
-        val v = PlatformViews.create(module, view, container.context)
+        // ADR-0080 §13: primero el carril contratado — la vista la declara
+        // el módulo (ElurPlatformViewSource) con emisor de eventos por
+        // nodo; el registry ad-hoc queda como escape hatch (web:webview).
+        val emit = pvEmitter(id)
+        val v =
+                moduleRegistry.platformViewFactory(module, view)?.invoke(container.context, emit)
+                        ?: PlatformViews.create(module, view, container.context)
         if (v == null) {
             Log.e("ElurRenderer", "platform-view no registrado: $module:$view")
             return
         }
         views[id] = v
+        pvNodes.add(id)
         // Props iniciales del create (mismo dispatch que updateProps)
         if (props != null) {
             val map = mutableMapOf<String, Any>()
@@ -1265,6 +1278,19 @@ class ElurRenderer(
                 map[k] = props.get(k)
             }
             updateProps(id, map)
+        }
+    }
+
+    /**
+     * Emisor de eventos de la platform-view `id` (ADR-0080 §13): el attach-event del nodo registró
+     * handler+clase en pvHandlers; el emit enruta por él — sin attach, el evento se descarta (igual
+     * que el gate de suscriptor del §11.2.4).
+     */
+    private fun pvEmitter(id: Int): PlatformViewEmit = { event, dataJson ->
+        val h = pvHandlers["$id:$event"]
+        if (h != null) {
+            callEventHandler(h.first, event, "user", dataJson, h.second, null, "pv:$id")
+            scheduleFrameCallback()
         }
     }
 
@@ -2151,6 +2177,14 @@ class ElurRenderer(
                     )
                 }
             }
+            else -> {
+                // ADR-0080 §13: evento de platform-view — el attach va
+                // a pvHandlers y el emit del factory lo despacha con la
+                // clase declarada. En un nodo no-PV sigue cayendo fuera.
+                if (pvNodes.contains(id)) {
+                    pvHandlers["$id:$event"] = handler to continuous
+                }
+            }
         }
     }
 
@@ -2221,6 +2255,12 @@ class ElurRenderer(
                 // Detach real (U08): el RecyclerView seguiría reportando
                 // a un handler desconectado si solo se retira el mapa.
                 nativeLists[id]?.onScrollReport = null
+            }
+            else -> {
+                // ADR-0080 §13: evento de platform-view — el detach
+                // retira el registro; el emit siguiente no encuentra
+                // handler y descarta (idempotente).
+                pvHandlers.remove("$id:$event")
             }
         }
     }
@@ -2382,6 +2422,8 @@ class ElurRenderer(
         inputWatchers.remove(id)?.let { w -> (view as? EditText)?.removeTextChangedListener(w) }
         views.remove(id)
         handlers.remove(id)
+        pvNodes.remove(id)
+        pvHandlers.keys.removeAll { it.startsWith("$id:") }
         focusHandlers.remove(id)
         scrollHandlers.remove(id)
         scrollSettle.remove(id)?.let { mainHandler.removeCallbacks(it) }

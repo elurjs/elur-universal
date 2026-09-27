@@ -98,6 +98,23 @@ interface ElurEventSource {
     fun onEventSubscription(event: String, active: Boolean) {}
 }
 
+/**
+ * Emisor de eventos de una platform-view (ADR-0080 §13): la vista nativa dispara por nombre — el
+ * registry enruta al handler attach-event del nodo (instance-scoped; la clase discrete/continuous
+ * la fijó el def y viajó en la op).
+ */
+typealias PlatformViewEmit = (event: String, dataJson: String) -> Unit
+
+/**
+ * Módulo dueño de platform views (ADR-0080 §13): declara factories `view → (Context, emit) → View`.
+ * El registry las resuelve desde `create-platform-view` — una vista que el módulo no declara no se
+ * crea por este carril (la app la ve declarada en el def y el handshake la hace verificable: módulo
+ * ausente → vista inexistente).
+ */
+interface ElurPlatformViewSource {
+    val platformViews: Map<String, (android.content.Context, PlatformViewEmit) -> android.view.View>
+}
+
 interface ModuleReply {
     /** `dataJson` se inserta literal como `data` — debe ser JSON válido. */
     fun ok(dataJson: String)
@@ -143,7 +160,8 @@ class ModuleRegistry(
     }
 
     fun unregister(name: String) {
-        modules.remove(name)
+        val m = modules.remove(name)
+        m?.onSessionEnd()
         val it = inFlight.entries.iterator()
         while (it.hasNext()) if (it.next().value.name == name) it.remove()
         val subs = subscriptions.iterator()
@@ -151,6 +169,16 @@ class ModuleRegistry(
             if (subs.next().startsWith("$name:")) subs.remove()
         }
     }
+
+    /**
+     * Factory de platform-view declarada por el módulo (ADR-0080 §13): null = el módulo no existe o
+     * no declara esa vista.
+     */
+    fun platformViewFactory(
+            module: String,
+            view: String,
+    ): ((android.content.Context, PlatformViewEmit) -> android.view.View)? =
+            (modules[module] as? ElurPlatformViewSource)?.platformViews?.get(view)
 
     /** Punto de entrada desde ElurRenderer.callCommand (hilo main). */
     fun dispatch(callId: Int, moduleName: String, command: String, argsJson: String) {
