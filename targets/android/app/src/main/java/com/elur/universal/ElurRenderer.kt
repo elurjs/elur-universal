@@ -94,7 +94,10 @@ class ElurRenderer(
                         // El bitmap llega async — cambia la medida intrínseca de la
                         // hoja. Pseudo-ids negativos (filas nativas) no existen en
                         // Yoga — un remeasure sería un post+JNI a nodo inexistente.
-                        if (id >= 0) bridge.requestLeafRemeasure(intArrayOf(id))
+                        if (id >= 0) {
+                            ElurMetrics.recordRemeasure(1)
+                            bridge.requestLeafRemeasure(intArrayOf(id))
+                        }
                     },
             )
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -150,6 +153,7 @@ class ElurRenderer(
      */
     fun onConfigurationChanged() {
         if (measuredIds.isNotEmpty()) {
+            ElurMetrics.recordRemeasure(measuredIds.size)
             bridge.requestLeafRemeasure(measuredIds.toIntArray())
         }
         container.requestLayout()
@@ -308,7 +312,8 @@ class ElurRenderer(
     private var shellBottomInset = 0
 
     // Deferred render: batch multiple applyDisplayList calls into one VSync-aligned frame
-    private val pendingBatches = mutableListOf<String>()
+    /** Lotes JSON pendientes + su ts de post (R4.1: qw = post→drain). */
+    private val pendingBatches = mutableListOf<Pair<String, Long>>()
     private var frameCallbackScheduled = false
     private val frameCallback =
             Choreographer.FrameCallback { frameTimeNanos ->
@@ -333,7 +338,13 @@ class ElurRenderer(
         val t0 = System.nanoTime()
         val mergedOps = org.json.JSONArray()
         var frame = 0
-        for (json in pendingBatches) {
+        var bytes = 0
+        // qw del drain = post del batch más viejo → inicio (el merge
+        // espera al frame cb — la espera real es hasta el más antiguo).
+        var oldestPost = Long.MAX_VALUE
+        for ((json, postedAt) in pendingBatches) {
+            if (postedAt < oldestPost) oldestPost = postedAt
+            bytes += json.length
             val batch = JSONObject(json)
             frame = batch.optInt("frame", 0)
             val ops = batch.getJSONArray("ops")
@@ -341,6 +352,7 @@ class ElurRenderer(
                 mergedOps.put(ops.get(i))
             }
         }
+        val queueWaitMs = (t0 - oldestPost) / 1_000_000.0
         val t1 = System.nanoTime()
         pendingBatches.clear()
 
@@ -355,6 +367,10 @@ class ElurRenderer(
         val parseMs = (t1 - t0) / 1_000_000.0
         val applyMs = (t2 - t1) / 1_000_000.0
         val totalMs = (t2 - t0) / 1_000_000.0
+        // R4.1: el drain JSON se registra como un commit (frame = el del
+        // último batch del merge; las hojas re-medidas ya contaron en
+        // recordRemeasure dentro de applyOps).
+        ElurMetrics.recordCommit(frame.toLong(), mergedOps.length(), bytes, totalMs, queueWaitMs, 0)
         Log.i(
                 "ElurRenderer",
                 "[perf] ops=${mergedOps.length()} parse=${String.format("%.2f", parseMs)}ms apply=${String.format("%.2f", applyMs)}ms total=${String.format("%.2f", totalMs)}ms"
@@ -405,12 +421,14 @@ class ElurRenderer(
         val view = views[id] ?: return 0L
         if (view === container || destroyed) return 0L
         measureCalls++
+        ElurMetrics.recordMeasureCall()
         // R4.5: el set de hojas medidas se descubre aquí — solo nodos con
         // MeasureFunc (texto, input, imagen…) llegan a este callback.
         measuredIds.add(id)
         val fontScale = view.resources.configuration.fontScale
         val cacheKey = "$w|$wMode|$h|$hMode|${measureContentKey(view)}|$fontScale"
         measureCache[id]?.get(cacheKey)?.let {
+            ElurMetrics.recordMeasureHit()
             return it
         }
         fun spec(v: Float, m: Int): Int =
@@ -461,6 +479,7 @@ class ElurRenderer(
         val ok = posted && latch.await(500, java.util.concurrent.TimeUnit.MILLISECONDS)
         if (!ok) {
             measureTimeouts++
+            ElurMetrics.recordMeasureTimeout()
             val stale = lastMeasures[id]
             if (stale != null) {
                 Log.w(
@@ -477,14 +496,16 @@ class ElurRenderer(
     @Keep
     fun applyDisplayList(json: String) {
         Log.i("ElurRenderer", "[applyDisplayList] queued: $json")
+        val postedAt = System.nanoTime()
         container.post {
             // R2.3: commit posteado antes de destroy que aterriza después
             // — la superficie ya no existe, descartar (stale commit).
             if (destroyed) {
                 staleCommits++
+                ElurMetrics.recordStale()
                 return@post
             }
-            pendingBatches.add(json)
+            pendingBatches.add(json to postedAt)
             scheduleFrameCallback()
         }
     }
@@ -682,17 +703,20 @@ class ElurRenderer(
     // Views en main. El post mantiene orden FIFO entre frames.
     @Keep
     fun applyDisplayListBinary(data: ByteArray) {
+        val postedAt = System.nanoTime()
         container.post {
             if (destroyed) {
                 staleCommits++
+                ElurMetrics.recordStale()
                 return@post
             }
-            applyBinaryNow(data)
+            applyBinaryNow(data, postedAt)
         }
     }
 
-    private fun applyBinaryNow(data: ByteArray) {
+    private fun applyBinaryNow(data: ByteArray, postedAt: Long) {
         val t0 = System.nanoTime()
+        val queueWaitMs = (t0 - postedAt) / 1_000_000.0
         // R3.8/U15: DlDecoder consume el frame ENTERO antes de tocar
         // una view — magic/abi/longitudes/opcode/JSON malformado/consumo
         // no exacto fallan sin apply parcial.
@@ -784,8 +808,17 @@ class ElurRenderer(
         detachedScreen = null
 
         if (dirtyLeaves.isNotEmpty()) {
+            ElurMetrics.recordRemeasure(dirtyLeaves.size)
             bridge.requestLeafRemeasure(dirtyLeaves.toIntArray())
         }
+        ElurMetrics.recordCommit(
+                frame.toLong(),
+                opCount,
+                data.size,
+                totalMs,
+                queueWaitMs,
+                dirtyLeaves.size
+        )
 
         ackCommit(frame)
     }
@@ -924,6 +957,7 @@ class ElurRenderer(
         detachedScreen = null
 
         if (dirtyLeaves.isNotEmpty()) {
+            ElurMetrics.recordRemeasure(dirtyLeaves.size)
             bridge.requestLeafRemeasure(dirtyLeaves.toIntArray())
         }
     }

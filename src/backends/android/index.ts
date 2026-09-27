@@ -137,7 +137,14 @@ export interface EmbeddedHost {
     /** Cierre idempotente: drop de pendientes, desinstala el runner y
      *  borra los globals __elur_* — nada sobrevive a la sesión. */
     close: () => void;
-    /** Métricas del lane outbound (R2.5): profundidad, coalescencia, acks. */
+    /**
+     * Métricas de sesión (R2.5 + R4.1): profundidad/coalescencia/acks del
+     * lane outbound + tiempos del hilo JS (activo vs espera en cola),
+     * ops/bytes reales post-coalesce, latencia de ack, eventos de sesión
+     * (ring ≤64) y `screen` (contadores del reconciler vivo via
+     * `opts.gauges` — nodos/effects/worklets/idMap). Snapshot puro —
+     * el push lo hace flush()/close() por console.log("[metrics-js]").
+     */
     metrics: () => {
         depth: number;
         maxDepth: number;
@@ -153,6 +160,23 @@ export interface EmbeddedHost {
         droppedAfterClose: number;
         /** U09: desbordes de la cota dura — sesión pasó a closing. */
         overflowFailed: number;
+        /** Ops que sí viajaron al host (post-coalesce). */
+        opsSent: number;
+        /** Bytes serializados en JS (carriles json/binario; flushOps
+         *  codifica en C++ — no cuenta bytes aquí). */
+        bytesSent: number;
+        /** ms dentro de cbs de frame + flush — "JS activo" (R4.1). */
+        jsActiveMs: number;
+        /** ms primer emit → flush por commit — espera en cola JS (R4.1). */
+        queueWaitMs: number;
+        /** ms de encode JS (encodeDisplayList/JSON.stringify). */
+        encodeMs: number;
+        ackLatencyAvgMs: number;
+        ackSamples: number;
+        /** Ring de eventos de sesión (cola ≤64): suspend/resume/close/… */
+        events: Array<{ t: number; ev: string }>;
+        /** Contadores del reconciler vivo (opts.gauges) — {} sin wiring. */
+        screen: Record<string, number>;
     };
     /**
      * R7.3 — descriptor del contrato que este runtime publica: el host
@@ -241,7 +265,16 @@ function mergeInto(prev: DisplayOp, next: DisplayOp): void {
  */
 export function createEmbeddedHost(
     handlers: Record<string, (e?: unknown) => void>,
-    opts?: { engine?: string },
+    opts?: {
+        engine?: string;
+        /**
+         * R4.1 — fuente de contadores del mundo vivo (reconciler de la
+         * pantalla/instancia): se invoca en cada snapshot y se publica
+         * bajo `metrics().screen`. mountEmbeddedApp la cablea; ausente
+         * = {} (un host sin app encima no inventa ceros).
+         */
+        gauges?: () => Record<string, number>;
+    },
 ): EmbeddedHost {
     let pending: DisplayOp[] = [];
     let frame = 0;
@@ -267,6 +300,32 @@ export function createEmbeddedHost(
     let droppedAfterClose = 0;                     // trabajo tardío tras close
     let overflowFailed = 0;                        // desbordes HARD_PENDING → closing
     let sessionState: SessionState = "init";
+
+    // R4.1 — instrumentación: contadores de tiempo/trabajo + ring de
+    // eventos de sesión. Nada por frame a logcat: el snapshot sale cada
+    // METRICS_EVERY commits y al close() vía console.log (canal que el
+    // host ya mapea a logcat — sin JNI nuevo).
+    let jsActiveMs = 0;                            // cbs de frame + flush
+    let queueWaitMs = 0;                           // primer emit → flush
+    let encodeMs = 0;                              // encodeDisplayList/JSON
+    let opsSent = 0;                               // ops post-coalesce enviadas
+    let bytesSent = 0;                             // bytes serializados en JS
+    let ackLatencyMs = 0;                          // suma send→ack
+    let ackSamples = 0;
+    let firstEmitAt = 0;                           // ts del primer emit del commit
+    const sentAt = new Map<number, number>();      // frame→ts de envío (ack latency)
+    const events: Array<{ t: number; ev: string }> = [];
+    const EVENTS_RING = 64;
+    const METRICS_EVERY = 1024;                    // commits entre líneas [metrics-js]
+
+    const pushEvent = (ev: string) => {
+        events.push({ t: Date.now(), ev });
+        if (events.length > EVENTS_RING) events.shift();
+    };
+    const reportMetrics = () => {
+        if (typeof console === "undefined" || !console.log) return;
+        console.log("[metrics-js] " + JSON.stringify(host.metrics()));
+    };
 
     const bridge = (): NativeBridge | undefined =>
         (globalThis as { ElurBridge?: NativeBridge }).ElurBridge;
@@ -333,6 +392,9 @@ export function createEmbeddedHost(
                 pending.push(op);
                 barrier = pending.length;  // esta op es barrera de merge
             }
+            // R4.1: el primer emit del batch marca el inicio de la
+            // espera en cola JS (emit → frontera de frame).
+            if (pending.length === 1) firstEmitAt = Date.now();
             emittedOps++;
             if (pending.length > maxDepth) maxDepth = pending.length;
             // U09: emit nunca publica por cuenta — el commit anticipado
@@ -341,6 +403,7 @@ export function createEmbeddedHost(
             // commits). La cota dura falla explícito: sesión closing.
             if (pending.length >= HARD_PENDING) {
                 overflowFailed++;
+                pushEvent("overflow");
                 pending = [];
                 pendingKeys.clear();
                 barrier = 0;
@@ -376,15 +439,41 @@ export function createEmbeddedHost(
             pendingKeys.clear();
             barrier = 0;
             const b = bridge();
+            // R4.1: t0 marca el fin de la espera en cola (emit→flush) y
+            // el inicio del tiempo JS activo de este commit.
+            const t0 = Date.now();
+            queueWaitMs += firstEmitAt > 0 ? t0 - firstEmitAt : 0;
+            firstEmitAt = 0;
+            opsSent += ops.length;
             // Binario ABI v2 default (ADR-0008/0015). P1-ENC: si el bridge
             // expone flushOps, encode+apply en C++ sin ArrayBuffer intermedio.
             if (b?.flushOps) {
                 b.flushOps(frame, ops);
             } else if (b?.flushBinary) {
-                b.flushBinary(encodeDisplayList({ frame, ops }));
+                const e0 = Date.now();
+                const buf = encodeDisplayList({ frame, ops });
+                encodeMs += Date.now() - e0;
+                bytesSent += buf.byteLength;
+                b.flushBinary(buf);
             } else {
-                b?.flush(JSON.stringify({ frame, ops }));
+                const e0 = Date.now();
+                const json = JSON.stringify({ frame, ops });
+                encodeMs += Date.now() - e0;
+                bytesSent += json.length;
+                b?.flush(json);
             }
+            jsActiveMs += Date.now() - t0;
+            sentAt.set(frame, t0);
+            // sentAt acotado: un host sin acks dejaría el mapa crecer —
+            // se purga el más viejo (los acks llegan en orden, así que
+            // una entrada sin ack > MAX_IN_FLIGHT es perdida real).
+            if (sentAt.size > 64) {
+                const first = sentAt.keys().next().value;
+                if (first !== undefined) sentAt.delete(first);
+            }
+            // R4.1: push cadenciado — 1 línea cada METRICS_EVERY commits
+            // (~17s a 60fps), no por frame.
+            if (frame % METRICS_EVERY === 0) reportMetrics();
         },
         dispatchEvent(handlerName, payload) {
             // V13: controles de sesión reservados — el host los invoca
@@ -441,6 +530,17 @@ export function createEmbeddedHost(
             if (handlerName === "__elur_commit_ack") {
                 const n = parseInt(String(payload), 10);
                 if (n > lastAcked) { lastAcked = n; ackSeen = true; }
+                // R4.1: send→ack — mide el tramo post-flush (cola main +
+                // apply host) separado del tiempo JS. Purga ≤n: los acks
+                // son acumulativos (un ack de frame N confirma ≤N).
+                const sent = sentAt.get(n);
+                if (sent !== undefined) {
+                    ackLatencyMs += Date.now() - sent;
+                    ackSamples++;
+                }
+                for (const k of sentAt.keys()) {
+                    if (k <= n) sentAt.delete(k); else break;
+                }
                 // Stall resuelto: si había ops diferidas por backpressure,
                 // el ack libera el siguiente commit (V04).
                 if (pending.length > 0) host.flush();
@@ -460,6 +560,9 @@ export function createEmbeddedHost(
                 const now = Date.now();
                 for (const cb of cbs) cb(now);
                 flushScheduled = false;
+                // R4.1: el trabajo de los cbs (worklets/animaciones) es
+                // JS activo del frame — se suma aparte del flush.
+                jsActiveMs += Date.now() - now;
                 // V04/U09: la admisión vive en flush() — el stall de
                 // acks difiere aquí; un host sin acks nunca difiere.
                 host.flush();
@@ -483,11 +586,15 @@ export function createEmbeddedHost(
         },
         state: () => sessionState,
         suspend() {
-            if (sessionState === "active") sessionState = "suspended";
+            if (sessionState === "active") {
+                sessionState = "suspended";
+                pushEvent("suspend");
+            }
         },
         resume() {
             if (sessionState !== "suspended") return;
             sessionState = "active";
+            pushEvent("resume");
             // U11: re-arma el frame source — los cbs aparcados y las ops
             // acumuladas en suspensión salen por la frontera de frame
             // normal (misma admisión, no un bypass).
@@ -496,6 +603,10 @@ export function createEmbeddedHost(
         close() {
             if (sessionState === "closing" || sessionState === "closed") return;
             sessionState = "closing";
+            pushEvent("close");
+            // R4.1: exportación al terminar — snapshot final a logcat
+            // antes de desarmar la sesión.
+            reportMetrics();
             pending = [];
             pendingKeys.clear();
             barrier = 0;
@@ -518,7 +629,7 @@ export function createEmbeddedHost(
             delete g.__elurFlush;
             sessionState = "closed";
         },
-        // R2.5 — métricas del lane outbound, exportables al cerrar sesión.
+        // R2.5/R4.1 — snapshot puro; el push lo hace flush()/close().
         metrics: () => ({
             depth: pending.length,
             maxDepth,
@@ -531,6 +642,19 @@ export function createEmbeddedHost(
             deferredByAck,
             droppedAfterClose,
             overflowFailed,
+            opsSent,
+            bytesSent,
+            jsActiveMs,
+            queueWaitMs,
+            encodeMs,
+            ackLatencyAvgMs: ackSamples > 0
+                ? Math.round((ackLatencyMs / ackSamples) * 1000) / 1000
+                : 0,
+            ackSamples,
+            // Cola del ring — la historia completa queda en el proceso,
+            // el snapshot exporta el tramo reciente.
+            events: events.slice(-16),
+            screen: opts?.gauges ? opts.gauges() : {},
         }),
         versions: () => {
             const b = bridge();

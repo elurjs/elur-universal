@@ -83,3 +83,4 @@ maestro §A.3.1.
 | ADR-0081 | Codegen del DSL cerrado de módulos (capa 4) | Aceptado (implementado) |
 | ADR-0082 | Variante web de módulos nativos (`fallback.web`) | Aceptado (implementado) |
 | ADR-0083 | Perfiles dev/release: engine declarado en el manifiesto | Aceptado (implementado) |
+| ADR-0084 | Instrumentación base: métricas acotadas y exportables | Aceptado (implementado) |

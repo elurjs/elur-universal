@@ -41,7 +41,20 @@ export type ScreenCtx = {
 
 type ScreenInst = {
     entry: RouteEntry;
-    reconciler: { dispose(): void; destroy(): void; idMap: IdMap; rootId: number };
+    reconciler: {
+        dispose(): void;
+        destroy(): void;
+        idMap: IdMap;
+        rootId: number;
+        /** Contadores de recursos vivos (R1.6) — agregados por screenMetrics(). */
+        metrics(): {
+            nodes: number;
+            lists: number;
+            worklets: number;
+            idMapEntries: number;
+            effects: number;
+        };
+    };
     rootId: number;
     /** Nombres de handler que la pantalla aportó al registry compartido —
      *  se liberan en destroy (los nombres hN son globalmente únicos). */
@@ -483,6 +496,27 @@ export function createScreenHost(opts: {
         dispose,
         get topEntry() { return topEntry; },
         shellId,
+        /**
+         * R4.1 — contadores de recursos vivos agregados sobre las
+         * instancias de pantalla (nodos/effects/worklets/idMap por
+         * reconciler). Snapshot puro — el export lo hace el host.
+         */
+        screenMetrics(): Record<string, number> {
+            const agg = {
+                screens: 0, nodes: 0, lists: 0,
+                worklets: 0, idMapEntries: 0, effects: 0,
+            };
+            for (const inst of instances.values()) {
+                const m = inst.reconciler.metrics();
+                agg.screens++;
+                agg.nodes += m.nodes;
+                agg.lists += m.lists;
+                agg.worklets += m.worklets;
+                agg.idMapEntries += m.idMapEntries;
+                agg.effects += m.effects;
+            }
+            return agg;
+        },
         /** Resuelve cuando no quedan renderEntry en vuelo. */
         async settled() {
             while (pending.size) await Promise.all([...pending]);

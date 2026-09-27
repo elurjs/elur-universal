@@ -30,8 +30,29 @@ object JsThread {
     private val coalescedBlocks = java.util.concurrent.ConcurrentHashMap<String, () -> Unit>()
     private val coalescedQueued = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
+    /**
+     * R4.1/ADR-0084 — profundidad de la cola UI→JS: trabajo posteado no iniciado aún en este hilo.
+     * El máximo se reinicia por sesión en beginSession (ElurMetrics lo exporta en el dump).
+     */
+    private val pendingDepth = java.util.concurrent.atomic.AtomicInteger(0)
+    val queueDepth: Int
+        get() = pendingDepth.get()
+
+    @Volatile
+    var queueDepthMax = 0
+        private set
+
+    private fun trackEnqueue() {
+        val d = pendingDepth.incrementAndGet()
+        if (d > queueDepthMax) queueDepthMax = d
+    }
+
     fun post(block: () -> Unit) {
-        handler.post(block)
+        trackEnqueue()
+        handler.post {
+            pendingDepth.decrementAndGet()
+            block()
+        }
     }
 
     /**
@@ -40,7 +61,11 @@ object JsThread {
      */
     fun postStamped(block: (Int) -> Unit) {
         val gen = generation
-        handler.post { block(gen) }
+        trackEnqueue()
+        handler.post {
+            pendingDepth.decrementAndGet()
+            block(gen)
+        }
     }
 
     /**
@@ -52,7 +77,9 @@ object JsThread {
     fun postCoalesced(key: String, block: () -> Unit) {
         coalescedBlocks[key] = block
         if (coalescedQueued.add(key)) {
+            trackEnqueue()
             handler.post {
+                pendingDepth.decrementAndGet()
                 coalescedQueued.remove(key)
                 coalescedBlocks.remove(key)?.invoke()
             }
@@ -83,6 +110,10 @@ object JsThread {
         synchronized(this) { generation++ }
         coalescedBlocks.clear()
         coalescedQueued.clear()
-        handler.post { onClosed?.invoke() }
+        trackEnqueue()
+        handler.post {
+            pendingDepth.decrementAndGet()
+            onClosed?.invoke()
+        }
     }
 }

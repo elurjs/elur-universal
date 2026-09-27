@@ -33,7 +33,13 @@ export function mountEmbeddedApp(
     services: HostServices = {},
 ): EmbeddedMountHandle {
     const handlers: Record<string, (e?: unknown) => void> = app.handlers;
-    const host = createEmbeddedHost(handlers);
+    // R4.1: los contadores del mundo vivo (nodos/effects/worklets) los
+    // produce el reconciler que aún no existe — la fuente se cablea
+    // tras crearlo y los snapshots del host la leen en diferido.
+    let liveMetrics: (() => Record<string, number>) | null = null;
+    const host = createEmbeddedHost(handlers, {
+        gauges: () => (liveMetrics ? liveMetrics() : {}),
+    });
     const nativeList = host.versions().caps.nativeList;
     // Negociación de módulos declarados (ADR-0076 §8.3): handshake contra
     // __elur_module_ctl — abre el epoch de sesión en el host y prueba la
@@ -68,6 +74,7 @@ export function mountEmbeddedApp(
             data: services.data,
             dataUrl: services.dataUrl,
         });
+        liveMetrics = () => screenHost.screenMetrics();
         // __elur_back: el host nativo lo invoca para hw back.
         handlers["__elur_back"] = () => { void app.router.back(); };
         // Swipe-back nativo (ADR-0013): ElurShellView conduce el
@@ -125,7 +132,7 @@ export function mountEmbeddedApp(
         return { host, screenHost, ready, modules: moduleHandles };
     }
 
-    createReconciler({
+    const rec = createReconciler({
         ir: app.document,
         signals: app.signals,
         emit: host.emit,
@@ -134,6 +141,7 @@ export function mountEmbeddedApp(
         factories: app.factories,
         nativeList,
     });
+    liveMetrics = () => rec.metrics();
     return {
         host,
         screenHost: null,

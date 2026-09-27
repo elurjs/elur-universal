@@ -332,6 +332,12 @@ class MainActivity : Activity() {
                     null
                 }
 
+        // R4.1/ADR-0084: provenance + sink del push cadenciado — el dump
+        // completo sale en onPause (frontera de lifecycle), no por frame.
+        ElurMetrics.engine = engine
+        ElurMetrics.buildFp = manifestFp ?: "dev"
+        ElurMetrics.onReport = { android.util.Log.i("ElurMetrics", it) }
+
         // g_density se hornea en cada yogaSetStyle (C++): si el primer
         // reporte de viewport llega tras el eval del bundle, los estilos
         // iniciales quedan escalados ×1 (filas "achicadas" hasta su
@@ -508,6 +514,9 @@ class MainActivity : Activity() {
         // acumulando; resume() los vacía en un flush). sessionAlive:
         // una activity zombie no suspende la sesión de otra instancia.
         if (sessionAlive()) bridge?.jsBridge?.callHandler("__elur_suspend")
+        // R4.1/ADR-0084: exportación en frontera de lifecycle — snapshot
+        // JSON completo del lado host (commits/yoga/colas/heaps).
+        android.util.Log.i("ElurMetrics", "[metrics-host] " + ElurMetrics.dump())
     }
 
     override fun onResume() {
