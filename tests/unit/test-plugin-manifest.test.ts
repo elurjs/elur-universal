@@ -113,7 +113,8 @@ describe("verifyPluginManifest — anti-deriva", () => {
         m.version = "9.9.9";
         m.moduleName = "cam";
         const drift = verifyPluginManifest(m, cameraDef);
-        expect(drift.some((d) => /abiVersion 2 != 3/.test(d))).toBe(true);
+        expect(drift.some((d) =>
+            /abiVersion 2 != /.test(d))).toBe(true);
         expect(drift.some((d) => /version/.test(d))).toBe(true);
         expect(drift.some((d) => /moduleName/.test(d))).toBe(true);
     });

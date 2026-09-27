@@ -37,6 +37,22 @@ const HELLO: ModuleHello = {
     modules: ["elur.camera"],
 };
 
+// ADR-0079 §7 — módulo con hostObject "session" para tests de handles.
+const sessionDef: NativeModuleDef = {
+    name: "elur.camera",
+    abiVersion: NATIVE_ABI_VERSION,
+    version: "1.0.0",
+    capabilities: ["elur.camera"],
+    hostObjects: {
+        session: {
+            methods: {
+                focus: { input: { x: "number", y: "number" }, output: {} },
+            },
+            events: { photo: { class: "discrete" } },
+        },
+    },
+};
+
 /** TestHost de referencia: simula el registro nativo (ModuleRegistry)
  *  en memoria — responde por dispatchResult como haría el host real
  *  vía __elur_module_result. Con `hello` responde el handshake ctl y
@@ -449,6 +465,180 @@ describe("ModuleRuntime — eventos (epoch + marcadores)", () => {
             event: "tick",
             data: { $cesm: "otra", keys: ["a"] },
         })).toThrow(/no declarada/);
+    });
+});
+
+describe("ModuleRuntime — host objects por handle (ADR-0079)", () => {
+    it("createObject emite <obj>/create y envuelve {handleId,…props}", async () => {
+        const host = createTestHost(HELLO);
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const cam = rt.register(sessionDef);
+        const p = cam.createObject("session", { mode: "auto" });
+        const call = host.calls.find((c) => c.module === "elur.camera");
+        expect(call!.command).toBe("session/create");
+        host.respond(call!.callId, { handleId: "h-1", state: "ready" });
+        const h = await p;
+        expect(h.id).toBe("h-1");
+        expect(h.object).toBe("session");
+        expect(h.props).toEqual({ state: "ready" });
+    });
+
+    it("método viaja como <obj>/<método> con handleId primer campo", async () => {
+        const host = createTestHost(HELLO);
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const cam = rt.register(sessionDef);
+        const p = cam.createObject("session");
+        const create = host.calls.find((c) => c.command === "session/create")!;
+        host.respond(create.callId, { handleId: "h-7" });
+        const h = await p;
+        const focus = h.invoke("focus", { x: 1, y: 2 });
+        const call = host.calls.find((c) => c.command === "session/focus")!;
+        expect(call.args).toEqual({ handleId: "h-7", x: 1, y: 2 });
+        host.respond(call.callId, {});
+        await expect(focus).resolves.toEqual({});
+    });
+
+    it("método no declarado en hostObjects → unknown_command sin viajar", async () => {
+        const host = createTestHost(HELLO);
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const cam = rt.register(sessionDef);
+        const p = cam.createObject("session");
+        const create = host.calls.find((c) => c.command === "session/create")!;
+        host.respond(create.callId, { handleId: "h-1" });
+        const h = await p;
+        await expect(h.invoke("zoom")).rejects.toMatchObject({
+            code: "unknown_command",
+        });
+        expect(host.calls.filter((c) => c.command === "session/zoom")).toHaveLength(0);
+    });
+
+    it("release emite comando release con handleId y es idempotente", async () => {
+        const host = createTestHost(HELLO);
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const cam = rt.register(sessionDef);
+        const p = cam.createObject("session");
+        const create = host.calls.find((c) => c.command === "session/create")!;
+        host.respond(create.callId, { handleId: "h-1" });
+        const h = await p;
+        const r1 = h.release();
+        const rel = host.calls.find((c) => c.command === "release")!;
+        expect(rel.args).toEqual({ handleId: "h-1" });
+        host.respond(rel.callId, {});
+        await expect(r1).resolves.toEqual({});
+        await expect(h.release()).resolves.toBeUndefined();   // idempotente
+        expect(host.calls.filter((c) => c.command === "release")).toHaveLength(1);
+    });
+
+    it("handle liberado rechaza métodos sin viajar (handle_invalid)", async () => {
+        const host = createTestHost(HELLO);
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const cam = rt.register(sessionDef);
+        const p = cam.createObject("session");
+        const create = host.calls.find((c) => c.command === "session/create")!;
+        host.respond(create.callId, { handleId: "h-1" });
+        const h = await p;
+        const rel = h.release();
+        const relCall = host.calls.find((c) => c.command === "release")!;
+        host.respond(relCall.callId, {});
+        await rel;
+        await expect(h.invoke("focus", { x: 0, y: 0 })).rejects.toMatchObject({
+            code: "unavailable",
+        });
+        expect(host.calls.filter((c) => c.command === "session/focus")).toHaveLength(0);
+    });
+
+    it("createObject de objeto no declarado → unknown_command", async () => {
+        const host = createTestHost(HELLO);
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const cam = rt.register(sessionDef);
+        await expect(cam.createObject("ghost")).rejects.toMatchObject({
+            code: "unknown_command",
+        });
+    });
+
+    it("create sin handleId en la reply → internal (host fuera de spec)", async () => {
+        const host = createTestHost(HELLO);
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const cam = rt.register(sessionDef);
+        const p = cam.createObject("session");
+        const create = host.calls.find((c) => c.command === "session/create")!;
+        host.respond(create.callId, { state: "ready" });
+        await expect(p).rejects.toMatchObject({ code: "internal" });
+    });
+
+    it("reset() invalida handles y pide release-all al ctl", async () => {
+        const host = createTestHost(HELLO);
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        await rt.handshake();
+        const cam = rt.register(sessionDef);
+        const p = cam.createObject("session");
+        const create = host.calls.find((c) => c.command === "session/create")!;
+        host.respond(create.callId, { handleId: "h-1" });
+        const h = await p;
+        rt.reset();
+        expect(host.ctl().some((c) => c.command === "release-all" &&
+            c.args.sessionId === 1)).toBe(true);
+        await expect(h.invoke("focus", { x: 0, y: 0 })).rejects.toMatchObject({
+            code: "unavailable",
+        });
+        await expect(h.release()).resolves.toBeUndefined();
+    });
+
+    it("eventos del objeto se filtran por handleId", async () => {
+        const host = createTestHost(HELLO);
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const cam = rt.register(sessionDef);
+        const p = cam.createObject("session");
+        const create = host.calls.find((c) => c.command === "session/create")!;
+        host.respond(create.callId, { handleId: "h-1" });
+        const h = await p;
+        const seen: unknown[] = [];
+        h.on("photo", (d) => seen.push(d));
+        rt.dispatchEvent({
+            module: "elur.camera", event: "photo",
+            data: { handleId: "h-9", uri: "ajena" },
+        });
+        rt.dispatchEvent({
+            module: "elur.camera", event: "photo",
+            data: { handleId: "h-1", uri: "propia" },
+        });
+        expect(seen).toEqual([{ handleId: "h-1", uri: "propia" }]);
+    });
+
+    it("evento no declarado en hostObjects.events lanza", async () => {
+        const host = createTestHost(HELLO);
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const cam = rt.register(sessionDef);
+        const p = cam.createObject("session");
+        const create = host.calls.find((c) => c.command === "session/create")!;
+        host.respond(create.callId, { handleId: "h-1" });
+        const h = await p;
+        expect(() => h.on("zoom", () => { })).toThrow(/no declarado/);
+    });
+
+    it("defineNativeModule rechaza nombres con '/' (separador del wire)", () => {
+        expect(() => defineNativeModule({
+            ...sessionDef,
+            hostObjects: {
+                "x/y": { methods: { m: { input: {}, output: {} } } },
+            },
+        })).toThrow(/'\/' reservado/);
+        expect(() => defineNativeModule({
+            ...sessionDef,
+            hostObjects: {
+                ok: { methods: { "a/b": { input: {}, output: {} } } },
+            },
+        })).toThrow(/'\/' reservado/);
     });
 });
 

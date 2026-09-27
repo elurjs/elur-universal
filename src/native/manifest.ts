@@ -5,11 +5,13 @@
 // ADR-0055.
 // v3: canal de control `__elur_module_ctl` (handshake/suscripciones),
 // errores canónicos, `events` con clase, `platforms`, `threading`,
-// `timeoutMs` — ADR-0076, spec consolidada en
-// docs/propuestas/modulos-nativos.md.
+// `timeoutMs` — ADR-0076.
+// v4: host objects por handles — `<obj>/create`, `<obj>/<método>` y
+// `release` con `handleId` como commands ordinarios; `release-all`
+// sobre MODULE_CTL y purge por época (spec §7, ADR-0079).
 
 /** Versión del ABI host ↔ módulo. */
-export const NATIVE_ABI_VERSION = 3;
+export const NATIVE_ABI_VERSION = 4;
 
 /** Capability que habilita regiones de memoria compartida (CESM). */
 export const SHARED_MEMORY_CAPABILITY = "elur.shared-memory";

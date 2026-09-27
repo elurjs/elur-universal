@@ -1,18 +1,30 @@
-// Primitivas del plugin SDK — §6.2 · NATIVE_ABI_VERSION 3
-// (ADR-0043/0051/0076).
+// Primitivas del plugin SDK — §6.2 · NATIVE_ABI_VERSION 4
+// (ADR-0043/0051/0076/0079).
 // Contrato JS↔host:
 //   JS → host:   ElurBridge.callCommand(callId, module, command, argsJson)
 //                ElurBridge.cancelCommand(callId)          [opcional]
-//                — control: handshake / subscribe / unsubscribe viajan
-//                  como commands sobre el módulo reservado MODULE_CTL
-//                  ("__elur_module_ctl"); el host lo atiende internamente
-//                  (cero glue nuevo por motor — spec §4.1/§11).
+//                — control: handshake / subscribe / unsubscribe /
+//                  release-all viajan como commands sobre el módulo
+//                  reservado MODULE_CTL ("__elur_module_ctl"); el host
+//                  lo atiende internamente (cero glue nuevo por motor —
+//                  spec §4.1/§11).
 //   host → JS:   dispatchEvent("__elur_module_result",
 //                  '{"callId":N,"ok":bool,"data":…|"error":{"code","msg"}}')
 //                dispatchEvent("__elur_module_event",
 //                  '{"module":"x","event":"y","sessionId":N,"data":…}')
 // Los nombres __elur_module_* están reservados por el host embebido.
 // Errores: vocabulario canónico ModuleErrorCode (v4.1 §6.2.5 + adiciones).
+//
+// Host Objects por handles (ADR-0079, spec §7): el objeto nativo no
+// viaja — vive host-side identificado por `handleId` opaco. Convención
+// de wire sobre el canal Commands existente:
+//   creación   → command "<object>/create"        → {handleId, …props}
+//   método     → command "<object>/<method>"      args {handleId,…args}
+//   liberación → command "release"                args {handleId}
+//   cortesía   → MODULE_CTL "release-all"         args {sessionId}
+// Los handles pertenecen al epoch que los creó: al abrir sesión nueva
+// (handshake) el host libera los anteriores por bookkeeping propio —
+// `release-all` desde JS es cortesía, no la garantía (§7.4.3).
 
 import {
     MODULE_CTL,
@@ -89,6 +101,13 @@ function checkCommandSpecs(
 ): void {
     if (!cmds) return;
     for (const cmd in cmds) {
+        // "/" es separador del wire de handles (§7.4.4):
+        // "<objeto>/<método>" — un nombre con "/" rompe el dispatch.
+        if (cmd.indexOf("/") >= 0) {
+            throw new Error(
+                "[native] " + name + "." + field + "." + cmd +
+                ": '/' reservado al wire de handles (ADR-0079)");
+        }
         const spec = cmds[cmd];
         if (!spec || typeof spec.input !== "object" || typeof spec.output !== "object") {
             throw new Error(
@@ -159,6 +178,11 @@ export function defineNativeModule(def: NativeModuleDef): NativeModuleDef {
     checkEventMap(def.name, "events", def.events);
     if (def.hostObjects) {
         for (const h in def.hostObjects) {
+            if (h.indexOf("/") >= 0) {
+                throw new Error(
+                    "[native] " + def.name + ".hostObjects." + h +
+                    ": '/' reservado al wire de handles (ADR-0079)");
+            }
             const ho = def.hostObjects[h];
             checkCommandSpecs(def.name, "hostObjects." + h, ho && ho.methods);
             checkEventMap(def.name, "hostObjects." + h, ho && ho.events);
@@ -204,10 +228,39 @@ export type ModuleHello = {
 
 export type Invocation = Promise<unknown> & { cancel(): void };
 
+/** Handle JS de un host object (ADR-0079 §7): el objeto nativo vive en
+ *  el host; este handle solo porta su `handleId` opaco. `release()` es
+ *  el dispose normativo (§7.4.2) — la liberación por GC no es portable.
+ *  Un handle liberado o de epoch muerto rechaza con `unavailable` +
+ *  reason `handle_invalid`. */
+export type HostObjectHandle = {
+    /** ID opaco asignado por el host ("h-N") — primer campo del args en
+     *  cada método. */
+    readonly id: string;
+    /** Módulo dueño del objeto. */
+    readonly module: string;
+    /** Nombre del hostObject en el def (`hostObjects.<object>`). */
+    readonly object: string;
+    /** Estado inicial devuelto por `<object>/create` (sin `handleId`). */
+    readonly props: Record<string, unknown>;
+    /** Invoca `<object>/<method>` con {handleId,…args}. */
+    invoke(method: string, args?: Record<string, unknown>): Invocation;
+    /** Libera el objeto host-side. Idempotente — §7.4.2. */
+    release(): Invocation;
+    /** Suscripción a un evento declarado del objeto, filtrada por
+     *  handleId (los eventos del objeto viajan por el canal de eventos
+     *  del módulo con `handleId` en `data`). */
+    on(event: string, cb: (data: unknown) => void): () => void;
+};
+
 export type ModuleHandle = {
     name: string;
     invoke(command: string, args?: Record<string, unknown>): Invocation;
     on(event: string, cb: (data: unknown) => void): () => void;
+    /** Crea un host object declarado en `def.hostObjects[object]` —
+     *  command `<object>/create`; la reply {handleId,…} se envuelve en
+     *  HostObjectHandle. */
+    createObject(object: string, args?: Record<string, unknown>): Promise<HostObjectHandle>;
 };
 
 /** Entrada negociada: handle vivo o sentinel explícito — nunca null
@@ -263,6 +316,10 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
     const defs: Record<string, NativeModuleDef> = {};
     const pending: Record<number, PendingSlot> = {};
     const listeners: Record<string, Array<(data: unknown) => void>> = {};
+    /** Handles vivos por módulo — `reset()` los invalida y pide la
+     *  cortesía `release-all`; la garantía real de liberación es el
+     *  purge por epoch del host (§7.4.3). */
+    const liveObjects: HostObjectHandle[] = [];
     let nextCallId = 1;
     let hello: ModuleHello | null | undefined;   // undefined = no intentado
     let ctlGate: Promise<unknown> | null = null;
@@ -301,6 +358,102 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
             return p;
         }
         return invokeRaw(def.name, command, args);
+    }
+
+    // ── Host objects por handle (ADR-0079 §7) ────────────────────────
+    // La liberación local marca el handle antes de hablar con el host:
+    // un invoke tras release() no debe ni viajar por el bridge.
+
+    function deadObject(def: NativeModuleDef, object: string, method: string): Invocation {
+        const p = Promise.reject(moduleError(
+            "unavailable",
+            "[native] " + def.name + "." + object + "." + method +
+            " sobre handle liberado/expirado",
+        )) as Invocation;
+        p.cancel = () => { };
+        return p;
+    }
+
+    function createObject(
+        def: NativeModuleDef, object: string, args?: Record<string, unknown>,
+    ): Promise<HostObjectHandle> {
+        const decl = def.hostObjects && def.hostObjects[object];
+        if (!decl) {
+            return Promise.reject(moduleError(
+                "unknown_command",
+                "[native] " + def.name + "." + object + " no declarado en hostObjects"));
+        }
+        return invokeRaw(def.name, object + "/create", args).then((data) => {
+            const r = data as { handleId?: unknown } | null;
+            if (!r || typeof r.handleId !== "string" || !r.handleId) {
+                throw moduleError(
+                    "internal",
+                    "[native] " + def.name + "." + object + "/create sin handleId — host fuera de spec");
+            }
+            const handleId = r.handleId;
+            const props: Record<string, unknown> = {};
+            for (const k in r) {
+                if (k !== "handleId") props[k] = (r as Record<string, unknown>)[k];
+            }
+            const h: HostObjectHandle = {
+                id: handleId,
+                module: def.name,
+                object,
+                props,
+                invoke(method, mArgs) {
+                    // Vivo = seguir en liveObjects: reset() vacía la
+                    // lista y mata todos los handles de golpe.
+                    if (liveObjects.indexOf(h) < 0) {
+                        return deadObject(def, object, method);
+                    }
+                    if (!decl.methods || !decl.methods[method]) {
+                        return deadCommand(def, object, method);
+                    }
+                    const a: Record<string, unknown> = { handleId };
+                    if (mArgs) for (const k in mArgs) a[k] = mArgs[k];
+                    return invokeRaw(def.name, object + "/" + method, a);
+                },
+                release() {
+                    const i = liveObjects.indexOf(h);
+                    if (i < 0) {
+                        // Idempotente (§7.4.2): liberar dos veces, o
+                        // tras un release-all de sesión, no es error.
+                        const p = Promise.resolve() as Invocation;
+                        p.cancel = () => { };
+                        return p;
+                    }
+                    liveObjects.splice(i, 1);
+                    return invokeRaw(def.name, "release", { handleId });
+                },
+                on(event, cb) {
+                    if (!decl.events || !decl.events[event]) {
+                        throw moduleError(
+                            "unknown_command",
+                            "[native] " + def.name + "." + object + "." + event +
+                            " no declarado en hostObjects.events");
+                    }
+                    return subscribeEvent(def.name, event, (data) => {
+                        const d = data as { handleId?: unknown };
+                        // Eventos del objeto llevan handleId en data; los
+                        // marcadores CESM llegan resueltos — su región ya
+                        // acota el dueño (§7.4.1, §16).
+                        if (d && d.handleId !== undefined && d.handleId !== handleId) return;
+                        cb(data);
+                    });
+                },
+            };
+            liveObjects.push(h);
+            return h;
+        });
+    }
+
+    function deadCommand(def: NativeModuleDef, object: string, method: string): Invocation {
+        const p = Promise.reject(moduleError(
+            "unknown_command",
+            "[native] " + def.name + "." + object + "." + method + " no declarado",
+        )) as Invocation;
+        p.cancel = () => { };
+        return p;
     }
 
     // Canal de control: fire-and-forget con tracking propio — la reply
@@ -383,45 +536,54 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
         });
     }
 
+    // Suscripción de evento (módulo u objeto — el canal es siempre
+    // "modulo:evento"; los objetos filtran por handleId en su wrapper).
+    function subscribeEvent(
+        module: string, event: string, cb: (data: unknown) => void,
+    ): () => void {
+        const key = module + ":" + event;
+        const list = listeners[key] || (listeners[key] = []);
+        // El alta al host solo se emite en la transición 0→1:
+        // un segundo listener local no re-suscribe, igual que la
+        // baja solo sale cuando se vacía (gate del host §11.2.4).
+        if (!list.length) {
+            ctl("subscribe", {
+                module,
+                event,
+                sessionId: hello ? hello.sessionId : 0,
+            });
+        }
+        list.push(cb);
+        return () => {
+            const l = listeners[key];
+            if (!l) return;
+            const i = l.indexOf(cb);
+            if (i >= 0) l.splice(i, 1);
+            if (!l.length) {
+                delete listeners[key];
+                ctl("unsubscribe", {
+                    module,
+                    event,
+                    sessionId: hello ? hello.sessionId : 0,
+                });
+            }
+        };
+    }
+
     function register(def: NativeModuleDef): ModuleHandle {
         defineNativeModule(def);
         defs[def.name] = def;
         const handle: ModuleHandle = {
             name: def.name,
             invoke: (command, args) => invoke(def, command, args),
+            createObject: (object, args) => createObject(def, object, args),
             on: (event, cb) => {
                 if (!def.events || !def.events[event]) {
                     throw moduleError(
                         "unknown_command",
                         "[native] " + def.name + "." + event + " no declarado en events");
                 }
-                const key = def.name + ":" + event;
-                const list = listeners[key] || (listeners[key] = []);
-                // El alta al host solo se emite en la transición 0→1:
-                // un segundo listener local no re-suscribe, igual que la
-                // baja solo sale cuando se vacía (gate del host §11.2.4).
-                if (!list.length) {
-                    ctl("subscribe", {
-                        module: def.name,
-                        event,
-                        sessionId: hello ? hello.sessionId : 0,
-                    });
-                }
-                list.push(cb);
-                return () => {
-                    const l = listeners[key];
-                    if (!l) return;
-                    const i = l.indexOf(cb);
-                    if (i >= 0) l.splice(i, 1);
-                    if (!l.length) {
-                        delete listeners[key];
-                        ctl("unsubscribe", {
-                            module: def.name,
-                            event,
-                            sessionId: hello ? hello.sessionId : 0,
-                        });
-                    }
-                };
+                return subscribeEvent(def.name, event, cb);
             },
         };
         handles[def.name] = handle;
@@ -500,6 +662,11 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
                 });
                 delete listeners[key];
             }
+            // Handles (§7.4.3): invalidación local inmediata + cortesía
+            // release-all — la garantía real es el purge por epoch que
+            // el host hace en handshake/onSessionEnd.
+            liveObjects.length = 0;
+            ctl("release-all", { sessionId: hello ? hello.sessionId : 0 });
         },
     };
 }

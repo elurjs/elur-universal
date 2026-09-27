@@ -11,7 +11,7 @@ function assert(cond, msg) {
     if (cond) { passed++; } else { failed++; console.log("FAIL: " + msg); }
 }
 
-assert(NATIVE_ABI_VERSION === 3, "NATIVE_ABI_VERSION=3 (ADR-0076)");
+assert(NATIVE_ABI_VERSION === 4, "NATIVE_ABI_VERSION=4 (ADR-0079)");
 assert(MODULE_CTL === "__elur_module_ctl", "canal de control reservado");
 
 var cameraDef = {
@@ -25,8 +25,40 @@ var cameraDef = {
     events: { shutter: { class: "discrete" } },
 };
 
+// ADR-0079 §7 — módulo con hostObject "session".
+var sessionDef = {
+    name: "elur.camera",
+    abiVersion: NATIVE_ABI_VERSION,
+    version: "1.0.0",
+    capabilities: ["elur.camera"],
+    hostObjects: {
+        session: {
+            methods: {
+                focus: { input: { x: "number", y: "number" }, output: {} },
+            },
+            events: { photo: { class: "discrete" } },
+        },
+    },
+};
+
 // defineNativeModule — fail-loud
 assert(defineNativeModule(cameraDef).name === "elur.camera", "def válido");
+threw = 0;
+try {
+    defineNativeModule({
+        name: "x", abiVersion: NATIVE_ABI_VERSION, capabilities: ["c"],
+        hostObjects: { "x/y": { methods: { m: { input: {}, output: {} } } } },
+    });
+} catch (e) { threw++; }
+assert(threw === 1, "hostObject con '/' → throw (ADR-0079)");
+threw = 0;
+try {
+    defineNativeModule({
+        name: "x", abiVersion: NATIVE_ABI_VERSION, capabilities: ["c"],
+        hostObjects: { ok: { methods: { "a/b": { input: {}, output: {} } } } },
+    });
+} catch (e) { threw++; }
+assert(threw === 1, "método con '/' → throw");
 var threw = 0;
 try { defineNativeModule({ name: "x", abiVersion: 99, capabilities: ["c"], commands: { c: { input: {}, output: {} } } }); }
 catch (e) { threw++; }
@@ -169,6 +201,69 @@ Promise.resolve().then(function () {
     });
     assert(seen2.length === 1 && seen2[0] === 2, "epoch filtra eventos ajenos");
 
-    console.log("PARITY-END native-module passed=" + passed + " failed=" + failed);
-    if (failed > 0) throw new Error("parity failed");
+    // Handles (ADR-0079 §7): <obj>/create → {handleId,…props}; método
+    // <obj>/<método> con handleId; release idempotente; eventos por
+    // handleId; reset → release-all cortesía.
+    var sess = rt.register(sessionDef);
+    var createIdx = calls.length;
+    var createP = sess.createObject("session", { mode: "auto" });
+    var createCall = calls[createIdx];
+    assert(createCall.command === "session/create" &&
+        createCall.args.mode === "auto", "<obj>/create emitido");
+    rt.dispatchResult(createCall.callId, true, { handleId: "h-1", state: "ready" });
+    var hRef = [null];
+    var focusRejected = [null];
+    createP.then(function (h) {
+        hRef[0] = h;
+        var f = h.invoke("focus", { x: 1, y: 2 });
+        var fc = calls[calls.length - 1];
+        assert(fc.command === "session/focus" &&
+            fc.args.handleId === h.id && fc.args.x === 1,
+            "método <obj>/<m> con handleId");
+        rt.dispatchResult(fc.callId, true, {});
+        // evento del objeto filtrado por handleId
+        var photos = [];
+        h.on("photo", function (d) { photos.push(d); });
+        rt.dispatchEvent({
+            module: "elur.camera", event: "photo",
+            data: { handleId: "h-x", uri: "ajena" },
+        });
+        rt.dispatchEvent({
+            module: "elur.camera", event: "photo",
+            data: { handleId: h.id, uri: "propia" },
+        });
+        assert(photos.length === 1 && photos[0].uri === "propia",
+            "evento filtrado por handleId");
+        return f.then(function () {
+            var r = h.release();
+            var rc = calls[calls.length - 1];
+            assert(rc.command === "release" && rc.args.handleId === h.id,
+                "release con handleId");
+            rt.dispatchResult(rc.callId, true, {});
+            return r;
+        }).then(function () {
+            h.invoke("focus").then(function () { }, function (e) {
+                focusRejected[0] = e;
+            });
+        });
+    }).then(function () {
+        assert(hRef[0] !== null, "handle entregado");
+        if (hRef[0]) {
+            assert(typeof hRef[0].id === "string" && hRef[0].id.length > 0,
+                "handleId opaco");
+            assert(hRef[0].props.state === "ready", "props iniciales");
+            assert(hRef[0].module === "elur.camera" &&
+                hRef[0].object === "session", "identidad del handle");
+        }
+        assert(focusRejected[0] !== null &&
+            focusRejected[0].code === "unavailable",
+            "handle liberado → unavailable (handle_invalid)");
+        var raBefore = ctlCalls("release-all").length;
+        rt.reset();
+        assert(ctlCalls("release-all").length === raBefore + 1,
+            "reset emite release-all cortesía");
+
+        console.log("PARITY-END native-module passed=" + passed + " failed=" + failed);
+        if (failed > 0) throw new Error("parity failed");
+    });
 });

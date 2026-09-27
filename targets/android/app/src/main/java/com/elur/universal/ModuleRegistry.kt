@@ -4,16 +4,17 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 
-// Registro de módulos nativos — §6.2 · NATIVE_ABI_VERSION 3
-// (ADR-0043/0051/0055/0076)
+// Registro de módulos nativos — §6.2 · NATIVE_ABI_VERSION 4
+// (ADR-0043/0051/0055/0076/0079)
 //
 // Contrato JS↔host:
 //   JS → host:   ElurBridge.callCommand(callId, module, command, argsJson)
 //                ElurBridge.cancelCommand(callId)          [cooperativo]
-//                — control: handshake/subscribe/unsubscribe viajan como
-//                  commands sobre el módulo reservado "__elur_module_ctl";
-//                  el registry los atiende internamente, nunca los
-//                  despacha a módulos de usuario (spec §4.1).
+//                — control: handshake/subscribe/unsubscribe/release-all
+//                  viajan como commands sobre el módulo reservado
+//                  "__elur_module_ctl"; el registry los atiende
+//                  internamente, nunca los despacha a módulos de
+//                  usuario (spec §4.1).
 //   host → JS:   __elur_module_result '{"callId":N,"ok":bool,"data":…|error}'
 //                __elur_module_event
 //                  '{"module":"x","event":"y","sessionId":N,"data":…}'
@@ -24,10 +25,19 @@ import org.json.JSONObject
 // el registro no necesita filtrarlas, solo notificar onCancel.
 //
 // Epoch (ADR-0076 §11.2.3): cada handshake abre una sesión nueva —
-// sessionId++ y las suscripciones del epoch anterior se purgan. Un
-// subscribe/unsubscribe con sessionId de otra sesión rechaza
+// sessionId++, las suscripciones del epoch anterior se purgan y cada
+// módulo recibe onSessionEnd() para soltar sus handles (spec §7.4.3 —
+// la garantía es el bookkeeping host, no el release-all del JS).
+// Un subscribe/unsubscribe con sessionId de otra sesión rechaza
 // session_reset; los eventos llevan el epoch emisor y el runtime JS
 // descarta los ajenos.
+//
+// Handles (ADR-0079 §7): convención de wire —
+//   creación   "<objeto>/create"    → reply {"handleId":"h-N",…props}
+//   método     "<objeto>/<método>"  args {"handleId":…,…}
+//   liberación "release"            args {"handleId":…}
+// El módulo resuelve handleId→objeto (HandleTable lo hace genérico);
+// id desconocido/expirado → `unavailable` con handle_invalid.
 
 /** Módulo nativo instalable — análogo a PlatformViews.register. */
 interface ElurModule {
@@ -36,6 +46,45 @@ interface ElurModule {
     fun onCommand(callId: Int, command: String, argsJson: String, reply: ModuleReply)
     /** Petición de cancelación cooperativa para callId en vuelo. */
     fun onCancel(callId: Int) {}
+    /**
+     * Cierre de epoch (ADR-0079 §7.4.3): el módulo libera TODOS sus handles — el handshake que abre
+     * sesión nueva lo invoca antes de responder, y el ctl "release-all" (cortesía JS) lo repite. No
+     * espera args ni reply: es bookkeeping host, nunca comando de usuario.
+     */
+    fun onSessionEnd() {}
+}
+
+/**
+ * Tabla handleId→objeto nativo para módulos con hostObjects (ADR-0079 §7.4.4) — bookkeeping
+ * genérico; el módulo delega create/get/release/ clear. Los ids son opacos ("h-N" por tabla) y
+ * mueren con la sesión: `releaseAll()` desde onSessionEnd es la garantía de epoch.
+ */
+class HandleTable {
+    private var seq = 0
+    private val table = HashMap<String, Any>()
+
+    /** Crea handle opaco para el objeto nativo. */
+    fun create(obj: Any): String {
+        val id = "h-" + (++seq)
+        table[id] = obj
+        return id
+    }
+
+    /** Resuelve handleId→objeto; null = desconocido o liberado (handle_invalid). */
+    fun get(id: String): Any? = table[id]
+
+    /** Libera un handle; false si ya estaba liberado (idempotente → ok silencioso). */
+    fun release(id: String): Boolean = table.remove(id) != null
+
+    /** Purga todos los handles — invocar desde ElurModule.onSessionEnd(). */
+    fun releaseAll(): Int {
+        val n = table.size
+        table.clear()
+        return n
+    }
+
+    val size: Int
+        get() = table.size
 }
 
 /**
@@ -136,6 +185,10 @@ class ModuleRegistry(
             "handshake" -> {
                 sessionId += 1
                 subscriptions.clear()
+                // Epoch nuevo (§7.4.3): los handles de la sesión anterior
+                // mueren por bookkeeping host — no dependen de un
+                // release-all que la sesión moribunda podría no emitir.
+                endAllSessions()
                 postToJs(
                         "__elur_module_result",
                         okJson(
@@ -204,6 +257,12 @@ class ModuleRegistry(
                 }
                 postToJs("__elur_module_result", okJson(callId, "{}"))
             }
+            "release-all" -> {
+                // Cortesía JS (§7.4.3): el runtime pide liberar los
+                // handles de su sesión — bookkeeping idempotente.
+                endAllSessions()
+                postToJs("__elur_module_result", okJson(callId, "{}"))
+            }
             else ->
                     postToJs(
                             "__elur_module_result",
@@ -240,9 +299,21 @@ class ModuleRegistry(
     }
 
     fun clear() {
+        endAllSessions()
         modules.clear()
         inFlight.clear()
         subscriptions.clear()
+    }
+
+    /** Notifica a cada módulo el cierre de su epoch (§7.4.3). */
+    private fun endAllSessions() {
+        for (m in modules.values) {
+            try {
+                m.onSessionEnd()
+            } catch (t: Throwable) {
+                Log.e("ElurModule", "onSessionEnd(${m.name}) excepción", t)
+            }
+        }
     }
 
     private fun replyFor(callId: Int): ModuleReply =

@@ -2,41 +2,43 @@ package com.elur.universal
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** ADR-0076 — canal de control __elur_module_ctl: handshake/epoch,
- *  suscripciones gated, errores canónicos, reply único por callId. */
+/**
+ * ADR-0076 — canal de control __elur_module_ctl: handshake/epoch, suscripciones gated, errores
+ * canónicos, reply único por callId.
+ */
 class ModuleRegistryTest {
 
     private class Captured(
-        val handler: String,
-        val payload: String,
-        val coalesceKey: String? = null,
+            val handler: String,
+            val payload: String,
+            val coalesceKey: String? = null,
     )
 
     private class Harness(caps: Set<String> = setOf("commands", "events")) {
         val sent = mutableListOf<Captured>()
-        val registry = ModuleRegistry(
-                postToJs = { h, p -> sent.add(Captured(h, p)) },
-                postToJsCoalesced = { h, p, k -> sent.add(Captured(h, p, k)) },
-                capabilities = { caps },
-        )
+        val registry =
+                ModuleRegistry(
+                        postToJs = { h, p -> sent.add(Captured(h, p)) },
+                        postToJsCoalesced = { h, p, k -> sent.add(Captured(h, p, k)) },
+                        capabilities = { caps },
+                )
 
-        fun results() = sent.filter { it.handler == "__elur_module_result" }
-                .map { JSONObject(it.payload) }
-        fun events() = sent.filter { it.handler == "__elur_module_event" }
-                .map { JSONObject(it.payload) }
+        fun results() =
+                sent.filter { it.handler == "__elur_module_result" }.map { JSONObject(it.payload) }
+        fun events() =
+                sent.filter { it.handler == "__elur_module_event" }.map { JSONObject(it.payload) }
         fun lastResult() = results().last()
         fun coalesced() = sent.filter { it.coalesceKey != null }
     }
 
     private class DummyModule(override val name: String) : ElurModule {
         val commands = mutableListOf<String>()
-        override fun onCommand(
-                callId: Int, command: String, argsJson: String, reply: ModuleReply
-        ) {
+        override fun onCommand(callId: Int, command: String, argsJson: String, reply: ModuleReply) {
             commands.add(command)
             reply.ok("{}")
         }
@@ -45,15 +47,16 @@ class ModuleRegistryTest {
     private class Emitter(override val name: String) : ElurModule, ElurEventSource {
         private var emit: ((String, String, String?) -> Unit)? = null
         val subs = mutableListOf<Pair<String, Boolean>>()
-        override fun attach(e: (String, String, String?) -> Unit) { emit = e }
+        override fun attach(e: (String, String, String?) -> Unit) {
+            emit = e
+        }
         override fun onEventSubscription(event: String, active: Boolean) {
             subs.add(event to active)
         }
-        override fun onCommand(
-                callId: Int, command: String, argsJson: String, reply: ModuleReply
-        ) { reply.ok("{}") }
-        fun fire(event: String, json: String, key: String? = null) =
-                emit!!(event, json, key)
+        override fun onCommand(callId: Int, command: String, argsJson: String, reply: ModuleReply) {
+            reply.ok("{}")
+        }
+        fun fire(event: String, json: String, key: String? = null) = emit!!(event, json, key)
     }
 
     private fun handshake(h: Harness, callId: Int = 1) =
@@ -72,12 +75,19 @@ class ModuleRegistryTest {
     @Test
     fun `excepción en onCommand → internal`() {
         val h = Harness()
-        h.registry.register(object : ElurModule {
-            override val name = "boom"
-            override fun onCommand(
-                    callId: Int, command: String, argsJson: String, reply: ModuleReply
-            ) { throw RuntimeException("x") }
-        })
+        h.registry.register(
+                object : ElurModule {
+                    override val name = "boom"
+                    override fun onCommand(
+                            callId: Int,
+                            command: String,
+                            argsJson: String,
+                            reply: ModuleReply
+                    ) {
+                        throw RuntimeException("x")
+                    }
+                }
+        )
         h.registry.dispatch(3, "boom", "go", "{}")
         assertEquals("internal", h.lastResult().getJSONObject("error").getString("code"))
     }
@@ -91,11 +101,9 @@ class ModuleRegistryTest {
         assertEquals(1, d.getInt("sessionId"))
         assertEquals("android", d.getString("platform"))
         val prims = d.getJSONArray("primitives")
-        assertTrue((0 until prims.length()).map { prims.getString(it) }
-                .contains("sharedMemory"))
+        assertTrue((0 until prims.length()).map { prims.getString(it) }.contains("sharedMemory"))
         val mods = d.getJSONArray("modules")
-        assertTrue((0 until mods.length()).map { mods.getString(it) }
-                .contains("i18n"))
+        assertTrue((0 until mods.length()).map { mods.getString(it) }.contains("i18n"))
     }
 
     @Test
@@ -104,8 +112,12 @@ class ModuleRegistryTest {
         val m = Emitter("cam")
         h.registry.register(m)
         handshake(h, 1)
-        h.registry.dispatch(2, ModuleRegistry.CTL_MODULE, "subscribe",
-                """{"module":"cam","event":"tick","sessionId":1}""")
+        h.registry.dispatch(
+                2,
+                ModuleRegistry.CTL_MODULE,
+                "subscribe",
+                """{"module":"cam","event":"tick","sessionId":1}"""
+        )
         m.fire("tick", "{}")
         assertEquals(1, h.events().size)
         handshake(h, 3) // epoch 2 — subs del epoch 1 purgadas
@@ -122,8 +134,12 @@ class ModuleRegistryTest {
         m.fire("tick", "{}")
         assertTrue(h.events().isEmpty()) // sin suscripción → nada
         handshake(h, 1)
-        h.registry.dispatch(2, ModuleRegistry.CTL_MODULE, "subscribe",
-                """{"module":"cam","event":"tick","sessionId":1}""")
+        h.registry.dispatch(
+                2,
+                ModuleRegistry.CTL_MODULE,
+                "subscribe",
+                """{"module":"cam","event":"tick","sessionId":1}"""
+        )
         m.fire("tick", "{\"v\":1}")
         m.fire("otro", "{}") // evento distinto no suscrito → gate
         val evs = h.events()
@@ -137,8 +153,12 @@ class ModuleRegistryTest {
         val h = Harness()
         val m = Emitter("cam")
         h.registry.register(m)
-        h.registry.dispatch(1, ModuleRegistry.CTL_MODULE, "subscribe",
-                """{"module":"cam","event":"tick","sessionId":0}""")
+        h.registry.dispatch(
+                1,
+                ModuleRegistry.CTL_MODULE,
+                "subscribe",
+                """{"module":"cam","event":"tick","sessionId":0}"""
+        )
         m.fire("tick", "{}", "cam:tick")
         assertEquals(1, h.coalesced().size)
         assertEquals("cam:tick", h.coalesced()[0].coalesceKey)
@@ -149,20 +169,31 @@ class ModuleRegistryTest {
         val h = Harness()
         val m = Emitter("cam")
         h.registry.register(m)
-        h.registry.dispatch(1, ModuleRegistry.CTL_MODULE, "subscribe",
-                """{"module":"cam","event":"tick","sessionId":0}""")
-        h.registry.dispatch(2, ModuleRegistry.CTL_MODULE, "unsubscribe",
-                """{"module":"cam","event":"tick","sessionId":0}""")
+        h.registry.dispatch(
+                1,
+                ModuleRegistry.CTL_MODULE,
+                "subscribe",
+                """{"module":"cam","event":"tick","sessionId":0}"""
+        )
+        h.registry.dispatch(
+                2,
+                ModuleRegistry.CTL_MODULE,
+                "unsubscribe",
+                """{"module":"cam","event":"tick","sessionId":0}"""
+        )
         assertEquals(listOf("tick" to true, "tick" to false), m.subs)
     }
 
     @Test
     fun `subscribe a módulo inexistente → module_not_found`() {
         val h = Harness()
-        h.registry.dispatch(5, ModuleRegistry.CTL_MODULE, "subscribe",
-                """{"module":"ghost","event":"x","sessionId":0}""")
-        assertEquals("module_not_found",
-                h.lastResult().getJSONObject("error").getString("code"))
+        h.registry.dispatch(
+                5,
+                ModuleRegistry.CTL_MODULE,
+                "subscribe",
+                """{"module":"ghost","event":"x","sessionId":0}"""
+        )
+        assertEquals("module_not_found", h.lastResult().getJSONObject("error").getString("code"))
     }
 
     @Test
@@ -170,17 +201,24 @@ class ModuleRegistryTest {
         val h = Harness()
         h.registry.register(DummyModule("cam"))
         handshake(h, 1)
-        h.registry.dispatch(2, ModuleRegistry.CTL_MODULE, "subscribe",
-                """{"module":"cam","event":"x","sessionId":42}""")
-        assertEquals("session_reset",
-                h.lastResult().getJSONObject("error").getString("code"))
+        h.registry.dispatch(
+                2,
+                ModuleRegistry.CTL_MODULE,
+                "subscribe",
+                """{"module":"cam","event":"x","sessionId":42}"""
+        )
+        assertEquals("session_reset", h.lastResult().getJSONObject("error").getString("code"))
     }
 
     @Test
     fun `unsubscribe sin alta previa responde ok (idempotente)`() {
         val h = Harness()
-        h.registry.dispatch(9, ModuleRegistry.CTL_MODULE, "unsubscribe",
-                """{"module":"cam","event":"x","sessionId":0}""")
+        h.registry.dispatch(
+                9,
+                ModuleRegistry.CTL_MODULE,
+                "unsubscribe",
+                """{"module":"cam","event":"x","sessionId":0}"""
+        )
         assertTrue(h.lastResult().getBoolean("ok"))
     }
 
@@ -188,8 +226,7 @@ class ModuleRegistryTest {
     fun `ctl desconocido → unknown_command`() {
         val h = Harness()
         h.registry.dispatch(4, ModuleRegistry.CTL_MODULE, "blink", "{}")
-        assertEquals("unknown_command",
-                h.lastResult().getJSONObject("error").getString("code"))
+        assertEquals("unknown_command", h.lastResult().getJSONObject("error").getString("code"))
     }
 
     @Test
@@ -207,8 +244,12 @@ class ModuleRegistryTest {
         val h = Harness()
         val m = Emitter("cam")
         h.registry.register(m)
-        h.registry.dispatch(1, ModuleRegistry.CTL_MODULE, "subscribe",
-                """{"module":"cam","event":"tick","sessionId":0}""")
+        h.registry.dispatch(
+                1,
+                ModuleRegistry.CTL_MODULE,
+                "subscribe",
+                """{"module":"cam","event":"tick","sessionId":0}"""
+        )
         h.registry.unregister("cam")
         // gate cerrado tras unregister — el emit ya no sale
         h.registry.dispatch(2, ModuleRegistry.CTL_MODULE, "handshake", "{}")
@@ -222,10 +263,16 @@ class ModuleRegistryTest {
     fun `ElurStateModule save responde ok — reply único por callId`() {
         var replies = 0
         var okReply = false
-        val reply = object : ModuleReply {
-            override fun ok(dataJson: String) { replies++; okReply = true }
-            override fun err(code: String, msg: String) { replies++ }
-        }
+        val reply =
+                object : ModuleReply {
+                    override fun ok(dataJson: String) {
+                        replies++
+                        okReply = true
+                    }
+                    override fun err(code: String, msg: String) {
+                        replies++
+                    }
+                }
         val m = ElurStateModule(null)
         m.onCommand(1, "save", """{"v":1,"nav":{"stack":[]}}""", reply)
         assertEquals(1, replies)
@@ -236,15 +283,120 @@ class ModuleRegistryTest {
     @Test
     fun `ElurStateModule getRestore devuelve el snapshot sembrado`() {
         val outs = mutableListOf<String>()
-        val reply = object : ModuleReply {
-            override fun ok(dataJson: String) { outs.add(dataJson) }
-            override fun err(code: String, msg: String) {}
-        }
+        val reply =
+                object : ModuleReply {
+                    override fun ok(dataJson: String) {
+                        outs.add(dataJson)
+                    }
+                    override fun err(code: String, msg: String) {}
+                }
         ElurStateModule("""{"v":1,"nav":{"stack":[{"url":"/a"}]}}""")
                 .onCommand(1, "getRestore", "{}", reply)
         val snap = JSONObject(outs[0]).get("snapshot")
         assertTrue(snap is JSONObject)
         ElurStateModule(null).onCommand(2, "getRestore", "{}", reply)
         assertEquals(JSONObject.NULL, JSONObject(outs[1]).get("snapshot"))
+    }
+
+    // ── Handles por sesión (ADR-0079 §7) ─────────────────────────────
+
+    /**
+     * Módulo con hostObject: despacha <obj>/create, <obj>/<método> y release contra una HandleTable
+     * — el patrón canónico del spec.
+     */
+    private class SessionModule : ElurModule {
+        override val name = "cam"
+        val table = HandleTable()
+        var sessionEnds = 0
+        override fun onSessionEnd() {
+            sessionEnds++
+            table.releaseAll()
+        }
+        override fun onCommand(
+                callId: Int,
+                command: String,
+                argsJson: String,
+                reply: ModuleReply,
+        ) {
+            val args = JSONObject(argsJson)
+            when {
+                command == "session/create" -> {
+                    val id = table.create(Any())
+                    reply.ok(JSONObject().put("handleId", id).put("state", "ready").toString())
+                }
+                command == "release" -> {
+                    table.release(args.getString("handleId"))
+                    reply.ok("{}")
+                }
+                command.startsWith("session/") -> {
+                    val h = table.get(args.getString("handleId"))
+                    if (h == null) {
+                        reply.err("unavailable", "handle_invalid")
+                    } else {
+                        reply.ok("{}")
+                    }
+                }
+                else -> reply.err("unknown_command", command)
+            }
+        }
+    }
+
+    @Test
+    fun `handshake abre epoch y cada módulo recibe onSessionEnd`() {
+        val h = Harness()
+        val m = SessionModule()
+        h.registry.register(m)
+        handshake(h, 1)
+        assertEquals(1, m.sessionEnds)
+        handshake(h, 2)
+        assertEquals(2, m.sessionEnds)
+    }
+
+    @Test
+    fun `ctl release-all purga handles del módulo y responde ok`() {
+        val h = Harness()
+        val m = SessionModule()
+        h.registry.register(m)
+        h.registry.dispatch(1, "cam", "session/create", "{}")
+        assertEquals(1, m.table.size)
+        h.registry.dispatch(2, ModuleRegistry.CTL_MODULE, "release-all", """{"sessionId":1}""")
+        assertTrue(h.lastResult().getBoolean("ok"))
+        assertEquals(0, m.table.size)
+        assertEquals(1, m.sessionEnds)
+    }
+
+    @Test
+    fun `handle de epoch muerto → get devuelve null tras handshake`() {
+        val h = Harness()
+        val m = SessionModule()
+        h.registry.register(m)
+        h.registry.dispatch(1, "cam", "session/create", "{}")
+        val handleId = h.lastResult().getJSONObject("data").getString("handleId")
+        handshake(h, 2) // epoch nuevo — los handles anteriores mueren
+        h.registry.dispatch(3, "cam", "session/focus", """{"handleId":"$handleId","x":1}""")
+        assertEquals("unavailable", h.lastResult().getJSONObject("error").getString("code"))
+    }
+
+    @Test
+    fun `HandleTable create-get-release-releaseAll`() {
+        val t = HandleTable()
+        val a = t.create("obj-a")
+        val b = t.create("obj-b")
+        assertEquals("obj-a", t.get(a))
+        assertEquals("obj-b", t.get(b))
+        assertTrue(t.release(a))
+        assertNull(t.get(a))
+        assertFalse(t.release(a)) // idempotente
+        assertEquals(1, t.releaseAll())
+        assertNull(t.get(b))
+    }
+
+    @Test
+    fun `clear() cierra sesiones de todos los módulos`() {
+        val h = Harness()
+        val m = SessionModule()
+        h.registry.register(m)
+        h.registry.clear()
+        assertEquals(1, m.sessionEnds)
     }
 }
