@@ -233,6 +233,7 @@ function feedScreen(ctx: ScreenCtx) {
         const d = (e as { data?: { key?: string; checked?: boolean } } | undefined)?.data;
         if (d?.key === undefined || d.checked === undefined) return;
         const it = items.value.find((i) => String(i.id) === d.key);
+        log(`rowToggle key=${d.key} on=${d.checked}`);
         if (it) it.on.value = d.checked;
     };
     // ADR-0054: policy "native" + filas template → en Android el

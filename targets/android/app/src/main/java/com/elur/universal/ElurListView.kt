@@ -139,14 +139,28 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
 
     fun splice(index: Int, removeCount: Int, items: JSONArray) {
         val inserted = if (items.length() > 0) parseItems(items) else emptyList()
+        // Hop adapter de la traza DoD — la op del commit aterriza en el
+        // RecyclerView (notify* dentro de adapter.splice).
+        if (ElurTrace.enabled) {
+            android.util.Log.i(
+                    "ElurTrace",
+                    "[trace] adapter splice index=$index rm=$removeCount add=${inserted.size}"
+            )
+        }
         adapter.splice(index, removeCount, inserted)
     }
 
     fun updateItem(key: String, fields: JSONObject, removed: JSONArray) {
+        if (ElurTrace.enabled) {
+            android.util.Log.i("ElurTrace", "[trace] adapter update key=$key")
+        }
         adapter.updateFields(key, fields, removed)
     }
 
     fun move(from: Int, to: Int) {
+        if (ElurTrace.enabled) {
+            android.util.Log.i("ElurTrace", "[trace] adapter move $from→$to")
+        }
         adapter.move(from, to)
     }
 

@@ -769,6 +769,14 @@ class ElurRenderer(
                     "[binary-perf] frame=$frame ops=$opCount total=${String.format("%.2f", totalMs)}ms"
             )
         }
+        // Hop commit→apply de la traza DoD (ElurTrace): qué ops trajo el
+        // commit que siguió al evento — cierra la cadena tap→handler→commit.
+        if (ElurTrace.enabled) {
+            Log.i(
+                    "ElurTrace",
+                    "[trace] commit→apply frame=$frame ops=${decoded.ops.joinToString(",") { it.javaClass.simpleName }}"
+            )
+        }
 
         // detachedScreen = "detachado en ESTE batch" — una op nav-* lo
         // consume dentro del mismo paso; un remove-child sin nav-* (swipe
@@ -904,6 +912,11 @@ class ElurRenderer(
         // El path JSON es debug: el layout lo emite el árbol Yoga C++
         // solo en el camino binario (flushOps). Los layouts llegan como
         // ops 17 en el frame binario.
+        if (ElurTrace.enabled) {
+            val names = ArrayList<String>(ops.length())
+            for (i in 0 until ops.length()) names.add(ops.getJSONObject(i).getString("op"))
+            Log.i("ElurTrace", "[trace] commit→apply(json) ops=${names.joinToString(",")}")
+        }
 
         // detachedScreen = "detachado en ESTE batch" — igual que en el
         // path binario: un remove-child sin nav-* (swipe commit/cancel)
@@ -1938,6 +1951,11 @@ class ElurRenderer(
         val env =
                 "{\"v\":1,\"event\":\"$event\",\"origin\":\"$origin\"," +
                         "\"ts\":${android.os.SystemClock.uptimeMillis()},\"data\":$data}"
+        // Traza DoD (ElurTrace): hop click→JS. Solo eventos discretos —
+        // los continuous inundarían logcat por frame.
+        if (ElurTrace.enabled && !continuous) {
+            Log.i("ElurTrace", "[trace] click→js event=$event handler=$handler origin=$origin")
+        }
         // La clave de coalescencia discrimina por origen (nodo/item):
         // dos fuentes continuas con el mismo handler entregan su último
         // estado cada una, no se descartan entre sí (U08).

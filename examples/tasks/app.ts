@@ -141,5 +141,5 @@ function taskScreen(ctx: ScreenCtx) {
 
 export function createTasksApp() {
     const router = createRouter({ routes, shells });
-    return { router, routes, shells };
+    return { router, routes, shells, handlers: {} };
 }

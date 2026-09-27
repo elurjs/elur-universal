@@ -129,6 +129,10 @@ class MainActivity : Activity() {
                 !dev ||
                         (if (intent.hasExtra("cesm")) intent.getBooleanExtra("cesm", true)
                         else prefs.getBoolean("cesm", true))
+        // Traza end-to-end del tap físico (DoD) — extra `trace`: emite
+        // [trace] por hop (touch → click → commit → adapter). No
+        // persiste en prefs: es diagnóstico por sesión, no toggle de A/B.
+        ElurTrace.enabled = dev && intent.getBooleanExtra("trace", false)
         if (dev &&
                         (intent.hasExtra("appAsset") ||
                                 intent.hasExtra("engine") ||
@@ -345,6 +349,24 @@ class MainActivity : Activity() {
         if (!sessionAlive()) return
         val path = (uri.path ?: "/") + (uri.query?.let { "?$it" } ?: "")
         bridge?.jsBridge?.callHandlerWithString("__elur_deeplink", path)
+    }
+
+    // Hop 0 de la traza de tap (ElurTrace): el MotionEvent DOWN/UP que
+    // el sistema entrega — evidencia de que el tap físico entró al
+    // proceso antes de que el click llegue al listener de la vista.
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ElurTrace.enabled) {
+            val a = ev.actionMasked
+            if (a == android.view.MotionEvent.ACTION_DOWN || a == android.view.MotionEvent.ACTION_UP
+            ) {
+                android.util.Log.i(
+                        "ElurTrace",
+                        "[trace] touch ${if (a == android.view.MotionEvent.ACTION_DOWN) "down" else "up"}" +
+                                " x=${ev.x.toInt()} y=${ev.y.toInt()} t=${ev.eventTime}"
+                )
+            }
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun onNewIntent(intent: android.content.Intent?) {
