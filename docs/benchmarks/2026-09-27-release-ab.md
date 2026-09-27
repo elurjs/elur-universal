@@ -88,11 +88,42 @@ costo de arranque quedó fuera de la ventana — delta conservador).
 - Hermes-hbc: ~11% más PSS, ~29% menos energía estimada, cold start
   comparable. Dirección esperada (bytecode vs source+GC) con n bajo.
 - **Sigue sin ser claim R7.7**: falta réplicas alternadas n≥3 por
-  métrica, energía con device desconectado de USB o riel de potencia, e
-  input→visible con marcador de commit real en release (hoy: cota
-  inferior por primer frame).
+  métrica, energía con device desconectado de USB o riel de potencia.
+  El marcador de commit en release ya existe — ver siguiente sección.
+
+## Commit→present real en release (follow-up R4.1)
+
+El `CommitRec.at` (uptimeMillis = CLOCK_MONOTONIC, fin del apply host)
+se correlaciona con FrameTimeline usando el `clock_snapshot` de la
+traza Perfetto (offset BOOTTIME−MONOTONIC extraído del propio
+snapshot — el device llevaba ~6.5d de suspensión, offset ≈562s).
+Ningún reloj nuevo, ningún marker por frame: `at` es parte del dump
+bounded que ya existía.
+
+Release quickjs, charoite, traza de 20s con swipes+taps+HOME dentro de
+la ventana (el ring de 128 commits cubre el último ~1.5s — el dump debe
+solapar la traza):
+
+| Métrica | n | p50 | p95 | max |
+|---|---|---|---|---|
+| applyEnd→frame completado (app) | 128 | 7.9ms | 10.6ms | 44.4ms |
+| applyEnd→presentado (SurfaceFlinger) | 128 | 11.9ms | 14.2ms | 46.9ms |
+
+La mediana cae dentro de un vsync (16.6ms) — el commit aplicado llega
+al siguiente frame presentado. El max (~45ms) son commits aplicados
+justo tras el deadline del vsync (esperan 2-3 frames; coherente con el
+Buffer Stuffing dominante: el ticker produce cada vsync y la cola de
+SF está llena — latencia de cola, no jank: missed-vsync=0).
+
+Metodología reproducible: `rel-qjs-metrics2.json` (dump reensamblado de
+los chunks `k/n`) + `qjs-rel-commitpresent.pftrace.gz` +
+`commit-present.txt` (offset, muestras completas) en el mismo directorio
+raw. Hermes pendiente de la misma corrida — el método ya no depende de
+nada específico de quickjs.
 
 Raw: `docs/benchmarks/raw/2026-09-27-release-ab/` — gfxinfo completo,
 startup.txt, meminfo.txt, energy.txt, perfetto-input-visible.txt,
-qjs-rel.pftrace.gz / hermes-rel.pftrace.gz (perfetto v49, abribles con
+commit-present-metrics.json, commit-present.txt,
+qjs-rel.pftrace.gz / hermes-rel.pftrace.gz /
+qjs-rel-commitpresent.pftrace.gz (perfetto v49, abribles con
 ui.perfetto.dev o trace_processor).
