@@ -50,15 +50,29 @@ try {
     git = execSync("git rev-parse --short HEAD", { cwd: root, encoding: "utf8" }).trim() || null;
 } catch { /* checkout sin git — build id basta */ }
 
+// ADR-0083: --engine <quickjs|hermes> declara el motor del perfil.
+// Release exige la declaración (ElurManifest.verify con requireEngine);
+// en debug el engine se elige por intent extra/prefs y el campo es
+// informativo.
+const engine = args.includes("--engine")
+    ? args[args.indexOf("--engine") + 1]
+    : null;
+if (engine !== null && engine !== "quickjs" && engine !== "hermes") {
+    console.error(`[manifest] engine desconocido: ${engine} (quickjs|hermes)`);
+    process.exit(1);
+}
+
 const manifest = {
     ir: IR_VERSION,
     dlAbi: DL_ABI_VERSION,
     nav: NAV_STATE_VERSION,
     hbc: 99,
+    ...(engine ? { engine } : {}),
     build,
     git,
     files,
 };
 
 writeFileSync(join(dir, "elur-manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
-console.log(`[manifest] ${Object.keys(files).length} assets → ${join(dir, "elur-manifest.json")}`);
+console.log(`[manifest] ${Object.keys(files).length} assets → ${join(dir, "elur-manifest.json")}` +
+    (engine ? ` (engine=${engine})` : ""));

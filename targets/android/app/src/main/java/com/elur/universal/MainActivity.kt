@@ -101,11 +101,30 @@ class MainActivity : Activity() {
         // existe en builds DEBUG — release fija engine/asset/perfil.
         val dev = BuildConfig.DEBUG
         val prefs = getSharedPreferences("elur_shell", MODE_PRIVATE)
+        // ADR-0083: el manifiesto se lee antes de elegir engine — en
+        // release la declaración gobierna (los extras no existen) y su
+        // ausencia es fallo, no default. En debug los extras/prefs
+        // siguen mandando y el campo es informativo.
+        val manifestJson =
+                try {
+                    assets.open("elur-manifest.json").bufferedReader().use { it.readText() }
+                } catch (e: Exception) {
+                    null
+                }
+        val declaredEngine = manifestJson?.let { ElurManifest.engineOf(it) }
+        if (!dev && declaredEngine == null) {
+            val tv = android.widget.TextView(this)
+            tv.text = "elur: release sin engine declarado en el manifiesto"
+            tv.setTextColor(0xffcc2255.toInt())
+            tv.setPadding(32, 96, 32, 32)
+            setContentView(tv)
+            return
+        }
         val engine =
                 if (dev)
                         intent.getStringExtra("engine")
                                 ?: prefs.getString("engine", null) ?: "quickjs"
-                else "quickjs"
+                else declaredEngine!!
         // appAsset extra permite cargar bundles de verificación (p.ej.
         // elurEncParity.js para P1-ENC) sin tocar el runtime.
         val appAsset =
@@ -275,11 +294,13 @@ class MainActivity : Activity() {
         val manifestFp =
                 try {
                     val mjson =
-                            assets.open("elur-manifest.json").bufferedReader().use { it.readText() }
+                            manifestJson
+                                    ?: throw java.io.FileNotFoundException("elur-manifest.json")
                     ElurManifest.verify(
                             mjson,
                             DL_ABI_VERSION,
-                            listOf("elurSignals.js", appAsset)
+                            listOf("elurSignals.js", appAsset),
+                            !dev
                     ) { name ->
                         try {
                             assets.open(name).use { it.readBytes() }

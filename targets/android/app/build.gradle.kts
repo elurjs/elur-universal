@@ -10,7 +10,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.elur.universal.dev"
+        applicationId = "com.elur.universal"
         minSdk = 24
         targetSdk = 36
         versionCode = 1
@@ -31,8 +31,16 @@ android {
     }
 
     buildTypes {
+        // ADR-0083: el id real lo lleva release; debug añade el sufijo
+        // .dev para que ambos convivan sin colisión de prefs/paquetas.
+        debug {
+            applicationIdSuffix = ".dev"
+        }
         release {
             isMinifyEnabled = false
+            // Firma debug = perfil medible on-device (Perfetto/energía);
+            // la firma de distribución es responsabilidad del publisher.
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

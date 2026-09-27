@@ -67,3 +67,19 @@ maestro §A.3.1.
 | ADR-0065 | Runtime de sesión (U11) — suspend real, epochs estampados, ready/failed, teardown ordenado (GC explícito + fuga del global CESM), TCK de sesión | Aceptado (implementado) |
 | ADR-0066 | Perfil de layout declarado (U12) — override shorthand/longhand, alignItems/alignSelf reales, space-between, style-state por nodo, safe-area/IME universal, cache de medidas | Aceptado (implementado) |
 | ADR-0067 | Sesión robusta y procedencia de build (U13) — singleTask, init idempotente con teardown defensivo, tokens de destroy, época con dueño cross-bridge, host state sin sello, rejection tracker, manifest verificado + fingerprint, perfil release | Aceptado (implementado) |
+| ADR-0068 | Metodología de benchmark: correctness antes que timing, réplicas alternadas y carril verificable (U14) | Aceptado (implementado) |
+| ADR-0069 | Schema de wire cerrado y corpus común de codecs (U15) | Aceptado (implementado) |
+| ADR-0070 | Modelo público de aplicación y composition root común (U16) | Aceptado (implementado) |
+| ADR-0071 | ImageService extraído + TCK de plataforma on-device | Aceptado (implementado) |
+| ADR-0072 | Par compilador+runtime Hermes declarado y verificado | Aceptado (implementado) |
+| ADR-0073 | Corpus de semántica cross-engine y frontera del lowering ES5 | Aceptado (implementado) |
+| ADR-0074 | Perfil i18n: formateo DOM-free con datos CLDR embebidos | Aceptado (implementado) |
+| ADR-0075 | Back predictivo, restauración de NavState y layout adaptativo | Aceptado (implementado) |
+| ADR-0076 | Contrato de módulos nativos, capa 1 (ABI v3) | Aceptado (implementado) |
+| ADR-0077 | Manifiesto de plugin `elur.plugin.json` y `elur plugin sync` | Aceptado (implementado) |
+| ADR-0078 | Extracción de i18n a `@elurjs/i18n` | Aceptado (implementado) |
+| ADR-0079 | Host Objects por handles ligados al epoch de sesión | Aceptado (implementado) |
+| ADR-0080 | Platform Views como primitiva de contrato | Aceptado (implementado) |
+| ADR-0081 | Codegen del DSL cerrado de módulos (capa 4) | Aceptado (implementado) |
+| ADR-0082 | Variante web de módulos nativos (`fallback.web`) | Aceptado (implementado) |
+| ADR-0083 | Perfiles dev/release: engine declarado en el manifiesto | Aceptado (implementado) |

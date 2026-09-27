@@ -6,24 +6,41 @@ import org.json.JSONObject
 /**
  * U13 — verificación del manifiesto de assets antes de `ready`.
  *
- * `elur build --target android` emite `elur-manifest.json` con las
- * versiones del contrato vigente (ir/dlAbi/nav/hbc), un `build`
- * fingerprint (sha256 del conjunto) y sha256+bytes de cada asset
- * `elur*.{js,hbc}`. En release el host no inicia sin manifiesto
- * verificado: un asset corrupto/stale no llega a evaluarse.
+ * `elur build --target android` emite `elur-manifest.json` con las versiones del contrato vigente
+ * (ir/dlAbi/nav/hbc), un `build` fingerprint (sha256 del conjunto) y sha256+bytes de cada asset
+ * `elur*.{js,hbc}`. En release el host no inicia sin manifiesto verificado: un asset corrupto/stale
+ * no llega a evaluarse.
  *
- * Objeto puro — `readFile` abstrae el origen (assets en prod, mapa en
- * tests JVM).
+ * Objeto puro — `readFile` abstrae el origen (assets en prod, mapa en tests JVM).
  */
 object ElurManifest {
 
     class ManifestException(msg: String) : Exception(msg)
 
-    /** Devuelve el fingerprint `build` (8 chars) si todo verifica. */
+    /**
+     * ADR-0083 — engine declarado en el manifiesto o null (debug sin `--engine`). Es el motor que
+     * release ejecuta; los extras del intent no existen fuera de debug.
+     */
+    fun engineOf(manifestJson: String): String? {
+        val e =
+                try {
+                    JSONObject(manifestJson).optString("engine", "")
+                } catch (x: Exception) {
+                    ""
+                }
+        return e.takeIf { it == "quickjs" || it == "hermes" }
+    }
+
+    /**
+     * Devuelve el fingerprint `build` (8 chars) si todo verifica. `requireEngine` (release): el
+     * manifiesto debe declarar `engine` — "quickjs"/"hermes" — y con hermes los .hbc del par deben
+     * estar declarados (bytecode declarado, no presente = build incompleto).
+     */
     fun verify(
             manifestJson: String,
             expectedDlAbi: Int,
             assetNames: List<String>,
+            requireEngine: Boolean = false,
             readFile: (String) -> ByteArray?
     ): String {
         val m =
@@ -38,13 +55,29 @@ object ElurManifest {
                     "dlAbi del manifiesto ($dlAbi) != decoder del host ($expectedDlAbi)"
             )
         }
-        val files = m.optJSONObject("files")
-                ?: throw ManifestException("manifiesto sin 'files'")
+        if (requireEngine) {
+            val eng =
+                    engineOf(manifestJson)
+                            ?: throw ManifestException("manifiesto sin engine declarado")
+            if (eng == "hermes") {
+                val fs = m.optJSONObject("files")
+                for (b in listOf("elurSignals.hbc", "elurApp.hbc")) {
+                    if (fs?.optJSONObject(b) == null) {
+                        throw ManifestException("engine=hermes pero '$b' no declarado")
+                    }
+                }
+            }
+        }
+        val files = m.optJSONObject("files") ?: throw ManifestException("manifiesto sin 'files'")
         for (name in assetNames) {
-            val entry = files.optJSONObject(name)
-                    ?: throw ManifestException("asset '$name' no declarado en el manifiesto")
-            val bytes = readFile(name)
-                    ?: throw ManifestException("asset '$name' declarado pero no legible")
+            val entry =
+                    files.optJSONObject(name)
+                            ?: throw ManifestException(
+                                    "asset '$name' no declarado en el manifiesto"
+                            )
+            val bytes =
+                    readFile(name)
+                            ?: throw ManifestException("asset '$name' declarado pero no legible")
             val sha = sha256Hex(bytes)
             val declared = entry.optString("sha256")
             if (sha != declared) {

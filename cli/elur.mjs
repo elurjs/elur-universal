@@ -53,7 +53,18 @@ const appEntry = args.includes("--app")
 // V16: --require-hbc → un fallo de gen-hbc aborta el build (release);
 // sin él se sigue con fallback a source JS PERO se borran los .hbc
 // stale — un APK nunca mezcla bytecode de un build anterior.
-const requireHbc = args.includes("--require-hbc");
+// ADR-0083: --release exige --engine <quickjs|hermes> (el manifiesto lo
+// declara y el host lo ejecuta — sin declaración release no arranca) e
+// implica --require-hbc cuando el engine declarado es hermes.
+const isRelease = args.includes("--release");
+const engineArg = args.includes("--engine")
+    ? args[args.indexOf("--engine") + 1]
+    : null;
+if (isRelease && engineArg !== "quickjs" && engineArg !== "hermes") {
+    console.error(`[elur] --release requiere --engine quickjs|hermes (engine declarado)`);
+    process.exit(1);
+}
+const requireHbc = args.includes("--require-hbc") || (isRelease && engineArg === "hermes");
 
 if (target === "web") {
     const dist = join(root, "targets/web/dist");
@@ -129,11 +140,15 @@ if (target === "web") {
 
     // 5. Manifiesto de la combinación declarada (V16): versiones +
     //    sha256 de cada asset — un checkout limpio debe reproducirlo.
-    run("bun", "cli/gen-manifest.mjs", "--dir", assets);
+    run("bun", "cli/gen-manifest.mjs", "--dir", assets,
+        ...(engineArg ? ["--engine", engineArg] : []));
 
-    // 6. opcional: compilar el APK
+    // 6. opcional: compilar el APK (ADR-0083: release = assembleRelease
+    //    firmado debug — perfil medible; la firma de distribución es del
+    //    publisher)
     if (withApk) {
-        execSync("./gradlew assembleDebug", { cwd: join(root, "targets/android"), stdio: "inherit" });
+        execSync(`./gradlew ${isRelease ? "assembleRelease" : "assembleDebug"}`,
+            { cwd: join(root, "targets/android"), stdio: "inherit" });
     }
 } else {
     console.error(`[elur] target desconocido: ${target} (web|android)`);

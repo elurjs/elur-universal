@@ -40,6 +40,8 @@ Package manager: **bun** (npm falla aquí — bug de arborist con peers de vites
 bun install
 bun run typecheck      # tsc --noEmit
 bun run test           # vitest (¡`bun test` invoca el runner propio de Bun y se cuelga!)
+bun run test -- tests/unit/test-x.test.ts    # por archivo/carpeta — forma habitual
+bun run test -- --maxWorkers=2               # suite completa con pool acotado
 bun run test:parity    # tests/parity + tests/stress en QuickJS-ng real (qjs)
 bun run gen:all        # signals + bundles → ES5 → HBC 99 (generated/)
 bun run gen:es5        # Babel preset-env (ie 11) sobre generated/*.js
@@ -48,6 +50,16 @@ bun run gen:bundle     # genérico: bun cli/gen-bundle.mjs <entry> <out> --expos
 bun run build:web      # elur build --target web → targets/web/dist/
 bun run build:android  # elur build --target android --apk → assets + APK
 ```
+
+No corras la suite de vitest entera en una sola pasada sin limitar workers:
+los forks + los tests que levantan servidores SSR reales
+(`test-kit-ssr-*`, `test-ssr-live`, `test-semantics`,
+`test-parity-harness` — estos últimos corren ~2 min cada uno) saturan la
+máquina y los workers expiran con timeouts espurios que no son
+regresiones. Corre el archivo que tocaste
+(`bun run test -- tests/unit/test-x.test.ts`) o la suite con
+`--maxWorkers=2`. Si un archivo SSR falla solo bajo paralelismo,
+re-córrelo aislado antes de darlo por roto.
 
 `QJS_BIN` env apunta al binario qjs; por defecto busca `../quickjs-ng/build/qjs`
 (el clone de referencia upstream v0.16.2, compilar con `cmake -B build &&
