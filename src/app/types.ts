@@ -75,9 +75,11 @@ export interface HostServices {
      *    app consulta capability antes de usarlo. Nunca null implícito.
      * La verificación corre vía handshake del canal de control
      * (`__elur_module_ctl`) — un host sin ctl no puede probar módulos y
-     * los required fallan cerrados. Web no tiene registry: required
-     * rechaza el mount igual que en embedded y optional entrega el
-     * sentinel `unavailable`.
+     * los required fallan cerrados. En web el handshake es local
+     * (ADR-0082): los módulos con `def.fallback.web` registran su
+     * variante JS vía `registerWebModule` al importarse; presente →
+     * handle real, ausente o excluido por `platforms` → sentinel
+     * (optional) o `module_not_found` (required).
      */
     modules?: {
         required?: NativeModuleDef[];

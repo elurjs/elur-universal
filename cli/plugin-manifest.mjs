@@ -103,11 +103,12 @@ async function cmdManifest() {
     }
     const def = await pickDef(defFile);
     const pkg = opt("--pkg") ?? `@elurjs/${def.name.replace(/^elur\./, "")}`;
-    const web = opt("--web");
-    const manifest = defToPluginManifest(def, {
-        name: pkg,
-        fallback: web ? { web } : undefined,
-    });
+    if (opt("--web")) {
+        console.warn(
+            "[plugin] --web obsoleto: declarar fallback.web en el def " +
+            "(ADR-0082 — el def es la fuente de autoría)");
+    }
+    const manifest = defToPluginManifest(def, { name: pkg });
     const out = opt("--out") ?? join(dirname(resolve(defFile)), "elur.plugin.json");
     writeFileSync(out, JSON.stringify(manifest, null, 4) + "\n");
     console.log(`[plugin] ${out} ← ${defFile} (${def.name}@${def.version})`);
@@ -205,10 +206,27 @@ async function cmdSync() {
             console.error(`[plugin] DERIVA ${mPath} ↔ ${hit.name}:`);
             for (const d of drift) console.error(`  - ${d}`);
         }
-        // §14.1: plataforma declarada → carpeta <pkg>/<platform> con su
-        // binding. Módulos internos del framework tienen el binding en
-        // targets/<p>/ — warning, no fallo, hasta que viajen empaquetados.
+        // §14.1 + ADR-0082: plataforma declarada → binding presente en
+        // el paquete. Nativas = carpeta <pkg>/<platform>; "web" =
+        // fichero `fallback.web` auto-registrable. Módulos internos del
+        // framework tienen el binding en targets/<p>/ — warning, no
+        // fallo, hasta que viajen empaquetados.
         for (const p of manifest.platforms) {
+            if (p === "web") {
+                const web = manifest.fallback?.web;
+                if (!web) {
+                    bad++;
+                    console.error(
+                        `[plugin] ${mPath}: 'web' en platforms sin ` +
+                        `fallback.web — declarar la variante en el def`);
+                } else if (!existsSync(join(dir, web))) {
+                    bad++;
+                    console.error(
+                        `[plugin] ${mPath}: fallback.web '${web}' ` +
+                        `no existe en ${dir}`);
+                }
+                continue;
+            }
             if (!existsSync(join(dir, p))) {
                 console.warn(
                     `[plugin] ${mPath}: plataforma '${p}' sin carpeta ` +

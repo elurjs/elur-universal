@@ -92,10 +92,18 @@ assert(dup["x.a"] === undefined && dup["x.b"] === undefined,
 assert(Object.keys(checkDuplicateCapabilities([{ name: "n", capabilities: [] }])).length === 0,
     "sin duplicadas → {}");
 
-// fallback web viaja
-var mw = defToPluginManifest(cameraDef,
-    { name: "@elurjs/camera", fallback: { web: "./camera.web.js" } });
+// fallback web viaja desde el def (ADR-0082 — fuente de verdad)
+var camDefWeb = {
+    name: "elur.camera", abiVersion: NATIVE_ABI_VERSION, version: "1.0.0",
+    capabilities: ["elur.camera"], platforms: ["android", "web"],
+    commands: { take: { input: {}, output: {} } },
+    fallback: { web: "./camera.web.js" },
+};
+var mw = defToPluginManifest(camDefWeb, { name: "@elurjs/camera" });
 assert(mw.fallback.web === "./camera.web.js", "fallback.web en manifest");
+mw.fallback = { web: "./otro.js" };
+assert(verifyPluginManifest(mw, camDefWeb).length > 0,
+    "deriva de fallback.web detectada");
 
 // determinismo — generar dos veces da el mismo JSON
 assert(JSON.stringify(defToPluginManifest(cameraDef, { name: "@elurjs/camera" })) ===

@@ -83,18 +83,41 @@ describe("defToPluginManifest", () => {
             .toThrow(/capabilities/);
     });
 
-    it("fallback web viaja al manifest", () => {
-        const m = defToPluginManifest(cameraDef, {
-            name: "@elurjs/camera",
+    it("fallback web del def viaja al manifest", () => {
+        const def = {
+            ...cameraDef, platforms: ["android", "web"],
             fallback: { web: "./camera.web.js" },
-        });
+        };
+        const m = defToPluginManifest(def, { name: "@elurjs/camera" });
         expect(m.fallback).toEqual({ web: "./camera.web.js" });
+        expect(m.platforms).toEqual(["android", "web"]);
+        expect(verifyPluginManifest(m, def)).toEqual([]);
+    });
+
+    it("fallback.web sin 'web' en platforms es error del def", () => {
+        expect(() => defToPluginManifest({
+            ...cameraDef, platforms: ["android"],
+            fallback: { web: "./camera.web.js" },
+        }, { name: "@elurjs/camera" })).toThrow(/platforms/);
+    });
+
+    it("deriva de fallback.web se detecta", () => {
+        const def = {
+            ...cameraDef, platforms: ["android", "web"],
+            fallback: { web: "./camera.web.js" },
+        };
+        const m = defToPluginManifest(def, { name: "@elurjs/camera" });
+        m.fallback = { web: "./otro.js" };
+        expect(verifyPluginManifest(m, def)).toEqual([
+            expect.stringContaining("fallback.web"),
+        ]);
     });
 
     it("i18nModuleDef genera manifest válido y en sync", () => {
         const m = defToPluginManifest(i18nModuleDef, { name: "@elurjs/i18n" });
         expect(m.moduleName).toBe("i18n");
-        expect(m.platforms).toEqual(["android"]);
+        expect(m.platforms).toEqual(["android", "web"]);
+        expect(m.fallback).toEqual({ web: "./src/web.ts" });
         expect(m.exports.commands).toEqual(["info"]);
         expect(verifyPluginManifest(m, i18nModuleDef)).toEqual([]);
         expect(checkPluginManifestShape(m)).toEqual([]);

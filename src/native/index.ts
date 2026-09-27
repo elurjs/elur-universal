@@ -14,3 +14,10 @@ export {
     specTypeToTs,
 } from "./codegen";
 export type { MockReply, ModuleMock } from "./codegen";
+export {
+    createWebModuleRuntime,
+    registerWebModule,
+    registeredWebModules,
+    unregisterWebModule,
+} from "./webModule";
+export type { WebModule, WebModuleReply } from "./webModule";

@@ -26,12 +26,12 @@ function sameList(a: string[], b: string[]): boolean {
 /**
  * Genera el manifest del def (D-A: el literal TS es la fuente — el JSON
  * es consumo de tooling). `opts.name` es el paquete ("@elurjs/camera");
- * `platforms`/`fallback` declaran bindings presentes en el paquete —
- * por defecto `platforms` = `def.platforms` o todas las conocidas.
+ * `platforms`/`fallback` salen del def — `platforms` por defecto es
+ * todas las conocidas.
  */
 export function defToPluginManifest(
     def: NativeModuleDef,
-    opts: { name: string; fallback?: { web?: string } },
+    opts: { name: string },
 ): PluginManifest {
     defineNativeModule(def); // fail-loud — un def inválido no se emite
     const manifest: PluginManifest = {
@@ -51,7 +51,7 @@ export function defToPluginManifest(
     };
     const perms = (def.permissions ?? []).map((p) => p.id).sort();
     if (perms.length) manifest.permissions = perms;
-    if (opts.fallback) manifest.fallback = opts.fallback;
+    if (def.fallback) manifest.fallback = def.fallback;
     return manifest;
 }
 
@@ -65,10 +65,7 @@ export function verifyPluginManifest(
     def: NativeModuleDef,
 ): string[] {
     const drift: string[] = [];
-    const expect = defToPluginManifest(def, {
-        name: manifest.name,
-        fallback: manifest.fallback,
-    });
+    const expect = defToPluginManifest(def, { name: manifest.name });
     if (!manifest.name) drift.push("name ausente (paquete requerido)");
     if (manifest.moduleName !== expect.moduleName) {
         drift.push(`moduleName ${manifest.moduleName} != ${expect.moduleName}`);
@@ -97,6 +94,11 @@ export function verifyPluginManifest(
     if (!sameList(gotPerms, wantPerms)) {
         drift.push(
             `permissions [${gotPerms.join(",")}] != [${wantPerms.join(",")}]`);
+    }
+    if ((manifest.fallback?.web ?? null) !== (expect.fallback?.web ?? null)) {
+        drift.push(
+            `fallback.web ${manifest.fallback?.web ?? "(ausente)"} != ` +
+            `${expect.fallback?.web ?? "(ausente)"}`);
     }
     return drift;
 }
@@ -131,6 +133,13 @@ export function checkPluginManifestShape(manifest: unknown): string[] {
     } else {
         for (const f of ["commands", "hostObjects", "platformViews", "sharedMemory", "types"] as const) {
             if (!Array.isArray(ex[f])) errs.push(`exports.${f}[] requerido`);
+        }
+    }
+    if (m.fallback !== undefined) {
+        const fb = m.fallback;
+        if (!fb || typeof fb !== "object" ||
+            typeof fb.web !== "string" || !fb.web) {
+            errs.push("fallback.web debe ser ruta de entrada no vacía");
         }
     }
     return errs;

@@ -9,8 +9,9 @@ import {
 } from "../backends/web";
 import { createWebHistoryAdapter } from "../adapters/web-history";
 import { createScreenHost } from "../router/screen-host";
-import { defineNativeModule, moduleError } from "../native/module";
-import type { ModuleEntry } from "../native/module";
+import { moduleError } from "../native/module";
+import type { ModuleEntry, ModuleRuntime } from "../native/module";
+import { createWebModuleRuntime } from "../native/webModule";
 import type { AppDefinition, HostServices, MountHandle } from "./types";
 
 /** Servicios web: HostServices + ganchos específicos del target DOM. */
@@ -34,30 +35,24 @@ export async function mountWebApp(
 ): Promise<WebMountHandle> {
     const handlers: Record<string, (e?: unknown) => void> = app.handlers;
 
-    // ADR-0076 §8.3: web no tiene registry de módulos — la negociación
-    // aplica igual: required declarado aborta el mount (module_not_found)
-    // y optional entrega el sentinel `unavailable`, nunca null implícito.
+    // ADR-0076 §8.3 + ADR-0082: web tiene registry de variantes —
+    // registerWebModule al importar `fallback.web` del paquete. La
+    // negociación es la misma que en host embebido: required sin impl
+    // registrada (o excluido por `platforms`) aborta con
+    // module_not_found; optional entrega el sentinel `unavailable`,
+    // nunca null implícito.
     const modules: Record<string, ModuleEntry> = {};
+    let moduleRuntime: ModuleRuntime | null = null;
     if (services.modules) {
-        const missing: string[] = [];
-        for (const def of services.modules.required ?? []) {
-            defineNativeModule(def);
-            missing.push(def.name);
-            modules[def.name] = {
-                status: "unavailable", reason: "capability", name: def.name,
-            };
-        }
-        for (const def of services.modules.optional ?? []) {
-            defineNativeModule(def);
-            modules[def.name] = {
-                status: "unavailable", reason: "capability", name: def.name,
-            };
-        }
-        if (missing.length) {
+        moduleRuntime = createWebModuleRuntime();
+        const neg = await moduleRuntime.negotiate(services.modules);
+        for (const k in neg.handles) modules[k] = neg.handles[k];
+        if (!neg.ok) {
+            moduleRuntime.reset();
             throw moduleError(
                 "module_not_found",
-                "[native] módulos requeridos sin registry en web: " +
-                missing.join(","));
+                "[native] módulos requeridos sin variante web: " +
+                neg.missing.join(","));
         }
     }
 
@@ -112,7 +107,11 @@ export async function mountWebApp(
             screenHost: host,
             ready: Promise.resolve(),
             modules,
-            dispose() { adapter.dispose(); host.dispose(); },
+            dispose() {
+                adapter.dispose();
+                host.dispose();
+                moduleRuntime?.reset();
+            },
         };
     }
 
@@ -128,7 +127,7 @@ export async function mountWebApp(
         screenHost: null,
         ready: Promise.resolve(),
         modules,
-        dispose() { },
+        dispose() { moduleRuntime?.reset(); },
     };
 }
 

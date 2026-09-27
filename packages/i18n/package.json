@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./host": "./src/host.ts",
+    "./web": "./src/web.ts",
     "./package.json": "./package.json"
   }
 }

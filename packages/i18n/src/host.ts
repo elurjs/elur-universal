@@ -30,9 +30,11 @@ export const i18nModuleDef: NativeModuleDef = {
     abiVersion: NATIVE_ABI_VERSION,
     version: "1.0.0",
     capabilities: ["i18n-host-info"],
-    // Binding host solo existe en Android (android/ en este paquete) —
-    // declarado explícito; otra plataforma se añade al implementarla.
-    platforms: ["android"],
+    // Android vía binding nativo (android/ en este paquete); web vía
+    // la variante JS src/web.ts (ADR-0082) — auto-registrada al
+    // importar "@elurjs/i18n/web".
+    platforms: ["android", "web"],
+    fallback: { web: "./src/web.ts" },
     commands: {
         info: {
             input: {},

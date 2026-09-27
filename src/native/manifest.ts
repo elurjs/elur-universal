@@ -160,6 +160,12 @@ export type NativeModuleDef = {
      *  `capabilities` con "elur.shared-memory". No es una primitiva de
      *  UI — es estado compartido entre contextos (§6.4). */
     sharedMemory?: Record<string, SharedRegionDecl>;
+
+    /** Variantes por plataforma sin binding nativo (D-F, ADR-0082).
+     *  `web` = entrada del paquete que auto-registra la impl JS
+     *  (`registerWebModule`) al importarse — `plugin sync` verifica
+     *  que el fichero existe. Requiere "web" en `platforms`. */
+    fallback?: { web?: string };
 };
 
 // defineNativeModule + createModuleRuntime (el runtime de comandos/

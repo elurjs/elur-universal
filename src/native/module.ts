@@ -183,6 +183,20 @@ export function defineNativeModule(def: NativeModuleDef): NativeModuleDef {
             }
         }
     }
+    if (def.fallback !== undefined) {
+        const fb = def.fallback;
+        if (!fb || typeof fb !== "object" ||
+            typeof fb.web !== "string" || !fb.web) {
+            throw new Error(
+                "[native] " + def.name + ".fallback.web debe ser " +
+                "ruta de entrada no vacía (ADR-0082)");
+        }
+        if (def.platforms && def.platforms.indexOf("web") < 0) {
+            throw new Error(
+                "[native] " + def.name + " declara fallback.web sin " +
+                "'web' en platforms — la variante sería inalcanzable");
+        }
+    }
     checkSerializable(def.name, def, []);
     if (def.sharedMemory) {
         if (def.capabilities.indexOf(SHARED_MEMORY_CAPABILITY) < 0) {

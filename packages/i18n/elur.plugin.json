@@ -4,7 +4,8 @@
     "abiVersion": 4,
     "version": "1.0.0",
     "platforms": [
-        "android"
+        "android",
+        "web"
     ],
     "capabilities": [
         "i18n-host-info"
@@ -17,5 +18,8 @@
         "platformViews": [],
         "sharedMemory": [],
         "types": []
+    },
+    "fallback": {
+        "web": "./src/web.ts"
     }
 }
