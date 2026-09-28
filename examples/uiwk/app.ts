@@ -41,23 +41,32 @@ const drive = worklet(
 );
 
 let handle: AnimationHandle | undefined;
-let tickTimer: ReturnType<typeof setInterval> | undefined;
+// Heartbeat del JsThread (embebido no tiene setInterval): un worklet
+// sin binds compositor corre en el MainThreadRunner por frame — se
+// congela durante el busy-wait, que es lo que `ticks` evidencia.
+const heartbeat = worklet(() => { ticks.value++; }, { signals: { ticks } });
+let heartbeatStarted = false;
 
 const startAnim = () => {
     handle?.cancel();
     status.value = "running";
-    handle = animate(drive, {
+    const h = animate(drive, {
         duration: 1500,
         iterations: -1,
         direction: "alternate",
         easing: "linear",
     });
-    handle?.finished.then(
-        () => { status.value = "done"; },
-        () => { status.value = "cancelled"; },
+    handle = h;
+    // Guard por identidad: el "cancelled" del handle viejo llega async
+    // (tombstone) y no debe pisar el estado del handle nuevo.
+    h?.finished.then(
+        () => { if (handle === h) status.value = "done"; },
+        () => { if (handle === h) status.value = "cancelled"; },
     );
-    if (tickTimer === undefined) {
-        tickTimer = setInterval(() => { ticks.value++; }, 100);
+    if (!heartbeatStarted) {
+        heartbeatStarted = true;
+        animate(heartbeat, { duration: 16, iterations: -1 })?.finished.then(
+            () => { }, () => { });
     }
 };
 

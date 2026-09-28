@@ -190,6 +190,27 @@ worklet(function (t) {
 console.warn = origWarn;
 assert(warned === "", "locals con .value no disparan warn: " + warned);
 
+// ── __src estático (ADR-0088): el spec usa el src extraído en build,
+// no fn.toString() — bajo Hermes toString devuelve "[bytecode]" y el
+// canal UI seguiría sin src. El __src lleva cuerpo distinto del fn
+// real a propósito: el spec debe llevar el __src, no el closure.
+var s9 = signal(0);
+var res9 = ui(["<text style=", ">s</text>"], { opacity: s9 });
+var rec9 = createReconciler({
+    ir: res9.document, signals: res9.signals, emit: function () { },
+});
+var wkStatic = worklet(function (t) { s9.value = t; }, {
+    signals: { s9: s9 },
+    __src: "(t) => { s9.value = t * 3; }",
+});
+runner.animate(wkStatic, { duration: 100 });
+var specStatic = JSON.parse(started[started.length - 1]);
+assert(specStatic.src === "(t) => { s9.value = t * 3; }",
+    "spec.src proviene de __src, no de fn.toString()");
+assert(specStatic.src.indexOf("bytecode") === -1,
+    "src serializable bajo motores sin fuente");
+runner.onResult({ id: specStatic.id, status: "done", finals: {} });
+
 // ── dispose: reset nativo + pending rechazados ──
 var s4 = signal(0);
 var res4 = ui(["<text style=", ">y</text>"], { rotate: s4 });

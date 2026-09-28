@@ -15,6 +15,7 @@
 import { writeFileSync, readFileSync, mkdirSync, rmSync } from "node:fs";
 import { resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
+import { injectWorkletSrc } from "./gen-worklet-src.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
@@ -58,8 +59,20 @@ if (stderr.trim()) console.error("[gen-bundle] bun stderr:", stderr);
 
 const code = readFileSync(tmpOut, "utf-8");
 
+// 1.5 Worklets (ADR-0088): extrae el src literal de cada
+// `worklet(fnLit, opts)` del bundle emitido → `__src` en opts, y
+// valida las capturas declaradas en build. fn.toString() no existe
+// bajo Hermes (→"[bytecode]") — este es el único camino que deja el
+// spec serializable allí.
+const wk = injectWorkletSrc(code, basename(out));
+let output = wk.code;
+if (wk.extracted || wk.skipped) {
+    console.log(`[gen-bundle] worklet-src: ${wk.extracted} extraídos` +
+        (wk.skipped ? `, ${wk.skipped} sin literal (skip)` : ""));
+}
+
 // 2. Externals → globalThis
-let output = code
+output = output
     .replace(
         /var __require = import\.meta\.require;/g,
         `var __require = function(name) { return ${signalsShim}; };`,

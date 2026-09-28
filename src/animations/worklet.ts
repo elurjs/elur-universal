@@ -1,13 +1,16 @@
 // Capa 6 — Worklets (ADR-0025, doc maestro §6.1/§6.3.3)
-// Modelo Reanimated: una función serializable (fn.toString()) con
-// captura EXPLÍCITA de signals — sin plugin babel de closure en v1.
-// El mismo Worklet corre en cualquier WorkletRunner: MainThreadRunner
-// (v1, todas las plataformas) o UIThreadRunner (mini-contexto QuickJS-ng
-// en el hilo UI — fase nativa). La semántica no cambia con el runner.
+// Modelo Reanimated: una función serializable con captura EXPLÍCITA de
+// signals — sin plugin babel de closure en v1. El mismo Worklet corre
+// en cualquier WorkletRunner: MainThreadRunner (v1, todas las
+// plataformas) o UIThreadRunner (mini-contexto QuickJS-ng en el hilo
+// UI — fase nativa). La semántica no cambia con el runner.
 //
 // Regla del doc: el worklet solo puede tocar signals declarados en
-// `signals` + APIs worklet-safe. En v1 la restricción es por contrato;
-// la validación estática llega con el linter de Capa 7.
+// `signals` + APIs worklet-safe. La validación corre en dos tiempos:
+// diagnóstico en runtime (worklet()/toWorkletSpec) y extracción
+// estática del src en build (ADR-0088) — el toolchain escribe el src
+// literal en `opts.__src`, única vía donde fn.toString() no existe
+// (Hermes: toString → "[bytecode]").
 
 import type { Signal } from "@elurjs/core/signals";
 import { emitCaptureWarning, validateWorkletSrc } from "./captureCheck";
@@ -53,9 +56,17 @@ export type WorkletSpec = {
 
 export function worklet(
     fn: WorkletFn,
-    opts: { signals?: Record<string, Signal<unknown>> } = {},
+    opts: {
+        signals?: Record<string, Signal<unknown>>;
+        /** Src estático inyectado por el toolchain en build (ADR-0088).
+         *  Precede a fn.toString(): en Hermes la fuente no existe en
+         *  runtime (toString → "[bytecode]") y este es el único camino
+         *  donde el spec sigue siendo serializable. No escribir a mano:
+         *  el valor lo extrae gen-bundle del literal de `fn`. */
+        __src?: string;
+    } = {},
 ): Worklet {
-    const src = Function.prototype.toString.call(fn);
+    const src = opts.__src ?? Function.prototype.toString.call(fn);
     const signals = opts.signals ?? {};
     // Captura explícita (ADR-0025 §capturas): el src solo puede tocar
     // las signals declaradas — una captura implícita no existe en el
