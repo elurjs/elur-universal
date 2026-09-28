@@ -321,7 +321,9 @@ describe("R3.4 — contrato de APIs del runtime embebido", () => {
         // ADR-0041: `engine` es la declaración de identidad del host —
         // parte del contrato declarado desde V15.
         // ADR-0054: `supportsNativeList` declara la cap "native-list".
-        const declared = new Set(["flushOps", "flushBinary", "flush", "requestFrame", "engine", "supportsNativeList"]);
+        // ADR-0087: `uiWorklet*` es el canal lateral del contexto UI.
+        const declared = new Set(["flushOps", "flushBinary", "flush", "requestFrame", "engine", "supportsNativeList",
+            "uiWorkletStart", "uiWorkletCancel", "uiWorkletSyncSignal", "uiWorkletReset"]);
         const inner = makeBridge();
         const strict = new Proxy(inner, {
             get(t, p) {
@@ -386,6 +388,7 @@ describe("R7.3 — superficie de versiones del runtime", () => {
             flushOps: false,
             requestFrame: false,
             nativeList: false,
+            uiWorklet: false,
         });
     });
 
