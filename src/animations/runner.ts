@@ -20,6 +20,7 @@ import type { Signal } from "@elurjs/core/signals";
 import type { Worklet, WorkletTiming } from "./worklet";
 import { signalNameOf } from "../ir/signal-names";
 import type { WorkletSpec } from "./worklet";
+import { emitCaptureWarning, validateWorkletSrc } from "./captureCheck";
 
 /** Frame source one-shot: la plataforma llama `cb(nowMs)` en el próximo frame. */
 export type FrameSource = (cb: (now: number) => void) => void;
@@ -294,6 +295,16 @@ export function withSpring(
 
 /** Forma serializable del worklet (para runners remotos — ADR-0025). */
 export function toWorkletSpec(wk: Worklet, timing?: WorkletTiming): WorkletSpec {
+    // Re-validación pre-wire (ADR-0025 §capturas): un Worklet armado a
+    // mano sin worklet() no pasó por el check del constructor — el spec
+    // que cruza al contexto remoto emite el diagnóstico igual.
+    const { missing } = validateWorkletSrc(wk.src, Object.keys(wk.signals));
+    if (missing.length) {
+        emitCaptureWarning(
+            `[elur] worklet captura signals no declaradas: ${missing.join(", ")} ` +
+            `— en el contexto remoto serán undefined`,
+        );
+    }
     const capture: Record<string, string> = {};
     for (const local of Object.keys(wk.signals)) {
         capture[local] = signalNameOf(wk.signals[local]) ?? local;

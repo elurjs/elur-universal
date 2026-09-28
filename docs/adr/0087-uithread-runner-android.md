@@ -52,6 +52,20 @@ bundles distintos (paridad) — un `Map` de módulo partiría el contrato.
 - `binds`: del registry — solo props `UI_STYLE_KEYS`.
 - `values`: snapshot main→UI en el momento del registro.
 
+**Validación de captura** (`animations/captureCheck.ts`): el contrato
+exige captura explícita — un identificador `X.value` en el `src` que no
+está en `signals:{}` sería `undefined` en el contexto remoto (NaN
+silencioso). El validador escanea el `src` por refs `X.value` sin AST,
+excluye params y locales (`var/let/const/function`), y emite
+diagnóstico por consola en dos puntos: `worklet()` (construcción) y
+`toWorkletSpec()` (último punto antes del wire — cubre `Worklet`s
+armados a mano). Es diagnóstico, no rechazo: la captura por closure era
+legal en v1 y romperla es breaking. Limitación de motor: Hermes no
+conserva la fuente de las funciones (`fn.toString()` → `[bytecode]`),
+así que el escaneo queda inerte allí — coherente con que el bridge
+Hermes no declara `uiWorklet`. La validación estática real queda para
+el linter de Capa 7 (ADR-0025).
+
 **Contexto UI**: el prelude evalúa `src` con proxies `Object.defineProperty(
 value)` por nombre local → `__uiwkGet/__uiwkSet` C++ → mapa plano
 nombre→valor compartido (igual que la Signal única en el contexto

@@ -10,6 +10,7 @@
 // la validación estática llega con el linter de Capa 7.
 
 import type { Signal } from "@elurjs/core/signals";
+import { emitCaptureWarning, validateWorkletSrc } from "./captureCheck";
 
 /** Timing del driver por frame — espejo JSON-compatible de WAAPI. */
 export type WorkletTiming = {
@@ -54,12 +55,21 @@ export function worklet(
     fn: WorkletFn,
     opts: { signals?: Record<string, Signal<unknown>> } = {},
 ): Worklet {
-    return {
-        __isWorklet: true,
-        src: Function.prototype.toString.call(fn),
-        signals: opts.signals ?? {},
-        fn,
-    };
+    const src = Function.prototype.toString.call(fn);
+    const signals = opts.signals ?? {};
+    // Captura explícita (ADR-0025 §capturas): el src solo puede tocar
+    // las signals declaradas — una captura implícita no existe en el
+    // contexto remoto (worklet → undefined → NaN silencioso). La
+    // validación emite el diagnóstico al construir el objeto; no se
+    // rechaza porque la captura por closure era legal en v1.
+    const { missing } = validateWorkletSrc(src, Object.keys(signals));
+    if (missing.length) {
+        emitCaptureWarning(
+            `[elur] worklet captura signals no declaradas: ${missing.join(", ")} ` +
+            `— en el contexto UI serán undefined; decláralas en signals:{}`,
+        );
+    }
+    return { __isWorklet: true, src, signals, fn };
 }
 
 export function isWorklet(v: unknown): v is Worklet {

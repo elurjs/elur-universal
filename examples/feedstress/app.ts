@@ -120,7 +120,7 @@ const pump = worklet(
             updates.value += 3;
         }
     },
-    { signals: {} },
+    { signals: { barW, fps, liveOn, visible, updates } },
 );
 // animate() se dispara en el primer mount de feedScreen: el runner lo
 // instala el composition root (createEmbeddedHost / rAF lazy en web) y

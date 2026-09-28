@@ -37,7 +37,7 @@ var fallback = createMainThreadRunner(requestFrame);
 
 // ── Elegibilidad: sin binds compositor → fallback, nada cruza ──
 var s1 = signal(0);
-var wk1 = worklet(function (t) { s1.value = t; }, { signals: { s: s1 } });
+var wk1 = worklet(function (t) { s1.value = t; }, { signals: { s1: s1 } });
 var runner = createUiThreadRunner(fakeBridge, fallback);
 runner.animate(wk1, { duration: 100, easing: "linear" });
 assert(started.length === 0, "worklet sin binds no cruza al contexto UI");
@@ -67,12 +67,12 @@ assert(uiBindCollect([sigName])[sigName][0][0] === viewId &&
     "bind = [viewId,opacity]");
 
 // ── Elegible: el runner serializa el spec completo ──
-var wk2 = worklet(function (t) { s2.value = t; }, { signals: { s: s2 } });
+var wk2 = worklet(function (t) { s2.value = t; }, { signals: { s2: s2 } });
 var h = runner.animate(wk2, { duration: 200 });
 assert(started.length === 1, "worklet elegible cruzó al contexto UI");
 var spec = JSON.parse(started[0]);
 assert(typeof spec.id === "string" && spec.id.indexOf("uiwk-") === 0, "id emitido");
-assert(spec.capture.s === sigName, "capture local→registry name");
+assert(spec.capture.s2 === sigName, "capture local→registry name");
 assert(spec.binds[sigName][0][1] === "opacity", "binds en el spec");
 assert(spec.values[sigName] === 0.25, "values siembra el valor actual");
 assert(spec.timing.duration === 200, "timing serializado");
@@ -91,7 +91,7 @@ var rec3 = createReconciler({
     ir: res3.document, signals: res3.signals, emit: function () { },
 });
 var n3 = Object.keys(res3.signals)[0];
-var wk3 = worklet(function (t) { s3.value = t; }, { signals: { s: s3 } });
+var wk3 = worklet(function (t) { s3.value = t; }, { signals: { s3: s3 } });
 var h3 = runner.animate(wk3);
 h3.finished.then(
     function () { throw new Error("cancel resolvió"); },
@@ -141,12 +141,12 @@ var rec7 = createReconciler({
     ir: res7.document, signals: res7.signals, emit: function () { },
 });
 var n7 = Object.keys(res7.signals)[0];
-var wkS = worklet(function (y) { s7.value = -y * 0.5; }, { signals: { s: s7 } });
+var wkS = worklet(function (y) { s7.value = -y * 0.5; }, { signals: { s7: s7 } });
 uiScrollAdd(42, wkS);
 var specS = JSON.parse(started[started.length - 1]);
 assert(specS.kind === "scroll", "spec kind:scroll");
 assert(specS.scroll === "__scroll_42", "signal __scroll_<nodeId>");
-assert(specS.capture.s === n7, "capture scroll-worklet");
+assert(specS.capture.s7 === n7, "capture scroll-worklet");
 assert(specS.binds[n7][0][1] === "translateY", "binds scroll-worklet");
 uiScrollDrop(42);
 assert(cancelled[cancelled.length - 1] === specS.id,
@@ -157,11 +157,38 @@ var res8 = ui(["<text style=", ">v</text>"], { color: s8 });
 var rec8 = createReconciler({
     ir: res8.document, signals: res8.signals, emit: function () { },
 });
-var wkS2 = worklet(function (y) { s8.value = y; }, { signals: { s: s8 } });
+var wkS2 = worklet(function (y) { s8.value = y; }, { signals: { s8: s8 } });
 var nStart = started.length;
 uiScrollAdd(77, wkS2);
 assert(started.length === nStart, "scrollFx sin binds no cruza");
 uiScrollDrop(77);
+
+// ── captura validada (ADR-0025 §capturas): X.value no declarado → warn ──
+// Hermes AOT-compila: fn.toString() → "[bytecode]" → el scanner es inerte
+// (no hay src que auditar). En motores con fuente recuperable sí advierte.
+var hasFnSource =
+    String(function () { var z = { value: 1 }; return z.value; })
+        .indexOf("z.value") >= 0;
+var warned = "";
+var origWarn = console.warn;
+console.warn = function (m) { warned += String(m); };
+var sa = signal(0), sb = signal(0);
+worklet(function (t) { sa.value = t; sb.value = t; }, { signals: { s: sa } });
+console.warn = origWarn;
+if (hasFnSource) {
+    assert(warned.indexOf("sb") >= 0,
+        "warn nombró la captura implícita: " + warned);
+} else {
+    assert(warned === "", "bytecode src: scanner inerte, sin falsos: " + warned);
+}
+// locales no son capturas: var/objeto con .value dentro del cuerpo
+warned = "";
+console.warn = function (m) { warned += String(m); };
+worklet(function (t) {
+    var acc = { value: 0 }; acc.value += t; sa.value = acc.value;
+}, { signals: { sa: sa } });
+console.warn = origWarn;
+assert(warned === "", "locals con .value no disparan warn: " + warned);
 
 // ── dispose: reset nativo + pending rechazados ──
 var s4 = signal(0);
@@ -169,7 +196,7 @@ var res4 = ui(["<text style=", ">y</text>"], { rotate: s4 });
 var rec4 = createReconciler({
     ir: res4.document, signals: res4.signals, emit: function () { },
 });
-var wk4 = worklet(function (t) { s4.value = t; }, { signals: { s: s4 } });
+var wk4 = worklet(function (t) { s4.value = t; }, { signals: { s4: s4 } });
 var h4 = runner.animate(wk4);
 h4.finished.then(
     function () { throw new Error("dispose resolvió"); },
