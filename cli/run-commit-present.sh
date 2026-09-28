@@ -56,7 +56,14 @@ run_replica() {
     adb shell input tap 540 1200; sleep 0.8
     adb shell input tap 540 1200
     adb shell input keyevent KEYCODE_HOME          # dump dentro de la traza
-    sleep 8                                        # deja cerrar la traza
+
+    # Espera a que perfetto cierre la traza (pull temprano = archivo
+    # vacío). Cap de seguridad si el daemon quedó zombie.
+    local waited=0
+    while adb shell pidof perfetto 2>/dev/null | grep -q .; do
+        sleep 1; waited=$((waited+1))
+        [ "$waited" -gt 30 ] && { echo "!! rep-$rep: perfetto no cerró"; break; }
+    done
 
     # Dump chunked → metrics.json reensamblado
     adb logcat -d | grep -oE '\[metrics-host\] [0-9]+/[0-9]+ .*' | sort -V \

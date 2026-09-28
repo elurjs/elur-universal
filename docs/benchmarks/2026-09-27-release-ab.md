@@ -118,8 +118,30 @@ SF está llena — latencia de cola, no jank: missed-vsync=0).
 Metodología reproducible: `rel-qjs-metrics2.json` (dump reensamblado de
 los chunks `k/n`) + `qjs-rel-commitpresent.pftrace.gz` +
 `commit-present.txt` (offset, muestras completas) en el mismo directorio
-raw. Hermes pendiente de la misma corrida — el método ya no depende de
-nada específico de quickjs.
+raw. Desde `cli/run-commit-present.sh` + `cli/commit-present.py` la
+corrida entera es un comando.
+
+## Réplicas simétricas commit→present (n=3 por engine)
+
+`run-commit-present.sh`, charoite, release. p50/p95 ms por réplica:
+
+| Engine | rep | app frame-end | SF presented |
+|---|---|---|---|
+| quickjs | manual | 7.9 / 10.6 | 11.9 / 14.2 |
+| quickjs | 1 | 8.5 / 13.2 | 12.0 / 14.6 |
+| quickjs | 2 | 8.2 / 13.7 | 12.2 / 14.5 |
+| hermes-hbc | 1 | 10.4 / 13.7 | 12.3 / 14.8 |
+| hermes-hbc | 2 | 12.2 / 14.5 | 8.2 / 13.4 |
+| hermes-hbc | 3 | 11.9 / 14.5 | 8.3 / 11.1 |
+
+Lectura: mediana siempre <1 vsync (16.6ms) en ambos engines — el commit
+llega al frame siguiente en el caso típico. La cola SF (`sf_presented`)
+varía más entre réplicas porque la selección de upid por Buffer
+Stuffing puede invertir app/SF cuando la ventana es corta; el valor
+estable es `app_frame_end` (p50 qjs ≈8.2–8.5, hermes ≈10.4–12.2).
+Raw: `raw/2026-09-27-commit-present/` (hermes rep-1..3),
+`raw/2026-09-27-commit-present-qjs/` (quickjs rep-1..2) — cada réplica
+lleva metrics.json + trace.perfetto.gz + report.txt con muestras.
 
 Raw: `docs/benchmarks/raw/2026-09-27-release-ab/` — gfxinfo completo,
 startup.txt, meminfo.txt, energy.txt, perfetto-input-visible.txt,
