@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import com.elurjs.i18n.ElurI18nModule
+import com.elurjs.kv.ElurKvModule
 import com.facebook.soloader.SoLoader
 
 /**
@@ -245,6 +246,10 @@ class MainActivity : Activity() {
         // services.modules. Locales + tz del sistema; el formateo vive
         // en JS (perfil CLDR embebido).
         renderer.registerModule(ElurI18nModule(this))
+        // @elurjs/kv — hostObject "store" real (ADR-0079 §7.4):
+        // SharedPreferences + HandleTable; ejercita
+        // create/method/release/evento por handleId end-to-end.
+        renderer.registerModule(ElurKvModule(this))
         // U21/ADR-0075: módulo "state" — retiene el último snapshot de
         // NavState que JS empuja tras cada commit y lo devuelve por
         // getRestore cuando la activity renace con savedInstanceState.

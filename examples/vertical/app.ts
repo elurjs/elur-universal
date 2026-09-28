@@ -11,6 +11,7 @@ import { createRouter, defineRoutes, defineShells } from "../../src/router";
 import type { ScreenCtx } from "../../src/router/screen-host";
 import type { EventEnvelope } from "../../src/events";
 import type { I18n } from "../../packages/i18n/src/index";
+import type { KvStore } from "../../packages/kv/src/index";
 
 type Cat = "food" | "transport" | "other";
 type Expense = { id: number; concept: string; cents: number; cat: Cat; ts: number };
@@ -27,6 +28,35 @@ let nextId = 5;
 /** Servicio i18n publicado por el entry tras la negociación — null
  *  renderiza con las keys (el primer frame no espera al handshake). */
 export const i18nSlot = signal<I18n | null>(null);
+
+/** Store nativo del módulo kv (hostObject real, ADR-0079) — null =
+ *  capacidad ausente: la app persiste solo en nav-snapshot. */
+export const kvSlot = signal<KvStore | null>(null);
+export const kvLastChange = signal<string>("—");
+
+/** Write-through al store — fire-and-forget; el módulo es opcional. */
+function emitExpenses(next: Expense[]) {
+    expenses.value = next;
+    const s = kvSlot.value;
+    if (s) void s.set("expenses", JSON.stringify(next)).catch(() => { });
+}
+
+/** Hidratación + suscripción `changed` — el entry la invoca tras
+ *  crear el host object; false → la app queda con la semilla. */
+export async function hydrateExpensesFromKv(store: KvStore): Promise<boolean> {
+    store.onChanged((ev) => { kvLastChange.value = String(ev.key ?? "?"); });
+    try {
+        const raw = await store.get("expenses");
+        if (raw === null) return false;
+        const parsed: unknown = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return false;
+        expenses.value = parsed as Expense[];
+        nextId = expenses.value.reduce((m, e) => Math.max(m, e.id), 0) + 1;
+        return true;
+    } catch {
+        return false;
+    }
+}
 
 /** Puente de persistencia (services.state del entry): JSON-serializable. */
 export const stateBridge = {
@@ -135,9 +165,9 @@ function listScreen(ctx: ScreenCtx) {
         const c = concept.value.trim();
         const cents = Math.round(parseFloat(amount.value.replace(",", ".")) * 100);
         if (!c || !(cents > 0)) return;
-        expenses.value = [...expenses.value, {
+        emitExpenses([...expenses.value, {
             id: nextId++, concept: c, cents, cat: cat.value, ts: Date.now(),
-        }];
+        }]);
         concept.value = "";
         amount.value = "";
     };
@@ -184,6 +214,9 @@ function statsScreen(_ctx: ScreenCtx) {
             <text>${computed(() => `${t("food")}: ${byCat("food").value}`)}</text>
             <text>${computed(() => `${t("transport")}: ${byCat("transport").value}`)}</text>
             <text>${computed(() => `${t("other")}: ${byCat("other").value}`)}</text>
+            <text>${computed(() =>
+        `store: ${kvSlot.value?.backend ?? "memoria"} · last: ${kvLastChange.value}`)}
+            </text>
         </column>
     `;
 }
@@ -193,7 +226,7 @@ function expenseScreen(ctx: ScreenCtx) {
     const e = expenses.value.find((x) => x.id === id);
     const goBack = () => void ctx.router.pop();
     const del = () => {
-        expenses.value = expenses.value.filter((x) => x.id !== id);
+        emitExpenses(expenses.value.filter((x) => x.id !== id));
         void ctx.router.pop();
     };
     const concept = e?.concept ?? `#${id}`;

@@ -48,15 +48,19 @@ auditoría son snapshots fechados; este archivo refleja el estado
 - Lifecycle: cold/warm/back/kill/rotación/swap engine — sin
   recreación donde corresponde, sin acumulación en background.
 - i18n module end-to-end: `module: host`, setLocale en vivo.
+- hostObjects end-to-end: `@elurjs/kv` `store` real —
+  `store/set → SharedPreferences` (`elur_kv.xml` en disco), evento
+  `changed` con `key` al JS, rehidratación tras `force-stop`
+  (pid nuevo → 5 expenses). Paridad qjs+hermes del contrato
+  (`tests/parity/kv-module.js`).
 - input→present: `touch→applyEnd` 0–3 ms, `touch→present` ~13–14 ms
   (release quickjs; `docs/benchmarks/raw/2026-09-28-input-chain*`).
 
 ## Pendientes estructurales abiertos
 
 - R6.2 `UIThreadRunner` (deferido).
-- R7.5 app vertical de validación.
 - R7.7 energía: proxy cpu medido (52% en 30s flings feedstress,
   /proc/stat vía adb-wifi); mAh real pendiente de run unplugged
   (`cli/run-energy.sh` listo).
-- R7.8 resto: host objects con runtime, permisos SO reales.
+- R7.8 resto: permisos SO reales.
 - Heap JS en métricas: sin API de engine (ausencia aceptada).

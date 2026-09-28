@@ -79,9 +79,10 @@ android {
         named("main") {
             // libhermesvm.so + libfbjni.so (Hermes V1 runtime, HBC 99)
             jniLibs.srcDir("src/main/cpp/hermes-libs")
-            // ADR-0078: binding Android de @elurjs/i18n viaja con el
-            // paquete — la app lo compila desde packages/i18n/android/.
+            // ADR-0078: los bindings Android de los paquetes viajan con
+            // ellos — la app los compila desde packages/*/android/.
             java.srcDir("../../../packages/i18n/android/src/main/java")
+            java.srcDir("../../../packages/kv/android/src/main/java")
         }
         named("test") {
             // U15: corpus común del wire — mismo archivo que valida el

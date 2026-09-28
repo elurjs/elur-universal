@@ -1,0 +1,25 @@
+{
+    "name": "@elurjs/kv",
+    "moduleName": "kv",
+    "abiVersion": 4,
+    "version": "1.0.0",
+    "platforms": [
+        "android",
+        "web"
+    ],
+    "capabilities": [
+        "local-kv"
+    ],
+    "exports": {
+        "commands": [],
+        "hostObjects": [
+            "store"
+        ],
+        "platformViews": [],
+        "sharedMemory": [],
+        "types": []
+    },
+    "fallback": {
+        "web": "./src/web.ts"
+    }
+}
