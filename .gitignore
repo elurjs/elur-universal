@@ -12,6 +12,8 @@ targets/android/app/src/main/assets/*.hbc
 targets/android/app/src/main/assets/*.js
 targets/android/app/src/main/assets/elur-manifest.json
 targets/android/app/.cxx/
+# Symlink para clangd (compile_commands del build NDK local)
+targets/android/app/src/main/cpp/compile_commands.json
 
 # Tests nativos CESM (harness cmake local)
 native/cesm/tests/build/
