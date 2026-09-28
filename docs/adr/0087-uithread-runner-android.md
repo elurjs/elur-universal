@@ -92,6 +92,30 @@ física se ejecuta en `__uiwkTick` con el mismo semi-implicit Euler de
 visual bit a bit con el MainThreadRunner; la única diferencia es qué
 hilo integra. Cancel/tombstone/sync/reset reusan el contrato común.
 
+**Scroll-worklets** (`kind:"scroll"`): `list.scrollFx` declara un
+worklet conducido por el offset del RecyclerView — parallax, fade y
+sticky headers que no despiertan el JsThread por evento de scroll.
+
+- El reconciler registra `(listId, worklet)` en
+  `animations/scrollWorklets.ts` (globalThis) al montar el nodo; el
+  dispose del binding lo retira al destruir el nodo.
+- El runner emite `{id, kind:"scroll", src, capture, binds, values,
+  scroll:"__scroll_<listId>"}`. La fn recibe el offset en unidades
+  lógicas como argumento (paralelo a `t` en animate).
+- **Feed nativo**: `ElurListView.onScrolled` →
+  `ElurUiWorklet.setSignalNow("__scroll_<id>", y)` directo en el hilo UI
+  — el JsThread no participa en absoluto. Si no hay scroll-worklets
+  suscritos es un map-set barato (no-op funcional).
+- El prelude marca `dirty` las entradas suscritas a esa signal
+  (`__uiwkScrollSubs`) y `setSignalNow` postea el frame solo si hubo
+  dirty. `__uiwkHasActive` excluye scrolls idle — sin ese gating el
+  Choreographer repostearía por siempre (dreno de batería).
+- Nunca reportan `done`: viven hasta el destroy del nodo (cancel) o el
+  reset de sesión. ScrollFx sin binds compositor no cruza — su trabajo
+  sería invisible en UI.
+- Convención de nombre `__scroll_<listId>` — el renderer no necesita
+  saber del spec: el mismo canal sirve a toda lista nativa.
+
 **Fallthrough deliberado**: `animate`/`spring` sin binds compositor
 delega al `MainThreadRunner` — el mismo worklet corre donde haya canal;
 `schedule` siempre delega (es scheduling puro sin escritura de signals).

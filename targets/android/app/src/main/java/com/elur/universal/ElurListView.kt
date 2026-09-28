@@ -74,6 +74,13 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
     /** attach-event "scroll" del nodo lista → reporte {y,vh} en unidades lógicas. */
     var onScrollReport: ((y: Float, vh: Float) -> Unit)? = null
 
+    /**
+     * ADR-0087 §scroll — reporte directo al contexto UI de worklets: el offset alimenta el signal
+     * `__scroll_<listId>` sin cruzar el JsThread. Coexiste con onScrollReport: el handler JS recibe
+     * su envelope por el path normal (si lo hay), este canal solo despierta al segundo contexto.
+     */
+    var uiScrollReport: ((y: Float) -> Unit)? = null
+
     init {
         recycler.layoutManager = LinearLayoutManager(context)
         // setHasStableIds antes de asignar el adapter: una vez registrado
@@ -96,7 +103,9 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
         recycler.addOnScrollListener(
                 object : RecyclerView.OnScrollListener() {
                     override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
-                        onScrollReport?.invoke(rv.computeVerticalScrollOffset() / d, rv.height / d)
+                        val y = rv.computeVerticalScrollOffset() / d
+                        onScrollReport?.invoke(y, rv.height / d)
+                        uiScrollReport?.invoke(y)
                     }
                 }
         )

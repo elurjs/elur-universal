@@ -33,6 +33,7 @@ import type { AnimationHandle, WorkletRunner } from "./runner";
 import type { Worklet, WorkletTiming } from "./worklet";
 import { signalNameOf } from "../ir/signal-names";
 import { uiBindCollect } from "./uiBindings";
+import { uiScrollDrain, uiScrollOnChange } from "./scrollWorklets";
 
 /** Bridge nativo mínimo que exige el runner — lo provee el host. */
 export interface UiWorkletBridge {
@@ -127,6 +128,54 @@ export function createUiThreadRunner(
         };
     };
 
+    // ADR-0087 §scroll — scroll-worklets: driver continuo alimentado por
+    // el offset del RecyclerView → signal "__scroll_<nodeId>" del
+    // contexto UI. Nunca hacen done; mueren con el nodo lista (cancel) o
+    // con la sesión (reset). Un scrollFx sin binds compositor no cruza:
+    // su trabajo sería invisible en UI y el feed quedaría pagando.
+    const scrollLive = new Map<number, string>();
+    const emitScroll = (nodeId: number, wk: Worklet | null) => {
+        const prev = scrollLive.get(nodeId);
+        if (prev !== undefined) {
+            scrollLive.delete(nodeId);
+            const slot = drop(prev);
+            if (slot) {
+                cancelled.set(prev, slot.signals);
+                slot.reject(new Error("ui scroll worklet cancelled"));
+            }
+            bridge.uiWorkletCancel(prev);
+        }
+        if (!wk) return;
+        const capture: Record<string, string> = {};
+        const values: Record<string, unknown> = {};
+        const names: string[] = [];
+        for (const [local, sig] of Object.entries(wk.signals)) {
+            const name = signalNameOf(sig) ?? local;
+            capture[local] = name;
+            values[name] = sig.value;
+            names.push(name);
+        }
+        const binds = uiBindCollect(names);
+        if (Object.keys(binds).length === 0) return;
+        const id = "uiwk-" + (++g.__elurUiwkSeq!);
+        scrollLive.set(nodeId, id);
+        const spec = {
+            id,
+            kind: "scroll",
+            src: wk.src,
+            capture,
+            binds,
+            values,
+            scroll: `__scroll_${nodeId}`,
+        };
+        // El handle es interno (la API declarativa no lo expone) — el
+        // reject del drop sería un unhandled rejection espurio.
+        track(id, wk.signals).finished.catch(() => { });
+        bridge.uiWorkletStart(JSON.stringify(spec));
+    };
+    const unsubScroll = uiScrollOnChange(emitScroll);
+    for (const [nodeId, wk] of uiScrollDrain()) emitScroll(nodeId, wk);
+
     return {
         animate(wk: Worklet, timing: WorkletTiming = {}): AnimationHandle {
             const capture: Record<string, string> = {};
@@ -212,6 +261,8 @@ export function createUiThreadRunner(
             else slot.reject(new Error("ui worklet cancelled"));
         },
         dispose() {
+            unsubScroll();
+            scrollLive.clear();
             bridge.uiWorkletReset?.();
             for (const [id] of pending) {
                 const slot = drop(id);

@@ -2569,6 +2569,8 @@ class ElurRenderer(
                 // a un handler desconectado si solo se retira el mapa.
                 nativeLists[id]?.onScrollReport = null
             }
+            // ADR-0087 §scroll — el detach del canal UI corre cuando el
+            // nodo lista muere (deleteNode → remove de nativeLists).
             else -> {
                 // ADR-0080 §13: evento de platform-view — el detach
                 // retira el registro; el emit siguiente no encuentra
@@ -2695,6 +2697,10 @@ class ElurRenderer(
         // El attach-event "scroll" pudo llegar antes de crear la lista
         // (U08) — reconectar el reporte con el handler ya registrado.
         wireListScroll(id, lv)
+        // ADR-0087 §scroll — feed directo al contexto UI: el offset del
+        // RecyclerView alimenta "__scroll_<id>" sin tocar el JsThread.
+        // Si ningún scroll-worklet lo suscribe es un map-set barato.
+        lv.uiScrollReport = { y -> ElurUiWorklet.setSignalNow("__scroll_" + id, y.toDouble()) }
     }
 
     private fun setListItems(id: Int, items: JSONArray) {
@@ -2759,6 +2765,9 @@ class ElurRenderer(
         // colgados hasta que el fetch terminara.
         val deadList = nativeLists.remove(id)
         if (deadList != null) {
+            // Canal UI de scroll muerto con el nodo — un reporte tardío
+            // a una señal sin subs es no-op, pero el detach es gratis.
+            deadList.uiScrollReport = null
             imageService.removeViews(deadList.collectImageViews())
         }
         // V11: si el nodo esperaba una imagen, su waiter sale YA — no

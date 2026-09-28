@@ -28,6 +28,7 @@ import type {
 } from "./schema";
 import { IR_VERSION, isSignal } from "./schema";
 import { EVENT_DEFAULT_CLASS } from "./events";
+import type { Worklet } from "../animations/worklet";
 import { registerSignalName } from "./signal-names";
 import type { Signal } from "@elurjs/core/signals";
 
@@ -464,6 +465,10 @@ export function repeat<T>(opts: {
         overscan?: number;
         scroll?: Signal<{ y: number; vh: number }>;
     };
+    /** ADR-0087 §scroll — worklet conducido por el offset del RecyclerView
+     *  (parallax, sticky headers): corre en el contexto UI sin despertar
+     *  el JsThread. La fn recibe el offset en unidades lógicas. */
+    scrollFx?: Worklet;
 }): IRNode {
     if (!opts.render && !opts.template) {
         throw new Error("[elur] repeat() requiere `render` (factory) o `template` (IR)");
@@ -483,6 +488,7 @@ export function repeat<T>(opts: {
             virtual: opts.virtual
                 ? { rowHeight: opts.virtual.rowHeight, overscan: opts.virtual.overscan }
                 : undefined,
+            scrollFx: opts.scrollFx,
         },
     };
     node.__repeat = {

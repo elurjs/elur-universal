@@ -26,7 +26,8 @@ object ElurUiWorklet {
     external fun nativeRegister(specJson: String): String
     /** Finals del punto de corte ({id,finals}) — null si el id no existía. */
     external fun nativeCancel(id: String): String
-    external fun nativeSetSignal(name: String, v: Double)
+    /** true si el set marcó scroll-worklets dirty — el llamador debe postear frame. */
+    external fun nativeSetSignal(name: String, v: Double): Boolean
     external fun nativeReset()
     /** {"finished":[{id,finals}], "cancelled":[{id,finals}]} */
     external fun nativeTick(nowMs: Double): String
@@ -62,7 +63,17 @@ object ElurUiWorklet {
 
     /** Sync main→UI del valor de signal fuera del ciclo del worklet. */
     fun syncSignal(name: String, v: Double, container: View) {
-        container.post { nativeSetSignal(name, v) }
+        container.post { if (nativeSetSignal(name, v)) postFrame() }
+    }
+
+    /**
+     * Feed scroll-driven (ADR-0087 §scroll): el RecyclerView reporta su offset al signal
+     * `__scroll_<listId>` del contexto UI. SOLO desde el hilo UI (onScrolled ya corre ahí — postear
+     * colaría el evento un frame tarde). Si el set marcó scroll-worklets dirty se agenda el frame
+     * que los re-evalúa; sin subs es un map-set barato (no-op funcional).
+     */
+    fun setSignalNow(name: String, v: Double) {
+        if (nativeSetSignal(name, v)) postFrame()
     }
 
     fun reset(container: View) {

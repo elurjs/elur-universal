@@ -26,6 +26,7 @@ import {
     allocId, createIdMap, toId,
 } from "../transport/format";
 import { isUiStyleKey, uiBindAdd, uiBindDrop } from "../animations/uiBindings";
+import { uiScrollAdd, uiScrollDrop } from "../animations/scrollWorklets";
 
 // Tipos públicos
 
@@ -1395,6 +1396,16 @@ function renderListNative(
     // El widget nativo ES el contenedor scrolleable — reporta el mismo
     // payload {y, vh, ty?} que el scroll-view del path JS. `data` llega
     // en el envelope (ADR-0047); se tolera también el objeto crudo.
+    // ADR-0087 §scroll — scroll-worklet declarativo: el reconciler solo
+    // registra el par (listId, worklet); el UIThreadRunner lo consume
+    // como spec kind:"scroll" si el host tiene la cap. El dispose del
+    // binding cubre el destroy del nodo (las lists no se reciclan).
+    const fx = node.list?.scrollFx;
+    if (fx) {
+        uiScrollAdd(listId, fx as never);
+        addDispose(ctx, listId, () => uiScrollDrop(listId));
+    }
+
     const sb = virt?.scroll;
     if (sb && (sb.kind === "signal" || sb.kind === "computed") && ctx.handlers) {
         const target = ctx.signals[sb.signal] as

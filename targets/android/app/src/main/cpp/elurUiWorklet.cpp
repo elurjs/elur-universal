@@ -150,10 +150,20 @@ var __uiwkFinals = function(e) {
 var __uiwkRemove = function(idx) {
   var id = __uiwkOrder[idx];
   var e = __uiwkActive[id];
-  if (e) delete __uiwkActive[id];
+  if (e) {
+    if (e.kind === "scroll" && e.scroll) {
+      var n = (__uiwkScrollSubs[e.scroll] || 1) - 1;
+      if (n <= 0) delete __uiwkScrollSubs[e.scroll];
+      else __uiwkScrollSubs[e.scroll] = n;
+    }
+    delete __uiwkActive[id];
+  }
   __uiwkOrder.splice(idx, 1);
   return e;
 };
+// signal de scroll → nº de worklets kind:"scroll" suscritos. El feed
+// nativo solo agenda frame si hay subs (scroll sin worklet = no-op).
+var __uiwkScrollSubs = {};
 
 this.__uiwkRegister = function(specJson) {
   var s;
@@ -196,6 +206,20 @@ this.__uiwkRegister = function(specJson) {
   var fn;
   try { fn = eval(decl); } catch (e2) { return JSON.stringify({ok:false}); }
   if (typeof fn !== "function") return JSON.stringify({ok:false});
+  // kind:"scroll" — driver continuo: el RecyclerView alimenta la signal
+  // `s.scroll` ("__scroll_<listId>") directo desde onScrolled sin pasar
+  // por el JsThread. El fn se re-evalúa con el offset en el tick donde
+  // el signal cambió (dirty); nunca reporta done — vive hasta que el
+  // nodo lista muere (cancel/reset).
+  if (s.kind === "scroll" && s.scroll) {
+    __uiwkActive[s.id] = {
+      id: s.id, kind: "scroll", fn: fn, caps: caps,
+      scroll: s.scroll, dirty: true
+    };
+    __uiwkOrder.push(s.id);
+    __uiwkScrollSubs[s.scroll] = (__uiwkScrollSubs[s.scroll] || 0) + 1;
+    return JSON.stringify({ok:true});
+  }
   var tm = s.timing || {};
   __uiwkActive[s.id] = {
     id: s.id, fn: fn, caps: caps,
@@ -216,6 +240,16 @@ this.__uiwkTick = function(now) {
     var id = __uiwkOrder[i];
     var e = __uiwkActive[id];
     if (!e) { __uiwkOrder.splice(i, 1); continue; }
+    // Scroll-driven: re-evalúa solo cuando el offset cambió. Una
+    // excepción lo retira como cancelled — igual que los animate
+    // (el contexto es compartido; un worklet no congela a los demás).
+    if (e.kind === "scroll") {
+      if (!e.dirty) continue;
+      e.dirty = false;
+      try { e.fn(__uiwkGet(e.scroll) || 0); }
+      catch (es) { can.push(__uiwkFinals(__uiwkRemove(i))); }
+      continue;
+    }
     // Física del resorte — espejo de runner.ts spring(): dt del frame
     // real con clamp 64ms, semi-implicit Euler, reposo clava `to`.
     if (e.kind === "spring") {
@@ -266,11 +300,38 @@ this.__uiwkReset = function() {
   for (var i = 0; i < __uiwkOrder.length; i++) ids.push(__uiwkOrder[i]);
   __uiwkActive = {};
   __uiwkOrder = [];
+  __uiwkScrollSubs = {};
   __uiwkBindsClear();
   return JSON.stringify(ids);
 };
-this.__uiwkHasActive = function() { return __uiwkOrder.length > 0; };
-this.__uiwkSetExternal = function(name, v) { __uiwkSetSeed(name, v); };
+// "Hay trabajo" ≠ "hay entradas": los scroll-worklets idle no cuentan —
+// sin este gating el Choreographer repostearía por siempre (dreno de
+// batería sin scroll). El feed nativo despierta el loop vía
+// __uiwkSetExternal cuando marca un scroll dirty.
+this.__uiwkHasActive = function() {
+  for (var i = 0; i < __uiwkOrder.length; i++) {
+    var e = __uiwkActive[__uiwkOrder[i]];
+    if (!e) continue;
+    if (e.kind !== "scroll" || e.dirty) return true;
+  }
+  return false;
+};
+// Sync externo (main→UI por watch, o el feed nativo de scroll). Marca
+// dirty a los scroll-worklets suscritos y devuelve si hay dirty
+// pendiente — Kotlin postea el frame solo cuando es true.
+this.__uiwkSetExternal = function(name, v) {
+  __uiwkSetSeed(name, v);
+  var dirty = false;
+  if (__uiwkScrollSubs[name]) {
+    for (var i = 0; i < __uiwkOrder.length; i++) {
+      var e = __uiwkActive[__uiwkOrder[i]];
+      if (e && e.kind === "scroll" && e.scroll === name) {
+        e.dirty = true; dirty = true;
+      }
+    }
+  }
+  return dirty;
+};
 )JS";
 
 // __uiwkSetSeed — set sin propaga a views (sync desde el contexto
@@ -399,19 +460,21 @@ Java_com_elur_universal_ElurUiWorklet_nativeCancel(JNIEnv *e, jclass,
   return out;
 }
 
-extern "C" JNIEXPORT void JNICALL
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_elur_universal_ElurUiWorklet_nativeSetSignal(JNIEnv *e, jclass,
                                                       jstring jname,
                                                       jdouble v) {
   if (!g_ctx)
-    return;
+    return JNI_FALSE;
   const char *s = e->GetStringUTFChars(jname, nullptr);
   JSValueConst argv[2] = {JS_NewString(g_ctx, s), JS_NewFloat64(g_ctx, v)};
   e->ReleaseStringUTFChars(jname, s);
   JSValue r = call_prelude("__uiwkSetExternal", 2, argv);
+  int dirty = JS_ToBool(g_ctx, r);
   JS_FreeValue(g_ctx, r);
   JS_FreeValue(g_ctx, argv[0]);
   JS_FreeValue(g_ctx, argv[1]);
+  return dirty ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT void JNICALL

@@ -110,6 +110,15 @@ export type IRNode = {
          *  campo; bindings a signals ajenos al item hacen la fila
          *  inelegible para `host` (U06). */
         materialization?: ListMaterialization;
+        /** ADR-0087 §scroll — scroll-worklet conducido por el offset del
+         *  RecyclerView: el host alimenta la signal `__scroll_<id>` del
+         *  contexto UI directo desde onScrolled — el worklet se re-evalúa
+         *  en el tick del cambio SIN despertar el JsThread (parallax,
+         *  fade-on-scroll, sticky headers). Solo aplica sobre
+         *  `materialization:"host"`: el path js reporta scroll por el
+         *  evento normal. Marcador estructural (evita el ciclo con
+         *  animations/worklet). */
+        scrollFx?: { readonly __isWorklet: true };
     };
 };
 

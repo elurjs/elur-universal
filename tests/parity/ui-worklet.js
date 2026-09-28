@@ -134,6 +134,35 @@ var before = started.length;
 runner.spring(s6, 50);
 assert(started.length === before, "spring no elegible queda en fallback");
 
+// ── scroll-worklets: registry reconciler→runner, spec kind:scroll ──
+var s7 = signal(0);
+var res7 = ui(["<text style=", ">w</text>"], { translateY: s7 });
+var rec7 = createReconciler({
+    ir: res7.document, signals: res7.signals, emit: function () { },
+});
+var n7 = Object.keys(res7.signals)[0];
+var wkS = worklet(function (y) { s7.value = -y * 0.5; }, { signals: { s: s7 } });
+uiScrollAdd(42, wkS);
+var specS = JSON.parse(started[started.length - 1]);
+assert(specS.kind === "scroll", "spec kind:scroll");
+assert(specS.scroll === "__scroll_42", "signal __scroll_<nodeId>");
+assert(specS.capture.s === n7, "capture scroll-worklet");
+assert(specS.binds[n7][0][1] === "translateY", "binds scroll-worklet");
+uiScrollDrop(42);
+assert(cancelled[cancelled.length - 1] === specS.id,
+    "drop del nodo lista canceló el worklet UI");
+// sin binds → no cruza (signal nombrada pero ligada a prop no-compositor)
+var s8 = signal(0);
+var res8 = ui(["<text style=", ">v</text>"], { color: s8 });
+var rec8 = createReconciler({
+    ir: res8.document, signals: res8.signals, emit: function () { },
+});
+var wkS2 = worklet(function (y) { s8.value = y; }, { signals: { s: s8 } });
+var nStart = started.length;
+uiScrollAdd(77, wkS2);
+assert(started.length === nStart, "scrollFx sin binds no cruza");
+uiScrollDrop(77);
+
 // ── dispose: reset nativo + pending rechazados ──
 var s4 = signal(0);
 var res4 = ui(["<text style=", ">y</text>"], { rotate: s4 });

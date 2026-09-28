@@ -6,12 +6,32 @@
 // sigue moviéndose mientras `ticks` se congela (prueba de aceptación).
 
 import { signal, computed } from "@elurjs/core/signals";
-import { ui } from "../../src/ir/ui";
+import { ui, repeat } from "../../src/ir/ui";
 import { worklet, animate, withSpring, type AnimationHandle } from "../../src/animations/index";
 
 const x = signal(0);
+const headerY = signal(0);
 const ticks = signal(0);
 const status = signal("idle");
+
+// scrollFx: el offset del RecyclerView conduce el translateY del header
+// — parallax directo desde el contexto UI, sin despertar el JsThread.
+const parallax = worklet(
+    (y: number) => {
+        headerY.value = -y * 0.35;
+    },
+    { signals: { headerY } },
+);
+
+const items = signal(
+    Array.from({ length: 120 }, (_, i) => ({ k: `r${i}`, t: `Fila ${i}` })),
+);
+
+const rowT = {
+    type: "row" as const,
+    style: { padding: 12, backgroundColor: 0xffeef3f8 },
+    children: [{ type: "text" as const, text: { binding: { kind: "signal" as const, signal: "t" }, initial: "" } }],
+};
 
 const drive = worklet(
     (t: number) => {
@@ -68,7 +88,7 @@ const startSpring = () => {
 export function createUiwkApp() {
     const doc = ui`
         <column style=${{ gap: 10, padding: 16, flex: 1 }}>
-            <text style=${{ fontSize: 18 }}>UIThreadRunner R6.2</text>
+            <text style=${{ fontSize: 18 }}>UIThreadRunner R6.2 + scroll</text>
             <text>x=${computed(() => Math.round(x.value * 10) / 10)}</text>
             <text>ticks=${ticks}</text>
             <text>status=${status}</text>
@@ -76,6 +96,7 @@ export function createUiwkApp() {
             width: 60, height: 60,
             backgroundColor: 0xff3366cc,
             translateX: x,
+            translateY: headerY,
         }}/>
             <row style=${{ gap: 8 }}>
                 <button @press=${startAnim}><text>Animar</text></button>
@@ -83,7 +104,22 @@ export function createUiwkApp() {
                 <button @press=${startSpring}><text>Spring</text></button>
                 <button @press=${stopAnim}><text>Cancelar</text></button>
             </row>
+            <scroll-view style=${{ flexGrow: 1 }}>
+                ${repeat({
+            items, key: (it) => it.k,
+            template: rowT,
+            materialization: "host",
+            virtual: { rowHeight: 44 },
+            scrollFx: parallax,
+        })}
+            </scroll-view>
         </column>
     `;
-    return { document: doc.document, signals: doc.signals, handlers: doc.handlers };
+    return {
+        document: doc.document,
+        signals: doc.signals,
+        handlers: doc.handlers,
+        keyFns: doc.keyFns,
+        factories: doc.factories,
+    };
 }

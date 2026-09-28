@@ -16,6 +16,7 @@ import {
     uiBindSize,
 } from "../../src/animations/uiBindings";
 import { registerSignalName } from "../../src/ir/signal-names";
+import { uiScrollAdd, uiScrollDrop } from "../../src/animations/scrollWorklets";
 
 function fakeBridge() {
     const started: string[] = [];
@@ -224,5 +225,66 @@ describe("createUiThreadRunner", () => {
         await expect(hNew.finished).resolves.toBeUndefined();
         expect(s.value).toBe(0.5); // el final aplicado es el de la sesión nueva
         uiBindDropNode(4);
+    });
+});
+
+describe("scroll-worklets (ADR-0087 §scroll)", () => {
+    it("uiScrollAdd → spec kind:scroll con signal __scroll_<nodeId>", () => {
+        const s = signal(0);
+        registerSignalName(s, "sP");
+        uiBindAdd("sP", 3, "translateY");
+        const wk = worklet((y) => { s.value = -y * 0.5; }, { signals: { s } });
+        const { bridge, started } = fakeBridge();
+        createUiThreadRunner(bridge, manualFallback().runner);
+        uiScrollAdd(12, wk);
+        expect(started.length).toBe(1);
+        const spec = JSON.parse(started[0]);
+        expect(spec.kind).toBe("scroll");
+        expect(spec.scroll).toBe("__scroll_12");
+        expect(spec.src).toBe(wk.src);
+        expect(spec.binds).toEqual({ sP: [[3, "translateY"]] });
+        uiScrollDrop(12);
+        uiBindDropNode(3);
+    });
+
+    it("scrollFx sin binds compositor no cruza al contexto UI", () => {
+        const s = signal(0);
+        registerSignalName(s, "sQ");           // sin uiBindAdd
+        const wk = worklet((y) => { s.value = y; }, { signals: { s } });
+        const { bridge, started } = fakeBridge();
+        createUiThreadRunner(bridge, manualFallback().runner);
+        uiScrollAdd(5, wk);
+        expect(started.length).toBe(0);        // nada cruzó
+        uiScrollDrop(5);
+    });
+
+    it("uiScrollDrop → cancel al host; mount previo al install se drena", async () => {
+        const s = signal(0);
+        registerSignalName(s, "sR");
+        uiBindAdd("sR", 8, "opacity");
+        const wk = worklet((y) => { s.value = y; }, { signals: { s } });
+        uiScrollAdd(20, wk);                    // nodo montado ANTES del runner
+        const { bridge, started, cancelled } = fakeBridge();
+        const runner = createUiThreadRunner(bridge, manualFallback().runner);
+        expect(started.length).toBe(1);         // drenado en el install
+        const id = JSON.parse(started[0]).id as string;
+        uiScrollDrop(20);                       // destroy del nodo lista
+        expect(cancelled).toEqual([id]);
+        runner.dispose();
+        uiBindDropNode(8);
+    });
+
+    it("dispose desuscribe — adds posteriores no emiten specs", () => {
+        const s = signal(0);
+        registerSignalName(s, "sS");
+        uiBindAdd("sS", 6, "scaleX");
+        const wk = worklet((y) => { s.value = y; }, { signals: { s } });
+        const { bridge, started } = fakeBridge();
+        const runner = createUiThreadRunner(bridge, manualFallback().runner);
+        runner.dispose();
+        uiScrollAdd(30, wk);
+        expect(started.length).toBe(0);
+        uiScrollDrop(30);
+        uiBindDropNode(6);
     });
 });
