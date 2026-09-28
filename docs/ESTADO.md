@@ -1,0 +1,60 @@
+# Estado vigente del framework (fuente viva — R7.6)
+
+Documento vivo por commit: los informes en `docs/benchmarks/` y la
+auditoría son snapshots fechados; este archivo refleja el estado
+**actual** del árbol. Actualizar en el commit que cambie el hecho.
+
+Última actualización: 2026-09-28 (post b788798).
+
+## Versiones de contrato vigentes
+
+| Contrato | Versión | Archivo | ADR más reciente |
+| --- | --- | --- | --- |
+| IR | 9 | `src/ir/schema.ts` | — |
+| Display List ABI | 8 | `src/transport/format.ts` | ADR-0060 |
+| Módulos nativos | 4 | `src/native/manifest.ts` | ADR-0082 |
+| NavState | 1 | `src/router/types.ts` | ADR-0075 |
+| State snapshot | 1 | `src/app/state.ts` | ADR-0075 |
+| Hermes bytecode | HBC 99 | `cli/gen-hbc.mjs` | ADR-0016/0072 |
+
+## Políticas vigentes (las que mandan)
+
+- **Render móvil**: Platform Views (vistas del SO) por defecto
+  (ADR-0009); RecyclerView para listas nativas (ADR-0054). Skia es
+  superficie opt-in con gate de promoción — no el default. El texto
+  de la v4.1 §7.1/§7.2 que dice «Skia renderer propio por defecto»
+  está derogado; la política corregida vive en
+  `planes/PROPUESTA-DOCUMENTO-MAESTRO-v5.md` §4.4/§5.5.
+- **Worklets**: `MainThreadRunner` = contexto JS principal — en
+  Android corre en `JsThread`, no en el hilo UI (ADR-0026).
+  `UIThreadRunner` (R6.2) pendiente.
+- **Módulos nativos**: negociación por handshake
+  (`services.modules.required|optional` → `__elur_module_ctl`);
+  required ausente aborta el mount; optional entrega sentinel
+  `unavailable` (nunca null implícito). Consumidor real:
+  `examples/i18n/` con `@elurjs/i18n`.
+- **Modo estricto**: `strictProps`/`strictEvents`/`strictStyles`
+  filtran el vocabulario no soportado por backend (ADR-0086).
+
+## Verificado en dispositivo (orzhofv4eu657h4l, 2026-09-28)
+
+- Cadena `touch → click → handler → modelo → commit → adapter`
+  completa con ElurTrace.
+- Touch targets 48dp (ElurTouchTargets, renderer + lista nativa).
+- Foco DPAD (`.F` + activación en fila reciclada), TalkBack bound,
+  IME real (demo `tasks`: InputConnection + commit por teclado).
+- fontScale runtime (ElurFontScale, WeakHashMap por View — cubre
+  filas recicladas).
+- Lifecycle: cold/warm/back/kill/rotación/swap engine — sin
+  recreación donde corresponde, sin acumulación en background.
+- i18n module end-to-end: `module: host`, setLocale en vivo.
+- input→present: `touch→applyEnd` 0–3 ms, `touch→present` ~13–14 ms
+  (release quickjs; `docs/benchmarks/raw/2026-09-28-input-chain*`).
+
+## Pendientes estructurales abiertos
+
+- R6.2 `UIThreadRunner` (deferido).
+- R7.5 app vertical de validación.
+- R7.7 energía sin USB/riel (medición manual pendiente).
+- R7.8 resto: host objects con runtime, permisos SO reales.
+- Heap JS en métricas: sin API de engine (ausencia aceptada).
