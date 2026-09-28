@@ -52,6 +52,7 @@ type ScreenInst = {
             lists: number;
             worklets: number;
             idMapEntries: number;
+            handlers: number;
             effects: number;
         };
     };

@@ -55,6 +55,8 @@ auditoría son snapshots fechados; este archivo refleja el estado
 
 - R6.2 `UIThreadRunner` (deferido).
 - R7.5 app vertical de validación.
-- R7.7 energía sin USB/riel (medición manual pendiente).
+- R7.7 energía: proxy cpu medido (52% en 30s flings feedstress,
+  /proc/stat vía adb-wifi); mAh real pendiente de run unplugged
+  (`cli/run-energy.sh` listo).
 - R7.8 resto: host objects con runtime, permisos SO reales.
 - Heap JS en métricas: sin API de engine (ausencia aceptada).
