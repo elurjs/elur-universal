@@ -74,10 +74,27 @@ entregado al JsThread como cualquier callback (`postToJs`). Entrega
 tardía tras reset: `uiRunner` descarta por id desconocido — no revive
 estado de una sesión muerta.
 
-**Fallthrough deliberado**: `animate` sin signals elegibles (sin binds
-compositor en ninguna captura) delega al `MainThreadRunner` — el mismo
-worklet corre donde haya canal; `spring`/`schedule` siempre delegan (la
-física por resorte queda como trabajo futuro del contexto UI).
+**Spring como driver paramétrico** (`kind:"spring"`): `spring(target,
+to, cfg)` no recibe `src` de usuario — recibe una Signal directa. Si el
+target tiene binds compositor, el runner emite un spec paramétrico:
+
+```json
+{ "id": "uiwk-N", "kind": "spring", "capture": {"s": "s3"},
+  "binds": {"s3": [[12, "translateX"]]}, "values": {"s3": 0},
+  "spring": {"to": 200, "stiffness": 90, "damping": 11, "mass": 1,
+             "velocity": 0, "epsilon": 0.01} }
+```
+
+El prelude lo registra como entrada `{kind:"spring", x, v, lastT}` y la
+física se ejecuta en `__uiwkTick` con el mismo semi-implicit Euler de
+`runner.ts` (dt real del frame con clamp 64ms; reposo cuando
+`|x-to|<eps && |v|<eps` clava `to` exacto y reporta `done`). Paridad
+visual bit a bit con el MainThreadRunner; la única diferencia es qué
+hilo integra. Cancel/tombstone/sync/reset reusan el contrato común.
+
+**Fallthrough deliberado**: `animate`/`spring` sin binds compositor
+delega al `MainThreadRunner` — el mismo worklet corre donde haya canal;
+`schedule` siempre delega (es scheduling puro sin escritura de signals).
 
 **Excepción en `wk.fn` (divergencia intencional)**: el prelude captura
 la excepción y reporta el worklet como `cancelled`. En `runner.ts` la

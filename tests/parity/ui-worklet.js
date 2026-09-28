@@ -100,8 +100,39 @@ h3.finished.then(
 var id3 = JSON.parse(started[1]).id;
 h3.cancel();
 assert(cancelled[0] === id3, "cancel cruzó al host");
-runner.onResult({ id: id3, status: "done", finals: {} });
-assert(s3.value === 0, "done tardío no aplicó finals");
+// Tombstone: el result tardío del id aplica los finals del corte al
+// modelo (la vista quedó ahí) — consumido, ids siguientes se descartan.
+s3.value = -1;
+runner.onResult({ id: id3, status: "cancelled", finals: {} });
+assert(s3.value === -1, "finals vacío no sobreescribe el modelo");
+runner.onResult({ id: id3, status: "cancelled", finals: { s5: 9 } });
+assert(s3.value === -1, "finals de nombre ajeno no tocan el signal");
+
+// ── spring: spec paramétrico kind:spring, sin src de usuario ──
+var s5 = signal(5);
+var res5 = ui(["<text style=", ">z</text>"], { translateX: s5 });
+var rec5 = createReconciler({
+    ir: res5.document, signals: res5.signals, emit: function () { },
+});
+var n5 = Object.keys(res5.signals)[0];
+var h5 = runner.spring(s5, 100, { stiffness: 200, damping: 15, velocity: 3 });
+var spec5 = JSON.parse(started[started.length - 1]);
+assert(spec5.kind === "spring", "spec kind:spring");
+assert(spec5.src === undefined, "spring no lleva src");
+assert(spec5.capture.s === n5, "capture s→registry name");
+assert(spec5.spring.to === 100 && spec5.spring.stiffness === 200 &&
+    spec5.spring.damping === 15 && spec5.spring.velocity === 3 &&
+    spec5.spring.mass === 1 && spec5.spring.epsilon === 0.01,
+    "física paramétrica serializada");
+assert(spec5.values[n5] === 5, "values siembra el target actual");
+runner.onResult({ id: spec5.id, status: "done", finals: {} });
+h5.finished.then(function () { });
+
+// spring sin binds → fallback declarado (nada cruza)
+var s6 = signal(0);
+var before = started.length;
+runner.spring(s6, 50);
+assert(started.length === before, "spring no elegible queda en fallback");
 
 // ── dispose: reset nativo + pending rechazados ──
 var s4 = signal(0);

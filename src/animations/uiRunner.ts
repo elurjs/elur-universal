@@ -92,6 +92,41 @@ export function createUiThreadRunner(
         }
     };
 
+    // Handle pendiente común a animate/spring: promesa + sync watch +
+    // cancel con tombstone (los finals del corte llegan al modelo por
+    // el "cancelled" tardío aunque la promesa ya rechazó).
+    const track = (
+        id: string,
+        signals: Record<string, Signal<unknown>>,
+    ): AnimationHandle => {
+        const unwatch: Array<() => void> = [];
+        const finished = new Promise<void>((resolve, reject) => {
+            pending.set(id, { signals, resolve, reject, unwatch });
+        });
+        if (bridge.uiWorkletSyncSignal) {
+            for (const sig of Object.values(signals)) {
+                const name = signalNameOf(sig);
+                if (!name) continue;
+                const sync = bridge.uiWorkletSyncSignal;
+                unwatch.push(
+                    watch(sig, (v) => {
+                        if (pending.has(id)) sync(name, Number(v));
+                    }),
+                );
+            }
+        }
+        return {
+            finished,
+            cancel() {
+                const slot = drop(id);
+                if (!slot) return;
+                cancelled.set(id, slot.signals);
+                bridge.uiWorkletCancel(id);
+                slot.reject(new Error("ui worklet cancelled"));
+            },
+        };
+    };
+
     return {
         animate(wk: Worklet, timing: WorkletTiming = {}): AnimationHandle {
             const capture: Record<string, string> = {};
@@ -118,42 +153,41 @@ export function createUiThreadRunner(
                 binds,
                 values,
             };
-            const unwatch: Array<() => void> = [];
-            const finished = new Promise<void>((resolve, reject) => {
-                pending.set(id, { signals: wk.signals, resolve, reject, unwatch });
-            });
-            // Sync main→UI: un write externo del signal durante la
-            // animación llega al espejo UI (last-writer-wins — el
-            // worklet puede sobrescribir en el siguiente tick).
-            if (bridge.uiWorkletSyncSignal) {
-                for (const sig of Object.values(wk.signals)) {
-                    const name = signalNameOf(sig);
-                    if (!name) continue;
-                    const sync = bridge.uiWorkletSyncSignal;
-                    unwatch.push(
-                        watch(sig, (v) => {
-                            if (pending.has(id)) sync(name, Number(v));
-                        }),
-                    );
-                }
-            }
+            const handle = track(id, wk.signals);
             bridge.uiWorkletStart(JSON.stringify(spec));
-            return {
-                finished,
-                cancel() {
-                    const slot = drop(id);
-                    if (!slot) return;
-                    // Tombstone: el "cancelled" tardío trae los finals
-                    // del corte — el modelo debe reflejar dónde quedó
-                    // la vista aunque la promesa ya rechazó.
-                    cancelled.set(id, slot.signals);
-                    bridge.uiWorkletCancel(id);
-                    slot.reject(new Error("ui worklet cancelled"));
+            return handle;
+        },
+        spring(target, to, config = {}) {
+            const name = signalNameOf(target);
+            const binds = name ? uiBindCollect([name]) : {};
+            // Spring sin binds compositor pertenece al runner principal
+            // (declarado) — el contexto UI solo gana si el write llega
+            // directo a una View.
+            if (!name || Object.keys(binds).length === 0) {
+                return fallback.spring(target, to, config);
+            }
+            const id = "uiwk-" + (++g.__elurUiwkSeq!);
+            // Driver paramétrico: sin src de usuario — la física la
+            // ejecuta el prelude del contexto UI (mismo semi-implicit
+            // Euler que runner.ts). `s` es el nombre local canónico.
+            const spec = {
+                id,
+                kind: "spring",
+                capture: { s: name },
+                binds,
+                values: { [name]: target.value },
+                spring: {
+                    to,
+                    stiffness: config.stiffness ?? 170,
+                    damping: config.damping ?? 20,
+                    mass: config.mass ?? 1,
+                    velocity: config.velocity ?? 0,
+                    epsilon: config.epsilon ?? 0.01,
                 },
             };
-        },
-        spring(target, to, config) {
-            return fallback.spring(target, to, config);
+            const handle = track(id, { s: target });
+            bridge.uiWorkletStart(JSON.stringify(spec));
+            return handle;
         },
         schedule(cb) {
             fallback.schedule(cb);

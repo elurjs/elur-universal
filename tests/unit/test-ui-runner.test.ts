@@ -149,6 +149,58 @@ describe("createUiThreadRunner", () => {
         uiBindDropNode(3);
     });
 
+    it("spring elegible → spec kind:spring con física paramétrica", async () => {
+        const s = signal(5);
+        registerSignalName(s, "sF");
+        uiBindAdd("sF", 8, "translateX");
+        const { bridge, started } = fakeBridge();
+        const fb = manualFallback();
+        const runner = createUiThreadRunner(bridge, fb.runner);
+        const h = runner.spring(s, 100, { stiffness: 200, damping: 15, velocity: 3 });
+        expect(started.length).toBe(1);
+        const spec = JSON.parse(started[0]);
+        expect(spec.kind).toBe("spring");
+        expect(spec.src).toBeUndefined();          // driver paramétrico — sin src
+        expect(spec.capture).toEqual({ s: "sF" });
+        expect(spec.binds).toEqual({ sF: [[8, "translateX"]] });
+        expect(spec.values).toEqual({ sF: 5 });
+        expect(spec.spring).toEqual({
+            to: 100, stiffness: 200, damping: 15, mass: 1, velocity: 3, epsilon: 0.01,
+        });
+        runner.onResult({ id: spec.id, status: "done", finals: { sF: 100 } });
+        await expect(h.finished).resolves.toBeUndefined();
+        expect(s.value).toBe(100);                 // reposo clava `to`
+        uiBindDropNode(8);
+    });
+
+    it("spring sin binds → fallback declarado", () => {
+        const s = signal(0);
+        registerSignalName(s, "sG");               // sin uiBindAdd → no elegible
+        const { bridge, started } = fakeBridge();
+        const fb = manualFallback();
+        const runner = createUiThreadRunner(bridge, fb.runner);
+        runner.spring(s, 50);
+        expect(started.length).toBe(0);            // nada cruzó al contexto UI
+        fb.fire(0); fb.fire(16); fb.fire(32);
+        expect(s.value).toBeGreaterThan(0);        // física del MainThreadRunner
+    });
+
+    it("spring cancel → tombstone recibe finals del corte", async () => {
+        const s = signal(0);
+        registerSignalName(s, "sH");
+        uiBindAdd("sH", 2, "scaleY");
+        const { bridge, started, cancelled } = fakeBridge();
+        const runner = createUiThreadRunner(bridge, manualFallback().runner);
+        const h = runner.spring(s, 80);
+        const id = JSON.parse(started[0]).id as string;
+        h.cancel();
+        expect(cancelled).toEqual([id]);
+        await expect(h.finished).rejects.toThrow("cancelled");
+        runner.onResult({ id, status: "cancelled", finals: { sH: 37.5 } });
+        expect(s.value).toBe(37.5);                // el modelo refleja el punto de corte
+        uiBindDropNode(2);
+    });
+
     it("result tardío de sesión muerta no toca worklets del runner nuevo", async () => {
         const s = signal(0);
         registerSignalName(s, "sE");

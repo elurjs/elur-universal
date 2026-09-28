@@ -7,7 +7,7 @@
 
 import { signal, computed } from "@elurjs/core/signals";
 import { ui } from "../../src/ir/ui";
-import { worklet, animate, type AnimationHandle } from "../../src/animations/index";
+import { worklet, animate, withSpring, type AnimationHandle } from "../../src/animations/index";
 
 const x = signal(0);
 const ticks = signal(0);
@@ -55,6 +55,16 @@ const stopAnim = () => {
     handle = undefined;
 };
 
+const startSpring = () => {
+    handle?.cancel();
+    status.value = "spring";
+    handle = withSpring(x, 200, { stiffness: 90, damping: 11 });
+    handle?.finished.then(
+        () => { status.value = "spring settled"; },
+        () => { status.value = "spring cancelled"; },
+    );
+};
+
 export function createUiwkApp() {
     const doc = ui`
         <column style=${{ gap: 10, padding: 16, flex: 1 }}>
@@ -70,6 +80,7 @@ export function createUiwkApp() {
             <row style=${{ gap: 8 }}>
                 <button @press=${startAnim}><text>Animar</text></button>
                 <button @press=${blockJs}><text>Bloquear JS</text></button>
+                <button @press=${startSpring}><text>Spring</text></button>
                 <button @press=${stopAnim}><text>Cancelar</text></button>
             </row>
         </column>

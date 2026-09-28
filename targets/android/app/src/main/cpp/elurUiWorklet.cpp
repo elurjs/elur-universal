@@ -164,17 +164,38 @@ this.__uiwkRegister = function(specJson) {
     locals.push(local + "=__uiwkProxy(" + JSON.stringify(s.capture[local]) + ")");
     caps.push({ local: local, name: s.capture[local] });
   }
+  var i, j, nm, bs;
+  for (i = 0; i < caps.length; i++) {
+    nm = caps[i].name;
+    if (s.values && s.values[nm] !== undefined) __uiwkSetSeed(nm, s.values[nm]);
+    bs = s.binds ? s.binds[nm] : null;
+    if (bs) for (j = 0; j < bs.length; j++) __uiwkBind(nm, bs[j][0], bs[j][1]);
+  }
+  // kind:"spring" — driver paramétrico sin src: la física la ejecuta
+  // __uiwkTick (semi-implicit Euler idéntico a runner.ts). caps[0] es
+  // la signal única del resorte.
+  if (s.kind === "spring" && caps.length > 0) {
+    var sp = s.spring || {};
+    nm = caps[0].name;
+    __uiwkActive[s.id] = {
+      id: s.id, kind: "spring", caps: caps,
+      x: (s.values && s.values[nm] !== undefined) ? s.values[nm] : 0,
+      v: sp.velocity || 0,
+      to: sp.to === undefined ? 0 : sp.to,
+      k: sp.stiffness === undefined ? 170 : sp.stiffness,
+      c: sp.damping === undefined ? 20 : sp.damping,
+      m: sp.mass === undefined ? 1 : sp.mass,
+      eps: sp.epsilon === undefined ? 0.01 : sp.epsilon,
+      lastT: -1
+    };
+    __uiwkOrder.push(s.id);
+    return JSON.stringify({ok:true});
+  }
   var decl = "(function(){" + (locals.length ? "var " + locals.join(",") + ";" : "") +
              "return (" + s.src + ");})()";
   var fn;
   try { fn = eval(decl); } catch (e2) { return JSON.stringify({ok:false}); }
   if (typeof fn !== "function") return JSON.stringify({ok:false});
-  for (var i = 0; i < caps.length; i++) {
-    var nm = caps[i].name;
-    if (s.values && s.values[nm] !== undefined) __uiwkSetSeed(nm, s.values[nm]);
-    var bs = s.binds ? s.binds[nm] : null;
-    if (bs) for (var j = 0; j < bs.length; j++) __uiwkBind(nm, bs[j][0], bs[j][1]);
-  }
   var tm = s.timing || {};
   __uiwkActive[s.id] = {
     id: s.id, fn: fn, caps: caps,
@@ -195,6 +216,22 @@ this.__uiwkTick = function(now) {
     var id = __uiwkOrder[i];
     var e = __uiwkActive[id];
     if (!e) { __uiwkOrder.splice(i, 1); continue; }
+    // Física del resorte — espejo de runner.ts spring(): dt del frame
+    // real con clamp 64ms, semi-implicit Euler, reposo clava `to`.
+    if (e.kind === "spring") {
+      if (e.lastT < 0) { e.lastT = now; continue; }
+      var dtms = now - e.lastT;
+      e.lastT = now;
+      if (dtms <= 0) continue;
+      var dt = Math.min(dtms / 1000, 0.064);
+      var f = -e.k * (e.x - e.to) - e.c * e.v;
+      e.v += (f / e.m) * dt;
+      e.x += e.v * dt;
+      var settled = Math.abs(e.x - e.to) < e.eps && Math.abs(e.v) < e.eps;
+      __uiwkSet(e.caps[0].name, settled ? e.to : e.x);
+      if (settled) fin.push(__uiwkFinals(__uiwkRemove(i)));
+      continue;
+    }
     if (e.t0 < 0) e.t0 = now;
     var el = now - e.t0 - e.delay;
     if (el < 0) continue;
