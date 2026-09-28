@@ -200,3 +200,150 @@ describe("strictStyles (R4.6)", () => {
         expect(warns.filter((w) => w.includes("mucho"))).toHaveLength(1);
     });
 });
+
+// R4.6 / ADR-0086 — el modo estricto extendido a props y eventos:
+// claves fuera de la matriz o marcadas `no` en algún backend se
+// eliminan con warn. `approx` pasa (aproximación documentada).
+describe("strictProps / strictEvents (R4.6, ADR-0086)", () => {
+    it("prop desconocida o no portable se elimina; las portables pasan", async () => {
+        const { createReconciler } = await import("../../src/reconciler/reconciler");
+        const ops: { op: string; changedProps?: Record<string, unknown> }[] = [];
+        const warns: string[] = [];
+        const origWarn = console.warn;
+        console.warn = (m: string) => warns.push(m);
+        try {
+            createReconciler({
+                strictProps: true,
+                ir: {
+                    irVersion: IR_VERSION,
+                    root: {
+                        id: "in", type: "text-input",
+                        props: {
+                            placeholder: "nombre",   // exact ambos ✓
+                            url: "https://x.test",   // web: no → eliminada
+                            inventada: 1,            // fuera de la matriz
+                        } as never,
+                    },
+                    handlers: {},
+                },
+                signals: {},
+                emit: (op) => ops.push(op as never),
+            });
+        } finally {
+            console.warn = origWarn;
+        }
+        const propsOp = ops.find((op) => op.op === "update-props");
+        expect(propsOp?.changedProps).toEqual({ placeholder: "nombre" });
+        expect(warns.filter((w) => w.includes("'url'"))).toHaveLength(1);
+        expect(warns.filter((w) => w.includes("'inventada'"))).toHaveLength(1);
+    });
+
+    it("props de platform-view están exentas del modo estricto", async () => {
+        const { createReconciler } = await import("../../src/reconciler/reconciler");
+        const ops: { op: string; changedProps?: Record<string, unknown> }[] = [];
+        const warns: string[] = [];
+        const origWarn = console.warn;
+        console.warn = (m: string) => warns.push(m);
+        try {
+            createReconciler({
+                strictProps: true,
+                ir: {
+                    irVersion: IR_VERSION,
+                    root: {
+                        id: "cam", type: "platform-view",
+                        props: {
+                            module: "camera", view: "preview",
+                            zoom: 2, lens: "wide",   // vocabulario del módulo
+                        } as never,
+                    },
+                    handlers: {},
+                },
+                signals: {},
+                emit: (op) => ops.push(op as never),
+            });
+        } finally {
+            console.warn = origWarn;
+        }
+        const pvOp = ops.find((op) => op.op === "update-platform-view-props");
+        expect(pvOp?.changedProps).toEqual({ zoom: 2, lens: "wide" });
+        expect(warns).toHaveLength(0);
+    });
+
+    it("evento no portable se descarta; los portables emiten", async () => {
+        const { createReconciler } = await import("../../src/reconciler/reconciler");
+        const ops: { op: string; event?: string }[] = [];
+        const warns: string[] = [];
+        const origWarn = console.warn;
+        console.warn = (m: string) => warns.push(m);
+        try {
+            createReconciler({
+                strictEvents: true,
+                ir: {
+                    irVersion: IR_VERSION,
+                    root: {
+                        id: "b", type: "button",
+                        events: {
+                            press: { handler: "h1" },     // exact ambos ✓
+                            pan: { handler: "h2" },        // android: no → descartado
+                            longPress: { handler: "h3" },  // no/no → descartado
+                            inventado: { handler: "h4" },  // fuera del vocabulario
+                        } as never,
+                    },
+                    handlers: {},
+                },
+                signals: {},
+                emit: (op) => ops.push(op as never),
+            });
+        } finally {
+            console.warn = origWarn;
+        }
+        const attaches = ops.filter((op) => op.op === "attach-event");
+        expect(attaches.map((a) => a.event)).toEqual(["press"]);
+        expect(warns.filter((w) => w.includes("'pan'"))).toHaveLength(1);
+        expect(warns.filter((w) => w.includes("'longPress'"))).toHaveLength(1);
+        expect(warns.filter((w) => w.includes("'inventado'"))).toHaveLength(1);
+    });
+
+    it("eventos de platform-view están exentos (vocabulario del módulo)", async () => {
+        const { createReconciler } = await import("../../src/reconciler/reconciler");
+        const ops: { op: string; event?: string }[] = [];
+        createReconciler({
+            strictEvents: true,
+            ir: {
+                irVersion: IR_VERSION,
+                root: {
+                    id: "map", type: "platform-view",
+                    props: { module: "map", view: "view" } as never,
+                    events: { markerTap: { handler: "h" } } as never,
+                },
+                handlers: {},
+            },
+            signals: {},
+            emit: (op) => ops.push(op as never),
+        });
+        const attaches = ops.filter((op) => op.op === "attach-event");
+        expect(attaches.map((a) => a.event)).toEqual(["markerTap"]);
+    });
+
+    it("sin flags estrictos todo pasa best-effort", async () => {
+        const { createReconciler } = await import("../../src/reconciler/reconciler");
+        const ops: { op: string; event?: string; changedProps?: Record<string, unknown> }[] = [];
+        createReconciler({
+            ir: {
+                irVersion: IR_VERSION,
+                root: {
+                    id: "n", type: "text-input",
+                    props: { cualquierCosa: 1 } as never,
+                    events: { eventoRaro: { handler: "h" } } as never,
+                },
+                handlers: {},
+            },
+            signals: {},
+            emit: (op) => ops.push(op as never),
+        });
+        expect(ops.find((op) => op.op === "update-props")?.changedProps).toEqual({
+            cualquierCosa: 1,
+        });
+        expect(ops.find((op) => op.op === "attach-event")?.event).toBe("eventoRaro");
+    });
+});

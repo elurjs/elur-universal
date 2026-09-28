@@ -1,0 +1,132 @@
+// test-strict-mode-quickjs.js
+// QuickJS/Hermes parity: modo estricto extendido a props y eventos
+// (R4.6, ADR-0086) — una prop/evento fuera de la matriz de capacidades
+// o marcado `no` en algún backend se descarta con warn, sin emitir op.
+// DOM-free: collecta ops y warns.
+//
+// Corre con: qjs --std -I elurSignals.js -I elurReconciler.js -I elurUi.js tests/parity/strict-mode.js
+
+var passed = 0;
+var failed = 0;
+
+function assert(cond, msg) {
+    if (cond) { passed++; } else { failed++; console.log("FAIL: " + msg); }
+}
+
+var warns = [];
+var origWarn = console.warn;
+console.warn = function (m) { warns.push(m); };
+
+try {
+    // --- strictProps ---
+    var ops = [];
+    createReconciler({
+        strictProps: true,
+        ir: {
+            irVersion: 9,
+            root: {
+                id: "in", type: "text-input",
+                props: { placeholder: "nombre", url: "https://x.test", inventada: 1 },
+            },
+            handlers: {},
+        },
+        signals: {},
+        emit: function (op) { ops.push(op); },
+    });
+    var propsOp = null;
+    for (var i = 0; i < ops.length; i++) {
+        if (ops[i].op === "update-props") propsOp = ops[i];
+    }
+    assert(propsOp !== null, "update-props emitido");
+    assert(propsOp.changedProps.placeholder === "nombre", "prop portable pasa");
+    assert(propsOp.changedProps.url === undefined, "url (web:no) eliminada");
+    assert(propsOp.changedProps.inventada === undefined, "prop desconocida eliminada");
+    var wUrl = warns.filter(function (w) { return w.indexOf("'url'") >= 0; });
+    assert(wUrl.length === 1, "warn por url");
+
+    // --- strictEvents ---
+    ops = [];
+    createReconciler({
+        strictEvents: true,
+        ir: {
+            irVersion: 9,
+            root: {
+                id: "b", type: "button",
+                events: {
+                    press: { handler: "h1" },
+                    pan: { handler: "h2" },
+                    longPress: { handler: "h3" },
+                    inventado: { handler: "h4" },
+                },
+            },
+            handlers: {},
+        },
+        signals: {},
+        emit: function (op) { ops.push(op); },
+    });
+    var events = [];
+    for (var j = 0; j < ops.length; j++) {
+        if (ops[j].op === "attach-event") events.push(ops[j].event);
+    }
+    assert(events.length === 1 && events[0] === "press", "solo press emite attach-event");
+    var wPan = warns.filter(function (w) { return w.indexOf("'pan'") >= 0; });
+    var wLp = warns.filter(function (w) { return w.indexOf("'longPress'") >= 0; });
+    var wInv = warns.filter(function (w) { return w.indexOf("'inventado'") >= 0; });
+    assert(wPan.length === 1 && wLp.length === 1 && wInv.length === 1, "warn por cada evento no portable");
+
+    // --- exención platform-view ---
+    ops = [];
+    createReconciler({
+        strictProps: true,
+        strictEvents: true,
+        ir: {
+            irVersion: 9,
+            root: {
+                id: "map", type: "platform-view",
+                props: { module: "map", view: "view", zoom: 2 },
+                events: { markerTap: { handler: "h" } },
+            },
+            handlers: {},
+        },
+        signals: {},
+        emit: function (op) { ops.push(op); },
+    });
+    var pvProps = null;
+    var pvEv = null;
+    for (var k = 0; k < ops.length; k++) {
+        if (ops[k].op === "update-platform-view-props") pvProps = ops[k];
+        if (ops[k].op === "attach-event") pvEv = ops[k];
+    }
+    assert(pvProps !== null && pvProps.changedProps.zoom === 2, "props de PV exentas");
+    assert(pvEv !== null && pvEv.event === "markerTap", "eventos de PV exentos");
+
+    // --- sin flags: best-effort ---
+    ops = [];
+    createReconciler({
+        ir: {
+            irVersion: 9,
+            root: {
+                id: "n", type: "text-input",
+                props: { cualquierCosa: 1 },
+                events: { eventoRaro: { handler: "h" } },
+            },
+            handlers: {},
+        },
+        signals: {},
+        emit: function (op) { ops.push(op); },
+    });
+    var loose = null;
+    var looseEv = null;
+    for (var m = 0; m < ops.length; m++) {
+        if (ops[m].op === "update-props") loose = ops[m];
+        if (ops[m].op === "attach-event") looseEv = ops[m];
+    }
+    assert(loose !== null && loose.changedProps.cualquierCosa === 1, "sin strict la prop pasa");
+    assert(looseEv !== null && looseEv.event === "eventoRaro", "sin strict el evento emite");
+} finally {
+    console.warn = origWarn;
+}
+
+console.log("strict-mode parity: " + passed + " passed, " + failed + " failed");
+print("PARITY-END strict-mode passed=" + passed + " failed=" + failed);
+if (failed > 0) { throw new Error("FAILED"); }

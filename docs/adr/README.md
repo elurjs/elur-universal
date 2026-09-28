@@ -85,3 +85,4 @@ maestro §A.3.1.
 | ADR-0083 | Perfiles dev/release: engine declarado en el manifiesto | Aceptado (implementado) |
 | ADR-0084 | Instrumentación base: métricas acotadas y exportables | Aceptado (implementado) |
 | ADR-0085 | Medición agrupada en main: collect → drain → re-dirty | Aceptado (implementado) |
+| ADR-0086 | Matriz de capacidades de props y eventos + modo estricto | Aceptado (implementado) |

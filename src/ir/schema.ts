@@ -385,6 +385,113 @@ export const STRICT_FLEXBOX_KEYS: ReadonlySet<string> = new Set<string>([
 ]);
 
 /**
+ * F14/R4.6 (ADR-0086) — nivel de soporte de una capacidad por backend:
+ * `exact` = semántica completa; `approx` = aproximación documentada en
+ * `note`; `no` = no soportado (el backend la ignora silenciosamente).
+ */
+export type CapabilityLevel = "exact" | "approx" | "no";
+
+export interface CapabilityEntry {
+    web: CapabilityLevel;
+    android: CapabilityLevel;
+    /** Por qué el nivel no es exact — la aproximación o el hueco real. */
+    note?: string;
+}
+
+/**
+ * Matriz de capacidades de props de `update-props` (F14, ADR-0086).
+ * Solo vocabulario portátil — las props de platform-view las define el
+ * módulo (ADR-0080) y no entran aquí. El nivel refleja el backend REAL
+ * (web: src/backends/web; android: ElurRenderer.applyPropsOnView), no
+ * la intención.
+ */
+export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
+    placeholder: { web: "exact", android: "exact" },
+    value: { web: "exact", android: "exact" },
+    checked: { web: "approx", android: "exact", note: "web: asignación genérica de propiedad DOM" },
+    min: { web: "approx", android: "exact", note: "web: propiedad DOM genérica (input range)" },
+    max: { web: "approx", android: "exact", note: "web: propiedad DOM genérica (input range)" },
+    src: { web: "exact", android: "exact" },
+    url: {
+        web: "no", android: "exact",
+        note: "web: `el.url = v` no navega un iframe — falta mapeo a src",
+    },
+    draw: { web: "exact", android: "exact" },
+    keyboard: { web: "exact", android: "exact" },
+    autocomplete: { web: "exact", android: "exact" },
+    enterkey: { web: "exact", android: "exact" },
+    maxlength: { web: "exact", android: "exact" },
+    selection: { web: "exact", android: "exact" },
+    label: { web: "exact", android: "exact" },
+    accessible: { web: "exact", android: "exact" },
+    dir: { web: "exact", android: "exact" },
+    as: {
+        web: "exact", android: "approx",
+        note: "android: solo h1..h6 → heading de accesibilidad",
+    },
+    shell: { web: "exact", android: "exact" },
+    animate: {
+        web: "exact", android: "approx",
+        note: "android: solo first→last keyframe; sin iterations ni fill",
+    },
+    "animate-exit": {
+        web: "approx", android: "approx",
+        note: "spec guardada y corrida al delete-node — subset WAAPI en ambos",
+    },
+};
+
+/**
+ * Matriz de capacidades de eventos (F14, ADR-0086) — el vocabulario
+ * completo UniversalEvent §3.3 vs. lo que cada backend despacha de
+ * verdad (web: mapEvent + addEventListener; android: attachEvent).
+ */
+export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
+    press: { web: "exact", android: "exact" },
+    longPress: {
+        web: "no", android: "no",
+        note: "vocabulario declarado; ningún backend lo despacha aún",
+    },
+    hover: { web: "exact", android: "no", note: "android: sin puntero" },
+    focus: { web: "exact", android: "exact" },
+    blur: { web: "exact", android: "exact" },
+    contextMenu: {
+        web: "exact", android: "no",
+        note: "android: sin equivalente declarativo — long-press contextual pendiente",
+    },
+    shortcut: {
+        web: "no", android: "no",
+        note: "declarado; requiere key-combo handling no implementado",
+    },
+    pan: {
+        web: "approx", android: "no",
+        note: "web: pointerdown simplificado (sin tracking del gesto)",
+    },
+    scroll: { web: "exact", android: "exact" },
+    input: { web: "exact", android: "exact" },
+    change: { web: "exact", android: "exact" },
+    select: { web: "exact", android: "exact" },
+    submit: {
+        web: "approx", android: "no",
+        note: "web: evento DOM real pero sin form-semantics del IR",
+    },
+};
+
+/**
+ * R4.6/ADR-0086 — portable = la clave está en la matriz y NINGÚN backend
+ * la marca `no`. `approx` pasa: la aproximación está documentada en
+ * `note` y el comportamiento degradado es explícito, no silencioso.
+ */
+export function isPortableProp(key: string): boolean {
+    const c = PROPS_CAPABILITY[key];
+    return c !== undefined && c.web !== "no" && c.android !== "no";
+}
+
+export function isPortableEvent(name: string): boolean {
+    const c = EVENTS_CAPABILITY[name];
+    return c !== undefined && c.web !== "no" && c.android !== "no";
+}
+
+/**
  * Guard de Signal por API pública (U16, ADR-0070): `value` + `peek()` +
  * `update()` son la superficie de Core — `_value`/`_subs` son privados
  * de la implementación 3.x y romperían contra Core 4. Un objeto plano

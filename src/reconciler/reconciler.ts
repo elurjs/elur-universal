@@ -14,6 +14,8 @@ import { EVENT_DEFAULT_CLASS } from "../ir/events";
 import {
     IR_VERSION,
     STRICT_FLEXBOX_KEYS,
+    isPortableEvent,
+    isPortableProp,
     isSignal,
     validateStyleValue,
     type Binding, type IRDocument, type IRNode, type ListItemFactory,
@@ -47,6 +49,16 @@ export interface ReconcilerOptions {
      *  claves fuera de STRICT_FLEXBOX_KEYS se eliminan del update-style
      *  con warn (default false = pasan — contrato best-effort visual). */
     strictStyles?: boolean;
+    /** ADR-0086/R4.6 — modo estricto de props: una clave fuera de
+     *  PROPS_CAPABILITY o marcada `no` en algún backend se elimina del
+     *  update-props con warn. Props de platform-view exentas — su
+     *  vocabulario lo define el módulo (ADR-0080). */
+    strictProps?: boolean;
+    /** ADR-0086/R4.6 — modo estricto de eventos: un attach-event fuera
+     *  de EVENTS_CAPABILITY o marcado `no` en algún backend se descarta
+     *  con warn — no se emite un handler que nunca disparará.
+     *  Eventos de platform-view exentos (vocabulario del módulo). */
+    strictEvents?: boolean;
     /** ADR-0054 — el host declara la cap "native-list": una `list` con
      *  filas template emite plantilla + datos a nivel item
      *  (set-list-template / set-list-items / list-splice / list-update /
@@ -193,6 +205,9 @@ interface ReconcilerContext {
     scrollerStack: number[];
     /** ADR-0034 — modo estricto de estilos (ver ReconcilerOptions). */
     strictStyles: boolean;
+    /** ADR-0086 — modo estricto de props y eventos (ver ReconcilerOptions). */
+    strictProps: boolean;
+    strictEvents: boolean;
     /** Disposers de los effects de binding por nodo (ADR-0033 pool
      *  estructural): reciclar una fila re-renderiza el IR del item nuevo
      *  sobre los ids vivos — antes hay que matar SOLO las suscripciones
@@ -1850,6 +1865,19 @@ function renderNode(
         for (const [key, value] of Object.entries(node.props)) {
             // module/view son selectores de factory, no props del view
             if (isPlatformView && (key === "module" || key === "view")) continue;
+            // ADR-0086/R4.6: una prop fuera del vocabulario portátil o
+            // no soportada en algún backend se elimina con warn — web la
+            // aplicaría por passthrough DOM y Android la ignoraría en
+            // silencio. Platform-views exentas: su vocabulario lo define
+            // el módulo (ADR-0080), no la matriz portátil.
+            if (ctx.strictProps && !isPlatformView && !isPortableProp(key)) {
+                if (typeof console !== "undefined" && console.warn) {
+                    console.warn(
+                        `[elur] strictProps: prop '${key}' no portable — eliminada (nodo ${id})`,
+                    );
+                }
+                continue;
+            }
             // Si es un binding, resolver al valor actual
             if (value && typeof value === "object" && "kind" in value) {
                 const binding = value as any;
@@ -1932,6 +1960,18 @@ function renderNode(
     // el host decide coalescing por clase, no por nombre de evento.
     if (node.events) {
         for (const [eventName, binding] of Object.entries(node.events)) {
+            // ADR-0086/R4.6: un attach-event fuera del vocabulario o no
+            // soportado en algún backend se descarta con warn — emitirlo
+            // registraría un handler que nunca dispara. Platform-views
+            // exentas (eventos definidos por el módulo, ADR-0080 §13).
+            if (ctx.strictEvents && !isPlatformView && !isPortableEvent(eventName)) {
+                if (typeof console !== "undefined" && console.warn) {
+                    console.warn(
+                        `[elur] strictEvents: evento '${eventName}' no portable — attach descartado (nodo ${id})`,
+                    );
+                }
+                continue;
+            }
             ctx.emit({
                 op: "attach-event", id, event: eventName,
                 handler: binding.handler,
@@ -2009,6 +2049,8 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         workletAnims: new Map(),
         scrollerStack: [],
         strictStyles: options.strictStyles ?? false,
+        strictProps: options.strictProps ?? false,
+        strictEvents: options.strictEvents ?? false,
         bindDisposes: new Map(),
         remapIds: undefined,
         remapPos: 0,
