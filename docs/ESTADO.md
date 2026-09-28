@@ -71,7 +71,26 @@ auditoría son snapshots fechados; este archivo refleja el estado
   durante busy-wait de 3s del JsThread (`worklet write #481` entre
   busy start/end, `examples/uiwk`); cancel aplica finals del corte
   (`x=124.4`); destroy purga ids vivos (`reset: ["uiwk-1"]`,
-  idempotente).
+  idempotente). `kind:"spring"` (física en el tick del prelude —
+  settle exacto x=200 bajo busy-wait) y `kind:"scroll"` (offset del
+  RecyclerView directo al contexto UI — `s4=-651` durante busy-wait,
+  parallax en `native-list` vía `repeat(scrollFx)`). Validación de
+  capturas (B3): `X.value` no declarado en `signals:{}` → warn
+  diagnóstico en `worklet()`/`toWorkletSpec()` — inerte en Hermes
+  (toString → bytecode); unit+paridad qjs/hermes verdes.
+- Nested-stack UX real (navdemo, 2026-09-28): push `/detail/42` sobre
+  tabs-shell, hw-back pop, tab-switch Inbox↔Enviados.
+- Deeplink E2E (`elur://app/*` → `__elur_deeplink` → router.push):
+  warm `elur://app/detail/7` (onNewIntent, singleTask) y cold
+  `elur://app/detail/9` desde proceso muerto — ambos renderizan la
+  pantalla detalle.
+- TalkBack real (servicio `marvin.talkback/.TalkBackService` bound):
+  `label`→`contentDescription` en botones ("Abrir detalle", "Volver",
+  "Sumar mensaje") y tabs shell nativas (`navigation_bar_item` con
+  `selected`); tap = foco a11y + anuncio TTS por stream
+  `AUDIO_USAGE_ASSISTANCE_ACCESSIBILITY`; doble-tap = `ACTION_CLICK`
+  → handler `goDetail` → navegación — la acción a11y alcanza el
+  handler JS completo.
 
 ## Pendientes estructurales abiertos
 
