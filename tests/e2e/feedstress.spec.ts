@@ -25,7 +25,7 @@ test("click en +500 actualiza el contador del feed (click → update)", async ({
     const n0 = await readItemCount(counter);
     expect(n0).toBeGreaterThanOrEqual(0);
 
-    await page.getByRole("button", { name: "+500" }).click();
+    await page.getByRole("button", { name: /Añadir 500/ }).click();
 
     await expect(page.getByText(`Elur stress feed — ${n0 + 500} items`)).toBeVisible();
 });
@@ -34,14 +34,14 @@ test("navegación feed → detalle → back (smoke R0.5)", async ({ page }) => {
     const counter = feedCounter(page);
     const n0 = await readItemCount(counter);
 
-    await page.getByRole("button", { name: "+500" }).click();
+    await page.getByRole("button", { name: /Añadir 500/ }).click();
     await expect(page.getByText(`Elur stress feed — ${n0 + 500} items`)).toBeVisible();
 
     // Click en "Ver" del primer item visible → ruta /item/:id
-    await page.getByRole("button", { name: "Ver" }).first().click();
+    await page.getByRole("button", { name: /^Ver/ }).first().click();
     await expect(page.getByText(/Detalle — /)).toBeVisible();
 
     // Back vía el botón de la app (router.back), no el del navegador
-    await page.getByRole("button", { name: "← atrás" }).click();
+    await page.getByRole("button", { name: /Volver al feed/ }).click();
     await expect(feedCounter(page)).toBeVisible();
 });

@@ -53,6 +53,9 @@ auditoría son snapshots fechados; este archivo refleja el estado
   `changed` con `key` al JS, rehidratación tras `force-stop`
   (pid nuevo → 5 expenses). Paridad qjs+hermes del contrato
   (`tests/parity/kv-module.js`).
+- App vertical en web (chromium, e2e): `tests/e2e/vertical.spec.ts`
+  vía `E2E_APP` — add→fila keyed, `store: localStorage`,
+  rehidratación tras reload del documento.
 - input→present: `touch→applyEnd` 0–3 ms, `touch→present` ~13–14 ms
   (release quickjs; `docs/benchmarks/raw/2026-09-28-input-chain*`).
 
