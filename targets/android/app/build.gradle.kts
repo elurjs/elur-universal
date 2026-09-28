@@ -83,6 +83,7 @@ android {
             // ellos — la app los compila desde packages/*/android/.
             java.srcDir("../../../packages/i18n/android/src/main/java")
             java.srcDir("../../../packages/kv/android/src/main/java")
+            java.srcDir("../../../packages/location/android/src/main/java")
         }
         named("test") {
             // U15: corpus común del wire — mismo archivo que valida el

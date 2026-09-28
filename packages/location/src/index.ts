@@ -1,0 +1,98 @@
+// @elurjs/location — geolocalización one-shot sobre el contrato de
+// módulos (ADR-0076). Tercer paquete de dominio: el primero que
+// declara `permissions` — ACCESS_COARSE_LOCATION es `dangerous` en
+// Android y el binding pide el runtime permission vía
+// ElurPermissionGate del host antes de tocar LocationManager.
+//
+// CONTRATO:
+//
+//   const mount = mountEmbeddedApp(app, {
+//       modules: { optional: [locationModuleDef] },
+//   });
+//   const fix = await locate(mount.modules["location"]);
+//   // fix: {lat,lng,accuracy} | "denied" | "unavailable" | null
+//
+// Semántica: una sola lectura — `locate` pide el último fix conocido
+// (NETWORK_PROVIDER primero; GPS si el sistema lo tiene). El permiso
+// viaja en el def (`permissions`) → `elur.plugin.json` → el host lo
+// materializa en el manifest de la app. La negativa del usuario se
+// reporta como error wire `permission_denied` (§8) — el cliente lo
+// mapea a "denied", module-not-found/unavailable → null/"unavailable".
+
+import type {
+    ModuleEntry,
+    ModuleHandle,
+    NativeModuleDef,
+} from "../../../src/native/module";
+import { NATIVE_ABI_VERSION } from "../../../src/native/module";
+
+export const LOCATION_MODULE = "location";
+
+export const locationModuleDef: NativeModuleDef = {
+    name: LOCATION_MODULE,
+    abiVersion: NATIVE_ABI_VERSION,
+    version: "1.0.0",
+    capabilities: ["geo"],
+    platforms: ["android", "web"],
+    fallback: { web: "./src/web.ts" },
+    permissions: [
+        {
+            id: "coarse-location",
+            required: true,
+            android: "android.permission.ACCESS_COARSE_LOCATION",
+            web: "geolocation",
+        },
+    ],
+    commands: {
+        locate: {
+            input: {},
+            output: {
+                lat: "number",
+                lng: "number",
+                accuracy: "number|null",
+            },
+        },
+    },
+};
+
+/** Resultado de `locate` — discriminado, sin excepciones al caller. */
+export type LocateResult =
+    | { lat: number; lng: number; accuracy: number | null }
+    | "denied"
+    | "unavailable"
+    | null;
+
+function isHandle(m: ModuleEntry | ModuleHandle): m is ModuleHandle {
+    return typeof (m as ModuleHandle).invoke === "function";
+}
+
+/**
+ * Una lectura de posición. `entry` ausente/sentinel → null; el host
+ * responde `permission_denied` si el usuario rechaza el diálogo y
+ * `unavailable` si no hay fix conocido (emulador sin fix, GPS off).
+ */
+export async function locate(
+    entry: ModuleEntry | ModuleHandle | null | undefined,
+): Promise<LocateResult> {
+    if (!entry || !isHandle(entry)) return null;
+    try {
+        const r = (await entry.invoke("locate", {})) as {
+            lat?: unknown;
+            lng?: unknown;
+            accuracy?: unknown;
+        };
+        if (typeof r?.lat !== "number" || typeof r?.lng !== "number") {
+            return "unavailable";
+        }
+        return {
+            lat: r.lat,
+            lng: r.lng,
+            accuracy: typeof r.accuracy === "number" ? r.accuracy : null,
+        };
+    } catch (e) {
+        const code = (e as { code?: unknown })?.code;
+        if (code === "permission_denied") return "denied";
+        if (code === "unavailable" || code === "module_not_found") return "unavailable";
+        return null;
+    }
+}

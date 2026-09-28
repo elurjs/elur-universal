@@ -7,6 +7,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import com.elurjs.i18n.ElurI18nModule
 import com.elurjs.kv.ElurKvModule
+import com.elurjs.location.ElurLocationModule
 import com.facebook.soloader.SoLoader
 
 /**
@@ -250,6 +251,10 @@ class MainActivity : Activity() {
         // SharedPreferences + HandleTable; ejercita
         // create/method/release/evento por handleId end-to-end.
         renderer.registerModule(ElurKvModule(this))
+        // @elurjs/location — PermissionDecl required materializado:
+        // `locate` pasa por ElurPermissionGate (runtime permission real,
+        // diálogo del sistema) antes de tocar LocationManager.
+        renderer.registerModule(ElurLocationModule(this))
         // U21/ADR-0075: módulo "state" — retiene el último snapshot de
         // NavState que JS empuja tras cada commit y lo devuelve por
         // getRestore cuando la activity renace con savedInstanceState.
@@ -522,6 +527,19 @@ class MainActivity : Activity() {
         // R4.1/ADR-0084: exportación en frontera de lifecycle — snapshot
         // JSON completo del lado host (commits/yoga/colas/heaps).
         for (line in ElurMetrics.dumpLogLines()) android.util.Log.i("ElurMetrics", line)
+    }
+
+    /**
+     * Enruta respuestas de runtime permission al gate — módulos con PermissionDecl required (p.ej.
+     * @elurjs/location) continúan ahí.
+     */
+    override fun onRequestPermissionsResult(
+            requestCode: Int,
+            permissions: Array<out String>,
+            grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        ElurPermissionGate.dispatch(requestCode, grantResults)
     }
 
     override fun onResume() {

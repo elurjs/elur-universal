@@ -7,13 +7,15 @@
 
 import { mountEmbeddedApp } from "../../src/app/embedded";
 import {
-    createVerticalApp, i18nSlot, kvSlot, hydrateExpensesFromKv, stateBridge, MESSAGES,
+    createVerticalApp, i18nSlot, kvSlot, locationSlot,
+    hydrateExpensesFromKv, stateBridge, MESSAGES,
 } from "./app";
 import { createI18n, i18nModuleDef } from "@elurjs/i18n";
 import { createKvStore, kvModuleDef } from "@elurjs/kv";
+import { locationModuleDef } from "@elurjs/location";
 
 const mount = mountEmbeddedApp(createVerticalApp(), {
-    modules: { optional: [i18nModuleDef, kvModuleDef] },
+    modules: { optional: [i18nModuleDef, kvModuleDef, locationModuleDef] },
     state: stateBridge,
 });
 mount.host.flush();
@@ -28,6 +30,7 @@ void mount.ready.then(async () => {
         createKvStore(mount.modules["kv"]),
     ]);
     i18nSlot.value = svc;
+    locationSlot.value = mount.modules["location"] ?? null;
     if (store) {
         kvSlot.value = store;
         await hydrateExpensesFromKv(store);

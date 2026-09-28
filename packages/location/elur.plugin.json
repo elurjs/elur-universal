@@ -1,0 +1,28 @@
+{
+    "name": "@elurjs/location",
+    "moduleName": "location",
+    "abiVersion": 4,
+    "version": "1.0.0",
+    "platforms": [
+        "android",
+        "web"
+    ],
+    "capabilities": [
+        "geo"
+    ],
+    "exports": {
+        "commands": [
+            "locate"
+        ],
+        "hostObjects": [],
+        "platformViews": [],
+        "sharedMemory": [],
+        "types": []
+    },
+    "permissions": [
+        "coarse-location"
+    ],
+    "fallback": {
+        "web": "./src/web.ts"
+    }
+}

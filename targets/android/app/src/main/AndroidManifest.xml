@@ -4,6 +4,10 @@
     <!-- image src http(s): fetch en background thread (loadImage). -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- @elurjs/location: PermissionDecl coarse-location materializado
+         (srcDir no mergea manifests de paquete — eso es propio de AAR). -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
     <!-- V13: adjustResize — el IME encoge el contenedor, el layout
          listener reporta el viewport reducido a Yoga y la app recoloca
          el contenido sobre el teclado. Sin el flag el sistema hace pan:

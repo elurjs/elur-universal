@@ -12,6 +12,8 @@ import type { ScreenCtx } from "../../src/router/screen-host";
 import type { EventEnvelope } from "../../src/events";
 import type { I18n } from "../../packages/i18n/src/index";
 import type { KvStore } from "../../packages/kv/src/index";
+import { locate } from "../../packages/location/src/index";
+import type { ModuleEntry, ModuleHandle } from "../../src/native/module";
 
 type Cat = "food" | "transport" | "other";
 type Expense = { id: number; concept: string; cents: number; cat: Cat; ts: number };
@@ -33,6 +35,21 @@ export const i18nSlot = signal<I18n | null>(null);
  *  capacidad ausente: la app persiste solo en nav-snapshot. */
 export const kvSlot = signal<KvStore | null>(null);
 export const kvLastChange = signal<string>("—");
+
+/** Entry del módulo location (permiso SO real, ADR-0076 §8) — el
+ *  composition root lo publica; la app solo invoca `locate`. */
+export const locationSlot = signal<ModuleEntry | ModuleHandle | null>(null);
+export const geoResult = signal<string>("—");
+
+/** Dispara una lectura; el resultado (fix | denied | unavailable) es
+ *  evidencia visible en Totales. */
+export async function runLocate() {
+    geoResult.value = "…";
+    const r = await locate(locationSlot.value);
+    geoResult.value = r === null ? "sin módulo"
+        : typeof r === "string" ? r
+            : `${r.lat.toFixed(4)},${r.lng.toFixed(4)}${r.accuracy != null ? ` ±${Math.round(r.accuracy)}m` : ""}`;
+}
 
 /** Write-through al store — fire-and-forget; el módulo es opcional. */
 function emitExpenses(next: Expense[]) {
@@ -217,6 +234,12 @@ function statsScreen(_ctx: ScreenCtx) {
             <text>${computed(() =>
         `store: ${kvSlot.value?.backend ?? "memoria"} · last: ${kvLastChange.value}`)}
             </text>
+            <row style=${{ gap: 8 }}>
+                <button @press=${() => void runLocate()} label="locate">
+                    <text>locate</text>
+                </button>
+                <text>${computed(() => `geo: ${geoResult.value}`)}</text>
+            </row>
         </column>
     `;
 }

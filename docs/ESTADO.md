@@ -56,6 +56,9 @@ auditoría son snapshots fechados; este archivo refleja el estado
 - App vertical en web (chromium, e2e): `tests/e2e/vertical.spec.ts`
   vía `E2E_APP` — add→fila keyed, `store: localStorage`,
   rehidratación tras reload del documento.
+- Permiso SO real: `@elurjs/location` — diálogo del sistema para
+  ACCESS_COARSE_LOCATION vía ElurPermissionGate; grant → fix
+  `10.37,-75.45 ±20m`; deny → `permission_denied` → `geo: denied`.
 - input→present: `touch→applyEnd` 0–3 ms, `touch→present` ~13–14 ms
   (release quickjs; `docs/benchmarks/raw/2026-09-28-input-chain*`).
 
@@ -65,5 +68,6 @@ auditoría son snapshots fechados; este archivo refleja el estado
 - R7.7 energía: proxy cpu medido (52% en 30s flings feedstress,
   /proc/stat vía adb-wifi); mAh real pendiente de run unplugged
   (`cli/run-energy.sh` listo).
-- R7.8 resto: permisos SO reales.
+- R7.8 resto: ninguno — paquetes reales i18n+kv+location cubren
+  comandos, hostObjects, fallback web y permisos SO reales.
 - Heap JS en métricas: sin API de engine (ausencia aceptada).
