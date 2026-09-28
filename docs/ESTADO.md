@@ -65,9 +65,11 @@ auditoría son snapshots fechados; este archivo refleja el estado
 ## Pendientes estructurales abiertos
 
 - R6.2 `UIThreadRunner` (deferido).
-- R7.7 energía: proxy cpu medido (52% en 30s flings feedstress,
-  /proc/stat vía adb-wifi); mAh real pendiente de run unplugged
-  (`cli/run-energy.sh` listo).
+- R7.7 energía: medida real unplugged 2026-09-28 (fuel gauge,
+  adb WiFi, Xiaomi charoite): fling sostenido 7.3–9µAh/min vs
+  idle 4µAh/min → margen ~0.2–0.3mA; resolución del contador
+  cerca del ruido — sin drenaje patológico (scrollEv 11748/fps52
+  confirman workload). Raw en benchmarks/raw/2026-09-28-energy-*.
 - R7.8 resto: ninguno — paquetes reales i18n+kv+location cubren
   comandos, hostObjects, fallback web y permisos SO reales.
 - Heap JS en métricas: sin API de engine (ausencia aceptada).
