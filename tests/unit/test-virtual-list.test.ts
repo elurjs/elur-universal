@@ -155,6 +155,34 @@ describe("R5.4 — lista virtual (ADR-0033)", () => {
         expect(tops).toEqual([180, 190, 200, 210, 220, 230, 240]);
     });
 
+    it("overscan adaptativo: scroll rápido amplía la ventana más allá del overscan base", () => {
+        vi.useFakeTimers();
+        try {
+            const { ops, handlers, clear } = createHarness(virtIR());
+            const scrollHandler =
+                handlers[ops.find(isAttachScroll)!.handler];
+            // t0: primer reporte — sin historial de movimiento la
+            // velocidad es baja y la ventana queda cerca del base.
+            vi.setSystemTime(1000);
+            batch(() => scrollHandler({ y: 200, vh: 30 }));
+            clear();
+            // t0+100ms: continuación de ráfaga (streaming) — salto de
+            // 200u → v=2 u/ms → ovBoost=6 (cap) → ovEff=8; lead
+            // v*120=240 → cap 2.5*vh=75 → ventana [32,59): tops
+            // 320..580. Con overscan base 2 daría [38,56).
+            vi.setSystemTime(1100);
+            batch(() => scrollHandler({ y: 400, vh: 30 }));
+            const tops = ops.filter(isStyleOp)
+                .map(topOf)
+                .filter((t): t is number => typeof t === "number")
+                .sort((a, b) => a - b);
+            expect(tops[0]).toBe(320);
+            expect(tops[tops.length - 1]).toBe(580);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("scroll de vuelta re-adjunta filas del pool sin recrearlas", () => {
         const { ops, handlers, clear, creates, removes } =
             createHarness(virtIR());

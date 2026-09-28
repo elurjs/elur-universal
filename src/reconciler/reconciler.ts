@@ -984,6 +984,12 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
             const jump = Math.max(f.vh * 0.4, rowH * 4);
             let targetY = f.y;
             let targetVh = f.vh;
+            // Overscan adaptativo (R5.4): solo en ráfaga (fling con ty
+            // o drag rápido continuo) — un salto aislado aplica la
+            // ventana exacta con el overscan base. El extra cubre el
+            // borde trasero y una reversa del gesto sin commit
+            // intermedio: la mitad de las filas/100ms, acotado a +6.
+            let ovBoost = 0;
             const ty = f.ty;
             if (
                 ty !== undefined && ty >= 0 && !atEdge &&
@@ -1012,6 +1018,8 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
                     targetY = f.y + f.vh - maxSpan;
                     targetVh = maxSpan;
                 }
+                ovBoost = Math.min(
+                    6, Math.round(Math.abs(velocity) * 50 / rowH));
             } else if (streaming && !atEdge && ady > jump) {
                 // Drag rápido (sin fling → sin ty): aplicar como mucho una
                 // ventana cada 100ms cubriendo el rango CONTINUO
@@ -1021,9 +1029,13 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
                 const lead = Math.max(-cap, Math.min(cap, velocity * 120));
                 targetY = Math.min(f.y, f.y + lead);
                 targetVh = Math.abs(lead) + f.vh;
+                ovBoost = Math.min(
+                    6, Math.round(Math.abs(velocity) * 50 / rowH));
             }
             lastApplyAt = nowMs;
-            const w = virtualWindow(rawItems.length, targetY, targetVh, rowH, overscan);
+            const w = virtualWindow(
+                rawItems.length, targetY, targetVh, rowH,
+                overscan + ovBoost);
             wStart = w.start;
             view = rawItems.slice(w.start, w.end);
         }
