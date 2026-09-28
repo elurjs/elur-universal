@@ -43,8 +43,8 @@ function inboxScreen(ctx: ScreenCtx) {
             <text as="h1">Inbox</text>
             <text>Mensajes leídos: ${n}</text>
             <row style=${{ gap: 8 }}>
-                <button @press=${inc}><text>+1</text></button>
-                <button @press=${goDetail}><text>Detalle →</text></button>
+                <button @press=${inc} label="Sumar mensaje"><text>+1</text></button>
+                <button @press=${goDetail} label="Abrir detalle"><text>Detalle →</text></button>
             </row>
         </column>
     `;
@@ -67,12 +67,13 @@ function detailScreen(ctx: ScreenCtx) {
     return ui`
         <column id="root" style=${{ gap: 12, padding: 16 }}>
             <text as="h1">Detalle ${id}</text>
-            <button @press=${goBack}><text>← Back</text></button>
+            <button @press=${goBack} label="Volver"><text>← Back</text></button>
         </column>
     `;
 }
 
 export function createNavApp() {
     const router = createRouter({ routes, shells });
-    return { router, routes, shells };
+    const handlers: Record<string, (e?: unknown) => void> = {};
+    return { router, routes, shells, handlers };
 }
