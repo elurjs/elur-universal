@@ -581,6 +581,11 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
      */
     private fun wireEvent(view: View, ev: EvSpec, keyRef: Array<String>, guard: BooleanArray) {
         val keyJson = { "{\"key\":${JSONObject.quote(keyRef[0])}}" }
+        // R4.7 §1.4: las vistas interactivas de la fila (<48dp: botones de
+        // 40dp, switches) obtienen el mismo target expandido que el renderer
+        // — el delegate vive en el padre y sobrevive al reciclaje (el rebind
+        // solo refresca su rect). post: el rect se computa tras el layout.
+        view.post { ElurTouchTargets.register(view) }
         when (ev.event) {
             "press" -> {
                 view.isClickable = true

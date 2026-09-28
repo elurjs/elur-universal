@@ -52,13 +52,28 @@ longitud de string (ya era por contenido real).
 sale con un `reqSeq` monotónico del renderer; `nativeMarkLeavesDirty`
 lo propaga y `yogaFlushLayoutFrame(reqSeq)` emite el frame de layout
 con id `-reqSeq`. Frames internos del host (resize de viewport, sin
-request) usan seqs desde `1e6` para no colisionar. En apply, una
-respuesta con `seq < últimoReqEmitido` quedó superada por una medida
-más nueva — aplicarla pintaría un frame con geometría de contenido
-obsoleto antes de que llegue la buena: se descarta como stale
-(`isStaleLayoutResponse`, decisión pura testeada en JVM). La respuesta
-más reciente siempre aplica; el orden FIFO del lane lo hace correcto
-(la última respuesta calcula sobre el estado final).
+request) usan seqs desde `1e6` para no colisionar.
+
+**Guard monotónico de aplicación** (corrección de la primera versión):
+`emitLayout` emite *deltas* por nodo — un rect solo viaja cuando su
+valor cambió respecto a `lastEmitted`, que ya se actualizó al emitir.
+Descartar una respuesta "superada" por un request más nuevo perdía
+geometría que NINGÚN frame posterior re-emite (bug observado on-device:
+botones con `width=0` permanente tras requests concurrentes). Como las
+respuestas aplican en el mismo orden FIFO en que se emiten (JS thread →
+main), el descarte correcto es solo el de replay/fuera-de-orden:
+`seq <= lastAppliedSeq` → stale (`isStaleLayoutResponse`, decisión pura
+testeada en JVM). La protección contra geometría de otra generación la
+da `dropFrame` (gen mismatch), no el seq.
+
+**Hijos absorbidos por Button**: un `<text>` dentro de `<button>` no
+monta vista — es el label nativo. El renderer mantiene
+`absorbedByButton` (espejo de `g_absorbedByButton` en C++): update-text
+del hijo se reenvía al `Button.text` del padre; la re-medida redirige
+el dirty hijo→padre en `yogaMarkLeafDirty` (C++) y la limpieza del
+mapeo ocurre en remove-child (des-absorber limpia label y re-mide) y
+en delete-node (purge en ambas direcciones). Sin el reenvío el label
+nativo quedaba con el texto del primer insert para siempre.
 
 ## Consecuencias
 
@@ -69,15 +84,19 @@ más reciente siempre aplica; el orden FIFO del lane lo hace correcto
   final, con medidas exactas.
 - `measureTimeouts` ahora cubre también el drain del lote entero
   (timeout único, no por hoja).
-- Una respuesta stale se descarta entera — con la medición agrupada
-  cada respuesta lleva el set completo de rects, así que descartar la
-  vieja es estrictamente correcto (nunca pierde información que la
-  nueva no traiga).
-- Sobre el device (charoite, feedstress): yoga calls 924, cacheHits
-  592 (64%), timeouts 0, stale 0 — el path agrupado ejercitado de
-  verdad vía `requestLeafRemeasure`; tras R4.4 el smoke sostenido
-  reporta 58833 calls / 32585 hits / 0 timeouts / 0 stale en 64893
-  commits.
+- Las respuestas se aplican siempre en orden de seq (delta acumulativo);
+  el único descarte real es replay/out-of-order (imposible en FIFO pero
+  barato de defender) o cross-generación (`dropFrame`).
+- Sobre el device (orzhofv4eu657h4l, feedstress): tras la corrección del
+  guard los botones top del demo pasaron de `0×135` a `248×135`px
+  (label absorbido + re-medida aplicada); cadena touch completa
+  verificada: `touch → click→js → handler → router.push → nav`.
+  TouchDelegate compuesto compartido por renderer y lista nativa:
+  tap 8px bajo el view de un VER (40dp) disparó `press` correcto.
+- Sobre charoite (feedstress): yoga calls 924, cacheHits 592 (64%),
+  timeouts 0, stale 0 — el path agrupado ejercitado de verdad vía
+  `requestLeafRemeasure`; tras R4.4 el smoke sostenido reporta
+  58833 calls / 32585 hits / 0 timeouts / 0 stale en 64893 commits.
 
 ## Alternativas descartadas
 

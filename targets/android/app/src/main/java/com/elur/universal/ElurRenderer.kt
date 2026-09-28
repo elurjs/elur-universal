@@ -3,9 +3,13 @@ package com.elur.universal
 // P1-TREE (ADR-0018): el árbol Yoga vive en C++ (elurYoga.cpp) — este
 // renderer solo crea Views, mide hojas y aplica ops `layout` (x,y,w,h
 // relativos al padre → LayoutParams absolutos via margins).
+
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.util.Log
 import android.view.Choreographer
+import android.view.MotionEvent
+import android.view.TouchDelegate
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -146,13 +150,42 @@ class ElurRenderer(
     private val measuredIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
 
     /**
+     * R4.7 — targets táctiles (§1.4): vistas con `press` y tamaño < 48dp reciben un TouchDelegate
+     * en el padre que expande su zona de impacto sin alterar el layout (ElurTouchTargets).
+     * `touchTargets` = id→view a las que se instaló (para recálculo tras cada op layout). La lista
+     * nativa (ElurListView) usa el mismo helper por fila reciclada. Todo en main.
+     */
+    private val touchTargets = mutableMapOf<Int, View>()
+
+    /**
+     * Espejo de g_absorbedByButton (elurYoga.cpp): un hijo `text` absorbido por un Button no monta
+     * vista — su texto es el label del padre. update-text del hijo debe reenviarse al Button y su
+     * re-medida marca dirty al PADRE (eso ya lo redirige C++ en yogaMarkLeafDirty).
+     */
+    private val absorbedByButton = mutableMapOf<Int, Int>()
+
+    /** Instala/actualiza la zona táctil expandida de `view` (48dp mínimo — ElurTouchTargets). */
+    private fun ensureMinTouchTarget(view: View) {
+        ElurTouchTargets.register(view)
+    }
+
+    /** Retira la zona expandida de `view` si alguna vez se instaló. */
+    private fun releaseTouchTarget(view: View) {
+        ElurTouchTargets.release(view)
+    }
+
+    /**
      * R4.4 — seq monotónico de requests de re-medida: liga cada requestLeafRemeasure con la
-     * respuesta (frame negativo -seq). Una respuesta con seq < lastRemeasureReqSeq quedó superada
-     * por un request más nuevo — aplicar su geometría pintaría rects de contenido obsoleto durante
-     * un frame; se descarta como stale. Solo se toca en main.
+     * respuesta (frame negativo -seq). Las respuestas aplican en el mismo orden FIFO en que se
+     * emitieron (JS thread → main), y cada una lleva DELTAS por nodo (C++ no re-emite rects ya
+     * emitidos): descartar una respuesta "superada" perdería geometría que ningún frame posterior
+     * re-emite — los nodos quedarían con rects stale de por vida. El guard es por tanto monotónico
+     * de APLICACIÓN (`isStaleLayoutResponse` solo descarta replays fuera de orden) + descarte por
+     * generación en `dropFrame`. Solo se toca en main.
      */
     private val remeasureSeq = java.util.concurrent.atomic.AtomicInteger(0)
     private var lastRemeasureReqSeq = 0
+    private var lastAppliedLayoutSeq = 0
 
     private fun requestRemeasure(ids: IntArray) {
         val seq = remeasureSeq.incrementAndGet()
@@ -822,10 +855,13 @@ class ElurRenderer(
         val frame = decoded.frame
         val opCount = decoded.ops.size
 
-        if (isStaleLayoutResponse(frame, lastRemeasureReqSeq)) {
+        if (isStaleLayoutResponse(frame, lastAppliedLayoutSeq)) {
             staleCommits++
             ElurMetrics.recordStale()
             return
+        }
+        if (frame < 0 && frame > -HOST_LAYOUT_SEQ_BASE) {
+            lastAppliedLayoutSeq = -frame
         }
 
         // Hojas cuyo contenido cambió este batch — se re-miden post-apply:
@@ -1448,6 +1484,9 @@ class ElurRenderer(
     private fun updateText(id: Int, value: String) {
         val tv = views[id] as? TextView ?: return
         tv.text = textTransforms[id]?.let { applyTransform(value, it) } ?: value
+        // Hijo absorbido por un Button: su texto vive en el label del padre
+        // — reenviar cada update o el botón muestra el texto viejo.
+        absorbedByButton[id]?.let { pid -> (views[pid] as? Button)?.text = tv.text }
     }
 
     private fun updateProps(id: Int, props: Map<String, Any>) {
@@ -1903,6 +1942,7 @@ class ElurRenderer(
 
         // Button special case: text child becomes button label, not a separate view
         if (parent is Button) {
+            absorbedByButton[childId] = parentId
             val text = (child as? TextView)?.text?.toString() ?: ""
             // El reconciler emite insert-child(button→text) ANTES que
             // (row→button) — el Button aún no está attachado y
@@ -2132,6 +2172,11 @@ class ElurRenderer(
                         )
                         scheduleFrameCallback()
                     }
+                    // R4.7 §1.4: target táctil ≥48dp — el rect puede no
+                    // existir todavía (attach antes del layout) → post;
+                    // cada op layout sobre el nodo lo recalcula.
+                    touchTargets[id] = view
+                    view.post { if (!destroyed) ensureMinTouchTarget(view) }
                 }
             }
             "input" -> {
@@ -2366,6 +2411,8 @@ class ElurRenderer(
         val view = views[id] ?: return
         handlers.remove(id)
         view.setOnClickListener(null)
+        touchTargets.remove(id)
+        releaseTouchTarget(view)
         inputWatchers.remove(id)?.let { w -> (view as? EditText)?.removeTextChangedListener(w) }
         (view as? android.widget.SeekBar)?.setOnSeekBarChangeListener(null)
         (view as? android.widget.Switch)?.setOnCheckedChangeListener(null)
@@ -2392,7 +2439,12 @@ class ElurRenderer(
         when (event) {
             "press" -> {
                 handlers.remove(id)
-                views[id]?.setOnClickListener(null)
+                views[id]?.let {
+                    it.setOnClickListener(null)
+                    // R4.7: la zona táctil expandida no sobrevive al handler.
+                    touchTargets.remove(id)
+                    releaseTouchTarget(it)
+                }
             }
             "input" -> {
                 inputWatchers.remove(id)?.let { w ->
@@ -2591,9 +2643,15 @@ class ElurRenderer(
         scrollSettle.remove(id)?.let { mainHandler.removeCallbacks(it) }
         textTransforms.remove(id)
         styleStates.remove(id)
+        absorbedByButton.remove(id)
+        absorbedByButton.entries.removeAll { it.value == id }
         measuredIds.remove(id)
         lastMeasures.remove(id)
         measureCache.remove(id)
+        // R4.7: el rect expandido en el padre no sobrevive al nodo — un
+        // delegate con vista muerta interceptaría toques de hermanos.
+        touchTargets.remove(id)
+        if (view != null) releaseTouchTarget(view)
         // ADR-0054: la lista nativa muere con su nodo — el RecyclerView
         // (hijo del contenedor) sale con la vista; la entrada se libera.
         // U17: los waiters de imagen de sus holders (pseudo-ids, fuera de
@@ -2649,6 +2707,14 @@ class ElurRenderer(
         val parent = views[parentId]
         val child = views[childId]
 
+        // Hijo absorbido: nunca montó vista — se des-absorbe, el label queda
+        // vacío y el padre re-mide (el rect del label viejo queda stale).
+        if (absorbedByButton.remove(childId) != null) {
+            (parent as? Button)?.text = ""
+            requestRemeasure(intArrayOf(parentId))
+            return
+        }
+
         if (parent is ViewGroup && child != null) {
             parent.removeView(child)
             // ADR-0013 parallax: detach del screen saliente (sigue vivo
@@ -2701,6 +2767,9 @@ class ElurRenderer(
             params.gravity = android.view.Gravity.TOP or android.view.Gravity.LEFT
             view.layoutParams = params
         }
+        // R4.7: la vista con press puede haber cambiado de bounds — el
+        // rect del TouchDelegate se recalcula cuando el layout aterriza.
+        touchTargets[id]?.let { t -> t.post { if (!destroyed) ensureMinTouchTarget(t) } }
     }
 }
 
@@ -2731,17 +2800,98 @@ private const val MAX_IMAGE_BYTES = ElurImageService.MAX_IMAGE_BYTES
 private const val HOST_LAYOUT_SEQ_BASE = 1_000_000
 
 /**
- * R4.4/ADR-0085 — decisión de descarte de un frame de layout host-initiated (id negativo = -seq).
- * Una respuesta con seq superada por un request más nuevo (`seq < lastReqSeq`) aplica geometría
- * calculada con contenido ya obsoleto — la respuesta nueva la reemplaza en el siguiente post pero
- * aplicar ambas pintaría un frame con rects viejos: se descarta como stale. Seqs ≥
- * HOST_LAYOUT_SEQ_BASE son frames internos del host (resize de viewport — ver elurYoga.cpp): no
- * responden a ningún request y siempre aplican. Frames positivos = commits JS, no respuestas.
+ * R4.7/§1.4 — target táctil mínimo 48dp (guía Android/WCAG). Compartido por el renderer (nodos con
+ * `press` vía attach-event) y la lista nativa (ElurListView — sus filas recicladas no pasan por
+ * attachEvent): ambos registran la vista interactiva y este helper instala en el padre un
+ * TouchDelegate compuesto por host. Los rects se clipean al padre — delegar fuera de los bounds no
+ * recibe eventos y podría solapar al hermano equivocado. Estado por View (no por id): la fila
+ * reciclada conserva su delegate y un rebind solo refresca el rect. Todo en main.
  */
-internal fun isStaleLayoutResponse(frameId: Int, lastReqSeq: Int): Boolean {
+internal object ElurTouchTargets {
+    private const val MIN_TOUCH_DP = 48
+
+    private class CompositeTouchDelegate(private val host: ViewGroup) :
+            TouchDelegate(Rect(), host) {
+        private val entries = mutableListOf<Pair<Rect, View>>()
+        private var current: View? = null
+
+        fun add(rect: Rect, view: View) {
+            entries.removeAll { it.second === view }
+            entries.add(Rect(rect) to view)
+        }
+
+        fun remove(view: View) {
+            entries.removeAll { it.second === view }
+            if (current === view) current = null
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    val x = event.x.toInt()
+                    val y = event.y.toInt()
+                    current = entries.firstOrNull { it.first.contains(x, y) }?.second
+                }
+                MotionEvent.ACTION_CANCEL -> current = null
+            }
+            val target = current ?: return false
+            // AOSP TouchDelegate centra el punto en la vista delegada —
+            // para press el sitio exacto no importa (el hit ya se decidió
+            // por el rect expandido) y el centro evita coords negativas.
+            event.setLocation(target.width / 2f, target.height / 2f)
+            return target.dispatchTouchEvent(event)
+        }
+    }
+
+    /** view→padre que aloja su delegate — para retirarla en detach/delete. */
+    private val hosts = mutableMapOf<View, ViewGroup>()
+
+    /**
+     * Registra `view` para expansión en su padre actual. Si la vista ya medía ≥48dp no instala nada
+     * (y retira un delegate previo — p.ej. tras relayout). Llamar cuando la vista ya está attachada
+     * y medida (post-layout) o el rect queda en 0.
+     */
+    fun register(view: View) {
+        val minPx = (MIN_TOUCH_DP * view.resources.displayMetrics.density).toInt()
+        val parent = view.parent as? ViewGroup ?: return
+        if (view.width >= minPx && view.height >= minPx) {
+            release(view)
+            return
+        }
+        val rect = Rect()
+        view.getHitRect(rect)
+        rect.inset(-maxOf(0, (minPx - rect.width()) / 2), -maxOf(0, (minPx - rect.height()) / 2))
+        rect.left = maxOf(rect.left, 0)
+        rect.top = maxOf(rect.top, 0)
+        rect.right = minOf(rect.right, parent.width)
+        rect.bottom = minOf(rect.bottom, parent.height)
+        val comp =
+                (parent.touchDelegate as? CompositeTouchDelegate)
+                        ?: CompositeTouchDelegate(parent).also { parent.touchDelegate = it }
+        comp.add(rect, view)
+        hosts[view] = parent
+    }
+
+    fun release(view: View) {
+        hosts.remove(view)?.let { host ->
+            (host.touchDelegate as? CompositeTouchDelegate)?.remove(view)
+        }
+    }
+}
+
+/**
+ * R4.4/ADR-0085 — guard monotónico de aplicación de frames host-initiated (id negativo = -seq). Las
+ * respuestas aplican FIFO en el mismo orden en que se emitieron: cada una lleva deltas por nodo que
+ * NINGÚN frame posterior re-emite — descartar una respuesta "superada" congela rects de por vida
+ * (bug observado: botones con width=0 tras remount con requests concurrentes). Solo se descarta un
+ * replay/fuera-de-orden (`seq <= lastAppliedSeq`, no debería ocurrir pero defensa). Seqs ≥
+ * HOST_LAYOUT_SEQ_BASE son frames internos del host (resize — ver elurYoga.cpp): no responden a
+ * ningún request y siempre aplican. Frames positivos = commits JS, no respuestas.
+ */
+internal fun isStaleLayoutResponse(frameId: Int, lastAppliedSeq: Int): Boolean {
     if (frameId >= 0) return false
     val seq = -frameId
-    return seq in 1 until HOST_LAYOUT_SEQ_BASE && seq < lastReqSeq
+    return seq in 1 until HOST_LAYOUT_SEQ_BASE && seq <= lastAppliedSeq
 }
 
 private val TEXT_MEASURE_KEYS =

@@ -250,6 +250,13 @@ void yogaRemoveChild(int parentId, int childId) {
   auto c = g_nodes.find(childId);
   if (p == g_nodes.end() || c == g_nodes.end())
     return;
+  // Hijo absorbido: nunca se insertó en el árbol — solo limpiar la
+  // redirección o un markLeafDirty futuro caería en el padre equivocado.
+  if (g_absorbedByButton.erase(childId) > 0) {
+    YGNodeMarkDirty(p->second.node);
+    g_dirty = true;
+    return;
+  }
   YGNodeRemoveChild(p->second.node, c->second.node);
   g_dirty = true;
 }
@@ -290,6 +297,11 @@ void yogaDeleteNode(int id) {
   YGNodeFree(node);
   g_nodes.erase(it);
   g_absorbedByButton.erase(id);
+  // Si el borrado es un Button padre, sus hijos absorbidos quedan huérfanos
+  // de redirección — purgar los que apuntaban a él.
+  for (auto ab = g_absorbedByButton.begin(); ab != g_absorbedByButton.end();) {
+    ab = (ab->second == id) ? g_absorbedByButton.erase(ab) : std::next(ab);
+  }
   if (g_root == node)
     g_root = nullptr;
   g_dirty = true;
