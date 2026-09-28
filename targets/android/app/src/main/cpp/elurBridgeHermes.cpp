@@ -526,20 +526,30 @@ Java_com_elur_universal_ElurBridgeHermes_nativeInitBytecode(
   return ok ? JNI_TRUE : JNI_FALSE;
 }
 
+// jstring → jsi::String vía UTF-16 nativo: GetStringUTFChars devuelve
+// Modified UTF-8 y createFromAscii interpreta cada byte como un char —
+// cualquier no-ASCII (é, €, emoji) llegaba corrupto a JS (é → "Ã©").
+static jsi::String jstr_to_jsi(jsi::Runtime &rt, JNIEnv *env, jstring s) {
+  const jchar *chars = env->GetStringChars(s, nullptr);
+  jsize len = env->GetStringLength(s);
+  jsi::String out = jsi::String::createFromUtf16(
+      rt, reinterpret_cast<const char16_t *>(chars), len);
+  env->ReleaseStringChars(s, chars);
+  return out;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_elur_universal_ElurBridgeHermes_nativeCallHandler(JNIEnv *env,
                                                            jobject thiz,
                                                            jstring name) {
   if (!g_runtime)
     return;
-  const char *handler_name = env->GetStringUTFChars(name, nullptr);
-
   auto &rt = *g_runtime;
   try {
     auto call_fn = rt.global().getProperty(rt, "__elurCallHandler");
     if (call_fn.isObject() && call_fn.asObject(rt).isFunction(rt)) {
-      call_fn.asObject(rt).asFunction(rt).call(
-          rt, {jsi::String::createFromAscii(rt, handler_name)});
+      call_fn.asObject(rt).asFunction(rt).call(rt,
+                                               {jstr_to_jsi(rt, env, name)});
     }
   } catch (const jsi::JSError &e) {
     LOGE("Handler error: %s", e.getMessage().c_str());
@@ -547,7 +557,6 @@ Java_com_elur_universal_ElurBridgeHermes_nativeCallHandler(JNIEnv *env,
     LOGE("Handler error: %s", e.what());
   }
 
-  env->ReleaseStringUTFChars(name, handler_name);
   drain_jobs();
   g_pending_flush = true;
   g_flush_count++;
@@ -572,16 +581,12 @@ Java_com_elur_universal_ElurBridgeHermes_nativeCallHandlerWithString(
     JNIEnv *env, jobject thiz, jstring name, jstring value) {
   if (!g_runtime)
     return;
-  const char *handler_name = env->GetStringUTFChars(name, nullptr);
-  const char *str_value = env->GetStringUTFChars(value, nullptr);
-
   auto &rt = *g_runtime;
   try {
     auto call_fn = rt.global().getProperty(rt, "__elurCallHandlerWithString");
     if (call_fn.isObject() && call_fn.asObject(rt).isFunction(rt)) {
       call_fn.asObject(rt).asFunction(rt).call(
-          rt, {jsi::String::createFromAscii(rt, handler_name),
-               jsi::String::createFromAscii(rt, str_value)});
+          rt, {jstr_to_jsi(rt, env, name), jstr_to_jsi(rt, env, value)});
     }
   } catch (const jsi::JSError &e) {
     LOGE("Handler error: %s", e.getMessage().c_str());
@@ -589,8 +594,6 @@ Java_com_elur_universal_ElurBridgeHermes_nativeCallHandlerWithString(
     LOGE("Handler error: %s", e.what());
   }
 
-  env->ReleaseStringUTFChars(name, handler_name);
-  env->ReleaseStringUTFChars(value, str_value);
   drain_jobs();
   g_pending_flush = true;
   g_flush_count++;
