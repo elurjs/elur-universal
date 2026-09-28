@@ -398,7 +398,10 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
 
     const doc: IRDocument = {
         irVersion: IR_VERSION,
-        root: root.children?.[0] ?? { type: "column" },
+        // Múltiples hijos raíz → la columna sintética ES el root:
+        // quedarse con children[0] descartaba silenciosamente los
+        // demás (un `${cond ? ui`a b` : ui`c`}` perdía b).
+        root: root.children?.length === 1 ? root.children[0] : root,
         handlers: docHandlers,
     };
 

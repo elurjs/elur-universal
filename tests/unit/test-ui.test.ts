@@ -84,6 +84,26 @@ describe("ui`` template → IRDocument", () => {
         void handlers;
     });
 
+    it("ui`` anidado con varios hijos raíz no descarta hermanos", () => {
+        // El documento anidado con >1 hijo top-level conserva todos —
+        // la columna sintética pasa a ser el root (antes solo montaba
+        // el primero: ${cond ? ui`a b` : ui`c`} perdía b).
+        const frag = ui`
+            <image src="x" />
+            <text>primero</text>
+            <text>segundo</text>
+        `;
+        const { document } = ui`
+            <column id="root">
+                ${frag}
+            </column>
+        `;
+        const nested = document.root.children![0];
+        expect(nested.type).toBe("column");
+        expect(nested.children!.map((c) => c.type)).toEqual(
+            ["image", "text", "text"]);
+    });
+
     it("round-trip: reconciler emite ops correctas", () => {
         const count = signal(0);
         const { document, signals } = ui`
