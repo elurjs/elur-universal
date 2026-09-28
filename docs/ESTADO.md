@@ -66,18 +66,15 @@ auditoría son snapshots fechados; este archivo refleja el estado
   `10.37,-75.45 ±20m`; deny → `permission_denied` → `geo: denied`.
 - input→present: `touch→applyEnd` 0–3 ms, `touch→present` ~13–14 ms
   (release quickjs; `docs/benchmarks/raw/2026-09-28-input-chain*`).
+- R6.2 UIThreadRunner (ADR-0087): segundo contexto QuickJS en el hilo
+  UI — worklet write a ~60fps desde tid main; animación continúa
+  durante busy-wait de 3s del JsThread (`worklet write #481` entre
+  busy start/end, `examples/uiwk`); cancel aplica finals del corte
+  (`x=124.4`); destroy purga ids vivos (`reset: ["uiwk-1"]`,
+  idempotente).
 
 ## Pendientes estructurales abiertos
 
-- R6.2 `UIThreadRunner` (ADR-0087) — implementado: segundo contexto
-  QuickJS en UI thread (`elurUiWorklet.cpp`), registry compositor
-  (`uiBindings.ts`), runner con sync bidireccional y fallback
-  declarado (`uiRunner.ts`), wiring backend por capability +
-  teardown en close. Unit 10/10 + paridad qjs+hermes 16 asserts.
-  En device: app corre sin crash tras fix `YGNodeHasMeasureFunc`
-  (commit 6eeb3d0 — bug preexistente por ids reciclados en
-  `measuredIds`). **Pendiente**: prueba de aceptación
-  busy-loop→animación continúa + cancel/teardown en device.
 - R7.7 energía: medida real unplugged 2026-09-28 (fuel gauge,
   adb WiFi, Xiaomi charoite): fling sostenido 7.3–9µAh/min vs
   idle 4µAh/min → margen ~0.2–0.3mA; resolución del contador
