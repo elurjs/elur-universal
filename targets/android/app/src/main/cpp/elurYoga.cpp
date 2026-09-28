@@ -253,7 +253,8 @@ void yogaRemoveChild(int parentId, int childId) {
   // Hijo absorbido: nunca se insertó en el árbol — solo limpiar la
   // redirección o un markLeafDirty futuro caería en el padre equivocado.
   if (g_absorbedByButton.erase(childId) > 0) {
-    YGNodeMarkDirty(p->second.node);
+    if (YGNodeHasMeasureFunc(p->second.node))
+      YGNodeMarkDirty(p->second.node);
     g_dirty = true;
     return;
   }
@@ -267,8 +268,10 @@ void yogaMoveChild(int parentId, int childId, int index) {
 }
 
 // Re-medida post-apply: Kotlin llama tras aplicar update-text/props.
-// YGNodeMarkDirty solo aplica a nodos con measureFunc (hojas); g_dirty
-// dispara un layout extra en el próximo flush o via yogaFlushLayoutFrame.
+// YGNodeMarkDirty solo aplica a nodos con measureFunc — el check es por
+// la función real, no por el tipo: el reconciler recicla ids y el set
+// `measuredIds` de Kotlin puede apuntar a un nodo recreado de otro tipo
+// (un button sin hijo absorbido no tiene measureFunc — aborta Yoga).
 void yogaMarkLeafDirty(int id) {
   // Texto absorbido por un button → la hoja real es el button.
   auto redir = g_absorbedByButton.find(id);
@@ -277,7 +280,7 @@ void yogaMarkLeafDirty(int id) {
   auto it = g_nodes.find(id);
   if (it == g_nodes.end())
     return;
-  if (isLeafType(it->second.type) || it->second.type == "button") {
+  if (YGNodeHasMeasureFunc(it->second.node)) {
     YGNodeMarkDirty(it->second.node);
     g_dirty = true;
   }
@@ -522,7 +525,7 @@ int yogaLayoutIfDirty(DLBuf &out) {
       jint *elems = env->GetIntArrayElements(ids, nullptr);
       for (jsize i = 0; i < n; i++) {
         auto it = g_nodes.find(elems[i]);
-        if (it != g_nodes.end())
+        if (it != g_nodes.end() && YGNodeHasMeasureFunc(it->second.node))
           YGNodeMarkDirty(it->second.node);
       }
       env->ReleaseIntArrayElements(ids, elems, JNI_ABORT);
