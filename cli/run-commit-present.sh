@@ -45,7 +45,7 @@ run_replica() {
     mkdir -p "$dir"
     adb logcat -c
     adb shell am force-stop $PKG
-    adb shell am start -n $ACT >/dev/null
+    adb shell am start -n $ACT --ez trace true >/dev/null
     sleep 5                                        # cold start + settle
     adb shell 'cat '$CFG' | perfetto --txt --background -c - -o '$TRACE &
     sleep 3                                        # perfetto armado
@@ -69,13 +69,18 @@ run_replica() {
     adb logcat -d | grep -oE '\[metrics-host\] [0-9]+/[0-9]+ .*' | sort -V \
         | sed -E 's/^\[metrics-host\] [0-9]+\/[0-9]+ //' | tr -d '\n' \
         > "$dir/metrics.json"
+    # Taps para la cadena input→commit→present: `touch down t=` va en
+    # uptimeMillis (MONOTONIC) — mismo dominio que recentCommits[].at.
+    adb logcat -d | grep -E '\[trace\] touch down|\[trace\] click' \
+        > "$dir/taps.log" || true
     grep -c '{' "$dir/metrics.json" >/dev/null || {
         echo "!! rep-$rep: dump ausente/truncado — descartada"; return 1; }
 
     adb pull "$TRACE" "$dir/trace.perfetto" >/dev/null
     adb shell rm -f "$TRACE"
     python3 "$(dirname "$0")/commit-present.py" \
-        "$dir/trace.perfetto" "$dir/metrics.json" "$dir/report.txt"
+        "$dir/trace.perfetto" "$dir/metrics.json" "$dir/report.txt" \
+        "$dir/taps.log"
     gzip -f "$dir/trace.perfetto"
     echo "== rep-$rep: $(grep -E 'app_frame_end|sf_presented' "$dir/report.txt" | tr '\n' ' ')"
 }
