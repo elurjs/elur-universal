@@ -76,10 +76,12 @@ auditoría son snapshots fechados; este archivo refleja el estado
 ## Pendientes estructurales abiertos
 
 - R7.7 energía: medida real unplugged 2026-09-28 (fuel gauge,
-  adb WiFi, Xiaomi charoite): fling sostenido 7.3–9µAh/min vs
-  idle 4µAh/min → margen ~0.2–0.3mA; resolución del contador
-  cerca del ruido — sin drenaje patológico (scrollEv 11748/fps52
-  confirman workload). Raw en benchmarks/raw/2026-09-28-energy-*.
+  adb WiFi, Xiaomi charoite, 2 sesiones × réplicas): ventana
+  180s estable — workload fling sostenido 7.3µAh/min (22µAh ×2)
+  vs idle pantalla-encendida 4.7µAh/min (14µAh) → margen ≈
+  +2.6µAh/min (~0.16mA); ventanas de 60s son ruido del contador
+  (~10µAh/tick). Sin drenaje patológico (scrollEv 11748/fps52
+  confirman workload real). Raw en benchmarks/raw/2026-09-28-*.
 - R7.8 resto: ninguno — paquetes reales i18n+kv+location cubren
   comandos, hostObjects, fallback web y permisos SO reales.
 - Heap JS en métricas: sin API de engine (ausencia aceptada).
