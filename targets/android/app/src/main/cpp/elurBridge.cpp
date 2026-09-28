@@ -23,6 +23,9 @@
 #include "cesm/core/Core.h"
 #include "cesm/core/Slots.h"
 #include <atomic>
+#include <memory>
+#include <string>
+#include <unordered_map>
 
 // P1-ENC: encoder nativo del Display List (byte-exacto al encoder JS)
 void elurEncodeFrameQjs(JSContext *ctx, int32_t frame, JSValueConst ops,
@@ -56,6 +59,12 @@ static int g_gc_runs = 0;
 static elur::cesm::Core g_cesm;
 static elur::cesm::quickjs_adapter::Env g_cesm_env;
 static std::atomic<bool> g_cesm_enabled{false};
+// ADR-0087 §cesm — regiones workletSafe adjuntas para lectura desde el
+// contexto UI (segundo QuickJS, misma .so): el shared_ptr vive aquí —
+// el UI solo conserva el Region* raw y lo resuelve por nombre. El
+// attach dura lo que la sesión UI (detach por nombre o al destroy).
+static std::unordered_map<std::string, std::shared_ptr<elur::cesm::Region>>
+    g_cesm_ui_attached;
 
 static bool cesmGate(void *, std::string_view) { return g_cesm_enabled.load(); }
 
@@ -494,6 +503,10 @@ static void teardown_runtime(JNIEnv *env) {
     JS_FreeRuntime(g_rt);
     g_rt = nullptr;
   }
+  // Los attach UI sueltan antes del clear del registry — el Region*
+  // que conserva el contexto UI queda inválido con la sesión (el
+  // prelude limpia su mapa en nativeReset, parte del mismo teardown).
+  g_cesm_ui_attached.clear();
   g_cesm.clear();
   // Los class ids de CESM son por-runtime: sin reset, el próximo init
   // reutilizaría ids del runtime muerto (registerClasses haría early-return).
@@ -824,6 +837,37 @@ Java_com_elur_universal_ElurBridge_nativeCesmWriteAll(JNIEnv *env, jobject,
   bool ok = elur::cesm::slots::writeAll(*region, elems, (size_t)n);
   env->ReleaseDoubleArrayElements(vals, elems, JNI_ABORT);
   return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+// ADR-0087 §cesm — attach para lectura desde el contexto UI: solo
+// regiones workletSafe (el contrato de lectura cross-contexto exige
+// que el productor escriba con seqlock). El Region* devuelto es
+// estable: el objeto lo retiene este mapa + el registry del core
+// hasta cesmDetachUi / frontera de sesión.
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_elur_universal_ElurBridge_nativeCesmAttachUi(JNIEnv *env, jobject,
+                                                      jstring name) {
+  if (!g_cesm_enabled.load())
+    return 0;
+  const char *cname = env->GetStringUTFChars(name, nullptr);
+  elur::cesm::Error err;
+  auto region = g_cesm.attachRegion(cname, "uiwk", &err);
+  if (!region || !region->workletSafe()) {
+    env->ReleaseStringUTFChars(name, cname);
+    return 0;
+  }
+  jlong addr = (jlong)region.get();
+  g_cesm_ui_attached[cname] = std::move(region);
+  env->ReleaseStringUTFChars(name, cname);
+  return addr;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurBridge_nativeCesmDetachUi(JNIEnv *env, jobject,
+                                                      jstring name) {
+  const char *cname = env->GetStringUTFChars(name, nullptr);
+  g_cesm_ui_attached.erase(cname);
+  env->ReleaseStringUTFChars(name, cname);
 }
 
 extern "C" JNIEXPORT void JNICALL

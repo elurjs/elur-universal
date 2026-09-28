@@ -83,6 +83,19 @@ auditoría son snapshots fechados; este archivo refleja el estado
   contexto QuickJS del hilo UI — verificado en device con
   `engine=hermes` (write #121 durante busy-wait del JsThread, cancel
   detiene, finals `x=197.8` al modelo); unit+paridad qjs/hermes verdes.
+  Extensiones del canal (ADR-0087 §gestures/§bind/§cesm/§conflicts —
+  implementadas, unit+paridad 62/62 + APK verde; **validación en
+  device pendiente**): `dragFx` gesture-worklet (OnTouchListener →
+  `__drag_<id>_dx|dy|p` al contexto UI, fn(dx,dy,phase)); `rowFx`
+  en `repeat()` (eval síncrono dentro de `onBindViewHolder` — proxy
+  `row` escribe compositor sobre el itemView con reset de identidad
+  por reciclaje); CESM JS↔UI (`worklet(..., {cesm:{alias:region}})` —
+  Region* workletSafe resuelto por el bridge del motor activo,
+  lectura `slots::read/readAll` seqlock en el contexto UI, bag de
+  regiones como último arg idéntico en ambos runners); detección de
+  conflictos compositor (bindOwner por `viewId:prop` — warn
+  determinista una vez por par, claim liberado en done/cancel/
+  dispose). Detalle en `docs/propuestas/ui-worklet-capacidades-exclusivas.md`.
 - Nested-stack UX real (navdemo, 2026-09-28): push `/detail/42` sobre
   tabs-shell, hw-back pop, tab-switch Inbox↔Enviados.
 - Deeplink E2E (`elur://app/*` → `__elur_deeplink` → router.push):

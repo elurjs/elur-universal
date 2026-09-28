@@ -27,4 +27,12 @@ interface JsBridge {
     fun cesmCreateRegion(name: String, byteLength: Long, workletSafe: Boolean): Long
     fun cesmWrite(handle: Long, values: DoubleArray): Boolean
     fun cesmRelease(handle: Long): Boolean
+    /**
+     * ADR-0087 §cesm — attach de una región workletSafe para lectura seqlock desde el contexto UI
+     * de worklets. Devuelve el Region* raw (0 si el canal está off, la región no existe o no es
+     * workletSafe). El bridge retiene la región hasta cesmDetachUi — vida del attach = sesión UI.
+     */
+    fun cesmAttachUi(name: String): Long = 0
+    /** Libera la retención de un attach UI previo. */
+    fun cesmDetachUi(name: String) {}
 }

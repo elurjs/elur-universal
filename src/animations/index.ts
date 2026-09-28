@@ -16,4 +16,6 @@ export * from "./worklet";
 export * from "./runner";
 export * from "./uiBindings";
 export * from "./scrollWorklets";
+export * from "./gestureWorklets";
+export * from "./bindWorklets";
 export * from "./uiRunner";

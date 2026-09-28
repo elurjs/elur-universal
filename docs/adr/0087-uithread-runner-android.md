@@ -138,6 +138,88 @@ sticky headers que no despiertan el JsThread por evento de scroll.
 - Convención de nombre `__scroll_<listId>` — el renderer no necesita
   saber del spec: el mismo canal sirve a toda lista nativa.
 
+**Gesture-worklets** (`kind:"drag"`): `node.dragFx` (atributo
+`dragFx={wk}` del template `ui`` `) declara un worklet conducido por el
+canal táctil nativo — drag/dismiss interpretado en el hilo UI sin
+despachar cada move al JsThread.
+
+- El reconciler registra `(nodeId, worklet)` en
+  `animations/gestureWorklets.ts` (globalThis) al montar el nodo;
+  `uiGestureDrop` lo retira al destruirlo (cancel al host).
+- El runner emite `{id, kind:"drag", src, capture, binds, values,
+  drag: nodeId}` — `drag` es el viewId sobre el que el host adjunta el
+  `OnTouchListener`. Igual que scroll: sin binds compositor no cruza.
+- **Feed nativo**: `ElurUiWorklet.attachDrag` instala el listener;
+  cada touch alimenta tres signals externas del contexto UI —
+  `__drag_<viewId>_dx`, `_dy` (delta en unidades lógicas desde el down)
+  y `_p` (fase 1=down / 2=move / 0=up/cancel) — via `nativeSetSignal`,
+  cuyo retorno dirty postea el frame. La fn recibe `(dx, dy, p)`.
+- `cancel`/`reset` retiran el listener (`detachDrag` por specId→viewId)
+  — un worklet muerto no deja canal táctil adjunto.
+- El prelude comparte el mapa `__uiwkExtSubs` con scroll (subs por
+  nombre de signal externa → entradas dirty).
+
+**Row-worklets** (`kind:"bind"`): `list.rowFx` (opción `rowFx` de
+`repeat()`) declara un worklet evaluado SÍNCRONO dentro del
+`onBindViewHolder` nativo — la fila nace transformada (stagger,
+reveal por posición) sin despertar el JsThread ni esperar un frame.
+
+- La fn recibe `(position, row)`: `row` es un proxy cuyo setter
+  whitelist escribe props compositor sobre el `itemView` que se está
+  bindeando (`__uiwkRowSet` → `applyPropOn` sobre la vista en bind, no
+  por viewId — los ids de fila son pseudo-identidades de holder
+  reciclado).
+- El reconciler registra en `animations/bindWorklets.ts`
+  (globalThis); el runner emite `{id, kind:"bind", src, capture,
+  binds, values, list: nodeId}`. Es el único kind que cruza SIN binds
+  compositor — `row` es su canal de escritura.
+- **Antes de cada eval la fila se resetea a identidad compositor**
+  (alpha/translations/scales/rotation) en `ElurUiWorklet.bindRow` — la
+  fila reciclada no arrastra el transform del bind previo.
+- Gate Kotlin: `bindRow` sale sin JNI si la lista no tiene worklet
+  vivo (`bindLists`) — `onBindViewHolder` es el hot-path más caliente
+  del sistema.
+- Nunca reportan `done` por tick: el eval es por bind, no por frame.
+  Mueren con el destroy de la lista (cancel) o el reset de sesión.
+
+**CESM JS↔UI** (`spec.cesm`, `worklet(..., {cesm})`): las regiones
+workletSafe del shared-memory (ADR-0055) se proyectan al contexto UI
+sin serialización ni tráfico por el JsThread.
+
+- `worklet(fn, { cesm: { alias: "nombre:region" } })` declara el
+  acceso; la fn recibe un **bag de regiones como último argumento**
+  `fn(t, R)` → `R.<alias>.{get,readAll,version}` — mismo shape en ambos
+  runners: `SharedRegion` real vía `attachSharedRegion` en el
+  principal, proxy seqlock en el contexto UI. Pasarlo por argumento
+  (no por local inyectado) mantiene el fallback correcto — el mismo
+  `src` corre en ambos contextos.
+- **Resolución por puntero, no por singleton**: `Core` es por
+  instancia y los bridges son `.so` separados — un singleton por
+  header no cruzaría la frontera. `JsBridge.cesmAttachUi(name)` del
+  motor activo hace `attachRegion`, exige `workletSafe`, retiene el
+  `shared_ptr` en un mapa local del .so y devuelve el `Region*` raw;
+  `ElurUiWorklet` lo registra en el contexto UI (`nativeCesmBind`) y
+  el prelude lee por `cesm::slots::read/readAll` — seqlock, lock-free,
+  cero copia. Región inexistente, no-workletSafe o canal off → proxy
+  neutro (`get()=0`, `version()=0`) — misma regla de lectura neutra
+  que el fallback.
+- `cesmDetachUi` libera la retención en `reset` — vida del attach =
+  sesión UI.
+
+**Detección de conflictos compositor**: dos worklets vivos escribiendo
+el mismo `(viewId, prop)` son un bug que en otros frameworks queda
+silencioso por orden de ejecución. El runner conoce el grafo completo
+`signal→view→prop`, así que lo declara:
+
+- `bindOwner` (`"viewId:key" → specId`) + `specTargets` (id → targets)
+  reclaman los binds de cada spec emitido; si el target ya tiene dueño
+  se emite warn determinista una vez por par (`'a' y 'b' escriben
+  42:translateX — último-registrado gana por orden de eval`).
+- El claim se libera en done/cancel/dispose (`releaseBinds`) — un
+  worklet terminado no bloquea el target para los siguientes.
+- Es diagnóstico, no rechazo: la evaluación sigue el orden de registro
+  (documentado en el propio warn).
+
 **Fallthrough deliberado**: `animate`/`spring` sin binds compositor
 delega al `MainThreadRunner` — el mismo worklet corre donde haya canal;
 `schedule` siempre delega (es scheduling puro sin escritura de signals).

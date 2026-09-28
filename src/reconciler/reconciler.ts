@@ -27,6 +27,8 @@ import {
 } from "../transport/format";
 import { isUiStyleKey, uiBindAdd, uiBindDrop } from "../animations/uiBindings";
 import { uiScrollAdd, uiScrollDrop } from "../animations/scrollWorklets";
+import { uiGestureAdd, uiGestureDrop } from "../animations/gestureWorklets";
+import { uiBindWkAdd, uiBindWkDrop } from "../animations/bindWorklets";
 
 // Tipos públicos
 
@@ -1405,6 +1407,14 @@ function renderListNative(
         uiScrollAdd(listId, fx as never);
         addDispose(ctx, listId, () => uiScrollDrop(listId));
     }
+    // ADR-0087 §bind — row-worklet evaluado en el onBindViewHolder
+    // nativo: mismo canal de registro que scrollFx; el runner lo emite
+    // como spec kind:"bind".
+    const rfx = node.list?.rowFx;
+    if (rfx) {
+        uiBindWkAdd(listId, rfx as never);
+        addDispose(ctx, listId, () => uiBindWkDrop(listId));
+    }
 
     const sb = virt?.scroll;
     if (sb && (sb.kind === "signal" || sb.kind === "computed") && ctx.handlers) {
@@ -1848,6 +1858,16 @@ function renderNode(
         });
     } else if (!remap) {
         ctx.emit({ op: "create-node", id, type: node.type });
+    }
+
+    // ADR-0087 §gestures — drag-worklet declarativo sobre este nodo:
+    // el reconciler solo registra el par (nodeId, worklet); el
+    // UIThreadRunner lo consume como spec kind:"drag" si el host
+    // tiene la cap uiWorklet. El dispose del scope cubre el destroy.
+    if (node.dragFx) {
+        const dfx = node.dragFx;
+        uiGestureAdd(id, dfx as never);
+        addDispose(ctx, id, () => uiGestureDrop(id));
     }
 
     // Track parent para detach e hijos para destroy en cascada

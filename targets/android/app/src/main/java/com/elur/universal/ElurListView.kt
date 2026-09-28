@@ -81,6 +81,14 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
      */
     var uiScrollReport: ((y: Float) -> Unit)? = null
 
+    /**
+     * ADR-0087 §bind — hook de row-worklet: corre DENTRO del bind (ya en el hilo UI) con el
+     * itemView siendo bindeado — la fila nace transformada. Reciclaje: el eval arranca de identidad
+     * compositor (el worklet es puro por posición); sin reset una fila rebindeada arrastraría el
+     * transform del bind anterior.
+     */
+    var uiBindRow: ((view: View, pos: Int) -> Unit)? = null
+
     init {
         recycler.layoutManager = LinearLayoutManager(context)
         // setHasStableIds antes de asignar el adapter: una vez registrado
@@ -785,6 +793,10 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             } finally {
                 vh.bindGuard[0] = false
             }
+            // ADR-0087 §bind — el row-worklet evalúa tras los binds de
+            // datos, sobre el itemView ya bindeado (transform por
+            // posición aplicado antes del primer dibujo de la fila).
+            uiBindRow?.invoke(vh.itemView, position)
         }
 
         override fun onBindViewHolder(vh: RowVH, position: Int, payloads: MutableList<Any>) {
@@ -808,6 +820,7 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             } finally {
                 vh.bindGuard[0] = false
             }
+            uiBindRow?.invoke(vh.itemView, position)
         }
 
         override fun onViewRecycled(vh: RowVH) {

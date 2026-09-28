@@ -119,7 +119,22 @@ export type IRNode = {
          *  evento normal. Marcador estructural (evita el ciclo con
          *  animations/worklet). */
         scrollFx?: { readonly __isWorklet: true };
+        /** ADR-0087 §bind — worklet evaluado dentro del onBindViewHolder
+         *  nativo: la fn recibe (position, row) — `row` es un proxy que
+         *  escribe props compositor sobre el itemView siendo bindeado
+         *  (transform por posición, stagger, reveal). Solo aplica sobre
+         *  `materialization:"host"`; nunca cruza el wire. Marcador
+         *  estructural (evita el ciclo con animations/worklet). */
+        rowFx?: { readonly __isWorklet: true };
     };
+
+    /** ADR-0087 §gestures — worklet conducido por el canal táctil del
+     *  host sobre ESTE nodo (drag): el OnTouchListener nativo alimenta
+     *  las signals externas `__drag_<id>_dx|_dy|_p` al contexto UI —
+     *  la fn se re-evalúa por gesto sin despertar el JsThread.
+     *  Marcador estructural (evita el ciclo con animations/worklet);
+     *  nunca cruza el wire — el runtime lo consume al montar el nodo. */
+    dragFx?: { readonly __isWorklet: true };
 };
 
 /** Factory por item de lista (ADR-0014). Estructuralmente idéntica al

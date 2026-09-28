@@ -33,6 +33,8 @@ object ElurBridgeHermes : JsBridge {
         ): Long
         private external fun nativeCesmWriteAll(handle: Long, values: DoubleArray): Boolean
         private external fun nativeCesmRelease(handle: Long): Boolean
+        private external fun nativeCesmAttachUi(name: String): Long
+        private external fun nativeCesmDetachUi(name: String)
 
         // Token de sesión (mismo contrato que ElurBridge): dos MainActivity
         // pueden coexistir en tasks distintas y comparten los globals del
@@ -165,6 +167,11 @@ object ElurBridgeHermes : JsBridge {
                 nativeCesmWriteAll(handle, values)
 
         override fun cesmRelease(handle: Long): Boolean = nativeCesmRelease(handle)
+
+        // ADR-0087 §cesm — attach lectura-UI: el Region* lo retiene el
+        // bridge nativo (mapa por nombre) hasta cesmDetachUi.
+        override fun cesmAttachUi(name: String): Long = nativeCesmAttachUi(name)
+        override fun cesmDetachUi(name: String) = nativeCesmDetachUi(name)
 
         init {
                 System.loadLibrary("elur-bridge-hermes")

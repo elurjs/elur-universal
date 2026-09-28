@@ -13,6 +13,7 @@
 // (Hermes: toString → "[bytecode]").
 
 import type { Signal } from "@elurjs/core/signals";
+import type { SharedRegion } from "../native/sharedMemory";
 import { emitCaptureWarning, validateWorkletSrc } from "./captureCheck";
 
 /** Timing del driver por frame — espejo JSON-compatible de WAAPI. */
@@ -24,8 +25,16 @@ export type WorkletTiming = {
     direction?: "normal" | "reverse" | "alternate" | "alternate-reverse";
 };
 
-/** Función de frame: recibe progreso eased t ∈ [0,1] (o el payload del evento). */
-export type WorkletFn = (t: number) => void;
+/** Subset de lectura de SharedRegion (ADR-0055) — el shape que un alias
+ *  `cesm` recibe en cualquier runner: proyección real en el contexto
+ *  principal, proxy seqlock en el contexto UI (ADR-0087 §cesm). */
+export type RegionReader = Pick<SharedRegion, "get" | "readAll" | "version">;
+
+/** Función de frame: recibe progreso eased t ∈ [0,1] o el payload del
+ *  driver (scroll → offset; drag → dx, dy, phase; bind → pos, row). Las
+ *  regiones `cesm` llegan como ÚLTIMO arg — bag {alias: RegionReader}
+ *  presente solo si el worklet declara `cesm:{}`. */
+export type WorkletFn = (...args: any[]) => void;
 
 /**
  * Worklet: closure vivo para MainThreadRunner + src serializable para
@@ -37,6 +46,12 @@ export interface Worklet {
     readonly src: string;
     /** nombre local → Signal real (captura explícita). */
     readonly signals: Record<string, Signal<unknown>>;
+    /** ADR-0087 §cesm — nombre local → nombre de región CESM
+     *  workletSafe: la fn recibe un bag {alias: RegionReader} como
+     *  ÚLTIMO argumento — proxy seqlock en el contexto UI, proyección
+     *  SharedRegion real en el principal. Opt-in: solo regiones creadas
+     *  con workletSafe=true son adjuntables. */
+    readonly cesm?: Record<string, string>;
     /** El closure original — invocado directo por MainThreadRunner. */
     readonly fn: WorkletFn;
 }
@@ -52,12 +67,20 @@ export type WorkletSpec = {
     src: string;
     capture: Record<string, string>;
     timing?: WorkletTiming;
+    /** ADR-0087 §cesm — alias local → región CESM workletSafe; el host la
+     *  resuelve a Region* e inyecta proxies de lectura seqlock. */
+    cesm?: Record<string, string>;
 };
 
 export function worklet(
     fn: WorkletFn,
     opts: {
         signals?: Record<string, Signal<unknown>>;
+        /** Alias → región CESM workletSafe (ADR-0087 §cesm): la fn la
+         *  recibe como `R[alias]` en el bag del último argumento —
+         *  lectura seqlock en el contexto UI, proyección real vía
+         *  attachSharedRegion en el principal. */
+        cesm?: Record<string, string>;
         /** Src estático inyectado por el toolchain en build (ADR-0088).
          *  Precede a fn.toString(): en Hermes la fuente no existe en
          *  runtime (toString → "[bytecode]") y este es el único camino
@@ -80,7 +103,7 @@ export function worklet(
             `— en el contexto UI serán undefined; decláralas en signals:{}`,
         );
     }
-    return { __isWorklet: true, src, signals, fn };
+    return { __isWorklet: true, src, signals, cesm: opts.cesm, fn };
 }
 
 export function isWorklet(v: unknown): v is Worklet {

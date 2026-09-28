@@ -308,6 +308,10 @@ class ElurRenderer(
                 },
         )
         ElurUiWorklet.density = container.resources.displayMetrics.density
+        // ADR-0087 §cesm — el resolver de regiones workletSafe va al
+        // bridge del motor activo (QuickJS u Hermes — mismo contrato).
+        ElurUiWorklet.cesmAttach = { name -> bridge.cesmAttachUi(name) }
+        ElurUiWorklet.cesmDetach = { name -> bridge.cesmDetachUi(name) }
     }
 
     @Keep
@@ -2701,6 +2705,9 @@ class ElurRenderer(
         // RecyclerView alimenta "__scroll_<id>" sin tocar el JsThread.
         // Si ningún scroll-worklet lo suscribe es un map-set barato.
         lv.uiScrollReport = { y -> ElurUiWorklet.setSignalNow("__scroll_" + id, y.toDouble()) }
+        // ADR-0087 §bind — row-worklets kind:"bind" evalúan dentro del
+        // onBindViewHolder; el gate interno por lista lo hace no-op sin specs.
+        lv.uiBindRow = { v, pos -> ElurUiWorklet.bindRow(id, v, pos) }
     }
 
     private fun setListItems(id: Int, items: JSONArray) {
@@ -2768,6 +2775,7 @@ class ElurRenderer(
             // Canal UI de scroll muerto con el nodo — un reporte tardío
             // a una señal sin subs es no-op, pero el detach es gratis.
             deadList.uiScrollReport = null
+            deadList.uiBindRow = null
             imageService.removeViews(deadList.collectImageViews())
         }
         // V11: si el nodo esperaba una imagen, su waiter sale YA — no

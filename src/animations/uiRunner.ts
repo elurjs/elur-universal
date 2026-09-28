@@ -34,6 +34,9 @@ import type { Worklet, WorkletTiming } from "./worklet";
 import { signalNameOf } from "../ir/signal-names";
 import { uiBindCollect } from "./uiBindings";
 import { uiScrollDrain, uiScrollOnChange } from "./scrollWorklets";
+import { uiGestureDrain, uiGestureOnChange } from "./gestureWorklets";
+import { uiBindWkDrain, uiBindWkOnChange } from "./bindWorklets";
+import { emitCaptureWarning } from "./captureCheck";
 
 /** Bridge nativo mínimo que exige el runner — lo provee el host. */
 export interface UiWorkletBridge {
@@ -74,10 +77,53 @@ export function createUiThreadRunner(
     // tombstone se descartarían y el modelo divergiría de la vista.
     const cancelled = new Map<string, Record<string, Signal<unknown>>>();
 
+    // Detección de conflictos compositor (capacidad exclusiva §3): el
+    // registry conoce el grafo signal→(viewId,key) completo — dos
+    // worklets vivos escribiendo el mismo destino es detectable al
+    // registrar. Política determinista: último-registrado gana (orden
+    // de eval del prelude ya lo hace así) y la colisión se declara con
+    // un warn por par — nunca silencio como en otros frameworks.
+    const bindOwner = new Map<string, string>();     // "viewId:key" → spec id
+    const specTargets = new Map<string, Set<string>>();
+    const conflictWarned = new Set<string>();
+
+    const claimBinds = (
+        id: string,
+        binds: Record<string, Array<[number, string]>>,
+    ) => {
+        const targets = new Set<string>();
+        for (const arr of Object.values(binds)) {
+            for (const [viewId, key] of arr) targets.add(`${viewId}:${key}`);
+        }
+        specTargets.set(id, targets);
+        for (const t of targets) {
+            const owner = bindOwner.get(t);
+            if (owner !== undefined && owner !== id) {
+                const [a, b] = owner < id ? [owner, id] : [id, owner];
+                const pair = `${a}|${b}|${t}`;
+                if (!conflictWarned.has(pair)) {
+                    conflictWarned.add(pair);
+                    emitCaptureWarning(
+                        `[elur] conflicto compositor: '${owner}' y '${id}' ` +
+                        `escriben ${t} — último-registrado gana por orden de eval`,
+                    );
+                }
+            }
+            bindOwner.set(t, id);
+        }
+    };
+    const releaseBinds = (id: string) => {
+        const ts = specTargets.get(id);
+        if (!ts) return;
+        specTargets.delete(id);
+        for (const t of ts) if (bindOwner.get(t) === id) bindOwner.delete(t);
+    };
+
     const drop = (id: string): Slot | undefined => {
         const slot = pending.get(id);
         if (!slot) return undefined;
         pending.delete(id);
+        releaseBinds(id);
         for (const u of slot.unwatch) u();
         return slot;
     };
@@ -128,20 +174,27 @@ export function createUiThreadRunner(
         };
     };
 
-    // ADR-0087 §scroll — scroll-worklets: driver continuo alimentado por
-    // el offset del RecyclerView → signal "__scroll_<nodeId>" del
-    // contexto UI. Nunca hacen done; mueren con el nodo lista (cancel) o
-    // con la sesión (reset). Un scrollFx sin binds compositor no cruza:
-    // su trabajo sería invisible en UI y el feed quedaría pagando.
-    const scrollLive = new Map<number, string>();
-    const emitScroll = (nodeId: number, wk: Worklet | null) => {
-        const prev = scrollLive.get(nodeId);
+    // ADR-0087 §scroll/§gestures — feed-worklets: drivers continuos
+    // alimentados por el host (offset del RecyclerView, canal táctil)
+    // sin despertar el JsThread. Nunca hacen done; mueren con el nodo
+    // (cancel) o con la sesión (reset). Un feed-worklet sin binds
+    // compositor no cruza: su trabajo sería invisible en UI y el feed
+    // quedaría pagando.
+    const emitFeed = (
+        nodeId: number,
+        wk: Worklet | null,
+        live: Map<number, string>,
+        kind: string,
+        extra: Record<string, unknown>,
+        requiresBinds = true,
+    ) => {
+        const prev = live.get(nodeId);
         if (prev !== undefined) {
-            scrollLive.delete(nodeId);
+            live.delete(nodeId);
             const slot = drop(prev);
             if (slot) {
                 cancelled.set(prev, slot.signals);
-                slot.reject(new Error("ui scroll worklet cancelled"));
+                slot.reject(new Error(`ui ${kind} worklet cancelled`));
             }
             bridge.uiWorkletCancel(prev);
         }
@@ -156,25 +209,47 @@ export function createUiThreadRunner(
             names.push(name);
         }
         const binds = uiBindCollect(names);
-        if (Object.keys(binds).length === 0) return;
+        // kind:"bind" escribe por el proxy `row` (itemView del bind),
+        // no por binds de signal — cruza aunque binds sea vacío.
+        if (requiresBinds && Object.keys(binds).length === 0) return;
         const id = "uiwk-" + (++g.__elurUiwkSeq!);
-        scrollLive.set(nodeId, id);
+        live.set(nodeId, id);
         const spec = {
-            id,
-            kind: "scroll",
-            src: wk.src,
-            capture,
-            binds,
-            values,
-            scroll: `__scroll_${nodeId}`,
+            id, kind, src: wk.src, capture, binds, values,
+            cesm: wk.cesm, ...extra,
         };
         // El handle es interno (la API declarativa no lo expone) — el
         // reject del drop sería un unhandled rejection espurio.
         track(id, wk.signals).finished.catch(() => { });
+        claimBinds(id, binds);
         bridge.uiWorkletStart(JSON.stringify(spec));
     };
+
+    // scrollFx: la signal externa es "__scroll_<nodeId>" (convención del
+    // prelude + feed nativo de ElurListView.uiScrollReport).
+    const scrollLive = new Map<number, string>();
+    const emitScroll = (nodeId: number, wk: Worklet | null) =>
+        emitFeed(nodeId, wk, scrollLive, "scroll", { scroll: `__scroll_${nodeId}` });
     const unsubScroll = uiScrollOnChange(emitScroll);
     for (const [nodeId, wk] of uiScrollDrain()) emitScroll(nodeId, wk);
+
+    // dragFx: el canal táctil nativo alimenta "__drag_<nodeId>_dx|_dy|_p"
+    // (delta lógico desde el down + fase 1=down/2=move/0=up); `drag` es
+    // el viewId cuyo OnTouchListener adjunta el host.
+    const dragLive = new Map<number, string>();
+    const emitDrag = (nodeId: number, wk: Worklet | null) =>
+        emitFeed(nodeId, wk, dragLive, "drag", { drag: nodeId });
+    const unsubDrag = uiGestureOnChange(emitDrag);
+    for (const [nodeId, wk] of uiGestureDrain()) emitDrag(nodeId, wk);
+
+    // rowFx: evaluado síncrono dentro del onBindViewHolder nativo —
+    // fn(position, row); `list` es el nodeId de la lista. Sin binds
+    // propios: el proxy `row` es el canal de escritura.
+    const bindLive = new Map<number, string>();
+    const emitBind = (nodeId: number, wk: Worklet | null) =>
+        emitFeed(nodeId, wk, bindLive, "bind", { list: nodeId }, false);
+    const unsubBind = uiBindWkOnChange(emitBind);
+    for (const [nodeId, wk] of uiBindWkDrain()) emitBind(nodeId, wk);
 
     return {
         animate(wk: Worklet, timing: WorkletTiming = {}): AnimationHandle {
@@ -201,8 +276,10 @@ export function createUiThreadRunner(
                 timing,
                 binds,
                 values,
+                cesm: wk.cesm,
             };
             const handle = track(id, wk.signals);
+            claimBinds(id, binds);
             bridge.uiWorkletStart(JSON.stringify(spec));
             return handle;
         },
@@ -235,6 +312,7 @@ export function createUiThreadRunner(
                 },
             };
             const handle = track(id, { s: target });
+            claimBinds(id, binds);
             bridge.uiWorkletStart(JSON.stringify(spec));
             return handle;
         },
@@ -262,7 +340,14 @@ export function createUiThreadRunner(
         },
         dispose() {
             unsubScroll();
+            unsubDrag();
+            unsubBind();
             scrollLive.clear();
+            dragLive.clear();
+            bindLive.clear();
+            bindOwner.clear();
+            specTargets.clear();
+            conflictWarned.clear();
             bridge.uiWorkletReset?.();
             for (const [id] of pending) {
                 const slot = drop(id);

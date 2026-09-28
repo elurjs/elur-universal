@@ -19,7 +19,8 @@
 import type { Signal } from "@elurjs/core/signals";
 import type { Worklet, WorkletTiming } from "./worklet";
 import { signalNameOf } from "../ir/signal-names";
-import type { WorkletSpec } from "./worklet";
+import type { WorkletSpec, RegionReader } from "./worklet";
+import { attachSharedRegion } from "../native/sharedMemory";
 import { emitCaptureWarning, validateWorkletSrc } from "./captureCheck";
 
 /** Frame source one-shot: la plataforma llama `cb(nowMs)` en el próximo frame. */
@@ -64,6 +65,25 @@ const EASINGS: Record<string, EasingFn> = {
 
 const easeOf = (name?: string): EasingFn => EASINGS[name ?? "ease-out"] ?? EASINGS["ease-out"];
 
+/** Región neutra para un alias CESM sin proyección (host sin CESM o
+ *  attach denegado): lecturas 0 — misma regla que el contexto UI. */
+const NEUTRAL_REGION: RegionReader = {
+    get: () => 0,
+    readAll: () => [],
+    version: () => 0,
+};
+
+/** Bag {alias: RegionReader} para el último arg del fn — proyecciones
+ *  reales via attachSharedRegion en el contexto principal. */
+const regionsOf = (wk: Worklet): Record<string, RegionReader> | undefined => {
+    if (!wk.cesm) return undefined;
+    const out: Record<string, RegionReader> = {};
+    for (const alias of Object.keys(wk.cesm)) {
+        out[alias] = attachSharedRegion(wk.cesm[alias]) ?? NEUTRAL_REGION;
+    }
+    return out;
+};
+
 /**
  * MainThreadRunner — driver por frame sobre el contexto principal.
  * `requestFrame` es one-shot (rAF-style): el runner se re-suscribe por
@@ -84,6 +104,8 @@ export function createMainThreadRunner(
         iter: number;
         resolve: () => void;
         reject: (e: Error) => void;
+        /** Bag de regiones CESM del worklet — último arg del fn. */
+        regions?: Record<string, RegionReader>;
         /** true = sigue viva; false = terminada. */
         step: (t: number, dt: number) => boolean;
     };
@@ -148,6 +170,7 @@ export function createMainThreadRunner(
             return track({
                 cancelled: false, primed: false, startAt: 0, lastT: 0, iter: 0,
                 resolve: () => { }, reject: () => { },
+                regions: regionsOf(wk),
                 step(t) {
                     const elapsed = t - (this as Active).startAt - delay;
                     if (elapsed < 0) return true;
@@ -157,7 +180,7 @@ export function createMainThreadRunner(
                         direction === "reverse" ||
                         ((direction === "alternate" || direction === "alternate-reverse") && a.iter % 2 === 1);
                     const p = direction === "alternate-reverse" ? 1 - raw : raw;
-                    wk.fn(ease(flip ? 1 - p : p));
+                    wk.fn(ease(flip ? 1 - p : p), a.regions);
                     if (raw < 1) return true;
                     if (iterations === -1 || a.iter + 1 < iterations) {
                         a.iter++;
@@ -309,5 +332,5 @@ export function toWorkletSpec(wk: Worklet, timing?: WorkletTiming): WorkletSpec 
     for (const local of Object.keys(wk.signals)) {
         capture[local] = signalNameOf(wk.signals[local]) ?? local;
     }
-    return { src: wk.src, capture, timing };
+    return { src: wk.src, capture, timing, cesm: wk.cesm };
 }

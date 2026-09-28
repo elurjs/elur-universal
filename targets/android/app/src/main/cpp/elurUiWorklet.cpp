@@ -16,6 +16,8 @@
 // un worklet propaga a los Views enlazados por `binds` sin pasar por
 // Yoga ni por el bridge del JsThread.
 
+#include "cesm/core/Region.h"
+#include "cesm/core/Slots.h"
 #include "quickjs.h"
 #include <android/log.h>
 #include <cstring>
@@ -36,6 +38,17 @@ static JSContext *g_ctx = nullptr;
 static pthread_t g_ui_thread;
 static jclass g_kls = nullptr;
 static jmethodID g_apply_prop = nullptr;
+static jmethodID g_apply_prop_on = nullptr;
+// itemView siendo bindeada — vigente solo durante nativeBindRow (todo
+// en el hilo UI; los writes del proxy `row` del prelude caen aquí).
+static jobject g_bind_row = nullptr;
+
+// ADR-0087 §cesm — nombre → Region* de las regiones workletSafe
+// adjuntas vía nativeCesmBind. El puntero es estable: el shared_ptr
+// que lo mantiene vivo reside en el bridge del motor (otro mapa,
+// posiblemente otra .so bajo Hermes) hasta cesmDetachUi. La lectura
+// usa slots:: (header-only, seqlock) — sin shared_ptr cross-.so.
+static std::unordered_map<std::string, const elur::cesm::Region *> g_cesm_ui;
 
 // name → valor actual de signal (espejo UI del contexto principal)
 static std::unordered_map<std::string, double> g_values;
@@ -114,6 +127,85 @@ static JSValue js_uiwk_bind(JSContext *ctx, JSValueConst, int argc,
   return JS_UNDEFINED;
 }
 
+// __uiwkCesmRead(name, i) — slot f64 con seqlock; 0 si la región no
+// está adjunta (attach denegado → lectura neutra, no excepción: el
+// worklet corre igual que con una signal en su valor inicial).
+static JSValue js_uiwk_cesm_read(JSContext *ctx, JSValueConst, int argc,
+                                 JSValueConst *argv) {
+  if (argc < 2)
+    return JS_NewFloat64(ctx, 0);
+  const char *name = JS_ToCString(ctx, argv[0]);
+  int32_t i = 0;
+  JS_ToInt32(ctx, &i, argv[1]);
+  double v = 0;
+  if (name) {
+    auto it = g_cesm_ui.find(name);
+    if (it != g_cesm_ui.end() && it->second)
+      elur::cesm::slots::read(*it->second, (size_t)i, v);
+  }
+  JS_FreeCString(ctx, name);
+  return JS_NewFloat64(ctx, v);
+}
+
+// __uiwkCesmReadAll(name) → Array de todos los slots en una sola
+// transacción seqlock (buffers: paths, morphs, datos por fila).
+static JSValue js_uiwk_cesm_read_all(JSContext *ctx, JSValueConst, int argc,
+                                     JSValueConst *argv) {
+  JSValue arr = JS_NewArray(ctx);
+  if (argc < 1)
+    return arr;
+  const char *name = JS_ToCString(ctx, argv[0]);
+  if (name) {
+    auto it = g_cesm_ui.find(name);
+    if (it != g_cesm_ui.end() && it->second) {
+      const elur::cesm::Region *r = it->second;
+      size_t n = elur::cesm::slots::slotCount(*r);
+      std::vector<double> buf(n);
+      elur::cesm::slots::readAll(*r, buf.data(), n);
+      for (size_t i = 0; i < n; i++)
+        JS_SetPropertyUint32(ctx, arr, (uint32_t)i, JS_NewFloat64(ctx, buf[i]));
+    }
+  }
+  JS_FreeCString(ctx, name);
+  return arr;
+}
+
+// __uiwkCesmVersion(name) → contador seqlock (el worklet detecta
+// cambio sin re-leer el buffer entero).
+static JSValue js_uiwk_cesm_version(JSContext *ctx, JSValueConst, int argc,
+                                    JSValueConst *argv) {
+  if (argc < 1)
+    return JS_NewFloat64(ctx, 0);
+  const char *name = JS_ToCString(ctx, argv[0]);
+  double v = 0;
+  if (name) {
+    auto it = g_cesm_ui.find(name);
+    if (it != g_cesm_ui.end() && it->second)
+      v = (double)elur::cesm::slots::version(*it->second);
+  }
+  JS_FreeCString(ctx, name);
+  return JS_NewFloat64(ctx, v);
+}
+
+// __uiwkRowSet(key, v) — write del proxy `row` de un kind:"bind" sobre
+// el itemView en curso (g_bind_row durante __uiwkBindEval).
+static JSValue js_uiwk_row_set(JSContext *ctx, JSValueConst, int argc,
+                               JSValueConst *argv) {
+  if (argc < 2 || !g_bind_row || !g_apply_prop_on)
+    return JS_UNDEFINED;
+  const char *key = JS_ToCString(ctx, argv[0]);
+  double v = 0;
+  JS_ToFloat64(ctx, &v, argv[1]);
+  if (key) {
+    JNIEnv *e = env();
+    jstring k = e->NewStringUTF(key);
+    e->CallStaticVoidMethod(g_kls, g_apply_prop_on, g_bind_row, k, (jdouble)v);
+    e->DeleteLocalRef(k);
+  }
+  JS_FreeCString(ctx, key);
+  return JS_UNDEFINED;
+}
+
 // ── Prelude: eval, timing, easing — espejo de runner.ts ─────────────
 
 // Timing/easing: espejo exacto de MainThreadRunner (runner.ts) — misma
@@ -142,28 +234,47 @@ var __uiwkProxy = function(name) {
   });
   return o;
 };
+// ADR-0087 §cesm — proxy de una región workletSafe con el shape del
+// facade SharedRegion (subset lectura): get(i) seqlock por slot,
+// readAll() en una transacción, version() = contador seqlock.
+// Región no adjunta → 0 / [] (misma regla que signal sin seed).
+var __uiwkCesmProxy = function(name) {
+  return {
+    get: function(i) { return __uiwkCesmRead(name, i); },
+    readAll: function() { return __uiwkCesmReadAll(name); },
+    version: function() { return __uiwkCesmVersion(name); }
+  };
+};
 var __uiwkFinals = function(e) {
   var f = {};
   for (var i = 0; i < e.caps.length; i++) f[e.caps[i].name] = __uiwkGet(e.caps[i].name);
   return { id: e.id, finals: f };
 };
+// signal externa → nº de worklets conducidos por ella (scroll, drag,
+// bind). El feed nativo solo agenda frame si hay subs — una signal sin
+// worklet es un map-set barato, no un wake del loop.
+var __uiwkExtSubs = {};
+var __uiwkExtSub = function(e) {
+  for (var i = 0; i < e.exts.length; i++)
+    __uiwkExtSubs[e.exts[i]] = (__uiwkExtSubs[e.exts[i]] || 0) + 1;
+};
+var __uiwkExtUnsub = function(e) {
+  for (var i = 0; i < e.exts.length; i++) {
+    var n = (__uiwkExtSubs[e.exts[i]] || 1) - 1;
+    if (n <= 0) delete __uiwkExtSubs[e.exts[i]];
+    else __uiwkExtSubs[e.exts[i]] = n;
+  }
+};
 var __uiwkRemove = function(idx) {
   var id = __uiwkOrder[idx];
   var e = __uiwkActive[id];
   if (e) {
-    if (e.kind === "scroll" && e.scroll) {
-      var n = (__uiwkScrollSubs[e.scroll] || 1) - 1;
-      if (n <= 0) delete __uiwkScrollSubs[e.scroll];
-      else __uiwkScrollSubs[e.scroll] = n;
-    }
+    if (e.exts) __uiwkExtUnsub(e);
     delete __uiwkActive[id];
   }
   __uiwkOrder.splice(idx, 1);
   return e;
 };
-// signal de scroll → nº de worklets kind:"scroll" suscritos. El feed
-// nativo solo agenda frame si hay subs (scroll sin worklet = no-op).
-var __uiwkScrollSubs = {};
 
 this.__uiwkRegister = function(specJson) {
   var s;
@@ -173,6 +284,13 @@ this.__uiwkRegister = function(specJson) {
   for (var local in s.capture) {
     locals.push(local + "=__uiwkProxy(" + JSON.stringify(s.capture[local]) + ")");
     caps.push({ local: local, name: s.capture[local] });
+  }
+  // Aliases CESM → proxies en un bag que viaja como ÚLTIMO arg del fn
+  // (mismo shape que el contexto principal, donde es una proyección
+  // SharedRegion real — el src corre idéntico en ambos runners).
+  var regions = null;
+  for (var alias in (s.cesm || {})) {
+    (regions = regions || {})[alias] = __uiwkCesmProxy(s.cesm[alias]);
   }
   var i, j, nm, bs;
   for (i = 0; i < caps.length; i++) {
@@ -212,17 +330,43 @@ this.__uiwkRegister = function(specJson) {
   // el signal cambió (dirty); nunca reporta done — vive hasta que el
   // nodo lista muere (cancel/reset).
   if (s.kind === "scroll" && s.scroll) {
-    __uiwkActive[s.id] = {
-      id: s.id, kind: "scroll", fn: fn, caps: caps,
-      scroll: s.scroll, dirty: true
+    var se = {
+      id: s.id, kind: "scroll", fn: fn, caps: caps, regions: regions,
+      scroll: s.scroll, exts: [s.scroll], dirty: true
     };
+    __uiwkActive[s.id] = se;
     __uiwkOrder.push(s.id);
-    __uiwkScrollSubs[s.scroll] = (__uiwkScrollSubs[s.scroll] || 0) + 1;
+    __uiwkExtSub(se);
+    return JSON.stringify({ok:true});
+  }
+  // kind:"drag" — driver por gesto: el OnTouchListener nativo del view
+  // `s.drag` alimenta "__drag_<id>_dx|_dy|_p" (delta lógico desde el
+  // down + fase 1=down/2=move/0=up). La fn recibe (dx, dy, phase).
+  if (s.kind === "drag" && s.drag !== undefined) {
+    var dn = "__drag_" + s.drag;
+    var de = {
+      id: s.id, kind: "drag", fn: fn, caps: caps, regions: regions,
+      dx: dn + "_dx", dy: dn + "_dy", dp: dn + "_p",
+      exts: [dn + "_dx", dn + "_dy", dn + "_p"], dirty: false
+    };
+    __uiwkActive[s.id] = de;
+    __uiwkOrder.push(s.id);
+    __uiwkExtSub(de);
+    return JSON.stringify({ok:true});
+  }
+  // kind:"bind" — evaluado síncrono desde el onBindViewHolder nativo
+  // (__uiwkBindEval), NO por tick: la fila nace ya transformada. `list`
+  // es el nodeId de la lista; la fn recibe (position, row) — `row` es
+  // el proxy que aplica props compositor al itemView siendo bindeado.
+  if (s.kind === "bind" && s.list !== undefined) {
+    __uiwkActive[s.id] = { id: s.id, kind: "bind", fn: fn, caps: caps,
+                           regions: regions, list: s.list };
+    __uiwkOrder.push(s.id);
     return JSON.stringify({ok:true});
   }
   var tm = s.timing || {};
   __uiwkActive[s.id] = {
-    id: s.id, fn: fn, caps: caps,
+    id: s.id, fn: fn, caps: caps, regions: regions,
     t0: -1, iter: 0,
     duration: tm.duration === undefined ? 300 : tm.duration,
     delay: tm.delay || 0,
@@ -240,13 +384,17 @@ this.__uiwkTick = function(now) {
     var id = __uiwkOrder[i];
     var e = __uiwkActive[id];
     if (!e) { __uiwkOrder.splice(i, 1); continue; }
-    // Scroll-driven: re-evalúa solo cuando el offset cambió. Una
-    // excepción lo retira como cancelled — igual que los animate
-    // (el contexto es compartido; un worklet no congela a los demás).
-    if (e.kind === "scroll") {
+    // Drivers conducidos por signals externas (scroll/drag): re-evalúan
+    // solo cuando alguna cambió (dirty). Una excepción lo retira como
+    // cancelled — igual que los animate (el contexto es compartido; un
+    // worklet no congela a los demás).
+    if (e.kind === "scroll" || e.kind === "drag") {
       if (!e.dirty) continue;
       e.dirty = false;
-      try { e.fn(__uiwkGet(e.scroll) || 0); }
+      try {
+        if (e.kind === "scroll") e.fn(__uiwkGet(e.scroll) || 0, e.regions);
+        else e.fn(__uiwkGet(e.dx) || 0, __uiwkGet(e.dy) || 0, __uiwkGet(e.dp) || 0, e.regions);
+      }
       catch (es) { can.push(__uiwkFinals(__uiwkRemove(i))); }
       continue;
     }
@@ -273,7 +421,7 @@ this.__uiwkTick = function(now) {
     var flip = e.direction === "reverse" ||
       ((e.direction === "alternate" || e.direction === "alternate-reverse") && e.iter % 2 === 1);
     var p = e.direction === "alternate-reverse" ? 1 - raw : raw;
-    try { e.fn(e.ease(flip ? 1 - p : p)); }
+    try { e.fn(e.ease(flip ? 1 - p : p), e.regions); }
     catch (err) { can.push(__uiwkFinals(__uiwkRemove(i))); continue; }
     if (!(raw < 1)) {
       if (e.iterations === -1 || e.iter + 1 < e.iterations) {
@@ -300,32 +448,58 @@ this.__uiwkReset = function() {
   for (var i = 0; i < __uiwkOrder.length; i++) ids.push(__uiwkOrder[i]);
   __uiwkActive = {};
   __uiwkOrder = [];
-  __uiwkScrollSubs = {};
+  __uiwkExtSubs = {};
   __uiwkBindsClear();
   return JSON.stringify(ids);
 };
-// "Hay trabajo" ≠ "hay entradas": los scroll-worklets idle no cuentan —
-// sin este gating el Choreographer repostearía por siempre (dreno de
-// batería sin scroll). El feed nativo despierta el loop vía
-// __uiwkSetExternal cuando marca un scroll dirty.
+// "Hay trabajo" ≠ "hay entradas": los worklets conducidos por signals
+// externas idle no cuentan — sin este gating el Choreographer
+// repostearía por siempre (dreno de batería sin scroll/drag). El feed
+// nativo despierta el loop vía __uiwkSetExternal al marcar dirty.
 this.__uiwkHasActive = function() {
   for (var i = 0; i < __uiwkOrder.length; i++) {
     var e = __uiwkActive[__uiwkOrder[i]];
     if (!e) continue;
-    if (e.kind !== "scroll" || e.dirty) return true;
+    if (e.kind === "bind") continue;   // síncrono por bind — no frame-driven
+    if (!e.exts || e.dirty) return true;
   }
   return false;
 };
-// Sync externo (main→UI por watch, o el feed nativo de scroll). Marca
-// dirty a los scroll-worklets suscritos y devuelve si hay dirty
+// Eval síncrono de row-worklets desde onBindViewHolder: fn(pos, row).
+// Errores retiran la entrada como cancelled — un row-worklet roto no
+// rompe el bind de las filas siguientes.
+this.__uiwkBindEval = function(listId, pos) {
+  var can = [];
+  for (var i = __uiwkOrder.length - 1; i >= 0; i--) {
+    var e = __uiwkActive[__uiwkOrder[i]];
+    if (e && e.kind === "bind" && e.list === listId) {
+      try { e.fn(pos, __uiwkRow, e.regions); }
+      catch (err) { can.push(__uiwkFinals(__uiwkRemove(i))); }
+    }
+  }
+  return JSON.stringify({ finished: [], cancelled: can });
+};
+// Proxy de la fila siendo bindeada: escribir una clave compositor
+// aplica directo al itemView nativo (vía __uiwkRowSet → g_bindRow).
+var __uiwkRow = {};
+var __uiwkRowKeys = ["opacity","translateX","translateY","scaleX","scaleY","rotate"];
+for (var __ri = 0; __ri < __uiwkRowKeys.length; __ri++) {
+  (function(k) {
+    Object.defineProperty(__uiwkRow, k, {
+      set: function(v) { __uiwkRowSet(k, v); }
+    });
+  })(__uiwkRowKeys[__ri]);
+}
+// Sync externo (main→UI por watch, o el feed nativo scroll/drag). Marca
+// dirty a los worklets suscritos a esa signal y devuelve si hay dirty
 // pendiente — Kotlin postea el frame solo cuando es true.
 this.__uiwkSetExternal = function(name, v) {
   __uiwkSetSeed(name, v);
   var dirty = false;
-  if (__uiwkScrollSubs[name]) {
+  if (__uiwkExtSubs[name]) {
     for (var i = 0; i < __uiwkOrder.length; i++) {
       var e = __uiwkActive[__uiwkOrder[i]];
-      if (e && e.kind === "scroll" && e.scroll === name) {
+      if (e && e.exts && e.exts.indexOf(name) >= 0) {
         e.dirty = true; dirty = true;
       }
     }
@@ -375,6 +549,17 @@ static void ensure_ctx(JNIEnv *e) {
   JS_SetPropertyStr(
       g_ctx, global, "__uiwkBindsClear",
       JS_NewCFunction(g_ctx, js_uiwk_binds_clear, "__uiwkBindsClear", 0));
+  JS_SetPropertyStr(g_ctx, global, "__uiwkRowSet",
+                    JS_NewCFunction(g_ctx, js_uiwk_row_set, "__uiwkRowSet", 2));
+  JS_SetPropertyStr(
+      g_ctx, global, "__uiwkCesmRead",
+      JS_NewCFunction(g_ctx, js_uiwk_cesm_read, "__uiwkCesmRead", 2));
+  JS_SetPropertyStr(
+      g_ctx, global, "__uiwkCesmReadAll",
+      JS_NewCFunction(g_ctx, js_uiwk_cesm_read_all, "__uiwkCesmReadAll", 1));
+  JS_SetPropertyStr(
+      g_ctx, global, "__uiwkCesmVersion",
+      JS_NewCFunction(g_ctx, js_uiwk_cesm_version, "__uiwkCesmVersion", 1));
   JS_FreeValue(g_ctx, global);
 
   jclass local = e->FindClass("com/elur/universal/ElurUiWorklet");
@@ -382,6 +567,8 @@ static void ensure_ctx(JNIEnv *e) {
   e->DeleteLocalRef(local);
   g_apply_prop =
       e->GetStaticMethodID(g_kls, "applyProp", "(ILjava/lang/String;D)V");
+  g_apply_prop_on = e->GetStaticMethodID(
+      g_kls, "applyPropOn", "(Landroid/view/View;Ljava/lang/String;D)V");
 
   JSValue r =
       JS_Eval(g_ctx, PRELUDE, strlen(PRELUDE), "<uiwk>", JS_EVAL_TYPE_GLOBAL);
@@ -481,6 +668,9 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_elur_universal_ElurUiWorklet_nativeReset(JNIEnv *e, jclass) {
   if (!g_ctx)
     return;
+  // Los Region* mueren con la sesión UI — Kotlin libera las
+  // retenciones del bridge (cesmDetachUi) en el mismo reset.
+  g_cesm_ui.clear();
   JSValue r = call_prelude("__uiwkReset", 0, nullptr);
   const char *ids = JS_ToCString(g_ctx, r);
   LOGI("reset: %s", ids ? ids : "[]");
@@ -508,4 +698,41 @@ Java_com_elur_universal_ElurUiWorklet_nativeHasActive(JNIEnv *, jclass) {
   int v = JS_ToBool(g_ctx, r);
   JS_FreeValue(g_ctx, r);
   return v ? JNI_TRUE : JNI_FALSE;
+}
+
+// nativeBindRow — onBindViewHolder nativo: los kind:"bind" de la lista
+// se evalúan síncrono con g_bind_row apuntando al itemView (los writes
+// del proxy `row` aplican antes del primer dibujo de la fila).
+// nativeCesmBind — el resolver Kotlin ya verificó workletSafe y el
+// bridge retiene la región; aquí solo se mapea nombre → Region*.
+// addr=0 (attach denegado) deja el nombre sin entrada: las lecturas
+// del worklet devuelven 0, misma regla que una signal sin seed.
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurUiWorklet_nativeCesmBind(JNIEnv *e, jclass,
+                                                     jstring jname,
+                                                     jlong addr) {
+  const char *name = e->GetStringUTFChars(jname, nullptr);
+  if (addr)
+    g_cesm_ui[name] = reinterpret_cast<const elur::cesm::Region *>(addr);
+  else
+    g_cesm_ui.erase(name);
+  e->ReleaseStringUTFChars(jname, name);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_elur_universal_ElurUiWorklet_nativeBindRow(JNIEnv *e, jclass,
+                                                    jint listId,
+                                                    jobject rowView,
+                                                    jdouble pos) {
+  if (!g_ctx)
+    return e->NewStringUTF("{\"finished\":[],\"cancelled\":[]}");
+  g_bind_row = rowView;
+  JSValueConst argv[2] = {JS_NewFloat64(g_ctx, listId),
+                          JS_NewFloat64(g_ctx, pos)};
+  jstring out = call_json(e, "__uiwkBindEval", 2, argv,
+                          "{\"finished\":[],\"cancelled\":[]}");
+  JS_FreeValue(g_ctx, argv[0]);
+  JS_FreeValue(g_ctx, argv[1]);
+  g_bind_row = nullptr;
+  return out;
 }

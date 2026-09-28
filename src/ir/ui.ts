@@ -201,6 +201,10 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
             }
         } else if (attrName === "id") {
             n.id = String(v);
+        } else if (attrName === "dragFx") {
+            // ADR-0087 §gestures: marcador estructural del nodo — el
+            // reconciler lo registra en uiGestureAdd; nunca es prop.
+            n.dragFx = v as IRNode["dragFx"];
         } else if (attrName.startsWith("@")) {
             // @evento=${fn} → kind "js"; @evento.worklet=${fn|Worklet} →
             // kind "worklet" + class "continuous" forzada (ADR-0025, §6.3.3:
@@ -469,6 +473,11 @@ export function repeat<T>(opts: {
      *  (parallax, sticky headers): corre en el contexto UI sin despertar
      *  el JsThread. La fn recibe el offset en unidades lógicas. */
     scrollFx?: Worklet;
+    /** ADR-0087 §bind — worklet evaluado dentro del onBindViewHolder
+     *  nativo: `fn(position, row)` — `row` escribe props compositor del
+     *  itemView siendo bindeado (transform por posición, stagger). Solo
+     *  con `materialization:"host"`. */
+    rowFx?: Worklet;
 }): IRNode {
     if (!opts.render && !opts.template) {
         throw new Error("[elur] repeat() requiere `render` (factory) o `template` (IR)");
@@ -489,6 +498,7 @@ export function repeat<T>(opts: {
                 ? { rowHeight: opts.virtual.rowHeight, overscan: opts.virtual.overscan }
                 : undefined,
             scrollFx: opts.scrollFx,
+            rowFx: opts.rowFx,
         },
     };
     node.__repeat = {

@@ -17,6 +17,7 @@ import {
 } from "../../src/animations/uiBindings";
 import { registerSignalName } from "../../src/ir/signal-names";
 import { uiScrollAdd, uiScrollDrop } from "../../src/animations/scrollWorklets";
+import { uiGestureAdd, uiGestureDrop } from "../../src/animations/gestureWorklets";
 
 function fakeBridge() {
     const started: string[] = [];
@@ -226,6 +227,63 @@ describe("createUiThreadRunner", () => {
         expect(s.value).toBe(0.5); // el final aplicado es el de la sesión nueva
         uiBindDropNode(4);
     });
+
+    it("conflicto compositor: dos worklets sobre el mismo (viewId,key) → warn una vez por par", () => {
+        const s1 = signal(0); registerSignalName(s1, "sW1");
+        const s2 = signal(0); registerSignalName(s2, "sW2");
+        uiBindAdd("sW1", 42, "translateX");
+        uiBindAdd("sW2", 42, "translateX");
+        const warns: string[] = [];
+        const origWarn = console.warn;
+        console.warn = (m: unknown) => { warns.push(String(m)); };
+        try {
+            const { bridge, started } = fakeBridge();
+            const runner = createUiThreadRunner(bridge, manualFallback().runner);
+            const h1 = runner.animate(worklet((t) => { s1.value = t; }, { signals: { s1 } }));
+            const h2 = runner.animate(worklet((t) => { s2.value = t; }, { signals: { s2 } }));
+            h1.finished.catch(() => { });
+            h2.finished.catch(() => { });
+            expect(started.length).toBe(2);
+            const conflicts = warns.filter((w) => w.includes("conflicto compositor"));
+            expect(conflicts.length).toBe(1);
+            expect(conflicts[0]).toContain("42:translateX");
+            // El done del primero libera su claim — un tercer worklet
+            // conflicta con el segundo (aún vivo), no con el muerto.
+            const id1 = JSON.parse(started[0]).id as string;
+            runner.onResult({ id: id1, status: "done", finals: { sW1: 1 } });
+            const s3 = signal(0); registerSignalName(s3, "sW3");
+            uiBindAdd("sW3", 42, "translateX");
+            runner.animate(worklet((t) => { s3.value = t; }, { signals: { s3 } }))
+                .finished.catch(() => { });
+            const conflicts2 = warns.filter((w) => w.includes("conflicto compositor"));
+            expect(conflicts2.length).toBe(2);
+            runner.dispose();
+        } finally {
+            console.warn = origWarn;
+            uiBindDropNode(42);
+        }
+    });
+
+    it("mismo spec con targets distintos no auto-conflicta", () => {
+        const s = signal(0); registerSignalName(s, "sW4");
+        uiBindAdd("sW4", 42, "translateX");
+        uiBindAdd("sW4", 43, "opacity");
+        const warns: string[] = [];
+        const origWarn = console.warn;
+        console.warn = (m: unknown) => { warns.push(String(m)); };
+        try {
+            const { bridge } = fakeBridge();
+            const runner = createUiThreadRunner(bridge, manualFallback().runner);
+            runner.animate(worklet((t) => { s.value = t; }, { signals: { s } }))
+                .finished.catch(() => { });
+            expect(warns.filter((w) => w.includes("conflicto")).length).toBe(0);
+            runner.dispose();
+        } finally {
+            console.warn = origWarn;
+            uiBindDropNode(42);
+            uiBindDropNode(43);
+        }
+    });
 });
 
 describe("scroll-worklets (ADR-0087 §scroll)", () => {
@@ -286,5 +344,130 @@ describe("scroll-worklets (ADR-0087 §scroll)", () => {
         expect(started.length).toBe(0);
         uiScrollDrop(30);
         uiBindDropNode(6);
+    });
+});
+
+describe("gesture-worklets (ADR-0087 §gestures)", () => {
+    it("uiGestureAdd → spec kind:drag con drag:nodeId", () => {
+        const s = signal(0);
+        registerSignalName(s, "sD1");
+        uiBindAdd("sD1", 7, "translateX");
+        const wk = worklet(
+            (dx, dy) => { s.value = dx + dy; },
+            { signals: { s } },
+        );
+        const { bridge, started } = fakeBridge();
+        createUiThreadRunner(bridge, manualFallback().runner);
+        uiGestureAdd(55, wk);
+        expect(started.length).toBe(1);
+        const spec = JSON.parse(started[0]);
+        expect(spec.kind).toBe("drag");
+        expect(spec.drag).toBe(55);
+        expect(spec.src).toBe(wk.src);
+        expect(spec.binds).toEqual({ sD1: [[7, "translateX"]] });
+        uiGestureDrop(55);
+        uiBindDropNode(7);
+    });
+
+    it("dragFx sin binds compositor no cruza; drop cancela el vivo", () => {
+        const s = signal(0);
+        registerSignalName(s, "sD2");
+        const wk = worklet((dx) => { s.value = dx; }, { signals: { s } });
+        const { bridge, started, cancelled } = fakeBridge();
+        const runner = createUiThreadRunner(bridge, manualFallback().runner);
+        uiGestureAdd(60, wk);                      // sin binds → no cruza
+        expect(started.length).toBe(0);
+        uiBindAdd("sD2", 9, "translateY");
+        uiGestureAdd(61, wk);                      // ahora sí
+        expect(started.length).toBe(1);
+        const id = JSON.parse(started[0]).id as string;
+        uiGestureDrop(61);                         // destroy del nodo
+        expect(cancelled).toEqual([id]);
+        runner.dispose();
+        uiGestureDrop(60);
+        uiBindDropNode(9);
+    });
+});
+
+describe("bind-worklets (ADR-0087 §bind)", () => {
+    it("uiBindWkAdd → spec kind:bind con list:nodeId aunque no haya binds", async () => {
+        const { uiBindWkAdd, uiBindWkDrop } =
+            await import("../../src/animations/bindWorklets");
+        const wk = worklet(
+            (pos: number, row: { translateX: number }) => {
+                row.translateX = (pos % 2) * 28;
+            },
+            {},
+        );
+        const { bridge, started, cancelled } = fakeBridge();
+        const runner = createUiThreadRunner(bridge, manualFallback().runner);
+        uiBindWkAdd(77, wk);
+        expect(started.length).toBe(1);            // cruza SIN binds compositor
+        const spec = JSON.parse(started[0]);
+        expect(spec.kind).toBe("bind");
+        expect(spec.list).toBe(77);
+        expect(spec.src).toBe(wk.src);
+        uiBindWkDrop(77);                          // destroy de la lista
+        expect(cancelled).toEqual([spec.id]);
+        runner.dispose();
+    });
+
+    it("rowFx previo al install se drena; signals opcionales con binds", async () => {
+        const { uiBindWkAdd, uiBindWkDrop } =
+            await import("../../src/animations/bindWorklets");
+        const s = signal(0);
+        registerSignalName(s, "sB1");
+        uiBindAdd("sB1", 4, "opacity");
+        const wk = worklet(
+            (pos: number, row: { opacity: number }) => { s.value = pos; row.opacity = 1; },
+            { signals: { s } },
+        );
+        uiBindWkAdd(88, wk);                       // antes del runner
+        const { bridge, started } = fakeBridge();
+        const runner = createUiThreadRunner(bridge, manualFallback().runner);
+        expect(started.length).toBe(1);            // drenado en install
+        const spec = JSON.parse(started[0]);
+        expect(spec.kind).toBe("bind");
+        expect(spec.binds).toEqual({ sB1: [[4, "opacity"]] });
+        runner.dispose();
+        uiBindWkDrop(88);
+        uiBindDropNode(4);
+    });
+});
+
+describe("cesm en specs (ADR-0087 §cesm)", () => {
+    it("worklet con cesm:{} → spec.cesm alias→región + bag como último arg", () => {
+        const s = signal(0);
+        registerSignalName(s, "sC1");
+        uiBindAdd("sC1", 6, "opacity");
+        const wk = worklet(
+            (t: number, R?: { pts: { get(i: number): number } }) => {
+                s.value = R ? R.pts.get(0) : t;
+            },
+            { signals: { s }, cesm: { pts: "ui:points" } },
+        );
+        const { bridge, started } = fakeBridge();
+        const runner = createUiThreadRunner(bridge, manualFallback().runner);
+        runner.animate(wk, { duration: 100 }).finished.catch(() => { });
+        const spec = JSON.parse(started[0]);
+        expect(spec.cesm).toEqual({ pts: "ui:points" });
+        runner.dispose();
+        uiBindDropNode(6);
+    });
+
+    it("MainThreadRunner pasa bag de regiones (proyección real o neutra)", () => {
+        let seen: number | undefined;
+        const wk = worklet(
+            (t: number, R?: { missing: { get(i: number): number } }) => {
+                // Sin host CESM en jsdom → attachSharedRegion null →
+                // región neutra: get() = 0 (misma regla que la UI).
+                seen = R ? R.missing.get(0) : -1;
+            },
+            { cesm: { missing: "nope:region" } },
+        );
+        const fb = manualFallback();
+        fb.runner.animate(wk, { duration: 50 });
+        fb.fire(0); fb.fire(25);
+        expect(seen).toBe(0);                      // neutra — no crash
     });
 });

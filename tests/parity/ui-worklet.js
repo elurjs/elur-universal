@@ -211,6 +211,138 @@ assert(specStatic.src.indexOf("bytecode") === -1,
     "src serializable bajo motores sin fuente");
 runner.onResult({ id: specStatic.id, status: "done", finals: {} });
 
+// ── conflicto compositor (ADR-0087 §conflicts): dos worklets vivos
+// escribiendo el mismo (viewId,key) → warn determinista una vez por
+// par; el done del primero libera su claim ──
+var cA = signal(0);
+var resA = ui(["<text style=", ">ca</text>"], { translateX: cA });
+var opsA = [];
+createReconciler({
+    ir: resA.document, signals: resA.signals, emit: function (o) { opsA.push(o); },
+});
+var nameA = Object.keys(resA.signals)[0];
+var viewA = -1;
+for (var iA = 0; iA < opsA.length; iA++) {
+    if (opsA[iA].op === "create-node") viewA = opsA[iA].id;
+}
+var cB = signal(0);
+var resB = ui(["<text style=", ">cb</text>"], { opacity: cB });
+var opsB = [];
+createReconciler({
+    ir: resB.document, signals: resB.signals, emit: function (o) { opsB.push(o); },
+});
+var nameB = Object.keys(resB.signals)[0];
+var viewB = -1;
+for (var iB = 0; iB < opsB.length; iB++) {
+    if (opsB[iB].op === "create-node") viewB = opsB[iB].id;
+}
+// Los node ids reinician por documento (viewA===viewB) — binds
+// manuales a un viewId sintético para la colisión real.
+uiBindDropNode(viewA);
+uiBindDropNode(viewB);
+uiBindAdd(nameA, 9001, "translateX");
+uiBindAdd(nameB, 9001, "translateX");
+var nW0 = 0;
+var origWarnW = console.warn;
+console.warn = function (m) { if (String(m).indexOf("conflicto compositor") >= 0) nW0++; };
+var hwA = runner.animate(worklet(function (t) { cA.value = t; }, { signals: { cA: cA } }));
+var hwB = runner.animate(worklet(function (t) { cB.value = t; }, { signals: { cB: cB } }));
+hwA.finished.then(function () { }, function () { });
+hwB.finished.then(function () { }, function () { });
+assert(nW0 === 1, "un warn por par en conflicto (n=" + nW0 + ")");
+console.warn = origWarnW;
+// done del primero libera (viewA,translateX) — un tercero conflicta
+// solo con el segundo (sigue vivo).
+var idA = JSON.parse(started[started.length - 2]).id;
+runner.onResult({ id: idA, status: "done", finals: {} });
+var cC = signal(0);
+var resC = ui(["<text style=", ">cc</text>"], { scaleX: cC });
+var opsC = [];
+createReconciler({
+    ir: resC.document, signals: resC.signals, emit: function (o) { opsC.push(o); },
+});
+var nameC = Object.keys(resC.signals)[0];
+var viewC = -1;
+for (var iC = 0; iC < opsC.length; iC++) {
+    if (opsC[iC].op === "create-node") viewC = opsC[iC].id;
+}
+uiBindDropNode(viewC);
+uiBindAdd(nameC, 9001, "translateX");
+console.warn = function (m) { if (String(m).indexOf("conflicto compositor") >= 0) nW0++; };
+runner.animate(worklet(function (t) { cC.value = t; }, { signals: { cC: cC } }))
+    .finished.then(function () { }, function () { });
+console.warn = origWarnW;
+assert(nW0 === 2, "el claim liberado no bloquea — conflicto contra el vivo (n=" + nW0 + ")");
+
+// ── gesture-worklets (ADR-0087 §gestures): spec kind:"drag" ──
+var g1 = signal(0);
+var resG = ui(["<text style=", ">g</text>"], { translateX: g1 });
+var opsG = [];
+createReconciler({
+    ir: resG.document, signals: resG.signals, emit: function (o) { opsG.push(o); },
+});
+var nameG = Object.keys(resG.signals)[0];
+var wkD = worklet(function (dx, dy, p) { g1.value = dx + dy; }, { signals: { g1: g1 } });
+var nSt = started.length;
+uiGestureAdd(55, wkD);
+assert(started.length === nSt + 1, "dragFx con binds cruzó al contexto UI");
+var specD = JSON.parse(started[started.length - 1]);
+assert(specD.kind === "drag", "spec kind:drag");
+assert(specD.drag === 55, "spec.drag = nodeId");
+assert(specD.binds[nameG][0][1] === "translateX", "binds del drag-worklet");
+uiGestureDrop(55);
+assert(cancelled[cancelled.length - 1] === specD.id,
+    "drop del nodo gesto canceló el worklet UI");
+// sin binds → no cruza
+var g2 = signal(0);
+var resG2 = ui(["<text style=", ">h</text>"], { color: g2 });
+createReconciler({
+    ir: resG2.document, signals: resG2.signals, emit: function () { },
+});
+var wkD2 = worklet(function (dx) { g2.value = dx; }, { signals: { g2: g2 } });
+nSt = started.length;
+uiGestureAdd(56, wkD2);
+assert(started.length === nSt, "dragFx sin binds compositor no cruza");
+uiGestureDrop(56);
+
+// ── bind-worklets (ADR-0087 §bind): spec kind:"bind" — cruza SIN
+// binds compositor (el proxy `row` es su canal de escritura) ──
+var wkRow = worklet(function (pos, row) { row.translateX = (pos % 2) * 28; }, {});
+nSt = started.length;
+uiBindWkAdd(77, wkRow);
+assert(started.length === nSt + 1, "rowFx cruzó sin binds compositor");
+var specRow = JSON.parse(started[started.length - 1]);
+assert(specRow.kind === "bind", "spec kind:bind");
+assert(specRow.list === 77, "spec.list = nodeId de la lista");
+uiBindWkDrop(77);
+assert(cancelled[cancelled.length - 1] === specRow.id,
+    "drop de la lista canceló el row-worklet");
+
+// ── cesm (ADR-0087 §cesm): spec.cesm alias→región + bag último arg ──
+var sC = signal(0);
+var resCe = ui(["<text style=", ">ce</text>"], { opacity: sC });
+createReconciler({
+    ir: resCe.document, signals: resCe.signals, emit: function () { },
+});
+var wkCe = worklet(
+    function (t, R) { sC.value = R ? R.pts.get(0) : t; },
+    { signals: { sC: sC }, cesm: { pts: "ui:points" } },
+);
+runner.animate(wkCe, { duration: 100 })
+    .finished.then(function () { }, function () { });
+var specCe = JSON.parse(started[started.length - 1]);
+assert(specCe.cesm && specCe.cesm.pts === "ui:points", "spec.cesm alias→región");
+var idCe = specCe.id;
+runner.onResult({ id: idCe, status: "done", finals: {} });
+// Fallback: bag de regiones como último arg — sin host CESM → región
+// neutra (get() = 0, misma regla que la UI).
+var seenCe = -1;
+var wkNe = worklet(function (t, R) { seenCe = R.nope.get(0); },
+    { cesm: { nope: "nope:region" } });
+fallback.animate(wkNe, { duration: 50 });
+pump(0); pump(25);
+assert(seenCe === 0, "bag CESM en MainThreadRunner: región neutra get()=0");
+
 // ── dispose: reset nativo + pending rechazados ──
 var s4 = signal(0);
 var res4 = ui(["<text style=", ">y</text>"], { rotate: s4 });

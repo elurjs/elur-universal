@@ -23,9 +23,61 @@ const parallax = worklet(
     { signals: { headerY } },
 );
 
+// dragFx: el canal táctil nativo conduce el translate de la caja verde
+// — sigue al dedo desde el contexto UI, sin despertar el JsThread
+// (dx/dy en unidades lógicas; phase 1=down, 2=move, 0=up).
+const dragX = signal(0);
+const dragY = signal(0);
+const drag = worklet(
+    (dx: number, dy: number, _p: number) => {
+        dragX.value = dx;
+        dragY.value = dy;
+    },
+    { signals: { dragX, dragY } },
+);
+
 const items = signal(
     Array.from({ length: 120 }, (_, i) => ({ k: `r${i}`, t: `Fila ${i}` })),
 );
+
+// rowFx: evaluado síncrono dentro del onBindViewHolder nativo — la fila
+// nace transformada (indentación zebra por posición) sin despertar el
+// JsThread ni esperar frame. `row` es el proxy compositor del itemView.
+const rowFx = worklet(
+    (pos: number, row: { translateX: number }) => {
+        row.translateX = (pos % 2) * 28;
+    },
+    {},
+);
+
+// CESM↔UI (ADR-0087 §cesm): el scroll del scroll-view auxiliar escribe
+// la región workletSafe "ev:<h>:scroll:scroll:<node>" por seqlock — el
+// worklet la lee directa en el contexto UI (scr.read(0) = y lógico) y
+// funde la opacidad de la insignia. Nada cruza al JsThread por frame.
+const cesmFade = signal(1);
+const cesmInfo = signal("—");
+let cesmRegion = "";
+let cesmStarted = false;
+let scrollHandlerName = "";
+
+const cesmWk = (region: string) => worklet(
+    (_t: number, R?: { scr: { get(i: number): number } }) => {
+        const y = R ? R.scr.get(0) : 0;
+        cesmFade.value = y > 300 ? 0 : 1 - y / 300;
+    },
+    { signals: { cesmFade }, cesm: { scr: region } },
+);
+
+const onDemoScroll = (e?: unknown) => {
+    if (cesmStarted) return;
+    const node = (e as { node?: number } | undefined)?.node;
+    if (typeof node !== "number" || !scrollHandlerName) return;
+    cesmStarted = true;
+    cesmRegion = `ev:${scrollHandlerName}:scroll:scroll:${node}`;
+    cesmInfo.value = cesmRegion;
+    animate(cesmWk(cesmRegion), { duration: 16, iterations: -1 })?.finished.then(
+        () => { }, () => { });
+};
 
 const rowT = {
     type: "row" as const,
@@ -107,12 +159,24 @@ export function createUiwkApp() {
             translateX: x,
             translateY: headerY,
         }}/>
+            <row style=${{
+            width: 60, height: 60,
+            backgroundColor: 0xff22aa66,
+            translateX: dragX,
+            translateY: dragY,
+        }} dragFx=${drag}/>
             <row style=${{ gap: 8 }}>
                 <button @press=${startAnim}><text>Animar</text></button>
                 <button @press=${blockJs}><text>Bloquear JS</text></button>
                 <button @press=${startSpring}><text>Spring</text></button>
                 <button @press=${stopAnim}><text>Cancelar</text></button>
             </row>
+            <text>cesm=${cesmInfo}</text>
+            <row style=${{
+            width: 120, height: 22,
+            backgroundColor: 0xffff8800,
+            opacity: cesmFade,
+        }}/>
             <scroll-view style=${{ flexGrow: 1 }}>
                 ${repeat({
             items, key: (it) => it.k,
@@ -120,10 +184,25 @@ export function createUiwkApp() {
             materialization: "host",
             virtual: { rowHeight: 44 },
             scrollFx: parallax,
+            rowFx,
         })}
+            </scroll-view>
+            <scroll-view style=${{ height: 90 }} @scroll=${onDemoScroll}>
+                <column style=${{ gap: 4 }}>
+                    <text>aux-scroll: su región CESM alimenta el fade naranja</text>
+                    <text>contenido largo para scrollear ···················</text>
+                    <text>⋯ scrollea aquí → la barra naranja se funde ⋯</text>
+                    <text>contenido largo para scrollear ···················</text>
+                    <text>fin del aux-scroll</text>
+                </column>
             </scroll-view>
         </column>
     `;
+    // El nombre del handler scroll (h<N>) se recupera por identidad —
+    // el nombre de la región CESM `ev:<h>:scroll:scroll:<node>` lo
+    // compone el host con ese id + el nodeId que llega en el evento.
+    scrollHandlerName =
+        Object.keys(doc.handlers).find((k) => doc.handlers[k] === onDemoScroll) ?? "";
     return {
         document: doc.document,
         signals: doc.signals,
