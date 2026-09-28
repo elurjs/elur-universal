@@ -5,10 +5,10 @@
 // LayoutParams absolutos; el path Skia los consumirá directo nativo.
 
 #include "elurYoga.h"
+#include "yoga/Yoga.h"
 #include <android/log.h>
 #include <unordered_map>
 #include <vector>
-#include "yoga/Yoga.h"
 
 #define LOG_TAG "elur-yoga"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -18,22 +18,24 @@ namespace elur {
 namespace {
 
 struct Entry {
-    YGNodeRef node;
-    std::string type;
-    // Último layout emitido por wire — el DFS re-corre el árbol entero
-    // cada frame dirty; sin este cache cada flush enviaría ~N ops layout
-    // (medido: ~30ms/flush con ~2700 nodos, stress 2026-09-11). Emitir
-    // solo el delta → O(cambio) en vez de O(árbol).
-    bool emitted = false;
-    float lastL = 0, lastT = 0, lastW = -1, lastH = -1;
+  YGNodeRef node;
+  std::string type;
+  // Último layout emitido por wire — el DFS re-corre el árbol entero
+  // cada frame dirty; sin este cache cada flush enviaría ~N ops layout
+  // (medido: ~30ms/flush con ~2700 nodos, stress 2026-09-11). Emitir
+  // solo el delta → O(cambio) en vez de O(árbol).
+  bool emitted = false;
+  float lastL = 0, lastT = 0, lastW = -1, lastH = -1;
 };
 
 std::unordered_map<int, Entry> g_nodes;
 YGNodeRef g_root = nullptr;
 YGConfigRef g_config = nullptr;
-JavaVM* g_jvm = nullptr;
+JavaVM *g_jvm = nullptr;
 jobject g_renderer = nullptr;
 jmethodID g_measureMid = nullptr;
+jmethodID g_deferMid = nullptr;
+jmethodID g_drainMid = nullptr;
 float g_vpW = 0, g_vpH = 0, g_density = 1;
 bool g_dirty = false;
 bool g_hasViewport = false;
@@ -42,384 +44,530 @@ bool g_hasViewport = false;
 // update-text del hijo → dirty del button.
 std::unordered_map<int, int> g_absorbedByButton;
 
-JNIEnv* getEnv(bool& attached) {
-    attached = false;
-    JNIEnv* env = nullptr;
-    if (g_jvm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-        g_jvm->AttachCurrentThread(&env, nullptr);
-        attached = true;
-    }
-    return env;
+JNIEnv *getEnv(bool &attached) {
+  attached = false;
+  JNIEnv *env = nullptr;
+  if (g_jvm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) !=
+      JNI_OK) {
+    g_jvm->AttachCurrentThread(&env, nullptr);
+    attached = true;
+  }
+  return env;
 }
 
 // MeasureFunc de hojas → Kotlin measureNode(id, w, wMode, h, hMode) → long
 // (width<<32 | height en bits de int). Corre en el hilo JS durante
 // calculateLayout — view.measure() no exige UI thread.
-YGSize measureLeaf(YGNodeRef node, float w, YGMeasureMode wMode, float h, YGMeasureMode hMode) {
-    if (!g_renderer || !g_measureMid) return {0, 0};
-    int id = static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(node)));
-    if (id == 0) return {0, 0};
+YGSize measureLeaf(YGNodeRef node, float w, YGMeasureMode wMode, float h,
+                   YGMeasureMode hMode) {
+  if (!g_renderer || !g_measureMid)
+    return {0, 0};
+  int id = static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(node)));
+  if (id == 0)
+    return {0, 0};
 
-    bool attached;
-    JNIEnv* env = getEnv(attached);
-    jlong packed = env->CallLongMethod(
-        g_renderer, g_measureMid, id, w, static_cast<jint>(wMode), h,
-        static_cast<jint>(hMode));
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-        if (attached) g_jvm->DetachCurrentThread();
-        return {0, 0};
-    }
-    if (attached) g_jvm->DetachCurrentThread();
-    YGSize out;
-    out.width = static_cast<float>(static_cast<int32_t>(packed >> 32));
-    out.height = static_cast<float>(static_cast<int32_t>(packed & 0xffffffffLL));
-    return out;
+  bool attached;
+  JNIEnv *env = getEnv(attached);
+  jlong packed = env->CallLongMethod(g_renderer, g_measureMid, id, w,
+                                     static_cast<jint>(wMode), h,
+                                     static_cast<jint>(hMode));
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    if (attached)
+      g_jvm->DetachCurrentThread();
+    return {0, 0};
+  }
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  YGSize out;
+  out.width = static_cast<float>(static_cast<int32_t>(packed >> 32));
+  out.height = static_cast<float>(static_cast<int32_t>(packed & 0xffffffffLL));
+  return out;
 }
 
-bool isLeafType(const std::string& type) {
-    return type == "text" || type == "image" || type == "text-input"
-        || type == "switch" || type == "slider";
+bool isLeafType(const std::string &type) {
+  return type == "text" || type == "image" || type == "text-input" ||
+         type == "switch" || type == "slider";
 }
 
-YGEdge edgeOf(const std::string& suffix) {
-    if (suffix.empty()) return YGEdgeAll;
-    if (suffix == "Top" || suffix == "top") return YGEdgeTop;
-    if (suffix == "Right" || suffix == "right") return YGEdgeRight;
-    if (suffix == "Bottom" || suffix == "bottom") return YGEdgeBottom;
-    return YGEdgeLeft;
+YGEdge edgeOf(const std::string &suffix) {
+  if (suffix.empty())
+    return YGEdgeAll;
+  if (suffix == "Top" || suffix == "top")
+    return YGEdgeTop;
+  if (suffix == "Right" || suffix == "right")
+    return YGEdgeRight;
+  if (suffix == "Bottom" || suffix == "bottom")
+    return YGEdgeBottom;
+  return YGEdgeLeft;
 }
 
 bool sameLayout(float a, float b) {
-    // NaN (nodo aún no medido) debe comparar igual — si no, cada frame
-    // re-emitiría los nodos sin layout.
-    return a == b || (a != a && b != b);
+  // NaN (nodo aún no medido) debe comparar igual — si no, cada frame
+  // re-emitiría los nodos sin layout.
+  return a == b || (a != a && b != b);
 }
 
 // DFS: emite ops layout SOLO de nodos cuyo rect cambió (delta vs el
 // último emitido — Entry.emitted/lastL…). Las coords son relativas al
 // padre: si el padre se movió, el hijo no re-emite — la View ya viaja
 // con él (LayoutParams margins en Kotlin).
-void emitLayout(YGNodeRef node, int id, DLBuf& out, int& count) {
-    const float l = YGNodeLayoutGetLeft(node);
-    const float t = YGNodeLayoutGetTop(node);
-    float w = YGNodeLayoutGetWidth(node);
-    float h = YGNodeLayoutGetHeight(node);
-    // Contenedores lógicos (list): hijas absolutas no aportan altura al
-    // padre → Yoga da 0 y View.draw() early-return las haría invisibles.
-    // FrameLayout sin layout-op wrappea contenido: replicarlo aquí —
-    // bounds del padre cubren el bbox de sus hijas.
-    if (h <= 0 || w <= 0) {
-        for (uint32_t i = 0; i < YGNodeGetChildCount(node); i++) {
-            YGNodeRef c = YGNodeGetChild(node, i);
-            if (h <= 0) {
-                const float cb = YGNodeLayoutGetTop(c) + YGNodeLayoutGetHeight(c);
-                if (cb > h) h = cb;
-            }
-            if (w <= 0) {
-                const float cr = YGNodeLayoutGetLeft(c) + YGNodeLayoutGetWidth(c);
-                if (cr > w) w = cr;
-            }
-        }
-    }
-    auto it = g_nodes.find(id);
-    Entry* e = it != g_nodes.end() ? &it->second : nullptr;
-    if (!e || !e->emitted
-        || !sameLayout(e->lastL, l) || !sameLayout(e->lastT, t)
-        || !sameLayout(e->lastW, w) || !sameLayout(e->lastH, h)) {
-        out.u8(static_cast<uint8_t>(DLOp::Layout));
-        out.i32(id);
-        out.f32(l);
-        out.f32(t);
-        out.f32(w);
-        out.f32(h);
-        count++;
-        if (e) {
-            e->emitted = true;
-            e->lastL = l; e->lastT = t; e->lastW = w; e->lastH = h;
-        }
-    }
+void emitLayout(YGNodeRef node, int id, DLBuf &out, int &count) {
+  const float l = YGNodeLayoutGetLeft(node);
+  const float t = YGNodeLayoutGetTop(node);
+  float w = YGNodeLayoutGetWidth(node);
+  float h = YGNodeLayoutGetHeight(node);
+  // Contenedores lógicos (list): hijas absolutas no aportan altura al
+  // padre → Yoga da 0 y View.draw() early-return las haría invisibles.
+  // FrameLayout sin layout-op wrappea contenido: replicarlo aquí —
+  // bounds del padre cubren el bbox de sus hijas.
+  if (h <= 0 || w <= 0) {
     for (uint32_t i = 0; i < YGNodeGetChildCount(node); i++) {
-        YGNodeRef child = YGNodeGetChild(node, i);
-        int cid = static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(child)));
-        emitLayout(child, cid, out, count);
+      YGNodeRef c = YGNodeGetChild(node, i);
+      if (h <= 0) {
+        const float cb = YGNodeLayoutGetTop(c) + YGNodeLayoutGetHeight(c);
+        if (cb > h)
+          h = cb;
+      }
+      if (w <= 0) {
+        const float cr = YGNodeLayoutGetLeft(c) + YGNodeLayoutGetWidth(c);
+        if (cr > w)
+          w = cr;
+      }
     }
+  }
+  auto it = g_nodes.find(id);
+  Entry *e = it != g_nodes.end() ? &it->second : nullptr;
+  if (!e || !e->emitted || !sameLayout(e->lastL, l) ||
+      !sameLayout(e->lastT, t) || !sameLayout(e->lastW, w) ||
+      !sameLayout(e->lastH, h)) {
+    out.u8(static_cast<uint8_t>(DLOp::Layout));
+    out.i32(id);
+    out.f32(l);
+    out.f32(t);
+    out.f32(w);
+    out.f32(h);
+    count++;
+    if (e) {
+      e->emitted = true;
+      e->lastL = l;
+      e->lastT = t;
+      e->lastW = w;
+      e->lastH = h;
+    }
+  }
+  for (uint32_t i = 0; i < YGNodeGetChildCount(node); i++) {
+    YGNodeRef child = YGNodeGetChild(node, i);
+    int cid =
+        static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(child)));
+    emitLayout(child, cid, out, count);
+  }
 }
 
-}  // namespace
+} // namespace
 
-void yogaInit(JavaVM* jvm, jobject renderer) {
-    g_jvm = jvm;
-    yogaReset();
-    bool attached;
-    JNIEnv* env = getEnv(attached);
-    if (g_renderer) env->DeleteGlobalRef(g_renderer);
-    g_renderer = env->NewGlobalRef(renderer);
-    jclass cls = env->GetObjectClass(g_renderer);
-    g_measureMid = env->GetMethodID(cls, "measureNode", "(IFIFI)J");
-    env->DeleteLocalRef(cls);
-    if (attached) g_jvm->DetachCurrentThread();
+void yogaInit(JavaVM *jvm, jobject renderer) {
+  g_jvm = jvm;
+  yogaReset();
+  bool attached;
+  JNIEnv *env = getEnv(attached);
+  if (g_renderer)
+    env->DeleteGlobalRef(g_renderer);
+  g_renderer = env->NewGlobalRef(renderer);
+  jclass cls = env->GetObjectClass(g_renderer);
+  g_measureMid = env->GetMethodID(cls, "measureNode", "(IFIFI)J");
+  g_deferMid = env->GetMethodID(cls, "setMeasureDefer", "(Z)V");
+  g_drainMid = env->GetMethodID(cls, "drainMeasureBatch", "()[I");
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
 
-    if (!g_config) g_config = YGConfigNew();
+  if (!g_config)
+    g_config = YGConfigNew();
 }
 
 void yogaReset() {
-    for (auto& [id, e] : g_nodes) YGNodeFree(e.node);
-    g_nodes.clear();
-    g_absorbedByButton.clear();
-    g_root = nullptr;
-    g_dirty = false;
-    if (g_renderer && g_jvm) {
-        bool attached;
-        JNIEnv* env = getEnv(attached);
-        env->DeleteGlobalRef(g_renderer);
-        g_renderer = nullptr;
-        if (attached) g_jvm->DetachCurrentThread();
-    }
+  for (auto &[id, e] : g_nodes)
+    YGNodeFree(e.node);
+  g_nodes.clear();
+  g_absorbedByButton.clear();
+  g_root = nullptr;
+  g_dirty = false;
+  if (g_renderer && g_jvm) {
+    bool attached;
+    JNIEnv *env = getEnv(attached);
+    env->DeleteGlobalRef(g_renderer);
+    g_renderer = nullptr;
+    if (attached)
+      g_jvm->DetachCurrentThread();
+  }
 }
 
-void yogaCreateNode(int id, const std::string& type) {
-    YGNodeRef node = YGNodeNewWithConfig(g_config);
-    if (type == "column") YGNodeStyleSetFlexDirection(node, YGFlexDirectionColumn);
-    else if (type == "row") YGNodeStyleSetFlexDirection(node, YGFlexDirectionRow);
-    if (isLeafType(type)) {
-        YGNodeSetMeasureFunc(node, measureLeaf);
-    }
-    g_nodes[id] = {node, type};
-    YGNodeSetContext(node, reinterpret_cast<void*>(static_cast<intptr_t>(id)));
-    if (g_root == nullptr) g_root = node;
-    g_dirty = true;
+void yogaCreateNode(int id, const std::string &type) {
+  YGNodeRef node = YGNodeNewWithConfig(g_config);
+  if (type == "column")
+    YGNodeStyleSetFlexDirection(node, YGFlexDirectionColumn);
+  else if (type == "row")
+    YGNodeStyleSetFlexDirection(node, YGFlexDirectionRow);
+  if (isLeafType(type)) {
+    YGNodeSetMeasureFunc(node, measureLeaf);
+  }
+  g_nodes[id] = {node, type};
+  YGNodeSetContext(node, reinterpret_cast<void *>(static_cast<intptr_t>(id)));
+  if (g_root == nullptr)
+    g_root = node;
+  g_dirty = true;
 }
 
 void yogaInsertChild(int parentId, int childId, int index) {
-    auto p = g_nodes.find(parentId);
-    auto c = g_nodes.find(childId);
-    if (p == g_nodes.end() || c == g_nodes.end()) return;
-    // button absorbe el hijo text como label (mismo caso que Kotlin):
-    // no entra al árbol; el padre pasa a medirse como hoja.
-    if (p->second.type == "button") {
-        YGNodeSetMeasureFunc(p->second.node, measureLeaf);
-        g_absorbedByButton[childId] = parentId;
-        return;
-    }
-    // Re-parenting/reorder: el reconciler puede re-insertar un hijo ya
-    // montado (popPreview del swipe-back, move-child). YGNodeInsertChild
-    // aborta si el hijo ya tiene owner → detach primero.
-    if (YGNodeRef owner = YGNodeGetOwner(c->second.node)) {
-        YGNodeRemoveChild(owner, c->second.node);
-    }
-    uint32_t count = YGNodeGetChildCount(p->second.node);
-    YGNodeInsertChild(p->second.node, c->second.node,
-                      static_cast<uint32_t>(index) > count ? count : static_cast<uint32_t>(index));
-    g_dirty = true;
+  auto p = g_nodes.find(parentId);
+  auto c = g_nodes.find(childId);
+  if (p == g_nodes.end() || c == g_nodes.end())
+    return;
+  // button absorbe el hijo text como label (mismo caso que Kotlin):
+  // no entra al árbol; el padre pasa a medirse como hoja.
+  if (p->second.type == "button") {
+    YGNodeSetMeasureFunc(p->second.node, measureLeaf);
+    g_absorbedByButton[childId] = parentId;
+    return;
+  }
+  // Re-parenting/reorder: el reconciler puede re-insertar un hijo ya
+  // montado (popPreview del swipe-back, move-child). YGNodeInsertChild
+  // aborta si el hijo ya tiene owner → detach primero.
+  if (YGNodeRef owner = YGNodeGetOwner(c->second.node)) {
+    YGNodeRemoveChild(owner, c->second.node);
+  }
+  uint32_t count = YGNodeGetChildCount(p->second.node);
+  YGNodeInsertChild(p->second.node, c->second.node,
+                    static_cast<uint32_t>(index) > count
+                        ? count
+                        : static_cast<uint32_t>(index));
+  g_dirty = true;
 }
 
 void yogaRemoveChild(int parentId, int childId) {
-    auto p = g_nodes.find(parentId);
-    auto c = g_nodes.find(childId);
-    if (p == g_nodes.end() || c == g_nodes.end()) return;
-    YGNodeRemoveChild(p->second.node, c->second.node);
-    g_dirty = true;
+  auto p = g_nodes.find(parentId);
+  auto c = g_nodes.find(childId);
+  if (p == g_nodes.end() || c == g_nodes.end())
+    return;
+  YGNodeRemoveChild(p->second.node, c->second.node);
+  g_dirty = true;
 }
 
 void yogaMoveChild(int parentId, int childId, int index) {
-    yogaRemoveChild(parentId, childId);
-    yogaInsertChild(parentId, childId, index);
+  yogaRemoveChild(parentId, childId);
+  yogaInsertChild(parentId, childId, index);
 }
 
 // Re-medida post-apply: Kotlin llama tras aplicar update-text/props.
 // YGNodeMarkDirty solo aplica a nodos con measureFunc (hojas); g_dirty
 // dispara un layout extra en el próximo flush o via yogaFlushLayoutFrame.
 void yogaMarkLeafDirty(int id) {
-    // Texto absorbido por un button → la hoja real es el button.
-    auto redir = g_absorbedByButton.find(id);
-    if (redir != g_absorbedByButton.end()) id = redir->second;
-    auto it = g_nodes.find(id);
-    if (it == g_nodes.end()) return;
-    if (isLeafType(it->second.type) || it->second.type == "button") {
-        YGNodeMarkDirty(it->second.node);
-        g_dirty = true;
-    }
+  // Texto absorbido por un button → la hoja real es el button.
+  auto redir = g_absorbedByButton.find(id);
+  if (redir != g_absorbedByButton.end())
+    id = redir->second;
+  auto it = g_nodes.find(id);
+  if (it == g_nodes.end())
+    return;
+  if (isLeafType(it->second.type) || it->second.type == "button") {
+    YGNodeMarkDirty(it->second.node);
+    g_dirty = true;
+  }
 }
 
 void yogaDeleteNode(int id) {
-    auto it = g_nodes.find(id);
-    if (it == g_nodes.end()) return;
-    YGNodeRef node = it->second.node;
-    if (YGNodeRef owner = YGNodeGetOwner(node)) YGNodeRemoveChild(owner, node);
-    // destroy libera el nodo (detach no). Hijos: detach primero, luego free.
-    while (YGNodeGetChildCount(node) > 0) {
-        YGNodeRemoveChild(node, YGNodeGetChild(node, 0));
-    }
-    YGNodeFree(node);
-    g_nodes.erase(it);
-    g_absorbedByButton.erase(id);
-    if (g_root == node) g_root = nullptr;
-    g_dirty = true;
+  auto it = g_nodes.find(id);
+  if (it == g_nodes.end())
+    return;
+  YGNodeRef node = it->second.node;
+  if (YGNodeRef owner = YGNodeGetOwner(node))
+    YGNodeRemoveChild(owner, node);
+  // destroy libera el nodo (detach no). Hijos: detach primero, luego free.
+  while (YGNodeGetChildCount(node) > 0) {
+    YGNodeRemoveChild(node, YGNodeGetChild(node, 0));
+  }
+  YGNodeFree(node);
+  g_nodes.erase(it);
+  g_absorbedByButton.erase(id);
+  if (g_root == node)
+    g_root = nullptr;
+  g_dirty = true;
 }
 
 // "<n>%" → pct (0..100+). R4.6: valores string porcentuales deben llegar
 // a las variantes *Percent de Yoga — antes `isNum=false` caía con num=0
 // y la dimensión quedaba en 0.
-static bool pctOf(const std::string& s, float& out) {
-    if (s.size() < 2 || s.back() != '%') return false;
-    out = strtof(s.c_str(), nullptr);
-    return true;
+static bool pctOf(const std::string &s, float &out) {
+  if (s.size() < 2 || s.back() != '%')
+    return false;
+  out = strtof(s.c_str(), nullptr);
+  return true;
 }
 
-void yogaSetStyle(
-    int id, const std::string& key, double num, const std::string& str, bool isNum) {
-    auto it = g_nodes.find(id);
-    if (it == g_nodes.end()) return;
-    YGNodeRef n = it->second.node;
-    float v = static_cast<float>(num) * g_density;
-    float pct = 0.f;
+void yogaSetStyle(int id, const std::string &key, double num,
+                  const std::string &str, bool isNum) {
+  auto it = g_nodes.find(id);
+  if (it == g_nodes.end())
+    return;
+  YGNodeRef n = it->second.node;
+  float v = static_cast<float>(num) * g_density;
+  float pct = 0.f;
 
-    if (key == "flexDirection") {
-        if (str == "column") YGNodeStyleSetFlexDirection(n, YGFlexDirectionColumn);
-        else if (str == "row") YGNodeStyleSetFlexDirection(n, YGFlexDirectionRow);
-    } else if (key == "justifyContent") {
-        if (str == "center") YGNodeStyleSetJustifyContent(n, YGJustifyCenter);
-        else if (str == "flex-start") YGNodeStyleSetJustifyContent(n, YGJustifyFlexStart);
-        else if (str == "flex-end") YGNodeStyleSetJustifyContent(n, YGJustifyFlexEnd);
-        else if (str == "space-between") YGNodeStyleSetJustifyContent(n, YGJustifySpaceBetween);
-        else if (str == "space-around") YGNodeStyleSetJustifyContent(n, YGJustifySpaceAround);
-    } else if (key == "alignItems") {
-        if (str == "center") YGNodeStyleSetAlignItems(n, YGAlignCenter);
-        else if (str == "flex-start") YGNodeStyleSetAlignItems(n, YGAlignFlexStart);
-        else if (str == "flex-end") YGNodeStyleSetAlignItems(n, YGAlignFlexEnd);
-        else if (str == "stretch") YGNodeStyleSetAlignItems(n, YGAlignStretch);
-    } else if (key == "gap") {
-        YGNodeStyleSetGap(n, YGGutterAll, v);
-    } else if (key == "rowGap") {
-        YGNodeStyleSetGap(n, YGGutterRow, v);
-    } else if (key == "columnGap") {
-        YGNodeStyleSetGap(n, YGGutterColumn, v);
-    } else if (key.rfind("padding", 0) == 0) {
-        YGEdge e = edgeOf(key.substr(7));
-        if (isNum) YGNodeStyleSetPadding(n, e, v);
-        else if (pctOf(str, pct)) YGNodeStyleSetPaddingPercent(n, e, pct);
-        else return;
-    } else if (key.rfind("margin", 0) == 0) {
-        YGEdge e = edgeOf(key.substr(6));
-        if (isNum) YGNodeStyleSetMargin(n, e, v);
-        else if (pctOf(str, pct)) YGNodeStyleSetMarginPercent(n, e, pct);
-        else if (str == "auto") YGNodeStyleSetMarginAuto(n, e);
-        else return;
-    } else if (key == "width") {
-        if (isNum) YGNodeStyleSetWidth(n, v);
-        else if (pctOf(str, pct)) YGNodeStyleSetWidthPercent(n, pct);
-        else if (str == "auto") YGNodeStyleSetWidthAuto(n);
-        else return;
-    } else if (key == "height") {
-        if (isNum) YGNodeStyleSetHeight(n, v);
-        else if (pctOf(str, pct)) YGNodeStyleSetHeightPercent(n, pct);
-        else if (str == "auto") YGNodeStyleSetHeightAuto(n);
-        else return;
-    } else if (key == "flexGrow") {
-        YGNodeStyleSetFlexGrow(n, static_cast<float>(num));  // unitless — sin density
-    } else if (key == "flexShrink") {
-        YGNodeStyleSetFlexShrink(n, static_cast<float>(num));
-    } else if (key == "position") {
-        YGNodeStyleSetPositionType(
-            n, str == "absolute" ? YGPositionTypeAbsolute : YGPositionTypeRelative);
-    } else if (key == "top" || key == "bottom" || key == "left" || key == "right") {
-        YGEdge e = edgeOf(key);
-        if (isNum) YGNodeStyleSetPosition(n, e, v);
-        else if (pctOf(str, pct)) YGNodeStyleSetPositionPercent(n, e, pct);
-        else return;
-    } else if (key == "flexWrap") {
-        YGNodeStyleSetFlexWrap(n, str == "wrap" ? YGWrapWrap : YGWrapNoWrap);
-    } else if (key == "alignSelf") {
-        if (str == "center") YGNodeStyleSetAlignSelf(n, YGAlignCenter);
-        else if (str == "flex-start") YGNodeStyleSetAlignSelf(n, YGAlignFlexStart);
-        else if (str == "flex-end") YGNodeStyleSetAlignSelf(n, YGAlignFlexEnd);
-        else if (str == "stretch") YGNodeStyleSetAlignSelf(n, YGAlignStretch);
-        else if (str == "baseline") YGNodeStyleSetAlignSelf(n, YGAlignBaseline);
-    } else if (key == "flexBasis") {
-        if (isNum) YGNodeStyleSetFlexBasis(n, v);
-        else if (pctOf(str, pct)) YGNodeStyleSetFlexBasisPercent(n, pct);
-        else if (str == "auto") YGNodeStyleSetFlexBasisAuto(n);
-        else return;
-    } else if (key == "minWidth") {
-        if (isNum) YGNodeStyleSetMinWidth(n, v);
-        else if (pctOf(str, pct)) YGNodeStyleSetMinWidthPercent(n, pct);
-        else return;
-    } else if (key == "maxWidth") {
-        if (isNum) YGNodeStyleSetMaxWidth(n, v);
-        else if (pctOf(str, pct)) YGNodeStyleSetMaxWidthPercent(n, pct);
-        else return;
-    } else if (key == "minHeight") {
-        if (isNum) YGNodeStyleSetMinHeight(n, v);
-        else if (pctOf(str, pct)) YGNodeStyleSetMinHeightPercent(n, pct);
-        else return;
-    } else if (key == "maxHeight") {
-        if (isNum) YGNodeStyleSetMaxHeight(n, v);
-        else if (pctOf(str, pct)) YGNodeStyleSetMaxHeightPercent(n, pct);
-        else return;
-    } else if (key == "display") {
-        // "none" colapsa el nodo del layout (GONE visual va en Kotlin)
-        YGNodeStyleSetDisplay(
-            n, str == "none" ? YGDisplayNone : YGDisplayFlex);
-    } else {
-        return;  // estilo visual (color, fontSize…) — no afecta layout
-    }
-    g_dirty = true;
+  if (key == "flexDirection") {
+    if (str == "column")
+      YGNodeStyleSetFlexDirection(n, YGFlexDirectionColumn);
+    else if (str == "row")
+      YGNodeStyleSetFlexDirection(n, YGFlexDirectionRow);
+  } else if (key == "justifyContent") {
+    if (str == "center")
+      YGNodeStyleSetJustifyContent(n, YGJustifyCenter);
+    else if (str == "flex-start")
+      YGNodeStyleSetJustifyContent(n, YGJustifyFlexStart);
+    else if (str == "flex-end")
+      YGNodeStyleSetJustifyContent(n, YGJustifyFlexEnd);
+    else if (str == "space-between")
+      YGNodeStyleSetJustifyContent(n, YGJustifySpaceBetween);
+    else if (str == "space-around")
+      YGNodeStyleSetJustifyContent(n, YGJustifySpaceAround);
+  } else if (key == "alignItems") {
+    if (str == "center")
+      YGNodeStyleSetAlignItems(n, YGAlignCenter);
+    else if (str == "flex-start")
+      YGNodeStyleSetAlignItems(n, YGAlignFlexStart);
+    else if (str == "flex-end")
+      YGNodeStyleSetAlignItems(n, YGAlignFlexEnd);
+    else if (str == "stretch")
+      YGNodeStyleSetAlignItems(n, YGAlignStretch);
+  } else if (key == "gap") {
+    YGNodeStyleSetGap(n, YGGutterAll, v);
+  } else if (key == "rowGap") {
+    YGNodeStyleSetGap(n, YGGutterRow, v);
+  } else if (key == "columnGap") {
+    YGNodeStyleSetGap(n, YGGutterColumn, v);
+  } else if (key.rfind("padding", 0) == 0) {
+    YGEdge e = edgeOf(key.substr(7));
+    if (isNum)
+      YGNodeStyleSetPadding(n, e, v);
+    else if (pctOf(str, pct))
+      YGNodeStyleSetPaddingPercent(n, e, pct);
+    else
+      return;
+  } else if (key.rfind("margin", 0) == 0) {
+    YGEdge e = edgeOf(key.substr(6));
+    if (isNum)
+      YGNodeStyleSetMargin(n, e, v);
+    else if (pctOf(str, pct))
+      YGNodeStyleSetMarginPercent(n, e, pct);
+    else if (str == "auto")
+      YGNodeStyleSetMarginAuto(n, e);
+    else
+      return;
+  } else if (key == "width") {
+    if (isNum)
+      YGNodeStyleSetWidth(n, v);
+    else if (pctOf(str, pct))
+      YGNodeStyleSetWidthPercent(n, pct);
+    else if (str == "auto")
+      YGNodeStyleSetWidthAuto(n);
+    else
+      return;
+  } else if (key == "height") {
+    if (isNum)
+      YGNodeStyleSetHeight(n, v);
+    else if (pctOf(str, pct))
+      YGNodeStyleSetHeightPercent(n, pct);
+    else if (str == "auto")
+      YGNodeStyleSetHeightAuto(n);
+    else
+      return;
+  } else if (key == "flexGrow") {
+    YGNodeStyleSetFlexGrow(n,
+                           static_cast<float>(num)); // unitless — sin density
+  } else if (key == "flexShrink") {
+    YGNodeStyleSetFlexShrink(n, static_cast<float>(num));
+  } else if (key == "position") {
+    YGNodeStyleSetPositionType(n, str == "absolute" ? YGPositionTypeAbsolute
+                                                    : YGPositionTypeRelative);
+  } else if (key == "top" || key == "bottom" || key == "left" ||
+             key == "right") {
+    YGEdge e = edgeOf(key);
+    if (isNum)
+      YGNodeStyleSetPosition(n, e, v);
+    else if (pctOf(str, pct))
+      YGNodeStyleSetPositionPercent(n, e, pct);
+    else
+      return;
+  } else if (key == "flexWrap") {
+    YGNodeStyleSetFlexWrap(n, str == "wrap" ? YGWrapWrap : YGWrapNoWrap);
+  } else if (key == "alignSelf") {
+    if (str == "center")
+      YGNodeStyleSetAlignSelf(n, YGAlignCenter);
+    else if (str == "flex-start")
+      YGNodeStyleSetAlignSelf(n, YGAlignFlexStart);
+    else if (str == "flex-end")
+      YGNodeStyleSetAlignSelf(n, YGAlignFlexEnd);
+    else if (str == "stretch")
+      YGNodeStyleSetAlignSelf(n, YGAlignStretch);
+    else if (str == "baseline")
+      YGNodeStyleSetAlignSelf(n, YGAlignBaseline);
+  } else if (key == "flexBasis") {
+    if (isNum)
+      YGNodeStyleSetFlexBasis(n, v);
+    else if (pctOf(str, pct))
+      YGNodeStyleSetFlexBasisPercent(n, pct);
+    else if (str == "auto")
+      YGNodeStyleSetFlexBasisAuto(n);
+    else
+      return;
+  } else if (key == "minWidth") {
+    if (isNum)
+      YGNodeStyleSetMinWidth(n, v);
+    else if (pctOf(str, pct))
+      YGNodeStyleSetMinWidthPercent(n, pct);
+    else
+      return;
+  } else if (key == "maxWidth") {
+    if (isNum)
+      YGNodeStyleSetMaxWidth(n, v);
+    else if (pctOf(str, pct))
+      YGNodeStyleSetMaxWidthPercent(n, pct);
+    else
+      return;
+  } else if (key == "minHeight") {
+    if (isNum)
+      YGNodeStyleSetMinHeight(n, v);
+    else if (pctOf(str, pct))
+      YGNodeStyleSetMinHeightPercent(n, pct);
+    else
+      return;
+  } else if (key == "maxHeight") {
+    if (isNum)
+      YGNodeStyleSetMaxHeight(n, v);
+    else if (pctOf(str, pct))
+      YGNodeStyleSetMaxHeightPercent(n, pct);
+    else
+      return;
+  } else if (key == "display") {
+    // "none" colapsa el nodo del layout (GONE visual va en Kotlin)
+    YGNodeStyleSetDisplay(n, str == "none" ? YGDisplayNone : YGDisplayFlex);
+  } else {
+    return; // estilo visual (color, fontSize…) — no afecta layout
+  }
+  g_dirty = true;
 }
 
 void yogaSetViewport(float w, float h, float density) {
-    g_vpW = w; g_vpH = h; g_density = density;
-    g_hasViewport = true;
-    g_dirty = true;
-    // resize del viewport: la app puede no tener ops pendientes —
-    // el árbol es nativo, emitimos el frame de layout directo.
-    yogaFlushLayoutFrame();
+  g_vpW = w;
+  g_vpH = h;
+  g_density = density;
+  g_hasViewport = true;
+  g_dirty = true;
+  // resize del viewport: la app puede no tener ops pendientes —
+  // el árbol es nativo, emitimos el frame de layout directo.
+  yogaFlushLayoutFrame();
 }
 
-int yogaLayoutIfDirty(DLBuf& out) {
-    if (!g_dirty || !g_hasViewport || !g_root) return 0;
-    g_dirty = false;
-    YGNodeStyleSetWidth(g_root, g_vpW);
-    YGNodeStyleSetHeight(g_root, g_vpH);
-    YGNodeCalculateLayout(g_root, g_vpW, g_vpH, YGDirectionLTR);
-    int count = 0;
-    for (uint32_t i = 0; i < YGNodeGetChildCount(g_root); i++) {
-        YGNodeRef child = YGNodeGetChild(g_root, i);
-        int cid = static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(child)));
-        emitLayout(child, cid, out, count);
+int yogaLayoutIfDirty(DLBuf &out) {
+  if (!g_dirty || !g_hasViewport || !g_root)
+    return 0;
+  g_dirty = false;
+  YGNodeStyleSetWidth(g_root, g_vpW);
+  YGNodeStyleSetHeight(g_root, g_vpH);
+  // R4.3/ADR-0085: medición agrupada — rondas collect→drain→re-dirty.
+  // En la pasada collect measureNode encola lo no cacheado y devuelve
+  // la última medida sin bloquear; drainMeasureBatch mide el lote en
+  // main (un latch por pasada, no uno por hoja) y devuelve los ids
+  // resueltos → se re-marcan dirty y el layout recorre con medidas
+  // exactas. Converge cuando una pasada no pide nada nuevo; cota 3
+  // rondas + pasada final sin defer (latch por hoja) para residuales.
+  bool attached = false;
+  JNIEnv *env = g_renderer ? getEnv(attached) : nullptr;
+  bool needFinal = false;
+  if (env && g_deferMid && g_drainMid) {
+    for (int round = 0; round < 3; round++) {
+      env->CallVoidMethod(g_renderer, g_deferMid, JNI_TRUE);
+      YGNodeCalculateLayout(g_root, g_vpW, g_vpH, YGDirectionLTR);
+      jobject idsObj = env->CallObjectMethod(g_renderer, g_drainMid);
+      env->CallVoidMethod(g_renderer, g_deferMid, JNI_FALSE);
+      if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        needFinal = true;
+        if (idsObj)
+          env->DeleteLocalRef(idsObj);
+        break;
+      }
+      if (!idsObj) { // drain falló (post/timeout) → pasada bloqueante
+        needFinal = true;
+        break;
+      }
+      jintArray ids = static_cast<jintArray>(idsObj);
+      jsize n = env->GetArrayLength(ids);
+      if (n == 0) { // convergió — las medidas exactas ya están en cache
+        env->DeleteLocalRef(idsObj);
+        break;
+      }
+      jint *elems = env->GetIntArrayElements(ids, nullptr);
+      for (jsize i = 0; i < n; i++) {
+        auto it = g_nodes.find(elems[i]);
+        if (it != g_nodes.end())
+          YGNodeMarkDirty(it->second.node);
+      }
+      env->ReleaseIntArrayElements(ids, elems, JNI_ABORT);
+      env->DeleteLocalRef(idsObj);
+      if (round == 2)
+        needFinal = true;
     }
-    return count;
+    if (needFinal)
+      YGNodeCalculateLayout(g_root, g_vpW, g_vpH, YGDirectionLTR);
+  } else {
+    YGNodeCalculateLayout(g_root, g_vpW, g_vpH, YGDirectionLTR);
+  }
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  int count = 0;
+  for (uint32_t i = 0; i < YGNodeGetChildCount(g_root); i++) {
+    YGNodeRef child = YGNodeGetChild(g_root, i);
+    int cid =
+        static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(child)));
+    emitLayout(child, cid, out, count);
+  }
+  return count;
 }
 
 void yogaFlushLayoutFrame() {
-    if (!g_dirty) return;
-    DLBuf w;
-    int layoutOps = yogaLayoutIfDirty(w);
-    if (layoutOps == 0) return;
-    // V12: id negativo monotónico — frame host-initiated (re-medida,
-    // resize), distinguible de los commits JS (positivos) y versionado:
-    // el renderer los aplica pero nunca los ack-ea (ackCommit(frame<=0)
-    // es no-op) ni los confunde con trabajo del lane outbound.
-    static int g_layoutFrameSeq = 0;
-    DLBuf frame;
-    frame.header(--g_layoutFrameSeq, layoutOps);
-    frame.bytes.insert(frame.bytes.end(), w.bytes.begin(), w.bytes.end());
+  if (!g_dirty)
+    return;
+  DLBuf w;
+  int layoutOps = yogaLayoutIfDirty(w);
+  if (layoutOps == 0)
+    return;
+  // V12: id negativo monotónico — frame host-initiated (re-medida,
+  // resize), distinguible de los commits JS (positivos) y versionado:
+  // el renderer los aplica pero nunca los ack-ea (ackCommit(frame<=0)
+  // es no-op) ni los confunde con trabajo del lane outbound.
+  static int g_layoutFrameSeq = 0;
+  DLBuf frame;
+  frame.header(--g_layoutFrameSeq, layoutOps);
+  frame.bytes.insert(frame.bytes.end(), w.bytes.begin(), w.bytes.end());
 
-    if (!g_renderer) return;
-    bool attached;
-    JNIEnv* env = getEnv(attached);
-    jclass cls = env->GetObjectClass(g_renderer);
-    jmethodID mid = env->GetMethodID(cls, "applyDisplayListBinary", "([B)V");
-    if (mid) {
-        jbyteArray jarr = env->NewByteArray(frame.bytes.size());
-        env->SetByteArrayRegion(
-            jarr, 0, frame.bytes.size(),
-            reinterpret_cast<const jbyte*>(frame.bytes.data()));
-        env->CallVoidMethod(g_renderer, mid, jarr);
-        env->DeleteLocalRef(jarr);
-    }
-    env->DeleteLocalRef(cls);
-    if (attached) g_jvm->DetachCurrentThread();
+  if (!g_renderer)
+    return;
+  bool attached;
+  JNIEnv *env = getEnv(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "applyDisplayListBinary", "([B)V");
+  if (mid) {
+    jbyteArray jarr = env->NewByteArray(frame.bytes.size());
+    env->SetByteArrayRegion(
+        jarr, 0, frame.bytes.size(),
+        reinterpret_cast<const jbyte *>(frame.bytes.data()));
+    env->CallVoidMethod(g_renderer, mid, jarr);
+    env->DeleteLocalRef(jarr);
+  }
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
 }
 
-}  // namespace elur
+} // namespace elur

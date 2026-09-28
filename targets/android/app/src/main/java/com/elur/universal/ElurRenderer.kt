@@ -400,9 +400,9 @@ class ElurRenderer(
     private val lastMeasures = java.util.concurrent.ConcurrentHashMap<Int, Long>()
 
     /**
-     * U12: cache de medidas por nodo — clave = constraints (w/wMode/h/hMode) + contenido
-     * (texto+textSize) + fontScale. Un relayout de Yoga con las mismas entradas no re-mide la view.
-     * Acotado por nodo (MAX_MEASURE_ENTRIES).
+     * U12+R4.2: cache de medidas por nodo — clave = constraints (w/wMode/h/hMode) + contenido
+     * (texto+textSize+typeface) + fontScale + densidad. Un relayout de Yoga con las mismas entradas
+     * no re-mide la view. Acotado por nodo (MAX_MEASURE_ENTRIES).
      */
     private val measureCache =
             java.util.concurrent.ConcurrentHashMap<Int, java.util.LinkedHashMap<String, Long>>()
@@ -416,6 +416,113 @@ class ElurRenderer(
                 else -> ""
             }
 
+    private fun measureKey(view: View, w: Float, wMode: Int, h: Float, hMode: Int) =
+            "$w|$wMode|$h|$hMode|${measureContentKey(view)}|" +
+                    "${view.resources.configuration.fontScale}|" +
+                    "${view.resources.displayMetrics.density}"
+
+    private fun spec(v: Float, m: Int): Int =
+            when (m) {
+                1 -> // YGMeasureModeExactly
+                View.MeasureSpec.makeMeasureSpec(v.toInt(), View.MeasureSpec.EXACTLY)
+                2 -> // YGMeasureModeAtMost
+                View.MeasureSpec.makeMeasureSpec(v.toInt(), View.MeasureSpec.AT_MOST)
+                else -> View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            }
+
+    private fun doMeasure(
+            view: View,
+            id: Int,
+            cacheKey: String,
+            w: Float,
+            wMode: Int,
+            h: Float,
+            hMode: Int
+    ): Long {
+        view.measure(spec(w, wMode), spec(h, hMode))
+        val packed =
+                (view.measuredWidth.toLong() shl 32) or
+                        (view.measuredHeight.toLong() and 0xffffffffL)
+        lastMeasures[id] = packed
+        val cache =
+                measureCache.getOrPut(id) {
+                    // LinkedHashMap accessOrder=false: evicción del más
+                    // viejo por orden de inserción.
+                    object : java.util.LinkedHashMap<String, Long>() {
+                        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Long>?) =
+                                size > MAX_MEASURE_ENTRIES
+                    }
+                }
+        cache[cacheKey] = packed
+        return packed
+    }
+
+    /**
+     * R4.3/ADR-0085: pasada collect de Yoga — en modo defer las medidas no cacheadas se encolan y
+     * se devuelve la última medida conocida (o 0) SIN bloquear; `drainMeasureBatch` resuelve el
+     * lote en main con un solo latch. Fin de la cadena de latches por hoja. Solo el hilo JS escribe
+     * `pendingMeasures`; el flag lo fija el bridge nativo entre pasadas de layout.
+     */
+    @Volatile private var deferring = false
+    private class MeasureReq(
+            val id: Int,
+            val w: Float,
+            val wMode: Int,
+            val h: Float,
+            val hMode: Int
+    )
+    private val pendingMeasures = ArrayList<MeasureReq>()
+
+    @Keep
+    fun setMeasureDefer(defer: Boolean) {
+        deferring = defer
+        if (!defer) pendingMeasures.clear()
+    }
+
+    /**
+     * Mide en main todo lo encolado durante la pasada collect — UNA tarea, un latch. Devuelve los
+     * ids resueltos (C++ los re-marca dirty y re-corre layout); null si el post/await falló (la
+     * pasada final bloqueante los resuelve por hoja).
+     */
+    @Keep
+    fun drainMeasureBatch(): IntArray? {
+        val reqs = pendingMeasures.toList()
+        pendingMeasures.clear()
+        if (reqs.isEmpty()) return IntArray(0)
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var posted = false
+        try {
+            posted =
+                    mainHandler.post {
+                        try {
+                            for (r in reqs) {
+                                val v = views[r.id] ?: continue
+                                doMeasure(
+                                        v,
+                                        r.id,
+                                        measureKey(v, r.w, r.wMode, r.h, r.hMode),
+                                        r.w,
+                                        r.wMode,
+                                        r.h,
+                                        r.hMode
+                                )
+                            }
+                        } finally {
+                            latch.countDown()
+                        }
+                    }
+        } catch (_: RuntimeException) {
+            // mainHandler moribundo — la pasada bloqueante resuelve.
+        }
+        val ok = posted && latch.await(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        if (!ok) {
+            measureTimeouts++
+            ElurMetrics.recordMeasureTimeout()
+            return null
+        }
+        return reqs.map { it.id }.toIntArray()
+    }
+
     @Keep
     fun measureNode(id: Int, w: Float, wMode: Int, h: Float, hMode: Int): Long {
         val view = views[id] ?: return 0L
@@ -425,41 +532,17 @@ class ElurRenderer(
         // R4.5: el set de hojas medidas se descubre aquí — solo nodos con
         // MeasureFunc (texto, input, imagen…) llegan a este callback.
         measuredIds.add(id)
-        val fontScale = view.resources.configuration.fontScale
-        val cacheKey = "$w|$wMode|$h|$hMode|${measureContentKey(view)}|$fontScale"
+        val cacheKey = measureKey(view, w, wMode, h, hMode)
         measureCache[id]?.get(cacheKey)?.let {
             ElurMetrics.recordMeasureHit()
             return it
         }
-        fun spec(v: Float, m: Int): Int =
-                when (m) {
-                    1 -> // YGMeasureModeExactly
-                    View.MeasureSpec.makeMeasureSpec(v.toInt(), View.MeasureSpec.EXACTLY)
-                    2 -> // YGMeasureModeAtMost
-                    View.MeasureSpec.makeMeasureSpec(v.toInt(), View.MeasureSpec.AT_MOST)
-                    else -> View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-                }
-        fun doMeasure(): Long {
-            view.measure(spec(w, wMode), spec(h, hMode))
-            val packed =
-                    (view.measuredWidth.toLong() shl 32) or
-                            (view.measuredHeight.toLong() and 0xffffffffL)
-            lastMeasures[id] = packed
-            val cache =
-                    measureCache.getOrPut(id) {
-                        // LinkedHashMap accessOrder=false: evicción del más
-                        // viejo por orden de inserción.
-                        object : java.util.LinkedHashMap<String, Long>() {
-                            override fun removeEldestEntry(
-                                    e: MutableMap.MutableEntry<String, Long>?
-                            ) = size > MAX_MEASURE_ENTRIES
-                        }
-                    }
-            cache[cacheKey] = packed
-            return packed
+        if (deferring) {
+            pendingMeasures.add(MeasureReq(id, w, wMode, h, hMode))
+            return lastMeasures[id] ?: 0L
         }
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
-            return doMeasure()
+            return doMeasure(view, id, cacheKey, w, wMode, h, hMode)
         }
         val latch = java.util.concurrent.CountDownLatch(1)
         var packed = 0L
@@ -468,7 +551,7 @@ class ElurRenderer(
             posted =
                     mainHandler.post {
                         try {
-                            packed = doMeasure()
+                            packed = doMeasure(view, id, cacheKey, w, wMode, h, hMode)
                         } finally {
                             latch.countDown()
                         }
