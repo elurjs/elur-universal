@@ -74,8 +74,9 @@ worklet(function (t) { s.value = t * 2; },
   los identificadores del cuerpo — la minificación que renombre
   bindings rompería la correspondencia con `signals:{}`. El pipeline
   actual no minifica; si se introduce, este paso debe correr antes.
-- **Desbloquea UI-worklets bajo Hermes**: el bridge Hermes aún no
-  declara `uiWorklet` (sin host), pero el blocker de provenance del
-  `src` ya no existe — el día que `elurBridgeHermes` cablee
-  `uiWorklet*`, los specs ya llevan fuente real.
+- **UI-worklets bajo Hermes**: `elurBridgeHermes` declara `uiWorklet` —
+  el spec viaja por JSI con el `__src` del HBC y el contexto UI
+  (QuickJS) lo evalúa igual que bajo el bridge QuickJS. Sin `__src` el
+  spec llegaría con `[bytecode]` y el register fallaría: esta decisión
+  es la que habilita la cap en el segundo motor.
 - **`__src` es interno**: escrito por el toolchain, no API de autoría.

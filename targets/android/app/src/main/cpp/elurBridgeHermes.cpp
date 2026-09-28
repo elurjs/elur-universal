@@ -250,6 +250,101 @@ static jsi::Value js_supports_native_list(jsi::Runtime &rt,
   return jsi::Value(ok == JNI_TRUE);
 }
 
+// ElurBridge.uiWorkletStart(specJson) — ADR-0087/0088: mismo contrato que
+// el bridge QuickJS. El contexto UI es QuickJS siempre (ElurUiWorklet) —
+// este método solo reenvía el specJson al renderer; nada del payload
+// toca el runtime Hermes. Con __src en el bundle la fuente llega aunque
+// fn.toString() no exista en este motor.
+static jsi::Value js_elur_ui_worklet_start(jsi::Runtime &rt,
+                                           const jsi::Value &thisVal,
+                                           const jsi::Value *args,
+                                           size_t count) {
+  if (count < 1 || !args[0].isString())
+    return jsi::Value::undefined();
+  std::string spec = args[0].asString(rt).utf8(rt);
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid =
+      env->GetMethodID(cls, "uiWorkletStart", "(Ljava/lang/String;)V");
+  if (mid) {
+    jstring js = env->NewStringUTF(spec.c_str());
+    env->CallVoidMethod(g_renderer, mid, js);
+    env->DeleteLocalRef(js);
+  }
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return jsi::Value::undefined();
+}
+
+// ElurBridge.uiWorkletCancel(id) — cancela el driver UI del worklet.
+static jsi::Value js_elur_ui_worklet_cancel(jsi::Runtime &rt,
+                                            const jsi::Value &thisVal,
+                                            const jsi::Value *args,
+                                            size_t count) {
+  if (count < 1 || !args[0].isString())
+    return jsi::Value::undefined();
+  std::string id = args[0].asString(rt).utf8(rt);
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid =
+      env->GetMethodID(cls, "uiWorkletCancel", "(Ljava/lang/String;)V");
+  if (mid) {
+    jstring ji = env->NewStringUTF(id.c_str());
+    env->CallVoidMethod(g_renderer, mid, ji);
+    env->DeleteLocalRef(ji);
+  }
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return jsi::Value::undefined();
+}
+
+// ElurBridge.uiWorkletSyncSignal(name, v) — write de signal del contexto
+// principal propagado al espejo UI.
+static jsi::Value js_elur_ui_worklet_sync(jsi::Runtime &rt,
+                                          const jsi::Value &thisVal,
+                                          const jsi::Value *args,
+                                          size_t count) {
+  if (count < 2 || !args[0].isString() || !args[1].isNumber())
+    return jsi::Value::undefined();
+  std::string name = args[0].asString(rt).utf8(rt);
+  double v = args[1].asNumber();
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid =
+      env->GetMethodID(cls, "uiWorkletSyncSignal", "(Ljava/lang/String;D)V");
+  if (mid) {
+    jstring jn = env->NewStringUTF(name.c_str());
+    env->CallVoidMethod(g_renderer, mid, jn, v);
+    env->DeleteLocalRef(jn);
+  }
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return jsi::Value::undefined();
+}
+
+// ElurBridge.uiWorkletReset() — teardown de sesión del contexto UI.
+static jsi::Value js_elur_ui_worklet_reset(jsi::Runtime &rt,
+                                           const jsi::Value &thisVal,
+                                           const jsi::Value *args,
+                                           size_t count) {
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "uiWorkletReset", "()V");
+  if (mid)
+    env->CallVoidMethod(g_renderer, mid);
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return jsi::Value::undefined();
+}
+
 // ElurBridge.callCommand(callId, module, command, argsJson) — ADR-0043/0051:
 // mismo contrato que el bridge QuickJS — respuesta async por
 // __elur_module_result.
@@ -422,6 +517,30 @@ static void register_host_objects(jsi::Runtime &rt) {
       jsi::Function::createFromHostFunction(
           rt, jsi::PropNameID::forAscii(rt, "supportsNativeList"), 0,
           js_supports_native_list));
+  // ADR-0087: cap "ui-worklet" — los métodos declarados bastan para que el
+  // backend instale el UiThreadRunner (detección por presencia). El contexto
+  // UI es QuickJS y los resultados vuelven por __elur_uiwk (callHandlerWith-
+  // String) — path ya compartido entre engines.
+  elurBridge.setProperty(rt, "uiWorkletStart",
+                         jsi::Function::createFromHostFunction(
+                             rt,
+                             jsi::PropNameID::forAscii(rt, "uiWorkletStart"), 1,
+                             js_elur_ui_worklet_start));
+  elurBridge.setProperty(rt, "uiWorkletCancel",
+                         jsi::Function::createFromHostFunction(
+                             rt,
+                             jsi::PropNameID::forAscii(rt, "uiWorkletCancel"),
+                             1, js_elur_ui_worklet_cancel));
+  elurBridge.setProperty(
+      rt, "uiWorkletSyncSignal",
+      jsi::Function::createFromHostFunction(
+          rt, jsi::PropNameID::forAscii(rt, "uiWorkletSyncSignal"), 2,
+          js_elur_ui_worklet_sync));
+  elurBridge.setProperty(rt, "uiWorkletReset",
+                         jsi::Function::createFromHostFunction(
+                             rt,
+                             jsi::PropNameID::forAscii(rt, "uiWorkletReset"), 0,
+                             js_elur_ui_worklet_reset));
   // ADR-0041: el host declara el motor — el runtime JS no lo infiere.
   elurBridge.setProperty(rt, "engine",
                          jsi::String::createFromAscii(rt, "hermes"));

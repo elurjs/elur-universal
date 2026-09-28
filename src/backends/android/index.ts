@@ -73,8 +73,10 @@ interface NativeBridge {
     /**
      * ADR-0087/R6.2 — cap "ui-worklet": segundo contexto QuickJS-ng en
      * el hilo de UI. Su presencia instala el UIThreadRunner; ausente
-     * (Hermes, host legacy) el MainThreadRunner queda como fallback
-     * declarado. Resultados por el handler reservado "__elur_uiwk".
+     * (host legacy) el MainThreadRunner queda como fallback declarado.
+     * El contexto UI es QuickJS siempre — Hermes lo declara también
+     * vía elurBridgeHermes (el spec viaja con `__src`, ADR-0088).
+     * Resultados por el handler reservado "__elur_uiwk".
      */
     uiWorkletStart?(specJson: string): void;
     uiWorkletCancel?(id: string): void;

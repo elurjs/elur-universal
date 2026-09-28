@@ -62,9 +62,17 @@ diagnóstico por consola en dos puntos: `worklet()` (construcción) y
 armados a mano). Es diagnóstico, no rechazo: la captura por closure era
 legal en v1 y romperla es breaking. Limitación de motor: Hermes no
 conserva la fuente de las funciones (`fn.toString()` → `[bytecode]`),
-así que el escaneo queda inerte allí — coherente con que el bridge
-Hermes no declara `uiWorklet`. La validación estática real queda para
-el linter de Capa 7 (ADR-0025).
+así que el escaneo runtime queda inerte allí — bajo Hermes la fuente
+llega por `__src` estático (ADR-0088) y la validación ocurre en build.
+La validación adicional de Capa 7 (linter) queda pendiente (ADR-0025).
+
+**Hermes declara `uiWorklet`**: `elurBridgeHermes` expone los 4 métodos
+JSI (`uiWorkletStart/Cancel/SyncSignal/Reset`) que reenvían al renderer
+— el contexto UI es QuickJS siempre, sin importar el motor principal, y
+los resultados vuelven por `__elur_uiwk` → `callHandlerWithString` →
+JsThread stamped (canal ya compartido). Sin `__src` en el bundle el
+spec llevaría `[bytecode]` y el register fallaría en el contexto UI —
+la cap es honesta solo con bundles generados por `elur build`.
 
 **Contexto UI**: el prelude evalúa `src` con proxies `Object.defineProperty(
 value)` por nombre local → `__uiwkGet/__uiwkSet` C++ → mapa plano
