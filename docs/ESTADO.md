@@ -76,8 +76,13 @@ auditoría son snapshots fechados; este archivo refleja el estado
   RecyclerView directo al contexto UI — `s4=-651` durante busy-wait,
   parallax en `native-list` vía `repeat(scrollFx)`). Validación de
   capturas (B3): `X.value` no declarado en `signals:{}` → warn
-  diagnóstico en `worklet()`/`toWorkletSpec()` — inerte en Hermes
-  (toString → bytecode); unit+paridad qjs/hermes verdes.
+  diagnóstico en `worklet()`/`toWorkletSpec()` — el runtime scanner
+  queda inerte en Hermes (toString → bytecode) pero `__src` estático
+  (ADR-0088) cubre build + wire. Cap `uiWorklet` declarada en los dos
+  motores: `elurBridgeHermes` reenvía los specs por JSI al mismo
+  contexto QuickJS del hilo UI — verificado en device con
+  `engine=hermes` (write #121 durante busy-wait del JsThread, cancel
+  detiene, finals `x=197.8` al modelo); unit+paridad qjs/hermes verdes.
 - Nested-stack UX real (navdemo, 2026-09-28): push `/detail/42` sobre
   tabs-shell, hw-back pop, tab-switch Inbox↔Enviados.
 - Deeplink E2E (`elur://app/*` → `__elur_deeplink` → router.push):
