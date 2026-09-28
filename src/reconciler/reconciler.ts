@@ -25,6 +25,7 @@ import {
     type DisplayOp, type IdMap, type NativeListItem,
     allocId, createIdMap, toId,
 } from "../transport/format";
+import { isUiStyleKey, uiBindAdd, uiBindDrop } from "../animations/uiBindings";
 
 // Tipos públicos
 
@@ -1863,6 +1864,15 @@ function renderNode(
                         emitStyle(ctx, nodeId, { [styleKey]: sig.value });
                     });
                     trackBinding(ctx, id, dispose);
+                    // ADR-0087: clave compositor ligada a signal → elegible
+                    // para writes del UIThreadRunner (directo a la View).
+                    if (isUiStyleKey(key)) {
+                        uiBindAdd(b.signal, nodeId, key);
+                        const sigName = b.signal;
+                        trackBinding(ctx, nodeId, () => {
+                            uiBindDrop(sigName, nodeId, styleKey);
+                        });
+                    }
                 }
             } else {
                 staticStyle[key] = value;

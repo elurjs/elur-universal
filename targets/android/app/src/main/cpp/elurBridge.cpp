@@ -325,6 +325,98 @@ static JSValue js_supports_native_list(JSContext *ctx, JSValueConst this_val,
   return JS_NewBool(ctx, ok == JNI_TRUE);
 }
 
+// ElurBridge.uiWorkletStart(specJson) — ADR-0087/R6.2: registra un spec
+// serializable en el segundo contexto QuickJS del hilo UI (ElurUiWorklet).
+// Resultados por __elur_uiwk: {id, status:"done|cancelled", finals}.
+static JSValue js_elur_ui_worklet_start(JSContext *ctx, JSValueConst this_val,
+                                        int argc, JSValueConst *argv) {
+  if (argc < 1)
+    return JS_UNDEFINED;
+  const char *spec = JS_ToCString(ctx, argv[0]);
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid =
+      env->GetMethodID(cls, "uiWorkletStart", "(Ljava/lang/String;)V");
+  if (mid && spec) {
+    jstring js = env->NewStringUTF(spec);
+    env->CallVoidMethod(g_renderer, mid, js);
+    env->DeleteLocalRef(js);
+  }
+  env->DeleteLocalRef(cls);
+  if (spec)
+    JS_FreeCString(ctx, spec);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return JS_UNDEFINED;
+}
+
+// ElurBridge.uiWorkletCancel(id) — cancela el driver UI del worklet.
+static JSValue js_elur_ui_worklet_cancel(JSContext *ctx, JSValueConst this_val,
+                                         int argc, JSValueConst *argv) {
+  if (argc < 1)
+    return JS_UNDEFINED;
+  const char *id = JS_ToCString(ctx, argv[0]);
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid =
+      env->GetMethodID(cls, "uiWorkletCancel", "(Ljava/lang/String;)V");
+  if (mid && id) {
+    jstring ji = env->NewStringUTF(id);
+    env->CallVoidMethod(g_renderer, mid, ji);
+    env->DeleteLocalRef(ji);
+  }
+  env->DeleteLocalRef(cls);
+  if (id)
+    JS_FreeCString(ctx, id);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return JS_UNDEFINED;
+}
+
+// ElurBridge.uiWorkletSyncSignal(name, v) — write de signal del contexto
+// principal propagado al espejo UI (sincronización explícita, ADR-0087).
+static JSValue js_elur_ui_worklet_sync(JSContext *ctx, JSValueConst this_val,
+                                       int argc, JSValueConst *argv) {
+  if (argc < 2)
+    return JS_UNDEFINED;
+  const char *name = JS_ToCString(ctx, argv[0]);
+  double v = 0;
+  JS_ToFloat64(ctx, &v, argv[1]);
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid =
+      env->GetMethodID(cls, "uiWorkletSyncSignal", "(Ljava/lang/String;D)V");
+  if (mid && name) {
+    jstring jn = env->NewStringUTF(name);
+    env->CallVoidMethod(g_renderer, mid, jn, v);
+    env->DeleteLocalRef(jn);
+  }
+  env->DeleteLocalRef(cls);
+  if (name)
+    JS_FreeCString(ctx, name);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return JS_UNDEFINED;
+}
+
+// ElurBridge.uiWorkletReset() — teardown de sesión del contexto UI.
+static JSValue js_elur_ui_worklet_reset(JSContext *ctx, JSValueConst this_val,
+                                        int argc, JSValueConst *argv) {
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "uiWorkletReset", "()V");
+  if (mid)
+    env->CallVoidMethod(g_renderer, mid);
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return JS_UNDEFINED;
+}
+
 // ElurBridge.callCommand(callId, module, command, argsJson) — ADR-0043/0051:
 // comando de módulo nativo; la respuesta vuelve async por
 // __elur_module_result (ModuleRegistry → JsThread).
@@ -485,6 +577,21 @@ Java_com_elur_universal_ElurBridge_nativeInit(JNIEnv *env, jobject thiz,
   JS_SetPropertyStr(
       g_ctx, elurBridge, "supportsNativeList",
       JS_NewCFunction(g_ctx, js_supports_native_list, "supportsNativeList", 0));
+  // ADR-0087: cap "ui-worklet" — su presencia declara el segundo
+  // contexto QuickJS en el hilo UI. Ausente (p.ej. Hermes) → el runner
+  // JS cae al MainThreadRunner declarado.
+  JS_SetPropertyStr(
+      g_ctx, elurBridge, "uiWorkletStart",
+      JS_NewCFunction(g_ctx, js_elur_ui_worklet_start, "uiWorkletStart", 1));
+  JS_SetPropertyStr(
+      g_ctx, elurBridge, "uiWorkletCancel",
+      JS_NewCFunction(g_ctx, js_elur_ui_worklet_cancel, "uiWorkletCancel", 1));
+  JS_SetPropertyStr(g_ctx, elurBridge, "uiWorkletSyncSignal",
+                    JS_NewCFunction(g_ctx, js_elur_ui_worklet_sync,
+                                    "uiWorkletSyncSignal", 2));
+  JS_SetPropertyStr(
+      g_ctx, elurBridge, "uiWorkletReset",
+      JS_NewCFunction(g_ctx, js_elur_ui_worklet_reset, "uiWorkletReset", 0));
   // ADR-0041: el host declara el motor — el runtime JS no lo infiere.
   JS_SetPropertyStr(g_ctx, elurBridge, "engine",
                     JS_NewString(g_ctx, "quickjs-ng"));

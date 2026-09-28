@@ -1,0 +1,78 @@
+// App de validación R6.2 — UIThreadRunner en dispositivo.
+// Una caja ligada a `x` por la clave compositor translateX (whitelist
+// ADR-0024/0087: no pasa por Yoga). El worklet `drive` la anima por
+// el segundo contexto del hilo UI; el botón BLOQUEAR ejecuta un
+// busy-wait de 3s en el hilo JS — si el runner vive en UI, la caja
+// sigue moviéndose mientras `ticks` se congela (prueba de aceptación).
+
+import { signal, computed } from "@elurjs/core/signals";
+import { ui } from "../../src/ir/ui";
+import { worklet, animate, type AnimationHandle } from "../../src/animations/index";
+
+const x = signal(0);
+const ticks = signal(0);
+const status = signal("idle");
+
+const drive = worklet(
+    (t: number) => {
+        x.value = 200 * t;
+    },
+    { signals: { x } },
+);
+
+let handle: AnimationHandle | undefined;
+let tickTimer: ReturnType<typeof setInterval> | undefined;
+
+const startAnim = () => {
+    handle?.cancel();
+    status.value = "running";
+    handle = animate(drive, {
+        duration: 1500,
+        iterations: -1,
+        direction: "alternate",
+        easing: "linear",
+    });
+    handle?.finished.then(
+        () => { status.value = "done"; },
+        () => { status.value = "cancelled"; },
+    );
+    if (tickTimer === undefined) {
+        tickTimer = setInterval(() => { ticks.value++; }, 100);
+    }
+};
+
+const blockJs = () => {
+    status.value = "blocking JS 3s…";
+    console.log("[uiwk-app] busy start");
+    const t0 = Date.now();
+    while (Date.now() - t0 < 3000) { /* busy-wait deliberado */ }
+    console.log("[uiwk-app] busy end");
+    status.value = "unblocked";
+};
+
+const stopAnim = () => {
+    handle?.cancel();
+    handle = undefined;
+};
+
+export function createUiwkApp() {
+    const doc = ui`
+        <column style=${{ gap: 10, padding: 16, flex: 1 }}>
+            <text style=${{ fontSize: 18 }}>UIThreadRunner R6.2</text>
+            <text>x=${computed(() => Math.round(x.value * 10) / 10)}</text>
+            <text>ticks=${ticks}</text>
+            <text>status=${status}</text>
+            <row style=${{
+            width: 60, height: 60,
+            backgroundColor: 0xff3366cc,
+            translateX: x,
+        }}/>
+            <row style=${{ gap: 8 }}>
+                <button @press=${startAnim}><text>Animar</text></button>
+                <button @press=${blockJs}><text>Bloquear JS</text></button>
+                <button @press=${stopAnim}><text>Cancelar</text></button>
+            </row>
+        </column>
+    `;
+    return { document: doc.document, signals: doc.signals, handlers: doc.handlers };
+}

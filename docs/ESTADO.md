@@ -27,7 +27,12 @@ auditoría son snapshots fechados; este archivo refleja el estado
   `planes/PROPUESTA-DOCUMENTO-MAESTRO-v5.md` §4.4/§5.5.
 - **Worklets**: `MainThreadRunner` = contexto JS principal — en
   Android corre en `JsThread`, no en el hilo UI (ADR-0026).
-  `UIThreadRunner` (R6.2) pendiente.
+  `UIThreadRunner` (ADR-0087): segundo contexto QuickJS en el hilo
+  UI — instalado cuando el bridge declara cap `uiWorklet`; elegible
+  solo para worklets con signals capturadas ligadas a claves
+  compositor (whitelist cerrada `UI_STYLE_KEYS`); spring/schedule y
+  worklets no elegibles delegan al `MainThreadRunner` (fallback
+  declarado).
 - **Módulos nativos**: negociación por handshake
   (`services.modules.required|optional` → `__elur_module_ctl`);
   required ausente aborta el mount; optional entrega sentinel
@@ -64,7 +69,15 @@ auditoría son snapshots fechados; este archivo refleja el estado
 
 ## Pendientes estructurales abiertos
 
-- R6.2 `UIThreadRunner` (deferido).
+- R6.2 `UIThreadRunner` (ADR-0087) — implementado: segundo contexto
+  QuickJS en UI thread (`elurUiWorklet.cpp`), registry compositor
+  (`uiBindings.ts`), runner con sync bidireccional y fallback
+  declarado (`uiRunner.ts`), wiring backend por capability +
+  teardown en close. Unit 10/10 + paridad qjs+hermes 16 asserts.
+  En device: app corre sin crash tras fix `YGNodeHasMeasureFunc`
+  (commit 6eeb3d0 — bug preexistente por ids reciclados en
+  `measuredIds`). **Pendiente**: prueba de aceptación
+  busy-loop→animación continúa + cancel/teardown en device.
 - R7.7 energía: medida real unplugged 2026-09-28 (fuel gauge,
   adb WiFi, Xiaomi charoite): fling sostenido 7.3–9µAh/min vs
   idle 4µAh/min → margen ~0.2–0.3mA; resolución del contador

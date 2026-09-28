@@ -1,0 +1,190 @@
+// Capa 6 — UIThreadRunner (ADR-0025/0087): segundo contexto QuickJS-ng
+// en el hilo de UI. `animate(worklet)` envía un spec serializable al
+// host — el worklet se re-evalúa allí con proxies de signal y sus
+// writes se aplican directos a las Views (subconjunto compositor, ver
+// uiBindings.ts): el hilo JS principal no interviene por tick.
+//
+// Wire (fire-and-forget JS→host; resultados por __elur_uiwk):
+//   ElurBridge.uiWorkletStart(specJson)        — registra el spec
+//   ElurBridge.uiWorkletCancel(id)             — cancela el driver UI
+//   ElurBridge.uiWorkletSyncSignal(name, v)    — write main→UI fuera
+//                                                del ciclo del worklet
+//   ElurBridge.uiWorkletReset()                — teardown de sesión
+//   __elur_uiwk '{"id","status":"done|cancelled","finals":{name:v}}'
+//
+// specJson = {id, src, capture:{local:signalName}, timing,
+//             binds:{signalName:[[viewId,styleKey]]}, values:{signal:v}}
+//
+// Elegibilidad (compositor-elegible): el worklet captura ≥1 signal Y
+// al menos una de ellas está ligada a una clave del whitelist — sin
+// binds el trabajo en UI sería inútil (p.ej. un pump que solo muta
+// modelo/layout). Un worklet no elegible va al fallback declarado:
+// el MainThreadRunner, que también recibe spring() y schedule().
+//
+// Sincronización explícita de signals (R6.2): al registrar, `values`
+// siembra el espejo UI; durante la vida del worklet un `watch` por
+// signal propaga writes del contexto principal (uiWorkletSyncSignal);
+// al "done", `finals` se escriben de vuelta a los signals reales —
+// el efecto de binding re-emite la clave por la vía normal
+// (idempotente: la View ya está en ese valor).
+
+import { watch, type Signal } from "@elurjs/core/signals";
+import type { AnimationHandle, WorkletRunner } from "./runner";
+import type { Worklet, WorkletTiming } from "./worklet";
+import { signalNameOf } from "../ir/signal-names";
+import { uiBindCollect } from "./uiBindings";
+
+/** Bridge nativo mínimo que exige el runner — lo provee el host. */
+export interface UiWorkletBridge {
+    uiWorkletStart(specJson: string): void;
+    uiWorkletCancel(id: string): void;
+    uiWorkletSyncSignal?(name: string, v: number): void;
+    uiWorkletReset?(): void;
+}
+
+/** Resultado del host — lo despacha el composition root (__elur_uiwk). */
+export type UiResult = {
+    id: string;
+    status: string;
+    finals?: Record<string, number>;
+};
+
+export function createUiThreadRunner(
+    bridge: UiWorkletBridge,
+    /** Runner principal — fallback declarado (ADR-0025). */
+    fallback: WorkletRunner,
+): WorkletRunner & { onResult(r: UiResult): void; dispose(): void } {
+    // Ids monotónicos por proceso (globalThis, no por runner): tras un
+    // dispose→restart el seq por-instancia reemitiría "uiwk-1" y un
+    // result tardío de la sesión muerta encontraría slot vivo en la
+    // nueva — el guard de id desconocido solo funciona si los ids no
+    // se reutilizan jamás dentro del proceso.
+    const g = globalThis as { __elurUiwkSeq?: number };
+    if (typeof g.__elurUiwkSeq !== "number") g.__elurUiwkSeq = 0;
+    type Slot = {
+        signals: Record<string, Signal<unknown>>;
+        resolve: () => void;
+        reject: (e: Error) => void;
+        unwatch: Array<() => void>;
+    };
+    const pending = new Map<string, Slot>();
+    // Tombstones: cancel() rechaza al instante pero el "cancelled"
+    // nativo llega después con los finals del punto de corte — sin el
+    // tombstone se descartarían y el modelo divergiría de la vista.
+    const cancelled = new Map<string, Record<string, Signal<unknown>>>();
+
+    const drop = (id: string): Slot | undefined => {
+        const slot = pending.get(id);
+        if (!slot) return undefined;
+        pending.delete(id);
+        for (const u of slot.unwatch) u();
+        return slot;
+    };
+
+    const applyFinals = (
+        signals: Record<string, Signal<unknown>>,
+        finals: Record<string, number>,
+    ) => {
+        for (const [local, sig] of Object.entries(signals)) {
+            const name = signalNameOf(sig) ?? local;
+            const v = finals[name];
+            if (typeof v === "number") sig.value = v;
+        }
+    };
+
+    return {
+        animate(wk: Worklet, timing: WorkletTiming = {}): AnimationHandle {
+            const capture: Record<string, string> = {};
+            const values: Record<string, unknown> = {};
+            const names: string[] = [];
+            for (const [local, sig] of Object.entries(wk.signals)) {
+                const name = signalNameOf(sig) ?? local;
+                capture[local] = name;
+                values[name] = sig.value;
+                names.push(name);
+            }
+            const binds = uiBindCollect(names);
+            // Sin binds compositor la ejecución en UI es coste puro —
+            // el worklet pertenece al contexto principal (declarado).
+            if (names.length === 0 || Object.keys(binds).length === 0) {
+                return fallback.animate(wk, timing);
+            }
+            const id = "uiwk-" + (++g.__elurUiwkSeq!);
+            const spec = {
+                id,
+                src: wk.src,
+                capture,
+                timing,
+                binds,
+                values,
+            };
+            const unwatch: Array<() => void> = [];
+            const finished = new Promise<void>((resolve, reject) => {
+                pending.set(id, { signals: wk.signals, resolve, reject, unwatch });
+            });
+            // Sync main→UI: un write externo del signal durante la
+            // animación llega al espejo UI (last-writer-wins — el
+            // worklet puede sobrescribir en el siguiente tick).
+            if (bridge.uiWorkletSyncSignal) {
+                for (const sig of Object.values(wk.signals)) {
+                    const name = signalNameOf(sig);
+                    if (!name) continue;
+                    const sync = bridge.uiWorkletSyncSignal;
+                    unwatch.push(
+                        watch(sig, (v) => {
+                            if (pending.has(id)) sync(name, Number(v));
+                        }),
+                    );
+                }
+            }
+            bridge.uiWorkletStart(JSON.stringify(spec));
+            return {
+                finished,
+                cancel() {
+                    const slot = drop(id);
+                    if (!slot) return;
+                    // Tombstone: el "cancelled" tardío trae los finals
+                    // del corte — el modelo debe reflejar dónde quedó
+                    // la vista aunque la promesa ya rechazó.
+                    cancelled.set(id, slot.signals);
+                    bridge.uiWorkletCancel(id);
+                    slot.reject(new Error("ui worklet cancelled"));
+                },
+            };
+        },
+        spring(target, to, config) {
+            return fallback.spring(target, to, config);
+        },
+        schedule(cb) {
+            fallback.schedule(cb);
+        },
+        onResult(r: UiResult) {
+            // Guard de sesión: un done tardío de otra sesión/generación
+            // no encuentra slot ni tombstone y se descarta (R6.2: cero
+            // callbacks de sesiones cerradas).
+            const tomb = cancelled.get(r.id);
+            if (tomb) {
+                cancelled.delete(r.id);
+                applyFinals(tomb, r.finals ?? {});
+                return;
+            }
+            const slot = drop(r.id);
+            if (!slot) return;
+            // Sync back UI→main: el valor final del proxy vuelve al
+            // signal real — el efecto reactivo re-aplica la clave por
+            // la vía normal (idempotente: la View ya está en ese valor).
+            applyFinals(slot.signals, r.finals ?? {});
+            if (r.status === "done") slot.resolve();
+            else slot.reject(new Error("ui worklet cancelled"));
+        },
+        dispose() {
+            bridge.uiWorkletReset?.();
+            for (const [id] of pending) {
+                const slot = drop(id);
+                slot?.reject(new Error("ui worklet session reset"));
+            }
+            pending.clear();
+            cancelled.clear();
+        },
+    };
+}

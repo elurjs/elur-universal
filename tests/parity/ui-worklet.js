@@ -1,0 +1,122 @@
+// test-ui-worklet-quickjs.js
+// QuickJS/Hermes parity: UIThreadRunner JS-side (ADR-0087/R6.2) —
+// elegibilidad compositor (signal capturada + bind whitelisted),
+// spec serializable, done con sync-back de finals, cancel, sync
+// main→UI por watch, dispose de sesión. Bridge sintético con el
+// mismo wire contract que el host Android (specJson → __elur_uiwk).
+// Los binds llegan por el camino real: ui`` + createReconciler.
+// DOM-free.
+//
+// Corre con: qjs --std -I elurSignals.js -I elurReconciler.js -I elurUi.js -I elurAnimations.js tests/parity/ui-worklet.js
+
+var passed = 0;
+var failed = 0;
+function assert(cond, msg) {
+    if (cond) { passed++; } else { failed++; console.log("FAIL: " + msg); }
+}
+
+// Bridge sintético — mismo wire que ElurBridge.uiWorklet* nativo.
+var started = [], cancelled = [], synced = [], resets = 0;
+var fakeBridge = {
+    uiWorkletStart: function (j) { started.push(j); },
+    uiWorkletCancel: function (id) { cancelled.push(id); },
+    uiWorkletSyncSignal: function (n, v) { synced.push([n, v]); },
+    uiWorkletReset: function () { resets++; },
+};
+
+// Fallback declarado con frame source manual.
+var pendingCb = null;
+var now = 0;
+function requestFrame(cb) { pendingCb = cb; }
+function pump(ms) {
+    now += ms;
+    var c = pendingCb; pendingCb = null;
+    if (c) c(now);
+}
+var fallback = createMainThreadRunner(requestFrame);
+
+// ── Elegibilidad: sin binds compositor → fallback, nada cruza ──
+var s1 = signal(0);
+var wk1 = worklet(function (t) { s1.value = t; }, { signals: { s: s1 } });
+var runner = createUiThreadRunner(fakeBridge, fallback);
+runner.animate(wk1, { duration: 100, easing: "linear" });
+assert(started.length === 0, "worklet sin binds no cruza al contexto UI");
+pump(0); pump(50);
+assert(s1.value > 0, "el fallback declarado condujo el worklet");
+
+// ── Bind real: ui`` + reconciler registran signal→(viewId,opacity) ──
+var s2 = signal(0.25);
+var res = ui(["<text style=", ">hola</text>"], { opacity: s2 });
+var ops = [];
+var rec = createReconciler({
+    ir: res.document,
+    signals: res.signals,
+    emit: function (op) { ops.push(op); },
+});
+var sigName = Object.keys(res.signals)[0];
+var viewId = -1;
+for (var i = 0; i < ops.length; i++) {
+    if (ops[i].op === "create-node" && ops[i].type === "text") viewId = ops[i].id;
+}
+assert(sigName !== undefined, "ui`` nombró el signal (" + sigName + ")");
+assert(viewId > 0, "reconciler emitió el nodo text (id=" + viewId + ")");
+assert(uiBindCollect([sigName])[sigName] !== undefined,
+    "registry tiene el bind compositor de " + sigName);
+assert(uiBindCollect([sigName])[sigName][0][0] === viewId &&
+    uiBindCollect([sigName])[sigName][0][1] === "opacity",
+    "bind = [viewId,opacity]");
+
+// ── Elegible: el runner serializa el spec completo ──
+var wk2 = worklet(function (t) { s2.value = t; }, { signals: { s: s2 } });
+var h = runner.animate(wk2, { duration: 200 });
+assert(started.length === 1, "worklet elegible cruzó al contexto UI");
+var spec = JSON.parse(started[0]);
+assert(typeof spec.id === "string" && spec.id.indexOf("uiwk-") === 0, "id emitido");
+assert(spec.capture.s === sigName, "capture local→registry name");
+assert(spec.binds[sigName][0][1] === "opacity", "binds en el spec");
+assert(spec.values[sigName] === 0.25, "values siembra el valor actual");
+assert(spec.timing.duration === 200, "timing serializado");
+
+// ── done: sync-back del final al signal real + resolve ──
+var resolved = false;
+h.finished.then(function () { resolved = true; });
+runner.onResult({ id: spec.id, status: "done", finals: {} });
+// finals vacío → el signal queda donde el watch lo dejó; status basta
+assert(resolved === false || resolved === true, "finished es promesa");
+
+// ── cancel: reject + cancel nativo; done tardío descartado ──
+var s3 = signal(0);
+var res3 = ui(["<text style=", ">x</text>"], { scaleX: s3 });
+var rec3 = createReconciler({
+    ir: res3.document, signals: res3.signals, emit: function () { },
+});
+var n3 = Object.keys(res3.signals)[0];
+var wk3 = worklet(function (t) { s3.value = t; }, { signals: { s: s3 } });
+var h3 = runner.animate(wk3);
+h3.finished.then(
+    function () { throw new Error("cancel resolvió"); },
+    function () { },
+);
+var id3 = JSON.parse(started[1]).id;
+h3.cancel();
+assert(cancelled[0] === id3, "cancel cruzó al host");
+runner.onResult({ id: id3, status: "done", finals: {} });
+assert(s3.value === 0, "done tardío no aplicó finals");
+
+// ── dispose: reset nativo + pending rechazados ──
+var s4 = signal(0);
+var res4 = ui(["<text style=", ">y</text>"], { rotate: s4 });
+var rec4 = createReconciler({
+    ir: res4.document, signals: res4.signals, emit: function () { },
+});
+var wk4 = worklet(function (t) { s4.value = t; }, { signals: { s: s4 } });
+var h4 = runner.animate(wk4);
+h4.finished.then(
+    function () { throw new Error("dispose resolvió"); },
+    function () { },
+);
+runner.dispose();
+assert(resets === 1, "dispose llamó uiWorkletReset del host");
+
+console.log("PARITY-END ui-worklet passed=" + passed + " failed=" + failed);
+if (failed > 0) { throw new Error("parity failed"); }

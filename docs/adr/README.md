@@ -28,7 +28,7 @@ maestro §A.3.1.
 | ADR-0022 | deep links: `__elur_deeplink` → router.push | Resuelto (Phase 1 · §1.3) |
 | ADR-0023 | prop `animate` declarativo serializable → WAAPI/ViewPropertyAnimator | Resuelto parcial (Phase 1.5 — exit/worklets pendiente) |
 | ADR-0024 | estilos reactivos por clave + vocabulario `StyleKey` expandido | Resuelto (Phase 1 · IR_VERSION 4) |
-| ADR-0025 | worklets: contrato `worklet()`/`.worklet` + runner pluggable con fallback | Aceptado (Phase 1.5 — UIThreadRunner nativo pendiente) |
+| ADR-0025 | worklets: contrato `worklet()`/`.worklet` + runner pluggable con fallback | Aceptado (UIThreadRunner nativo: ADR-0087) |
 | ADR-0026 | threading Android: runtime JS en `HandlerThread` dedicado | Aceptado (implementado — prerequisito de UIThreadRunner) |
 | ADR-0027 | ui`` acepta arrays de hijos + scope de signals por fila | Aceptado (implementado) |
 | ADR-0028 | commit por frame en host embebido (batching real, F02) | Aceptado (implementado — lado JS; verificación en host Android pendiente) |
@@ -86,3 +86,4 @@ maestro §A.3.1.
 | ADR-0084 | Instrumentación base: métricas acotadas y exportables | Aceptado (implementado) |
 | ADR-0085 | Medición agrupada en main: collect → drain → re-dirty | Aceptado (implementado) |
 | ADR-0086 | Matriz de capacidades de props y eventos + modo estricto | Aceptado (implementado) |
+| ADR-0087 | UIThreadRunner: segundo contexto QuickJS en el hilo de UI | Aceptado (implementado) |

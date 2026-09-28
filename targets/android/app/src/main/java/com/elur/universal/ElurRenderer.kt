@@ -165,11 +165,11 @@ class ElurRenderer(
     private val absorbedByButton = mutableMapOf<Int, Int>()
 
     /**
-     * R4.7 — hojas con rect degenerado pendientes de re-medida. Una hoja medida a 0 queda en
-     * 0px de por vida si su respuesta se pierde (el delta-emit no la vuelve a mencionar), así
-     * que el id se retiene aquí y se re-verifica tras CADA apply por los bounds reales de la
-     * vista — no por los ops del frame. Un rect sano la retira; un rect aún degenerado consume
-     * un reintento (máx 4 por nodo).
+     * R4.7 — hojas con rect degenerado pendientes de re-medida. Una hoja medida a 0 queda en 0px de
+     * por vida si su respuesta se pierde (el delta-emit no la vuelve a mencionar), así que el id se
+     * retiene aquí y se re-verifica tras CADA apply por los bounds reales de la vista — no por los
+     * ops del frame. Un rect sano la retira; un rect aún degenerado consume un reintento (máx 4 por
+     * nodo).
      */
     private val pendingZero = HashMap<Int, Int>()
 
@@ -250,6 +250,10 @@ class ElurRenderer(
         // (las proyecciones JS vivas conservan sus datos, ver §6.4.7).
         for ((_, h) in eventRegions) bridge.cesmRelease(h)
         eventRegions.clear()
+        // ADR-0087: el contexto UI de worklets muere con la sesión —
+        // los emits posteriores caen en el guard de destroyed.
+        ElurUiWorklet.reset(container)
+        ElurUiWorklet.viewLookup = { null }
     }
 
     // ADR-0043/0051/0076: superficie de módulos nativos. JS llama
@@ -286,6 +290,45 @@ class ElurRenderer(
 
     /** Registro público del host — MainActivity/plugins instalan módulos. */
     fun registerModule(module: ElurModule) = moduleRegistry.register(module)
+
+    // ADR-0087 (R6.2): UIThreadRunner — JS llama ElurBridge.uiWorklet*
+    // vía JNI (hilo JS); ElurUiWorklet postea al hilo UI donde vive el
+    // segundo contexto QuickJS. viewLookup usa el mapa vivo del renderer.
+    init {
+        ElurUiWorklet.attach(
+                lookup = { id -> views[id] },
+                post = { handler, payload ->
+                    if (!destroyed) {
+                        try {
+                            bridge.callHandlerWithString(handler, payload)
+                        } catch (e: Exception) {
+                            Log.e("ElurRenderer", "[uiwk] reply a hilo JS caído", e)
+                        }
+                    }
+                },
+        )
+        ElurUiWorklet.density = container.resources.displayMetrics.density
+    }
+
+    @Keep
+    fun uiWorkletStart(specJson: String) {
+        ElurUiWorklet.register(specJson, container)
+    }
+
+    @Keep
+    fun uiWorkletCancel(id: String) {
+        ElurUiWorklet.cancel(id, container)
+    }
+
+    @Keep
+    fun uiWorkletSyncSignal(name: String, v: Double) {
+        ElurUiWorklet.syncSignal(name, v, container)
+    }
+
+    @Keep
+    fun uiWorkletReset() {
+        ElurUiWorklet.reset(container)
+    }
 
     @Keep
     fun callCommand(callId: Int, module: String, command: String, argsJson: String) {
@@ -1248,7 +1291,10 @@ class ElurRenderer(
         // R4.7: capturar el sp efectivo al crear (px/scaledDensity) — un
         // fontScale posterior re-aplica el mismo sp (ver onConfigurationChanged).
         if (view is TextView) {
-            ElurFontScale.set(view, view.textSize / container.resources.displayMetrics.scaledDensity)
+            ElurFontScale.set(
+                    view,
+                    view.textSize / container.resources.displayMetrics.scaledDensity
+            )
         }
     }
 
@@ -2935,8 +2981,8 @@ internal object ElurTouchTargets {
 
 /**
  * R4.7/§1.4 — fontScale E2E. `setTextSize` resuelve sp→px en el set y NO se re-deriva cuando la
- * fontScale de configuración cambia (la Activity declara configChanges — sin recreación el px
- * queda congelado y la re-medida mediría lo mismo). Este mapa guarda el sp declarado por vista
+ * fontScale de configuración cambia (la Activity declara configChanges — sin recreación el px queda
+ * congelado y la re-medida mediría lo mismo). Este mapa guarda el sp declarado por vista
  * (WeakHashMap: las vistas borradas/recicladas se limpian solas) y `reapplyAll` recorre el árbol
  * del container — incluye los RecyclerView de las listas nativas, cuyos hijos no están en `views`.
  * Todo en main.

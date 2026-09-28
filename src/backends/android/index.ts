@@ -36,6 +36,7 @@ import { IR_VERSION } from "../../ir/schema";
 import { NAV_STATE_VERSION } from "../../router/types";
 import { parseEnvelope } from "../../events";
 import { createMainThreadRunner, setWorkletRunner } from "../../animations/runner";
+import { createUiThreadRunner, type UiWorkletBridge } from "../../animations/uiRunner";
 import { createModuleRuntime, moduleError } from "../../native/module";
 import type { ModuleRuntime } from "../../native/module";
 import {
@@ -70,6 +71,18 @@ interface NativeBridge {
     /** Petición de cancelación cooperativa (el host puede ignorarla). */
     cancelCommand?(callId: number): void;
     /**
+     * ADR-0087/R6.2 — cap "ui-worklet": segundo contexto QuickJS-ng en
+     * el hilo de UI. Su presencia instala el UIThreadRunner; ausente
+     * (Hermes, host legacy) el MainThreadRunner queda como fallback
+     * declarado. Resultados por el handler reservado "__elur_uiwk".
+     */
+    uiWorkletStart?(specJson: string): void;
+    uiWorkletCancel?(id: string): void;
+    /** Sync main→UI de un signal capturado por un worklet vivo. */
+    uiWorkletSyncSignal?(name: string, v: number): void;
+    /** Teardown de sesión del contexto UI (cancela todo lo vivo). */
+    uiWorkletReset?(): void;
+    /**
      * Identidad del motor DECLARADA por el host al registrar el bridge
      * (ADR-0041): "quickjs-ng" | "hermes" | … El runtime nunca la
      * infiere del global (la heurística HermesInternal informaba
@@ -92,6 +105,8 @@ export interface HostCapabilities {
     requestFrame: boolean;
     /** ADR-0054 — ops de lista nativa (nivel item) soportadas. */
     nativeList: boolean;
+    /** ADR-0087 — segundo contexto JS en el hilo UI para worklets. */
+    uiWorklet: boolean;
 }
 
 /**
@@ -285,6 +300,9 @@ export function createEmbeddedHost(
     // Callbacks de frame pendientes (worklet runner) — el nativo despacha
     // "__elur_frame" una vez por requestFrame; se re-suscriben por frame.
     let frameCbs: Array<(now: number) => void> = [];
+    // ADR-0087: runner UI instalado si el host declara la cap — el
+    // handler "__elur_uiwk" entrega sus resultados; close() lo dispone.
+    let uiRunner: ReturnType<typeof createUiThreadRunner> | undefined;
 
     // R2.4/R2.5 — estado del lane outbound
     const pendingKeys = new Map<string, number>(); // mergeableKey → índice
@@ -550,6 +568,18 @@ export function createEmbeddedHost(
                 if (pending.length > 0) host.flush();
                 return;
             }
+            // ADR-0087: resultados del contexto UI (done/cancelled con
+            // finals) — el guard de slot descarta ids de otras sesiones.
+            if (handlerName === "__elur_uiwk") {
+                try {
+                    uiRunner?.onResult(
+                        JSON.parse(String(payload)) as Parameters<
+                            NonNullable<typeof uiRunner>["onResult"]
+                        >[0],
+                    );
+                } catch { /* payload corrupto — ignorado */ }
+                return;
+            }
             if (handlerName === "__elur_frame") {
                 flushScheduled = false;
                 // U11 — suspend real: el frame se consume pero no ejecuta
@@ -617,6 +647,11 @@ export function createEmbeddedHost(
             barrier = 0;
             flushScheduled = false;
             frameCbs = [];
+            // ADR-0087: el contexto UI de worklets es de ESTA sesión —
+            // reset nativo + rechazo de pending (ninguna promesa queda
+            // colgada; un "done" tardío se descarta por el guard).
+            uiRunner?.dispose();
+            uiRunner = undefined;
             // El runner y los globals son de ESTA sesión — sin limpiarlos
             // una segunda sesión (mismo globalThis) heredaría handlers y
             // callbacks del muerto.
@@ -679,6 +714,7 @@ export function createEmbeddedHost(
                     requestFrame: typeof b?.requestFrame === "function",
                     nativeList: typeof b?.supportsNativeList === "function" &&
                         b.supportsNativeList() === true,
+                    uiWorklet: typeof b?.uiWorkletStart === "function",
                 },
             };
         },
@@ -705,12 +741,20 @@ export function createEmbeddedHost(
     // animate() no-opea.
     const b0 = bridge();
     if (b0?.requestFrame) {
-        setWorkletRunner(
-            createMainThreadRunner((cb) => {
-                frameCbs.push(cb);
-                if (sessionState !== "suspended") b0.requestFrame!();
-            }),
-        );
+        const main = createMainThreadRunner((cb) => {
+            frameCbs.push(cb);
+            if (sessionState !== "suspended") b0.requestFrame!();
+        });
+        // ADR-0087: cap "ui-worklet" — el host (QuickJS-ng) declara el
+        // segundo contexto del hilo UI; el runner decide por worklet la
+        // elegibilidad (signal capturada + bind compositor) y delega el
+        // resto al MainThreadRunner — fallback declarado, nunca silencio.
+        if (typeof b0.uiWorkletStart === "function") {
+            uiRunner = createUiThreadRunner(b0 as UiWorkletBridge, main);
+            setWorkletRunner(uiRunner);
+        } else {
+            setWorkletRunner(main);
+        }
     }
 
     // Puntos de entrada que el nativo invoca

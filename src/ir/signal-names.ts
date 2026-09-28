@@ -6,7 +6,15 @@
 
 import type { Signal } from "@elurjs/core/signals";
 
-const names = new WeakMap<Signal<unknown>, string>();
+// Registry en globalThis: el escritor (regSignal de ui`` — bundle
+// elurUi) y el lector (uiRunner — bundle elurAnimations) pueden venir
+// de módulos empaquetados por separado; un WeakMap privado por módulo
+// partiría la correlación nombre↔signal entre bundles.
+const names: WeakMap<Signal<unknown>, string> = (() => {
+    const g = globalThis as { __elurSignalNames?: WeakMap<Signal<unknown>, string> };
+    if (!g.__elurSignalNames) g.__elurSignalNames = new WeakMap();
+    return g.__elurSignalNames;
+})();
 
 /** Registra el nombre canónico de un Signal (llamado por regSignal de ui``). */
 export function registerSignalName(sig: Signal<unknown>, name: string): void {

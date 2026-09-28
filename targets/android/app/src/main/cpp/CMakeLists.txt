@@ -37,7 +37,7 @@ set(ELUR_NATIVE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../native)
 add_library(elur-cesm INTERFACE)
 target_include_directories(elur-cesm INTERFACE ${ELUR_NATIVE_DIR})
 
-add_library(elur-bridge SHARED elurBridge.cpp dlEncoderQjs.cpp elurYoga.cpp)
+add_library(elur-bridge SHARED elurBridge.cpp dlEncoderQjs.cpp elurYoga.cpp elurUiWorklet.cpp)
 target_link_libraries(elur-bridge PRIVATE quickjs yogacore elur-cesm log)
 
 # Hermes V1 (libhermesvm.so, HBC 99 — matchea hermesc 260318099.0.2) vendorizado
