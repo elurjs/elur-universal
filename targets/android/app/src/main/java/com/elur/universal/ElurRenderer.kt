@@ -164,6 +164,15 @@ class ElurRenderer(
      */
     private val absorbedByButton = mutableMapOf<Int, Int>()
 
+    /**
+     * R4.7 — hojas con rect degenerado pendientes de re-medida. Una hoja medida a 0 queda en
+     * 0px de por vida si su respuesta se pierde (el delta-emit no la vuelve a mencionar), así
+     * que el id se retiene aquí y se re-verifica tras CADA apply por los bounds reales de la
+     * vista — no por los ops del frame. Un rect sano la retira; un rect aún degenerado consume
+     * un reintento (máx 4 por nodo).
+     */
+    private val pendingZero = HashMap<Int, Int>()
+
     /** Instala/actualiza la zona táctil expandida de `view` (48dp mínimo — ElurTouchTargets). */
     private fun ensureMinTouchTarget(view: View) {
         ElurTouchTargets.register(view)
@@ -200,6 +209,9 @@ class ElurRenderer(
      * reporta la Activity (setViewport) antes de esta llamada.
      */
     fun onConfigurationChanged() {
+        // R4.7: re-aplicar los sp declarados ANTES de la re-medida —
+        // view.textSize guarda px resueltos con la fontScale vieja.
+        ElurFontScale.reapplyAll(container)
         if (measuredIds.isNotEmpty()) {
             ElurMetrics.recordRemeasure(measuredIds.size)
             requestRemeasure(measuredIds.toIntArray())
@@ -230,6 +242,7 @@ class ElurRenderer(
         imageExecutor.shutdownNow()
         imageService.clear()
         lastMeasures.clear()
+        pendingZero.clear()
         // ADR-0051: los módulos mueren con la sesión — las respuestas
         // tardías se descartan en JS (sesión closed) y aquí (destroyed).
         moduleRegistry.clear()
@@ -947,6 +960,38 @@ class ElurRenderer(
         // commit/cancel) no debe filtrar la view a la próxima navegación.
         detachedScreen = null
 
+        // R4.7: rects degenerados aplicados en este frame entran a
+        // pendingZero; los ya pendientes se re-verifican por los bounds
+        // reales de la vista (un resp pudo perderse sin volver a emitir
+        // el id). La re-medida va en el mismo request que dirtyLeaves.
+        for (op in decoded.ops) {
+            val l = op as? WireOp.Layout ?: continue
+            if (l.w > 0 && l.h > 0) {
+                pendingZero.remove(l.id)
+                continue
+            }
+            val v = views[l.id]
+            if (v is TextView && v.text.isNotEmpty()) {
+                pendingZero.putIfAbsent(l.id, 0)
+            }
+        }
+        if (pendingZero.isNotEmpty()) {
+            val it = pendingZero.entries.iterator()
+            while (it.hasNext()) {
+                val e = it.next()
+                val v = views[e.key]
+                if (v == null || (v.width > 0 && v.height > 0)) {
+                    it.remove()
+                    continue
+                }
+                if (e.value < 4) {
+                    e.setValue(e.value + 1)
+                    dirtyLeaves.add(e.key)
+                    Log.w("ElurRenderer", "hoja ${e.key} en rect 0 — re-medida ${e.value}/4")
+                }
+            }
+        }
+
         if (dirtyLeaves.isNotEmpty()) {
             ElurMetrics.recordRemeasure(dirtyLeaves.size)
             requestRemeasure(dirtyLeaves.toIntArray())
@@ -1196,9 +1241,15 @@ class ElurRenderer(
             views[id] = container
             return
         }
-        views[id] = createViewOfType(type, id)
+        val view = createViewOfType(type, id)
+        views[id] = view
         // Las hojas (text, image, text-input, switch, slider) se miden
         // via measureNode() — callback JNI del árbol Yoga C++ (P1-TREE).
+        // R4.7: capturar el sp efectivo al crear (px/scaledDensity) — un
+        // fontScale posterior re-aplica el mismo sp (ver onConfigurationChanged).
+        if (view is TextView) {
+            ElurFontScale.set(view, view.textSize / container.resources.displayMetrics.scaledDensity)
+        }
     }
 
     /**
@@ -1782,6 +1833,8 @@ class ElurRenderer(
                         is TextView -> view.textSize = size
                         is Button -> view.textSize = size
                     }
+                    // R4.7: sp declarado — fontScale re-aplica (ElurFontScale).
+                    if (view is TextView) ElurFontScale.set(view, size)
                 }
                 "fontWeight" -> {
                     val bold =
@@ -2645,6 +2698,7 @@ class ElurRenderer(
         styleStates.remove(id)
         absorbedByButton.remove(id)
         absorbedByButton.entries.removeAll { it.value == id }
+        pendingZero.remove(id)
         measuredIds.remove(id)
         lastMeasures.remove(id)
         measureCache.remove(id)
@@ -2876,6 +2930,34 @@ internal object ElurTouchTargets {
         hosts.remove(view)?.let { host ->
             (host.touchDelegate as? CompositeTouchDelegate)?.remove(view)
         }
+    }
+}
+
+/**
+ * R4.7/§1.4 — fontScale E2E. `setTextSize` resuelve sp→px en el set y NO se re-deriva cuando la
+ * fontScale de configuración cambia (la Activity declara configChanges — sin recreación el px
+ * queda congelado y la re-medida mediría lo mismo). Este mapa guarda el sp declarado por vista
+ * (WeakHashMap: las vistas borradas/recicladas se limpian solas) y `reapplyAll` recorre el árbol
+ * del container — incluye los RecyclerView de las listas nativas, cuyos hijos no están en `views`.
+ * Todo en main.
+ */
+internal object ElurFontScale {
+    private val sp = java.util.WeakHashMap<View, Float>()
+
+    fun set(view: View, spValue: Float) {
+        if (view is TextView) sp[view] = spValue
+    }
+
+    /** Re-aplica el sp declarado a todo TextView bajo `root` (config con fontScale nueva). */
+    fun reapplyAll(root: View) {
+        if (sp.isEmpty()) return
+        fun walk(v: View) {
+            if (v is TextView) sp[v]?.let { v.textSize = it }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            }
+        }
+        walk(root)
     }
 }
 

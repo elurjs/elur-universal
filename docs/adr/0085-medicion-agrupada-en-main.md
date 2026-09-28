@@ -75,6 +75,19 @@ mapeo ocurre en remove-child (des-absorber limpia label y re-mide) y
 en delete-node (purge en ambas direcciones). Sin el reenvío el label
 nativo quedaba con el texto del primer insert para siempre.
 
+**`pendingZero` — auto-curación de rects degenerados**: una respuesta
+puede no emitir nada (drain con timeout bajo contención de main →
+`layoutOps == 0` → ni siquiera se construye el frame) y el mount emite
+rects a 0 porque las vistas no existen aún cuando Yoga mide en el hilo
+JS. Como el rect degenerado solo viaja una vez (delta-emit), el
+renderer retiene el id en `pendingZero` y lo re-verifica tras cada
+apply contra los bounds REALES de la vista — no contra los ops del
+frame, que pueden no volver a mencionarlo. TextView con texto no vacío
+y bounds aún en 0 consume un reintento (máx 4) que viaja en el mismo
+`requestLeafRemeasure` que dirtyLeaves. Verificado on-device: el mount
+con vistas ausentes + respuesta perdida convergía a `248×135` en
+<2s en 4/4 cold-starts (antes: `0×135` permanente).
+
 ## Consecuencias
 
 - Una remesura de K hojas cuesta ~1 round-trip a main (2 si las
