@@ -465,7 +465,7 @@ void yogaSetViewport(float w, float h, float density) {
   g_dirty = true;
   // resize del viewport: la app puede no tener ops pendientes —
   // el árbol es nativo, emitimos el frame de layout directo.
-  yogaFlushLayoutFrame();
+  yogaFlushLayoutFrame(0);
 }
 
 int yogaLayoutIfDirty(DLBuf &out) {
@@ -535,20 +535,24 @@ int yogaLayoutIfDirty(DLBuf &out) {
   return count;
 }
 
-void yogaFlushLayoutFrame() {
+void yogaFlushLayoutFrame(int reqSeq) {
   if (!g_dirty)
     return;
   DLBuf w;
   int layoutOps = yogaLayoutIfDirty(w);
   if (layoutOps == 0)
     return;
-  // V12: id negativo monotónico — frame host-initiated (re-medida,
-  // resize), distinguible de los commits JS (positivos) y versionado:
-  // el renderer los aplica pero nunca los ack-ea (ackCommit(frame<=0)
-  // es no-op) ni los confunde con trabajo del lane outbound.
-  static int g_layoutFrameSeq = 0;
+  // V12 + R4.4/ADR-0085: id negativo monotónico — frame host-initiated,
+  // distinguible de los commits JS (positivos): el renderer los aplica
+  // pero nunca los ack-ea. reqSeq > 0: la respuesta lleva -reqSeq y
+  // queda ligada al requestLeafRemeasure que la originó (el renderer
+  // descarta respuestas con seq superado = geometría de contenido ya
+  // obsoleto). reqSeq <= 0: sin request (resize) — contador interno
+  // con base 1e6 para no colisionar con los seq del renderer.
+  static int g_internalLayoutSeq = 0;
+  const int seq = reqSeq > 0 ? reqSeq : (1000000 + ++g_internalLayoutSeq);
   DLBuf frame;
-  frame.header(--g_layoutFrameSeq, layoutOps);
+  frame.header(-seq, layoutOps);
   frame.bytes.insert(frame.bytes.end(), w.bytes.begin(), w.bytes.end());
 
   if (!g_renderer)

@@ -648,7 +648,8 @@ Java_com_elur_universal_ElurBridge_nativeSetViewport(JNIEnv *env, jobject thiz,
 extern "C" JNIEXPORT void JNICALL
 Java_com_elur_universal_ElurBridge_nativeMarkLeavesDirty(JNIEnv *env,
                                                          jobject thiz,
-                                                         jintArray ids) {
+                                                         jintArray ids,
+                                                         jint reqSeq) {
   jsize n = env->GetArrayLength(ids);
   jint *elems = env->GetIntArrayElements(ids, nullptr);
   if (!elems)
@@ -656,7 +657,7 @@ Java_com_elur_universal_ElurBridge_nativeMarkLeavesDirty(JNIEnv *env,
   for (jsize i = 0; i < n; i++)
     elur::yogaMarkLeafDirty(elems[i]);
   env->ReleaseIntArrayElements(ids, elems, JNI_ABORT);
-  elur::yogaFlushLayoutFrame();
+  elur::yogaFlushLayoutFrame(reqSeq);
 }
 
 extern "C" JNIEXPORT void JNICALL

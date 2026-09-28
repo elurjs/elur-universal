@@ -1,9 +1,11 @@
-# ADR-0085 — Medición agrupada en main: collect → drain → re-dirty
+# ADR-0085 — Medición agrupada en main: collect → drain → re-dirty + respuestas ligadas
 
-Estado: aceptado — implementa R4.3 del plan de remediación y completa
-la clave del cache de medidas (R4.2). Cambia el contrato interno
+Estado: aceptado — implementa R4.3 del plan de remediación, completa
+la clave del cache de medidas (R4.2) y liga las respuestas de re-medida
+a su request (R4.4). Cambia el contrato interno
 `ElurRenderer`↔`elurYoga.cpp` (JNI local, no toca el wire ni el ABI
-público — los métodos nuevos son callbacks del renderer ya inyectado).
+público — los métodos nuevos son callbacks del renderer ya inyectado
+y el campo frame ya era un i32: su semántica negativa se especializa).
 
 ## Contexto
 
@@ -46,6 +48,18 @@ sobreviva entre pasadas.
 fontScale|density` — la densidad entra al final; nunca igualdad por
 longitud de string (ya era por contenido real).
 
+**Respuestas ligadas al request** (R4.4): cada `requestLeafRemeasure`
+sale con un `reqSeq` monotónico del renderer; `nativeMarkLeavesDirty`
+lo propaga y `yogaFlushLayoutFrame(reqSeq)` emite el frame de layout
+con id `-reqSeq`. Frames internos del host (resize de viewport, sin
+request) usan seqs desde `1e6` para no colisionar. En apply, una
+respuesta con `seq < últimoReqEmitido` quedó superada por una medida
+más nueva — aplicarla pintaría un frame con geometría de contenido
+obsoleto antes de que llegue la buena: se descarta como stale
+(`isStaleLayoutResponse`, decisión pura testeada en JVM). La respuesta
+más reciente siempre aplica; el orden FIFO del lane lo hace correcto
+(la última respuesta calcula sobre el estado final).
+
 ## Consecuencias
 
 - Una remesura de K hojas cuesta ~1 round-trip a main (2 si las
@@ -55,9 +69,15 @@ longitud de string (ya era por contenido real).
   final, con medidas exactas.
 - `measureTimeouts` ahora cubre también el drain del lote entero
   (timeout único, no por hoja).
+- Una respuesta stale se descarta entera — con la medición agrupada
+  cada respuesta lleva el set completo de rects, así que descartar la
+  vieja es estrictamente correcto (nunca pierde información que la
+  nueva no traiga).
 - Sobre el device (charoite, feedstress): yoga calls 924, cacheHits
   592 (64%), timeouts 0, stale 0 — el path agrupado ejercitado de
-  verdad vía `requestLeafRemeasure`.
+  verdad vía `requestLeafRemeasure`; tras R4.4 el smoke sostenido
+  reporta 58833 calls / 32585 hits / 0 timeouts / 0 stale en 64893
+  commits.
 
 ## Alternativas descartadas
 

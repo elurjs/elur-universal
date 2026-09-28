@@ -16,9 +16,10 @@ interface JsBridge {
     /**
      * Re-medida post-apply: el contenido de update-text/update-props aterriza en la View después
      * del layout del batch; sin este aviso la hoja conserva la medida vacía cacheada. Corre en el
-     * hilo JS (post interno).
+     * hilo JS (post interno). R4.4: `reqSeq` liga la respuesta al request — el frame de layout sale
+     * con id `-reqSeq` y el renderer descarta respuestas superadas por un request más nuevo.
      */
-    fun requestLeafRemeasure(ids: IntArray)
+    fun requestLeafRemeasure(ids: IntArray, reqSeq: Int)
 
     // CESM (ADR-0055): opt-in del host + regiones por nombre. El write
     // es directo (no postea — llamarlo desde el hilo productor).

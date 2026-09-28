@@ -18,7 +18,7 @@ object ElurBridge : JsBridge {
         private external fun nativeFlush()
         private external fun nativeSetGcEnabled(enabled: Boolean)
         private external fun nativeSetViewport(w: Float, h: Float, density: Float)
-        private external fun nativeMarkLeavesDirty(ids: IntArray)
+        private external fun nativeMarkLeavesDirty(ids: IntArray, reqSeq: Int)
         private external fun nativeCesmSetEnabled(enabled: Boolean)
         private external fun nativeCesmCreateRegion(
                 name: String,
@@ -134,9 +134,9 @@ object ElurBridge : JsBridge {
         override fun setViewport(w: Float, h: Float, density: Float) =
                 JsThread.post { nativeSetViewport(w, h, density) }
 
-        override fun requestLeafRemeasure(ids: IntArray) =
+        override fun requestLeafRemeasure(ids: IntArray, reqSeq: Int) =
                 JsThread.postStamped { gen ->
-                        if (gen == JsThread.generation) nativeMarkLeavesDirty(ids)
+                        if (gen == JsThread.generation) nativeMarkLeavesDirty(ids, reqSeq)
                 }
 
         // CESM (ADR-0055): opt-in — el host habilita la capability y crea

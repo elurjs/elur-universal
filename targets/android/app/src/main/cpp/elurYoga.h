@@ -42,6 +42,11 @@ void yogaSetViewport(float w, float h, float density);
 int yogaLayoutIfDirty(DLBuf& out);
 
 // Emite los layout ops calculados como un frame propio al renderer.
-void yogaFlushLayoutFrame();
+// R4.4/ADR-0085: reqSeq > 0 liga la respuesta al requestLeafRemeasure
+// #reqSeq del renderer (id de frame = -reqSeq — respuestas con seq
+// superado por un request más nuevo se descartan como stale).
+// reqSeq <= 0: frame host-initiated sin request (resize de viewport) —
+// toma un id del contador interno (base 1e6, nunca colisiona).
+void yogaFlushLayoutFrame(int reqSeq);
 
 }  // namespace elur

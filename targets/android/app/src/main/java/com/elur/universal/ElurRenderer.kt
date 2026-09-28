@@ -96,7 +96,7 @@ class ElurRenderer(
                         // Yoga — un remeasure sería un post+JNI a nodo inexistente.
                         if (id >= 0) {
                             ElurMetrics.recordRemeasure(1)
-                            bridge.requestLeafRemeasure(intArrayOf(id))
+                            requestRemeasure(intArrayOf(id))
                         }
                     },
             )
@@ -146,6 +146,21 @@ class ElurRenderer(
     private val measuredIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
 
     /**
+     * R4.4 — seq monotónico de requests de re-medida: liga cada requestLeafRemeasure con la
+     * respuesta (frame negativo -seq). Una respuesta con seq < lastRemeasureReqSeq quedó superada
+     * por un request más nuevo — aplicar su geometría pintaría rects de contenido obsoleto durante
+     * un frame; se descarta como stale. Solo se toca en main.
+     */
+    private val remeasureSeq = java.util.concurrent.atomic.AtomicInteger(0)
+    private var lastRemeasureReqSeq = 0
+
+    private fun requestRemeasure(ids: IntArray) {
+        val seq = remeasureSeq.incrementAndGet()
+        lastRemeasureReqSeq = seq
+        bridge.requestLeafRemeasure(ids, seq)
+    }
+
+    /**
      * R4.5 — cambio de configuración sin recreación (fontScale, orientación, teclado): las medidas
      * de hoja que dependían de fontScale/densidad quedan obsoletas — marcar TODAS las hojas medidas
      * como dirty (Yoga recalcula con la config nueva) y forzar relayout. El viewport nuevo lo
@@ -154,7 +169,7 @@ class ElurRenderer(
     fun onConfigurationChanged() {
         if (measuredIds.isNotEmpty()) {
             ElurMetrics.recordRemeasure(measuredIds.size)
-            bridge.requestLeafRemeasure(measuredIds.toIntArray())
+            requestRemeasure(measuredIds.toIntArray())
         }
         container.requestLayout()
     }
@@ -807,6 +822,12 @@ class ElurRenderer(
         val frame = decoded.frame
         val opCount = decoded.ops.size
 
+        if (isStaleLayoutResponse(frame, lastRemeasureReqSeq)) {
+            staleCommits++
+            ElurMetrics.recordStale()
+            return
+        }
+
         // Hojas cuyo contenido cambió este batch — se re-miden post-apply:
         // el layout del batch las midió vacías (el texto aterriza aquí, en
         // main, después de que C++ calculó). Sin el aviso quedan con h≈0.
@@ -892,7 +913,7 @@ class ElurRenderer(
 
         if (dirtyLeaves.isNotEmpty()) {
             ElurMetrics.recordRemeasure(dirtyLeaves.size)
-            bridge.requestLeafRemeasure(dirtyLeaves.toIntArray())
+            requestRemeasure(dirtyLeaves.toIntArray())
         }
         ElurMetrics.recordCommit(
                 frame.toLong(),
@@ -1041,7 +1062,7 @@ class ElurRenderer(
 
         if (dirtyLeaves.isNotEmpty()) {
             ElurMetrics.recordRemeasure(dirtyLeaves.size)
-            bridge.requestLeafRemeasure(dirtyLeaves.toIntArray())
+            requestRemeasure(dirtyLeaves.toIntArray())
         }
     }
 
@@ -2701,6 +2722,27 @@ internal const val DL_ABI_VERSION = 8
  */
 private const val MAX_IMAGE_QUEUE = 64
 private const val MAX_IMAGE_BYTES = ElurImageService.MAX_IMAGE_BYTES
+
+/**
+ * R4.4 — base del rango de seqs de frames de layout internos del host (resize de viewport — ver
+ * elurYoga.cpp): los requests del renderer van 1..HOST_LAYOUT_SEQ_BASE-1; ids ≥ base siempre
+ * aplican (no son respuesta a ningún request).
+ */
+private const val HOST_LAYOUT_SEQ_BASE = 1_000_000
+
+/**
+ * R4.4/ADR-0085 — decisión de descarte de un frame de layout host-initiated (id negativo = -seq).
+ * Una respuesta con seq superada por un request más nuevo (`seq < lastReqSeq`) aplica geometría
+ * calculada con contenido ya obsoleto — la respuesta nueva la reemplaza en el siguiente post pero
+ * aplicar ambas pintaría un frame con rects viejos: se descarta como stale. Seqs ≥
+ * HOST_LAYOUT_SEQ_BASE son frames internos del host (resize de viewport — ver elurYoga.cpp): no
+ * responden a ningún request y siempre aplican. Frames positivos = commits JS, no respuestas.
+ */
+internal fun isStaleLayoutResponse(frameId: Int, lastReqSeq: Int): Boolean {
+    if (frameId >= 0) return false
+    val seq = -frameId
+    return seq in 1 until HOST_LAYOUT_SEQ_BASE && seq < lastReqSeq
+}
 
 private val TEXT_MEASURE_KEYS =
         setOf(
