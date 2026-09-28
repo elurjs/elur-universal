@@ -93,12 +93,14 @@ export interface ReconcilerHandle {
      *  (ScreenCtx.onCleanup lo cablea para effects/recursos de factory). */
     onDispose: (fn: () => void) => void;
     /** Contadores de recursos vivos (R1.6) — nodos, listas, worklets,
-     *  entradas de idMap y effects aproximados activos. */
+     *  entradas de idMap, handlers con listeners adjuntos y effects
+     *  aproximados activos. */
     metrics: () => {
         nodes: number;
         lists: number;
         worklets: number;
         idMapEntries: number;
+        handlers: number;
         effects: number;
     };
 }
@@ -2136,6 +2138,7 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
             lists: ctx.listState.size,
             worklets: ctx.workletAnims.size,
             idMapEntries: ctx.idMap.size,
+            handlers: ctx.nodeHandlers.size,
             // Disposes vivos menos los teardowns por nodo ≈ effects activos.
             effects: Math.max(0, ctx.rootScope.liveDisposes - ctx.nodeScope.size),
         }),

@@ -504,7 +504,7 @@ export function createScreenHost(opts: {
         screenMetrics(): Record<string, number> {
             const agg = {
                 screens: 0, nodes: 0, lists: 0,
-                worklets: 0, idMapEntries: 0, effects: 0,
+                worklets: 0, idMapEntries: 0, effects: 0, handlers: 0,
             };
             for (const inst of instances.values()) {
                 const m = inst.reconciler.metrics();
@@ -514,6 +514,7 @@ export function createScreenHost(opts: {
                 agg.worklets += m.worklets;
                 agg.idMapEntries += m.idMapEntries;
                 agg.effects += m.effects;
+                agg.handlers += m.handlers;
             }
             return agg;
         },
