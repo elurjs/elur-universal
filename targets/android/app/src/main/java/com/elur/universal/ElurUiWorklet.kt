@@ -168,6 +168,7 @@ object ElurUiWorklet {
             // El create-node del mismo commit puede aplicarse después de este
             // post — reintenta unos frames antes de rendirse.
             if (tries < 5) container.postDelayed({ attachDrag(viewId, container, tries + 1) }, 16)
+            else android.util.Log.w("elur-uiwk", "attachDrag: viewId=$viewId no resuelto")
             return
         }
         var downX = 0f

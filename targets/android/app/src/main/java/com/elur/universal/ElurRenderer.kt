@@ -1824,7 +1824,11 @@ class ElurRenderer(
     // ("#rgb"/"#rrggbb"/"#aarrggbb"/nombre). parseColor cubre ambos.
     private fun parseElurColor(value: Any?, fallback: Int): Int {
         return when (value) {
-            is Number -> value.toInt()
+            // Los colores viajan por el wire como f64 (ABI v5): un ARGB
+            // opaco (>Int.MAX, p.ej. 0xFF22AA66) llega como Double y
+            // Double.toInt() SATURA a 0x7FFFFFFF — blanco 50% alpha. La
+            // conversión correcta es Long→Int (trunca los 32 bits bajos).
+            is Number -> value.toLong().toInt()
             is String -> {
                 // Color.parseColor solo acepta #RRGGBB / #AARRGGBB — el
                 // vocabulario web usa #RGB/#RGBA: expandir a 6/8 dígitos.

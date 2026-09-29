@@ -1860,16 +1860,6 @@ function renderNode(
         ctx.emit({ op: "create-node", id, type: node.type });
     }
 
-    // ADR-0087 §gestures — drag-worklet declarativo sobre este nodo:
-    // el reconciler solo registra el par (nodeId, worklet); el
-    // UIThreadRunner lo consume como spec kind:"drag" si el host
-    // tiene la cap uiWorklet. El dispose del scope cubre el destroy.
-    if (node.dragFx) {
-        const dfx = node.dragFx;
-        uiGestureAdd(id, dfx as never);
-        addDispose(ctx, id, () => uiGestureDrop(id));
-    }
-
     // Track parent para detach e hijos para destroy en cascada
     if (parentId !== undefined && !remap) {
         trackChild(ctx, parentId, id);
@@ -1912,6 +1902,20 @@ function renderNode(
         if (Object.keys(staticStyle).length > 0) {
             emitStyle(ctx, id, staticStyle);
         }
+    }
+
+    // ADR-0087 §gestures — drag-worklet declarativo sobre este nodo:
+    // el reconciler solo registra el par (nodeId, worklet); el
+    // UIThreadRunner lo consume como spec kind:"drag" si el host
+    // tiene la cap uiWorklet. El dispose del scope cubre el destroy.
+    // Va DESPUÉS del bloque de estilo: emitFeed recolecta los binds
+    // compositor de las signals del worklet en el momento del registro
+    // (emit síncrono vía uiGestureOnChange) — las del propio nodo solo
+    // existen una vez procesado node.style.
+    if (node.dragFx) {
+        const dfx = node.dragFx;
+        uiGestureAdd(id, dfx as never);
+        addDispose(ctx, id, () => uiGestureDrop(id));
     }
 
     // Props (placeholder, value, etc.) — soporte para text-input y otros

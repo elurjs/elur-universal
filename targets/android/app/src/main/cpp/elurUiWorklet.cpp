@@ -384,6 +384,11 @@ this.__uiwkTick = function(now) {
     var id = __uiwkOrder[i];
     var e = __uiwkActive[id];
     if (!e) { __uiwkOrder.splice(i, 1); continue; }
+    // kind:"bind" no es frame-driven: se evalúa síncrono por
+    // __uiwkBindEval. Sin este guard caería al path de animate — con
+    // t0 undefined produce raw=NaN y la removemos como finished en el
+    // primer frame (muerte silenciosa del row-worklet).
+    if (e.kind === "bind") continue;
     // Drivers conducidos por signals externas (scroll/drag): re-evalúan
     // solo cuando alguna cambió (dirty). Una excepción lo retira como
     // cancelled — igual que los animate (el contexto es compartido; un

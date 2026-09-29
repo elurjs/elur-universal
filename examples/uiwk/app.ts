@@ -70,7 +70,9 @@ const cesmWk = (region: string) => worklet(
 
 const onDemoScroll = (e?: unknown) => {
     if (cesmStarted) return;
-    const node = (e as { node?: number } | undefined)?.node;
+    // El handler recibe el envelope ADR-0047 {v,event,origin,ts,data} —
+    // `node` viaja dentro de data (extraJson del attach).
+    const node = (e as { data?: { node?: number } } | undefined)?.data?.node;
     if (typeof node !== "number" || !scrollHandlerName) return;
     cesmStarted = true;
     cesmRegion = `ev:${scrollHandlerName}:scroll:scroll:${node}`;
@@ -136,6 +138,14 @@ const stopAnim = () => {
     handle = undefined;
 };
 
+// Botón de conflicto compositor (ADR-0087 §conflicts): lanza un segundo
+// worklet sobre `x` SIN cancelar el vivo — dos UI-worklets reclaman el
+// mismo (viewId,translateX) → el runner debe emitir el warn determinista.
+const startConflict = () => {
+    animate(drive, { duration: 1200, iterations: -1 })?.finished.then(
+        () => { }, () => { });
+};
+
 const startSpring = () => {
     handle?.cancel();
     status.value = "spring";
@@ -170,6 +180,9 @@ export function createUiwkApp() {
                 <button @press=${blockJs}><text>Bloquear JS</text></button>
                 <button @press=${startSpring}><text>Spring</text></button>
                 <button @press=${stopAnim}><text>Cancelar</text></button>
+            </row>
+            <row style=${{ gap: 8 }}>
+                <button @press=${startConflict}><text>Conflicto</text></button>
             </row>
             <text>cesm=${cesmInfo}</text>
             <row style=${{
