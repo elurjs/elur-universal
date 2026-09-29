@@ -85,7 +85,8 @@ auditoría son snapshots fechados; este archivo refleja el estado
   detiene, finals `x=197.8` al modelo); unit+paridad qjs/hermes verdes.
   Extensiones del canal (ADR-0087 §gestures/§bind/§cesm/§conflicts —
   implementadas y **verificadas en emulador x86_64 + Hermes,
-  2026-09-28**; unit+paridad 62/62 + APK verde): `dragFx`
+  2026-09-28, y en REDMI Note 15 Pro arm64 + Hermes, 2026-09-29**;
+  unit+paridad 62/62 + APK verde): `dragFx`
   gesture-worklet (OnTouchListener → `__drag_<id>_dx|dy|p` al contexto
   UI, fn(dx,dy,phase)) — la caja siguió el dedo y persistió, writes
   `s6` a ~60fps DURANTE busy-wait de 3s del JsThread; `rowFx` en
@@ -105,6 +106,10 @@ auditoría son snapshots fechados; este archivo refleja el estado
   muerte silenciosa de `kind:"bind"` en el tick (entrada sin `t0` →
   raw=NaN → removida como finished), y saturación de
   `parseElurColor` con `Double.toInt()` (ARGB>Int.MAX → blanco 50%).
+  En device físico (REDMI Note 15 Pro, arm64, MIUI gesture nav):
+  drag anclado al translate vigente (scratch-signal `dragOX/OY` +
+  eval síncrono de phase-1 — sin teleport al re-agarre), `s7` CESM
+  0.48→0.36 durante busy-wait, warn de conflicto en logcat.
   Detalle en `docs/propuestas/ui-worklet-capacidades-exclusivas.md`.
 - Nested-stack UX real (navdemo, 2026-09-28): push `/detail/42` sobre
   tabs-shell, hw-back pop, tab-switch Inbox↔Enviados.

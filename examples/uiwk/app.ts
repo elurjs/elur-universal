@@ -227,12 +227,6 @@ export function createUiwkApp() {
             backgroundColor: 0xffff8800,
             opacity: cesmFade,
         }}/>
-            <row style=${{
-            height: 26,
-            backgroundColor: 0xff7744cc,
-            translateY: headerY,
-        }}/>
-            ${list}
             <scroll-view style=${{ height: 60 }} @scroll=${onDemoScroll}>
                 <column style=${{ gap: 4 }}>
                     <text>aux-scroll: su región CESM alimenta el fade naranja</text>
@@ -242,6 +236,12 @@ export function createUiwkApp() {
                     <text>fin del aux-scroll</text>
                 </column>
             </scroll-view>
+            <row style=${{
+            height: 26,
+            backgroundColor: 0xff7744cc,
+            translateY: headerY,
+        }}/>
+            ${list}
         </column>
     `;
     // El nombre del handler scroll (h<N>) se recupera por identidad —
