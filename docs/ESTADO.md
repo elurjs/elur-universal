@@ -119,14 +119,16 @@ auditoría son snapshots fechados; este archivo refleja el estado
   arma un spring in-context (commit → done con la decisión en
   finals; snap-back → rearma); `swipeDismiss` es el helper
   declarativo sobre ese canal. **Verificado en emulador x86_64 +
-  Hermes**: seq mid-flight→`seq done` con la caja de vuelta en 0,
+  Hermes y en REDMI Note 15 Pro arm64 + Hermes (2026-09-29)**:
+  seq mid-flight→`seq done` con la caja de vuelta en 0,
   `repeat done` ×3, seq completada durante busy-wait de 3s del
-  JsThread (writes UI intercalados con busy start/end), drag corto
-  → snap-back a x=0, drag largo → caja fuera de pantalla +
-  `verde dismissed` por finals. Smoke del prelude en qjs 17/17 +
-  unit 36/36 + paridad 59/59 qjs+hermes. Único pendiente: umbral
-  de fling con dedo real en físico (`input swipe` no alcanza 800
-  lógicos/s).
+  JsThread (`s3=138.84` intercalado con busy start/end en físico),
+  drag corto → snap-back a x=0, drag largo → caja fuera de
+  pantalla + `verde dismissed` por finals, y **fling puro** —
+  swipes de 82-86 lógicos (< umbral 96) a >800 lógicas/s
+  comprometieron el dismiss por velocidad exclusivamente.
+  Smoke del prelude en qjs 17/17 + unit 36/36 + paridad 59/59
+  qjs+hermes.
   Detalle en `docs/propuestas/ui-worklet-capacidades-exclusivas.md`.
 - Nested-stack UX real (navdemo, 2026-09-28): push `/detail/42` sobre
   tabs-shell, hw-back pop, tab-switch Inbox↔Enviados.
