@@ -24,16 +24,28 @@ const parallax = worklet(
 );
 
 // dragFx: el canal táctil nativo conduce el translate de la caja verde
-// — sigue al dedo desde el contexto UI, sin despertar el JsThread
-// (dx/dy en unidades lógicas; phase 1=down, 2=move, 0=up).
+// — sigue al dedo desde el contexto UI, sin despertar el JsThread.
+// El canal entrega delta crudo POR GESTO (dx/dy lógicas desde el down;
+// phase 1=down, 2=move, 0=up — ADR-0087 §gestures): componer sobre el
+// translate vigente es decisión del worklet. dragOX/dragOY son signals
+// declaradas sin binds — scratch persistente entre evals (patrón
+// shared-value): en phase=1 anclan el translate actual para que el
+// gesto no teleporte la caja a su posición de layout.
 const dragX = signal(0);
 const dragY = signal(0);
+const dragOX = signal(0);
+const dragOY = signal(0);
 const drag = worklet(
-    (dx: number, dy: number, _p: number) => {
-        dragX.value = dx;
-        dragY.value = dy;
+    (dx: number, dy: number, p: number) => {
+        if (p === 1) {
+            dragOX.value = dragX.value;
+            dragOY.value = dragY.value;
+            return;
+        }
+        dragX.value = dragOX.value + dx;
+        dragY.value = dragOY.value + dy;
     },
-    { signals: { dragX, dragY } },
+    { signals: { dragX, dragY, dragOX, dragOY } },
 );
 
 const items = signal(

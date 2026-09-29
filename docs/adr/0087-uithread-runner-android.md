@@ -154,6 +154,13 @@ despachar cada move al JsThread.
   `__drag_<viewId>_dx`, `_dy` (delta en unidades lógicas desde el down)
   y `_p` (fase 1=down / 2=move / 0=up/cancel) — via `nativeSetSignal`,
   cuyo retorno dirty postea el frame. La fn recibe `(dx, dy, p)`.
+- **La fase down evalúa síncrona** (`tick()` directo en `ACTION_DOWN`):
+  MOVEs se coalescen por frame pero el down no puede perderse — es el
+  evento donde el worklet ancla estado del gesto (p.ej. snapshot del
+  translate vigente para arrastre libre; `x = ox + dx` con `ox` en una
+  signal declarada sin binds — scratch persistente entre evals). Sin
+  esta garantía, un DOWN+MOVE dentro del mismo frame evaluaría solo
+  con phase=2 y el anchor nunca ocurriría.
 - `cancel`/`reset` retiran el listener (`detachDrag` por specId→viewId)
   — un worklet muerto no deja canal táctil adjunto.
 - El prelude comparte el mapa `__uiwkExtSubs` con scroll (subs por

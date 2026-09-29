@@ -180,6 +180,10 @@ object ElurUiWorklet {
                     downX = ev.rawX
                     downY = ev.rawY
                     feedDrag(viewId, 0.0, 0.0, 1.0)
+                    // Eval síncrono de la fase down: si el primer MOVE
+                    // coalesciera en el mismo frame el worklet perdería
+                    // el evento de ancla del gesto (ADR-0087 §gestures).
+                    tick(System.nanoTime() / 1_000_000.0)
                 }
                 android.view.MotionEvent.ACTION_MOVE ->
                         feedDrag(
