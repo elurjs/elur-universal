@@ -213,14 +213,15 @@ export function createUiwkApp() {
             translateY: dragY,
         }} dragFx=${drag}/>
             <row style=${{ gap: 8 }}>
-                <button @press=${startAnim}><text>Animar</text></button>
-                <button @press=${blockJs}><text>Bloquear JS</text></button>
-                <button @press=${startSpring}><text>Spring</text></button>
-                <button @press=${stopAnim}><text>Cancelar</text></button>
+                <button @press=${startAnim} style=${{ height: 40, fontSize: 13 }}><text>Animar azul</text></button>
+                <button @press=${startSpring} style=${{ height: 40, fontSize: 13 }}><text>Spring azul</text></button>
+                <button @press=${stopAnim} style=${{ height: 40, fontSize: 13 }}><text>Parar</text></button>
             </row>
             <row style=${{ gap: 8 }}>
-                <button @press=${startConflict}><text>Conflicto</text></button>
+                <button @press=${blockJs} style=${{ height: 40, fontSize: 13 }}><text>Bloquear JS 3s</text></button>
+                <button @press=${startConflict} style=${{ height: 40, fontSize: 13 }}><text>Conflicto (logcat)</text></button>
             </row>
+            <text style=${{ fontSize: 11, color: 0xff556677 }}>Bloquear JS congela "ticks" (JsThread) — los worklets siguen. Conflicto lanza un 2º worklet sobre x sin cancelar → warn en logcat.</text>
             <text>cesm=${cesmInfo}</text>
             <row style=${{
             width: 120, height: 22,
