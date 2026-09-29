@@ -14,8 +14,10 @@ const headerY = signal(0);
 const ticks = signal(0);
 const status = signal("idle");
 
-// scrollFx: el offset del RecyclerView conduce el translateY del header
-// — parallax directo desde el contexto UI, sin despertar el JsThread.
+// scrollFx: el offset del RecyclerView conduce el translateY de la
+// franja parallax — directo desde el contexto UI, sin despertar el
+// JsThread. La franja es un target dedicado: la caja azul pertenece
+// solo al worklet `drive`.
 const parallax = worklet(
     (y: number) => {
         headerY.value = -y * 0.35;
@@ -57,7 +59,7 @@ const items = signal(
 // JsThread ni esperar frame. `row` es el proxy compositor del itemView.
 const rowFx = worklet(
     (pos: number, row: { translateX: number }) => {
-        row.translateX = (pos % 2) * 28;
+        row.translateX = (pos % 2) * 10;
     },
     {},
 );
@@ -95,9 +97,33 @@ const onDemoScroll = (e?: unknown) => {
 
 const rowT = {
     type: "row" as const,
-    style: { padding: 12, backgroundColor: 0xffeef3f8 },
-    children: [{ type: "text" as const, text: { binding: { kind: "signal" as const, signal: "t" }, initial: "" } }],
+    style: {
+        alignItems: "center",
+        paddingLeft: 14,
+        paddingRight: 14,
+        backgroundColor: 0xffffffff,
+    },
+    children: [
+        {
+            type: "text" as const,
+            text: { binding: { kind: "signal" as const, signal: "t" }, initial: "" },
+            style: { fontSize: 15, color: 0xff22394e },
+        },
+    ],
 };
+
+// El RecyclerView nativo ES el scroller (ADR-0087 §bind): anidarlo en
+// un scroll-view del árbol duplica el scrolling y deforma la lista.
+// flexGrow en el propio nodo lista le da el espacio restante.
+const list = repeat({
+    items, key: (it) => it.k,
+    template: rowT,
+    materialization: "host",
+    virtual: { rowHeight: 44 },
+    scrollFx: parallax,
+    rowFx,
+});
+list.style = { flexGrow: 1 };
 
 const drive = worklet(
     (t: number) => {
@@ -170,7 +196,7 @@ const startSpring = () => {
 
 export function createUiwkApp() {
     const doc = ui`
-        <column style=${{ gap: 10, padding: 16, flex: 1 }}>
+        <column style=${{ gap: 6, padding: 12, flex: 1 }}>
             <text style=${{ fontSize: 18 }}>UIThreadRunner R6.2 + scroll</text>
             <text>x=${computed(() => Math.round(x.value * 10) / 10)}</text>
             <text>ticks=${ticks}</text>
@@ -179,7 +205,6 @@ export function createUiwkApp() {
             width: 60, height: 60,
             backgroundColor: 0xff3366cc,
             translateX: x,
-            translateY: headerY,
         }}/>
             <row style=${{
             width: 60, height: 60,
@@ -202,17 +227,13 @@ export function createUiwkApp() {
             backgroundColor: 0xffff8800,
             opacity: cesmFade,
         }}/>
-            <scroll-view style=${{ flexGrow: 1 }}>
-                ${repeat({
-            items, key: (it) => it.k,
-            template: rowT,
-            materialization: "host",
-            virtual: { rowHeight: 44 },
-            scrollFx: parallax,
-            rowFx,
-        })}
-            </scroll-view>
-            <scroll-view style=${{ height: 90 }} @scroll=${onDemoScroll}>
+            <row style=${{
+            height: 26,
+            backgroundColor: 0xff7744cc,
+            translateY: headerY,
+        }}/>
+            ${list}
+            <scroll-view style=${{ height: 60 }} @scroll=${onDemoScroll}>
                 <column style=${{ gap: 4 }}>
                     <text>aux-scroll: su región CESM alimenta el fade naranja</text>
                     <text>contenido largo para scrollear ···················</text>
