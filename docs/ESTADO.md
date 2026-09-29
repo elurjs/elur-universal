@@ -4,7 +4,7 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-09-28 (post b788798).
+Última actualización: 2026-09-29 (ADR-0089: kind:"seq" + settle de drag).
 
 ## Versiones de contrato vigentes
 
@@ -110,6 +110,23 @@ auditoría son snapshots fechados; este archivo refleja el estado
   drag anclado al translate vigente (scratch-signal `dragOX/OY` +
   eval síncrono de phase-1 — sin teleport al re-agarre), `s7` CESM
   0.48→0.36 durante busy-wait, warn de conflicto en logcat.
+  Composición (ADR-0089, 2026-09-29): `kind:"seq"` —
+  `withSequence`/`withRepeat` corren los tramos en serie dentro del
+  contexto UI (drivers de tramo compartidos `__uiwkStepTiming/
+  __uiwkStepSpring`, claims = unión de binds); settle post-release
+  de drag — `VelocityTracker` alimenta `__drag_<id>_vx|_vy`, el
+  worklet decide en `p=0` y `release{drive,target,commit,spring}`
+  arma un spring in-context (commit → done con la decisión en
+  finals; snap-back → rearma); `swipeDismiss` es el helper
+  declarativo sobre ese canal. **Verificado en emulador x86_64 +
+  Hermes**: seq mid-flight→`seq done` con la caja de vuelta en 0,
+  `repeat done` ×3, seq completada durante busy-wait de 3s del
+  JsThread (writes UI intercalados con busy start/end), drag corto
+  → snap-back a x=0, drag largo → caja fuera de pantalla +
+  `verde dismissed` por finals. Smoke del prelude en qjs 17/17 +
+  unit 36/36 + paridad 59/59 qjs+hermes. Único pendiente: umbral
+  de fling con dedo real en físico (`input swipe` no alcanza 800
+  lógicos/s).
   Detalle en `docs/propuestas/ui-worklet-capacidades-exclusivas.md`.
 - Nested-stack UX real (navdemo, 2026-09-28): push `/detail/42` sobre
   tabs-shell, hw-back pop, tab-switch Inbox↔Enviados.

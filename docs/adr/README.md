@@ -87,3 +87,5 @@ maestro §A.3.1.
 | ADR-0085 | Medición agrupada en main: collect → drain → re-dirty | Aceptado (implementado) |
 | ADR-0086 | Matriz de capacidades de props y eventos + modo estricto | Aceptado (implementado) |
 | ADR-0087 | UIThreadRunner: segundo contexto QuickJS en el hilo de UI | Aceptado (implementado) |
+| ADR-0088 | Extracción estática de `worklet.src` en build (`__src`) | Aceptado (implementado) |
+| ADR-0089 | Composición de animaciones (`kind:"seq"`) y settle post-release de drag | Aceptado (implementado) |

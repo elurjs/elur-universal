@@ -471,3 +471,195 @@ describe("cesm en specs (ADR-0087 §cesm)", () => {
         expect(seen).toBe(0);                      // neutra — no crash
     });
 });
+
+describe("composición seq (ADR-0089 §sequence)", () => {
+    it("sequence() → UN spec kind:seq con steps serializados y unión de binds", async () => {
+        const s1 = signal(0);
+        registerSignalName(s1, "sQ1");
+        const s2 = signal(0);
+        registerSignalName(s2, "sQ2");
+        uiBindAdd("sQ1", 10, "translateX");
+        uiBindAdd("sQ2", 10, "opacity");
+        const wk = worklet((t) => { s1.value = t; }, { signals: { s1 } });
+        const { bridge, started } = fakeBridge();
+        const runner = createUiThreadRunner(bridge, manualFallback().runner);
+        const h = runner.sequence!([
+            { kind: "animate", wk, timing: { duration: 100 } },
+            { kind: "spring", signal: s2, to: 0.5, config: { stiffness: 99 } },
+        ], 2);
+        expect(started.length).toBe(1);
+        const spec = JSON.parse(started[0]);
+        expect(spec.kind).toBe("seq");
+        expect(spec.iterations).toBe(2);
+        expect(spec.steps.length).toBe(2);
+        expect(spec.steps[0].kind).toBe("animate");
+        expect(spec.steps[0].capture).toEqual({ s1: "sQ1" });
+        expect(spec.steps[0].timing).toEqual({ duration: 100 });
+        expect(spec.steps[1].kind).toBe("spring");
+        expect(spec.steps[1].name).toBe("sQ2");
+        expect(spec.steps[1].spring.to).toBe(0.5);
+        expect(spec.steps[1].spring.stiffness).toBe(99);
+        // La unión de binds viaja en el spec — los claims cubren ambos
+        expect(spec.binds).toEqual({
+            sQ1: [[10, "translateX"]],
+            sQ2: [[10, "opacity"]],
+        });
+        expect(spec.values.sQ1).toBe(0);
+        expect(spec.values.sQ2).toBe(0);
+        runner.onResult({
+            id: spec.id, status: "done",
+            finals: { sQ1: 0.9, sQ2: 0.5 },
+        });
+        await expect(h.finished).resolves.toBeUndefined();
+        expect(s1.value).toBe(0.9);              // finals de TODAS las signals
+        expect(s2.value).toBe(0.5);
+        uiBindDropNode(10);
+    });
+
+    it("sequence() cancela como unidad — un solo uiWorkletCancel", async () => {
+        const s = signal(0);
+        registerSignalName(s, "sQ3");
+        uiBindAdd("sQ3", 11, "translateX");
+        const wk = worklet((t) => { s.value = t; }, { signals: { s } });
+        const { bridge, started, cancelled } = fakeBridge();
+        const runner = createUiThreadRunner(bridge, manualFallback().runner);
+        const h = runner.sequence!([
+            { kind: "animate", wk, timing: { duration: 100 } },
+            { kind: "animate", wk, timing: { duration: 100 } },
+        ]);
+        const id = JSON.parse(started[0]).id as string;
+        h.cancel();
+        expect(cancelled).toEqual([id]);
+        await expect(h.finished).rejects.toThrow("cancelled");
+        runner.onResult({ id, status: "cancelled", finals: { sQ3: 0.3 } });
+        expect(s.value).toBe(0.3);
+        uiBindDropNode(11);
+    });
+
+    it("sequence sin binds compositor → encadenamiento JS en el fallback", async () => {
+        const s = signal(0);
+        const wk = worklet((t) => { s.value = t; }, { signals: { s } });
+        const { bridge, started } = fakeBridge();
+        const fb = manualFallback();
+        const runner = createUiThreadRunner(bridge, fb.runner);
+        const h = runner.sequence!([
+            { kind: "animate", wk, timing: { duration: 100, easing: "linear" } },
+            { kind: "animate", wk, timing: { duration: 100, easing: "linear" } },
+        ]);
+        expect(started.length).toBe(0);          // nada cruzó como seq
+        fb.fire(0); fb.fire(100);
+        await Promise.resolve();
+        fb.fire(150); fb.fire(250);
+        await expect(h.finished).resolves.toBeUndefined();
+    });
+
+    it("un conflicto con un spec vivo lo clama la seq por su unión", () => {
+        const s1 = signal(0); registerSignalName(s1, "sQ4");
+        const s2 = signal(0); registerSignalName(s2, "sQ5");
+        uiBindAdd("sQ4", 20, "translateX");
+        uiBindAdd("sQ5", 20, "translateX");
+        const wk1 = worklet((t) => { s1.value = t; }, { signals: { s1 } });
+        const wk2 = worklet((t) => { s2.value = t; }, { signals: { s2 } });
+        const warns: string[] = [];
+        const origWarn = console.warn;
+        console.warn = (m: unknown) => { warns.push(String(m)); };
+        try {
+            const { bridge, started } = fakeBridge();
+            const runner = createUiThreadRunner(bridge, manualFallback().runner);
+            runner.sequence!([{ kind: "animate", wk: wk1 }])
+                .finished.catch(() => { });
+            // Un animate posterior sobre el mismo (viewId,key) conflicta
+            // contra la seq — claim activo de la unión.
+            runner.animate(wk2).finished.catch(() => { });
+            expect(started.length).toBe(2);
+            expect(warns.filter((w) => w.includes("conflicto compositor")).length).toBe(1);
+            runner.dispose();
+        } finally {
+            console.warn = origWarn;
+            uiBindDropNode(20);
+        }
+    });
+});
+
+describe("drag release-settle (ADR-0089 §gestures)", () => {
+    it("worklet con release → spec.release con nombres locales + spring", () => {
+        const pos = signal(0);
+        registerSignalName(pos, "sR1");
+        uiBindAdd("sR1", 30, "translateX");
+        const anch = signal(0);
+        const to = signal(0);
+        const gone = signal(0);
+        const wk = worklet(
+            (dx, _dy, p) => {
+                if (p === 1) { anch.value = pos.value; return; }
+                pos.value = anch.value + dx;
+            },
+            {
+                signals: { pos, anch, gone, to },
+                release: {
+                    drive: "pos", target: "to", commit: "gone",
+                    spring: { stiffness: 140, damping: 16 },
+                },
+            },
+        );
+        const { bridge, started } = fakeBridge();
+        const runner = createUiThreadRunner(bridge, manualFallback().runner);
+        uiGestureAdd(70, wk);
+        expect(started.length).toBe(1);
+        const spec = JSON.parse(started[0]);
+        expect(spec.kind).toBe("drag");
+        expect(spec.release).toEqual({
+            drive: "pos", target: "to", commit: "gone",
+            spring: { stiffness: 140, damping: 16 },
+        });
+        expect(spec.capture).toEqual({
+            pos: "sR1", anch: "anch", gone: "gone", to: "to",
+        });
+        uiGestureDrop(70);
+        runner.dispose();
+        uiBindDropNode(30);
+    });
+
+    it("swipeDismiss construye el worklet: signals + release + src con umbrales", async () => {
+        const { swipeDismiss } =
+            await import("../../src/animations/gestureWorklets");
+        const pos = signal(0);
+        registerSignalName(pos, "sR2");
+        uiBindAdd("sR2", 31, "translateX");
+        const gone = signal(0);
+        let dismissed = 0;
+        const wk = swipeDismiss({
+            signal: pos, dismissed: gone,
+            threshold: 80, offscreen: 300, fling: 500,
+            spring: { stiffness: 150 },
+            onDismiss: () => { dismissed++; },
+        });
+        expect(Object.keys(wk.signals).sort())
+            .toEqual(["anch", "gone", "pos", "to"]);
+        expect(wk.release).toEqual({
+            drive: "pos", target: "to", commit: "gone",
+            spring: { stiffness: 150 },
+        });
+        expect(wk.src).toContain("80");
+        expect(wk.src).toContain("300");
+        expect(wk.src).toContain("500");
+        expect(wk.src).toContain("anch.value");
+        // El spec drag que emite el runner lleva el release
+        const { bridge, started } = fakeBridge();
+        const runner = createUiThreadRunner(bridge, manualFallback().runner);
+        uiGestureAdd(71, wk);
+        const spec = JSON.parse(started[0]);
+        expect(spec.release.drive).toBe("pos");
+        // finals con gone=1 → applyFinals escribe dismissed → watch → onDismiss
+        runner.onResult({
+            id: spec.id, status: "done",
+            finals: { sR2: 300, gone: 1 },
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(dismissed).toBe(1);
+        uiGestureDrop(71);
+        runner.dispose();
+        uiBindDropNode(31);
+    });
+});

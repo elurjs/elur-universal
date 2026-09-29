@@ -343,6 +343,90 @@ fallback.animate(wkNe, { duration: 50 });
 pump(0); pump(25);
 assert(seenCe === 0, "bag CESM en MainThreadRunner: región neutra get()=0");
 
+// ── sequence (ADR-0089 §sequence): spec kind:"seq" — la composición
+// entera cruza una vez; cada tramo animate lleva su propio capture ──
+var q1 = signal(0);
+var resQ1 = ui(["<text style=", ">q1</text>"], { translateX: q1 });
+createReconciler({
+    ir: resQ1.document, signals: resQ1.signals, emit: function () { },
+});
+var nQ1 = Object.keys(resQ1.signals)[0];
+var q2 = signal(0);
+var resQ2 = ui(["<text style=", ">q2</text>"], { opacity: q2 });
+createReconciler({
+    ir: resQ2.document, signals: resQ2.signals, emit: function () { },
+});
+var nQ2 = Object.keys(resQ2.signals)[0];
+var hSeq = runner.sequence([
+    {
+        kind: "animate",
+        wk: worklet(function (t) { a.value = t; }, { signals: { a: q1 } }),
+        timing: { duration: 50 },
+    },
+    { kind: "spring", signal: q2, to: 0.7, config: { damping: 9 } },
+], 2);
+var specQ = JSON.parse(started[started.length - 1]);
+assert(specQ.kind === "seq", "spec kind:seq");
+assert(specQ.iterations === 2, "seq.iterations");
+assert(specQ.steps.length === 2, "dos steps");
+assert(specQ.steps[0].kind === "animate" &&
+    specQ.steps[0].capture.a === nQ1, "step0 capture propio");
+assert(specQ.steps[1].kind === "spring" &&
+    specQ.steps[1].name === nQ2, "step1 spring por nombre global");
+assert(specQ.binds[nQ1] !== undefined && specQ.binds[nQ2] !== undefined,
+    "unión de binds en el spec");
+hSeq.finished.then(function () { }, function () { });
+runner.onResult({ id: specQ.id, status: "done", finals: {} });
+
+// ── release-settle (ADR-0089 §gestures): spec.release con nombres
+// locales + feed con velocidad (vx/vy) ──
+var relPos = signal(0);
+var resR = ui(["<text style=", ">r</text>"], { translateX: relPos });
+createReconciler({
+    ir: resR.document, signals: resR.signals, emit: function () { },
+});
+var nR = Object.keys(resR.signals)[0];
+var relT = signal(0);
+var relG = signal(0);
+var relWk = worklet(
+    function (dx, dy, p, vx, vy) { pos.value = dx + vx * 0; },
+    {
+        signals: { pos: relPos, to: relT, gone: relG },
+        release: {
+            drive: "pos", target: "to", commit: "gone",
+            spring: { stiffness: 140 },
+        },
+    },
+);
+uiGestureAdd(57, relWk);
+var specDR = JSON.parse(started[started.length - 1]);
+assert(specDR.kind === "drag" && specDR.drag === 57, "spec kind:drag");
+assert(specDR.release.drive === "pos" &&
+    specDR.release.target === "to" &&
+    specDR.release.commit === "gone", "release con nombres locales");
+assert(specDR.release.spring.stiffness === 140, "spring del release");
+uiGestureDrop(57);
+
+// swipeDismiss (ADR-0089 §gestures): worklet compuesto — src con las
+// constantes horneadas + release armado + scratch internas ──
+var dmX = signal(0);
+var resDM = ui(["<text style=", ">dm</text>"], { translateX: dmX });
+createReconciler({
+    ir: resDM.document, signals: resDM.signals, emit: function () { },
+});
+var dmGone = signal(0);
+var dmWk = swipeDismiss({
+    signal: dmX, dismissed: dmGone, threshold: 50, offscreen: 300,
+});
+uiGestureAdd(58, dmWk);
+var specDM = JSON.parse(started[started.length - 1]);
+assert(specDM.kind === "drag", "swipeDismiss emite kind:drag");
+assert(specDM.release.drive === "pos" &&
+    specDM.release.commit === "gone", "swipeDismiss release armado");
+assert(specDM.src.indexOf("50") >= 0 && specDM.src.indexOf("300") >= 0,
+    "umbrales horneados en el src (closure no disponible en remoto)");
+uiGestureDrop(58);
+
 // ── dispose: reset nativo + pending rechazados ──
 var s4 = signal(0);
 var res4 = ui(["<text style=", ">y</text>"], { rotate: s4 });

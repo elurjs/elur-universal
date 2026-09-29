@@ -276,6 +276,50 @@ var __uiwkRemove = function(idx) {
   return e;
 };
 
+// Drivers de tramo compartidos (ADR-0089): los usan las entradas
+// top-level (animate/spring), los steps de kind:"seq" y el settle
+// post-release de kind:"drag". Devuelven true cuando el tramo agotó
+// su trabajo; una excepción del fn la maneja el caller como cancel.
+var __uiwkStepTiming = function(st, now, regions) {
+  if (st.t0 < 0) st.t0 = now;
+  var el = now - st.t0 - st.delay;
+  if (el < 0) return false;
+  var raw = Math.min(1, el / st.duration);
+  var flip = st.direction === "reverse" ||
+    ((st.direction === "alternate" || st.direction === "alternate-reverse") && st.iter % 2 === 1);
+  var p = st.direction === "alternate-reverse" ? 1 - raw : raw;
+  st.fn(st.ease(flip ? 1 - p : p), regions);
+  if (!(raw < 1)) {
+    if (st.iterations === -1 || st.iter + 1 < st.iterations) {
+      st.iter++;
+      st.t0 = now;
+    } else {
+      return true;
+    }
+  }
+  return false;
+};
+var __uiwkStepSpring = function(st, now) {
+  // Seeding perezoso: x/v arrancan del valor real al primer tick del
+  // tramo — en seq el spring parte donde lo dejó el tramo anterior y
+  // en settle post-release parte del translate al soltar.
+  if (st.lastT < 0) { st.lastT = now; st.x = __uiwkGet(st.name); st.v = st.v0 || 0; return false; }
+  var dtms = now - st.lastT;
+  st.lastT = now;
+  if (dtms <= 0) return false;
+  var dt = Math.min(dtms / 1000, 0.064);
+  var f = -st.k * (st.x - st.to) - st.c * st.v;
+  st.v += (f / st.m) * dt;
+  st.x += st.v * dt;
+  var settled = Math.abs(st.x - st.to) < st.eps && Math.abs(st.v) < st.eps;
+  __uiwkSet(st.name, settled ? st.to : st.x);
+  return settled;
+};
+var __uiwkCompileFn = function(src, locals) {
+  return eval("(function(){" + (locals.length ? "var " + locals.join(",") + ";" : "") +
+              "return (" + src + ");})()");
+};
+
 this.__uiwkRegister = function(specJson) {
   var s;
   try { s = JSON.parse(specJson); } catch (e) { return JSON.stringify({ok:false}); }
@@ -306,15 +350,63 @@ this.__uiwkRegister = function(specJson) {
     var sp = s.spring || {};
     nm = caps[0].name;
     __uiwkActive[s.id] = {
-      id: s.id, kind: "spring", caps: caps,
-      x: (s.values && s.values[nm] !== undefined) ? s.values[nm] : 0,
-      v: sp.velocity || 0,
+      id: s.id, kind: "spring", caps: caps, name: nm,
+      v0: sp.velocity || 0,
       to: sp.to === undefined ? 0 : sp.to,
       k: sp.stiffness === undefined ? 170 : sp.stiffness,
       c: sp.damping === undefined ? 20 : sp.damping,
       m: sp.mass === undefined ? 1 : sp.mass,
       eps: sp.epsilon === undefined ? 0.01 : sp.epsilon,
-      lastT: -1
+      lastT: -1, x: 0, v: 0
+    };
+    __uiwkOrder.push(s.id);
+    return JSON.stringify({ok:true});
+  }
+  // kind:"seq" (ADR-0089 §sequence) — composición serial en contexto:
+  // cada tramo animate compila su src con SU capture (los locales son
+  // por worklet — el mismo local puede apuntar a signals distintas en
+  // tramos distintos); cada tramo spring referencia la signal por su
+  // nombre global. Al agotar la lista `iterations` reinicia al paso 0.
+  if (s.kind === "seq" && s.steps && s.steps.length > 0) {
+    var steps = [];
+    var bad = false;
+    for (i = 0; i < s.steps.length; i++) {
+      var sst = s.steps[i];
+      if (sst.kind === "spring") {
+        var sp2 = sst.spring || {};
+        steps.push({
+          kind: "spring", name: sst.name,
+          v0: sp2.velocity || 0,
+          to: sp2.to === undefined ? 0 : sp2.to,
+          k: sp2.stiffness === undefined ? 170 : sp2.stiffness,
+          c: sp2.damping === undefined ? 20 : sp2.damping,
+          m: sp2.mass === undefined ? 1 : sp2.mass,
+          eps: sp2.epsilon === undefined ? 0.01 : sp2.epsilon,
+          lastT: -1, x: 0, v: 0
+        });
+      } else {
+        var slocals = [];
+        for (var lname in (sst.capture || {}))
+          slocals.push(lname + "=__uiwkProxy(" + JSON.stringify(sst.capture[lname]) + ")");
+        var fn2;
+        try { fn2 = __uiwkCompileFn(sst.src, slocals); } catch (e2) { bad = true; break; }
+        if (typeof fn2 !== "function") { bad = true; break; }
+        var tm2 = sst.timing || {};
+        steps.push({
+          kind: "animate", fn: fn2, t0: -1, iter: 0,
+          duration: tm2.duration === undefined ? 300 : tm2.duration,
+          delay: tm2.delay || 0,
+          iterations: tm2.iterations === undefined ? 1 : tm2.iterations,
+          direction: tm2.direction || "normal",
+          ease: __uiwkEASE[tm2.easing || "ease-out"] || __uiwkEASE["ease-out"]
+        });
+      }
+    }
+    if (bad) return JSON.stringify({ok:false});
+    __uiwkActive[s.id] = {
+      id: s.id, kind: "seq", caps: caps, regions: regions,
+      steps: steps, cur: 0, iter: 0,
+      iterations: s.iterations === undefined ? 1 : s.iterations
     };
     __uiwkOrder.push(s.id);
     return JSON.stringify({ok:true});
@@ -340,15 +432,40 @@ this.__uiwkRegister = function(specJson) {
     return JSON.stringify({ok:true});
   }
   // kind:"drag" — driver por gesto: el OnTouchListener nativo del view
-  // `s.drag` alimenta "__drag_<id>_dx|_dy|_p" (delta lógico desde el
-  // down + fase 1=down/2=move/0=up). La fn recibe (dx, dy, phase).
+  // `s.drag` alimenta "__drag_<id>_dx|_dy|_p|_vx|_vy" (delta lógico
+  // desde el down, fase 1=down/2=move/0=up y velocidad en lógicas/s al
+  // soltar). La fn recibe (dx, dy, phase, vx, vy). `release` (ADR-0089
+  // §gestures) arma el settle: un spring in-context sobre la signal
+  // `drive` hacia el valor que el worklet dejó en `target` al evaluar
+  // la fase 0 — `commit` ≠0 → done (finals al modelo), 0 → rearma.
   if (s.kind === "drag" && s.drag !== undefined) {
     var dn = "__drag_" + s.drag;
     var de = {
       id: s.id, kind: "drag", fn: fn, caps: caps, regions: regions,
       dx: dn + "_dx", dy: dn + "_dy", dp: dn + "_p",
-      exts: [dn + "_dx", dn + "_dy", dn + "_p"], dirty: false
+      vx: dn + "_vx", vy: dn + "_vy",
+      exts: [dn + "_dx", dn + "_dy", dn + "_p", dn + "_vx", dn + "_vy"],
+      dirty: false, settle: null, relCommit: false
     };
+    var rl = s.release;
+    if (rl) {
+      var rsp = rl.spring || {};
+      var relDrive = s.capture[rl.drive];
+      var relTarget = s.capture[rl.target];
+      if (relDrive && relTarget) {
+        de.rel = {
+          target: relTarget,
+          commit: rl.commit ? s.capture[rl.commit] : null,
+          spring: {
+            name: relDrive, v0: 0, to: 0, lastT: -1, x: 0, v: 0,
+            k: rsp.stiffness === undefined ? 170 : rsp.stiffness,
+            c: rsp.damping === undefined ? 20 : rsp.damping,
+            m: rsp.mass === undefined ? 1 : rsp.mass,
+            eps: rsp.epsilon === undefined ? 0.01 : rsp.epsilon
+          }
+        };
+      }
+    }
     __uiwkActive[s.id] = de;
     __uiwkOrder.push(s.id);
     __uiwkExtSub(de);
@@ -393,49 +510,85 @@ this.__uiwkTick = function(now) {
     // solo cuando alguna cambió (dirty). Una excepción lo retira como
     // cancelled — igual que los animate (el contexto es compartido; un
     // worklet no congela a los demás).
-    if (e.kind === "scroll" || e.kind === "drag") {
+    if (e.kind === "scroll") {
       if (!e.dirty) continue;
       e.dirty = false;
-      try {
-        if (e.kind === "scroll") e.fn(__uiwkGet(e.scroll) || 0, e.regions);
-        else e.fn(__uiwkGet(e.dx) || 0, __uiwkGet(e.dy) || 0, __uiwkGet(e.dp) || 0, e.regions);
-      }
+      try { e.fn(__uiwkGet(e.scroll) || 0, e.regions); }
       catch (es) { can.push(__uiwkFinals(__uiwkRemove(i))); }
+      continue;
+    }
+    if (e.kind === "drag") {
+      if (e.dirty) {
+        e.dirty = false;
+        var dp = __uiwkGet(e.dp) || 0;
+        try {
+          e.fn(__uiwkGet(e.dx) || 0, __uiwkGet(e.dy) || 0, dp,
+               __uiwkGet(e.vx) || 0, __uiwkGet(e.vy) || 0, e.regions);
+        }
+        catch (es) { can.push(__uiwkFinals(__uiwkRemove(i))); continue; }
+        // ADR-0089 §gestures — release-settle: al soltar, un spec con
+        // `release` arma un spring sobre `drive` hacia el destino que
+        // el worklet escribió en `target`. Un gesto nuevo (dirty con
+        // p≠0) interrumpe el settle y devuelve el control al feed.
+        if (dp === 0 && e.rel) {
+          e.rel.spring.to = __uiwkGet(e.rel.target);
+          e.rel.spring.lastT = -1;
+          e.settle = e.rel.spring;
+          e.relCommit = e.rel.commit ? __uiwkGet(e.rel.commit) !== 0 : false;
+        } else {
+          e.settle = null;
+        }
+      } else if (e.settle) {
+        var sdone;
+        try { sdone = __uiwkStepSpring(e.settle, now); }
+        catch (es2) { can.push(__uiwkFinals(__uiwkRemove(i))); continue; }
+        if (sdone) {
+          var com = e.relCommit;
+          e.settle = null;
+          // commit → done: los finals llevan la decisión al modelo
+          // (onDismiss). Snap-back → el worklet rearma para el próximo
+          // gesto, sin emitir done.
+          if (com) fin.push(__uiwkFinals(__uiwkRemove(i)));
+        }
+      }
       continue;
     }
     // Física del resorte — espejo de runner.ts spring(): dt del frame
     // real con clamp 64ms, semi-implicit Euler, reposo clava `to`.
     if (e.kind === "spring") {
-      if (e.lastT < 0) { e.lastT = now; continue; }
-      var dtms = now - e.lastT;
-      e.lastT = now;
-      if (dtms <= 0) continue;
-      var dt = Math.min(dtms / 1000, 0.064);
-      var f = -e.k * (e.x - e.to) - e.c * e.v;
-      e.v += (f / e.m) * dt;
-      e.x += e.v * dt;
-      var settled = Math.abs(e.x - e.to) < e.eps && Math.abs(e.v) < e.eps;
-      __uiwkSet(e.caps[0].name, settled ? e.to : e.x);
-      if (settled) fin.push(__uiwkFinals(__uiwkRemove(i)));
+      var ssp;
+      try { ssp = __uiwkStepSpring(e, now); }
+      catch (es3) { can.push(__uiwkFinals(__uiwkRemove(i))); continue; }
+      if (ssp) fin.push(__uiwkFinals(__uiwkRemove(i)));
       continue;
     }
-    if (e.t0 < 0) e.t0 = now;
-    var el = now - e.t0 - e.delay;
-    if (el < 0) continue;
-    var raw = Math.min(1, el / e.duration);
-    var flip = e.direction === "reverse" ||
-      ((e.direction === "alternate" || e.direction === "alternate-reverse") && e.iter % 2 === 1);
-    var p = e.direction === "alternate-reverse" ? 1 - raw : raw;
-    try { e.fn(e.ease(flip ? 1 - p : p), e.regions); }
-    catch (err) { can.push(__uiwkFinals(__uiwkRemove(i))); continue; }
-    if (!(raw < 1)) {
-      if (e.iterations === -1 || e.iter + 1 < e.iterations) {
-        e.iter++;
-        e.t0 = now;
-      } else {
-        fin.push(__uiwkFinals(__uiwkRemove(i)));
+    // kind:"seq" — tramo vigente hasta que termina; reset del estado del
+    // tramo al avanzar para que una iteración lo re-corra limpio.
+    if (e.kind === "seq") {
+      var st = e.steps[e.cur];
+      var stDone;
+      try {
+        stDone = st.kind === "spring" ? __uiwkStepSpring(st, now)
+                                      : __uiwkStepTiming(st, now, e.regions);
       }
+      catch (es4) { can.push(__uiwkFinals(__uiwkRemove(i))); continue; }
+      if (stDone) {
+        st.t0 = -1; st.iter = 0; st.lastT = -1;
+        e.cur++;
+        if (e.cur >= e.steps.length) {
+          e.cur = 0;
+          e.iter++;
+          if (e.iterations !== -1 && e.iter >= e.iterations) {
+            fin.push(__uiwkFinals(__uiwkRemove(i)));
+          }
+        }
+      }
+      continue;
     }
+    try {
+      if (__uiwkStepTiming(e, now, e.regions)) fin.push(__uiwkFinals(__uiwkRemove(i)));
+    }
+    catch (err) { can.push(__uiwkFinals(__uiwkRemove(i))); }
   }
   return JSON.stringify({ finished: fin, cancelled: can });
 };
@@ -466,7 +619,9 @@ this.__uiwkHasActive = function() {
     var e = __uiwkActive[__uiwkOrder[i]];
     if (!e) continue;
     if (e.kind === "bind") continue;   // síncrono por bind — no frame-driven
-    if (!e.exts || e.dirty) return true;
+    // settle post-release (ADR-0089): el drag no depende ya del feed —
+    // el spring corre por frame hasta asentar.
+    if (!e.exts || e.dirty || e.settle) return true;
   }
   return false;
 };

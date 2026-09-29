@@ -31,10 +31,36 @@ export type WorkletTiming = {
 export type RegionReader = Pick<SharedRegion, "get" | "readAll" | "version">;
 
 /** Función de frame: recibe progreso eased t ∈ [0,1] o el payload del
- *  driver (scroll → offset; drag → dx, dy, phase; bind → pos, row). Las
- *  regiones `cesm` llegan como ÚLTIMO arg — bag {alias: RegionReader}
- *  presente solo si el worklet declara `cesm:{}`. */
+ *  driver (scroll → offset; drag → dx, dy, phase, vx, vy; bind → pos,
+ *  row). Las regiones `cesm` llegan como ÚLTIMO arg — bag
+ *  {alias: RegionReader} presente solo si el worklet declara `cesm:{}`. */
 export type WorkletFn = (...args: any[]) => void;
+
+/** ADR-0089 §gestures — settle post-release de un kind:"drag". El
+ *  worklet evalúa la fase 0 (up) y escribe dos scratches: `target` con
+ *  el destino y `commit` con la decisión. El driver del contexto UI
+ *  integra entonces un spring sobre `drive` hacia el valor de `target`:
+ *  todo el gesto (seguir, decidir, asentar) ocurre sin el JsThread.
+ *  Al asentar: si `commit` quedó ≠0 la entrada termina (done) y los
+ *  finals devuelven la decisión al modelo; si quedó 0 el worklet se
+ *  rearma para el gesto siguiente. */
+export type DragRelease = {
+    /** Nombre local (clave de `signals`) de la signal ligada que el
+     *  settle conduce — p.ej. la bound a translateX. */
+    drive: string;
+    /** Nombre local de la scratch que recibe el destino del settle. */
+    target: string;
+    /** Nombre local de la scratch de decisión — ≠0 al soltar → done tras
+     *  asentar; 0 → snap-back y rearma. Opcional: sin ella siempre rearma. */
+    commit?: string;
+    /** Física del spring de settle — mismo shape que SpringConfig. */
+    spring?: {
+        stiffness?: number;
+        damping?: number;
+        mass?: number;
+        epsilon?: number;
+    };
+};
 
 /**
  * Worklet: closure vivo para MainThreadRunner + src serializable para
@@ -52,6 +78,9 @@ export interface Worklet {
      *  SharedRegion real en el principal. Opt-in: solo regiones creadas
      *  con workletSafe=true son adjuntables. */
     readonly cesm?: Record<string, string>;
+    /** ADR-0089 §gestures — settle post-release de dragFx (ver
+     *  DragRelease). Solo viaja en specs kind:"drag". */
+    readonly release?: DragRelease;
     /** El closure original — invocado directo por MainThreadRunner. */
     readonly fn: WorkletFn;
 }
@@ -87,6 +116,9 @@ export function worklet(
          *  donde el spec sigue siendo serializable. No escribir a mano:
          *  el valor lo extrae gen-bundle del literal de `fn`. */
         __src?: string;
+        /** ADR-0089 §gestures — settle post-release para dragFx
+         *  (ver DragRelease). Solo tiene efecto en specs kind:"drag". */
+        release?: DragRelease;
     } = {},
 ): Worklet {
     const src = opts.__src ?? Function.prototype.toString.call(fn);
@@ -103,7 +135,10 @@ export function worklet(
             `— en el contexto UI serán undefined; decláralas en signals:{}`,
         );
     }
-    return { __isWorklet: true, src, signals, cesm: opts.cesm, fn };
+    return {
+        __isWorklet: true, src, signals, cesm: opts.cesm,
+        release: opts.release, fn,
+    };
 }
 
 export function isWorklet(v: unknown): v is Worklet {

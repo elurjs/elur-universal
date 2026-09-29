@@ -7,7 +7,10 @@
 
 import { signal, computed } from "@elurjs/core/signals";
 import { ui, repeat } from "../../src/ir/ui";
-import { worklet, animate, withSpring, type AnimationHandle } from "../../src/animations/index";
+import {
+    worklet, animate, withSpring, withSequence, withRepeat, swipeDismiss,
+    type AnimationHandle,
+} from "../../src/animations/index";
 
 const x = signal(0);
 const headerY = signal(0);
@@ -25,30 +28,24 @@ const parallax = worklet(
     { signals: { headerY } },
 );
 
-// dragFx: el canal táctil nativo conduce el translate de la caja verde
-// — sigue al dedo desde el contexto UI, sin despertar el JsThread.
-// El canal entrega delta crudo POR GESTO (dx/dy lógicas desde el down;
-// phase 1=down, 2=move, 0=up — ADR-0087 §gestures): componer sobre el
-// translate vigente es decisión del worklet. dragOX/dragOY son signals
-// declaradas sin binds — scratch persistente entre evals (patrón
-// shared-value): en phase=1 anclan el translate actual para que el
-// gesto no teleporte la caja a su posición de layout.
+// dragFx + release-settle (ADR-0089 §gestures): la caja verde sigue al
+// dedo en el eje x anclada al translate vigente (pattern scratch); al
+// soltar, el worklet decide en el contexto UI — |x|≥96 o fling → commit
+// (spring a ±480, `dismissed` vuelve al modelo por finals) — y si no,
+// snap-back al ancla. Nada pasa por el JsThread entre soltar y asentar.
 const dragX = signal(0);
-const dragY = signal(0);
-const dragOX = signal(0);
-const dragOY = signal(0);
-const drag = worklet(
-    (dx: number, dy: number, p: number) => {
-        if (p === 1) {
-            dragOX.value = dragX.value;
-            dragOY.value = dragY.value;
-            return;
-        }
-        dragX.value = dragOX.value + dx;
-        dragY.value = dragOY.value + dy;
+const dismissed = signal(0);
+const drag = swipeDismiss({
+    signal: dragX,
+    dismissed,
+    axis: "x",
+    threshold: 96,
+    offscreen: 480,
+    spring: { stiffness: 140, damping: 16 },
+    onDismiss: () => {
+        status.value = "verde dismissed";
     },
-    { signals: { dragX, dragY, dragOX, dragOY } },
-);
+});
 
 const items = signal(
     Array.from({ length: 120 }, (_, i) => ({ k: `r${i}`, t: `Fila ${i}` })),
@@ -194,6 +191,36 @@ const startSpring = () => {
     );
 };
 
+// ADR-0089 §sequence — la composición entera cruza como UN spec
+// kind:"seq": la caja corre 0→200 por timing y vuelve por física sin
+// un solo salto al JsThread entre tramos (sigue con JS bloqueado).
+const startSeq = () => {
+    handle?.cancel();
+    status.value = "seq";
+    const h = withSequence([
+        { kind: "animate", wk: drive, timing: { duration: 600, easing: "linear" } },
+        { kind: "spring", signal: x, to: 0, config: { stiffness: 120, damping: 14 } },
+    ]);
+    handle = h;
+    h?.finished.then(
+        () => { if (handle === h) status.value = "seq done"; },
+        () => { },
+    );
+};
+
+const startRepeat = () => {
+    handle?.cancel();
+    status.value = "repeat";
+    handle = withRepeat(
+        { kind: "animate", wk: drive, timing: { duration: 500, easing: "linear" } },
+        3,
+    );
+    handle?.finished.then(
+        () => { status.value = "repeat done"; },
+        () => { },
+    );
+};
+
 export function createUiwkApp() {
     const doc = ui`
         <column style=${{ gap: 6, padding: 12, flex: 1 }}>
@@ -210,18 +237,19 @@ export function createUiwkApp() {
             width: 60, height: 60,
             backgroundColor: 0xff22aa66,
             translateX: dragX,
-            translateY: dragY,
         }} dragFx=${drag}/>
             <row style=${{ gap: 8 }}>
                 <button @press=${startAnim} style=${{ height: 40, fontSize: 13 }}><text>Animar azul</text></button>
                 <button @press=${startSpring} style=${{ height: 40, fontSize: 13 }}><text>Spring azul</text></button>
-                <button @press=${stopAnim} style=${{ height: 40, fontSize: 13 }}><text>Parar</text></button>
+                <button @press=${startSeq} style=${{ height: 40, fontSize: 13 }}><text>Seq azul</text></button>
+                <button @press=${startRepeat} style=${{ height: 40, fontSize: 13 }}><text>Repeat azul</text></button>
             </row>
             <row style=${{ gap: 8 }}>
+                <button @press=${stopAnim} style=${{ height: 40, fontSize: 13 }}><text>Parar</text></button>
                 <button @press=${blockJs} style=${{ height: 40, fontSize: 13 }}><text>Bloquear JS 3s</text></button>
                 <button @press=${startConflict} style=${{ height: 40, fontSize: 13 }}><text>Conflicto (logcat)</text></button>
             </row>
-            <text style=${{ fontSize: 11, color: 0xff556677 }}>Bloquear JS congela "ticks" (JsThread) — los worklets siguen. Conflicto lanza un 2º worklet sobre x sin cancelar → warn en logcat.</text>
+            <text style=${{ fontSize: 11, color: 0xff556677 }}>Seq = 0→200 por timing + vuelta spring, todo en hilo UI. Repeat = drive ×3. Verde: drag libre; swipe largo/fling → dismiss (sale volando); corto → snap-back. Bloquear JS congela ticks — los worklets siguen.</text>
             <text>cesm=${cesmInfo}</text>
             <row style=${{
             width: 120, height: 22,

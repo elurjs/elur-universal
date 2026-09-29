@@ -14,6 +14,7 @@ setWorkletDriver((wk, timing) => animate(wk as Worklet, timing as WorkletTiming)
 
 export * from "./worklet";
 export * from "./runner";
+export * from "./compose";
 export * from "./uiBindings";
 export * from "./scrollWorklets";
 export * from "./gestureWorklets";

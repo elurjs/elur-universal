@@ -41,9 +41,23 @@ export type SpringConfig = {
     epsilon?: number;     // umbral de reposo |x-to| y |v| (default 0.01)
 };
 
+/** ADR-0089 §sequence — un tramo de una composición: timing sobre un
+ *  worklet, o física spring sobre un signal numérico. El discriminante
+ *  `kind` coincide con el kind serializado del spec wire. */
+export type AnimationStep =
+    | { kind: "animate"; wk: Worklet; timing?: WorkletTiming }
+    | { kind: "spring"; signal: Signal<number>; to: number; config?: SpringConfig };
+
 export interface WorkletRunner {
     animate(wk: Worklet, timing?: WorkletTiming): AnimationHandle;
     spring(target: Signal<number>, to: number, config?: SpringConfig): AnimationHandle;
+    /**
+     * ADR-0089 §sequence — composición in-context opcional: corre los
+     * tramos en serie sin saltos al JsThread entre ellos. Runners sin
+     * el método → withSequence encadena por `finished` (un salto JS por
+     * tramo — se congela junto al JsThread durante un busy-wait).
+     */
+    sequence?(steps: AnimationStep[], iterations?: number): AnimationHandle;
     /**
      * One-shot: `cb` corre en el próximo tick del frame source, antes de
      * los drivers de animación. Es el canal de §6.3.3: los eventos
@@ -277,11 +291,15 @@ export function coalesceContinuous(
     };
 }
 
-const noRunner = (): undefined => {
+export const warnNoRunner = (): void => {
     if (!warnedNoRunner) {
         warnedNoRunner = true;
         console.warn("[elur] animate/spring: sin WorkletRunner instalado — no-op");
     }
+};
+
+const noRunner = (): undefined => {
+    warnNoRunner();
     return undefined;
 };
 

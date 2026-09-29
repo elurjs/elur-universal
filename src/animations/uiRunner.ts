@@ -37,6 +37,8 @@ import { uiScrollDrain, uiScrollOnChange } from "./scrollWorklets";
 import { uiGestureDrain, uiGestureOnChange } from "./gestureWorklets";
 import { uiBindWkDrain, uiBindWkOnChange } from "./bindWorklets";
 import { emitCaptureWarning } from "./captureCheck";
+import type { AnimationStep } from "./runner";
+import { chainAnimation } from "./compose";
 
 /** Bridge nativo mínimo que exige el runner — lo provee el host. */
 export interface UiWorkletBridge {
@@ -233,12 +235,18 @@ export function createUiThreadRunner(
     const unsubScroll = uiScrollOnChange(emitScroll);
     for (const [nodeId, wk] of uiScrollDrain()) emitScroll(nodeId, wk);
 
-    // dragFx: el canal táctil nativo alimenta "__drag_<nodeId>_dx|_dy|_p"
-    // (delta lógico desde el down + fase 1=down/2=move/0=up); `drag` es
-    // el viewId cuyo OnTouchListener adjunta el host.
+    // dragFx: el canal táctil nativo alimenta "__drag_<nodeId>_dx|_dy|_p|
+    // _vx|_vy" (delta lógico desde el down, fase 1=down/2=move/0=up y
+    // velocidad en lógicas/s al soltar); `drag` es el viewId cuyo
+    // OnTouchListener adjunta el host. `release` (ADR-0089 §gestures)
+    // arma el settle post-release con nombres locales — el prelude los
+    // resuelve por spec.capture.
     const dragLive = new Map<number, string>();
     const emitDrag = (nodeId: number, wk: Worklet | null) =>
-        emitFeed(nodeId, wk, dragLive, "drag", { drag: nodeId });
+        emitFeed(nodeId, wk, dragLive, "drag", {
+            drag: nodeId,
+            ...(wk?.release ? { release: wk.release } : {}),
+        });
     const unsubDrag = uiGestureOnChange(emitDrag);
     for (const [nodeId, wk] of uiGestureDrain()) emitDrag(nodeId, wk);
 
@@ -312,6 +320,87 @@ export function createUiThreadRunner(
                 },
             };
             const handle = track(id, { s: target });
+            claimBinds(id, binds);
+            bridge.uiWorkletStart(JSON.stringify(spec));
+            return handle;
+        },
+        // ADR-0089 §sequence — spec kind:"seq": la composición entera
+        // cruza una vez y corre en el contexto UI. Cada tramo animate
+        // lleva su propio capture (los locales son por worklet — dos
+        // tramos pueden usar el mismo local para signals distintas);
+        // los tramos spring referencian la signal por su nombre global.
+        // spec.capture son pseudo-locales únicos: su única función es
+        // sembrar values y producir los finals de TODAS las signals.
+        sequence(steps: AnimationStep[], iterations = 1): AnimationHandle {
+            const capture: Record<string, string> = {};
+            const signals: Record<string, Signal<unknown>> = {};
+            const values: Record<string, unknown> = {};
+            const names: string[] = [];
+            const cesm: Record<string, string> = {};
+            let hasCesm = false;
+            const specSteps: Array<Record<string, unknown>> = [];
+            const addSignal = (local: string, sig: Signal<unknown>) => {
+                const name = signalNameOf(sig) ?? local;
+                capture[local] = name;
+                signals[local] = sig;
+                if (values[name] === undefined) values[name] = sig.value;
+                if (!names.includes(name)) names.push(name);
+            };
+            for (const step of steps) {
+                if (step.kind === "spring") {
+                    const name = signalNameOf(step.signal) ?? `seqs${specSteps.length}`;
+                    addSignal(`seqs${specSteps.length}`, step.signal);
+                    const cfg = step.config ?? {};
+                    specSteps.push({
+                        kind: "spring",
+                        name,
+                        spring: {
+                            to: step.to,
+                            stiffness: cfg.stiffness ?? 170,
+                            damping: cfg.damping ?? 20,
+                            mass: cfg.mass ?? 1,
+                            velocity: cfg.velocity ?? 0,
+                            epsilon: cfg.epsilon ?? 0.01,
+                        },
+                    });
+                } else {
+                    for (const [local, sig] of Object.entries(step.wk.signals)) {
+                        addSignal(`seq${specSteps.length}:${local}`, sig);
+                    }
+                    if (step.wk.cesm) {
+                        for (const [a, r] of Object.entries(step.wk.cesm)) {
+                            cesm[a] = r;
+                            hasCesm = true;
+                        }
+                    }
+                    specSteps.push({
+                        kind: "animate",
+                        src: step.wk.src,
+                        timing: step.timing,
+                        capture: Object.fromEntries(
+                            Object.entries(step.wk.signals).map(
+                                ([local, sig]) => [local, signalNameOf(sig) ?? local],
+                            ),
+                        ),
+                    });
+                }
+            }
+            const binds = uiBindCollect(names);
+            if (names.length === 0 || Object.keys(binds).length === 0) {
+                return chainAnimation(fallback, steps, iterations);
+            }
+            const id = "uiwk-" + (++g.__elurUiwkSeq!);
+            const spec = {
+                id,
+                kind: "seq",
+                capture,
+                binds,
+                values,
+                cesm: hasCesm ? cesm : undefined,
+                steps: specSteps,
+                iterations,
+            };
+            const handle = track(id, signals);
             claimBinds(id, binds);
             bridge.uiWorkletStart(JSON.stringify(spec));
             return handle;

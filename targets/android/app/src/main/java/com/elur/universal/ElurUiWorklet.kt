@@ -156,11 +156,12 @@ object ElurUiWorklet {
     }
 
     /**
-     * Canal táctil de kind:"drag" (ADR-0087 §gestures): el listener alimenta
-     * `__drag_<viewId>_dx|_dy|_p` en unidades lógicas — delta desde el DOWN y fase
-     * 1=down/2=move/0=up|cancel. dx/dy antes que p: el tick siempre lee un snapshot consistente. El
-     * listener consume el gesto (true): en v1 el canal drag es dueño del toque sobre ese view —
-     * click queda vedado por diseño.
+     * Canal táctil de kind:"drag" (ADR-0087 §gestures + ADR-0089): el listener alimenta
+     * `__drag_<viewId>_dx|_dy|_p|_vx|_vy` en unidades lógicas — delta desde el DOWN, fase
+     * 1=down/2=move/0=up|cancel y velocidad de suelta en lógicas/s (VelocityTracker, 0 en
+     * DOWN/MOVE). Datos antes que p: el tick siempre lee un snapshot consistente. El listener
+     * consume el gesto (true): en v1 el canal drag es dueño del toque sobre ese view — click queda
+     * vedado por diseño.
      */
     private fun attachDrag(viewId: Int, container: View, tries: Int = 0) {
         val view = viewLookup(viewId)
@@ -173,32 +174,57 @@ object ElurUiWorklet {
         }
         var downX = 0f
         var downY = 0f
+        var vel: android.view.VelocityTracker? = null
         @SuppressLint("ClickableViewAccessibility")
         view.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
                     downX = ev.rawX
                     downY = ev.rawY
-                    feedDrag(viewId, 0.0, 0.0, 1.0)
+                    vel?.recycle()
+                    vel = android.view.VelocityTracker.obtain().apply { addMovement(ev) }
+                    feedDrag(viewId, 0.0, 0.0, 1.0, 0.0, 0.0)
                     // Eval síncrono de la fase down: si el primer MOVE
                     // coalesciera en el mismo frame el worklet perdería
                     // el evento de ancla del gesto (ADR-0087 §gestures).
                     tick(System.nanoTime() / 1_000_000.0)
                 }
-                android.view.MotionEvent.ACTION_MOVE ->
-                        feedDrag(
-                                viewId,
-                                ((ev.rawX - downX) / density).toDouble(),
-                                ((ev.rawY - downY) / density).toDouble(),
-                                2.0,
-                        )
-                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL ->
-                        feedDrag(
-                                viewId,
-                                ((ev.rawX - downX) / density).toDouble(),
-                                ((ev.rawY - downY) / density).toDouble(),
-                                0.0,
-                        )
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    vel?.addMovement(ev)
+                    feedDrag(
+                            viewId,
+                            ((ev.rawX - downX) / density).toDouble(),
+                            ((ev.rawY - downY) / density).toDouble(),
+                            2.0,
+                            0.0,
+                            0.0,
+                    )
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    // ADR-0089 §gestures — la velocidad de suelta la
+                    // decide el worklet (fling → dismiss/snap-back), no
+                    // el host: VelocityTracker da px/s y viaja en
+                    // unidades lógicas como el resto del canal.
+                    val t = vel
+                    var vx = 0.0
+                    var vy = 0.0
+                    if (t != null) {
+                        t.addMovement(ev)
+                        t.computeCurrentVelocity(1000)
+                        vx = (t.xVelocity / density).toDouble()
+                        vy = (t.yVelocity / density).toDouble()
+                        t.recycle()
+                        vel = null
+                    }
+                    feedDrag(
+                            viewId,
+                            ((ev.rawX - downX) / density).toDouble(),
+                            ((ev.rawY - downY) / density).toDouble(),
+                            0.0,
+                            vx,
+                            vy,
+                    )
+                }
             }
             true
         }
@@ -208,10 +234,12 @@ object ElurUiWorklet {
         viewLookup(viewId)?.setOnTouchListener(null)
     }
 
-    private fun feedDrag(viewId: Int, dx: Double, dy: Double, p: Double) {
+    private fun feedDrag(viewId: Int, dx: Double, dy: Double, p: Double, vx: Double, vy: Double) {
         val base = "__drag_${viewId}_"
         setSignalNow(base + "dx", dx)
         setSignalNow(base + "dy", dy)
+        setSignalNow(base + "vx", vx)
+        setSignalNow(base + "vy", vy)
         setSignalNow(base + "p", p)
     }
 
