@@ -100,6 +100,7 @@ var cancelled = [];
 var HELLO = {
     sessionId: 7, platform: "android",
     primitives: ["commands", "events"], modules: ["elur.camera"],
+    moduleAbi: NATIVE_ABI_VERSION,
 };
 var responder = null;
 var bridge = {
@@ -218,151 +219,175 @@ Promise.resolve().then(function () {
     });
     assert(seen2.length === 1 && seen2[0] === 2, "epoch filtra eventos ajenos");
 
-    // Handles (ADR-0079 §7): <obj>/create → {handleId,…props}; método
-    // <obj>/<método> con handleId; release idempotente; eventos por
-    // handleId; reset → release-all cortesía.
-    var sess = rt.register(sessionDef);
-    var createIdx = calls.length;
-    var createP = sess.createObject("session", { mode: "auto" });
-    var createCall = calls[createIdx];
-    assert(createCall.command === "session/create" &&
-        createCall.args.mode === "auto", "<obj>/create emitido");
-    rt.dispatchResult(createCall.callId, true, { handleId: "h-1", state: "ready" });
-    var hRef = [null];
-    var focusRejected = [null];
-    createP.then(function (h) {
-        hRef[0] = h;
-        var f = h.invoke("focus", { x: 1, y: 2 });
-        var fc = calls[calls.length - 1];
-        assert(fc.command === "session/focus" &&
-            fc.args.handleId === h.id && fc.args.x === 1,
-            "método <obj>/<m> con handleId");
-        rt.dispatchResult(fc.callId, true, {});
-        // evento del objeto filtrado por handleId
-        var photos = [];
-        h.on("photo", function (d) { photos.push(d); });
-        rt.dispatchEvent({
-            module: "elur.camera", event: "photo",
-            data: { handleId: "h-x", uri: "ajena" },
-        });
-        rt.dispatchEvent({
-            module: "elur.camera", event: "photo",
-            data: { handleId: h.id, uri: "propia" },
-        });
-        assert(photos.length === 1 && photos[0].uri === "propia",
-            "evento filtrado por handleId");
-        return f.then(function () {
-            var r = h.release();
-            var rc = calls[calls.length - 1];
-            assert(rc.command === "release" && rc.args.handleId === h.id,
-                "release con handleId");
-            rt.dispatchResult(rc.callId, true, {});
-            return r;
-        }).then(function () {
-            h.invoke("focus").then(function () { }, function (e) {
-                focusRejected[0] = e;
-            });
-        });
+    // ABI v5 (ADR-0098): hello sin moduleAbi declarado → host de otro
+    // ABI → negotiate marca abi_mismatch, nunca drift silencioso.
+    var rtOld = createModuleRuntime({
+        callCommand: function (callId, module, command) {
+            if (module === MODULE_CTL && command === "handshake") {
+                rtOld.dispatchResult(callId, true, {
+                    sessionId: 1, platform: "android",
+                    primitives: ["commands", "events"],
+                    modules: ["elur.camera"],
+                });
+            }
+        },
+        cancelCommand: function () { },
+    });
+    var negOld = null;
+    return rtOld.negotiate({ required: [cameraDef] }).then(function (n) {
+        negOld = n;
+        assert(negOld.ok === false && negOld.missing[0] === "elur.camera",
+            "hello sin moduleAbi → required missing");
+        assert(negOld.handles["elur.camera"].reason === "abi_mismatch",
+            "sentinel abi_mismatch");
     }).then(function () {
-        // Platform Views por contrato (ADR-0080 §13): platformView()
-        // valida vista/props/eventos contra el def y emite el fragmento.
-        var map = rt.register(mapDef);
-        var threw = 0;
-        try { platformView(map, "ghost"); } catch (e) { threw++; }
-        assert(threw === 1, "vista no declarada → throw");
-        threw = 0;
-        try {
-            platformView(map, "map", { props: { hack: 1 } });
-        } catch (e) { threw++; }
-        assert(threw === 1, "prop fuera del spec → throw");
-        threw = 0;
-        try {
-            platformView(map, "map", { events: { fly: function () { } } });
-        } catch (e) { threw++; }
-        assert(threw === 1, "evento no declarado → throw");
-        var pv = platformView(map, "map", {
-            props: { center: "0,0" },
-            events: {
-                ready: function () { },
-                move: function () { },
-            },
-        });
-        var root = pv.document.root;
-        assert(root.type === "platform-view" && root.module === "elur.map" &&
-            root.view === "map", "nodo platform-view con módulo/vista");
-        assert(root.props.center === "0,0", "props validadas al nodo");
-        assert(root.events.ready.class === "discrete" &&
-            root.events.move.class === "continuous",
-            "clase de evento fijada por el spec");
-        assert(typeof pv.handlers[root.events.ready.handler] === "function",
-            "handler registrado en el fragmento");
-        var pv2 = platformView(
-            { status: "unavailable", reason: "capability", name: "elur.map" },
-            "map", { props: { center: "9,9" } });
-        assert(pv2.document.root.module === "elur.map" &&
-            pv2.document.root.props.center === "9,9",
-            "sentinel → nodo placeholder sin validar");
 
-        assert(hRef[0] !== null, "handle entregado");
-        if (hRef[0]) {
-            assert(typeof hRef[0].id === "string" && hRef[0].id.length > 0,
-                "handleId opaco");
-            assert(hRef[0].props.state === "ready", "props iniciales");
-            assert(hRef[0].module === "elur.camera" &&
-                hRef[0].object === "session", "identidad del handle");
-        }
-        assert(focusRejected[0] !== null &&
-            focusRejected[0].code === "unavailable",
-            "handle liberado → unavailable (handle_invalid)");
-        var raBefore = ctlCalls("release-all").length;
-        rt.reset();
-        assert(ctlCalls("release-all").length === raBefore + 1,
-            "reset emite release-all cortesía");
+        // Handles (ADR-0079 §7): <obj>/create → {handleId,…props}; método
+        // <obj>/<método> con handleId; release idempotente; eventos por
+        // handleId; reset → release-all cortesía.
+        var sess = rt.register(sessionDef);
+        var createIdx = calls.length;
+        var createP = sess.createObject("session", { mode: "auto" });
+        var createCall = calls[createIdx];
+        assert(createCall.command === "session/create" &&
+            createCall.args.mode === "auto", "<obj>/create emitido");
+        rt.dispatchResult(createCall.callId, true, { handleId: "h-1", state: "ready" });
+        var hRef = [null];
+        var focusRejected = [null];
+        createP.then(function (h) {
+            hRef[0] = h;
+            var f = h.invoke("focus", { x: 1, y: 2 });
+            var fc = calls[calls.length - 1];
+            assert(fc.command === "session/focus" &&
+                fc.args.handleId === h.id && fc.args.x === 1,
+                "método <obj>/<m> con handleId");
+            rt.dispatchResult(fc.callId, true, {});
+            // evento del objeto filtrado por handleId
+            var photos = [];
+            h.on("photo", function (d) { photos.push(d); });
+            rt.dispatchEvent({
+                module: "elur.camera", event: "photo",
+                data: { handleId: "h-x", uri: "ajena" },
+            });
+            rt.dispatchEvent({
+                module: "elur.camera", event: "photo",
+                data: { handleId: h.id, uri: "propia" },
+            });
+            assert(photos.length === 1 && photos[0].uri === "propia",
+                "evento filtrado por handleId");
+            return f.then(function () {
+                var r = h.release();
+                var rc = calls[calls.length - 1];
+                assert(rc.command === "release" && rc.args.handleId === h.id,
+                    "release con handleId");
+                rt.dispatchResult(rc.callId, true, {});
+                return r;
+            }).then(function () {
+                h.invoke("focus").then(function () { }, function (e) {
+                    focusRejected[0] = e;
+                });
+            });
+        }).then(function () {
+            // Platform Views por contrato (ADR-0080 §13): platformView()
+            // valida vista/props/eventos contra el def y emite el fragmento.
+            var map = rt.register(mapDef);
+            var threw = 0;
+            try { platformView(map, "ghost"); } catch (e) { threw++; }
+            assert(threw === 1, "vista no declarada → throw");
+            threw = 0;
+            try {
+                platformView(map, "map", { props: { hack: 1 } });
+            } catch (e) { threw++; }
+            assert(threw === 1, "prop fuera del spec → throw");
+            threw = 0;
+            try {
+                platformView(map, "map", { events: { fly: function () { } } });
+            } catch (e) { threw++; }
+            assert(threw === 1, "evento no declarado → throw");
+            var pv = platformView(map, "map", {
+                props: { center: "0,0" },
+                events: {
+                    ready: function () { },
+                    move: function () { },
+                },
+            });
+            var root = pv.document.root;
+            assert(root.type === "platform-view" && root.module === "elur.map" &&
+                root.view === "map", "nodo platform-view con módulo/vista");
+            assert(root.props.center === "0,0", "props validadas al nodo");
+            assert(root.events.ready.class === "discrete" &&
+                root.events.move.class === "continuous",
+                "clase de evento fijada por el spec");
+            assert(typeof pv.handlers[root.events.ready.handler] === "function",
+                "handler registrado en el fragmento");
+            var pv2 = platformView(
+                { status: "unavailable", reason: "capability", name: "elur.map" },
+                "map", { props: { center: "9,9" } });
+            assert(pv2.document.root.module === "elur.map" &&
+                pv2.document.root.props.center === "9,9",
+                "sentinel → nodo placeholder sin validar");
 
-        // permission.request estándar (ADR-0093 §10.2): existe en todo
-        // módulo con permissions aunque no figure en commands; id no
-        // declarado → unknown_command sin tocar el bridge.
-        var permDef = {
-            name: "elur.cam2", abiVersion: NATIVE_ABI_VERSION,
-            version: "1.0.0", capabilities: ["elur.cam2"],
-            permissions: [{
-                id: "camera", required: true,
-                android: "android.permission.CAMERA",
-            }],
-            commands: { capture: { input: {}, output: {} } },
-        };
-        var cam2 = rt.register(permDef);
-        var permRejected = [null];
-        cam2.requestPermission("ghost").then(function () { }, function (e) {
-            permRejected[0] = e;
-        });
-        var pp = cam2.requestPermission("camera");
-        var pc = calls[calls.length - 1];
-        assert(pc.command === "permission.request" &&
-            pc.module === "elur.cam2" && pc.args.id === "camera",
-            "permission.request emitido con id declarado");
-        rt.dispatchResult(pc.callId, true, { granted: true });
-        // invoke directo del comando estándar — misma puerta.
-        var callsBefore = calls.length;
-        var pBad = cam2.invoke("permission.request", { id: "mic" });
-        var badRejected = [null];
-        pBad.then(function () { }, function (e) { badRejected[0] = e; });
-        // Los asserts van encadenados a pp: requestPermission añade un
-        // hop .then (granted→bool) — un tick suelto correría antes de
-        // que las reacciones encoladas tras dispatchResult aterricen.
-        return pp.then(function (v) {
-            assert(permRejected[0] !== null &&
-                permRejected[0].code === "unknown_command",
-                "perm id ajeno → unknown_command sin viajar");
-            assert(v === true, "granted:true → true");
-            assert(badRejected[0] !== null &&
-                badRejected[0].code === "unknown_command",
-                "invoke permission.request id ajeno → unknown_command");
-            assert(calls.length === callsBefore,
-                "id no declarado no tocó el bridge");
+            assert(hRef[0] !== null, "handle entregado");
+            if (hRef[0]) {
+                assert(typeof hRef[0].id === "string" && hRef[0].id.length > 0,
+                    "handleId opaco");
+                assert(hRef[0].props.state === "ready", "props iniciales");
+                assert(hRef[0].module === "elur.camera" &&
+                    hRef[0].object === "session", "identidad del handle");
+            }
+            assert(focusRejected[0] !== null &&
+                focusRejected[0].code === "unavailable",
+                "handle liberado → unavailable (handle_invalid)");
+            var raBefore = ctlCalls("release-all").length;
+            rt.reset();
+            assert(ctlCalls("release-all").length === raBefore + 1,
+                "reset emite release-all cortesía");
 
-            console.log("PARITY-END native-module passed=" + passed + " failed=" + failed);
-            if (failed > 0) throw new Error("parity failed");
+            // permission.request estándar (ADR-0093 §10.2): existe en todo
+            // módulo con permissions aunque no figure en commands; id no
+            // declarado → unknown_command sin tocar el bridge.
+            var permDef = {
+                name: "elur.cam2", abiVersion: NATIVE_ABI_VERSION,
+                version: "1.0.0", capabilities: ["elur.cam2"],
+                permissions: [{
+                    id: "camera", required: true,
+                    android: "android.permission.CAMERA",
+                }],
+                commands: { capture: { input: {}, output: {} } },
+            };
+            var cam2 = rt.register(permDef);
+            var permRejected = [null];
+            cam2.requestPermission("ghost").then(function () { }, function (e) {
+                permRejected[0] = e;
+            });
+            var pp = cam2.requestPermission("camera");
+            var pc = calls[calls.length - 1];
+            assert(pc.command === "permission.request" &&
+                pc.module === "elur.cam2" && pc.args.id === "camera",
+                "permission.request emitido con id declarado");
+            rt.dispatchResult(pc.callId, true, { granted: true });
+            // invoke directo del comando estándar — misma puerta.
+            var callsBefore = calls.length;
+            var pBad = cam2.invoke("permission.request", { id: "mic" });
+            var badRejected = [null];
+            pBad.then(function () { }, function (e) { badRejected[0] = e; });
+            // Los asserts van encadenados a pp: requestPermission añade un
+            // hop .then (granted→bool) — un tick suelto correría antes de
+            // que las reacciones encoladas tras dispatchResult aterricen.
+            return pp.then(function (v) {
+                assert(permRejected[0] !== null &&
+                    permRejected[0].code === "unknown_command",
+                    "perm id ajeno → unknown_command sin viajar");
+                assert(v === true, "granted:true → true");
+                assert(badRejected[0] !== null &&
+                    badRejected[0].code === "unknown_command",
+                    "invoke permission.request id ajeno → unknown_command");
+                assert(calls.length === callsBefore,
+                    "id no declarado no tocó el bridge");
+
+                console.log("PARITY-END native-module passed=" + passed + " failed=" + failed);
+                if (failed > 0) throw new Error("parity failed");
+            });
         });
     });
 });

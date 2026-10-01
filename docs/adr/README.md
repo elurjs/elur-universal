@@ -101,3 +101,4 @@ maestro §A.3.1.
 | ADR-0095 | Carril TCK-módulos (`elur.tck` + `runModuleTck`) | Aceptado (implementado) |
 | ADR-0096 | CESM `mode: "ring"`: deferral con semántica fijada | Aceptado (diferido) |
 | ADR-0097 | Tooling de plugins diferido: `create`, `add`, debugger, codec binario | Aceptado (diferido) |
+| ADR-0098 | `moduleAbi` declarado por el host en el handshake | Aceptado (implementado) |

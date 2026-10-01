@@ -7,7 +7,8 @@ auditoría son snapshots fechados; este archivo refleja el estado
 Última actualización: 2026-09-30 (ABI v5 de módulos nativos:
 ADR-0092 SharedRegionDecl→type-strings, ADR-0093 `permission.request`
 estándar, ADR-0094 dispatch worker/timeoutMs/reply-once, ADR-0095
-carril TCK-módulos; ADR-0096/0097 deferrals formales). Anterior:
+carril TCK-módulos, ADR-0098 `moduleAbi` en el handshake;
+ADR-0096/0097 deferrals formales). Anterior:
 2026-09-30 (sincronización editorial, ADR-0090/0091).
 
 ## Versiones de contrato vigentes
@@ -16,7 +17,7 @@ carril TCK-módulos; ADR-0096/0097 deferrals formales). Anterior:
 | --- | --- | --- | --- |
 | IR | 9 | `src/ir/schema.ts` | — |
 | Display List ABI | 8 | `src/transport/format.ts` | ADR-0060 |
-| Módulos nativos | 5 | `src/native/manifest.ts` | ADR-0093 |
+| Módulos nativos | 5 | `src/native/manifest.ts` | ADR-0098 |
 | NavState | 1 | `src/router/types.ts` | ADR-0075 |
 | State snapshot | 1 | `src/app/state.ts` | ADR-0075 |
 | Hermes bytecode | HBC 99 | `cli/gen-hbc.mjs` | ADR-0016/0072 |
@@ -190,7 +191,9 @@ carril TCK-módulos; ADR-0096/0097 deferrals formales). Anterior:
   implementado — `SharedRegionDecl`→type-strings (ADR-0092),
   `permission.request` estándar (ADR-0093), dispatch `worker` +
   `timeoutMs` + reply-única en el registry (ADR-0094) y el carril
-  **TCK-módulos** `runModuleTck`/`ElurTckModule.kt` (ADR-0095).
+  **TCK-módulos** `runModuleTck`/`ElurTckModule.kt` (ADR-0095) y
+  `moduleAbi` declarado por el host en el hello con verificación
+  fail-loud `abi_mismatch` (ADR-0098).
   Abiertos por decisión, no por deuda: CESM `mode:"ring"`
   (ADR-0096, deferral con semántica fijada) y
   `plugin create`/`add`/debugger/codec binario (ADR-0097, sin

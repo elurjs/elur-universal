@@ -105,6 +105,9 @@ class ModuleRegistryTest {
         assertTrue((0 until prims.length()).map { prims.getString(it) }.contains("sharedMemory"))
         val mods = d.getJSONArray("modules")
         assertTrue((0 until mods.length()).map { mods.getString(it) }.contains("i18n"))
+        // ABI v5 (ADR-0093): el hello declara el ABI de módulos que el
+        // host implementa — el runtime JS lo verifica en negotiate.
+        assertEquals(ModuleRegistry.MODULE_ABI_VERSION, d.getInt("moduleAbi"))
     }
 
     @Test

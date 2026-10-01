@@ -330,12 +330,17 @@ export type ModuleEvent = {
 
 /** Descriptor de sesión devuelto por el handshake ctl (ADR-0076):
  *  identidad de época, plataforma que responde, catálogo de primitivas
- *  y módulos registrados en el host. */
+ *  y módulos registrados en el host. `moduleAbi` es el ABI de módulos
+ *  que el host declara implementar (ModuleRegistry.MODULE_ABI_VERSION)
+ *  — ausente o distinto de NATIVE_ABI_VERSION = host de otro ABI →
+ *  negotiate lo trata como incompatible (sentinel `abi_mismatch`),
+ *  nunca drift silencioso (ADR-0098). */
 export type ModuleHello = {
     sessionId: number;
     platform: string;
     primitives: string[];
     modules: string[];
+    moduleAbi?: number;
 };
 
 export type Invocation = Promise<unknown> & { cancel(): void };
@@ -661,23 +666,30 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
         return handshake().then((h) => {
             const missing: string[] = [];
             const all = required.concat(optional);
+            // ABI del host declarado en el hello (ADR-0098): un host sin
+            // moduleAbi (pre-v5) o con versión distinta no puede probar
+            // la semántica del contrato — todo def cae a sentinel
+            // `abi_mismatch`, igual de fail-loud que un required ausente.
+            const abiMismatch = !!h && h.moduleAbi !== NATIVE_ABI_VERSION;
             for (const def of all) {
                 defineNativeModule(def);   // def inválida = error de autoría
                 const platformExcluded = !!(
                     def.platforms && h && h.platform &&
                     def.platforms.indexOf(h.platform) < 0
                 );
-                const present = !!h && !platformExcluded &&
+                const present = !!h && !abiMismatch && !platformExcluded &&
                     h.modules.indexOf(def.name) >= 0;
                 if (present) {
                     handles[def.name] = register(def);
                 } else {
-                    // required ausente (sin ctl, no registrado o
-                    // plataforma excluida del def) → missing: fail-loud.
+                    // required ausente (sin ctl, ABI ajeno, no registrado
+                    // o plataforma excluida del def) → missing: fail-loud.
                     if (required.indexOf(def) >= 0) missing.push(def.name);
                     handles[def.name] = {
                         status: "unavailable",
-                        reason: "capability",
+                        reason: abiMismatch
+                            ? "abi_mismatch"
+                            : "capability",
                         name: def.name,
                     };
                 }

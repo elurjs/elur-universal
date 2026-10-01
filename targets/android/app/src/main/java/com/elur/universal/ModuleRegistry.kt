@@ -5,7 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 // Registro de módulos nativos — §6.2 · NATIVE_ABI_VERSION 5
-// (ADR-0043/0051/0055/0076/0079/0093/0094/0095)
+// (ADR-0043/0051/0055/0076/0079/0093/0094/0095/0098)
 //
 // Contrato JS↔host:
 //   JS → host:   ElurBridge.callCommand(callId, module, command, argsJson)
@@ -396,6 +396,11 @@ class ModuleRegistry(
                                         .put("platform", "android")
                                         .put("primitives", JSONArray(capabilities()))
                                         .put("modules", JSONArray(modules.keys))
+                                        // ABI declarado del host — el
+                                        // runtime JS lo verifica en
+                                        // negotiate (abi_mismatch →
+                                        // sentinel, ADR-0098).
+                                        .put("moduleAbi", MODULE_ABI_VERSION)
                                         .toString()
                         )
                 )

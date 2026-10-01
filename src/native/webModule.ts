@@ -23,6 +23,7 @@
 
 import {
     MODULE_CTL,
+    NATIVE_ABI_VERSION,
     PERMISSION_REQUEST,
     createModuleRuntime,
 } from "./module";
@@ -157,6 +158,9 @@ export function createWebModuleRuntime(): ModuleRuntime {
                 platform: "web",
                 primitives: ["commands", "events", "host-objects"],
                 modules: registeredWebModules(),
+                // ABI del host (este runtime local): el hello declara
+                // la misma versión que implementa (ADR-0098).
+                moduleAbi: NATIVE_ABI_VERSION,
             });
             return;
         }

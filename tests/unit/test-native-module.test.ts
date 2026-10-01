@@ -36,6 +36,7 @@ const HELLO: ModuleHello = {
     platform: "android",
     primitives: ["commands", "events", "sharedMemory"],
     modules: ["elur.camera"],
+    moduleAbi: NATIVE_ABI_VERSION,
 };
 
 // ADR-0080 §13 — módulo con platformView "preview" para tests de
@@ -460,6 +461,35 @@ describe("ModuleRuntime — handshake + negociación", () => {
         });
         expect(n.handles["elur.camera"]).toEqual({
             status: "unavailable", reason: "capability",
+            name: "elur.camera",
+        });
+    });
+
+    it("host sin moduleAbi en el hello → abi_mismatch (ABI v5)", async () => {
+        const host = createTestHost({
+            sessionId: 1, platform: "android",
+            primitives: ["commands", "events"], modules: ["elur.camera"],
+        }); // hello pre-v5: no declara moduleAbi
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const n = await rt.negotiate({ required: [cameraDef] });
+        expect(n.ok).toBe(false);
+        expect(n.missing).toEqual(["elur.camera"]);
+        expect(n.handles["elur.camera"]).toEqual({
+            status: "unavailable", reason: "abi_mismatch",
+            name: "elur.camera",
+        });
+    });
+
+    it("host con moduleAbi distinto → abi_mismatch en ambos sentidos", async () => {
+        const host = createTestHost({
+            ...HELLO, moduleAbi: NATIVE_ABI_VERSION + 9,
+        });
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const n = await rt.negotiate({ optional: [cameraDef] });
+        expect(n.handles["elur.camera"]).toEqual({
+            status: "unavailable", reason: "abi_mismatch",
             name: "elur.camera",
         });
     });
