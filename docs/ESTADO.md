@@ -7,8 +7,8 @@ auditoría son snapshots fechados; este archivo refleja el estado
 Última actualización: 2026-09-30 (ABI v5 de módulos nativos:
 ADR-0092 SharedRegionDecl→type-strings, ADR-0093 `permission.request`
 estándar, ADR-0094 dispatch worker/timeoutMs/reply-once, ADR-0095
-carril TCK-módulos, ADR-0098 `moduleAbi` en el handshake;
-ADR-0096/0097 deferrals formales). Anterior:
+carril TCK-módulos, ADR-0098 `moduleAbi` en el handshake, ADR-0099
+resolución ambient estilo RN; ADR-0096/0097 deferrals formales). Anterior:
 2026-09-30 (sincronización editorial, ADR-0090/0091).
 
 ## Versiones de contrato vigentes
@@ -193,7 +193,9 @@ ADR-0096/0097 deferrals formales). Anterior:
   `timeoutMs` + reply-única en el registry (ADR-0094) y el carril
   **TCK-módulos** `runModuleTck`/`ElurTckModule.kt` (ADR-0095) y
   `moduleAbi` declarado por el host en el hello con verificación
-  fail-loud `abi_mismatch` (ADR-0098).
+  fail-loud `abi_mismatch` (ADR-0098) y resolución **ambient** de
+  handles estilo RN — `resolveModule`, facades de paquete sin arg
+  (ADR-0099).
   Abiertos por decisión, no por deuda: CESM `mode:"ring"`
   (ADR-0096, deferral con semántica fijada) y
   `plugin create`/`add`/debugger/codec binario (ADR-0097, sin

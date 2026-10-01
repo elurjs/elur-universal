@@ -9,8 +9,10 @@
 //   const mount = mountEmbeddedApp(app, {
 //       modules: { optional: [locationModuleDef] },
 //   });
-//   const fix = await locate(mount.modules["location"]);
+//   const fix = await locate();
 //   // fix: {lat,lng,accuracy} | "denied" | "unavailable" | null
+//   // entry omitido → handle ambient del mount (ADR-0099); pasarlo
+//   // explícito (mount.modules["location"]) sigue valiendo en tests.
 //
 // Semántica: una sola lectura — `locate` pide el último fix conocido
 // (NETWORK_PROVIDER primero; GPS si el sistema lo tiene). El permiso
@@ -24,7 +26,7 @@ import type {
     ModuleHandle,
     NativeModuleDef,
 } from "../../../src/native/module";
-import { NATIVE_ABI_VERSION } from "../../../src/native/module";
+import { NATIVE_ABI_VERSION, resolveModule } from "../../../src/native/module";
 
 export const LOCATION_MODULE = "location";
 
@@ -72,8 +74,11 @@ function isHandle(m: ModuleEntry | ModuleHandle): m is ModuleHandle {
  * `unavailable` si no hay fix conocido (emulador sin fix, GPS off).
  */
 export async function locate(
-    entry: ModuleEntry | ModuleHandle | null | undefined,
+    entry?: ModuleEntry | ModuleHandle | null,
 ): Promise<LocateResult> {
+    // ADR-0099: arg omitido → handle ambient del mount vigente;
+    // explícito (tests, multi-mount) gana siempre; null = opt-out.
+    if (entry === undefined) entry = resolveModule(LOCATION_MODULE);
     if (!entry || !isHandle(entry)) return null;
     try {
         const r = (await entry.invoke("locate", {})) as {
@@ -106,8 +111,9 @@ export async function locate(
  * flujo → false.
  */
 export async function requestLocationPermission(
-    entry: ModuleEntry | ModuleHandle | null | undefined,
+    entry?: ModuleEntry | ModuleHandle | null,
 ): Promise<boolean> {
+    entry = entry ?? resolveModule(LOCATION_MODULE);
     if (!entry || !isHandle(entry)) return false;
     try {
         return await entry.requestPermission("coarse-location");

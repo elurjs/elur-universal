@@ -208,6 +208,15 @@ Promise.resolve().then(function () {
         negValue.handles["elur.lidar"].status === "unavailable",
         "optional ausente → sentinel");
 
+    // Registro ambient (ADR-0099): negotiate publica handles y
+    // sentinels; resolveModule los resuelve sin mount.modules.
+    assert(typeof resolveModule("elur.camera").invoke === "function",
+        "ambient → handle negociado");
+    assert(resolveModule("elur.lidar").status === "unavailable",
+        "ambient → sentinel de optional ausente");
+    assert(resolveModule("elur.nada").reason === "capability",
+        "nunca negociado → sentinel capability");
+
     // epoch: evento con sessionId ajeno tras handshake se descarta
     var seen2 = [];
     cam.on("shutter", function (d) { seen2.push(d); });
@@ -342,6 +351,8 @@ Promise.resolve().then(function () {
             rt.reset();
             assert(ctlCalls("release-all").length === raBefore + 1,
                 "reset emite release-all cortesía");
+            assert(resolveModule("elur.camera").status === "unavailable",
+                "reset retira la entrada ambient del runtime");
 
             // permission.request estándar (ADR-0093 §10.2): existe en todo
             // módulo con permissions aunque no figure en commands; id no

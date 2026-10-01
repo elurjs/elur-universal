@@ -5,6 +5,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import {
     defineNativeModule,
     createModuleRuntime,
+    resolveModule,
     NATIVE_ABI_VERSION,
     MODULE_CTL,
 } from "../../src/native/module";
@@ -324,6 +325,80 @@ describe("ModuleRuntime — permission.request estándar (ADR-0093)", () => {
         await expect(cam.requestPermission("camera"))
             .rejects.toMatchObject({ code: "unknown_command" });
         expect(host.calls).toHaveLength(0);
+    });
+});
+
+describe("Registro ambient de módulos (ADR-0099)", () => {
+    it("negotiate publica handles; resolveModule los resuelve sin mount", async () => {
+        const host = createTestHost(HELLO);
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        await rt.negotiate({ required: [cameraDef] });
+        const entry = resolveModule("elur.camera");
+        expect(typeof (entry as { invoke?: unknown }).invoke)
+            .toBe("function");
+        expect(entry.name ?? "elur.camera").toBe("elur.camera");
+    });
+
+    it("nunca negociado → sentinel unavailable/capability", () => {
+        const entry = resolveModule("elur.ghost");
+        expect(entry).toMatchObject({
+            status: "unavailable", reason: "capability",
+        });
+    });
+
+    it("optional ausente publica sentinel al ambient", async () => {
+        const host = createTestHost(HELLO);
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        await rt.negotiate({
+            optional: [{
+                name: "elur.lidar-amb", abiVersion: NATIVE_ABI_VERSION,
+                version: "1.0.0", capabilities: ["elur.lidar-amb"],
+                commands: { scan: { input: {}, output: {} } },
+            }],
+        });
+        expect(resolveModule("elur.lidar-amb"))
+            .toMatchObject({ status: "unavailable" });
+    });
+
+    it("reset retira solo las entradas de su runtime", async () => {
+        const h1 = createTestHost(HELLO);
+        const rt1 = createModuleRuntime(h1.bridge);
+        h1.bind(rt1);
+        await rt1.negotiate({ required: [cameraDef] });
+        const h2 = createTestHost(HELLO);
+        const rt2 = createModuleRuntime(h2.bridge);
+        h2.bind(rt2);
+        await rt2.negotiate({
+            required: [{
+                name: "elur.otro", abiVersion: NATIVE_ABI_VERSION,
+                version: "1.0.0", capabilities: ["elur.otro"],
+                platforms: ["android"],
+                commands: { go: { input: {}, output: {} } },
+            }],
+        });
+        rt2.reset();
+        expect(resolveModule("elur.otro"))
+            .toMatchObject({ status: "unavailable" });
+        // rt1 sigue vivo — su entrada sobrevive al reset ajeno.
+        expect(typeof (resolveModule("elur.camera") as
+            { invoke?: unknown }).invoke).toBe("function");
+        rt1.reset();
+        expect(resolveModule("elur.camera"))
+            .toMatchObject({ status: "unavailable" });
+    });
+
+    it("override explícito gana sobre el ambient", async () => {
+        const host = createTestHost(HELLO);
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        await rt.negotiate({ required: [cameraDef] });
+        const fake = {
+            status: "unavailable", reason: "capability",
+            name: "elur.camera"
+        } as const;
+        expect(resolveModule("elur.camera", fake)).toBe(fake);
     });
 });
 

@@ -10,7 +10,8 @@
 //       modules: { optional: [i18nModuleDef, kvModuleDef] },
 //   });
 //   await mount.ready;
-//   const store = await createKvStore(mount.modules["kv"]);
+//   const store = await createKvStore();  // ambient (ADR-0099)
+//   // o explícito: createKvStore(mount.modules["kv"]) en tests.
 //   await store.set("cart", "[1,2,3]");
 //   const v = await store.get("cart");          // string | null
 //   const off = store.onChanged(({key}) => …);  // evento por handle
@@ -34,7 +35,7 @@ import type {
     ModuleHandle,
     NativeModuleDef,
 } from "../../../src/native/module";
-import { NATIVE_ABI_VERSION } from "../../../src/native/module";
+import { NATIVE_ABI_VERSION, resolveModule } from "../../../src/native/module";
 
 export const KV_MODULE = "kv";
 
@@ -107,8 +108,11 @@ function isHandle(m: ModuleEntry | ModuleHandle): m is ModuleHandle {
  * (cache en memoria, por ejemplo) — el paquete no esconde el fallo.
  */
 export async function createKvStore(
-    entry: ModuleEntry | ModuleHandle | null | undefined,
+    entry?: ModuleEntry | ModuleHandle | null,
 ): Promise<KvStore | null> {
+    // ADR-0099: sin arg → registro ambient del mount vigente;
+    // null explícito = opt-out.
+    if (entry === undefined) entry = resolveModule(KV_MODULE);
     if (!entry || !isHandle(entry)) return null;
     let h: HostObjectHandle;
     try {

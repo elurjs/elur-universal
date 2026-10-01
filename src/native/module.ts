@@ -404,6 +404,38 @@ export type ModuleNegotiation = {
     hello: ModuleHello | null;
 };
 
+type AmbientSlot = { token: object; entry: ModuleEntry };
+
+/** Registro ambient nombre→ModuleEntry (ADR-0099, estilo
+ *  NativeModules de RN): vive en globalThis — los bundles generados
+ *  inlinan este módulo, así que el mapa debe ser único por contexto
+ *  JS, no por copia. `negotiate` lo puebla con el resultado de la
+ *  sesión; `reset` retira solo las entradas de SU runtime (token) —
+ *  un reset no invalida handles de otro mount vivo. */
+function ambientRegistry(): Record<string, AmbientSlot> {
+    const g = globalThis as {
+        __elur_module_handles?: Record<string, AmbientSlot>;
+    };
+    return g.__elur_module_handles || (g.__elur_module_handles = {});
+}
+
+/** Resolución ambient del módulo (ADR-0099): la facade del paquete
+ *  invoca `resolveModule("location")` y recibe el handle negociado
+ *  por el mount vigente — la app no pesca `mount.modules[name]` a
+ *  mano. `override` explícito gana siempre (tests, multi-mount).
+ *  Nunca negociado (o sesión reseteada) → sentinel
+ *  `{status:"unavailable", reason:"capability"}` — fail-loud, nunca
+ *  null implícito ni handle rancio de otro epoch. */
+export function resolveModule(
+    name: string, override?: ModuleEntry | null,
+): ModuleEntry {
+    if (override) return override;
+    const slot = ambientRegistry()[name];
+    return slot
+        ? slot.entry
+        : { status: "unavailable", reason: "capability", name };
+}
+
 export type ModuleRuntime = {
     /** Instala el módulo validado; devuelve su handle. */
     register(def: NativeModuleDef): ModuleHandle;
@@ -448,6 +480,9 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
     const liveObjects: HostObjectHandle[] = [];
     let nextCallId = 1;
     let hello: ModuleHello | null | undefined;   // undefined = no intentado
+    // Identidad del runtime para el registro ambient (ADR-0099):
+    // negotiate publica con él; reset retira solo sus entradas.
+    const sessionToken = {};
     let ctlGate: Promise<unknown> | null = null;
 
     function invokeRaw(
@@ -694,6 +729,13 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
                     };
                 }
             }
+            // ADR-0099: publica el resultado al registro ambient —
+            // handles vivos Y sentinels (la facade ve la misma
+            // disponibilidad que mount.modules).
+            const reg = ambientRegistry();
+            for (const k in handles) {
+                reg[k] = { token: sessionToken, entry: handles[k] };
+            }
             return { ok: missing.length === 0, missing, handles, hello: h };
         });
     }
@@ -835,6 +877,13 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
             // el host hace en handshake/onSessionEnd.
             liveObjects.length = 0;
             ctl("release-all", { sessionId: hello ? hello.sessionId : 0 });
+            // ADR-0099: el epoch murió — retira del ambient solo las
+            // entradas que este runtime publicó; otro mount vivo no
+            // se ve afectado.
+            const reg = ambientRegistry();
+            for (const k in reg) {
+                if (reg[k].token === sessionToken) delete reg[k];
+            }
         },
     };
 }

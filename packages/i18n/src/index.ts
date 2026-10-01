@@ -41,7 +41,8 @@ import { formatNumber, formatDate, selectPlural } from "./format";
 import type { NumberOpts, DateOpts } from "./format";
 import { formatMessage } from "./messages";
 import type { ModuleEntry, ModuleHandle } from "../../../src/native/module";
-import { I18N_FALLBACK, queryHostInfo } from "./host";
+import { resolveModule } from "../../../src/native/module";
+import { I18N_FALLBACK, I18N_MODULE, queryHostInfo } from "./host";
 
 export { LOCALE_DATA, I18N_PROFILE_VERSION, matchLocale, langDir };
 export { formatNumber, formatDate, selectPlural } from "./format";
@@ -83,7 +84,8 @@ export type CreateI18nOpts = {
     messages?: MessageTable;
     fallbackLocale?: string;
     /** Embedded: entrada negociada por services.modules — ModuleHandle
-     *  vivo (invoke "info") o sentinel `{status:"unavailable"}`. */
+     *  vivo (invoke "info") o sentinel `{status:"unavailable"}`. Omitido
+     *  → registro ambient del mount (ADR-0099); `null` = sin host. */
     module?: ModuleEntry | ModuleHandle | null;
     /** Explícito — web (navigator/Date del entry) o tests. */
     hostInfo?: I18nHostInfo;
@@ -92,7 +94,9 @@ export type CreateI18nOpts = {
     tzOffsetMinutes?: number;
 };
 
-/** Orden de resolución: hostInfo > requested/tz > module > fallback. */
+/** Orden de resolución: hostInfo > requested/tz > module > fallback.
+ *  `module` omitido → registro ambient del mount (ADR-0099); `null`
+ *  explícito = opt-out del host. */
 function resolveHostInfo(opts: CreateI18nOpts): Promise<I18nHostInfo> | I18nHostInfo {
     if (opts.hostInfo) return opts.hostInfo;
     if (opts.requested !== undefined || opts.tzOffsetMinutes !== undefined) {
@@ -101,7 +105,8 @@ function resolveHostInfo(opts: CreateI18nOpts): Promise<I18nHostInfo> | I18nHost
             tzOffsetMinutes: opts.tzOffsetMinutes ?? 0,
         };
     }
-    if (opts.module) return queryHostInfo(opts.module);
+    const m = opts.module === undefined ? resolveModule(I18N_MODULE) : opts.module;
+    if (m) return queryHostInfo(m);
     return I18N_FALLBACK;
 }
 
