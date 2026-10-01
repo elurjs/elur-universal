@@ -246,6 +246,10 @@ cobertura; "diferida" = decisión tomada con criterio de reactivación.
   overhead de JSON medible.
 - Layout fuera de L1: grid, sticky, aspectRatio×min/max — no
   certificados (fuera del corpus).
+- **Bump Yoga 2.0.1 → 3.2.x** (decisión de stack §1, v5 §9.2 paso 6):
+  pendiente con trigger nombrado — ADR propio + adaptación de
+  `elurYoga.cpp` (C++20, `YGNodeConstRef`) + `Errata::None` explícito +
+  re-validación del corpus (el oráculo es la red de detección).
 - `state` a11y estructurado (checked/selected/disabled dict) y `hint`
   — vocabulario propio pendiente (ADR-0108 §diferidos).
 - SDUI y 120 Hz — fuera de scope explícito.
