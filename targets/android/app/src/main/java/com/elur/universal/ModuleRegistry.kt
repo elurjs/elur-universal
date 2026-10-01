@@ -4,7 +4,7 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 
-// Registro de módulos nativos — §6.2 · NATIVE_ABI_VERSION 5
+// Registro de módulos nativos — §6.2 · NATIVE_ABI_VERSION 6
 // (ADR-0043/0051/0055/0076/0079/0093/0094/0095/0098)
 //
 // Contrato JS↔host:
@@ -143,6 +143,20 @@ interface ModuleReply {
     fun err(code: String, msg: String)
 }
 
+/**
+ * Acceso CESM para el codec binario y `cesm.create` (ADR-0106): ElurRenderer lo ata al JsBridge
+ * cuando CESM está activo; null = host sin memoria compartida → "cesm.create" responde
+ * `unavailable` y los marcadores `$bin` fallan `internal`.
+ */
+class CesmIo(
+        /** Crea región (ring si `ring`) → handle CESM; 0 = fallo. */
+        val createRegion: (name: String, bytes: Long, ring: Boolean, workletSafe: Boolean) -> Long,
+        /** Consume hasta `n` bytes del ring por nombre; null = no es ring. */
+        val ringRead: (name: String, n: Int) -> ByteArray?,
+        /** Escribe al ring por nombre → bytes que entraron. */
+        val ringWrite: (name: String, bytes: ByteArray) -> Long,
+)
+
 class ModuleRegistry(
         private val postToJs: (handler: String, payload: String) -> Unit,
         /**
@@ -182,6 +196,11 @@ class ModuleRegistry(
         private val permissionRequester:
                 ((permission: String, cont: (Boolean) -> Unit) -> Boolean)? =
                 null,
+        /**
+         * ADR-0106 — transporte binario sobre rings CESM: null = host sin CESM → "cesm.create"
+         * unavailable, marcadores $bin → error.
+         */
+        private val cesmIo: CesmIo? = null,
 ) {
 
     companion object {
@@ -195,7 +214,7 @@ class ModuleRegistry(
          * `NATIVE_ABI_VERSION` (src/native/manifest.ts). La loguea MainActivity al init (R7.3); el
          * runtime JS valida `def.abiVersion` contra la suya — un drift se ve en logcat.
          */
-        const val MODULE_ABI_VERSION = 5
+        const val MODULE_ABI_VERSION = 6
     }
 
     // Las replies pueden llegar desde el pool worker (§12) — los mapas
@@ -204,6 +223,11 @@ class ModuleRegistry(
     private val inFlight = java.util.concurrent.ConcurrentHashMap<Int, ElurModule>()
     /** Suscripciones vivas "modulo:evento" del epoch actual. */
     private val subscriptions = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /**
+     * callId → región `$bin` del request — la reply se codifica al ring `<region>/out` cuando la
+     * request llegó binaria (ADR-0106).
+     */
+    private val binaryCalls = java.util.concurrent.ConcurrentHashMap<Int, String>()
     /** Epoch de sesión — se abre en handshake; los eventos lo llevan. */
     @Volatile private var sessionId = 0
 
@@ -258,6 +282,47 @@ class ModuleRegistry(
             handlePermissionRequest(callId, module, argsJson)
             return
         }
+        // ADR-0106 — marcador {$bin:region,len}: los args viajaron por
+        // el ring CESM; se decodifican y el módulo recibe el MISMO JSON
+        // que por el camino textual (el codec es transporte, no API).
+        var wireArgs = argsJson
+        val bin =
+                try {
+                    JSONObject(argsJson).let { o -> if (o.has("\$bin")) o else null }
+                } catch (t: Throwable) {
+                    null
+                }
+        if (bin != null) {
+            val io = cesmIo
+            val region = bin.optString("\$bin")
+            val len = bin.optInt("len", 0)
+            val bytes = io?.ringRead?.invoke(region, len)
+            if (io == null || bytes == null || bytes.size < len) {
+                postToJs(
+                        "__elur_module_result",
+                        errJson(callId, "internal", "args \$bin ilegibles en '$region'")
+                )
+                return
+            }
+            val decoded =
+                    try {
+                        BinaryCodec.decode(bytes.copyOfRange(0, len))
+                    } catch (t: Throwable) {
+                        postToJs(
+                                "__elur_module_result",
+                                errJson(callId, "internal", "args \$bin malformed: ${t.message}")
+                        )
+                        return
+                    }
+            // El resultado de una request binaria vuelve binario si
+            // cabe (request-scoped negotiation — §2.3 del ADR).
+            binaryCalls[callId] = region
+            wireArgs =
+                    when (decoded) {
+                        is JSONObject -> decoded.toString()
+                        else -> JSONObject().put("_", decoded).toString()
+                    }
+        }
         inFlight[callId] = module
         armTimeout(moduleName, module, callId, command)
         // §12/ADR-0094: la cola la declara el comando, no el módulo.
@@ -265,16 +330,17 @@ class ModuleRegistry(
         // del caller (dispatch llega en main).
         if (module.threading(command) == "worker") {
             try {
-                workerExecutor.execute { runCommand(module, callId, command, argsJson) }
+                workerExecutor.execute { runCommand(module, callId, command, wireArgs) }
             } catch (t: Throwable) {
                 inFlight.remove(callId)
+                binaryCalls.remove(callId)
                 postToJs(
                         "__elur_module_result",
                         errJson(callId, "unavailable", "worker queue rechazada")
                 )
             }
         } else {
-            runCommand(module, callId, command, argsJson)
+            runCommand(module, callId, command, wireArgs)
         }
     }
 
@@ -466,6 +532,50 @@ class ModuleRegistry(
                 endAllSessions()
                 postToJs("__elur_module_result", okJson(callId, "{}"))
             }
+            "cesm.create" -> {
+                // ADR-0106 — creación bajo demanda de regiones CESM
+                // declaradas (codec binario, rings de streaming):
+                // {name, byteLength, mode?, workletSafe?} → {handle}.
+                val io = cesmIo
+                if (io == null) {
+                    postToJs(
+                            "__elur_module_result",
+                            errJson(callId, "unavailable", "CESM no activo en el host")
+                    )
+                    return
+                }
+                try {
+                    val a = JSONObject(argsJson)
+                    val ring = a.optString("mode") == "ring"
+                    val h =
+                            io.createRegion(
+                                    a.getString("name"),
+                                    a.getLong("byteLength"),
+                                    ring,
+                                    a.optBoolean("workletSafe")
+                            )
+                    if (h == 0L) {
+                        postToJs(
+                                "__elur_module_result",
+                                errJson(
+                                        callId,
+                                        "internal",
+                                        "cesm.create falló (duplicado o inválido)"
+                                )
+                        )
+                    } else {
+                        postToJs(
+                                "__elur_module_result",
+                                okJson(callId, JSONObject().put("handle", h).toString())
+                        )
+                    }
+                } catch (t: Throwable) {
+                    postToJs(
+                            "__elur_module_result",
+                            errJson(callId, "internal", "args de cesm.create inválidos")
+                    )
+                }
+            }
             else ->
                     postToJs(
                             "__elur_module_result",
@@ -537,6 +647,35 @@ class ModuleRegistry(
                 // gasta el bridge).
                 override fun ok(dataJson: String) {
                     if (inFlight.remove(callId) != null) {
+                        // ADR-0106 — request binaria → reply binaria por
+                        // `<region>/out` si el encode cabe; JSON si no.
+                        val binRegion = binaryCalls.remove(callId)
+                        if (binRegion != null) {
+                            val io = cesmIo
+                            val encoded =
+                                    try {
+                                        BinaryCodec.encode(
+                                                org.json.JSONTokener(dataJson).nextValue()
+                                        )
+                                    } catch (t: Throwable) {
+                                        null
+                                    }
+                            val out = binRegion + "/out"
+                            val wrote =
+                                    if (io != null && encoded != null) io.ringWrite(out, encoded)
+                                    else 0L
+                            if (encoded != null && wrote == encoded.size.toLong()) {
+                                postToJs(
+                                        "__elur_module_result",
+                                        "{\"callId\":$callId,\"ok\":true," +
+                                                "\"data\":{\"\$bin\":" +
+                                                "${JSONObject.quote(out)},\"len\":${encoded.size}}}"
+                                )
+                                return
+                            }
+                            // encode/ring fallaron → texto (el JS lo
+                            // resuelve igual — marcador solo si viajó).
+                        }
                         postToJs(
                                 "__elur_module_result",
                                 "{\"callId\":$callId,\"ok\":true,\"data\":$dataJson}"
@@ -545,6 +684,7 @@ class ModuleRegistry(
                 }
                 override fun err(code: String, msg: String) {
                     if (inFlight.remove(callId) != null) {
+                        binaryCalls.remove(callId)
                         postToJs("__elur_module_result", errJson(callId, code, msg))
                     }
                 }

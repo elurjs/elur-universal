@@ -18,6 +18,9 @@ targets/android/app/src/main/cpp/compile_commands.json
 # Tests nativos CESM (harness cmake local)
 native/cesm/tests/build/
 
+# Oráculo de layout (binario cmake local)
+native/layout-oracle/build/
+
 # Android / Gradle
 targets/android/.gradle/
 targets/android/**/build/

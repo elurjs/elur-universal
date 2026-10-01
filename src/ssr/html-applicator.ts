@@ -18,6 +18,7 @@
 // (SSR no ejecuta handlers; el cliente enlaza via attach-event al hidratar).
 
 import type { DisplayOp } from "../transport/format";
+import { liveRegionValue } from "../ir/semantics";
 import { composeTransformCss, TRANSFORM_STYLE_KEYS } from "../ir/schema";
 import type { Style } from "../ir/schema";
 
@@ -145,6 +146,34 @@ export function createHtmlApplicator() {
                     }
                     if (v == null) continue;
                     n.style[kebab(k)] = cssValue(k, v as number | string);
+                }
+                break;
+            }
+            case "update-semantics": {
+                // ADR-0108: a11y como op dedicada — misma
+                // materialización que el runtime web (aria-*).
+                const n = getNode(op.id);
+                if (!n) break;
+                for (const [k, v] of Object.entries(op.semantics)) {
+                    if (k === "label") {
+                        if (v == null) {
+                            delete n.attrs["aria-label"]; delete n.attrs["alt"];
+                        } else if (n.type === "image") {
+                            n.attrs["alt"] = String(v);
+                        } else {
+                            n.attrs["aria-label"] = String(v);
+                        }
+                    } else if (k === "accessible") {
+                        if (v === false || v === "false") n.attrs["aria-hidden"] = "true";
+                        else delete n.attrs["aria-hidden"];
+                    } else if (k === "role") {
+                        if (v == null) delete n.attrs["role"];
+                        else n.attrs["role"] = String(v);
+                    } else if (k === "live") {
+                        const lv = liveRegionValue(v);
+                        if (lv) n.attrs["aria-live"] = lv === 2 ? "assertive" : "polite";
+                        else delete n.attrs["aria-live"];
+                    }
                 }
                 break;
             }

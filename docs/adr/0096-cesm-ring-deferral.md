@@ -1,6 +1,8 @@
 # ADR-0096 — CESM `mode: "ring"`: deferral con semántica fijada
 
-Estado: aceptado (diferido) — 2026-09-30
+Estado: **superado por ADR-0105** — implementado (NATIVE_ABI 6). La
+semántica fijada aquí se mantuvo: byte ring SPSC, fail-on-full sin
+drops silenciosos, gating por acceso del decl. 2026-09-30 (rev. 2026-10)
 
 ## Contexto
 

@@ -104,6 +104,40 @@ static void encodeStyleJsi(jsi::Runtime &rt, const jsi::Value &styleV,
   }
 }
 
+// ADR-0108 — entries de update-semantics: idéntico a encodeStyleJsi +
+// tag 3 = bool(u8) — el vocabulario a11y es mayormente flags.
+static void encodeSemanticsJsi(jsi::Runtime &rt, const jsi::Value &semV,
+                               DLBuf &w) {
+  if (!semV.isObject()) {
+    w.i32(0);
+    return;
+  }
+  auto obj = semV.asObject(rt);
+  auto names = obj.getPropertyNames(rt);
+  size_t n = names.size(rt);
+  w.i32(static_cast<int32_t>(n));
+  for (size_t i = 0; i < n; i++) {
+    auto kv = names.getValueAtIndex(rt, i);
+    if (!kv.isString())
+      continue;
+    auto kstr = kv.asString(rt).utf8(rt);
+    w.str16(kstr);
+    auto v = obj.getProperty(rt, kstr.c_str());
+    if (v.isBool()) {
+      w.u8(3);
+      w.u8(v.getBool() ? 1 : 0);
+    } else if (v.isNumber()) {
+      w.u8(0);
+      w.f64(v.asNumber());
+    } else if (v.isString()) {
+      w.u8(1);
+      w.str16(v.asString(rt).utf8(rt));
+    } else {
+      w.u8(2); // null/undefined/otro → retirada de la clave
+    }
+  }
+}
+
 // Expande batch-update (igual que el encoder JS: op contenedora no viaja).
 static void encodeOpJsi(jsi::Runtime &rt, const jsi::Object &op, DLBuf &w);
 
@@ -136,6 +170,10 @@ static void encodeOpJsi(jsi::Runtime &rt, const jsi::Object &op, DLBuf &w) {
     w.u8(static_cast<uint8_t>(DLOp::UpdateProps));
     w.i32(propI32(rt, op, "id"));
     w.str32(jsonStringify(rt, prop("changedProps")));
+  } else if (kind == "update-semantics") {
+    w.u8(static_cast<uint8_t>(DLOp::UpdateSemantics));
+    w.i32(propI32(rt, op, "id"));
+    encodeSemanticsJsi(rt, prop("semantics"), w);
   } else if (kind == "insert-child") {
     w.u8(static_cast<uint8_t>(DLOp::InsertChild));
     w.i32(propI32(rt, op, "parentId"));

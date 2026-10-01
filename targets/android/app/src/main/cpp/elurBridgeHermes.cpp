@@ -28,6 +28,7 @@ using namespace facebook;
 // CESM (ADR-0055): core + adapter Hermes/JSI desde framework/native/cesm.
 #include "cesm/adapters/hermes/HermesAdapter.h"
 #include "cesm/core/Core.h"
+#include "cesm/core/Ring.h"
 #include "cesm/core/Slots.h"
 #include <atomic>
 #include <string>
@@ -833,6 +834,99 @@ Java_com_elur_universal_ElurBridgeHermes_nativeCesmRelease(JNIEnv *, jobject,
   return g_cesm.releaseRegion((elur::cesm::RegionHandle)handle, &err)
              ? JNI_TRUE
              : JNI_FALSE;
+}
+
+// ADR-0105 — ring de bytes SPSC.
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_elur_universal_ElurBridgeHermes_nativeCesmCreateRing(
+    JNIEnv *env, jobject, jstring name, jlong byteLength,
+    jboolean workletSafe) {
+  const char *cname = env->GetStringUTFChars(name, nullptr);
+  elur::cesm::RegionOptions opts;
+  opts.mode = elur::cesm::RegionMode::Ring;
+  opts.access = elur::cesm::Access::ReadWrite;
+  opts.workletSafe = workletSafe == JNI_TRUE;
+  elur::cesm::Error err;
+  jlong h =
+      (jlong)g_cesm.createRegion(cname, (size_t)byteLength, opts, "host", &err);
+  if (h == 0)
+    LOGW("cesm createRing '%s' → %s", cname, elur::cesm::errorName(err));
+  env->ReleaseStringUTFChars(name, cname);
+  return h;
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_elur_universal_ElurBridgeHermes_nativeCesmRingWrite(JNIEnv *env,
+                                                             jobject,
+                                                             jlong handle,
+                                                             jbyteArray bytes) {
+  auto region = g_cesm.get((elur::cesm::RegionHandle)handle);
+  if (!region || region->options().mode != elur::cesm::RegionMode::Ring)
+    return 0;
+  jsize n = env->GetArrayLength(bytes);
+  jbyte *p = env->GetByteArrayElements(bytes, nullptr);
+  if (!p)
+    return 0;
+  size_t wrote =
+      elur::cesm::ring::write(*region, (const uint8_t *)p, (size_t)n);
+  env->ReleaseByteArrayElements(bytes, p, JNI_ABORT);
+  return (jlong)wrote;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_elur_universal_ElurBridgeHermes_nativeCesmRingRead(JNIEnv *env,
+                                                            jobject,
+                                                            jlong handle,
+                                                            jint n) {
+  auto region = g_cesm.get((elur::cesm::RegionHandle)handle);
+  if (!region || region->options().mode != elur::cesm::RegionMode::Ring)
+    return nullptr;
+  std::vector<uint8_t> buf((size_t)n);
+  size_t got = elur::cesm::ring::read(*region, buf.data(), (size_t)n);
+  jbyteArray out = env->NewByteArray((jsize)got);
+  if (got)
+    env->SetByteArrayRegion(out, 0, (jsize)got, (const jbyte *)buf.data());
+  return out;
+}
+
+// ADR-0106 — variantes por nombre para el codec binario (attach
+// efímero, espejo del puente QuickJS).
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_elur_universal_ElurBridgeHermes_nativeCesmRingWriteByName(
+    JNIEnv *env, jobject, jstring name, jbyteArray bytes) {
+  const char *cname = env->GetStringUTFChars(name, nullptr);
+  elur::cesm::Error err;
+  auto region = g_cesm.attachRegion(cname, "host", &err);
+  env->ReleaseStringUTFChars(name, cname);
+  if (!region || region->options().mode != elur::cesm::RegionMode::Ring)
+    return 0;
+  jsize n = env->GetArrayLength(bytes);
+  jbyte *p = env->GetByteArrayElements(bytes, nullptr);
+  if (!p)
+    return 0;
+  size_t wrote =
+      elur::cesm::ring::write(*region, (const uint8_t *)p, (size_t)n);
+  env->ReleaseByteArrayElements(bytes, p, JNI_ABORT);
+  return (jlong)wrote;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_elur_universal_ElurBridgeHermes_nativeCesmRingReadByName(JNIEnv *env,
+                                                                  jobject,
+                                                                  jstring name,
+                                                                  jint n) {
+  const char *cname = env->GetStringUTFChars(name, nullptr);
+  elur::cesm::Error err;
+  auto region = g_cesm.attachRegion(cname, "host", &err);
+  env->ReleaseStringUTFChars(name, cname);
+  if (!region || region->options().mode != elur::cesm::RegionMode::Ring)
+    return nullptr;
+  std::vector<uint8_t> buf((size_t)n);
+  size_t got = elur::cesm::ring::read(*region, buf.data(), (size_t)n);
+  jbyteArray out = env->NewByteArray((jsize)got);
+  if (got)
+    env->SetByteArrayRegion(out, 0, (jsize)got, (const jbyte *)buf.data());
+  return out;
 }
 
 // Escritura host → slots (eventos continuos: scroll, viewport…). Una

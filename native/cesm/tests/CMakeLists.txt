@@ -22,6 +22,7 @@ find_library(QJS_LIBC qjs-libc PATHS "${QJS_BUILD}" NO_DEFAULT_PATH REQUIRED)
 
 add_executable(cesm_tests
     test_core.cpp
+    test_ring.cpp
     test_slots.cpp
     test_quickjs_adapter.cpp
     test_main.cpp)

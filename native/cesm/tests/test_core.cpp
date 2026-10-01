@@ -54,8 +54,8 @@ TEST(core_duplicate_and_invalid) {
   CHECK(core.createRegion("zero", 0, {}, "ui", &err) == kInvalidHandle);
   CHECK(err == Error::InvalidArgument);
   RegionOptions ring{RegionMode::Ring, Access::ReadWrite, false};
-  CHECK(core.createRegion("ring", 64, ring, "ui", &err) == kInvalidHandle);
-  CHECK(err == Error::InvalidArgument); // ring declarado, sin implementar
+  CHECK(core.createRegion("ring", 64, ring, "ui", &err) != kInvalidHandle);
+  CHECK(err == Error::None); // ring implementado (ADR-0105)
   CHECK(core.get(999) == nullptr);
   CHECK(!core.releaseRegion(999, &err));
   CHECK(err == Error::NotFound);

@@ -47,6 +47,10 @@ function canonical(op) {
             };
         case "update-props":
             return { op: op.op, id: op.id, changedProps: JSON.parse(JSON.stringify(op.changedProps)) };
+        case "update-semantics":
+            // ADR-0108: entradas tipadas (str/f64/bool/null) — el decode
+            // JVM produce Map<String,Any> con Boolean nativo.
+            return { op: op.op, id: op.id, semantics: JSON.parse(JSON.stringify(op.semantics)) };
         case "update-platform-view-props":
             return { op: op.op, id: op.id, changedProps: JSON.parse(JSON.stringify(op.changedProps)) };
         case "set-list-template":
@@ -125,6 +129,20 @@ const CASES = [
             {
                 op: "update-props", id: 2,
                 changedProps: { placeholder: "Escribe…", maxLength: 80, disabled: false },
+            },
+        ],
+    },
+    {
+        name: "semantics",
+        frame: 9,
+        ops: [
+            {
+                op: "update-semantics", id: 3,
+                semantics: { label: "Enviar 送信", accessible: true, role: "button", live: "polite" },
+            },
+            {
+                op: "update-semantics", id: 3,
+                semantics: { label: null, accessible: false },
             },
         ],
     },

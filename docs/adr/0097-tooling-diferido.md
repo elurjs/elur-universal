@@ -1,8 +1,9 @@
 # ADR-0097 — Tooling de plugins diferido: `create`, `add`, debugger, codec binario
 
-Estado: parcialmente superado por ADR-0104 — `create`/`add`
-implementados; debugger interactivo y codec binario siguen diferidos
-con los criterios de abajo. 2026-09-30 (rev. 2026-10)
+Estado: **superado por ADR-0104 + ADR-0106** — `create`/`add`,
+debugger (`elur debug` + traza runtime), codec binario opt-in
+(`elur.binary-codec` sobre ring CESM) y `elur dev --json` están
+implementados. 2026-09-30 (rev. 2026-10)
 
 ## Contexto
 

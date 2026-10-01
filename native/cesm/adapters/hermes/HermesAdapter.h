@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "../../core/Core.h"
+#include "../../core/Ring.h"
 #include "../../core/Slots.h"
 #include "jsi/jsi.h"
 
@@ -114,13 +115,77 @@ public:
             return jsi::Value::undefined();
           });
     }
+    // ── Ring (ADR-0105): solo en regiones mode:"ring" — mismo contrato
+    // que el adapter QuickJS (arrays de ints 0-255 por los dos lados).
+    if (m == "ringWrite") {
+      return jsi::Function::createFromHostFunction(
+          rt, name, 1,
+          [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args,
+                 size_t n) {
+            if (!region_)
+              throw jsi::JSError(rt, "region disposed");
+            if (n < 1 || !args[0].isObject() ||
+                !args[0].asObject(rt).isArray(rt))
+              throw jsi::JSError(rt, "ringWrite expects an array of bytes");
+            jsi::Array a = args[0].asObject(rt).asArray(rt);
+            const size_t len = a.length(rt);
+            std::vector<uint8_t> buf(len);
+            for (size_t i = 0; i < len; ++i) {
+              const double b = a.getValueAtIndex(rt, i).asNumber();
+              if (b < 0 || b > 255)
+                throw jsi::JSError(rt, "byte out of range 0-255");
+              buf[i] = static_cast<uint8_t>(b);
+            }
+            return jsi::Value(
+                static_cast<double>(ring::write(*region_, buf.data(), len)));
+          });
+    }
+    if (m == "ringRead") {
+      return jsi::Function::createFromHostFunction(
+          rt, name, 1,
+          [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args,
+                 size_t n) {
+            if (!region_)
+              throw jsi::JSError(rt, "region disposed");
+            if (n < 1 || !args[0].isNumber())
+              throw jsi::JSError(rt, "ringRead expects a byte count");
+            const size_t want = static_cast<size_t>(args[0].asNumber());
+            std::vector<uint8_t> buf(want);
+            const size_t got = ring::read(*region_, buf.data(), want);
+            jsi::Array arr = jsi::Array(rt, got);
+            for (size_t i = 0; i < got; ++i)
+              arr.setValueAtIndex(rt, i, static_cast<double>(buf[i]));
+            return jsi::Value(rt, arr);
+          });
+    }
+    if (m == "ringAvailable" || m == "ringFree" || m == "ringCapacity") {
+      const int which = m == "ringAvailable" ? 0 : m == "ringFree" ? 1 : 2;
+      return jsi::Function::createFromHostFunction(
+          rt, name, 0,
+          [this, which](jsi::Runtime &rt, const jsi::Value &,
+                        const jsi::Value *, size_t) {
+            if (!region_)
+              throw jsi::JSError(rt, "region disposed");
+            const double v =
+                which == 0   ? static_cast<double>(ring::size(*region_))
+                : which == 1 ? static_cast<double>(ring::freeSpace(*region_))
+                             : static_cast<double>(ring::capacity(*region_));
+            return jsi::Value(v);
+          });
+    }
+    if (m == "mode") {
+      return jsi::String::createFromAscii(
+          rt, region_ && region_->options().mode == RegionMode::Ring ? "ring"
+                                                                     : "plain");
+    }
     return jsi::Value::undefined();
   }
 
   std::vector<jsi::PropNameID> getPropertyNames(jsi::Runtime &rt) override {
     std::vector<jsi::PropNameID> out;
     for (const char *m :
-         {"get", "set", "readAll", "writeAll", "version", "dispose"})
+         {"mode", "get", "set", "readAll", "writeAll", "version", "dispose",
+          "ringWrite", "ringRead", "ringAvailable", "ringFree", "ringCapacity"})
       out.push_back(jsi::PropNameID::forAscii(rt, m));
     return out;
   }

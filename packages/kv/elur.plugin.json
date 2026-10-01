@@ -1,7 +1,7 @@
 {
     "name": "@elurjs/kv",
     "moduleName": "kv",
-    "abiVersion": 5,
+    "abiVersion": 6,
     "version": "1.0.0",
     "platforms": [
         "android",

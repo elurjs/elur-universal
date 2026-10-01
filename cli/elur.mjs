@@ -52,7 +52,14 @@ if (cmd === "doctor") {
 
 if (cmd === "dev") {
     // Loop de desarrollo (T-8): watch → rebuild → install/relaunch.
+    // --json → logs NDJSON (ADR-0106).
     run("bun", "cli/dev.mjs", ...args.slice(1));
+    process.exit(0);
+}
+
+if (cmd === "debug") {
+    // ADR-0106 — inspección del tráfico de módulos vía logcat.
+    run("bun", "cli/debug.mjs", ...args.slice(1));
     process.exit(0);
 }
 

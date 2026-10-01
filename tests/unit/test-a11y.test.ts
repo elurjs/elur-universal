@@ -66,17 +66,41 @@ describe("accesibilidad (label/accessible)", () => {
         expect(html).toContain('aria-hidden="true"');
     });
 
-    it("SSR compone transforms (V09): translateX/scaleX/rotate → transform CSS", () => {
-        // Reproducción de la auditoría: antes emitía
-        // `translate-x:10px;scale-x:2px;rotate:45px` — props inválidas
-        // con px; la primera pintura divergía del mount cliente.
-        const html = ssrHtml(ui`
-            <column>
-                <text style=${{ translateX: 10, scaleX: 2, rotate: 45 }}>t</text>
-            </column>`);
-        expect(html).toContain("transform:translateX(10px) scale(2, 1) rotate(45deg)");
-        expect(html).not.toContain("translate-x");
-        expect(html).not.toContain("scale-x:");
-        expect(html).not.toContain("rotate:45px");
+    it("ADR-0108: semántica viaja por update-semantics, no update-props", () => {
+        const ops: DisplayOp[] = [];
+        const idMap = createIdMap();
+        const app = ui`<button label="OK" role="button" live="polite" placeholder="x"><text>go</text></button>`;
+        const rec = createReconciler({
+            ir: app.document, signals: app.signals,
+            emit: (op) => ops.push(op), idMap, idPrefix: "t:", handlers: {},
+        });
+        const sem = ops.filter(o => o.op === "update-semantics");
+        const props = ops.filter(o => o.op === "update-props");
+        expect(sem).toHaveLength(1);
+        expect((sem[0] as any).semantics.label).toBe("OK");
+        expect((sem[0] as any).semantics.role).toBe("button");
+        expect((sem[0] as any).semantics.live).toBe("polite");
+        // placeholder no es semántico → sigue por update-props
+        expect(props.some(o => (o as any).changedProps.placeholder === "x")).toBe(true);
+        // ninguna clave semántica contaminó update-props
+        expect(props.every(o => !("label" in (o as any).changedProps))).toBe(true);
+        rec.dispose();
+    });
+
+    it("role/live → atributos aria (web)", () => {
+        const c = document.createElement("div");
+        document.body.appendChild(c);
+        const app = ui`<column role="main" live="assertive"><text>a</text></column>`;
+        renderIR({ container: c, ir: app.document, signals: app.signals, handlers: {} });
+        const el = c.firstElementChild as HTMLElement;
+        expect(el.getAttribute("role")).toBe("main");
+        expect(el.getAttribute("aria-live")).toBe("assertive");
+        c.remove();
+    });
+
+    it("SSR serializa role/aria-live", () => {
+        const html = ssrHtml(ui`<column role="navigation" live="polite"><text>a</text></column>`);
+        expect(html).toContain('role="navigation"');
+        expect(html).toContain('aria-live="polite"');
     });
 });

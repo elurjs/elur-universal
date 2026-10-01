@@ -164,4 +164,34 @@ if (target === "android" || !target) {
     }
 }
 
+// ── Firma de release (T-6/3.4): qué fuente resuelve el signingConfig
+//    — keystore/release.properties (gitignored) o env ELUR_*; sin
+//    credenciales release firma debug (medible, no publicable). ──────
+{
+    console.log("Firma de release:");
+    const propsFile = join(process.cwd(), "targets/android/keystore/release.properties");
+    const envKeys = ["ELUR_STORE_FILE", "ELUR_STORE_PASSWORD",
+        "ELUR_KEY_ALIAS", "ELUR_KEY_PASSWORD"];
+    if (existsSync(propsFile)) {
+        const props = readFileSync(propsFile, "utf8");
+        const missing = ["storeFile", "storePassword", "keyAlias",
+            "keyPassword"].filter((k) => !props.includes(k + "="));
+        if (missing.length) {
+            fail(`keystore/release.properties incompleto — faltan: ${missing.join(", ")}`);
+        } else {
+            ok("keystore/release.properties completo → firma release real");
+        }
+    } else if (envKeys.every((k) => !!process.env[k])) {
+        ok("env ELUR_* completo → firma release real (CI)");
+    } else {
+        const set = envKeys.filter((k) => !!process.env[k]);
+        if (set.length) {
+            fail(`env ELUR_* incompleto — faltan: ${envKeys.filter((k) => !process.env[k]).join(", ")}`);
+        } else {
+            warn("sin credenciales release → release firma debug " +
+                "(targets/android/keystore/release.properties o env ELUR_*)");
+        }
+    }
+}
+
 process.exit(bad ? 1 : 0);

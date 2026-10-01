@@ -26,6 +26,15 @@ object ElurBridge : JsBridge {
                 workletSafe: Boolean
         ): Long
         private external fun nativeCesmWriteAll(handle: Long, values: DoubleArray): Boolean
+        private external fun nativeCesmCreateRing(
+                name: String,
+                byteLength: Long,
+                workletSafe: Boolean
+        ): Long
+        private external fun nativeCesmRingWrite(handle: Long, bytes: ByteArray): Long
+        private external fun nativeCesmRingRead(handle: Long, n: Int): ByteArray?
+        private external fun nativeCesmRingWriteByName(name: String, bytes: ByteArray): Long
+        private external fun nativeCesmRingReadByName(name: String, n: Int): ByteArray?
         private external fun nativeCesmRelease(handle: Long): Boolean
         private external fun nativeCesmAttachUi(name: String): Long
         private external fun nativeCesmDetachUi(name: String)
@@ -154,6 +163,18 @@ object ElurBridge : JsBridge {
 
         override fun cesmWrite(handle: Long, values: DoubleArray): Boolean =
                 nativeCesmWriteAll(handle, values)
+
+        // ADR-0105 — ring de bytes SPSC: mismas regiones, modo Ring.
+        override fun cesmCreateRing(name: String, byteLength: Long, workletSafe: Boolean): Long =
+                nativeCesmCreateRing(name, byteLength, workletSafe)
+        override fun cesmRingWrite(handle: Long, bytes: ByteArray): Long =
+                nativeCesmRingWrite(handle, bytes)
+        override fun cesmRingRead(handle: Long, n: Int): ByteArray? = nativeCesmRingRead(handle, n)
+        // ADR-0106 — codec binario: el registry opera por nombre.
+        override fun cesmRingWriteByName(name: String, bytes: ByteArray): Long =
+                nativeCesmRingWriteByName(name, bytes)
+        override fun cesmRingReadByName(name: String, n: Int): ByteArray? =
+                nativeCesmRingReadByName(name, n)
 
         override fun cesmRelease(handle: Long): Boolean = nativeCesmRelease(handle)
 

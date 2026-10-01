@@ -40,6 +40,14 @@ public:
   std::atomic<uint64_t> &seq() { return seq_; }
   const std::atomic<uint64_t> &seq() const { return seq_; }
 
+  /** Cursores del ring (ADR-0105): solo significativos cuando
+   *  options_.mode == RegionMode::Ring. head = bytes escritos
+   *  acumulados; tail = bytes leídos. Monotónicos u64. */
+  std::atomic<uint64_t> &ringHead() { return ringHead_; }
+  std::atomic<uint64_t> &ringTail() { return ringTail_; }
+  const std::atomic<uint64_t> &ringHead() const { return ringHead_; }
+  const std::atomic<uint64_t> &ringTail() const { return ringTail_; }
+
   /** Serializa escritores concurrentes (lectores son lock-free). */
   std::mutex &writeMutex() { return writeMutex_; }
 
@@ -51,6 +59,8 @@ private:
   RegionOptions options_;
   std::vector<uint8_t> data_;
   std::atomic<uint64_t> seq_;
+  std::atomic<uint64_t> ringHead_{0};
+  std::atomic<uint64_t> ringTail_{0};
   std::mutex writeMutex_;
 };
 

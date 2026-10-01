@@ -94,6 +94,47 @@ static void encodeStyleQjs(JSContext *ctx, JSValueConst style, DLBuf &w) {
   JS_FreePropertyEnum(ctx, ptab, plen);
 }
 
+// ADR-0108 — entries de update-semantics: idéntico a encodeStyleQjs +
+// tag 3 = bool(u8) — el vocabulario a11y es mayormente flags.
+static void encodeSemanticsQjs(JSContext *ctx, JSValueConst sem, DLBuf &w) {
+  JSPropertyEnum *ptab = nullptr;
+  uint32_t plen = 0;
+  if (!JS_IsObject(sem) ||
+      JS_GetOwnPropertyNames(ctx, &ptab, &plen, sem,
+                             JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) < 0) {
+    w.i32(0);
+    return;
+  }
+  w.i32(static_cast<int32_t>(plen));
+  for (uint32_t i = 0; i < plen; i++) {
+    JSAtom atom = ptab[i].atom;
+    JSValue kval = JS_AtomToValue(ctx, atom);
+    const char *kstr = JS_ToCString(ctx, kval);
+    w.str16(kstr ? kstr : "");
+    JS_FreeCString(ctx, kstr);
+    JS_FreeValue(ctx, kval);
+    JSValue v = JS_GetProperty(ctx, sem, atom);
+    if (JS_IsBool(v)) {
+      w.u8(3);
+      w.u8(JS_ToBool(ctx, v) ? 1 : 0);
+    } else if (JS_IsNumber(v)) {
+      double d = 0;
+      JS_ToFloat64(ctx, &d, v);
+      w.u8(0);
+      w.f64(d);
+    } else if (JS_IsString(v)) {
+      const char *s = JS_ToCString(ctx, v);
+      w.u8(1);
+      w.str16(s ? s : "");
+      JS_FreeCString(ctx, s);
+    } else {
+      w.u8(2); // null/undefined/otro → retirada de la clave
+    }
+    JS_FreeValue(ctx, v);
+  }
+  JS_FreePropertyEnum(ctx, ptab, plen);
+}
+
 static uint8_t transitionCode(JSContext *ctx, JSValueConst op) {
   JSValue t = JS_GetPropertyStr(ctx, op, "transition");
   uint8_t code = 0;
@@ -170,6 +211,12 @@ static void encodeOpQjs(JSContext *ctx, JSValueConst op, DLBuf &w) {
     JSValue p = JS_GetPropertyStr(ctx, op, "changedProps");
     w.str32(jsonStringify(ctx, p));
     JS_FreeValue(ctx, p);
+  } else if (kind == "update-semantics") {
+    w.u8(static_cast<uint8_t>(DLOp::UpdateSemantics));
+    w.i32(propI32(ctx, op, "id"));
+    JSValue s = JS_GetPropertyStr(ctx, op, "semantics");
+    encodeSemanticsQjs(ctx, s, w);
+    JS_FreeValue(ctx, s);
   } else if (kind == "insert-child") {
     w.u8(static_cast<uint8_t>(DLOp::InsertChild));
     w.i32(propI32(ctx, op, "parentId"));

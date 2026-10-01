@@ -277,6 +277,8 @@ function mergeInto(prev: DisplayOp, next: DisplayOp): void {
     }
 }
 
+export { createTextInputProtocol } from "../textInputProtocol";
+
 /**
  * Crea el host embebido: batching por frame + dispatch de handlers.
  * `handlers` es el registro de la app (nombre → función JS).

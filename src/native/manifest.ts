@@ -12,9 +12,11 @@
 // v5: `sharedMemory` declara sus campos en type-strings del DSL
 // (ADR-0092) y `permission.request` pasa a comando estándar de todo
 // módulo con `permissions` (spec §10.2, ADR-0093).
+// v6: `sharedMemory.mode:"ring"` implementado — buffer circular de
+// bytes SPSC con write parcial fail-on-full (ADR-0105).
 
 /** Versión del ABI host ↔ módulo. */
-export const NATIVE_ABI_VERSION = 5;
+export const NATIVE_ABI_VERSION = 6;
 
 /** Capability que habilita regiones de memoria compartida (CESM). */
 export const SHARED_MEMORY_CAPABILITY = "elur.shared-memory";
@@ -54,8 +56,8 @@ export const PLATFORM_NAMES = [
  *  en todo el def. Vocabulario de campos cerrado (fail-loud):
  *
  *    mode        unión literal ⊆ {'plain','ring'} — un literal único
- *                fija el modo ("'plain'"); 'ring' está reservado y
- *                declararlo rechaza (no implementado, ADR-0055).
+ *                fija el modo ("'plain'"); 'ring' implementado desde
+ *                ABI v6 (ADR-0105): buffer circular de bytes SPSC.
  *    access      unión literal ⊆ {'read','write','readWrite'}.
  *    byteLength  requerido, "number" — el tamaño concreto lo fija el
  *                host al crear la región (el decl es contrato, no
@@ -199,6 +201,16 @@ export type NativeModuleDef = {
      *  `capabilities` con "elur.shared-memory". No es una primitiva de
      *  UI — es estado compartido entre contextos (§6.4). */
     sharedMemory?: Record<string, SharedRegionDecl>;
+
+    /** Codec binario opt-in (ADR-0106): `region` nombra una entrada
+     *  `sharedMemory` con mode "ring" — JS escribe args codificados
+     *  ahí y lee results de `<region>/out`; el wire lleva solo el
+     *  marcador `{$bin,len}`. `byteLength` (default 65536) fija la
+     *  capacidad de ambos rings. Exige la capability
+     *  "elur.binary-codec" y que el host anuncie "binaryCodec" en el
+     *  handshake (si no, los calls caen a JSON — negociación, no
+     *  requisito duro). */
+    binaryCodec?: { region: string; byteLength?: number };
 
     /** Variantes por plataforma sin binding nativo (D-F, ADR-0082).
      *  `web` = entrada del paquete que auto-registra la impl JS

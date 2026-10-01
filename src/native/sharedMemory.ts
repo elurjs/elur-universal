@@ -12,6 +12,8 @@ export type { SharedRegionDecl };
 
 /** Proyección JS de una región — idéntica en QuickJS y Hermes. */
 export type SharedRegion = {
+    /** "plain" | "ring" — el adapter lo fija desde RegionOptions. */
+    readonly mode?: string;
     /** Lee el slot f64 `i` con seqlock (snapshot consistente). */
     get(i: number): number;
     /** Escribe el slot `i` (una transacción seqlock). */
@@ -24,6 +26,26 @@ export type SharedRegion = {
     version(): number;
     /** Suelta la proyección (la región vive mientras haya otras). */
     dispose(): void;
+};
+
+/** Región `mode:"ring"` (ADR-0105): buffer circular de bytes SPSC.
+ *  La proyección lleva TODAS las funciones de SharedRegion más las de
+ *  ring; sobre una región ring los métodos de slots no aplican (bytes,
+ *  no f64). Escritura parcial/fail-on-full: `ringWrite` devuelve los
+ *  bytes que entraron — 0 = lleno, backpressure al productor, nunca se
+ *  pierden bytes sin leer. `ringRead` consume (no hay peek). */
+export type SharedRing = SharedRegion & {
+    readonly mode: "ring";
+    /** Escribe bytes (array de ints 0-255); devuelve los que entraron. */
+    ringWrite(bytes: number[]): number;
+    /** Consume hasta `n` bytes; devuelve array de ints 0-255. */
+    ringRead(n: number): number[];
+    /** Bytes legibles ahora. */
+    ringAvailable(): number;
+    /** Bytes escribibles ahora (capacity - used). */
+    ringFree(): number;
+    /** Capacidad total del ring en bytes. */
+    ringCapacity(): number;
 };
 
 type SharedMemoryGlobal = {
@@ -46,6 +68,20 @@ export function attachSharedRegion(name: string): SharedRegion | null {
     const g = globalThis as SharedMemoryGlobal;
     if (!sharedMemoryAvailable()) return null;
     return g.ElurSharedMemory!.attach(name);
+}
+
+/** Adjunta a una región `mode:"ring"` (ADR-0105). null = host sin CESM.
+ *  Región plain en `name` → excepción (fail-loud: el def declara ring
+ *  y el host creó otra cosa — desajuste de contrato, no fallback). */
+export function attachSharedRing(name: string): SharedRing | null {
+    const region = attachSharedRegion(name);
+    if (!region) return null;
+    if (region.mode !== "ring" ||
+        typeof (region as SharedRing).ringWrite !== "function") {
+        throw new Error(
+            "[cesm] attachSharedRing: '" + name + "' no es mode:\"ring\"");
+    }
+    return region as SharedRing;
 }
 
 // ── Canal de eventos continuos por región (ADR-0055) ────────────────

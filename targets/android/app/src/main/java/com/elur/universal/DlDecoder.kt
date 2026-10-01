@@ -105,6 +105,13 @@ sealed class WireOp {
 
     /** ADR-0057: reset de estado efímero antes del rebind de pool. */
     data class ResetNode(val id: Int) : WireOp()
+
+    /**
+     * ADR-0108 (ABI v9) — a11y como op dedicada: entradas tipadas como update-style + tag
+     * 3=Boolean. Valores: Double | String | Boolean | JSONObject.NULL (retirada de clave).
+     * Vocabulario normativo: src/ir/semantics.ts (SEMANTIC_PROPS).
+     */
+    data class UpdateSemantics(val id: Int, val semantics: Map<String, Any>) : WireOp()
 }
 
 class DecodedFrame(val frame: Int, val ops: List<WireOp>)
@@ -240,6 +247,7 @@ object DlDecoder {
             }
             22 -> WireOp.ListMove(buf.getInt(), buf.getInt(), buf.getInt())
             23 -> WireOp.ResetNode(buf.getInt())
+            24 -> WireOp.UpdateSemantics(buf.getInt(), readSemanticEntries(buf))
             else -> throw IllegalArgumentException("opcode desconocido: $opCode")
         }
     }
@@ -297,6 +305,24 @@ object DlDecoder {
                 // JSONObject.NULL conserva la semántica previa.
                 2 -> map[key] = JSONObject.NULL
                 else -> throw IllegalArgumentException("update-style: tag desconocido")
+            }
+        }
+        return map
+    }
+
+    /** ADR-0108: mismo esquema tipado que update-style + tag 3=Boolean. */
+    private fun readSemanticEntries(buf: ByteBuffer): Map<String, Any> {
+        val count = buf.getInt()
+        require(count >= 0) { "update-semantics count=$count" }
+        val map = LinkedHashMap<String, Any>(count)
+        for (e in 0 until count) {
+            val key = readStr16(buf)
+            when (buf.get().toInt() and 0xFF) {
+                0 -> map[key] = buf.getDouble()
+                1 -> map[key] = readStr16(buf)
+                2 -> map[key] = JSONObject.NULL
+                3 -> map[key] = (buf.get().toInt() != 0)
+                else -> throw IllegalArgumentException("update-semantics: tag desconocido")
             }
         }
         return map

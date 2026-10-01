@@ -9,7 +9,7 @@
 // DOM-free: este módulo es puro — corre en QuickJS/Hermes.
 
 /** Versión del contrato de eventos — bump si cambia la forma. */
-export const EVENT_CONTRACT_VERSION = 1;
+export const EVENT_CONTRACT_VERSION = 2; // ADR-0109: evento `composition`
 
 /** Origen declarado del evento (V14): gesto/IME real vs. aplicación
  *  programática. Los backends lo rellenan honestamente — un setText
@@ -29,6 +29,12 @@ export interface EventDataMap {
     press: { key?: string };
     /** `text` siempre presente; `progress` solo en sliders (range). */
     input: { text: string; progress?: number; composing: boolean };
+    /** ADR-0109 — ciclo de vida de la composición IME: start abre el
+     *  tramo provisional, update lo refresca (mismo dato que `input`
+     *  con composing=true), end lo confirma. `text` es el contenido del
+     *  tramo en cada fase. Escrituras `value` durante start..end se
+     *  difieren (src/backends/textInputProtocol.ts). */
+    composition: { phase: "start" | "update" | "end"; text: string };
     change: { checked: boolean };
     /** `ty` solo viaja en ticks de fling (target Y del scroll) — ausente
      *  fuera de fling (sentinela host -1 filtrada). `node` identifica el

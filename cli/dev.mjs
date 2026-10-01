@@ -4,6 +4,9 @@
 //   bun cli/elur.mjs dev --target android [--app entry.ts] [--engine X]
 //   bun cli/elur.mjs dev --target web [--app entry.ts]
 //   --full   fuerza rebuild APK + adb install (Kotlin/manifest/plugins)
+//   --json   logs estructurados NDJSON por stdout (ADR-0106): una línea
+//            {"ts":ms,"ev":"dev.build.end",...} por evento; la salida de
+//            los subprocesos se desvía a stderr para no romper el stream.
 //
 // Android por defecto NO reinstala: el host lee appAsset custom desde
 // /data/local/tmp primero (dev path U13) — el loop es rebuild JS +
@@ -29,9 +32,27 @@ const target = opt("--target") ?? "android";
 const appEntry = opt("--app") ?? "examples/entry.ts";
 const engineExtra = opt("--engine");
 const full = args.includes("--full");
+const jsonLogs = args.includes("--json");
+
+// Logging NDJSON (ADR-0106): --json emite un objeto por línea en stdout;
+// los subprocesos van a stderr (fd 2) para que el stream quede limpio.
+function log(ev, fields = {}) {
+    if (jsonLogs) {
+        process.stdout.write(JSON.stringify({ ts: Date.now(), ev, ...fields }) + "\n");
+    } else {
+        const msg = fields.msg ?? ev;
+        const rest = Object.entries(fields)
+            .filter(([k]) => k !== "msg")
+            .map(([k, v]) => `${k}=${v}`).join(" ");
+        console.log(`[dev] ${msg}${rest ? " " + rest : ""}`);
+    }
+}
 
 const run = (cmd, ...a) =>
-    execFileSync(cmd, a.filter(Boolean), { cwd: root, stdio: "inherit" });
+    execFileSync(cmd, a.filter(Boolean), {
+        cwd: root,
+        stdio: jsonLogs ? ["ignore", 2, 2] : "inherit",
+    });
 const tryRun = (cmd, ...a) => {
     try {
         return execFileSync(cmd, a, { stdio: ["ignore", "pipe", "ignore"] })
@@ -43,7 +64,7 @@ const tryRun = (cmd, ...a) => {
 // <applicationId>.dev/<main class>. Lee elur.app.json o el template.
 function debugAppId() {
     for (const p of [join(process.cwd(), "elur.app.json"),
-        join(root, "elur.app.json")]) {
+    join(root, "elur.app.json")]) {
         if (existsSync(p)) {
             const cfg = JSON.parse(readFileSync(p, "utf8"));
             if (cfg.applicationId) return cfg.applicationId + ".dev";
@@ -63,47 +84,70 @@ function deviceOnline() {
 }
 
 function rebuild() {
-    if (target === "web") {
-        run("bun", "cli/elur.mjs", "build", "--target", "web",
-            "--app", appEntry);
-        console.log("[dev] dist/ actualizado — refresca el navegador");
-        return;
-    }
-    if (full) {
-        run("bun", "cli/elur.mjs", "build", "--target", "android",
-            "--app", appEntry, "--apk",
-            ...(engineExtra ? ["--engine", engineExtra] : []));
-        if (deviceOnline()) {
-            const apk = join(root,
-                "targets/android/app/build/outputs/apk/debug/app-debug.apk");
-            tryRun("adb", "install", "-r", apk);
-            const id = debugAppId();
-            if (id) tryRun("adb", "shell", "am", "start", "-n",
-                `${id}/com.elur.universal.MainActivity`);
-            console.log("[dev] APK reinstalado + relanzado");
+    const t0 = Date.now();
+    log("dev.build.start", { target, app: appEntry, msg: "rebuilding" });
+    try {
+        if (target === "web") {
+            run("bun", "cli/elur.mjs", "build", "--target", "web",
+                "--app", appEntry);
+            log("dev.build.end", {
+                ok: true, ms: Date.now() - t0,
+                msg: "dist/ actualizado — refresca el navegador"
+            });
+            return;
         }
-        return;
+        if (full) {
+            run("bun", "cli/elur.mjs", "build", "--target", "android",
+                "--app", appEntry, "--apk",
+                ...(engineExtra ? ["--engine", engineExtra] : []));
+            if (deviceOnline()) {
+                const apk = join(root,
+                    "targets/android/app/build/outputs/apk/debug/app-debug.apk");
+                tryRun("adb", "install", "-r", apk);
+                const id = debugAppId();
+                if (id) tryRun("adb", "shell", "am", "start", "-n",
+                    `${id}/com.elur.universal.MainActivity`);
+                log("dev.build.end", {
+                    ok: true, ms: Date.now() - t0,
+                    path: "apk", msg: "APK reinstalado + relanzado"
+                });
+            }
+            return;
+        }
+        // Path caliente: rebuild JS → push a /data/local/tmp → relaunch con
+        // -e appAsset — sin gradle ni install (U13 dev path).
+        run("bun", "cli/elur.mjs", "build", "--target", "android",
+            "--app", appEntry,
+            ...(engineExtra ? ["--engine", engineExtra] : []));
+        if (!deviceOnline()) {
+            log("dev.build.end", {
+                ok: true, ms: Date.now() - t0,
+                push: false,
+                msg: "sin device — assets listos, nada que relanzar"
+            });
+            return;
+        }
+        const devAsset = "elurApp.dev.js";
+        tryRun("adb", "push",
+            join(root, "generated/elurApp.js"), `/data/local/tmp/${devAsset}`);
+        const id = debugAppId();
+        if (id) {
+            tryRun("adb", "shell", "am", "start", "-n",
+                `${id}/com.elur.universal.MainActivity`,
+                "-e", "appAsset", devAsset,
+                ...(engineExtra ? ["-e", "engine", engineExtra] : []));
+        }
+        log("dev.build.end", {
+            ok: true, ms: Date.now() - t0,
+            push: `/data/local/tmp/${devAsset}`, launch: id,
+            msg: `bundle → /data/local/tmp/${devAsset} + relaunch`
+        });
+    } catch (e) {
+        log("dev.build.end", {
+            ok: false, ms: Date.now() - t0,
+            error: String(e?.message ?? e), msg: "build falló"
+        });
     }
-    // Path caliente: rebuild JS → push a /data/local/tmp → relaunch con
-    // -e appAsset — sin gradle ni install (U13 dev path).
-    run("bun", "cli/elur.mjs", "build", "--target", "android",
-        "--app", appEntry,
-        ...(engineExtra ? ["--engine", engineExtra] : []));
-    if (!deviceOnline()) {
-        console.log("[dev] sin device — assets listos, nada que relanzar");
-        return;
-    }
-    const devAsset = "elurApp.dev.js";
-    tryRun("adb", "push",
-        join(root, "generated/elurApp.js"), `/data/local/tmp/${devAsset}`);
-    const id = debugAppId();
-    if (id) {
-        tryRun("adb", "shell", "am", "start", "-n",
-            `${id}/com.elur.universal.MainActivity`,
-            "-e", "appAsset", devAsset,
-            ...(engineExtra ? ["-e", "engine", engineExtra] : []));
-    }
-    console.log(`[dev] bundle → /data/local/tmp/${devAsset} + relaunch`);
 }
 
 // Watch: walk de dirs fuente + watcher por directorio (fs.watch
@@ -136,7 +180,10 @@ function watchDirs() {
     return dirs;
 }
 
-console.log(`[dev] target=${target} app=${appEntry}${full ? " (full)" : ""}`);
+log("dev.start", {
+    target, app: appEntry, full, json: jsonLogs,
+    msg: `target=${target} app=${appEntry}${full ? " (full)" : ""}`
+});
 rebuild();
 
 let timer = null;
@@ -148,7 +195,10 @@ function arm() {
             if (!name || name.startsWith(".")) return;
             if (timer) clearTimeout(timer);
             timer = setTimeout(() => {
-                console.log(`[dev] cambio en ${relative(root, d)}${sep}${name}`);
+                log("dev.change", {
+                    file: `${relative(root, d)}${sep}${name}`,
+                    msg: `cambio en ${relative(root, d)}${sep}${name}`
+                });
                 rebuild();
                 arm(); // re-escanear dirs (pueden haber aparecido nuevos)
             }, 400);
@@ -156,4 +206,4 @@ function arm() {
     }
 }
 arm();
-console.log("[dev] watching — Ctrl+C para salir");
+log("dev.watch", { dirs: watchers.length, msg: "watching — Ctrl+C para salir" });

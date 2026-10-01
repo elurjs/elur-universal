@@ -448,6 +448,9 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     selection: { web: "exact", android: "exact" },
     label: { web: "exact", android: "exact" },
     accessible: { web: "exact", android: "exact" },
+    // ADR-0108: vocabulario semántico dedicado (op update-semantics).
+    role: { web: "exact", android: "exact" },
+    live: { web: "exact", android: "exact" },
     dir: { web: "exact", android: "exact" },
     as: {
         web: "exact", android: "approx",
@@ -499,6 +502,10 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     },
     scroll: { web: "exact", android: "exact" },
     input: { web: "exact", android: "exact" },
+    composition: {
+        web: "exact", android: "exact",
+        note: "ADR-0109: compositionstart/update/end ↔ transiciones del span SPAN_COMPOSING",
+    },
     change: { web: "exact", android: "exact" },
     select: { web: "exact", android: "exact" },
     submit: {

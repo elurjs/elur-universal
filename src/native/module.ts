@@ -1,4 +1,4 @@
-// Primitivas del plugin SDK — §6.2 · NATIVE_ABI_VERSION 5
+// Primitivas del plugin SDK — §6.2 · NATIVE_ABI_VERSION 6
 // (ADR-0043/0051/0076/0079/0092/0093).
 // Contrato JS↔host:
 //   JS → host:   ElurBridge.callCommand(callId, module, command, argsJson)
@@ -41,14 +41,26 @@ import type {
 } from "./manifest";
 import { isSharedMarker, resolveSharedMarker } from "./sharedMemory";
 import { parseSpecType } from "./specType";
+import { createModuleTrace, traceSummarize } from "./trace";
+import type { ModuleTrace, ModuleTraceEntry } from "./trace";
+import {
+    BINARY_CODEC_CAPABILITY,
+    decodeBin,
+    encodeBin,
+    isBinMarker,
+} from "./binaryCodec";
+import { attachSharedRing } from "./sharedMemory";
 
 export { NATIVE_ABI_VERSION, SHARED_MEMORY_CAPABILITY, MODULE_CTL, PERMISSION_REQUEST };
 export {
     attachSharedRegion,
+    attachSharedRing,
     disposeSharedRegions,
     resolveSharedMarker,
     sharedMemoryAvailable,
 } from "./sharedMemory";
+export { setModuleTraceLive, moduleTraceLive } from "./trace";
+export type { ModuleTrace, ModuleTraceEntry } from "./trace";
 export type { SharedRegion, SharedRegionDecl } from "./sharedMemory";
 export type {
     NativeModuleDef,
@@ -195,9 +207,6 @@ function checkSharedRegionDecl(
             if (!REGION_MODES[v]) {
                 throw new Error(at + ".mode '" + v + "' fuera del vocabulario");
             }
-            if (v === "ring") {
-                throw new Error(at + ".mode 'ring' reservado — sin implementar (ADR-0055)");
-            }
         }
     }
     if (d.access !== undefined) {
@@ -273,6 +282,31 @@ export function defineNativeModule(def: NativeModuleDef): NativeModuleDef {
         }
         for (const region in def.sharedMemory) {
             checkSharedRegionDecl(def.name, region, def.sharedMemory[region]);
+        }
+    }
+    if (def.binaryCodec !== undefined) {
+        // ADR-0106 — capability + región ring declarada, o el codec no
+        // tiene transporte (fail-loud en authoring, no en runtime).
+        const bc = def.binaryCodec;
+        if (!bc || typeof bc !== "object" || typeof bc.region !== "string" ||
+            !bc.region) {
+            throw new Error("[native] " + def.name + ".binaryCodec.region requerido");
+        }
+        if (def.capabilities.indexOf(BINARY_CODEC_CAPABILITY) < 0) {
+            throw new Error(
+                "[native] " + def.name + " declara binaryCodec sin la capability " +
+                BINARY_CODEC_CAPABILITY);
+        }
+        if (bc.byteLength !== undefined &&
+            (typeof bc.byteLength !== "number" || bc.byteLength <= 0)) {
+            throw new Error("[native] " + def.name + ".binaryCodec.byteLength debe ser > 0");
+        }
+        const decl = def.sharedMemory && def.sharedMemory[bc.region];
+        if (!decl || typeof decl.mode !== "string" ||
+            decl.mode.indexOf("'ring'") < 0) {
+            throw new Error(
+                "[native] " + def.name + ".binaryCodec.region '" + bc.region +
+                "' debe ser una entrada sharedMemory con mode 'ring'");
         }
     }
     if (def.types) {
@@ -499,6 +533,9 @@ export type ModuleRuntime = {
     dispatchResult(callId: number, ok: boolean, payload: unknown): void;
     /** Punto de entrada del host: evento de módulo. */
     dispatchEvent(evt: ModuleEvent): void;
+    /** Traza del canal (ADR-0106): ring acotado call/result/event con
+     *  latencias — siempre graba; live-mirror opt-in. */
+    trace(): ModuleTrace;
     /** Cancela y rechaza todas las invocaciones pendientes, desuscribe
      *  del host (best-effort) y purga listeners. */
     reset(): void;
@@ -509,6 +546,8 @@ type PendingSlot = {
     reject(e: Error): void;
     module: string;
     command: string;
+    /** ts del call — la traza computa la latencia en dispatchResult. */
+    t0: number;
 };
 
 export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
@@ -526,13 +565,18 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
     // negotiate publica con él; reset retira solo sus entradas.
     const sessionToken = {};
     let ctlGate: Promise<unknown> | null = null;
+    const modTrace = createModuleTrace();
 
     function invokeRaw(
         module: string, command: string, args?: Record<string, unknown>,
     ): Invocation {
         const callId = nextCallId++;
         const p = new Promise<unknown>((resolve, reject) => {
-            pending[callId] = { resolve, reject, module, command };
+            pending[callId] = { resolve, reject, module, command, t0: Date.now() };
+            modTrace.record({
+                ts: Date.now(), dir: "call", callId, module, name: command,
+                args: args === undefined ? undefined : traceSummarize(args),
+            });
             try {
                 bridge.callCommand(callId, module, command, args ? JSON.stringify(args) : "{}");
             } catch (e) {
@@ -565,7 +609,61 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
             p.cancel = () => { };
             return p;
         }
+        // ADR-0106 — transporte binario opt-in: negociado (host anuncia
+        // "binaryCodec" en el hello) + def declara la capability y su
+        // región ring. Si cualquier pieza falta o no cabe → JSON.
+        if (def.binaryCodec && hello &&
+            hello.primitives.indexOf("binaryCodec") >= 0) {
+            return codecInvoke(def, command, args);
+        }
         return invokeRaw(def.name, command, args);
+    }
+
+    /** Regiones codec del def creadas host-side (una por sesión): la
+     *  JS→host es `<region>` y la host→JS es `<region>/out`. */
+    const codecReady: Record<string, Promise<boolean>> = {};
+
+    function ensureCodecRegions(def: NativeModuleDef): Promise<boolean> {
+        const bc = def.binaryCodec!;
+        const key = def.name + "/" + bc.region;
+        let p = codecReady[key];
+        if (!p) {
+            const size = bc.byteLength ?? 65536;
+            const create = (name: string) =>
+                invokeRaw(MODULE_CTL, "cesm.create", {
+                    name, byteLength: size, mode: "ring",
+                }).then(() => true).catch(() => false);
+            p = create(bc.region)
+                .then((ok) => ok ? create(bc.region + "/out") : false)
+                .catch(() => false);
+            codecReady[key] = p;
+        }
+        return p;
+    }
+
+    function codecInvoke(
+        def: NativeModuleDef, command: string, args?: Record<string, unknown>,
+    ): Invocation {
+        let inner: Invocation | null = null;
+        const p = ensureCodecRegions(def).then((ok) => {
+            if (ok) {
+                const region = def.binaryCodec!.region;
+                let ring: ReturnType<typeof attachSharedRing> = null;
+                try { ring = attachSharedRing(region); } catch { ring = null; }
+                const bytes = ring && encodeBin(args ?? {});
+                if (ring && bytes && bytes.length <= ring.ringCapacity() &&
+                    ring.ringWrite(bytes) === bytes.length) {
+                    inner = invokeRaw(def.name, command, {
+                        $bin: region, len: bytes.length,
+                    });
+                    return inner;
+                }
+            }
+            inner = invokeRaw(def.name, command, args);
+            return inner;
+        }) as Invocation;
+        p.cancel = () => { if (inner) inner.cancel(); };
+        return p;
     }
 
     /** `permission.request {id}` — el id debe estar declarado en
@@ -848,12 +946,34 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
         handshake,
         negotiate,
         sessionInfo: () => hello || null,
+        trace: () => modTrace,
 
         dispatchResult(callId, ok, payload) {
             const slot = pending[callId];
             if (!slot) return; // tardío tras cancel/reset — ignorado
             delete pending[callId];
+            modTrace.record({
+                ts: Date.now(), dir: ok ? "result" : "error", callId,
+                module: slot.module, name: slot.command,
+                ms: Date.now() - slot.t0,
+                data: ok ? traceSummarize(payload) : undefined,
+                code: ok ? undefined : (payload as { code?: string })?.code,
+            });
             if (ok) {
+                // ADR-0106 — reply binaria: {$bin:region,len} → leer el
+                // ring y decodificar. Región ilegible = fail-loud.
+                if (isBinMarker(payload)) {
+                    try {
+                        const ring = attachSharedRing(payload.$bin);
+                        if (!ring) throw new Error("host sin CESM");
+                        slot.resolve(decodeBin(ring.ringRead(payload.len)));
+                    } catch (e) {
+                        slot.reject(moduleError("internal",
+                            "[bincodec] result ilegible: " +
+                            (e instanceof Error ? e.message : String(e))));
+                    }
+                    return;
+                }
                 slot.resolve(payload);
             } else {
                 const e = payload as { code?: string; msg?: string };
@@ -863,6 +983,10 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
 
         dispatchEvent(evt) {
             if (!evt || typeof evt.module !== "string") return;
+            modTrace.record({
+                ts: Date.now(), dir: "event", module: evt.module,
+                name: String(evt.event), data: traceSummarize(evt.data),
+            });
             // Epoch: un evento con sessionId de otra sesión se descarta —
             // el host dejó de suscribirlo al abrir la sesión nueva.
             if (evt.sessionId !== undefined && hello &&
@@ -919,6 +1043,9 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
             // el host hace en handshake/onSessionEnd.
             liveObjects.length = 0;
             ctl("release-all", { sessionId: hello ? hello.sessionId : 0 });
+            // Las regiones codec mueren con la sesión CESM — el cache de
+            // "ya creadas" no puede cruzar el reset.
+            for (const k in codecReady) delete codecReady[k];
             // ADR-0099: el epoch murió — retira del ambient solo las
             // entradas que este runtime publicó; otro mount vivo no
             // se ve afectado.

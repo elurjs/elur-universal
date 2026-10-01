@@ -13,6 +13,8 @@
 
 import { type Signal } from "@elurjs/core/signals";
 import { composeTransformCss, TRANSFORM_STYLE_KEYS } from "../../ir/schema";
+import { liveRegionValue } from "../../ir/semantics";
+import { createTextInputProtocol, type TextInputProtocol } from "../textInputProtocol";
 import type { IRDocument, ListItemFactory, Style } from "../../ir/schema";
 import { type DisplayOp, type IdMap, type TransitionSpec } from "../../transport/format";
 import { makeEnvelope, type EventDataMap, type EventName } from "../../events";
@@ -442,6 +444,43 @@ function mapEvent(event: string): string {
     return map[event] ?? event;
 }
 
+// ADR-0109 — guarda de composición IME por elemento (web). El protocolo
+// (textInputProtocol.ts) decide deferral; aquí se materializa: listeners
+// composition* mantienen el estado y drenan la escritura programática
+// diferida al `end`. `__elurComp` marca hooks ya instalados.
+interface WebComp {
+    proto: TextInputProtocol;
+    /** Handler de app si el evento `composition` está attachado. */
+    handler?: (phase: "start" | "update" | "end", text: string) => void;
+}
+
+function ensureComp(el: HTMLElement): WebComp {
+    let c = (el as any).__elurComp as WebComp | undefined;
+    if (c) return c;
+    const proto = createTextInputProtocol();
+    const comp: WebComp = { proto };
+    const fire = (phase: "start" | "update" | "end", e: Event) => {
+        const pending = proto.onPhase(phase, (e as CompositionEvent).data ?? "");
+        comp.handler?.(phase, (e as CompositionEvent).data ?? "");
+        if (pending !== undefined) {
+            // Escritura programática diferida — aplica tras el commit.
+            const input = el as HTMLInputElement;
+            input.value = pending;
+            const sel = (el as any).__elurCompSel as
+                | { start?: number; end?: number } | undefined;
+            if (sel && typeof sel.start === "number") {
+                input.setSelectionRange(sel.start, sel.end ?? sel.start);
+            }
+            (el as any).__elurCompSel = undefined;
+        }
+    };
+    el.addEventListener("compositionstart", (e) => fire("start", e));
+    el.addEventListener("compositionupdate", (e) => fire("update", e));
+    el.addEventListener("compositionend", (e) => fire("end", e));
+    (el as any).__elurComp = comp;
+    return comp;
+}
+
 /** ADR-0047 — extrae el payload tipado del DOM hacia el envelope.
  *  `el` es la fuente de verdad (el Event puede faltar en el reporte
  *  inicial de scroll). */
@@ -819,6 +858,37 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
             if (el) applyStyle(el, op.style as any);
             break;
         }
+        case "update-semantics": {
+            // ADR-0108: a11y como op dedicada — vocabulario normativo
+            // SEMANTIC_PROPS (src/ir/semantics.ts); null retira la clave.
+            const el = elementMap.get(op.id);
+            if (el) {
+                for (const [key, value] of Object.entries(op.semantics)) {
+                    if (key === "label") {
+                        if (value == null) {
+                            if (el instanceof HTMLImageElement) el.alt = "";
+                            else el.removeAttribute("aria-label");
+                        } else if (el instanceof HTMLImageElement) {
+                            el.alt = String(value);
+                        } else {
+                            el.setAttribute("aria-label", String(value));
+                        }
+                    } else if (key === "accessible") {
+                        const off = value === false || value === "false";
+                        if (off) el.setAttribute("aria-hidden", "true");
+                        else el.removeAttribute("aria-hidden");
+                    } else if (key === "role") {
+                        if (value == null) el.removeAttribute("role");
+                        else el.setAttribute("role", String(value));
+                    } else if (key === "live") {
+                        const lv = liveRegionValue(value);
+                        if (lv) el.setAttribute("aria-live", lv === 2 ? "assertive" : "polite");
+                        else el.removeAttribute("aria-live");
+                    }
+                }
+            }
+            break;
+        }
         case "update-props": {
             const got = elementMap.get(op.id);
             if (got) {
@@ -886,8 +956,15 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                         el.maxLength = Number(value) || -1;
                     } else if (key === "selection" && el instanceof HTMLInputElement) {
                         const sel = value as { start?: number; end?: number } | null;
+                        // ADR-0109: selección programática durante
+                        // composición activa se difiere como `value`.
+                        const comp = ensureComp(el);
                         if (sel && typeof sel.start === "number") {
-                            el.setSelectionRange(sel.start, sel.end ?? sel.start);
+                            if (comp.proto.isComposing()) {
+                                (el as any).__elurCompSel = sel;
+                            } else {
+                                el.setSelectionRange(sel.start, sel.end ?? sel.start);
+                            }
                         }
                     } else if (key === "shell") {
                         materializeShell(el, value as { kind?: string; tabs?: Array<{ id: string; label: string }> }, handlers);
@@ -896,8 +973,16 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                     } else if (key === "value") {
                         // Guard contra loop: solo actualizar si es diferente
                         const input = el as HTMLInputElement;
+                        // ADR-0109: con composición IME activa la escritura
+                        // programática se difiere — setValue pisaría el
+                        // tramo provisional y rompería el IME.
+                        const comp = ensureComp(input);
                         if (input.value !== String(value)) {
-                            input.value = String(value);
+                            if (comp.proto.onProgramWrite(String(value)) === "defer") {
+                                // queda pendiente — se aplica al `end`
+                            } else {
+                                input.value = String(value);
+                            }
                         }
                     } else {
                         (el as any)[key] = value;
@@ -1040,6 +1125,27 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
             if (el) {
                 const handler = handlers[op.handler];
                 if (handler) {
+                    if (op.event === "composition") {
+                        // ADR-0109: un evento de vocabulario → tres
+                        // listeners DOM (start/update/end); el guard de
+                        // value/selection vive en los mismos hooks.
+                        const comp = ensureComp(el);
+                        comp.handler = (phase, text) => handler(makeEnvelope(
+                            "composition" as EventName,
+                            "user",
+                            { phase, text } as EventDataMap[EventName],
+                            Date.now(),
+                        ));
+                        let perNode = listeners?.get(op.id);
+                        if (!perNode) {
+                            perNode = new Map();
+                            listeners?.set(op.id, perNode);
+                        }
+                        // Marker: el detach limpia el handler; los
+                        // listeners DOM quedan (sostienen el deferral).
+                        perNode.set(op.event, { domEvent: "composition", fn: () => { comp.handler = undefined; } });
+                        break;
+                    }
                     const domEvent = mapEvent(op.event);
                     // Idempotente: re-attach del mismo (nodo,evento)
                     // reemplaza el listener anterior, nunca acumula.
@@ -1089,7 +1195,13 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
             const el = elementMap.get(op.id);
             const entry = listeners?.get(op.id)?.get(op.event);
             if (el && entry) {
-                el.removeEventListener(entry.domEvent, entry.fn);
+                if (entry.domEvent === "composition") {
+                    // ADR-0109: marker — desregistra el handler de app;
+                    // los hooks composition* quedan (guardan el deferral).
+                    entry.fn();
+                } else {
+                    el.removeEventListener(entry.domEvent, entry.fn);
+                }
             }
             listeners?.get(op.id)?.delete(op.event);
             if (el) {

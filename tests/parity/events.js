@@ -10,13 +10,13 @@ function assert(cond, msg) {
     if (cond) { passed++; } else { failed++; console.log("FAIL: " + msg); }
 }
 
-assert(EVENT_CONTRACT_VERSION === 1, "EVENT_CONTRACT_VERSION=1");
+assert(EVENT_CONTRACT_VERSION === 2, "EVENT_CONTRACT_VERSION=2");
 
 // makeEnvelope produce la forma canónica {v, event, origin, ts, data} —
 // ts lo declara el caller (reloj del host, comparable entre eventos).
 var ev = makeEnvelope("input", "user",
     { text: "café", progress: 0.4, composing: false }, 12345);
-assert(ev.v === 1, "envelope v=1");
+assert(ev.v === 2, "envelope v=2");
 assert(ev.ts === 12345, "envelope ts declarado por el caller");
 assert(ev.event === "input", "envelope event=input");
 assert(ev.origin === "user", "envelope origin=user");
@@ -37,11 +37,11 @@ assert(parsed.data.text === "café" && parsed.data.composing === false,
 // JSON inválido, versión distinta, campos ausentes → null, nunca throw.
 assert(parseEnvelope("not json") === null, "JSON inválido → null");
 assert(parseEnvelope("{}") === null, "objeto vacío → null");
-assert(parseEnvelope('{"v":2,"event":"input","origin":"user","ts":1,"data":{}}') === null,
-    "v!=1 → null (version skew explícito)");
-assert(parseEnvelope('{"v":1,"event":"input","ts":1,"data":{}}') === null,
+assert(parseEnvelope('{"v":1,"event":"input","origin":"user","ts":1,"data":{}}') === null,
+    "v!=2 → null (version skew explícito)");
+assert(parseEnvelope('{"v":2,"event":"input","ts":1,"data":{}}') === null,
     "sin origin → null");
-assert(parseEnvelope('{"v":1,"event":"scroll","origin":"user","ts":1,"data":{"y":4,"vh":800}}') !== null,
+assert(parseEnvelope('{"v":2,"event":"scroll","origin":"user","ts":1,"data":{"y":4,"vh":800}}') !== null,
     "scroll con {y,vh} válido");
 
 console.log("PARITY-END events passed=" + passed + " failed=" + failed);

@@ -99,8 +99,8 @@ maestro §A.3.1.
 | ADR-0093 | `permission.request` como comando estándar del ABI (ABI v5) | Aceptado (implementado) |
 | ADR-0094 | Dispatch `worker`/`any` y `timeoutMs` en ModuleRegistry | Aceptado (implementado) |
 | ADR-0095 | Carril TCK-módulos (`elur.tck` + `runModuleTck`) | Aceptado (implementado) |
-| ADR-0096 | CESM `mode: "ring"`: deferral con semántica fijada | Aceptado (diferido) |
-| ADR-0097 | Tooling de plugins diferido: `create`, `add`, debugger, codec binario | Parcialmente superado (ADR-0104): `create`/`add` implementados; debugger y codec siguen diferidos |
+| ADR-0096 | CESM `mode: "ring"`: deferral con semántica fijada | Superado por ADR-0105 (ring implementado con la semántica fijada aquí) |
+| ADR-0097 | Tooling de plugins diferido: `create`, `add`, debugger, codec binario | Superado: `create`/`add` por ADR-0104; debugger + codec + logs por ADR-0106 |
 | ADR-0098 | `moduleAbi` declarado por el host en el handshake | Aceptado (implementado) |
 | ADR-0099 | Resolución ambient de módulos (facades estilo RN) | Aceptado (implementado) |
 | ADR-0100 | Auto-declaración de módulos por import (`declareModule`) | Aceptado (implementado) |
@@ -108,3 +108,8 @@ maestro §A.3.1.
 | ADR-0102 | Merge de permisos `plugin.json` → `AndroidManifest` en build | Implementado |
 | ADR-0103 | Registrant de módulos generado + ownership híbrido del proyecto nativo | Implementado |
 | ADR-0104 | Toolchain de release: signing, AAB, splits, keep-rules, 16 KB, motores AAR, `elur dev`, `plugin create/add` | Implementado |
+| ADR-0105 | CESM `mode: "ring"`: byte ring SPSC end-to-end (NATIVE_ABI 6) | Implementado |
+| ADR-0106 | Observabilidad de módulos: traza acotada, `elur debug`, codec binario sobre ring CESM, `elur dev --json` | Implementado |
+| ADR-0107 | Perfil de layout L1 + oráculo Yoga host-side contra el engine vendored | Implementado |
+| ADR-0108 | Semántica de accesibilidad como op `update-semantics` (DL_ABI 9, TCK T4) | Implementado |
+| ADR-0109 | Protocolo composition-safe de text input + evento `composition` (EVENT_CONTRACT 2) | Implementado |

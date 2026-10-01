@@ -21,6 +21,7 @@ import {
     type Binding, type IRDocument, type IRNode, type ListItemFactory,
     type Style,
 } from "../ir/schema";
+import { isSemanticProp } from "../ir/semantics";
 import {
     type DisplayOp, type IdMap, type NativeListItem,
     allocId, createIdMap, toId,
@@ -1921,15 +1922,21 @@ function renderNode(
     // Props (placeholder, value, etc.) — soporte para text-input y otros
     if (node.props) {
         const staticProps: Record<string, unknown> = {};
+        // ADR-0108: claves del vocabulario semántico (src/ir/semantics.ts)
+        // viajan por update-semantics, no por update-props — el backend
+        // materializa a11y sin cribar el saco de props arbitrarias.
+        const staticSemantics: Record<string, unknown> = {};
         for (const [key, value] of Object.entries(node.props)) {
             // module/view son selectores de factory, no props del view
             if (isPlatformView && (key === "module" || key === "view")) continue;
+            const semantic = !isPlatformView && isSemanticProp(key);
+            const bucket = semantic ? staticSemantics : staticProps;
             // ADR-0086/R4.6: una prop fuera del vocabulario portátil o
             // no soportada en algún backend se elimina con warn — web la
             // aplicaría por passthrough DOM y Android la ignoraría en
             // silencio. Platform-views exentas: su vocabulario lo define
             // el módulo (ADR-0080), no la matriz portátil.
-            if (ctx.strictProps && !isPlatformView && !isPortableProp(key)) {
+            if (ctx.strictProps && !isPlatformView && !isPortableProp(key) && !semantic) {
                 if (typeof console !== "undefined" && console.warn) {
                     console.warn(
                         `[elur] strictProps: prop '${key}' no portable — eliminada (nodo ${id})`,
@@ -1943,7 +1950,7 @@ function renderNode(
                 if (binding.kind === "signal") {
                     const sig = ctx.signals[binding.signal];
                     if (sig) {
-                        staticProps[key] = sig.value;
+                        bucket[key] = sig.value;
                         // Suscripción reactiva — `sig` capturado (no el mapa:
                         // tras renderListItem el scope vuelve al padre).
                         const propKey = key;
@@ -1952,7 +1959,9 @@ function renderNode(
                             sig.value; // suscribirse
                             ctx.emit(isPlatformView
                                 ? { op: "update-platform-view-props", id: nodeId, changedProps: { [propKey]: sig.value } }
-                                : { op: "update-props", id: nodeId, changedProps: { [propKey]: sig.value } });
+                                : semantic
+                                    ? { op: "update-semantics", id: nodeId, semantics: { [propKey]: sig.value } }
+                                    : { op: "update-props", id: nodeId, changedProps: { [propKey]: sig.value } });
                         });
                         trackBinding(ctx, id, dispose);
                     }
@@ -1968,13 +1977,16 @@ function renderNode(
                     ctx.workletAnims.set(id, handle);
                 }
             } else {
-                staticProps[key] = value;
+                bucket[key] = value;
             }
         }
         if (Object.keys(staticProps).length > 0) {
             ctx.emit(isPlatformView
                 ? { op: "update-platform-view-props", id, changedProps: staticProps }
                 : { op: "update-props", id, changedProps: staticProps });
+        }
+        if (Object.keys(staticSemantics).length > 0) {
+            ctx.emit({ op: "update-semantics", id, semantics: staticSemantics });
         }
     }
 

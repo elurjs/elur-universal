@@ -1,0 +1,364 @@
+{
+  "comment": "L1 avanzado: wrap, min/max, aspectRatio, porcentajes en padding/margin.",
+  "cases": [
+    {
+      "name": "wrap-row-two-lines",
+      "root": {
+        "w": 100,
+        "h": 200
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "flexDirection": "row",
+            "flexWrap": "wrap"
+          }
+        },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": {
+            "width": 60,
+            "height": 40
+          }
+        },
+        {
+          "id": "b",
+          "parent": "root",
+          "style": {
+            "width": 60,
+            "height": 40
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          100,
+          200
+        ],
+        "a": [
+          0,
+          0,
+          60,
+          40
+        ],
+        "b": [
+          0,
+          40,
+          60,
+          40
+        ]
+      }
+    },
+    {
+      "name": "align-content-center-wrapped",
+      "root": {
+        "w": 100,
+        "h": 200
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "flexDirection": "row",
+            "flexWrap": "wrap",
+            "alignContent": "center"
+          }
+        },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": {
+            "width": 60,
+            "height": 40
+          }
+        },
+        {
+          "id": "b",
+          "parent": "root",
+          "style": {
+            "width": 60,
+            "height": 40
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          100,
+          200
+        ],
+        "a": [
+          0,
+          60,
+          60,
+          40
+        ],
+        "b": [
+          0,
+          100,
+          60,
+          40
+        ]
+      }
+    },
+    {
+      "name": "min-width-clamp-flex-basis",
+      "root": {
+        "w": 200,
+        "h": 100
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "flexDirection": "row"
+          }
+        },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": {
+            "flexBasis": 60,
+            "minWidth": 90,
+            "height": 40
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          200,
+          100
+        ],
+        "a": [
+          0,
+          0,
+          90,
+          40
+        ]
+      }
+    },
+    {
+      "name": "max-width-clamp-flex-grow",
+      "root": {
+        "w": 200,
+        "h": 100
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "flexDirection": "row"
+          }
+        },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": {
+            "flex": 1,
+            "maxWidth": 80,
+            "height": 40
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          200,
+          100
+        ],
+        "a": [
+          0,
+          0,
+          80,
+          40
+        ]
+      }
+    },
+    {
+      "name": "aspect-ratio-from-width",
+      "root": {
+        "w": 200,
+        "h": 200
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {}
+        },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": {
+            "width": 100,
+            "aspectRatio": 2
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          200,
+          200
+        ],
+        "a": [
+          0,
+          0,
+          100,
+          50
+        ]
+      }
+    },
+    {
+      "name": "percent-margin-and-padding",
+      "comment": "% margin del hijo se resuelve contra el content-box del padre (200-paddingLeft20=180 → marginTop 18), no contra su border-box. paddingLeft % del root va contra su contenedor (200 → 20).",
+      "root": {
+        "w": 200,
+        "h": 100
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "paddingLeft": "10%"
+          }
+        },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": {
+            "width": 40,
+            "height": 40,
+            "marginTop": "10%"
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          200,
+          100
+        ],
+        "a": [
+          20,
+          18,
+          40,
+          40
+        ]
+      }
+    },
+    {
+      "name": "space-evenly-row",
+      "root": {
+        "w": 300,
+        "h": 100
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "flexDirection": "row",
+            "justifyContent": "space-evenly"
+          }
+        },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": {
+            "width": 50,
+            "height": 40
+          }
+        },
+        {
+          "id": "b",
+          "parent": "root",
+          "style": {
+            "width": 50,
+            "height": 40
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          300,
+          100
+        ],
+        "a": [
+          66.67,
+          0,
+          50,
+          40
+        ],
+        "b": [
+          183.33,
+          0,
+          50,
+          40
+        ]
+      }
+    },
+    {
+      "name": "deep-nest-column",
+      "root": {
+        "w": 200,
+        "h": 300
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "padding": 10
+          }
+        },
+        {
+          "id": "mid",
+          "parent": "root",
+          "style": {
+            "flex": 1,
+            "justifyContent": "flex-end",
+            "padding": 20
+          }
+        },
+        {
+          "id": "leaf",
+          "parent": "mid",
+          "style": {
+            "width": 40,
+            "height": 40
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          200,
+          300
+        ],
+        "mid": [
+          10,
+          10,
+          180,
+          280
+        ],
+        "leaf": [
+          20,
+          220,
+          40,
+          40
+        ]
+      }
+    }
+  ]
+}

@@ -9,7 +9,7 @@ function assert(cond, msg) {
     if (cond) { passed++; } else { failed++; console.log("FAIL: " + msg); }
 }
 
-assert(NATIVE_ABI_VERSION === 5, "NATIVE_ABI_VERSION=5 (ADR-0092/0093)");
+assert(NATIVE_ABI_VERSION === 6, "NATIVE_ABI_VERSION=6 (ADR-0105)");
 assert(SHARED_MEMORY_CAPABILITY === "elur.shared-memory", "capability CESM");
 
 // Sin host → null, nunca excepción (fallback serializado).
@@ -49,6 +49,32 @@ assert(threw === 1, "marcador sin región → throw");
 var plain = { y: 5 };
 assert(resolveSharedMarker(plain) === plain, "sin marcador → mismo objeto");
 assert(typeof disposeSharedRegions === "function", "disposeSharedRegions existe");
+
+// ADR-0105 — mode "ring" aceptado en el def; attachSharedRing: sin
+// host → null; región que no es ring → throw fail-loud.
+var ringDef = defineNativeModule({
+    name: "elur.cam", abiVersion: NATIVE_ABI_VERSION, version: "1.0.0",
+    capabilities: ["elur.shared-memory"],
+    sharedMemory: { frames: { byteLength: "number", mode: "'ring'" } },
+});
+assert(ringDef.sharedMemory.frames.mode === "'ring'", "ring en el def");
+assert(attachSharedRing("frames") === null, "ring sin host → null");
+
+globalThis.ElurSharedMemory = {
+    attach: function () {
+        return {
+            mode: "plain",
+            get: function () { return 0; }, set: function () { },
+            readAll: function () { return []; },
+            writeAll: function () { }, version: function () { return 0; },
+            dispose: function () { },
+        };
+    },
+};
+var threw = 0;
+try { attachSharedRing("frames"); } catch (e) { threw++; }
+assert(threw === 1, "ring sobre región plain → throw");
+globalThis.ElurSharedMemory = undefined;
 
 console.log("PARITY-END shared-memory passed=" + passed + " failed=" + failed);
 if (failed > 0) throw new Error("parity failed");

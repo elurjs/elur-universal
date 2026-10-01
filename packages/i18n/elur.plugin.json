@@ -1,7 +1,7 @@
 {
     "name": "@elurjs/i18n",
     "moduleName": "i18n",
-    "abiVersion": 5,
+    "abiVersion": 6,
     "version": "1.0.0",
     "platforms": [
         "android",

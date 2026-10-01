@@ -58,6 +58,11 @@
 //                     sus bindings: el estado es por item, no por holder
 //                     (U03). No toca props/styles/eventos declarados —
 //                     los re-emitidos los sobrescriben a continuación.
+//   24 update-semantics  i32 id · i32 count · entry[count]  (ABI v9, ADR-0108)
+//                     entry = str16 key · u8 tag · payload — mismo esquema
+//                     tipado que update-style + tag 3 → u8 bool.
+//                     Vocabulario: src/ir/semantics.ts (SEMANTIC_PROPS);
+//                     clave null = retirada del árbol semántico.
 //
 // Notas del ABI:
 // - update-style viaja TIPADO desde v5 (ADR-0050): los valores de Style
@@ -72,7 +77,7 @@
 //   encoder nativo (P1-ENC, ADR-0017: ElurBridge.flushOps/encodeOps) —
 //   byte-exacto con esta implementación, verificado en enc-parity.
 
-export const DL_ABI_VERSION = 8;   // ADR-0060: list-update patch — removed[] explícito
+export const DL_ABI_VERSION = 9;   // ADR-0108: op update-semantics (opcode 24)
 export const DL_MAGIC_HI = 0x45;   // 'E'
 export const DL_MAGIC_LO = 0x4c;   // 'L'
 export const DL_HEADER_SIZE = 12;  // magic(2) + abi(1) + flags(1) + i32 frame + i32 count
@@ -101,6 +106,7 @@ export enum OpCode {
     ListUpdate = 21,               // ADR-0054: refresh de fields de un item por key
     ListMove = 22,                 // ADR-0054: reorden por key (notifyItemMoved)
     ResetNode = 23,                // ADR-0057: reset de estado efímero (rebind pool)
+    UpdateSemantics = 24,          // ADR-0108: a11y como op dedicada
 }
 
 // Ops (vista TS; el wire es lo de arriba)
@@ -112,6 +118,10 @@ export type DisplayOp =
     | { op: "update-text"; id: number; value: string }
     | { op: "update-style"; id: number; style: Style }
     | { op: "update-props"; id: number; changedProps: Record<string, unknown> }
+    /** ADR-0108 — props semánticas (a11y) viajan aisladas de
+     *  update-props: vocabulario normativo en src/ir/semantics.ts.
+     *  `semantics` = { SemanticKey: scalar|null } — null retira la clave. */
+    | { op: "update-semantics"; id: number; semantics: Record<string, unknown> }
     | { op: "insert-child"; parentId: number; childId: number; index: number }
     | { op: "remove-child"; parentId: number; childId: number }
     | { op: "move-child"; parentId: number; childId: number; index: number }
@@ -323,6 +333,29 @@ function encodeOp(op: DisplayOp, w: ReturnType<typeof createWriter>) {
         case "update-props":
             w.u8(OpCode.UpdateProps); w.i32(op.id);
             w.str32(JSON.stringify(op.changedProps)); break;
+        case "update-semantics": {
+            // Entradas tipadas como update-style + tag 3=bool(u8):
+            // str16 key · u8 tag · payload (0=f64, 1=str16, 2=null, 3=bool)
+            w.u8(OpCode.UpdateSemantics); w.i32(op.id);
+            const semEntries = Object.entries(op.semantics);
+            w.i32(semEntries.length);
+            const semScratch = new DataView(new ArrayBuffer(8));
+            for (const [k, v] of semEntries) {
+                w.str16(k);
+                if (v == null) {
+                    w.u8(2);
+                } else if (typeof v === "boolean") {
+                    w.u8(3); w.u8(v ? 1 : 0);
+                } else if (typeof v === "number") {
+                    w.u8(0);
+                    semScratch.setFloat64(0, v, false);
+                    for (let i = 0; i < 8; i++) w.u8(semScratch.getUint8(i));
+                } else {
+                    w.u8(1); w.str16(String(v));
+                }
+            }
+            break;
+        }
         case "insert-child":
             w.u8(OpCode.InsertChild);
             w.i32(op.parentId); w.i32(op.childId); w.i32(op.index); break;

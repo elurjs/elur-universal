@@ -39,9 +39,12 @@ enum class DLOp : uint8_t {
   ListMove = 22,
   // ADR-0057 — reset de estado efímero al rebind del pool estructural.
   ResetNode = 23,
+  // ADR-0108 — a11y como op dedicada: str16 key · u8 tag · payload
+  // (tags: 0=f64, 1=str16, 2=null, 3=u8 bool).
+  UpdateSemantics = 24,
 };
 
-constexpr uint8_t DL_ABI_VERSION = 8; // ADR-0060: list-update +removed[]
+constexpr uint8_t DL_ABI_VERSION = 9; // ADR-0108: update-semantics
 constexpr uint8_t DL_MAGIC_HI = 0x45; // 'E'
 constexpr uint8_t DL_MAGIC_LO = 0x4c; // 'L'
 

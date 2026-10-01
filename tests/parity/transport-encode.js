@@ -41,7 +41,7 @@ var buf = encodeDisplayList({
 var bytes = new Uint8Array(buf);
 // Header ABI v8 (ADR-0015/0032/0034/0050/0054/0057/0060): 'E','L' + abiVersion + flags + frame + count
 assert(bytes[0] === 0x45 && bytes[1] === 0x4c, "magic EL");
-assert(bytes[2] === 8, "abiVersion=8");
+assert(bytes[2] === 9, "abiVersion=9");
 assert(bytes[3] === 0, "flags=0");
 assert(bytes[4] === 0 && bytes[7] === 7, "frame=7 BE");
 assert(bytes[11] === 9, "opCount=9");

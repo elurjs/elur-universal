@@ -585,7 +585,7 @@ describe("ModuleRuntime — handshake + negociación", () => {
         });
     });
 
-    it("host sin moduleAbi en el hello → abi_mismatch (ABI v5)", async () => {
+    it("host sin moduleAbi en el hello → abi_mismatch (ABI v6)", async () => {
         const host = createTestHost({
             sessionId: 1, platform: "android",
             primitives: ["commands", "events"], modules: ["elur.camera"],

@@ -55,8 +55,7 @@ public:
     std::lock_guard<std::mutex> lock(mu_);
     if (!checkCapability(requester))
       return fail(err, Error::Denied);
-    if (byteLength == 0 || opts.mode == RegionMode::Ring) {
-      // Ring declarado en §6.4.11 pero sin implementar (ADR-0055).
+    if (byteLength == 0) {
       return fail(err, Error::InvalidArgument);
     }
     if (byName_.count(name))

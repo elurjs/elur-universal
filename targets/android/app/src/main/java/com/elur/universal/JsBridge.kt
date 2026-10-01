@@ -26,6 +26,17 @@ interface JsBridge {
     fun cesmSetEnabled(enabled: Boolean)
     fun cesmCreateRegion(name: String, byteLength: Long, workletSafe: Boolean): Long
     fun cesmWrite(handle: Long, values: DoubleArray): Boolean
+    /**
+     * ADR-0105 — región `mode:"ring"`: buffer circular de bytes SPSC (producer/consumer por nombre;
+     * JS adjunta y ve ringWrite/ringRead). `cesmRingWrite` devuelve los bytes que entraron (0 =
+     * lleno; backpressure explícito — nunca se descartan bytes sin leer).
+     */
+    fun cesmCreateRing(name: String, byteLength: Long, workletSafe: Boolean): Long = 0
+    fun cesmRingWrite(handle: Long, bytes: ByteArray): Long = 0
+    fun cesmRingRead(handle: Long, n: Int): ByteArray? = null
+    /** ADR-0106 — codec binario: ops por nombre (attach efímero host-side). */
+    fun cesmRingWriteByName(name: String, bytes: ByteArray): Long = 0
+    fun cesmRingReadByName(name: String, n: Int): ByteArray? = null
     fun cesmRelease(handle: Long): Boolean
     /**
      * ADR-0087 §cesm — attach de una región workletSafe para lectura seqlock desde el contexto UI

@@ -12,7 +12,11 @@
 
 import { createEmbeddedHost } from "../../src/backends/android";
 import type { DisplayOp } from "../../src/transport/format";
+import { encodeDisplayList, DL_ABI_VERSION } from "../../src/transport/format";
 import { EVENT_CONTRACT_VERSION } from "../../src/events";
+import {
+    SEMANTICS_VERSION, SEMANTIC_PROPS, isSemanticProp, liveRegionValue,
+} from "../../src/ir/semantics";
 
 const g = globalThis as Record<string, unknown>;
 let passed = 0;
@@ -101,6 +105,34 @@ check("reinit métricas frescas", host2.metrics().droppedAfterClose === 0);
 callString("t/uni", "z");
 check("reinit rebinda handlers", uniGot === "h2:z");
 check("sesión vieja queda muerta", host.state() === "closed");
+
+// T4 — semántica como ops (ADR-0108): el vocabulario a11y viaja por la
+// op dedicada update-semantics (opcode 24) con entradas tipadas.
+// Certifica: cobertura de la tabla (cada clave declara mapeo en ambos
+// backends), el tag bool del wire y el encode del ABI vigente.
+check("T4 vocabulario normativo v1", SEMANTICS_VERSION === 1);
+let semOk = SEMANTIC_PROPS.label.web.length > 0 &&
+    SEMANTIC_PROPS.label.android.length > 0 &&
+    SEMANTIC_PROPS.accessible.web.length > 0 &&
+    SEMANTIC_PROPS.role.web.length > 0 &&
+    SEMANTIC_PROPS.live.android.length > 0;
+check("T4 tabla completa web+android", semOk);
+check("T4 isSemanticProp cubre el set",
+    isSemanticProp("label") && isSemanticProp("accessible") &&
+    isSemanticProp("role") && isSemanticProp("live") &&
+    !isSemanticProp("placeholder"));
+check("T4 liveRegionValue", liveRegionValue("polite") === 1 &&
+    liveRegionValue("assertive") === 2 && liveRegionValue("x") === 0);
+// Wire: el encoder emite opcode 24 bajo el ABI vigente — byte-check del
+// stream (el decode JVM se certifica con tests/wire/corpus.json).
+const semBuf = new Uint8Array(encodeDisplayList({
+    frame: 1,
+    ops: [{ op: "update-semantics", id: 7, semantics: { label: "a", accessible: false, live: "polite" } }] as DisplayOp[],
+}));
+check("T4 abi vigente en header", semBuf[2] === DL_ABI_VERSION);
+let hasOp24 = false;
+for (let i = 12; i < semBuf.length; i++) if (semBuf[i] === 24) { hasOp24 = true; break; }
+check("T4 opcode 24 en el stream", hasOp24);
 
 // Microtasks: orden sync→then estable en ambos motores (drenado post-eval).
 const order: number[] = [];

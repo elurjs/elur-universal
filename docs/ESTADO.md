@@ -4,25 +4,28 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-09-30 (ADR-0101/0102/0103 implementados:
-resolución `X.<plataforma>.ts` en el bundler + `Platform` como
---define, `mountApp` único con `mount.<p>.ts`, entries unificados
-`examples/*/entry.ts`, `index.web.ts` auto-registro web de paquetes;
-`permissions` de plugin.json = PermissionDecl completo, merge
-gestionado a AndroidManifest + ElurModuleRegistrar.kt + sourceSets
-gestionados (cli/gen-host-integration.mjs); `elur create` scaffold +
-`elur doctor`). Anterior: ABI v5 de módulos nativos
-(ADR-0092–0098) + auto-declaración por import (ADR-0099/0100).
+Última actualización: 2026-10-01 (grupos 2–4 del plan nativo
+implementados: CESM `mode:"ring"` end-to-end NATIVE_ABI 6 (ADR-0105);
+observabilidad de módulos — traza acotada + `elur debug` + codec
+binario `elur.binary-codec` sobre ring CESM + `elur dev --json`
+(ADR-0106); perfil de layout L1 + oráculo Yoga host-side 19/19
+(ADR-0107); semántica a11y como op `update-semantics` DL_ABI 9
+(ADR-0108); protocolo composition-safe de text input +
+`EVENT_CONTRACT_VERSION` 2 (ADR-0109)). Anterior: toolchain de
+release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
+16 KB, AAR hermesvm, `elur dev`, `plugin create/add`).
 
 ## Versiones de contrato vigentes
 
 | Contrato | Versión | Archivo | ADR más reciente |
 | --- | --- | --- | --- |
-| IR | 9 | `src/ir/schema.ts` | — |
-| Display List ABI | 8 | `src/transport/format.ts` | ADR-0060 |
-| Módulos nativos | 5 | `src/native/manifest.ts` | ADR-0098 |
+| IR | 9 | `src/ir/schema.ts` | ADR-0108 (semántica) |
+| Display List ABI | 9 | `src/transport/format.ts` | ADR-0108 |
+| Módulos nativos | 6 | `src/native/manifest.ts` | ADR-0105 |
 | NavState | 1 | `src/router/types.ts` | ADR-0075 |
 | State snapshot | 1 | `src/app/state.ts` | ADR-0075 |
+| Event envelope | 2 | `src/events.ts` | ADR-0109 |
+| Semántica (a11y) | 1 | `src/ir/semantics.ts` | ADR-0108 |
 | Hermes bytecode | HBC 99 | `cli/gen-hbc.mjs` | ADR-0016/0072 |
 
 ## Políticas vigentes (las que mandan)
@@ -217,11 +220,18 @@ gestionados (cli/gen-host-integration.mjs); `elur create` scaffold +
   publicable como AAR local (`:engines:hermesvm` → `elur engines` →
   `dist/maven`), `elur dev` (watch → rebuild → assets al canal dev
   `/data/local/tmp`) y `elur plugin create`/`add` (scaffold +
-  instalación en consumidor).
-  Abiertos por decisión, no por deuda: CESM `mode:"ring"`
-  (ADR-0096, deferral con semántica fijada) y debugger
-  interactivo/codec binario (ADR-0097 — `create`/`add` ya se
-  implementaron por ADR-0104).
+  instalación en consumidor). Cerrado además el grupo pendiente:
+  CESM `mode:"ring"` byte-SPSC implementado end-to-end con ABI 6
+  (ADR-0105; el ADR-0096 fijó la semántica que se mantuvo),
+  observabilidad completa — `ElurTrace` runtime acotada + `elur debug`
+  + codec binario opt-in `elur.binary-codec` sobre rings CESM +
+  `elur dev --json` NDJSON (ADR-0106), y el carril del v5 §9.2: perfil
+  L1 de layout + oráculo Yoga host-side contra el engine vendored
+  (19/19, ADR-0107), semántica a11y como op dedicada `update-semantics`
+  con TCK T4 (ADR-0108, DL_ABI 9) y protocolo composition-safe de
+  text input con evento `composition` + deferral de `value` en ambos
+  backends (ADR-0109).
+  Detalle completo en `docs/IMPLEMENTACION-NATIVA-v5.md`.
 - **Residuales no bloqueantes**: firma de publicación real (del
   publisher, R7.1); publicación externa de paquetes
   npm/AAR (`deuda/i18n-libreria-separada.md` §residual);

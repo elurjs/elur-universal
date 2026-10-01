@@ -11,6 +11,7 @@
 #pragma once
 
 #include "../../core/Core.h"
+#include "../../core/Ring.h"
 #include "../../core/Slots.h"
 #include "quickjs.h"
 #include <unordered_map>
@@ -152,6 +153,75 @@ JSValue regionDispose(JSContext *ctx, JSValueConst self, int, JSValueConst *) {
   return JS_UNDEFINED;
 }
 
+// ── Ring (ADR-0105): buffer de bytes SPSC, write parcial/fail-on-full.
+// La fuente es un array JS de ints 0-255 (misma convención que
+// readAll/writeAll — TypedArray no es parte de la proyección
+// cross-engine).
+
+JSValue ringWrite(JSContext *ctx, JSValueConst self, int argc,
+                  JSValueConst *argv) {
+  auto *ref = thisRegion(ctx, self);
+  if (!ref || !*ref)
+    return JS_ThrowInternalError(ctx, "region disposed");
+  if (argc < 1 || !JS_IsArray(argv[0]))
+    return JS_ThrowTypeError(ctx, "ringWrite expects an array of bytes");
+  int64_t len = 0;
+  JSValue lenVal = JS_GetPropertyStr(ctx, argv[0], "length");
+  JS_ToInt64(ctx, &len, lenVal);
+  JS_FreeValue(ctx, lenVal);
+  std::vector<uint8_t> buf(static_cast<size_t>(len));
+  for (int64_t i = 0; i < len; ++i) {
+    JSValue v = JS_GetPropertyUint32(ctx, argv[0], static_cast<uint32_t>(i));
+    int32_t b;
+    if (JS_ToInt32(ctx, &b, v) || b < 0 || b > 255) {
+      JS_FreeValue(ctx, v);
+      return JS_ThrowRangeError(ctx, "byte out of range 0-255");
+    }
+    buf[static_cast<size_t>(i)] = static_cast<uint8_t>(b);
+    JS_FreeValue(ctx, v);
+  }
+  size_t n = ring::write(**ref, buf.data(), buf.size());
+  return JS_NewFloat64(ctx, static_cast<double>(n));
+}
+
+JSValue ringRead(JSContext *ctx, JSValueConst self, int argc,
+                 JSValueConst *argv) {
+  auto *ref = thisRegion(ctx, self);
+  if (!ref || !*ref)
+    return JS_ThrowInternalError(ctx, "region disposed");
+  int64_t n = 0;
+  if (argc < 1 || JS_ToInt64(ctx, &n, argv[0]) || n < 0)
+    return JS_ThrowTypeError(ctx, "ringRead expects a byte count");
+  std::vector<uint8_t> buf(static_cast<size_t>(n));
+  size_t got = ring::read(**ref, buf.data(), buf.size());
+  JSValue arr = JS_NewArray(ctx);
+  for (size_t i = 0; i < got; ++i)
+    JS_SetPropertyUint32(ctx, arr, i,
+                         JS_NewInt32(ctx, static_cast<int32_t>(buf[i])));
+  return arr;
+}
+
+JSValue ringStat(JSContext *ctx, JSValueConst self, int, JSValueConst *,
+                 int which) {
+  auto *ref = thisRegion(ctx, self);
+  if (!ref || !*ref)
+    return JS_ThrowInternalError(ctx, "region disposed");
+  double v = which == 0   ? static_cast<double>(ring::size(**ref))
+             : which == 1 ? static_cast<double>(ring::freeSpace(**ref))
+                          : static_cast<double>(ring::capacity(**ref));
+  return JS_NewFloat64(ctx, v);
+}
+
+JSValue ringAvailable(JSContext *ctx, JSValueConst s, int a, JSValueConst *v) {
+  return ringStat(ctx, s, a, v, 0);
+}
+JSValue ringFree(JSContext *ctx, JSValueConst s, int a, JSValueConst *v) {
+  return ringStat(ctx, s, a, v, 1);
+}
+JSValue ringCapacity(JSContext *ctx, JSValueConst s, int a, JSValueConst *v) {
+  return ringStat(ctx, s, a, v, 2);
+}
+
 JSValue attach(JSContext *ctx, JSValueConst self, int argc,
                JSValueConst *argv) {
   auto *env =
@@ -172,6 +242,9 @@ JSValue attach(JSContext *ctx, JSValueConst self, int argc,
 
   JSValue obj = JS_NewObjectClass(ctx, envOf(ctx)->ids.region);
   JS_SetOpaque(obj, new RegionRef(region));
+  const bool isRing = region->options().mode == RegionMode::Ring;
+  JS_SetPropertyStr(ctx, obj, "mode",
+                    JS_NewString(ctx, isRing ? "ring" : "plain"));
   JS_SetPropertyStr(ctx, obj, "get", JS_NewCFunction(ctx, regionGet, "get", 1));
   JS_SetPropertyStr(ctx, obj, "set", JS_NewCFunction(ctx, regionSet, "set", 2));
   JS_SetPropertyStr(ctx, obj, "readAll",
@@ -182,6 +255,18 @@ JSValue attach(JSContext *ctx, JSValueConst self, int argc,
                     JS_NewCFunction(ctx, regionVersion, "version", 0));
   JS_SetPropertyStr(ctx, obj, "dispose",
                     JS_NewCFunction(ctx, regionDispose, "dispose", 0));
+  if (isRing) {
+    JS_SetPropertyStr(ctx, obj, "ringWrite",
+                      JS_NewCFunction(ctx, ringWrite, "ringWrite", 1));
+    JS_SetPropertyStr(ctx, obj, "ringRead",
+                      JS_NewCFunction(ctx, ringRead, "ringRead", 1));
+    JS_SetPropertyStr(ctx, obj, "ringAvailable",
+                      JS_NewCFunction(ctx, ringAvailable, "ringAvailable", 0));
+    JS_SetPropertyStr(ctx, obj, "ringFree",
+                      JS_NewCFunction(ctx, ringFree, "ringFree", 0));
+    JS_SetPropertyStr(ctx, obj, "ringCapacity",
+                      JS_NewCFunction(ctx, ringCapacity, "ringCapacity", 0));
+  }
   return obj;
 }
 

@@ -119,6 +119,24 @@ class ElurRenderer(
     private val inputWatchers = mutableMapOf<Int, android.text.TextWatcher>()
 
     /**
+     * ADR-0109 — canal por evento: (handler, continuous, payload). El watcher compartido del
+     * EditText los lee al disparar — attach independiente de "input" y "composition".
+     */
+    private data class InputChannel(
+            val handler: String,
+            val continuous: Boolean,
+            val payload: String?
+    )
+    private val inputChannels = mutableMapOf<Int, InputChannel>()
+    private val compositionChannels = mutableMapOf<Int, InputChannel>()
+
+    /**
+     * Escritura `value` diferida por composición IME activa (ADR-0109) — la última gana; se aplica
+     * en la transición a composing=false.
+     */
+    private val pendingProgramValues = mutableMapOf<Int, String>()
+
+    /**
      * ADR-0033: nodeId → handler del evento "scroll" por nodo. El payload es JSON {"y":..,"vh":..}
      * en unidades LÓGICAS (px/density) — mismo contrato que web (scrollTop/clientHeight CSS px).
      */
@@ -284,7 +302,7 @@ class ElurRenderer(
                         }
                     },
                     capabilities = {
-                        if (cesmEnabled) setOf("commands", "events", "sharedMemory")
+                        if (cesmEnabled) setOf("commands", "events", "sharedMemory", "binaryCodec")
                         else setOf("commands", "events")
                     },
                     // ADR-0094 §12 — timeouts de CommandSpec.timeoutMs se
@@ -967,6 +985,11 @@ class ElurRenderer(
                     updateProps(op.id, jsonToMap(op.props))
                     dirtyLeaves.add(op.id)
                 }
+                is WireOp.UpdateSemantics -> {
+                    // ADR-0108: a11y por op dedicada — misma
+                    // materialización que antes por update-props.
+                    applySemantics(op.id, op.semantics)
+                }
                 is WireOp.InsertChild -> insertChild(op.parentId, op.childId, op.index)
                 is WireOp.RemoveChild -> removeChild(op.parentId, op.childId)
                 is WireOp.MoveChild -> moveChild(op.parentId, op.childId, op.index)
@@ -1631,6 +1654,62 @@ class ElurRenderer(
     }
 
     /**
+     * ADR-0108 — apply de `update-semantics`: materialización a11y por clave (src/ir/semantics.ts =
+     * fuente normativa). Valores tipados: Double | String | Boolean | JSONObject.NULL (retirada).
+     */
+    private fun applySemantics(id: Int, semantics: Map<String, Any>) {
+        val view = views[id] ?: return
+        for ((key, value) in semantics) {
+            val null_ = value === JSONObject.NULL
+            when (key) {
+                "label" -> {
+                    view.contentDescription = if (null_) null else value.toString()
+                    if (ElurTrace.enabled) {
+                        Log.i(
+                                "ElurTrace",
+                                "[trace] a11y label=${view.contentDescription} view=${view.javaClass.simpleName}"
+                        )
+                    }
+                }
+                "accessible" -> {
+                    // false saca al nodo del árbol a11y; default = yes.
+                    view.importantForAccessibility =
+                            if (value.toString() == "false") View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                            else View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                }
+                "role" -> {
+                    // Rol a11y declarado (ARIA sin prefijo) →
+                    // roleDescription del node info — TalkBack lo
+                    // anuncia ("botón", "imagen"…).
+                    val role = if (null_) null else value.toString()
+                    androidx.core.view.ViewCompat.setAccessibilityDelegate(
+                            view,
+                            object : androidx.core.view.AccessibilityDelegateCompat() {
+                                override fun onInitializeAccessibilityNodeInfo(
+                                        host: View,
+                                        info:
+                                                androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+                                ) {
+                                    super.onInitializeAccessibilityNodeInfo(host, info)
+                                    info.roleDescription = role
+                                }
+                            }
+                    )
+                }
+                "live" -> {
+                    // "polite"|"assertive" — null/otro → no-región.
+                    view.accessibilityLiveRegion =
+                            when (value.toString()) {
+                                "assertive" -> View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
+                                "polite" -> View.ACCESSIBILITY_LIVE_REGION_POLITE
+                                else -> View.ACCESSIBILITY_LIVE_REGION_NONE
+                            }
+                }
+            }
+        }
+    }
+
+    /**
      * Aplicación de props sobre una view concreta — compartida por updateProps (nodos con id real)
      * y por el bind de filas nativas (ADR-0054), donde `id` es un pseudo-id negativo.
      */
@@ -1642,15 +1721,26 @@ class ElurRenderer(
                     // Guard contra loop: solo actualizar si el valor es diferente
                     val et = view as? EditText
                     if (et != null && et.text.toString() != value.toString()) {
-                        // V14: origen programático — el watcher de input
-                        // lee el tag y reporta origin:"program" (la app
-                        // puede distinguir un eco de una escritura real).
-                        // Se preserva el tag previo: un restore fijo
-                        // pisaría cualquier otro uso del tag.
-                        val prevTag = et.tag
-                        et.tag = "elur-program"
-                        et.setText(value.toString())
-                        et.tag = prevTag
+                        // ADR-0109: con composición IME activa el setText
+                        // se difiere — pisaría el tramo SPAN_COMPOSING y
+                        // rompería el IME. Última escritura gana.
+                        val composing =
+                                android.view.inputmethod.BaseInputConnection.getComposingSpanStart(
+                                        et.text
+                                ) >= 0
+                        if (composing) {
+                            pendingProgramValues[id] = value.toString()
+                        } else {
+                            // V14: origen programático — el watcher de input
+                            // lee el tag y reporta origin:"program" (la app
+                            // puede distinguir un eco de una escritura real).
+                            // Se preserva el tag previo: un restore fijo
+                            // pisaría cualquier otro uso del tag.
+                            val prevTag = et.tag
+                            et.tag = "elur-program"
+                            et.setText(value.toString())
+                            et.tag = prevTag
+                        }
                     }
                     // slider: value = progreso
                     (view as? android.widget.SeekBar)?.progress =
@@ -2281,7 +2371,7 @@ class ElurRenderer(
                     if (base.endsWith("{")) "$base$inner}" else "$base,$inner}"
                 } else dataJson
         val env =
-                "{\"v\":1,\"event\":\"$event\",\"origin\":\"$origin\"," +
+                "{\"v\":2,\"event\":\"$event\",\"origin\":\"$origin\"," +
                         "\"ts\":${android.os.SystemClock.uptimeMillis()},\"data\":$data}"
         // Traza DoD (ElurTrace): hop click→JS. Solo eventos discretos —
         // los continuous inundarían logcat por frame.
@@ -2327,6 +2417,14 @@ class ElurRenderer(
                     view.post { if (!destroyed) ensureMinTouchTarget(view) }
                 }
             }
+            "composition" -> {
+                // ADR-0109: el evento de composición comparte el watcher
+                // de input (transiciones del SPAN_COMPOSING → start/
+                // update/end). Attach sin "input" funciona igual.
+                val et = views[id] as? EditText ?: return
+                compositionChannels[id] = InputChannel(handler, continuous, payload)
+                ensureInputWatcher(id, et)
+            }
             "input" -> {
                 val slider = views[id] as? android.widget.SeekBar
                 if (slider != null) {
@@ -2361,53 +2459,8 @@ class ElurRenderer(
                     return
                 }
                 val et = views[id] as? EditText ?: return
-                // V14: re-attach retira el watcher ANTERIOR — dos watchers
-                // sobre el mismo EditText duplicarían cada entrega.
-                inputWatchers.remove(id)?.let { et.removeTextChangedListener(it) }
-                // R2.2: el watcher se guarda para poder retirarlo en
-                // detachEvent — un listener anónimo sin referencia no se
-                // puede desconectar y seguiría emitiendo tras el detach.
-                val watcher =
-                        object : android.text.TextWatcher {
-                            override fun beforeTextChanged(
-                                    s: CharSequence?,
-                                    start: Int,
-                                    count: Int,
-                                    after: Int
-                            ) {}
-                            override fun onTextChanged(
-                                    s: CharSequence?,
-                                    start: Int,
-                                    before: Int,
-                                    count: Int
-                            ) {}
-                            override fun afterTextChanged(s: android.text.Editable?) {
-                                val value = s?.toString() ?: ""
-                                // Composición IME en curso: spans con
-                                // SPAN_COMPOSING marcan el tramo
-                                // provisional (el dato no está confirmado).
-                                val composing =
-                                        s != null &&
-                                                android.view.inputmethod.BaseInputConnection
-                                                        .getComposingSpanStart(s) >= 0
-                                // Origen honesto (V14): updateProps marca
-                                // el tag "elur-program" durante setText.
-                                val origin = if (et.tag == "elur-program") "program" else "user"
-                                callEventHandler(
-                                        handler,
-                                        "input",
-                                        origin,
-                                        "{\"text\":${org.json.JSONObject.quote(value)}," +
-                                                "\"composing\":$composing}",
-                                        continuous,
-                                        payload,
-                                        "node:$id"
-                                )
-                                scheduleFrameCallback()
-                            }
-                        }
-                inputWatchers[id] = watcher
-                et.addTextChangedListener(watcher)
+                inputChannels[id] = InputChannel(handler, continuous, payload)
+                ensureInputWatcher(id, et)
             }
             "change" -> {
                 val sw = views[id] as? android.widget.Switch ?: return
@@ -2562,6 +2615,9 @@ class ElurRenderer(
         touchTargets.remove(id)
         releaseTouchTarget(view)
         inputWatchers.remove(id)?.let { w -> (view as? EditText)?.removeTextChangedListener(w) }
+        inputChannels.remove(id)
+        compositionChannels.remove(id)
+        pendingProgramValues.remove(id)
         (view as? android.widget.SeekBar)?.setOnSeekBarChangeListener(null)
         (view as? android.widget.Switch)?.setOnCheckedChangeListener(null)
         (view as? ElurEditText)?.onSelect = null
@@ -2583,6 +2639,92 @@ class ElurRenderer(
         (view as? android.widget.Switch)?.isChecked = false
     }
 
+    /**
+     * ADR-0109 — watcher compartido del EditText: reporta `input` al canal input y `composition`
+     * (start/update/end) al canal composition — ambos leídos al disparar para attach/detach
+     * independiente. Además drena pendingProgramValues al fin de la composición.
+     */
+    private fun ensureInputWatcher(id: Int, et: EditText) {
+        if (inputWatchers.containsKey(id)) return
+        val watcher =
+                object : android.text.TextWatcher {
+                    var wasComposing = false
+                    override fun beforeTextChanged(
+                            s: CharSequence?,
+                            start: Int,
+                            count: Int,
+                            after: Int
+                    ) {}
+                    override fun onTextChanged(
+                            s: CharSequence?,
+                            start: Int,
+                            before: Int,
+                            count: Int
+                    ) {}
+                    override fun afterTextChanged(s: android.text.Editable?) {
+                        val value = s?.toString() ?: ""
+                        // Composición IME en curso: spans con SPAN_COMPOSING
+                        // marcan el tramo provisional (dato no confirmado).
+                        val composing =
+                                s != null &&
+                                        android.view.inputmethod.BaseInputConnection
+                                                .getComposingSpanStart(s) >= 0
+                        val comp = compositionChannels[id]
+                        if (comp != null) {
+                            val phase =
+                                    if (composing && !wasComposing) "start"
+                                    else if (composing) "update"
+                                    else if (wasComposing) "end" else null
+                            if (phase != null) {
+                                callEventHandler(
+                                        comp.handler,
+                                        "composition",
+                                        "user",
+                                        "{\"phase\":\"$phase\"," +
+                                                "\"text\":${org.json.JSONObject.quote(value)}}",
+                                        comp.continuous,
+                                        comp.payload,
+                                        "node:$id"
+                                )
+                            }
+                        }
+                        val input = inputChannels[id]
+                        if (input != null) {
+                            // Origen honesto (V14): updateProps marca el tag
+                            // "elur-program" durante setText.
+                            val origin = if (et.tag == "elur-program") "program" else "user"
+                            callEventHandler(
+                                    input.handler,
+                                    "input",
+                                    origin,
+                                    "{\"text\":${org.json.JSONObject.quote(value)}," +
+                                            "\"composing\":$composing}",
+                                    input.continuous,
+                                    input.payload,
+                                    "node:$id"
+                            )
+                        }
+                        if (!composing) {
+                            // ADR-0109 §2: escritura `value` diferida durante
+                            // composición — última gana, se aplica al commit.
+                            val pending = pendingProgramValues.remove(id)
+                            if (pending != null) {
+                                val prevTag = et.tag
+                                et.tag = "elur-program"
+                                et.post {
+                                    et.setText(pending)
+                                    et.tag = prevTag
+                                }
+                            }
+                        }
+                        wasComposing = composing
+                        scheduleFrameCallback()
+                    }
+                }
+        inputWatchers[id] = watcher
+        et.addTextChangedListener(watcher)
+    }
+
     private fun detachEvent(id: Int, event: String) {
         when (event) {
             "press" -> {
@@ -2595,10 +2737,23 @@ class ElurRenderer(
                 }
             }
             "input" -> {
-                inputWatchers.remove(id)?.let { w ->
-                    (views[id] as? EditText)?.removeTextChangedListener(w)
+                inputChannels.remove(id)
+                // El watcher es compartido con "composition" (ADR-0109):
+                // solo se retira cuando ningún canal queda registrado.
+                if (!compositionChannels.containsKey(id)) {
+                    inputWatchers.remove(id)?.let { w ->
+                        (views[id] as? EditText)?.removeTextChangedListener(w)
+                    }
                 }
                 (views[id] as? android.widget.SeekBar)?.setOnSeekBarChangeListener(null)
+            }
+            "composition" -> {
+                compositionChannels.remove(id)
+                if (!inputChannels.containsKey(id)) {
+                    inputWatchers.remove(id)?.let { w ->
+                        (views[id] as? EditText)?.removeTextChangedListener(w)
+                    }
+                }
             }
             "change" -> (views[id] as? android.widget.Switch)?.setOnCheckedChangeListener(null)
             "select" -> (views[id] as? ElurEditText)?.onSelect = null
@@ -3020,7 +3175,7 @@ class ElurRenderer(
  * Display List ABI esperado por el decoder binario (src/transport/format.ts DL_ABI_VERSION).
  * Mismatch → require() falla ruidoso — nunca parseo de un formato distinto (R7.3).
  */
-internal const val DL_ABI_VERSION = 8
+internal const val DL_ABI_VERSION = 9
 
 /**
  * V11 — presupuestos del pipeline de imágenes: cola de trabajo acotada (rechazo → inFlight

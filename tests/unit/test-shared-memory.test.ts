@@ -4,6 +4,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import {
     attachSharedRegion,
+    attachSharedRing,
     disposeSharedRegions,
     resolveSharedMarker,
     sharedMemoryAvailable,
@@ -107,7 +108,36 @@ describe("marcador $cesm en envelopes (ADR-0055)", () => {
     });
 });
 
-describe("manifiesto: sharedMemory en type-strings DSL (ABI v5, ADR-0092)", () => {
+describe("attachSharedRing (ADR-0105)", () => {
+    it("sin host → null (misma regla de fallback que attach)", () => {
+        expect(attachSharedRing("bin")).toBeNull();
+    });
+
+    it("región ring → SharedRing con los métodos de bytes", () => {
+        (globalThis as Record<string, unknown>).ElurSharedMemory = {
+            attach: () => ({
+                mode: "ring",
+                get: () => 0, set: () => { }, readAll: () => [],
+                writeAll: () => { }, version: () => 0, dispose: () => { },
+                ringWrite: (b: number[]) => b.length,
+                ringRead: (n: number) => new Array(n).fill(0),
+                ringAvailable: () => 3, ringFree: () => 5,
+                ringCapacity: () => 8,
+            }),
+        };
+        const r = attachSharedRing("bin")!;
+        expect(r.mode).toBe("ring");
+        expect(r.ringWrite([1, 2, 3])).toBe(3);
+        expect(r.ringAvailable()).toBe(3);
+    });
+
+    it("región plain → excepción (desajuste de contrato, no fallback)", () => {
+        stubHost();
+        expect(() => attachSharedRing("anim")).toThrow(/mode:"ring"/);
+    });
+});
+
+describe("manifiesto: sharedMemory en type-strings DSL (ABI v6, ADR-0092)", () => {
     const base = {
         name: "elur.anim", abiVersion: NATIVE_ABI_VERSION, version: "1.0.0",
         capabilities: [SHARED_MEMORY_CAPABILITY],
@@ -135,16 +165,17 @@ describe("manifiesto: sharedMemory en type-strings DSL (ABI v5, ADR-0092)", () =
         })).toThrow(/elur\.shared-memory/);
     });
 
-    it("rechaza byteLength ausente/no-number y mode ring (sin implementar)", () => {
+    it("rechaza byteLength ausente/no-number; mode ring aceptado (ABI v6)", () => {
         expect(() => defineNativeModule({
             ...base, sharedMemory: { a: { mode: "'plain'" } },
         })).toThrow(/byteLength/);
         expect(() => defineNativeModule({
             ...base, sharedMemory: { a: { byteLength: "string" } },
         })).toThrow(/byteLength/);
-        expect(() => defineNativeModule({
-            ...base, sharedMemory: { a: { byteLength: "number", mode: "'ring'" } },
-        })).toThrow(/ring/);
+        const def = defineNativeModule({
+            ...base, sharedMemory: { r: { byteLength: "number", mode: "'ring'" } },
+        });
+        expect(def.sharedMemory!.r.mode).toBe("'ring'");
     });
 
     it("rechaza campos fuera del vocabulario y uniones fuera del dominio", () => {

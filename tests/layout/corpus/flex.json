@@ -1,0 +1,489 @@
+{
+  "comment": "Corpus perfil L1 (ADR-0107). Los `expect` son rects [x,y,w,h] derivados de semántica flexbox de browser — Chromium es la fuente de verdad. Tolerancia ±0.5pt.",
+  "cases": [
+    {
+      "name": "row-space-between",
+      "root": {
+        "w": 200,
+        "h": 100
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "flexDirection": "row",
+            "justifyContent": "space-between"
+          }
+        },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": {
+            "width": 50,
+            "height": 50
+          }
+        },
+        {
+          "id": "b",
+          "parent": "root",
+          "style": {
+            "width": 30,
+            "height": 20
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          200,
+          100
+        ],
+        "a": [
+          0,
+          0,
+          50,
+          50
+        ],
+        "b": [
+          170,
+          0,
+          30,
+          20
+        ]
+      }
+    },
+    {
+      "name": "column-center",
+      "root": {
+        "w": 100,
+        "h": 200
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "justifyContent": "center",
+            "alignItems": "center"
+          }
+        },
+        {
+          "id": "c",
+          "parent": "root",
+          "style": {
+            "width": 40,
+            "height": 60
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          100,
+          200
+        ],
+        "c": [
+          30,
+          70,
+          40,
+          60
+        ]
+      }
+    },
+    {
+      "name": "flex-grow-fill",
+      "root": {
+        "w": 300,
+        "h": 100
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "flexDirection": "row"
+          }
+        },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": {
+            "width": 100,
+            "height": 50
+          }
+        },
+        {
+          "id": "b",
+          "parent": "root",
+          "style": {
+            "flex": 1,
+            "height": 50
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          300,
+          100
+        ],
+        "a": [
+          0,
+          0,
+          100,
+          50
+        ],
+        "b": [
+          100,
+          0,
+          200,
+          50
+        ]
+      }
+    },
+    {
+      "name": "align-items-stretch-column-cross",
+      "root": {
+        "w": 200,
+        "h": 100
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "flexDirection": "row",
+            "alignItems": "stretch"
+          }
+        },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": {
+            "width": 50
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          200,
+          100
+        ],
+        "a": [
+          0,
+          0,
+          50,
+          100
+        ]
+      }
+    },
+    {
+      "name": "padding-insets-children",
+      "root": {
+        "w": 200,
+        "h": 200
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "padding": 20
+          }
+        },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": {
+            "width": 50,
+            "height": 50
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          200,
+          200
+        ],
+        "a": [
+          20,
+          20,
+          50,
+          50
+        ]
+      }
+    },
+    {
+      "name": "margin-auto-centers-in-row",
+      "root": {
+        "w": 200,
+        "h": 100
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "flexDirection": "row"
+          }
+        },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": {
+            "width": 40,
+            "height": 40,
+            "marginStart": "auto",
+            "marginEnd": "auto"
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          200,
+          100
+        ],
+        "a": [
+          80,
+          0,
+          40,
+          40
+        ]
+      }
+    },
+    {
+      "name": "gap-row",
+      "root": {
+        "w": 200,
+        "h": 100
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "flexDirection": "row",
+            "gap": 10
+          }
+        },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": {
+            "width": 40,
+            "height": 40
+          }
+        },
+        {
+          "id": "b",
+          "parent": "root",
+          "style": {
+            "width": 40,
+            "height": 40
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          200,
+          100
+        ],
+        "a": [
+          0,
+          0,
+          40,
+          40
+        ],
+        "b": [
+          50,
+          0,
+          40,
+          40
+        ]
+      }
+    },
+    {
+      "name": "flex-shrink-overflow",
+      "comment": "L1: flexShrink default = 0 (Yoga, no CSS default 1 — el bridge no activa useWebDefaults). shrink explícito reparte el overflow.",
+      "root": {
+        "w": 200,
+        "h": 100
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "flexDirection": "row"
+          }
+        },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": {
+            "width": 150,
+            "height": 50,
+            "flexShrink": 1
+          }
+        },
+        {
+          "id": "b",
+          "parent": "root",
+          "style": {
+            "width": 150,
+            "height": 50,
+            "flexShrink": 1
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          200,
+          100
+        ],
+        "a": [
+          0,
+          0,
+          100,
+          50
+        ],
+        "b": [
+          100,
+          0,
+          100,
+          50
+        ]
+      }
+    },
+    {
+      "name": "no-shrink-by-default-overflow",
+      "root": {
+        "w": 200,
+        "h": 100
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "flexDirection": "row"
+          }
+        },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": {
+            "width": 150,
+            "height": 50
+          }
+        },
+        {
+          "id": "b",
+          "parent": "root",
+          "style": {
+            "width": 150,
+            "height": 50
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          200,
+          100
+        ],
+        "a": [
+          0,
+          0,
+          150,
+          50
+        ],
+        "b": [
+          150,
+          0,
+          150,
+          50
+        ]
+      }
+    },
+    {
+      "name": "percent-width",
+      "root": {
+        "w": 200,
+        "h": 100
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {}
+        },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": {
+            "width": "50%",
+            "height": 40
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          200,
+          100
+        ],
+        "a": [
+          0,
+          0,
+          100,
+          40
+        ]
+      }
+    },
+    {
+      "name": "nested-absolute-inset",
+      "root": {
+        "w": 200,
+        "h": 200
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {}
+        },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": {
+            "position": "absolute",
+            "left": 10,
+            "top": 20,
+            "width": 50,
+            "height": 50
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          200,
+          200
+        ],
+        "a": [
+          10,
+          20,
+          50,
+          50
+        ]
+      }
+    }
+  ]
+}
