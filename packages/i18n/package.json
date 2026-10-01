@@ -8,5 +8,6 @@
     "./host": "./src/host.ts",
     "./web": "./src/web.ts",
     "./package.json": "./package.json"
-  }
+  },
+  "sideEffects": true
 }

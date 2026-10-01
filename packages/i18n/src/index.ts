@@ -41,8 +41,8 @@ import { formatNumber, formatDate, selectPlural } from "./format";
 import type { NumberOpts, DateOpts } from "./format";
 import { formatMessage } from "./messages";
 import type { ModuleEntry, ModuleHandle } from "../../../src/native/module";
-import { resolveModule } from "../../../src/native/module";
-import { I18N_FALLBACK, I18N_MODULE, queryHostInfo } from "./host";
+import { declareModule, resolveModule } from "../../../src/native/module";
+import { I18N_FALLBACK, I18N_MODULE, i18nModuleDef, queryHostInfo } from "./host";
 
 export { LOCALE_DATA, I18N_PROFILE_VERSION, matchLocale, langDir };
 export { formatNumber, formatDate, selectPlural } from "./format";
@@ -50,6 +50,10 @@ export { formatMessage, parseMessage } from "./messages";
 export { I18N_MODULE, I18N_FALLBACK, i18nModuleDef, queryHostInfo } from "./host";
 export type { LocaleData, NumberOpts, DateOpts };
 export type { PluralRule } from "./data";
+
+// ADR-0100: importar el paquete ya declara el módulo — mount lo
+// negocia como optional sin `services.modules` explícito.
+declareModule(i18nModuleDef);
 
 /** Datos que solo el host conoce — no formateo, solo contexto. */
 export interface I18nHostInfo {

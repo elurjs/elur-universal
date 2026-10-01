@@ -6,6 +6,8 @@ import {
     defineNativeModule,
     createModuleRuntime,
     resolveModule,
+    declareModule,
+    mergeDeclaredModules,
     NATIVE_ABI_VERSION,
     MODULE_CTL,
 } from "../../src/native/module";
@@ -399,6 +401,49 @@ describe("Registro ambient de módulos (ADR-0099)", () => {
             name: "elur.camera"
         } as const;
         expect(resolveModule("elur.camera", fake)).toBe(fake);
+    });
+});
+
+describe("Auto-declaración por import (ADR-0100)", () => {
+    it("declareModule encola; mergeDeclaredModules los une como optional", () => {
+        const def = {
+            name: "elur.auto", abiVersion: NATIVE_ABI_VERSION,
+            version: "1.0.0", capabilities: ["elur.auto"],
+            commands: { go: { input: {}, output: {} } },
+        };
+        declareModule(def);
+        declareModule(def); // idempotente por nombre
+        const merged = mergeDeclaredModules(undefined);
+        expect(merged?.optional?.filter((d) => d.name === "elur.auto"))
+            .toHaveLength(1);
+    });
+
+    it("required explícito gana sobre la auto-declaración", () => {
+        const merged = mergeDeclaredModules({
+            required: [cameraDef],
+        });
+        expect(merged?.required?.map((d) => d.name))
+            .toContain("elur.camera");
+        // auto-declarado previamente → entra como optional
+        expect(merged?.optional?.map((d) => d.name))
+            .toContain("elur.auto");
+        // y un required nunca se duplica como optional
+        expect(merged?.optional?.filter((d) => d.name === "elur.camera"))
+            .toHaveLength(0);
+    });
+
+    it("negotiate consume los auto-declarados y los publica al ambient", async () => {
+        const host = createTestHost(HELLO);
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        // elur.auto fue declareModule'd arriba; el host no lo lista →
+        // sentinel, pero la declaración recorrió el camino real.
+        const merged = mergeDeclaredModules(undefined);
+        const n = await rt.negotiate(merged!);
+        expect(n.handles["elur.auto"])
+            .toMatchObject({ status: "unavailable" });
+        expect(resolveModule("elur.auto"))
+            .toMatchObject({ status: "unavailable" });
     });
 });
 

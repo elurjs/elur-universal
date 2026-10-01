@@ -103,3 +103,6 @@ maestro §A.3.1.
 | ADR-0097 | Tooling de plugins diferido: `create`, `add`, debugger, codec binario | Aceptado (diferido) |
 | ADR-0098 | `moduleAbi` declarado por el host en el handshake | Aceptado (implementado) |
 | ADR-0099 | Resolución ambient de módulos (facades estilo RN) | Aceptado (implementado) |
+| ADR-0100 | Auto-declaración de módulos por import (`declareModule`) | Aceptado (implementado) |
+| ADR-0101 | Resolución por plataforma en build + `Platform` + `mountApp` | Aceptado (implementación pendiente) |
+| ADR-0102 | Merge de permisos `plugin.json` → `AndroidManifest` en build | Aceptado (implementación pendiente) |

@@ -9,7 +9,7 @@ import {
 } from "../backends/web";
 import { createWebHistoryAdapter } from "../adapters/web-history";
 import { createScreenHost } from "../router/screen-host";
-import { moduleError } from "../native/module";
+import { mergeDeclaredModules, moduleError } from "../native/module";
 import type { ModuleEntry, ModuleRuntime } from "../native/module";
 import { createWebModuleRuntime } from "../native/webModule";
 import type { AppDefinition, HostServices, MountHandle } from "./types";
@@ -43,9 +43,12 @@ export async function mountWebApp(
     // nunca null implícito.
     const modules: Record<string, ModuleEntry> = {};
     let moduleRuntime: ModuleRuntime | null = null;
-    if (services.modules) {
+    // ADR-0100: defs explícitos + auto-declarados por import
+    // (declareModule) como optional — importar el paquete ya declara.
+    const declaredModules = mergeDeclaredModules(services.modules);
+    if (declaredModules) {
         moduleRuntime = createWebModuleRuntime();
-        const neg = await moduleRuntime.negotiate(services.modules);
+        const neg = await moduleRuntime.negotiate(declaredModules);
         for (const k in neg.handles) modules[k] = neg.handles[k];
         if (!neg.ok) {
             moduleRuntime.reset();

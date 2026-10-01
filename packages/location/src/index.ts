@@ -26,7 +26,7 @@ import type {
     ModuleHandle,
     NativeModuleDef,
 } from "../../../src/native/module";
-import { NATIVE_ABI_VERSION, resolveModule } from "../../../src/native/module";
+import { declareModule, NATIVE_ABI_VERSION, resolveModule } from "../../../src/native/module";
 
 export const LOCATION_MODULE = "location";
 
@@ -56,6 +56,9 @@ export const locationModuleDef: NativeModuleDef = {
         },
     },
 };
+
+// ADR-0100: auto-declarado por import — mount lo negocia optional.
+declareModule(locationModuleDef);
 
 /** Resultado de `locate` — discriminado, sin excepciones al caller. */
 export type LocateResult =

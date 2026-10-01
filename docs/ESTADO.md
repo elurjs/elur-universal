@@ -195,7 +195,11 @@ resolución ambient estilo RN; ADR-0096/0097 deferrals formales). Anterior:
   `moduleAbi` declarado por el host en el hello con verificación
   fail-loud `abi_mismatch` (ADR-0098) y resolución **ambient** de
   handles estilo RN — `resolveModule`, facades de paquete sin arg
-  (ADR-0099).
+  (ADR-0099) — más auto-declaración por import (`declareModule`,
+  ADR-0100). Modelo de consumo completo en
+  `propuestas/modelo-de-consumo.md`; pendientes de implementación:
+  resolución `X.<plataforma>.ts` + `Platform` build-const + `mountApp`
+  (ADR-0101) y merge de permisos al manifest (ADR-0102).
   Abiertos por decisión, no por deuda: CESM `mode:"ring"`
   (ADR-0096, deferral con semántica fijada) y
   `plugin create`/`add`/debugger/codec binario (ADR-0097, sin

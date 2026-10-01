@@ -436,6 +436,48 @@ export function resolveModule(
         : { status: "unavailable", reason: "capability", name };
 }
 
+/** Cola de defs auto-declarados por import (ADR-0100): el paquete
+ *  ejecuta `declareModule(def)` a nivel de módulo — el import ES la
+ *  declaración (equivalente al autolinking de RN). El mount la consume
+ *  y negocia todo lo pendiente como `optional`; `services.modules.
+ *  required` sigue existiendo como override explícito para
+ *  abort-at-mount. globalThis por la misma razón que el ambient. */
+function pendingModuleDefs(): NativeModuleDef[] {
+    const g = globalThis as { __elur_module_defs?: NativeModuleDef[] };
+    return g.__elur_module_defs || (g.__elur_module_defs = []);
+}
+
+/** Auto-declara un def para la próxima negociación de mount.
+ *  Idempotente por `def.name`. Solo defs declarados antes del mount se
+ *  negocian — un import post-mount queda sentinel hasta el próximo
+ *  mount (fail-loud, no se negocia a media sesión). */
+export function declareModule(def: NativeModuleDef): void {
+    const p = pendingModuleDefs();
+    for (const d of p) if (d.name === def.name) return;
+    p.push(def);
+}
+
+/** Fusión de declaraciones para el mount (ADR-0100): `services.modules`
+ *  explícito + defs auto-declarados por import. Un nombre ya declarado
+ *  (required u optional) no se repite; el resto de pendientes entra
+ *  como optional. null si no hay nada que negociar. */
+export function mergeDeclaredModules(declared?: {
+    required?: NativeModuleDef[];
+    optional?: NativeModuleDef[];
+}): { required?: NativeModuleDef[]; optional?: NativeModuleDef[] } | null {
+    const pending = pendingModuleDefs();
+    const required = declared?.required ?? [];
+    const optional = (declared?.optional ?? []).slice();
+    const seen: Record<string, boolean> = {};
+    for (const d of required) seen[d.name] = true;
+    for (const d of optional) seen[d.name] = true;
+    for (const d of pending) {
+        if (!seen[d.name]) { seen[d.name] = true; optional.push(d); }
+    }
+    if (!required.length && !optional.length) return null;
+    return { required, optional };
+}
+
 export type ModuleRuntime = {
     /** Instala el módulo validado; devuelve su handle. */
     register(def: NativeModuleDef): ModuleHandle;

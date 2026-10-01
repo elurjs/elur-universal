@@ -8,7 +8,7 @@ import { effect } from "@elurjs/core/signals";
 import { createReconciler } from "../reconciler/reconciler";
 import { createEmbeddedHost, type EmbeddedHost } from "../backends/android";
 import { createScreenHost } from "../router/screen-host";
-import { moduleError } from "../native/module";
+import { mergeDeclaredModules, moduleError } from "../native/module";
 import type { ModuleEntry } from "../native/module";
 import {
     loadRestoreSnapshot,
@@ -46,8 +46,13 @@ export function mountEmbeddedApp(
     // presencia de cada def. required ausente → aborto transaccional:
     // ready rechaza y la sesión se cierra antes de commitear nada.
     const moduleHandles: Record<string, ModuleEntry> = {};
-    const moduleGate: Promise<void> = services.modules
-        ? host.modules.negotiate(services.modules).then((n) => {
+    // ADR-0100: se negocian los defs explícitos (services.modules) MÁS
+    // los auto-declarados por import (declareModule) como optional —
+    // el import ya es la declaración; required explícito sigue siendo
+    // override para abort-at-mount.
+    const declaredModules = mergeDeclaredModules(services.modules);
+    const moduleGate: Promise<void> = declaredModules
+        ? host.modules.negotiate(declaredModules).then((n) => {
             for (const k in n.handles) moduleHandles[k] = n.handles[k];
             if (!n.ok) {
                 host.close();

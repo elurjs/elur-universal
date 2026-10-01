@@ -35,7 +35,7 @@ import type {
     ModuleHandle,
     NativeModuleDef,
 } from "../../../src/native/module";
-import { NATIVE_ABI_VERSION, resolveModule } from "../../../src/native/module";
+import { declareModule, NATIVE_ABI_VERSION, resolveModule } from "../../../src/native/module";
 
 export const KV_MODULE = "kv";
 
@@ -74,6 +74,9 @@ export const kvModuleDef: NativeModuleDef = {
         },
     },
 };
+
+// ADR-0100: auto-declarado por import — mount lo negocia optional.
+declareModule(kvModuleDef);
 
 export type KvChangedEvent = {
     handleId?: unknown;
