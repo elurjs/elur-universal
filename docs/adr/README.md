@@ -106,3 +106,4 @@ maestro §A.3.1.
 | ADR-0100 | Auto-declaración de módulos por import (`declareModule`) | Aceptado (implementado) |
 | ADR-0101 | Resolución por plataforma en build + `Platform` + `mountApp` | Aceptado (implementación pendiente) |
 | ADR-0102 | Merge de permisos `plugin.json` → `AndroidManifest` en build | Aceptado (implementación pendiente) |
+| ADR-0103 | Registrant de módulos generado + ownership híbrido del proyecto nativo | Aceptado (implementación pendiente) |

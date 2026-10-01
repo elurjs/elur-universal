@@ -8,7 +8,11 @@ auditoría son snapshots fechados; este archivo refleja el estado
 ADR-0092 SharedRegionDecl→type-strings, ADR-0093 `permission.request`
 estándar, ADR-0094 dispatch worker/timeoutMs/reply-once, ADR-0095
 carril TCK-módulos, ADR-0098 `moduleAbi` en el handshake, ADR-0099
-resolución ambient estilo RN; ADR-0096/0097 deferrals formales). Anterior:
+resolución ambient estilo RN, ADR-0100 auto-declaración por import;
+modelo de consumo documentado en `propuestas/modelo-de-consumo.md` +
+toolchain/distribución en `propuestas/toolchain-y-distribucion.md`;
+ADR-0101/0102/0103 aceptados pendientes de implementación;
+ADR-0096/0097 deferrals formales). Anterior:
 2026-09-30 (sincronización editorial, ADR-0090/0091).
 
 ## Versiones de contrato vigentes
@@ -199,7 +203,10 @@ resolución ambient estilo RN; ADR-0096/0097 deferrals formales). Anterior:
   ADR-0100). Modelo de consumo completo en
   `propuestas/modelo-de-consumo.md`; pendientes de implementación:
   resolución `X.<plataforma>.ts` + `Platform` build-const + `mountApp`
-  (ADR-0101) y merge de permisos al manifest (ADR-0102).
+  (ADR-0101), merge de permisos al manifest (ADR-0102) y registrant
+  generado + ownership híbrido del proyecto nativo (ADR-0103) —
+  detalle completo del toolchain en
+  `propuestas/toolchain-y-distribucion.md`.
   Abiertos por decisión, no por deuda: CESM `mode:"ring"`
   (ADR-0096, deferral con semántica fijada) y
   `plugin create`/`add`/debugger/codec binario (ADR-0097, sin
