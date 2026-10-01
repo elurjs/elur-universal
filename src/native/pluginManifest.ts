@@ -3,7 +3,7 @@
 // manifest — el I/O de archivos vive en cli/plugin-manifest.mjs.
 
 import { NATIVE_ABI_VERSION, PLATFORM_NAMES } from "./manifest";
-import type { PluginManifest } from "./manifest";
+import type { PermissionDecl, PluginManifest } from "./manifest";
 import { defineNativeModule } from "./module";
 import type { NativeModuleDef } from "./module";
 
@@ -27,11 +27,12 @@ function sameList(a: string[], b: string[]): boolean {
  * Genera el manifest del def (D-A: el literal TS es la fuente — el JSON
  * es consumo de tooling). `opts.name` es el paquete ("@elurjs/camera");
  * `platforms`/`fallback` salen del def — `platforms` por defecto es
- * todas las conocidas.
+ * todas las conocidas. `opts.preserve` (manifest existente) mantiene
+ * los campos autorables que no derivan del def: `bindings` (ADR-0103).
  */
 export function defToPluginManifest(
     def: NativeModuleDef,
-    opts: { name: string },
+    opts: { name: string; preserve?: Partial<PluginManifest> },
 ): PluginManifest {
     defineNativeModule(def); // fail-loud — un def inválido no se emite
     const manifest: PluginManifest = {
@@ -49,10 +50,40 @@ export function defToPluginManifest(
             types: sortedKeys(def.types),
         },
     };
-    const perms = (def.permissions ?? []).map((p) => p.id).sort();
-    if (perms.length) manifest.permissions = perms;
+    const decls = normalizedPermDecls(def);
+    if (decls.length) manifest.permissions = decls;
     if (def.fallback) manifest.fallback = def.fallback;
+    if (opts.preserve?.bindings) manifest.bindings = opts.preserve.bindings;
     return manifest;
+}
+
+/** PermissionDecls del def normalizados: solo campos declarados,
+ *  ordenados por id — diff def↔manifest mecánico (ADR-0102). */
+function normalizedPermDecls(def: NativeModuleDef): PermissionDecl[] {
+    const PERM_FIELDS = [
+        "id", "required", "ios", "android", "windows", "macos",
+        "linux", "web",
+    ] as const;
+    return (def.permissions ?? [])
+        .map((p) => {
+            const n: Record<string, unknown> = {};
+            for (const f of PERM_FIELDS) {
+                if (p[f] !== undefined) n[f] = p[f];
+            }
+            return n as unknown as PermissionDecl;
+        })
+        .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function samePermDecls(a: PermissionDecl[], b: PermissionDecl[]): boolean {
+    if (a.length !== b.length) return false;
+    const norm = (p: PermissionDecl) =>
+        JSON.stringify(Object.keys(p).sort()
+            .map((k) => [k, (p as Record<string, unknown>)[k]]));
+    for (let i = 0; i < a.length; i++) {
+        if (norm(a[i]) !== norm(b[i])) return false;
+    }
+    return true;
 }
 
 /**
@@ -89,11 +120,12 @@ export function verifyPluginManifest(
         drift.push(
             `capabilities [${gotCaps.join(",")}] != [${expect.capabilities.join(",")}]`);
     }
-    const gotPerms = sortedCopy(manifest.permissions ?? []);
+    const gotPerms = manifest.permissions ?? [];
     const wantPerms = expect.permissions ?? [];
-    if (!sameList(gotPerms, wantPerms)) {
+    if (!samePermDecls(gotPerms, wantPerms)) {
         drift.push(
-            `permissions [${gotPerms.join(",")}] != [${wantPerms.join(",")}]`);
+            `permissions ${JSON.stringify(gotPerms)} != ` +
+            `${JSON.stringify(wantPerms)}`);
     }
     if ((manifest.fallback?.web ?? null) !== (expect.fallback?.web ?? null)) {
         drift.push(
@@ -140,6 +172,43 @@ export function checkPluginManifestShape(manifest: unknown): string[] {
         if (!fb || typeof fb !== "object" ||
             typeof fb.web !== "string" || !fb.web) {
             errs.push("fallback.web debe ser ruta de entrada no vacía");
+        }
+    }
+    // ADR-0102: permissions son PermissionDecl completos (objetos con
+    // id + identificadores por plataforma) — no ids sueltos.
+    if (m.permissions !== undefined) {
+        if (!Array.isArray(m.permissions)) {
+            errs.push("permissions[] debe ser array de PermissionDecl");
+        } else {
+            for (const p of m.permissions) {
+                if (!p || typeof p !== "object" ||
+                    typeof (p as PermissionDecl).id !== "string" ||
+                    typeof (p as PermissionDecl).required !== "boolean") {
+                    errs.push(
+                        "permissions[] requiere {id:string, required:boolean}");
+                    break;
+                }
+            }
+        }
+    }
+    // ADR-0103: bindings es autorable — forma mínima si presente; la
+    // presencia por plataforma declarada la exige cmdSync.
+    if (m.bindings !== undefined) {
+        const b = m.bindings;
+        if (!b || typeof b !== "object") {
+            errs.push("bindings debe ser objeto por plataforma");
+        } else {
+            if (b.android !== undefined &&
+                (typeof b.android !== "object" ||
+                    typeof b.android?.class !== "string" ||
+                    !b.android.class)) {
+                errs.push("bindings.android.class requerido (FQN Kotlin)");
+            }
+            if (b.ios !== undefined &&
+                (typeof b.ios !== "object" ||
+                    typeof b.ios?.class !== "string" || !b.ios.class)) {
+                errs.push("bindings.ios.class requerido (clase Swift)");
+            }
         }
     }
     return errs;

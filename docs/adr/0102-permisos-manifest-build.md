@@ -1,6 +1,6 @@
 # ADR-0102 — Merge de permisos `plugin.json` → `AndroidManifest` en build
 
-Estado: aceptado (implementación pendiente) — 2026-09-30
+Estado: implementado — 2026-09-30
 
 ## Contexto
 

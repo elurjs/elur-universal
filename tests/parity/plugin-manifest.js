@@ -40,7 +40,11 @@ assert(m.version === "0.1.0", "version del def");
 assert(m.platforms.join(",") === "android,web", "platforms del def");
 assert(m.capabilities.join(",") === "elur.camera,elur.shared-memory",
     "capabilities ordenadas");
-assert(m.permissions.join(",") === "camera", "permissions → ids");
+assert(m.permissions.length === 1, "permissions → decl único");
+assert(m.permissions[0].id === "camera" &&
+    m.permissions[0].required === true &&
+    m.permissions[0].android === "android.permission.CAMERA",
+    "permissions → decl completo (ADR-0102)");
 assert(m.exports.commands.join(",") === "takePhoto", "exports.commands");
 assert(m.exports.hostObjects.join(",") === "session", "exports.hostObjects");
 assert(m.exports.platformViews.join(",") === "preview",

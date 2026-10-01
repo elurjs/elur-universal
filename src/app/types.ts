@@ -114,6 +114,20 @@ export interface MountHandle {
     modules: Record<string, ModuleEntry>;
 }
 
+/** Opciones de `mountApp` (ADR-0101) — HostServices + container web. */
+export interface MountAppOptions extends HostServices {
+    /** Solo web: selector CSS o elemento contenedor; default `"#root"`.
+     *  Ignorado en targets embebidos (sin DOM). */
+    container?: string | HTMLElement;
+}
+
+/** Resultado de `mountApp` — unión de los handles por plataforma:
+ *  `host` existe en embebido, `dispose` en web. */
+export type MountedApp = MountHandle & {
+    host?: { flush(): void };
+    dispose?(): void;
+};
+
 /**
  * Valida una AppDefinition en authoring: fail-fast aquí, no dentro del
  * mount. Devuelve la misma definición (identity) para `export default`.

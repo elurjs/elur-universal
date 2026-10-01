@@ -22,14 +22,19 @@ ADR-0078).
   y platform-agnostic: nada de JNI ni headers de SO; el glue de
   plataforma vive en `targets/<p>/`. Web no lo consume.
 - **`targets/`** = código del host por plataforma (Kotlin/Gradle/CMake en
-  android; html + entry en web) + el **entry composition root**
-  (`entry.ts`/`main.ts`) que enchufa app + reconciler + backend.
+  android; html en web). El **entry composition root** es uno solo por
+  app (`examples/*/entry.ts`): `import { mountApp }` resuelve al
+  `mount.<plataforma>.ts` del target en build (ADR-0101 — el resolver
+  prefiere `X.<plataforma>.ts` sobre `X.ts`; `--target` inyecta
+  `__ELUR_PLATFORM__`).
 - **`cli/`** = toolchain (gen-*, elur build). `examples/` = apps compartidas.
 - **`packages/<lib>/`** = librerías de dominio sobre el contrato de
   módulos (ADR-0076/0077): `src/` DOM-free + `<plataforma>/` con el
   binding host + `elur.plugin.json` en la raíz (generado del def,
-  verificado por `elur plugin sync`). El binding host lo compila el
-  target por sourceSet — la app lo registra explícitamente.
+  verificado por `elur plugin sync`). `bindings.android.class` declara
+  la clase host — `elur build` genera `ElurModuleRegistrar.kt` y los
+  sourceSets (ADR-0103): importar el paquete en JS es toda la
+  instalación; el registro manual queda como escape.
 - **`tests/`** = unit (vitest) + parity/stress (qjs) + e2e (playwright).
 
 ## Comandos

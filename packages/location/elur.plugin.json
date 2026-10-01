@@ -20,9 +20,19 @@
         "types": []
     },
     "permissions": [
-        "coarse-location"
+        {
+            "id": "coarse-location",
+            "required": true,
+            "android": "android.permission.ACCESS_COARSE_LOCATION",
+            "web": "geolocation"
+        }
     ],
     "fallback": {
         "web": "./src/web.ts"
+    },
+    "bindings": {
+        "android": {
+            "class": "com.elurjs.location.ElurLocationModule"
+        }
     }
 }

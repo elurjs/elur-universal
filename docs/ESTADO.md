@@ -4,16 +4,15 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-09-30 (ABI v5 de módulos nativos:
-ADR-0092 SharedRegionDecl→type-strings, ADR-0093 `permission.request`
-estándar, ADR-0094 dispatch worker/timeoutMs/reply-once, ADR-0095
-carril TCK-módulos, ADR-0098 `moduleAbi` en el handshake, ADR-0099
-resolución ambient estilo RN, ADR-0100 auto-declaración por import;
-modelo de consumo documentado en `propuestas/modelo-de-consumo.md` +
-toolchain/distribución en `propuestas/toolchain-y-distribucion.md`;
-ADR-0101/0102/0103 aceptados pendientes de implementación;
-ADR-0096/0097 deferrals formales). Anterior:
-2026-09-30 (sincronización editorial, ADR-0090/0091).
+Última actualización: 2026-09-30 (ADR-0101/0102/0103 implementados:
+resolución `X.<plataforma>.ts` en el bundler + `Platform` como
+--define, `mountApp` único con `mount.<p>.ts`, entries unificados
+`examples/*/entry.ts`, `index.web.ts` auto-registro web de paquetes;
+`permissions` de plugin.json = PermissionDecl completo, merge
+gestionado a AndroidManifest + ElurModuleRegistrar.kt + sourceSets
+gestionados (cli/gen-host-integration.mjs); `elur create` scaffold +
+`elur doctor`). Anterior: ABI v5 de módulos nativos
+(ADR-0092–0098) + auto-declaración por import (ADR-0099/0100).
 
 ## Versiones de contrato vigentes
 
@@ -201,11 +200,14 @@ ADR-0096/0097 deferrals formales). Anterior:
   handles estilo RN — `resolveModule`, facades de paquete sin arg
   (ADR-0099) — más auto-declaración por import (`declareModule`,
   ADR-0100). Modelo de consumo completo en
-  `propuestas/modelo-de-consumo.md`; pendientes de implementación:
-  resolución `X.<plataforma>.ts` + `Platform` build-const + `mountApp`
-  (ADR-0101), merge de permisos al manifest (ADR-0102) y registrant
-  generado + ownership híbrido del proyecto nativo (ADR-0103) —
-  detalle completo del toolchain en
+  `propuestas/modelo-de-consumo.md`; ya implementados también:
+  resolución `X.<plataforma>.ts` en el bundler + `Platform` como
+  --define + `mountApp` único con `mount.<p>.ts` e `index.web.ts` de
+  auto-registro web por paquete (ADR-0101), merge gestionado de
+  permisos a AndroidManifest + `ElurModuleRegistrar.kt` generado +
+  sourceSets de paquetes gestionados (ADR-0102/0103,
+  `cli/gen-host-integration.mjs`) y `elur create`/`elur doctor`
+  (ADR-0103) — detalle completo del toolchain en
   `propuestas/toolchain-y-distribucion.md`.
   Abiertos por decisión, no por deuda: CESM `mode:"ring"`
   (ADR-0096, deferral con semántica fijada) y

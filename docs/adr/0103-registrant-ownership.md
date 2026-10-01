@@ -1,6 +1,6 @@
 # ADR-0103 — Registrant de módulos generado + ownership híbrido del proyecto nativo
 
-Estado: aceptado (implementación pendiente) — 2026-09-30
+Estado: implementado — 2026-09-30
 
 ## Contexto
 
@@ -39,6 +39,7 @@ Dos huecos de tooling detectados al definir el modelo de consumo:
   registro manual sigue disponible como escape explícito.
 - AAR de paquetes (publicación futura) convive: el registrant también
   puede emitirse desde manifests de AARs.
-- Trabajo pendiente: schema `bindings` en plugin.json + codegen del
-  registrant + template de `elur create` + `elur doctor`.
+- Implementado: `bindings` en plugin.json + `ElurModuleRegistrar.kt`
+  generado (`cli/gen-host-integration.mjs`) + `elur create` (template
+  del proyecto nativo) + `elur doctor` (checks de entorno).
 - Spec: `docs/propuestas/toolchain-y-distribucion.md` §2/§6.

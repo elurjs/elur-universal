@@ -72,6 +72,10 @@ export {
     checkDuplicateCapabilities,
 } from "./native/pluginManifest";
 
+// ADR-0101 — plataforma como constante de build (__ELUR_PLATFORM__)
+export { Platform, PLATFORM_FILE_ORDER } from "./platform";
+export type { PlatformName } from "./platform";
+
 // U16/ADR-0070 — modelo público de aplicación + mount embebido
 // (la superficie web DOM-bound vive en ./web — ver src/web.ts)
 export * from "./app";

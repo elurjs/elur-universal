@@ -1,16 +1,16 @@
 // tests/e2e/vertical.spec.ts — E2E de la app vertical web (R7.5):
 // misma fuente que Android — lista keyed + formulario + tabs + plugin
 // i18n + host object kv sobre localStorage real del navegador.
-// Requiere dist construido con `--app examples/vertical/entry.web.ts`
+// Requiere dist construido con `--app examples/vertical/entry.ts`
 // (ver E2E_APP en playwright.config.ts).
 
 import { test, expect } from "@playwright/test";
 
 // Corre solo cuando el webServer construyó el vertical:
-//   E2E_APP="--app examples/vertical/entry.web.ts" bunx playwright test
+//   E2E_APP="--app examples/vertical/entry.ts" bunx playwright test
 test.skip(
     !process.env.E2E_APP?.includes("vertical"),
-    "requiere E2E_APP=--app examples/vertical/entry.web.ts",
+    "requiere E2E_APP=--app examples/vertical/entry.ts",
 );
 
 test("vertical web: mount + kv persistencia real tras reload", async ({ page }) => {

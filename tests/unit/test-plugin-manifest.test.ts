@@ -51,7 +51,11 @@ describe("defToPluginManifest", () => {
             version: "0.1.0",
             platforms: ["android", "ios", "web"],
             capabilities: ["elur.camera", "elur.camera.preview", "elur.shared-memory"],
-            permissions: ["camera"],
+            permissions: [{
+                id: "camera",
+                required: true,
+                android: "android.permission.CAMERA",
+            }],
             exports: {
                 commands: ["takePhoto"],
                 hostObjects: ["session"],
@@ -153,7 +157,10 @@ describe("verifyPluginManifest — anti-deriva", () => {
     it("capabilities y permissions derivados → reportados", () => {
         const m = base();
         m.capabilities = ["elur.camera"];
-        m.permissions = ["camera", "location"];
+        m.permissions = [
+            { id: "camera", required: true, android: "android.permission.CAMERA" },
+            { id: "location", required: true },
+        ];
         const drift = verifyPluginManifest(m, cameraDef);
         expect(drift.some((d) => /capabilities/.test(d))).toBe(true);
         expect(drift.some((d) => /permissions/.test(d))).toBe(true);

@@ -16,13 +16,14 @@ import { writeFileSync, readFileSync, mkdirSync, rmSync } from "node:fs";
 import { resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { injectWorkletSrc } from "./gen-worklet-src.mjs";
+import { platformDefines, platformResolvePlugin } from "./platform-plugin.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
 
 const [, , entry, out, ...rest] = process.argv;
 if (!entry || !out) {
-    console.error("uso: bun cli/gen-bundle.mjs <entry.ts> <out.js> --expose a,b,c");
+    console.error("uso: bun cli/gen-bundle.mjs <entry.ts> <out.js> --expose a,b,c [--platform android|web|ios|desktop]");
     process.exit(1);
 }
 
@@ -31,6 +32,12 @@ const exposes = exposeIdx === -1
     ? []
     : (rest[exposeIdx] === "--expose" ? rest[exposeIdx + 1] : rest[exposeIdx].slice(9))
         .split(",").filter(Boolean);
+
+// ADR-0101: --platform <name> activa la resolución X.<plataforma>.ts y
+// el define __ELUR_PLATFORM__ — el artefacto lleva solo la rama del
+// target.
+const platformIdx = rest.indexOf("--platform");
+const platform = platformIdx === -1 ? null : rest[platformIdx + 1];
 
 const entryPath = resolve(root, entry);
 const outPath = resolve(root, out);
@@ -42,22 +49,22 @@ const signalsShim = `{ ${SIGNAL_API.map((n) => `${n}: globalThis.${n}`).join(", 
 
 mkdirSync(dirname(outPath), { recursive: true });
 
-// 1. bun build → IIFE, @elurjs/core/signals external
-const proc = Bun.spawn({
-    cmd: [
-        "bun", "build", entryPath,
-        "--format=iife", "--target=bun",
-        `--outfile=${tmpOut}`,
-        "--external", "@elurjs/core/signals",
-    ],
-    stdout: "pipe",
-    stderr: "pipe",
+// 1. Bun.build → IIFE, @elurjs/core/signals external. Con --platform:
+//    plugin de resolución por sufijo + define __ELUR_PLATFORM__.
+const result = await Bun.build({
+    entrypoints: [entryPath],
+    format: "iife",
+    target: "bun",
+    external: ["@elurjs/core/signals"],
+    ...(platform
+        ? { plugins: [platformResolvePlugin(platform)], define: platformDefines(platform) }
+        : {}),
 });
-const stderr = await new Response(proc.stderr).text();
-await proc.exited;
-if (stderr.trim()) console.error("[gen-bundle] bun stderr:", stderr);
-
-const code = readFileSync(tmpOut, "utf-8");
+if (!result.success) {
+    for (const l of result.logs) console.error("[gen-bundle]", l);
+    process.exit(1);
+}
+const code = await result.outputs[0].text();
 
 // 1.5 Worklets (ADR-0088): extrae el src literal de cada
 // `worklet(fnLit, opts)` del bundle emitido → `__src` en opts, y

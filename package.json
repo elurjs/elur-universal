@@ -8,6 +8,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./native": "./src/native/index.ts",
+    "./platform": "./src/platform.ts",
+    "./app/mount": "./src/app/mount.ts",
     "./web": "./src/web.ts",
     "./package.json": "./package.json"
   },

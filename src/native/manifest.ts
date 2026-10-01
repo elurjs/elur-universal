@@ -83,7 +83,32 @@ export type PluginManifest = {
      *  `plugin sync` lo verifica. */
     platforms: string[];
     capabilities: string[];          // "elur.camera", "elur.camera.preview"…
-    permissions?: string[];          // ids de PermissionDecl del def
+    /** ADR-0102: PermissionDecl COMPLETOS del def (no solo ids) — el
+     *  build necesita los identificadores por plataforma para
+     *  materializar <uses-permission> / keys de Info.plist sin abrir
+     *  el TS. Normalizados por id, ordenados. */
+    permissions?: PermissionDecl[];
+    /** ADR-0103: binding host por plataforma — campo AUTORABLE del
+     *  JSON (no deriva del def: el def es contrato JS, el binding es
+     *  metadata de build del paquete). `plugin sync`/`manifest` lo
+     *  preservan; `plugin check` valida forma + presencia cuando la
+     *  plataforma está declarada. El build lo consume para el
+     *  registrant generado. */
+    bindings?: {
+        android?: {
+            /** FQN de la clase ElurModule — "com.elurjs.camera.ElurCameraModule". */
+            class: string;
+            /** Args del ctor permitidos: "activity" (default),
+             *  "context", "application". */
+            ctor?: string[];
+        };
+        ios?: {
+            /** Nombre de la clase/struct Swift que implementa el módulo. */
+            class: string;
+            /** Framework/module Swift que la exporta (paquete SPM). */
+            framework?: string;
+        };
+    };
     /** Claves espejan los campos del def — diff def↔manifest mecánico
      *  (v4.1 usaba "views"; se unifica a `platformViews`). `types` se
      *  añadió en ADR-0081 (structs nombrados del DSL). */

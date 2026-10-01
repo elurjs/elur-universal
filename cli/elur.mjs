@@ -6,7 +6,7 @@
 //   bun cli/elur.mjs build --target android --apk → + gradle assembleDebug
 
 import { execFileSync, execSync } from "node:child_process";
-import { copyFileSync, mkdirSync, existsSync, readdirSync, rmSync, renameSync } from "node:fs";
+import { copyFileSync, mkdirSync, existsSync, readdirSync, rmSync, renameSync, writeFileSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -34,6 +34,19 @@ if (cmd === "gen-ssr-client") {
 if (cmd === "plugin") {
     // ADR-0077 — elur.plugin.json: gen | check | sync
     run("bun", "cli/plugin-manifest.mjs", ...args.slice(1));
+    process.exit(0);
+}
+
+if (cmd === "create") {
+    // ADR-0103 — scaffold de app consumidora (ownership híbrido):
+    //   elur create <dir> [--name "Mi App"] [--id com.x.app] [--scheme miapp]
+    run("bun", "cli/create-app.mjs", ...args.slice(1));
+    process.exit(0);
+}
+
+if (cmd === "doctor") {
+    // ADR-0103 — diagnóstico de toolchain del entorno.
+    run("bun", "cli/doctor.mjs", ...args.slice(1));
     process.exit(0);
 }
 
@@ -69,27 +82,47 @@ const requireHbc = args.includes("--require-hbc") || (isRelease && engineArg ===
 if (target === "web") {
     const dist = join(root, "targets/web/dist");
     mkdirSync(dist, { recursive: true });
-    run("bun", "build", appEntry ?? "targets/web/main.ts",
-        "--target=browser", "--format=iife",
-        `--outfile=${join(dist, "app.js")}`);
+    // ADR-0101: el bundle web lleva resolución X.web.ts + define
+    // __ELUR_PLATFORM__="web" — mismo pipeline que los nativos.
+    const { platformResolvePlugin, platformDefines } =
+        await import("./platform-plugin.mjs");
+    const result = await Bun.build({
+        entrypoints: [resolve(root, appEntry ?? "examples/entry.ts")],
+        target: "browser",
+        format: "iife",
+        plugins: [platformResolvePlugin("web")],
+        define: platformDefines("web"),
+    });
+    if (!result.success) {
+        for (const l of result.logs) console.error("[elur]", l);
+        process.exit(1);
+    }
+    writeFileSync(join(dist, "app.js"), await result.outputs[0].text());
     copyFileSync(join(root, "targets/web/index.html"), join(dist, "index.html"));
     console.log(`[elur] web → ${dist}  (abre dist/index.html o sirve con un server)`);
 } else if (target === "android") {
     const assets = join(root, "targets/android/app/src/main/assets");
     mkdirSync(assets, { recursive: true });
 
+    // ADR-0102/0103: integración de paquetes con el host — merge de
+    // permisos al AndroidManifest + ElurModuleRegistrar.kt generado.
+    run("bun", "cli/gen-host-integration.mjs");
+
     // 1. signals + app bundle (reconciler + ui + host + counter en un solo IIFE)
     run("bun", "cli/gen-signals.mjs");
     run("bun", "cli/gen-bundle.mjs",
-        appEntry ?? "targets/android/entry.ts", "generated/elurApp.js");
+        appEntry ?? "examples/entry.ts", "generated/elurApp.js",
+        "--platform", "android");
     // bundle de verificación on-device (P1-ENC): se carga con
     // am start -e appAsset elurEncParity.js
     run("bun", "cli/gen-bundle.mjs",
-        "tests/device/enc-parity.ts", "generated/elurEncParity.js");
+        "tests/device/enc-parity.ts", "generated/elurEncParity.js",
+        "--platform", "android");
     // suite de estrés on-device (ui`` end-to-end):
     // am start -e appAsset elurStress.js -e benchmark true
     run("bun", "cli/gen-bundle.mjs",
-        "tests/device/stress.ts", "generated/elurStress.js");
+        "tests/device/stress.ts", "generated/elurStress.js",
+        "--platform", "android");
 
     // 2. copiar a assets vía staging (V16): los archivos se escriben a
     //    assets/.staging/ y se renombran — rename mismo-fs es atómico,

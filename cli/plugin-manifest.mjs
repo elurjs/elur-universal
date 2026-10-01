@@ -108,8 +108,12 @@ async function cmdManifest() {
             "[plugin] --web obsoleto: declarar fallback.web en el def " +
             "(ADR-0082 — el def es la fuente de autoría)");
     }
-    const manifest = defToPluginManifest(def, { name: pkg });
     const out = opt("--out") ?? join(dirname(resolve(defFile)), "elur.plugin.json");
+    // ADR-0103: bindings es autorable — regenerar preserva los campos
+    // que no derivan del def.
+    const existing = existsSync(out)
+        ? JSON.parse(readFileSync(out, "utf8")) : undefined;
+    const manifest = defToPluginManifest(def, { name: pkg, preserve: existing });
     writeFileSync(out, JSON.stringify(manifest, null, 4) + "\n");
     console.log(`[plugin] ${out} ← ${defFile} (${def.name}@${def.version})`);
 }
@@ -226,6 +230,30 @@ async function cmdSync() {
                         `no existe en ${dir}`);
                 }
                 continue;
+            }
+            // ADR-0103: plataforma nativa declarada → binding para el
+            // registrant generado (gen-host-integration lo emitiría
+            // roto sin la clase). ctor ⊆ {activity, context,
+            // application} — otros receivers son deuda futura.
+            const cls = manifest.bindings?.[p]?.class;
+            if (p === "android") {
+                if (!cls) {
+                    bad++;
+                    console.error(
+                        `[plugin] ${mPath}: platform 'android' sin ` +
+                        `bindings.android.class — el registrant ` +
+                        `generado no puede instanciarlo`);
+                } else {
+                    const ctor = manifest.bindings.android.ctor ?? [];
+                    for (const a of ctor) {
+                        if (!["activity", "context", "application"].includes(a)) {
+                            bad++;
+                            console.error(
+                                `[plugin] ${mPath}: bindings.android.ctor ` +
+                                `'${a}' fuera de {activity,context,application}`);
+                        }
+                    }
+                }
             }
             if (!existsSync(join(dir, p))) {
                 console.warn(

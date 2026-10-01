@@ -1,6 +1,6 @@
 # ADR-0101 — Resolución por plataforma en build + `Platform` constante + `mountApp`
 
-Estado: aceptado (implementación pendiente) — 2026-09-30
+Estado: implementado — 2026-09-30
 
 ## Contexto
 
@@ -42,6 +42,8 @@ Tres piezas de la misma capa (spec `modelo-de-consumo.md` §5–§7):
   el else muerto no embarca en el HBC — ahorro real en bundle embebido.
 - Habilita convención `X.web.ts` como fallback de paquete resuelto por
   nombre (además del `fallback.web` explícito del def).
-- Trabajo pendiente: plugin de resolución, `src/platform.ts`,
-  `src/app/mount.<p>.ts`, migración de `examples/*/entry.*.ts` a
-  `entry.ts` único.
+- Implementado: `cli/platform-plugin.mjs` (resolución `X.<p>.ts` →
+  `X.native.ts` → `X.ts`, extensiones explícitas literales),
+  `src/platform.ts` (`Platform` + `__ELUR_PLATFORM__` + fallback
+  runtime), `src/app/mount.<p>.ts` (`mountApp` unificado),
+  `examples/*/entry.ts` único.

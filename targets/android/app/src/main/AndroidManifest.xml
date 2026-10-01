@@ -4,14 +4,20 @@
     <!-- image src http(s): fetch en background thread (loadImage). -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- @elurjs/location: PermissionDecl coarse-location materializado
-         (srcDir no mergea manifests de paquete — eso es propio de AAR). -->
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Los permisos de módulos (@elurjs/location → ACCESS_COARSE_LOCATION,
+         etc.) se materializan en el bloque gestionado de abajo por
+         `elur build` (ADR-0102, cli/gen-host-integration.mjs) — los
+         sourceSets de Gradle no mergean manifests de paquete. -->
 
     <!-- V13: adjustResize — el IME encoge el contenedor, el layout
          listener reporta el viewport reducido a Yoga y la app recoloca
          el contenido sobre el teclado. Sin el flag el sistema hace pan:
          la ventana se desplaza sin resize y el árbol nunca se entera. -->
+
+    <!-- BEGIN ELUR MODULE PERMISSIONS (generated — do not edit) -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" /> <!-- @elurjs/location -->
+    <!-- END ELUR MODULE PERMISSIONS -->
+
     <application
         android:allowBackup="true"
         android:label="@string/app_name"

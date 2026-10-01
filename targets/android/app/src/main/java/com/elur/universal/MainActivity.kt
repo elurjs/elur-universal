@@ -5,9 +5,6 @@ import android.os.Build
 import android.os.Bundle
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import com.elurjs.i18n.ElurI18nModule
-import com.elurjs.kv.ElurKvModule
-import com.elurjs.location.ElurLocationModule
 import com.facebook.soloader.SoLoader
 
 /**
@@ -241,20 +238,11 @@ class MainActivity : Activity() {
         // logging por frame en mediciones). Ej: -e benchmark true
         renderer = ElurRenderer(container, bridge!!.jsBridge, benchmark)
         container.swipeDriver = renderer
-        // U20/ADR-0074: módulo "i18n" del paquete @elurjs/i18n
-        // (ADR-0078) — la app opta por la librería y registra su
-        // binding; el handshake ctl lo verifica contra
-        // services.modules. Locales + tz del sistema; el formateo vive
-        // en JS (perfil CLDR embebido).
-        renderer.registerModule(ElurI18nModule(this))
-        // @elurjs/kv — hostObject "store" real (ADR-0079 §7.4):
-        // SharedPreferences + HandleTable; ejercita
-        // create/method/release/evento por handleId end-to-end.
-        renderer.registerModule(ElurKvModule(this))
-        // @elurjs/location — PermissionDecl required materializado:
-        // `locate` pasa por ElurPermissionGate (runtime permission real,
-        // diálogo del sistema) antes de tocar LocationManager.
-        renderer.registerModule(ElurLocationModule(this))
+        // U20/ADR-0074 + ADR-0103: los módulos de paquetes (i18n, kv,
+        // location…) los registra el registrant GENERADO — una línea
+        // por bindings.android.class de los elur.plugin.json del
+        // grafo; la app no toca registro manual para librerías.
+        ElurModuleRegistrar.registerAll(renderer, this)
         // U21/ADR-0075: módulo "state" — retiene el último snapshot de
         // NavState que JS empuja tras cada commit y lo devuelve por
         // getRestore cuando la activity renace con savedInstanceState.

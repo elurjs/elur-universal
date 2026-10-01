@@ -10,7 +10,7 @@ export default defineConfig({
     webServer: [
         {
             // E2E_APP="--app <entry.ts>" apunta el build a otra app
-            // (por defecto targets/web/main.ts — feedstress).
+            // (por defecto examples/entry.ts — feedstress).
             command: `bun cli/elur.mjs build --target web ${process.env.E2E_APP ?? ""} && bun tests/e2e/serve.mjs`,
             url: "http://localhost:4173",
             reuseExistingServer: false,
