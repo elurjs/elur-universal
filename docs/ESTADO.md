@@ -4,7 +4,10 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-09-29 (ADR-0089: kind:"seq" + settle de drag).
+Última actualización: 2026-09-30 (sincronización editorial — índice
+de ADRs al día hasta 0091, tabla de decisiones de módulos con sus
+ADRs, sección de pendientes re-estructurada). Anterior: 2026-09-29
+(ADR-0090/0091 + validación ADR-0028 en físico).
 
 ## Versiones de contrato vigentes
 
@@ -24,7 +27,7 @@ auditoría son snapshots fechados; este archivo refleja el estado
   superficie opt-in con gate de promoción — no el default. El texto
   de la v4.1 §7.1/§7.2 que dice «Skia renderer propio por defecto»
   está derogado; la política corregida vive en
-  `planes/PROPUESTA-DOCUMENTO-MAESTRO-v5.md` §4.4/§5.5.
+  `../../planes/PROPUESTA-DOCUMENTO-MAESTRO-v5.md` §4.4/§5.5.
 - **Worklets**: `MainThreadRunner` = contexto JS principal — en
   Android corre en `JsThread`, no en el hilo UI (ADR-0026).
   `UIThreadRunner` (ADR-0087): segundo contexto QuickJS en el hilo
@@ -75,9 +78,15 @@ auditoría son snapshots fechados; este archivo refleja el estado
   settle exacto x=200 bajo busy-wait) y `kind:"scroll"` (offset del
   RecyclerView directo al contexto UI — `s4=-651` durante busy-wait,
   parallax en `native-list` vía `repeat(scrollFx)`). Validación de
-  capturas (B3): `X.value` no declarado en `signals:{}` → warn
-  diagnóstico en `worklet()`/`toWorkletSpec()` — el runtime scanner
-  queda inerte en Hermes (toString → bytecode) pero `__src` estático
+  capturas (B3 → Capa 7 formalizada en ADR-0090): el toolchain hace
+  análisis de scope real del AST sobre el bundle emitido — todo
+  identificador libre no declarado en `signals:{}`/`__mainCaptures:[]`
+  ni global seguro **aborta el build** (exit 1, sin output; verificado
+  con `leaked`/`console` en call-site literal). `__mainCaptures`
+  documenta las capturas de closure main-only intencionales (pump de
+  feedstress, worklet-2s de stress). El scanner runtime queda como
+  red secundaria (warn en dev/tests; corregido el falso positivo de
+  `it.likes.value`); en Hermes sigue inerte — `__src` estático
   (ADR-0088) cubre build + wire. Cap `uiWorklet` declarada en los dos
   motores: `elurBridgeHermes` reenvía los specs por JSI al mismo
   contexto QuickJS del hilo UI — verificado en device con
@@ -143,16 +152,70 @@ auditoría son snapshots fechados; este archivo refleja el estado
   `AUDIO_USAGE_ASSISTANCE_ACCESSIBILITY`; doble-tap = `ACTION_CLICK`
   → handler `goDetail` → navegación — la acción a11y alcanza el
   handler JS completo.
+- 2026-09-29, mismo dispositivo (Hermes HBC 99):
+  - **Swipe-back nav (ADR-0013)**: edge-drag → parallax pop, commit
+    por umbral/velocity y cancel verificado con swipes reales;
+    predictive back de MIUI conduce el mismo driver.
+  - **Exit animations (ADR-0023)**: bug de orden encontrado —
+    `remove-child` desprendía la vista antes del `delete-node`, el
+    anim corría invisible. Fix: reparent al `ViewOverlay` raíz en
+    coords de pantalla (no cuenta en `childCount` → no confunde el
+    "top screen" de nav), descendientes protegidos, remoción en
+    `endAction` — chip fade+shrink visible 2516 ms en físico.
+  - **Imágenes remotas (ADR-0035)**: picsum sobre datos móviles —
+    fetch inicial, recycling en scroll rápido, LRU hit instantáneo al
+    volver, bucket 720px en detalle, evicción >16 MB cap sin errores,
+    deep scroll a item ~598 con `upd` vivo. Cero fallos
+    `ElurImageService`.
+  - **Tab restore (bug nuevo)**: tras restore el BottomNavigationView
+    nacía con item 0 seleccionado pese a `activeTab` distinto —
+    `setTab` early-returnaba y el tab quedaba muerto. Canal
+    `update-props(shell, {activeTab})` JS→host lo fija; verificado
+    con rotación (save/restore real).
+  - **Commit-por-frame (ADR-0028)**: ring `recentCommits` — 128
+    commits con `f` contiguos únicos, mediana 10 ms (~85/s bajo panel
+    120 Hz), ops/commit 2.1, `jsq` 0/máx 11, `pendingAcks` 2,
+    `deferredByAck` 0, `stale` 0, apply mediana 0.19 ms. El hallazgo:
+    `onGlobalLayout` de `ElurListView` reportaba scroll en cada
+    relayout (~76 dispatch/s espurios → segundo commit ~1 ms tras el
+    de frame, 48% pares). Con dedup por {y,vh}: 4/127 residuales —
+    ops de eventos reales drenadas por el pull `__elurFlush`
+    (excepción documentada del ADR), `scrollEv` de ~76/s a 2 totales.
 
 ## Pendientes estructurales abiertos
 
-- R7.7 energía: medida real unplugged 2026-09-28 (fuel gauge,
-  adb WiFi, Xiaomi charoite, 2 sesiones × réplicas): ventana
-  180s estable — workload fling sostenido 7.3µAh/min (22µAh ×2)
-  vs idle pantalla-encendida 4.7µAh/min (14µAh) → margen ≈
-  +2.6µAh/min (~0.16mA); ventanas de 60s son ruido del contador
-  (~10µAh/tick). Sin drenaje patológico (scrollEv 11748/fps52
-  confirman workload real). Raw en benchmarks/raw/2026-09-28-*.
-- R7.8 resto: ninguno — paquetes reales i18n+kv+location cubren
-  comandos, hostObjects, fallback web y permisos SO reales.
+- **Módulos nativos** (detalle en
+  `propuestas/modulos-nativos.md` §17/§19):
+  - dispatch `worker` del spec `threading` — el registry despacha
+    todo en main (P4);
+  - comando estándar `permission.request` — `@elurjs/location` usa
+    su `ElurPermissionGate` propio (P7);
+  - carril **TCK-módulos** — sin implementar; es la certificación
+    de plataformas nuevas (P9, §18);
+  - CESM `mode:"ring"` — declarado en el def, no implementado;
+  - `elur plugin create`/`add`/debugger — diferidos, sin
+    ecosistema que los justifique (§14.2).
+- **Residuales no bloqueantes**: firma de publicación real (del
+  publisher, R7.1); host Kotlin logueando sus versiones
+  declaradas al init (R7.3); publicación externa de paquetes
+  npm/AAR (`deuda/i18n-libreria-separada.md` §residual);
+  aceptación final de la matriz R7.8.
+- **Plataformas**: iOS pendiente (ADR-0010, requiere Mac);
+  Desktop D1 (Tauri) = siguiente target confirmado
+  (`../../planes/DECISIONES-DE-STACK.md`); SDUI y 120 Hz
+  diferidos por scope.
 - Heap JS en métricas: sin API de engine (ausencia aceptada).
+
+## Cierres recientes
+
+- **R7.7 energía: cerrado** — medida real unplugged 2026-09-28
+  (fuel gauge, adb WiFi, Xiaomi charoite, 2 sesiones × réplicas):
+  ventana 180s estable — workload fling sostenido 7.3µAh/min
+  (22µAh ×2) vs idle pantalla-encendida 4.7µAh/min (14µAh) →
+  margen ≈ +2.6µAh/min (~0.16mA); ventanas de 60s son ruido del
+  contador (~10µAh/tick). Sin drenaje patológico (scrollEv
+  11748/fps52 confirman workload real). Raw en
+  `benchmarks/raw/2026-09-28-*`.
+- **R7.8 resto**: ninguno — paquetes reales i18n+kv+location
+  cubren comandos, hostObjects, fallback web y permisos SO
+  reales.

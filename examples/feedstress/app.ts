@@ -120,7 +120,14 @@ const pump = worklet(
             updates.value += 3;
         }
     },
-    { signals: { barW, fps, liveOn, visible, updates } },
+    {
+        signals: { barW, fps, liveOn, visible, updates },
+        // pump es heartbeat del JsThread: sus signals no tienen binds
+        // compositor → nunca es elegible al runner UI (ADR-0087
+        // §elegibilidad) y sus capturas de closure (f, fT0, now) viven
+        // solo en el hilo principal. El linter las exige explícitas.
+        __mainCaptures: ["f", "fT0", "now"],
+    },
 );
 // animate() se dispara en el primer mount de feedScreen: el runner lo
 // instala el composition root (createEmbeddedHost / rAF lazy en web) y

@@ -2,7 +2,7 @@
 // Mismo source en web (history adapter) y Android (shell nativo).
 
 import { signal } from "@elurjs/core/signals";
-import { ui } from "../../src/ir/ui";
+import { ui, repeat } from "../../src/ir/ui";
 import { createRouter, defineRoutes, defineShells } from "../../src/router";
 import type { ScreenCtx } from "../../src/router/screen-host";
 
@@ -61,13 +61,43 @@ function sentScreen(ctx: ScreenCtx) {
     `;
 }
 
+const CHIP_ENTER = {
+    keyframes: [{ opacity: 0, scaleX: 0.6, scaleY: 0.6 }, { opacity: 1, scaleX: 1, scaleY: 1 }],
+    duration: 200,
+    easing: "ease-out",
+};
+const CHIP_EXIT = {
+    keyframes: [{ opacity: 1, scaleX: 1, scaleY: 1 }, { opacity: 0, scaleX: 0.5, scaleY: 0.5 }],
+    duration: 350,
+    easing: "ease-in",
+};
+
 function detailScreen(ctx: ScreenCtx) {
     const id = String(ctx.params.id ?? "?");
     const goBack = () => void ctx.router.pop();
+    // ADR-0023: quitar un chip emite delete-node → el host corre el
+    // spec animate-exit antes de remover la vista (deferred remove).
+    const chips = signal<number[]>([1]);
+    let next = 2;
+    const addChip = () => { chips.value = [...chips.value, next++]; };
+    const dropChip = () => { chips.value = chips.value.slice(0, -1); };
     return ui`
         <column id="root" style=${{ gap: 12, padding: 16 }}>
             <text as="h1">Detalle ${id}</text>
-            <button @press=${goBack} label="Volver"><text>← Back</text></button>
+            ${repeat({
+        items: chips,
+        key: (n) => String(n),
+        render: (n) => ui`
+            <row animate=${CHIP_ENTER} animate-exit=${CHIP_EXIT}
+                 style=${{ padding: 8, marginBottom: 6, backgroundColor: 0xffe3f2fd }}>
+                <text>Chip ${n}</text>
+            </row>`,
+    })}
+            <row style=${{ gap: 8 }}>
+                <button @press=${addChip} label="Añadir chip"><text>+ Chip</text></button>
+                <button @press=${dropChip} label="Quitar chip"><text>− Chip</text></button>
+                <button @press=${goBack} label="Volver"><text>← Back</text></button>
+            </row>
         </column>
     `;
 }

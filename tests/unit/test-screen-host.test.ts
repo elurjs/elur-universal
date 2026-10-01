@@ -201,6 +201,61 @@ describe("screen-host + router end-to-end (web)", () => {
         expect(container.textContent).not.toContain("DETAIL");
     });
 
+    it("activeTab se emite como update-props del shell al cambiar tab (ADR-0075)", async () => {
+        const routes = defineRoutes([
+            {
+                path: "/inbox", shell: "main",
+                component: async () => ({
+                    default: () => ui`<column><text>INBOX</text></column>`
+                })
+            },
+            {
+                path: "/sent", shell: "main",
+                component: async () => ({
+                    default: () => ui`<column><text>SENT</text></column>`
+                })
+            },
+        ]);
+        const shells = defineShells([{
+            id: "main", kind: "tabs",
+            tabs: [{ id: "inbox", label: "In" }, { id: "sent", label: "Out" }],
+        }]);
+        const router = createRouter({ routes, shells });
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const handlers: Record<string, (e?: unknown) => void> = {};
+        const applier = createWebApplier(container, handlers);
+        const ops: Array<{ op?: string; changedProps?: Record<string, unknown> }> = [];
+        createScreenHost({
+            router, routes, shells, handlers,
+            emit: (op) => { ops.push(op); applier.emit(op); },
+        });
+        const tick = async () => {
+            await new Promise((r) => setTimeout(r, 0));
+            await raf(); await raf();
+        };
+
+        // Restaurar a un tab no-default: el prop llega al shell para que
+        // el host seleccione el item correcto (el BNV nace en el item 0).
+        await router.push("/sent");
+        await tick();
+        expect(ops.some((o) => o.op === "update-props" &&
+            o.changedProps?.activeTab === "sent")).toBe(true);
+        const sentBtn = container.querySelector('[data-elur-tab="sent"]');
+        expect(sentBtn?.getAttribute("aria-current")).toBe("page");
+
+        // Switch de vuelta: segundo emit con el tab entrante.
+        ops.length = 0;
+        handlers["__elur_tab:inbox"]!();
+        await tick();
+        expect(ops.some((o) => o.op === "update-props" &&
+            o.changedProps?.activeTab === "inbox")).toBe(true);
+        expect(sentBtn?.getAttribute("aria-current")).toBeNull();
+        expect(container.querySelector('[data-elur-tab="inbox"]')
+            ?.getAttribute("aria-current")).toBe("page");
+        container.remove();
+    });
+
     it("página no-universal (ElurTemplate) → onDelegate, sin instancia", async () => {
         const kitTemplate = { __isElurTemplate: true, mount() { }, _render() { } };
         const routes = defineRoutes([

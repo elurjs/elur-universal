@@ -16,7 +16,7 @@ maestro §A.3.1.
 | ADR-0010 | iOS bridge: JNI vs Objective-C++ | Pendiente (requiere Mac) |
 | ADR-0011 | Nodo `shell` en el IR (navegación estructural) | Resuelto (v4.1) |
 | ADR-0012 | Ops semánticas nav-push/pop/replace en Display List | Resuelto (v4.1) |
-| ADR-0013 | Transiciones de navegación (stack): `NavigateOptions.transition` → nav-* → WAAPI/ViewPropertyAnimator | Resuelto parcial (Phase 1.5 — swipe-back/parallax pendiente) |
+| ADR-0013 | Transiciones de navegación (stack): `NavigateOptions.transition` → nav-* → WAAPI/ViewPropertyAnimator | Resuelto (Phase 1.5 — swipe-back/parallax verificado en físico 2026-09-29) |
 | ADR-0014 | `list.renderItem` admite factory por item | Resuelto (v4.1) |
 | ADR-0015 | Header versionado (magic+abi) en Display List binario | Resuelto (v4.1) |
 | ADR-0016 | Runtime Hermes V1 en Android: artifacts y jsi | Resuelto (Phase 1) |
@@ -26,19 +26,19 @@ maestro §A.3.1.
 | ADR-0020 | canvas draw-list serializable (Skia opt-in) | Resuelto (Phase 1 · §1.2) |
 | ADR-0021 | text-input completo + evento `select` | Resuelto (Phase 1 · §1.3) |
 | ADR-0022 | deep links: `__elur_deeplink` → router.push | Resuelto (Phase 1 · §1.3) |
-| ADR-0023 | prop `animate` declarativo serializable → WAAPI/ViewPropertyAnimator | Resuelto parcial (Phase 1.5 — exit/worklets pendiente) |
+| ADR-0023 | prop `animate` declarativo serializable → WAAPI/ViewPropertyAnimator | Resuelto (Phase 1.5 — exit verificado en físico 2026-09-29; worklets por ADR-0087/0089) |
 | ADR-0024 | estilos reactivos por clave + vocabulario `StyleKey` expandido | Resuelto (Phase 1 · IR_VERSION 4) |
 | ADR-0025 | worklets: contrato `worklet()`/`.worklet` + runner pluggable con fallback | Aceptado (UIThreadRunner nativo: ADR-0087) |
 | ADR-0026 | threading Android: runtime JS en `HandlerThread` dedicado | Aceptado (implementado — prerequisito de UIThreadRunner) |
 | ADR-0027 | ui`` acepta arrays de hijos + scope de signals por fila | Aceptado (implementado) |
-| ADR-0028 | commit por frame en host embebido (batching real, F02) | Aceptado (implementado — lado JS; verificación en host Android pendiente) |
+| ADR-0028 | commit por frame en host embebido (batching real, F02) | Aceptado (implementado — verificado en host Android 2026-09-29) |
 | ADR-0029 | render commit latest-wins en ScreenHost (F07) | Aceptado (implementado) |
 | ADR-0030 | destrucción recursiva explícita + IDs monotónicos (F01/R1.3/R1.4) | Aceptado (implementado) |
 | ADR-0031 | scopes formales de propiedad + pool LRU de filas + métricas (R1.1/R1.2/R1.5/R1.6, IR v5) | Aceptado (implementado) |
 | ADR-0032 | commit de navegación con estado autoritativo depth/v/stack (R3.1, DL_ABI v3) | Aceptado (implementado) |
 | ADR-0033 | lista virtual: ventana materializada + feed de scroll normalizado (R5.4, IR v6) | Aceptado (implementado) |
 | ADR-0034 | attach-event con u8 class + strictStyles + Yoga %/auto + matriz de capacidades (R4.6, DL_ABI v4) | Aceptado (implementado) |
-| ADR-0035 | pipeline acotado de imágenes remotas Android: executor fijo + LRU bytes + single-flight + downsampling (R5.5) | Aceptado (implementado — validación en dispositivo pendiente) |
+| ADR-0035 | pipeline acotado de imágenes remotas Android: executor fijo + LRU bytes + single-flight + downsampling (R5.5) | Aceptado (implementado — validado en dispositivo 2026-09-29) |
 | ADR-0036 | data por entry en SPA: `dataUrl` consume el SSR una vez + `loadData` hook + endpoint `/__elur-js/data` (R3.6) | Aceptado (implementado) |
 | ADR-0037 | IR serializable: `renderItem` por id + `UIResult.factories` runtime (F12, IR v7) | Aceptado (implementado) |
 | ADR-0038 | transforms de compositor: translateX/Y, scaleX/Y, rotate (R6.1, IR v8) | Aceptado (implementado) |
@@ -53,6 +53,10 @@ maestro §A.3.1.
 | ADR-0047 | Envelope de evento normalizado (web ≡ Android) | Aceptado (implementado) |
 | ADR-0048 | Sesión embebida con estados (EmbeddedHost) | Aceptado (implementado) |
 | ADR-0049 | strictStyles valida valores + semántica `as` portable | Aceptado (implementado) |
+| ADR-0050 | update-style tipado en el Display List (ABI v5) | Aceptado (implementado) |
+| ADR-0051 | Plugin SDK: `defineNativeModule` + ModuleRuntime + ModuleRegistry | Aceptado (implementado) |
+| ADR-0052 | Harness de benchmarks reproducibles (capa DOM-free) | Aceptado (implementado — mitad on-device cubierta por benches 2026-09-27/28) |
+| ADR-0053 | Fling target nativo (`ty`) y pool estructural de filas | Aceptado (implementado) |
 | ADR-0054 | Lista nativa: `renderPolicy` sobre el nodo `list` (ABI v6) | Aceptado (implementado) — eje de ventana refinado por ADR-0056 |
 | ADR-0055 | CESM: CrossEngineSharedMemory, núcleo mínimo para worklets | Aceptado (implementado) |
 | ADR-0056 | Lista: dos ejes ortogonales — `renderPolicy` (superficie) vs `list.materialization` (propietario de ventana) — IR v9 | Aceptado (implementado) |
@@ -62,7 +66,7 @@ maestro §A.3.1.
 | ADR-0060 | `list-update` como patch preciso por campo (U05) — campos ligados por plantilla, effect por key, `removed[]` (DL_ABI v8) | Aceptado (implementado) |
 | ADR-0061 | Elegibilidad de plantilla para lista nativa (U06) — bindings de entorno, tipos, eventos y layout del perfil de fila | Aceptado (implementado) |
 | ADR-0062 | Invalidación del adapter de lista nativa (U07) — notifyItemChanged+payload, viewType=versión de plantilla, keyToIndex O(1), pseudo-id por holder, onViewRecycled + bindGuard | Aceptado (implementado) |
-| ADR-0063 | Autoridad por fuente de eventos (U08) — coalescencia `name|identidad`, `data.node`, CESM por fuente, origen honesto en filas, detach/reconnect real de scroll | Aceptado (implementado) |
+| ADR-0063 | Autoridad por fuente de eventos (U08) — coalescencia `name\|identidad`, `data.node`, CESM por fuente, origen honesto en filas, detach/reconnect real de scroll | Aceptado (implementado) |
 | ADR-0064 | Punto único de admisión de commits (U09) — `flush()` como única puerta, cota dura HARD_PENDING con fallo explícito, `list-update` coalescible por (id,key) | Aceptado (implementado) |
 | ADR-0065 | Runtime de sesión (U11) — suspend real, epochs estampados, ready/failed, teardown ordenado (GC explícito + fuga del global CESM), TCK de sesión | Aceptado (implementado) |
 | ADR-0066 | Perfil de layout declarado (U12) — override shorthand/longhand, alignItems/alignSelf reales, space-between, style-state por nodo, safe-area/IME universal, cache de medidas | Aceptado (implementado) |
@@ -89,3 +93,5 @@ maestro §A.3.1.
 | ADR-0087 | UIThreadRunner: segundo contexto QuickJS en el hilo de UI | Aceptado (implementado) |
 | ADR-0088 | Extracción estática de `worklet.src` en build (`__src`) | Aceptado (implementado) |
 | ADR-0089 | Composición de animaciones (`kind:"seq"`) y settle post-release de drag | Aceptado (implementado) |
+| ADR-0090 | Linter estático de capturas de worklet (Capa 7 — rechazo en build) | Aceptado (implementado) |
+| ADR-0091 | Router de `@elurjs/core` vs router universal: límite de capas | Aceptado |

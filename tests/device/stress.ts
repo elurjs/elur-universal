@@ -250,7 +250,12 @@ async function main() {
                     opSigs[i].value = 0.3 + 0.7 * Math.abs(Math.sin(t * Math.PI + i * 0.2));
                 }
             },
-            { signals: {} },
+            // opSigs se lee por índice (opSigs[i].value) — no encaja en
+            // signals:{} (tabla nombre→signal). Sus binds son de opacity
+            // (compositor), pero el spec solo declararía las signals que
+            // viajan por nombre; como frames/opSigs/now son capturas de
+            // closure main-only, van explícitas por __mainCaptures.
+            { signals: {}, __mainCaptures: ["frames", "opSigs", "now"] },
         );
         const t0 = now();
         const h = animate(wk, { duration: 2000 });

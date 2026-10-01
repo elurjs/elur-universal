@@ -70,6 +70,15 @@ if (wk.extracted || wk.skipped) {
     console.log(`[gen-bundle] worklet-src: ${wk.extracted} extraídos` +
         (wk.skipped ? `, ${wk.skipped} sin literal (skip)` : ""));
 }
+// ADR-0025 §Capa 7 — el linter de capturas rechaza el build: una
+// captura no declarada evalúa a undefined en el contexto remoto y el
+// fallo sería silencioso (NaN/no-op). El escape documentado es
+// __mainCaptures para worklets main-thread-only.
+if (wk.violations.length) {
+    console.error(`[gen-bundle] ${entry}: capturas ilegales en ` +
+        `worklets — el build se aborta:\n  - ${wk.violations.join("\n  - ")}`);
+    process.exit(1);
+}
 
 // 2. Externals → globalThis
 output = output

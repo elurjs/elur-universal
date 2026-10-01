@@ -116,6 +116,13 @@ export function worklet(
          *  donde el spec sigue siendo serializable. No escribir a mano:
          *  el valor lo extrae gen-bundle del literal de `fn`. */
         __src?: string;
+        /** ADR-0025 §Capa 7 — escape del linter estático de capturas:
+         *  nombres libres capturados del scope que el worklet usa a
+         *  propósito porque NUNCA es elegible al runner remoto (sin
+         *  signals con binds compositor → cae al MainThreadRunner, que
+         *  corre el closure vivo y sí los resuelve). El toolchain los
+         *  acepta; el contrato remoto sigue exigiendo signals:{}. */
+        __mainCaptures?: string[];
         /** ADR-0089 §gestures — settle post-release para dragFx
          *  (ver DragRelease). Solo tiene efecto en specs kind:"drag". */
         release?: DragRelease;
@@ -128,7 +135,8 @@ export function worklet(
     // contexto remoto (worklet → undefined → NaN silencioso). La
     // validación emite el diagnóstico al construir el objeto; no se
     // rechaza porque la captura por closure era legal en v1.
-    const { missing } = validateWorkletSrc(src, Object.keys(signals));
+    const { missing } = validateWorkletSrc(
+        src, [...Object.keys(signals), ...(opts.__mainCaptures ?? [])]);
     if (missing.length) {
         emitCaptureWarning(
             `[elur] worklet captura signals no declaradas: ${missing.join(", ")} ` +

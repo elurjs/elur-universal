@@ -2,7 +2,8 @@
 
 ## Estado
 
-Aceptado (v1: enter/attention animations; exit animations y worklets pendientes).
+Aceptado (v1: enter/attention; v2: exit animations con detach diferido
+y overlay de salida — ver §Exit animations; worklets en ADR-0087/0089).
 
 ## Contexto
 
@@ -70,6 +71,35 @@ El prop `animate-exit` guarda el spec en el elemento (web:
 
 El id sale de `elementMap`/`views` en cuanto llega la op — el IR ya no
 lo considera vivo; solo el píxel permanece hasta el frame final.
+
+**Orden de ops (v2).** El reconciler emite `remove-child` ANTES de
+`delete-node` en toda remoción de subárbol (diff de listas, destroy de
+pantalla). Un detach inmediato haría la animación invisible: la vista ya
+no está en pantalla cuando `delete-node` intenta animarla. El host debe
+tratar `remove-child` como *detach lógico diferido* cuando el hijo tiene
+exit-spec:
+
+- **Web**: `remove-child` con `__elurExit` conserva el elemento en el DOM
+  (el exit-anim corre sobre él). Si el `delete-node` esperado no llega en
+  el batch (pool/detach real), un `queueMicrotask` post-flush remueve el
+  elemento como detach normal — el flag consumido por `delete-node` es la
+  barrera que distingue ambos casos.
+- **Android**: `remove-child` con `exit-spec` reparentea la vista al
+  `ViewOverlay` del container raíz (`exitOverlayViews`). Retenerla en su
+  padre NO basta: el re-layout sin el nodo muerto colapsa los bounds del
+  padre y `clipChildren` oculta la animación en seguida. El overlay no
+  entra en `childCount` (no contamina la heurística top-screen de
+  `applyNavTransition`, ADR-0013) y dibuja la vista en sus coordenadas
+  absolutas de pantalla. `sweepPendingExitDetach` al final de cada batch
+  remueve las retenidas cuyo `delete-node` nunca llegó; `insideExitOverlay`
+  evita que los delete-node de descendientes descuarticen el subárbol
+  antes de que termine el fundido.
+
+Verificado on-device (Redmi Note 15 Pro, Hermes): `remove-child` →
+overlay, `playExitAnimation` con `attached=true`, `endAction` a los
+2516ms sobre spec de 2500ms — frame intermedio muestra el chip
+semitransparente en su posición original mientras los hermanos ya
+refluyeron.
 
 ### Lo que NO cubre v1
 

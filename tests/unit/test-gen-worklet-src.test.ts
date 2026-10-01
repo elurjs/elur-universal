@@ -32,7 +32,7 @@ describe("injectWorkletSrc (build)", () => {
     });
 
     it("fn no literal → skip + diagnóstico", () => {
-        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => { });
         const src = `var f = mk(); var wk = worklet(f, { signals: {} });`;
         const { extracted, skipped } = injectWorkletSrc(src, "t.js");
         expect(extracted).toBe(0);
@@ -42,13 +42,84 @@ describe("injectWorkletSrc (build)", () => {
         warn.mockRestore();
     });
 
-    it("captura implícita → diagnóstico en build", () => {
-        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    it("captura implícita → violación de lint (ADR-0025)", () => {
+        const err = vi.spyOn(console, "error").mockImplementation(() => { });
         const src = `var wk = worklet(function (t) { a.value = t; b.value = t; }, { signals: { a: a } });`;
-        injectWorkletSrc(src, "t.js");
-        expect(warn).toHaveBeenCalledWith(
-            expect.stringContaining("no declaradas: b"));
-        warn.mockRestore();
+        const { violations } = injectWorkletSrc(src, "t.js");
+        expect(violations.length).toBe(1);
+        expect(violations[0]).toContain("b");
+        expect(err).toHaveBeenCalledWith(expect.stringContaining("b"));
+        err.mockRestore();
+    });
+
+    it("captura de closure no-signal → violación (f, now)", () => {
+        const err = vi.spyOn(console, "error").mockImplementation(() => { });
+        const src = `var f = 0; var now = () => 0;\n` +
+            `var wk = worklet(() => { f++; m.value = now() - f; }, { signals: { m: m } });`;
+        const { violations } = injectWorkletSrc(src, "t.js");
+        expect(violations.length).toBe(1);
+        expect(violations[0]).toContain("f");
+        expect(violations[0]).toContain("now");
+        expect(violations[0]).not.toContain("m");
+        err.mockRestore();
+    });
+
+    it("__mainCaptures marca la captura main-only → limpio", () => {
+        const err = vi.spyOn(console, "error").mockImplementation(() => { });
+        const src = `var f = 0; var now = () => 0;\n` +
+            `var wk = worklet(() => { f++; m.value = now() - f; },\n` +
+            `  { signals: { m: m }, __mainCaptures: ["f", "now"] });`;
+        const { violations, extracted } = injectWorkletSrc(src, "t.js");
+        expect(violations).toEqual([]);
+        expect(extracted).toBe(1);
+        expect(err).not.toHaveBeenCalled();
+        err.mockRestore();
+    });
+
+    it("miembro.value sobre local no es captura (it.likes.value)", () => {
+        const err = vi.spyOn(console, "error").mockImplementation(() => { });
+        const src = `var wk = worklet(() => {\n` +
+            `  var it = s.value[0]; it.likes.value++;\n` +
+            `}, { signals: { s: s } });`;
+        const { violations } = injectWorkletSrc(src, "t.js");
+        expect(violations).toEqual([]);
+        expect(err).not.toHaveBeenCalled();
+        err.mockRestore();
+    });
+
+    it("this/arguments a través de arrow anidado → captura del módulo", () => {
+        const err = vi.spyOn(console, "error").mockImplementation(() => { });
+        const src = `var wk = worklet(() => {\n` +
+            `  var g = () => this.x + arguments.length;\n` +
+            `  s.value = g();\n` +
+            `}, { signals: { s: s } });`;
+        const { violations } = injectWorkletSrc(src, "t.js");
+        expect(violations.length).toBe(1);
+        expect(violations[0]).toContain("this");
+        expect(violations[0]).toContain("arguments");
+        err.mockRestore();
+    });
+
+    it("this/arguments de función anidada → locales, no captura", () => {
+        const err = vi.spyOn(console, "error").mockImplementation(() => { });
+        const src = `var wk = worklet(function (t) {\n` +
+            `  function g() { return this.x + arguments.length; }\n` +
+            `  s.value = g.call({ x: t });\n` +
+            `}, { signals: { s: s } });`;
+        const { violations } = injectWorkletSrc(src, "t.js");
+        expect(violations).toEqual([]);
+        err.mockRestore();
+    });
+
+    it("Math/JSON/params no son capturas", () => {
+        const err = vi.spyOn(console, "error").mockImplementation(() => { });
+        const src = `var wk = worklet((t, R) => {\n` +
+            `  var k = Math.floor(JSON.parse(R.bag.get(0)));\n` +
+            `  x.value = k * t;\n` +
+            `}, { signals: { x: x }, cesm: { bag: "r" } });`;
+        const { violations } = injectWorkletSrc(src, "t.js");
+        expect(violations).toEqual([]);
+        err.mockRestore();
     });
 
     it("sin worklet( → no-op", () => {
@@ -68,7 +139,7 @@ describe("injectWorkletSrc (build)", () => {
 describe("worklet() con __src (runtime)", () => {
     it("__src tiene precedencia sobre fn.toString()", () => {
         const s = signal(0);
-        const wk = worklet(() => {}, {
+        const wk = worklet(() => { }, {
             signals: { s },
             __src: "(t) => { s.value = t; }",
         });
@@ -77,8 +148,8 @@ describe("worklet() con __src (runtime)", () => {
     });
 
     it("__src inválido sigue pasando por el validador", () => {
-        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-        worklet(() => {}, {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => { });
+        worklet(() => { }, {
             signals: {},
             __src: "(t) => { g.value = t; }",
         });

@@ -70,6 +70,9 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
     private val adapter = RowAdapter()
     private var density = resources.displayMetrics.density
     private var rowHeightPx = 0
+    /** Último {y,vh} reportado — dedup del layout listener (ver init). */
+    private var lastReportedY = -1f
+    private var lastReportedVh = -1f
 
     /** attach-event "scroll" del nodo lista → reporte {y,vh} en unidades lógicas. */
     var onScrollReport: ((y: Float, vh: Float) -> Unit)? = null
@@ -118,13 +121,20 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
                 }
         )
         // Primer reporte: vh>0 llega cuando el widget mide (mismo contrato
-        // que el scroll-view del path JS).
+        // que el scroll-view del path JS). onGlobalLayout corre por CADA
+        // relayout — un update-style/text de fila lo dispara sin scroll
+        // real; sin dedup cada relayout envía el mismo {y,vh} a JS
+        // (evento espurio + commit extra — medido ~1 por frame en
+        // feedstress con LIVE on, duplicando el commit rate).
         recycler.viewTreeObserver.addOnGlobalLayoutListener {
             if (recycler.height > 0) {
-                onScrollReport?.invoke(
-                        recycler.computeVerticalScrollOffset() / d,
-                        recycler.height / d
-                )
+                val y = recycler.computeVerticalScrollOffset() / d
+                val vh = recycler.height / d
+                if (y != lastReportedY || vh != lastReportedVh) {
+                    lastReportedY = y
+                    lastReportedVh = vh
+                    onScrollReport?.invoke(y, vh)
+                }
             }
         }
     }

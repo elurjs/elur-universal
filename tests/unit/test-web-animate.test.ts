@@ -123,6 +123,56 @@ describe("prop animate (ADR-0023)", () => {
         expect(applier.elementMap.has(1)).toBe(false);
     });
 
+    it("remove-child + delete-node en un batch → exit anima con el nodo aún en DOM", async () => {
+        // Regresión ADR-0023: el reconciler emite remove-child ANTES de
+        // delete-node; si el detach fuera inmediato la animación correría
+        // sobre un elemento fuera del DOM (invisible).
+        const container = document.createElement("div");
+        const applier = createWebApplier(container, {});
+        let resolveFinished!: () => void;
+        const finished = new Promise<void>((r) => { resolveFinished = r; });
+        const animate = vi.fn(() => ({ finished }));
+        (HTMLElement.prototype as any).animate = animate;
+        try {
+            applier.emit({ op: "create-node", id: 1, type: "text" });
+            applier.emit({
+                op: "update-props", id: 1,
+                changedProps: { "animate-exit": { keyframes: [{ opacity: 1 }, { opacity: 0 }], duration: 150 } },
+            });
+            applier.emit({ op: "insert-child", parentId: 0, childId: 1, index: 0 });
+            applier.emit({ op: "remove-child", parentId: 0, childId: 1 });
+            applier.emit({ op: "delete-node", id: 1 });
+            applier.flush();
+            expect(container.children.length).toBe(1);
+            expect(animate).toHaveBeenCalledTimes(1);
+
+            resolveFinished();
+            await finished;
+            await Promise.resolve();
+            expect(container.children.length).toBe(0);
+            expect(applier.elementMap.has(1)).toBe(false);
+        } finally {
+            delete (HTMLElement.prototype as any).animate;
+        }
+    });
+
+    it("remove-child con exit pero sin delete-node (pool/detach) → microtask lo remueve", async () => {
+        const container = document.createElement("div");
+        const applier = createWebApplier(container, {});
+        applier.emit({ op: "create-node", id: 1, type: "text" });
+        applier.emit({
+            op: "update-props", id: 1,
+            changedProps: { "animate-exit": { keyframes: [{ opacity: 1 }, { opacity: 0 }], duration: 150 } },
+        });
+        applier.emit({ op: "insert-child", parentId: 0, childId: 1, index: 0 });
+        applier.emit({ op: "remove-child", parentId: 0, childId: 1 });
+        applier.flush();
+        expect(container.children.length).toBe(1);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(container.children.length).toBe(0);
+    });
+
     it("sin animate prop → no se llama; spec inválido → no-op", () =>
         withWAAPI((animate) => {
             const container = document.createElement("div");

@@ -58,3 +58,36 @@ que llega como `__elur_frame` — pensado para el WorkletRunner
   idéntico; cambia CUÁNDO se envía, no QUÉ se envía).
 - Tests: `test-embedded-host.test.ts` (no flush por microtask, un flush
   ordenado por frame, `__elurFlush` funcional).
+
+## Validación en dispositivo (2026-09-29)
+
+Entorno: Redmi Note 15 Pro (`orzhofv4eu657h4l`, arm64), engine Hermes
+HBC 99, feedstress 600 items con pump LIVE activo, panel a 120 Hz
+(vsync 120.00). Fuente: ring `recentCommits` de `ElurMetrics` (dump en
+onPause) + `[metrics-js]` del host embebido.
+
+- **Un commit por frontera de frame**: 128 commits recientes con `f`
+  (secuencia de commit JS) contiguos y únicos — ningún frame JS se
+  aplica dos veces ni se parte. Intervalo mediano entre applies 10 ms
+  (~85 commits/s): la cadencia real queda bajo el vsync porque la
+  cadena request→registro→callback→dispatch JS pierde vsyncs bajo
+  carga; nunca la supera de forma sostenida.
+- **Todas las ops del frame en una llamada**: ops/commit medio 2.1,
+  máx 6 — el tick del pump (barW + likes + fps/updates) viaja entero
+  en un solo `flushOps`.
+- **Queue bounded**: `jsq` depth 0 (máx 11), `pendingAcks` 2,
+  `deferredByAck` 0, `stale` 0. Ack latency media 10.8 ms ≈ un ciclo
+  de commit — el ack acompaña el ritmo, no lo limita.
+- **Latencias**: `queueWait` host mediana 7.0 ms (emit→apply ≈ un
+  frame, el coste esperado del batching), decode+apply mediana
+  0.19 ms (p90 0.77).
+
+**Bug encontrado y corregido en la medición**: el listener
+`onGlobalLayout` de `ElurListView` reportaba `{y,vh}` a JS en *cada*
+relayout (cualquier update-style/text lo dispara), generando ~76
+dispatch `scroll`→JS/s espurios y un commit extra ~1 ms tras cada
+commit de frame vía el pull `__elurFlush` — 48% de los commits eran
+pares <2 ms, ~143 commits/s > vsync. Con dedup por valor: 4/127
+residuales (eventos reales atrapados por el pull — la excepción
+documentada del punto 4), `scrollEv` de ~76/s a 2 totales por sesión,
+`handlersInvoked` de ~76/s a 2 totales.

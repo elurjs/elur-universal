@@ -462,6 +462,13 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         web: "approx", android: "approx",
         note: "spec guardada y corrida al delete-node — subset WAAPI en ambos",
     },
+    // Prop de nodo shell (ADR-0075): screen-host la emite al cambiar el
+    // tab activo — restore/deeplink pueden aterrizar en un tab no-default
+    // y el widget nativo (BNV) debe reflejar el modelo, no su init.
+    "activeTab": {
+        web: "approx", android: "exact",
+        note: "shell tabs: android selecciona el item del BNV; web marca aria-current",
+    },
 };
 
 /**

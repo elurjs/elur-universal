@@ -29,6 +29,11 @@ describe("validateWorkletSrc", () => {
         const src = "(t) => { x.value = t.value ?? t; }";
         expect(validateWorkletSrc(src, ["x"]).missing).toEqual([]);
     });
+
+    it("it.likes.value no flaggea `likes` (propiedad de miembro)", () => {
+        const src = "() => { var it = s.value[0]; it.likes.value++; }";
+        expect(validateWorkletSrc(src, ["s"]).missing).toEqual([]);
+    });
 });
 
 describe("worklet() diagnóstico", () => {

@@ -379,6 +379,16 @@ export function createScreenHost(opts: {
 
         const tabSwitched = activeTab !== prevActiveTab;
         prevActiveTab = activeTab;
+        // El host refleja la selección de tab (BNV) desde el modelo —
+        // un restore/deeplink aterriza en un tab no-default y el widget
+        // nativo quedaba seleccionando siempre el item 0.
+        if (tabSwitched && activeTab) {
+            emit({
+                op: "update-props",
+                id: shellId,
+                changedProps: { activeTab },
+            });
+        }
 
         for (const inst of [...instances.values()]) {
             const inStack = stack.some((e) => e.id === inst.entry.id);

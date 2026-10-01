@@ -851,6 +851,15 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                         // ADR-0023: spec guardada en el elemento — se
                         // ejecuta cuando llegue delete-node (deferred).
                         (el as any).__elurExit = value;
+                    } else if (key === "activeTab") {
+                        // ADR-0075: la selección de tab sigue al modelo —
+                        // restore/deeplink aterrizan en tabs no-default.
+                        const nav = el.querySelector("[data-elur-tabbar]");
+                        nav?.querySelectorAll("[data-elur-tab]").forEach((b) => {
+                            const on = b.getAttribute("data-elur-tab") === value;
+                            if (on) b.setAttribute("aria-current", "page");
+                            else b.removeAttribute("aria-current");
+                        });
                     } else if (key === "label") {
                         // §1.4 accesibilidad: label → alt (img) / aria-label
                         if (el instanceof HTMLImageElement) el.alt = String(value);
@@ -969,6 +978,10 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                 // animar con fill:forwards y remover al terminar.
                 const exit = (el as any).__elurExit;
                 if (exit && typeof el.animate === "function") {
+                    // Consumir el flag ANTES de animar: el microtask de
+                    // remove-child (ADR-0023 deferred detach) chequea el
+                    // flag para no quitar la vista a media animación.
+                    delete (el as any).__elurExit;
                     const anim = playExitAnimation(el, exit);
                     if (anim) {
                         // finished rechaza si la animación se cancela —
@@ -984,10 +997,26 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
             break;
         }
         case "remove-child": {
-            const parent = elementMap.get(op.parentId);
+            // parentId 0 = container raíz (mismo convenio que insert-child).
+            const parent = op.parentId === 0
+                ? container
+                : elementMap.get(op.parentId);
             const child = elementMap.get(op.childId);
             if (parent && child && child.parentNode === parent) {
-                parent.removeChild(child);
+                // ADR-0023: un hijo con exit-spec queda en el DOM — el
+                // delete-node del mismo batch lo anima visible. Si el
+                // delete no llega (pool/detach), el microtask post-flush
+                // lo remueve como un detach normal.
+                if ((child as any).__elurExit) {
+                    queueMicrotask(() => {
+                        if ((child as any).__elurExit &&
+                            child.parentNode === parent) {
+                            parent.removeChild(child);
+                        }
+                    });
+                } else {
+                    parent.removeChild(child);
+                }
                 // ADR-0013 parallax: si el padre es un shell, el hijo
                 // detachado (sigue vivo en elementMap) puede re-insertarse
                 // como overlay cuando llegue la op nav-* de este frame.

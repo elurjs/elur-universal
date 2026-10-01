@@ -18,6 +18,10 @@
 // (fn.toString() → "{ [bytecode] }"), así que el diagnóstico queda
 // inerte allí — no hay src que auditar. Es coherente con el contrato:
 // el bridge Hermes no declara uiWorklet y el src nunca se serializa.
+//
+// La línea autoritativa es el linter de build (ADR-0090): análisis de
+// scope real sobre el AST en gen-worklet-src.mjs — este scanner runtime
+// queda como red secundaria para dev/tests/paths sin toolchain.
 
 export type CaptureViolation = {
     /** Nombres usados como `X.value` en el src sin estar declarados. */
@@ -59,6 +63,10 @@ export function validateWorkletSrc(
     USE_RE.lastIndex = 0;
     while ((m = USE_RE.exec(src))) {
         const name = m[1];
+        // `x.name.value` — `name` es propiedad de un miembro, no un
+        // identificador libre (típico de signals anidadas en items
+        // ligados por un local: `it.likes.value`).
+        if (m.index > 0 && src[m.index - 1] === ".") continue;
         if (!locals.has(name) && !declared.includes(name) && !missing.includes(name)) {
             missing.push(name);
         }

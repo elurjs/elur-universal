@@ -1006,6 +1006,7 @@ class ElurRenderer(
         // consume dentro del mismo paso; un remove-child sin nav-* (swipe
         // commit/cancel) no debe filtrar la view a la próxima navegación.
         detachedScreen = null
+        sweepPendingExitDetach()
 
         // R4.7: rects degenerados aplicados en este frame entran a
         // pendingZero; los ya pendientes se re-verifican por los bounds
@@ -1187,6 +1188,7 @@ class ElurRenderer(
         // path binario: un remove-child sin nav-* (swipe commit/cancel)
         // no debe filtrar la view a la próxima navegación.
         detachedScreen = null
+        sweepPendingExitDetach()
 
         if (dirtyLeaves.isNotEmpty()) {
             ElurMetrics.recordRemeasure(dirtyLeaves.size)
@@ -1475,6 +1477,19 @@ class ElurRenderer(
      * (id=1); el padding bottom evita que el contenido quede bajo la barra. Tab tap →
      * bridge.callHandler("__elur_tab:<id>") → router.setTab.
      */
+    /** BNV del shell tabs + ids en orden de menú (itemId == índice). */
+    private var shellBnv: com.google.android.material.bottomnavigation.BottomNavigationView? = null
+    private var shellTabIds: List<String> = emptyList()
+
+    /** Sincroniza la selección del BNV con activeTab del modelo (ADR-0075). */
+    private fun selectShellTab(tabId: String) {
+        val i = shellTabIds.indexOf(tabId)
+        val bnv = shellBnv
+        if (i >= 0 && bnv != null && bnv.selectedItemId != i) {
+            bnv.selectedItemId = i
+        }
+    }
+
     private fun materializeShell(value: Any) {
         val def = value as? JSONObject ?: return
         if (def.optString("kind") != "tabs") return
@@ -1529,6 +1544,8 @@ class ElurRenderer(
         }
         // El padding top del container lo aplica el listener universal de
         // init{} (systemBars top para todos los shells, no solo tabs).
+        shellBnv = bnv
+        shellTabIds = tabIds
     }
 
     /** Nombre de icono del ShellTab → drawable builtin de Android. */
@@ -1742,6 +1759,12 @@ class ElurRenderer(
                     androidx.core.view.ViewCompat.setAccessibilityHeading(view, heading)
                 }
                 "shell" -> materializeShell(value)
+                "activeTab" ->
+                        // La selección del BNV sigue al modelo (restore/
+                        // deeplink aterrizan en tabs no-default). El
+                        // setSelectedItemId dispara el listener → setTab
+                        // del router — early-return por oldTab===tabId.
+                        (value as? String)?.let { selectShellTab(it) }
                 "animate" ->
                         // ADR-0023: animación declarativa → ViewPropertyAnimator.
                         (value as? org.json.JSONObject)?.let { playAnimation(view, it) }
@@ -2730,18 +2753,39 @@ class ElurRenderer(
         nativeLists[id]?.move(from, to)
     }
 
+    /**
+     * Views retenidas por exit-spec en remove-child que nunca recibieron su delete-node en el batch
+     * (pool/detach) → removerlas sin animar.
+     */
+    private fun sweepPendingExitDetach() {
+        if (pendingExitDetach.isEmpty()) return
+        for (id in pendingExitDetach) {
+            val v = views[id] ?: continue
+            if (ElurTrace.enabled) Log.i("ElurTrace", "[exit] sweep removes id=$id")
+            if (exitOverlayViews.remove(v)) container.overlay.remove(v)
+            else (v.parent as? ViewGroup)?.removeView(v)
+        }
+        pendingExitDetach.clear()
+    }
+
     private fun deleteNode(id: Int) {
         val view = views[id]
         // ADR-0002: destroy libera el nodo (detach no) — el árbol Yoga
         // C++ hace YGNodeFree en su propio mirror del stream de ops.
+        pendingExitDetach.remove(id)
 
         if (view != null && view !== container) {
             // ADR-0023: exit animation — el View se remueve al terminar
             // (deferred); el id sale del mapa YA (el nodo murió en el IR).
+            // La vista llegó aquí aún attachada si removeChild la retuvo.
             val exit = exitSpecs.remove(id)
             if (exit != null) {
                 playExitAnimation(view, exit)
-            } else {
+            } else if (!insideExitOverlay(view)) {
+                // Dentro de un overlay de salida no se remueve nada: la
+                // raíz retenida se lleva el subárbol entero al terminar
+                // su animación (el texto no debe desaparecer antes que
+                // el fondo del chip).
                 (view.parent as? ViewGroup)?.removeView(view)
             }
         }
@@ -2792,6 +2836,12 @@ class ElurRenderer(
      * terminar (equivalente a fill:forwards).
      */
     private fun playExitAnimation(view: View, spec: org.json.JSONObject) {
+        val t0 = android.os.SystemClock.uptimeMillis()
+        if (ElurTrace.enabled)
+                Log.i(
+                        "ElurTrace",
+                        "[exit] play id attached=${view.isAttachedToWindow} parent=${view.parent != null}"
+                )
         val keyframes = spec.optJSONArray("keyframes")
         val last = keyframes?.optJSONObject(keyframes.length() - 1)
         val anim = view.animate()
@@ -2820,7 +2870,15 @@ class ElurRenderer(
         }
         anim.setDuration(spec.optLong("duration", 200))
                 .setStartDelay(spec.optLong("delay", 0))
-                .withEndAction { (view.parent as? ViewGroup)?.removeView(view) }
+                .withEndAction {
+                    if (ElurTrace.enabled)
+                            Log.i(
+                                    "ElurTrace",
+                                    "[exit] endAction after=${android.os.SystemClock.uptimeMillis() - t0}ms"
+                            )
+                    if (exitOverlayViews.remove(view)) container.overlay.remove(view)
+                    else (view.parent as? ViewGroup)?.removeView(view)
+                }
                 .start()
     }
 
@@ -2837,12 +2895,53 @@ class ElurRenderer(
         }
 
         if (parent is ViewGroup && child != null) {
-            parent.removeView(child)
+            // ADR-0023: un hijo con exit-spec pasa al ViewOverlay del
+            // container — si quedara en su padre, el re-layout sin el nodo
+            // muerto colapsa los bounds del padre y clipChildren oculta la
+            // animación. El overlay no es un child normal: no entra en
+            // childCount ni se confunde con la top-screen de nav-*. La
+            // view conserva su rect absoluto de pantalla hasta que
+            // delete-node la anime y remueva. Si el delete nunca llega
+            // (pool/detach real) el barrido de fin de batch la remueve.
+            if (exitSpecs.containsKey(childId)) {
+                pendingExitDetach.add(childId)
+                val src = IntArray(2)
+                val dst = IntArray(2)
+                child.getLocationOnScreen(src)
+                container.getLocationOnScreen(dst)
+                val l = src[0] - dst[0]
+                val t = src[1] - dst[1]
+                // add() hace removeView interno — layout() después del
+                // add o los bounds calculados se pierden.
+                container.overlay.add(child)
+                child.layout(l, t, l + child.width, t + child.height)
+                exitOverlayViews.add(child)
+                if (ElurTrace.enabled)
+                        Log.i("ElurTrace", "[exit] overlay child=$childId parent=$parentId")
+            } else {
+                parent.removeView(child)
+            }
             // ADR-0013 parallax: detach del screen saliente (sigue vivo
             // en views) — la op nav-* de este frame lo re-añade como
             // overlay para animarlo fuera.
             if (parent === container) detachedScreen = child
         }
+    }
+
+    /** Hijo removido con exit-spec pendiente de delete-node (ver removeChild). */
+    private val pendingExitDetach = mutableSetOf<Int>()
+
+    /** Views reparenteadas al ViewOverlay del container para su exit anim. */
+    private val exitOverlayViews = mutableSetOf<View>()
+
+    /** `true` si `v` cuelga de una raíz retenida en el overlay de salida. */
+    private fun insideExitOverlay(v: View): Boolean {
+        var p = v.parent
+        while (p is View) {
+            if (exitOverlayViews.contains(p)) return true
+            p = p.parent
+        }
+        return false
     }
 
     private fun moveChild(parentId: Int, childId: Int, index: Int) {

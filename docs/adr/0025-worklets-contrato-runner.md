@@ -45,8 +45,10 @@ animate(drift, { duration: 300, easing: 'easeOut' });
   de closure en v1 (Reanimated lo necesita porque su captura es
   implícita; el coste de tooling no se justifica todavía — Capa 7).
 - Restricción del doc intacta: el worklet solo toca signals declarados
-  en `signals` + APIs worklet-safe. En v1 la restricción es por
-  convención + test; la validación estática llega con el linter.
+  en `signals` + APIs worklet-safe. La validación estática materializa
+  con el linter de ADR-0090: identificador libre no declarado → el
+  build aborta; `__mainCaptures` marca las capturas main-only
+  intencionales.
 - `@evento.worklet=${fn}` — azúcar sobre `EventBinding` con
   `handler.kind: "worklet"`; exige `class: "continuous"` (los discretos
   siempre van al hilo principal — regla §6.3.3). Entrega: los eventos
