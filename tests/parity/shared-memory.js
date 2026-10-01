@@ -9,7 +9,7 @@ function assert(cond, msg) {
     if (cond) { passed++; } else { failed++; console.log("FAIL: " + msg); }
 }
 
-assert(NATIVE_ABI_VERSION === 4, "NATIVE_ABI_VERSION=4 (ADR-0079)");
+assert(NATIVE_ABI_VERSION === 5, "NATIVE_ABI_VERSION=5 (ADR-0092/0093)");
 assert(SHARED_MEMORY_CAPABILITY === "elur.shared-memory", "capability CESM");
 
 // Sin host → null, nunca excepción (fallback serializado).
@@ -24,14 +24,19 @@ var base = {
 assert(defineNativeModule({
     name: "elur.anim", abiVersion: NATIVE_ABI_VERSION, version: "1.0.0",
     capabilities: ["elur.shared-memory"],
-    sharedMemory: { anim: { byteLength: 64, workletSafe: true } },
-}).name === "elur.anim", "sharedMemory válido");
+    sharedMemory: {
+        anim: {
+            byteLength: "number", mode: "'plain'",
+            workletSafe: "boolean",
+        },
+    },
+}).name === "elur.anim", "sharedMemory válido (type-strings DSL)");
 
 var threw = 0;
 try {
     defineNativeModule({
         name: "x", abiVersion: NATIVE_ABI_VERSION, version: "1",
-        capabilities: ["otra"], sharedMemory: { a: { byteLength: 8 } },
+        capabilities: ["otra"], sharedMemory: { a: { byteLength: "number" } },
     });
 } catch (e) { threw++; }
 assert(threw === 1, "sharedMemory sin capability → throw");

@@ -4,6 +4,7 @@ package com.elur.universal
 // renderer solo crea Views, mide hojas y aplica ops `layout` (x,y,w,h
 // relativos al padre → LayoutParams absolutos via margins).
 
+import android.app.Activity
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.util.Log
@@ -285,6 +286,23 @@ class ElurRenderer(
                     capabilities = {
                         if (cesmEnabled) setOf("commands", "events", "sharedMemory")
                         else setOf("commands", "events")
+                    },
+                    // ADR-0094 §12 — timeouts de CommandSpec.timeoutMs se
+                    // arman contra el main looper; worker commands salen
+                    // al executor del registry.
+                    timeoutScheduler = { ms, action -> mainHandler.postDelayed(action, ms) },
+                    // ADR-0093 §10.2 — el comando estándar
+                    // permission.request corre el diálogo del SO vía el
+                    // gate (Activity del container); sin ella → el
+                    // requester devuelve false → `unavailable`.
+                    permissionRequester = { perm, cont ->
+                        val act = container.context as? Activity
+                        if (act == null) {
+                            false
+                        } else {
+                            ElurPermissionGate.ensure(act, perm, cont)
+                            true
+                        }
                     },
             )
 

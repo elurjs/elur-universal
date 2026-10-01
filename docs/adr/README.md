@@ -95,3 +95,9 @@ maestro §A.3.1.
 | ADR-0089 | Composición de animaciones (`kind:"seq"`) y settle post-release de drag | Aceptado (implementado) |
 | ADR-0090 | Linter estático de capturas de worklet (Capa 7 — rechazo en build) | Aceptado (implementado) |
 | ADR-0091 | Router de `@elurjs/core` vs router universal: límite de capas | Aceptado |
+| ADR-0092 | `SharedRegionDecl` normalizado a type-strings del DSL (ABI v5) | Aceptado (implementado) |
+| ADR-0093 | `permission.request` como comando estándar del ABI (ABI v5) | Aceptado (implementado) |
+| ADR-0094 | Dispatch `worker`/`any` y `timeoutMs` en ModuleRegistry | Aceptado (implementado) |
+| ADR-0095 | Carril TCK-módulos (`elur.tck` + `runModuleTck`) | Aceptado (implementado) |
+| ADR-0096 | CESM `mode: "ring"`: deferral con semántica fijada | Aceptado (diferido) |
+| ADR-0097 | Tooling de plugins diferido: `create`, `add`, debugger, codec binario | Aceptado (diferido) |

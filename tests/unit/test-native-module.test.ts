@@ -258,6 +258,74 @@ describe("ModuleRuntime — invoke/cancel", () => {
     });
 });
 
+// ADR-0093 §10.2 — comando estándar `permission.request {id} → {granted}`:
+// existe en todo módulo con `permissions` aunque no figure en `commands`;
+// el host corre el flujo de plataforma.
+describe("ModuleRuntime — permission.request estándar (ADR-0093)", () => {
+    const permDef: NativeModuleDef = {
+        ...cameraDef,
+        permissions: [{
+            id: "camera",
+            required: true,
+            android: "android.permission.CAMERA",
+        }],
+    };
+
+    it("requestPermission emite permission.request y resuelve granted", async () => {
+        const host = createTestHost();
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const cam = rt.register(permDef);
+        const p = cam.requestPermission("camera");
+        const call = host.calls.find((c) => c.module === "elur.camera")!;
+        expect(call.command).toBe("permission.request");
+        expect(call.args).toEqual({ id: "camera" });
+        host.respond(call.callId, { granted: true });
+        await expect(p).resolves.toBe(true);
+    });
+
+    it("granted:false del host resuelve false (denegado no es error)", async () => {
+        const host = createTestHost();
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const cam = rt.register(permDef);
+        const p = cam.requestPermission("camera");
+        host.respond(host.calls[0].callId, { granted: false });
+        await expect(p).resolves.toBe(false);
+    });
+
+    it("invoke directo de permission.request vale con el id declarado", async () => {
+        const host = createTestHost();
+        const rt = createModuleRuntime(host.bridge);
+        host.bind(rt);
+        const cam = rt.register(permDef);
+        const p = cam.invoke("permission.request", { id: "camera" });
+        expect(host.calls[0].command).toBe("permission.request");
+        host.respond(host.calls[0].callId, { granted: true });
+        await expect(p).resolves.toEqual({ granted: true });
+    });
+
+    it("id no declarado → unknown_command sin tocar el bridge", async () => {
+        const host = createTestHost();
+        const rt = createModuleRuntime(host.bridge);
+        const cam = rt.register(permDef);
+        await expect(cam.requestPermission("mic"))
+            .rejects.toMatchObject({ code: "unknown_command" });
+        await expect(cam.invoke("permission.request", { id: "mic" }))
+            .rejects.toMatchObject({ code: "unknown_command" });
+        expect(host.calls).toHaveLength(0);
+    });
+
+    it("módulo sin permissions → unknown_command (fail-loud)", async () => {
+        const host = createTestHost();
+        const rt = createModuleRuntime(host.bridge);
+        const cam = rt.register(cameraDef); // sin permissions
+        await expect(cam.requestPermission("camera"))
+            .rejects.toMatchObject({ code: "unknown_command" });
+        expect(host.calls).toHaveLength(0);
+    });
+});
+
 describe("ModuleRuntime — suscripciones por ctl (ADR-0076)", () => {
     it("on() emite subscribe por __elur_module_ctl; off() emite unsubscribe", () => {
         const host = createTestHost();
@@ -433,7 +501,7 @@ describe("ModuleRuntime — eventos (epoch + marcadores)", () => {
         version: "1.0.0",
         capabilities: ["elur.sensor", "elur.shared-memory"],
         events: { tick: { class: "continuous" } },
-        sharedMemory: { tickbuf: { byteLength: 16 } },
+        sharedMemory: { tickbuf: { byteLength: "number" } },
     };
 
     beforeEach(() => {

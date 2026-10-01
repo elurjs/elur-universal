@@ -96,3 +96,22 @@ export async function locate(
         return null;
     }
 }
+
+/**
+ * Petición explícita del permiso `coarse-location` — comando estándar
+ * `permission.request` (spec §10.2, ABI v5): el host corre el diálogo
+ * del SO (Android) o el flujo del navegador (web). `locate` también lo
+ * dispara implícitamente al usarse; este helper existe para UX
+ * "pedir al entrar en la pantalla". Entry ausente/sentinel o host sin
+ * flujo → false.
+ */
+export async function requestLocationPermission(
+    entry: ModuleEntry | ModuleHandle | null | undefined,
+): Promise<boolean> {
+    if (!entry || !isHandle(entry)) return false;
+    try {
+        return await entry.requestPermission("coarse-location");
+    } catch {
+        return false;
+    }
+}

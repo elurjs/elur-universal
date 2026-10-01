@@ -107,7 +107,7 @@ describe("marcador $cesm en envelopes (ADR-0055)", () => {
     });
 });
 
-describe("manifiesto: sharedMemory (ABI v3)", () => {
+describe("manifiesto: sharedMemory en type-strings DSL (ABI v5, ADR-0092)", () => {
     const base = {
         name: "elur.anim", abiVersion: NATIVE_ABI_VERSION, version: "1.0.0",
         capabilities: [SHARED_MEMORY_CAPABILITY],
@@ -116,24 +116,49 @@ describe("manifiesto: sharedMemory (ABI v3)", () => {
     it("acepta regiones declaradas con la capability", () => {
         const def = defineNativeModule({
             ...base,
-            sharedMemory: { anim: { byteLength: 64, workletSafe: true } },
+            sharedMemory: {
+                anim: {
+                    byteLength: "number",
+                    mode: "'plain'",
+                    access: "'readWrite'",
+                    workletSafe: "boolean",
+                },
+            },
         });
-        expect(def.sharedMemory!.anim.workletSafe).toBe(true);
+        expect(def.sharedMemory!.anim.mode).toBe("'plain'");
     });
 
     it("rechaza sharedMemory sin la capability", () => {
         expect(() => defineNativeModule({
             ...base, capabilities: ["otra"],
-            sharedMemory: { a: { byteLength: 8 } },
+            sharedMemory: { a: { byteLength: "number" } },
         })).toThrow(/elur\.shared-memory/);
     });
 
-    it("rechaza byteLength <= 0 y mode ring (sin implementar)", () => {
+    it("rechaza byteLength ausente/no-number y mode ring (sin implementar)", () => {
         expect(() => defineNativeModule({
-            ...base, sharedMemory: { a: { byteLength: 0 } },
+            ...base, sharedMemory: { a: { mode: "'plain'" } },
         })).toThrow(/byteLength/);
         expect(() => defineNativeModule({
-            ...base, sharedMemory: { a: { byteLength: 8, mode: "ring" } },
+            ...base, sharedMemory: { a: { byteLength: "string" } },
+        })).toThrow(/byteLength/);
+        expect(() => defineNativeModule({
+            ...base, sharedMemory: { a: { byteLength: "number", mode: "'ring'" } },
         })).toThrow(/ring/);
+    });
+
+    it("rechaza campos fuera del vocabulario y uniones fuera del dominio", () => {
+        expect(() => defineNativeModule({
+            ...base,
+            sharedMemory: { a: { byteLength: "number", peso: "number" } },
+        })).toThrow(/vocabulario/);
+        expect(() => defineNativeModule({
+            ...base,
+            sharedMemory: { a: { byteLength: "number", mode: "'dual'" } },
+        })).toThrow(/vocabulario/);
+        expect(() => defineNativeModule({
+            ...base,
+            sharedMemory: { a: { byteLength: "number", access: "string" } },
+        })).toThrow(/literal/);
     });
 });

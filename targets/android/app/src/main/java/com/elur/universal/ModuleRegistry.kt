@@ -4,8 +4,8 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 
-// Registro de módulos nativos — §6.2 · NATIVE_ABI_VERSION 4
-// (ADR-0043/0051/0055/0076/0079)
+// Registro de módulos nativos — §6.2 · NATIVE_ABI_VERSION 5
+// (ADR-0043/0051/0055/0076/0079/0093/0094/0095)
 //
 // Contrato JS↔host:
 //   JS → host:   ElurBridge.callCommand(callId, module, command, argsJson)
@@ -52,6 +52,28 @@ interface ElurModule {
      * espera args ni reply: es bookkeeping host, nunca comando de usuario.
      */
     fun onSessionEnd() {}
+
+    /**
+     * Permisos declarados en el def: `id` → nombre de permiso de la plataforma (spec §10.2, ABI v5
+     * — ADR-0093). El registry atiende el comando estándar `permission.request` contra este mapa —
+     * el módulo no implementa el flujo, solo lo declara.
+     */
+    val permissions: Map<String, String>
+        get() = emptyMap()
+
+    /**
+     * Cola declarada del comando (spec §12, ADR-0094): `"main" | "worker" | "any"` — default
+     * `"main"`. `"worker"` ejecuta `onCommand` en el executor del registry (nunca en main); `"any"`
+     * corre donde cayó el dispatch. Comandos que tocan Views/permisos deben quedarse en `"main"`.
+     */
+    fun threading(command: String): String = "main"
+
+    /**
+     * Presupuesto del comando en ms (`CommandSpec.timeoutMs` — §12, ADR-0094): ≤0 = sin límite. Al
+     * excederse el registry responde `timeout`, pide cancelación cooperativa (`onCancel`) y
+     * descarta la reply tardía del módulo.
+     */
+    fun timeoutMs(command: String): Long = 0
 }
 
 /**
@@ -137,18 +159,53 @@ class ModuleRegistry(
          * (p.ej. "sharedMemory" si CESM está activo).
          */
         private val capabilities: () -> Set<String> = { setOf("commands", "events") },
+        /**
+         * Executor para commands `threading:"worker"` (§12, ADR-0094). El default es un pool cached
+         * de hilos daemon `elur-module-worker`; `clear()` lo apaga. Las replies salen por
+         * `postToJs` desde cualquier hilo — callHandlerWithString postea al hilo JS.
+         */
+        private val workerExecutor: java.util.concurrent.Executor =
+                java.util.concurrent.Executors.newCachedThreadPool { r ->
+                    Thread(r, "elur-module-worker").apply { isDaemon = true }
+                },
+        /**
+         * Planificador de `timeoutMs` — `postDelayed` del hilo main (ElurRenderer lo inyecta; null
+         * en JVM-tests desactiva el enforcement, que igual cae a cancelación cooperativa).
+         */
+        private val timeoutScheduler: ((delayMs: Long, action: () -> Unit) -> Unit)? = null,
+        /**
+         * Flujo de permiso de plataforma para el comando estándar `permission.request` (§10.2):
+         * recibe el permiso Android ya resuelto y continúa con granted. `false` = el flujo no puede
+         * ejecutarse (p.ej. sin Activity) → `unavailable`. ElurRenderer lo ata a
+         * ElurPermissionGate.
+         */
+        private val permissionRequester:
+                ((permission: String, cont: (Boolean) -> Unit) -> Boolean)? =
+                null,
 ) {
 
     companion object {
         const val CTL_MODULE = "__elur_module_ctl"
+
+        /** Comando estándar de petición de permiso (spec §10.2, ABI v5). */
+        const val PERMISSION_REQUEST = "permission.request"
+
+        /**
+         * Versión declarada del ABI de módulos que implementa este host — espejo de
+         * `NATIVE_ABI_VERSION` (src/native/manifest.ts). La loguea MainActivity al init (R7.3); el
+         * runtime JS valida `def.abiVersion` contra la suya — un drift se ve en logcat.
+         */
+        const val MODULE_ABI_VERSION = 5
     }
 
-    private val modules = HashMap<String, ElurModule>()
-    private val inFlight = HashMap<Int, ElurModule>()
+    // Las replies pueden llegar desde el pool worker (§12) — los mapas
+    // tocados por dispatch/emitEvent son concurrentes.
+    private val modules = java.util.concurrent.ConcurrentHashMap<String, ElurModule>()
+    private val inFlight = java.util.concurrent.ConcurrentHashMap<Int, ElurModule>()
     /** Suscripciones vivas "modulo:evento" del epoch actual. */
-    private val subscriptions = HashSet<String>()
+    private val subscriptions = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     /** Epoch de sesión — se abre en handshake; los eventos lo llevan. */
-    private var sessionId = 0
+    @Volatile private var sessionId = 0
 
     fun register(module: ElurModule) {
         modules[module.name] = module
@@ -194,13 +251,126 @@ class ModuleRegistry(
             )
             return
         }
+        // Comando estándar (spec §10.2, ADR-0093): el registry lo atiende
+        // contra `module.permissions` — nunca cae al onCommand del
+        // módulo ni sale del hilo main (el flujo de permiso es UI).
+        if (command == PERMISSION_REQUEST) {
+            handlePermissionRequest(callId, module, argsJson)
+            return
+        }
         inFlight[callId] = module
+        armTimeout(moduleName, module, callId, command)
+        // §12/ADR-0094: la cola la declara el comando, no el módulo.
+        // "worker" → executor del registry; "main"/"any" → el hilo
+        // del caller (dispatch llega en main).
+        if (module.threading(command) == "worker") {
+            try {
+                workerExecutor.execute { runCommand(module, callId, command, argsJson) }
+            } catch (t: Throwable) {
+                inFlight.remove(callId)
+                postToJs(
+                        "__elur_module_result",
+                        errJson(callId, "unavailable", "worker queue rechazada")
+                )
+            }
+        } else {
+            runCommand(module, callId, command, argsJson)
+        }
+    }
+
+    private fun runCommand(module: ElurModule, callId: Int, command: String, argsJson: String) {
         try {
             module.onCommand(callId, command, argsJson, replyFor(callId))
         } catch (t: Throwable) {
+            // Si ya respondió (p.ej. reply + throw) la entrada se fue —
+            // la excepción tardía no puede reclamar el callId.
+            if (inFlight.remove(callId) != null) {
+                Log.e("ElurModule", "[${module.name}.$command] excepción", t)
+                postToJs(
+                        "__elur_module_result",
+                        errJson(callId, "internal", "excepción en comando")
+                )
+            }
+        }
+    }
+
+    /**
+     * Comando estándar `permission.request {id} → {granted}` (spec §10.2): id no declarado →
+     * `unknown_command`; host sin flujo → `unavailable`. El diálogo del SO lo ejecuta
+     * `permissionRequester` (ElurPermissionGate).
+     */
+    private fun handlePermissionRequest(callId: Int, module: ElurModule, argsJson: String) {
+        val id =
+                try {
+                    JSONObject(argsJson).optString("id")
+                } catch (t: Throwable) {
+                    postToJs(
+                            "__elur_module_result",
+                            errJson(callId, "internal", "args de permission.request inválidos")
+                    )
+                    return
+                }
+        val perm = module.permissions[id]
+        if (perm == null) {
+            postToJs(
+                    "__elur_module_result",
+                    errJson(
+                            callId,
+                            "unknown_command",
+                            "permiso '$id' no declarado en ${module.name}"
+                    )
+            )
+            return
+        }
+        val requester = permissionRequester
+        if (requester == null) {
+            postToJs(
+                    "__elur_module_result",
+                    errJson(callId, "unavailable", "host sin flujo de permisos")
+            )
+            return
+        }
+        inFlight[callId] = module
+        val started =
+                try {
+                    requester(perm) { granted ->
+                        replyFor(callId).ok(JSONObject().put("granted", granted).toString())
+                    }
+                } catch (t: Throwable) {
+                    inFlight.remove(callId)
+                    Log.e("ElurModule", "[${module.name}.permission.request] excepción", t)
+                    postToJs(
+                            "__elur_module_result",
+                            errJson(callId, "internal", "flujo de permiso falló")
+                    )
+                    return
+                }
+        if (!started) {
             inFlight.remove(callId)
-            Log.e("ElurModule", "[$moduleName.$command] excepción", t)
-            postToJs("__elur_module_result", errJson(callId, "internal", "excepción en comando"))
+            postToJs(
+                    "__elur_module_result",
+                    errJson(callId, "unavailable", "flujo de permisos no disponible")
+            )
+        }
+    }
+
+    /**
+     * `timeoutMs` del comando (§12): sin scheduler inyectado no hay enforcement (JVM-tests lo
+     * sustituyen por uno manual). Al expirar responde `timeout` + cancelación cooperativa — la
+     * reply tardía se descarta en replyFor.
+     */
+    private fun armTimeout(moduleName: String, module: ElurModule, callId: Int, command: String) {
+        val ms = module.timeoutMs(command)
+        if (ms <= 0) return
+        val scheduler = timeoutScheduler ?: return
+        scheduler.invoke(ms) {
+            if (inFlight.remove(callId) != null) {
+                safeCancel(module, callId)
+                postToJs(
+                        "__elur_module_result",
+                        errJson(callId, "timeout", "$moduleName.$command excedió ${ms}ms")
+                )
+            }
         }
     }
 
@@ -301,6 +471,14 @@ class ModuleRegistry(
 
     fun cancel(callId: Int) {
         val module = inFlight.remove(callId) ?: return
+        safeCancel(module, callId)
+    }
+
+    /**
+     * Cancelación cooperativa (§4.2.3): corre en el hilo del caller — un onCancel pesado es culpa
+     * del módulo, no del registry. La reply tardía del comando se descarta en replyFor.
+     */
+    private fun safeCancel(module: ElurModule, callId: Int) {
         try {
             module.onCancel(callId)
         } catch (t: Throwable) {
@@ -331,6 +509,7 @@ class ModuleRegistry(
         modules.clear()
         inFlight.clear()
         subscriptions.clear()
+        (workerExecutor as? java.util.concurrent.ExecutorService)?.shutdown()
     }
 
     /** Notifica a cada módulo el cierre de su epoch (§7.4.3). */
@@ -346,14 +525,23 @@ class ModuleRegistry(
 
     private fun replyFor(callId: Int): ModuleReply =
             object : ModuleReply {
+                // Una reply por callId (§4.2.2): la entrada inFlight se
+                // consume al responder — una segunda reply, o la tardía
+                // tras cancel/timeout, se descarta aquí (antes viajaba
+                // al hilo JS y el runtime la ignoraba; ahora además no
+                // gasta el bridge).
                 override fun ok(dataJson: String) {
-                    postToJs(
-                            "__elur_module_result",
-                            "{\"callId\":$callId,\"ok\":true,\"data\":$dataJson}"
-                    )
+                    if (inFlight.remove(callId) != null) {
+                        postToJs(
+                                "__elur_module_result",
+                                "{\"callId\":$callId,\"ok\":true,\"data\":$dataJson}"
+                        )
+                    }
                 }
                 override fun err(code: String, msg: String) {
-                    postToJs("__elur_module_result", errJson(callId, code, msg))
+                    if (inFlight.remove(callId) != null) {
+                        postToJs("__elur_module_result", errJson(callId, code, msg))
+                    }
                 }
             }
 

@@ -14,6 +14,7 @@
 // (unknown/JSONObject).
 
 import type { CommandSpec, NativeModuleDef } from "./manifest";
+import { PERMISSION_REQUEST } from "./manifest";
 import { parseSpecType, type SpecType } from "./specType";
 
 export { parseSpecType, specTypeToString } from "./specType";
@@ -217,6 +218,17 @@ export function generateTsApi(def: NativeModuleDef): string {
     L.push('    get reason(): string | null {');
     L.push('        return "status" in this.entry ? this.entry.reason : null;');
     L.push("    }");
+    if (def.permissions && def.permissions.length) {
+        L.push("    /** Comando estándar `permission.request` (§10.2) — el host");
+        L.push("     *  ejecuta el flujo de la plataforma para el id declarado. */");
+        L.push("    requestPermission(id: string): Promise<boolean> {");
+        L.push("        return this.h");
+        L.push("            ? this.h.requestPermission(id)");
+        L.push('            : Promise.reject(moduleError(');
+        L.push('                "unavailable", "sin binding host: ' + def.name +
+            '.permission.request"));');
+        L.push("    }");
+    }
     for (const ev in def.events) {
         L.push("    on" + pascal(ev) + "(cb: (data: unknown) => void): () => void {");
         L.push("        return this.h ? this.h.on(\"" + ev + "\", cb) : () => { };");
@@ -347,6 +359,44 @@ export function generateKotlinModule(
     }
     L.push("class " + cls + " : " + ifaces.join(", ") + " {");
     L.push("    override val name = \"" + def.name + "\"");
+    if (def.permissions && def.permissions.length) {
+        // §10.2 — permission.request lo atiende el registry contra este
+        // mapa id→permiso Android; sin mapeo android el id no existe
+        // en esta plataforma (unknown_command).
+        L.push("");
+        L.push("    override val permissions = mapOf(");
+        const ps = def.permissions.filter((p) => typeof p.android === "string");
+        ps.forEach((p, i) => {
+            L.push("        \"" + p.id + "\" to \"" + p.android + "\"" +
+                (i < ps.length - 1 ? "," : ""));
+        });
+        L.push("    )");
+    }
+    const threads: string[] = [];
+    const timeouts: string[] = [];
+    for (const c in def.commands) {
+        const s = def.commands[c];
+        if (s.threading && s.threading !== "main") {
+            threads.push("        \"" + c + "\" -> \"" + s.threading + "\"");
+        }
+        if (s.timeoutMs !== undefined) {
+            timeouts.push("        \"" + c + "\" -> " + s.timeoutMs + "L");
+        }
+    }
+    if (threads.length) {
+        L.push("");
+        L.push("    override fun threading(command: String): String = when (command) {");
+        for (const l of threads) L.push(l);
+        L.push("        else -> \"main\"");
+        L.push("    }");
+    }
+    if (timeouts.length) {
+        L.push("");
+        L.push("    override fun timeoutMs(command: String): Long = when (command) {");
+        for (const l of timeouts) L.push(l);
+        L.push("        else -> 0L");
+        L.push("    }");
+    }
     L.push("");
     for (const h of objs) L.push("    private val " + h + "Handles = HandleTable()");
     if (objs.length) L.push("");
@@ -527,6 +577,19 @@ export function createModuleMock(def: NativeModuleDef): ModuleMock {
         onCommand(_callId: number, command: string, argsJson: string, reply: MockReply): void {
             const args: Record<string, unknown> = argsJson
                 ? JSON.parse(argsJson) : {};
+            if (command === PERMISSION_REQUEST) {
+                // §10.2 — el mock concede: id declarado → {granted:true}.
+                const id = args.id;
+                let ok = false;
+                if (def.permissions) {
+                    for (const p of def.permissions) {
+                        if (p.id === id) { ok = true; break; }
+                    }
+                }
+                if (!ok) return unknownCommand(reply, command);
+                reply.ok("{\"granted\":true}");
+                return;
+            }
             if (command === "release") {     // §7.4.2 — idempotente
                 const i = live.indexOf(args.handleId as string);
                 if (i >= 0) live.splice(i, 1);

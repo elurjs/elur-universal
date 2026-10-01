@@ -10,13 +10,11 @@ import com.elur.universal.ModuleReply
 import org.json.JSONObject
 
 /**
- * Binding Android de @elurjs/location — PermissionDecl `required`
- * materializado: `locate` pasa por ElurPermissionGate
- * (ACCESS_COARSE_LOCATION, dangerous → diálogo del sistema); denegado
- * responde `permission_denied` (§8). Concedido → último fix conocido
- * (NETWORK primero, GPS si existe); sin fix → `unavailable`.
- * Necesita Activity para el request runtime — la app pasa su
- * composición (MainActivity), no un Context aislado.
+ * Binding Android de @elurjs/location — PermissionDecl `required` materializado: `locate` pasa por
+ * ElurPermissionGate (ACCESS_COARSE_LOCATION, dangerous → diálogo del sistema); denegado responde
+ * `permission_denied` (§8). Concedido → último fix conocido (NETWORK primero, GPS si existe); sin
+ * fix → `unavailable`. Necesita Activity para el request runtime — la app pasa su composición
+ * (MainActivity), no un Context aislado.
  */
 class ElurLocationModule(private val activity: Activity) : ElurModule {
 
@@ -25,6 +23,14 @@ class ElurLocationModule(private val activity: Activity) : ElurModule {
     }
 
     override val name = "location"
+
+    /**
+     * Permiso declarado del def (spec §10.2, ADR-0093): el comando estándar `permission.request`
+     * del registry lo consulta aquí — `{id:"coarse-location"} → {granted}`. El flujo interno de
+     * `locate` sigue pasando por ElurPermissionGate: preguntar al usar el comando (UX §4.3.5), no
+     * al instalar el módulo.
+     */
+    override val permissions = mapOf("coarse-location" to PERMISSION)
 
     override fun onCommand(callId: Int, command: String, argsJson: String, reply: ModuleReply) {
         if (command != "locate") {
@@ -37,22 +43,25 @@ class ElurLocationModule(private val activity: Activity) : ElurModule {
                 return@ensure
             }
             val lm = activity.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-            val loc: Location? = runCatching {
-                lm?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-                    ?: lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            }.getOrNull()
+            val loc: Location? =
+                    runCatching {
+                                lm?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+                                        ?: lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                            }
+                            .getOrNull()
             if (loc == null) {
                 reply.err("unavailable", "sin fix conocido")
             } else {
                 reply.ok(
-                    JSONObject()
-                        .put("lat", loc.latitude)
-                        .put("lng", loc.longitude)
-                        .put(
-                            "accuracy",
-                            if (loc.hasAccuracy()) loc.accuracy.toDouble() else JSONObject.NULL,
-                        )
-                        .toString(),
+                        JSONObject()
+                                .put("lat", loc.latitude)
+                                .put("lng", loc.longitude)
+                                .put(
+                                        "accuracy",
+                                        if (loc.hasAccuracy()) loc.accuracy.toDouble()
+                                        else JSONObject.NULL,
+                                )
+                                .toString(),
                 )
             }
         }

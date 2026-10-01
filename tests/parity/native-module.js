@@ -11,7 +11,7 @@ function assert(cond, msg) {
     if (cond) { passed++; } else { failed++; console.log("FAIL: " + msg); }
 }
 
-assert(NATIVE_ABI_VERSION === 4, "NATIVE_ABI_VERSION=4 (ADR-0079)");
+assert(NATIVE_ABI_VERSION === 5, "NATIVE_ABI_VERSION=5 (ADR-0092/0093)");
 assert(MODULE_CTL === "__elur_module_ctl", "canal de control reservado");
 
 var cameraDef = {
@@ -319,7 +319,50 @@ Promise.resolve().then(function () {
         assert(ctlCalls("release-all").length === raBefore + 1,
             "reset emite release-all cortesía");
 
-        console.log("PARITY-END native-module passed=" + passed + " failed=" + failed);
-        if (failed > 0) throw new Error("parity failed");
+        // permission.request estándar (ADR-0093 §10.2): existe en todo
+        // módulo con permissions aunque no figure en commands; id no
+        // declarado → unknown_command sin tocar el bridge.
+        var permDef = {
+            name: "elur.cam2", abiVersion: NATIVE_ABI_VERSION,
+            version: "1.0.0", capabilities: ["elur.cam2"],
+            permissions: [{
+                id: "camera", required: true,
+                android: "android.permission.CAMERA",
+            }],
+            commands: { capture: { input: {}, output: {} } },
+        };
+        var cam2 = rt.register(permDef);
+        var permRejected = [null];
+        cam2.requestPermission("ghost").then(function () { }, function (e) {
+            permRejected[0] = e;
+        });
+        var pp = cam2.requestPermission("camera");
+        var pc = calls[calls.length - 1];
+        assert(pc.command === "permission.request" &&
+            pc.module === "elur.cam2" && pc.args.id === "camera",
+            "permission.request emitido con id declarado");
+        rt.dispatchResult(pc.callId, true, { granted: true });
+        // invoke directo del comando estándar — misma puerta.
+        var callsBefore = calls.length;
+        var pBad = cam2.invoke("permission.request", { id: "mic" });
+        var badRejected = [null];
+        pBad.then(function () { }, function (e) { badRejected[0] = e; });
+        // Los asserts van encadenados a pp: requestPermission añade un
+        // hop .then (granted→bool) — un tick suelto correría antes de
+        // que las reacciones encoladas tras dispatchResult aterricen.
+        return pp.then(function (v) {
+            assert(permRejected[0] !== null &&
+                permRejected[0].code === "unknown_command",
+                "perm id ajeno → unknown_command sin viajar");
+            assert(v === true, "granted:true → true");
+            assert(badRejected[0] !== null &&
+                badRejected[0].code === "unknown_command",
+                "invoke permission.request id ajeno → unknown_command");
+            assert(calls.length === callsBefore,
+                "id no declarado no tocó el bridge");
+
+            console.log("PARITY-END native-module passed=" + passed + " failed=" + failed);
+            if (failed > 0) throw new Error("parity failed");
+        });
     });
 });

@@ -348,6 +348,16 @@ class MainActivity : Activity() {
         ElurMetrics.buildFp = manifestFp ?: "dev"
         ElurMetrics.onReport = { android.util.Log.i("ElurMetrics", it) }
 
+        // R7.3: el host loguea las versiones de contrato que declara —
+        // un logcat muestra el par host↔bundle (dlAbi/moduleAbi del
+        // Kotlin vs los que viajan en el manifest/asset) sin debugger.
+        android.util.Log.i(
+                "ElurBridge",
+                "[elur] host versions: dlAbi=$DL_ABI_VERSION " +
+                        "moduleAbi=${ModuleRegistry.MODULE_ABI_VERSION} " +
+                        "engine=$currentEngine asset=$currentAsset fp=${manifestFp ?: "dev"}"
+        )
+
         // g_density se hornea en cada yogaSetStyle (C++): si el primer
         // reporte de viewport llega tras el eval del bundle, los estilos
         // iniciales quedan escalados ×1 (filas "achicadas" hasta su

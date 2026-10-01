@@ -37,7 +37,7 @@ const cameraDef: NativeModuleDef = {
         preview: { props: { torch: "boolean" } },
     },
     sharedMemory: {
-        frame: { byteLength: 4096, mode: "plain" },
+        frame: { byteLength: "number", mode: "'plain'" },
     },
 };
 

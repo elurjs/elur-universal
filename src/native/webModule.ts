@@ -23,6 +23,7 @@
 
 import {
     MODULE_CTL,
+    PERMISSION_REQUEST,
     createModuleRuntime,
 } from "./module";
 import type {
@@ -56,6 +57,15 @@ export type WebModule = {
     /** Gate de suscripciones: la primera enciende el producer, la
      *  última baja lo apaga (§11.2.4). */
     onEventSubscription?(event: string, active: boolean): void;
+    /**
+     * Comando estándar `permission.request` (spec §10.2, ADR-0093):
+     * el bridge lo intercepta antes de `onCommand` — el impl corre el
+     * flujo del navegador para el `id` (navigator.permissions,
+     * mediaDevices…) y responde `{granted: bool}`. Impl sin el hook →
+     * `unavailable` (host sin flujo); el id ya vino validado contra
+     * `def.permissions` por el runtime.
+     */
+    requestPermission?(id: string, reply: WebModuleReply): void;
 };
 
 const impls: Record<string, WebModule> = {};
@@ -187,6 +197,32 @@ export function createWebModuleRuntime(): ModuleRuntime {
                 return;
             }
             ensureAttached(impl);
+            // Comando estándar §10.2 — espejo del ModuleRegistry: lo
+            // atiende la capa host (aquí el bridge), nunca el
+            // onCommand del impl. id ya validado por el runtime JS.
+            if (command === PERMISSION_REQUEST) {
+                inflight.set(callId, impl);
+                try {
+                    const id = (JSON.parse(argsJson) as { id?: unknown }).id;
+                    if (typeof id !== "string" || !impl.requestPermission) {
+                        inflight.delete(callId);
+                        rt.dispatchResult(callId, false, {
+                            code: "unavailable",
+                            msg: impl.name + ": sin flujo web de permisos",
+                        });
+                        return;
+                    }
+                    impl.requestPermission(id, replyFor(impl, callId));
+                } catch (e) {
+                    inflight.delete(callId);
+                    rt.dispatchResult(callId, false, {
+                        code: "internal",
+                        msg: impl.name + ".permission.request lanzó: " +
+                            (e instanceof Error ? e.message : String(e)),
+                    });
+                }
+                return;
+            }
             inflight.set(callId, impl);
             try {
                 impl.onCommand(callId, command, argsJson, replyFor(impl, callId));

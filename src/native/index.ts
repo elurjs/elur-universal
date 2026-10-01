@@ -21,3 +21,10 @@ export {
     unregisterWebModule,
 } from "./webModule";
 export type { WebModule, WebModuleReply } from "./webModule";
+export {
+    createTckModuleImpl,
+    runModuleTck,
+    tckModuleDef,
+    TCK_MODULE,
+} from "./tck";
+export type { TckCheck, TckReport } from "./tck";

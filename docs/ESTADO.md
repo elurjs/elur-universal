@@ -4,10 +4,11 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-09-30 (sincronización editorial — índice
-de ADRs al día hasta 0091, tabla de decisiones de módulos con sus
-ADRs, sección de pendientes re-estructurada). Anterior: 2026-09-29
-(ADR-0090/0091 + validación ADR-0028 en físico).
+Última actualización: 2026-09-30 (ABI v5 de módulos nativos:
+ADR-0092 SharedRegionDecl→type-strings, ADR-0093 `permission.request`
+estándar, ADR-0094 dispatch worker/timeoutMs/reply-once, ADR-0095
+carril TCK-módulos; ADR-0096/0097 deferrals formales). Anterior:
+2026-09-30 (sincronización editorial, ADR-0090/0091).
 
 ## Versiones de contrato vigentes
 
@@ -15,7 +16,7 @@ ADRs, sección de pendientes re-estructurada). Anterior: 2026-09-29
 | --- | --- | --- | --- |
 | IR | 9 | `src/ir/schema.ts` | — |
 | Display List ABI | 8 | `src/transport/format.ts` | ADR-0060 |
-| Módulos nativos | 4 | `src/native/manifest.ts` | ADR-0082 |
+| Módulos nativos | 5 | `src/native/manifest.ts` | ADR-0093 |
 | NavState | 1 | `src/router/types.ts` | ADR-0075 |
 | State snapshot | 1 | `src/app/state.ts` | ADR-0075 |
 | Hermes bytecode | HBC 99 | `cli/gen-hbc.mjs` | ADR-0016/0072 |
@@ -185,21 +186,21 @@ ADRs, sección de pendientes re-estructurada). Anterior: 2026-09-29
 ## Pendientes estructurales abiertos
 
 - **Módulos nativos** (detalle en
-  `propuestas/modulos-nativos.md` §17/§19):
-  - dispatch `worker` del spec `threading` — el registry despacha
-    todo en main (P4);
-  - comando estándar `permission.request` — `@elurjs/location` usa
-    su `ElurPermissionGate` propio (P7);
-  - carril **TCK-módulos** — sin implementar; es la certificación
-    de plataformas nuevas (P9, §18);
-  - CESM `mode:"ring"` — declarado en el def, no implementado;
-  - `elur plugin create`/`add`/debugger — diferidos, sin
-    ecosistema que los justifique (§14.2).
+  `propuestas/modulos-nativos.md` §17/§19): el bloque ABI v5 quedó
+  implementado — `SharedRegionDecl`→type-strings (ADR-0092),
+  `permission.request` estándar (ADR-0093), dispatch `worker` +
+  `timeoutMs` + reply-única en el registry (ADR-0094) y el carril
+  **TCK-módulos** `runModuleTck`/`ElurTckModule.kt` (ADR-0095).
+  Abiertos por decisión, no por deuda: CESM `mode:"ring"`
+  (ADR-0096, deferral con semántica fijada) y
+  `plugin create`/`add`/debugger/codec binario (ADR-0097, sin
+  ecosistema que los justifique).
 - **Residuales no bloqueantes**: firma de publicación real (del
-  publisher, R7.1); host Kotlin logueando sus versiones
-  declaradas al init (R7.3); publicación externa de paquetes
+  publisher, R7.1); publicación externa de paquetes
   npm/AAR (`deuda/i18n-libreria-separada.md` §residual);
   aceptación final de la matriz R7.8.
+  (R7.3 cerrado 2026-09-30: el host loguea `dlAbi`/`moduleAbi`/
+  engine/fp del manifiesto al init — `MainActivity.kt`).
 - **Plataformas**: iOS pendiente (ADR-0010, requiere Mac);
   Desktop D1 (Tauri) = siguiente target confirmado
   (`../../planes/DECISIONES-DE-STACK.md`); SDUI y 120 Hz

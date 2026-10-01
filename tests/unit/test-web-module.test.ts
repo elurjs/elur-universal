@@ -96,6 +96,7 @@ function echoImpl(): WebModule & {
 
 beforeEach(() => {
     unregisterWebModule("elur.echo");
+    unregisterWebModule("elur.perm");
 });
 
 describe("ADR-0082 — def.fallback", () => {
@@ -211,6 +212,55 @@ describe("ADR-0082 — runtime web local", () => {
         const h = neg.handles["elur.echo"];
         if (!isModuleHandle(h)) return;
         await expect(h.invoke("ping")).rejects.toThrow(/JSON/);
+    });
+
+    // §10.2/ADR-0093 — el comando estándar lo atiende el bridge, no
+    // onCommand: el hook requestPermission del impl corre el flujo web.
+    it("permission.request enruta al hook del impl (no a onCommand)", async () => {
+        const permDef: NativeModuleDef = {
+            ...echoDef,
+            name: "elur.perm",
+            permissions: [{ id: "cam", required: true, web: "camera" }],
+        };
+        let onCmd = 0;
+        registerWebModule({
+            name: "elur.perm",
+            onCommand(_id, _c, _a, reply) {
+                onCmd++;
+                reply.err("unknown_command", "nunca");
+            },
+            requestPermission(id, reply) {
+                reply.ok(JSON.stringify({ granted: id === "cam" }));
+            },
+        });
+        const rt = createWebModuleRuntime();
+        const neg = await rt.negotiate({ optional: [permDef] });
+        const h = neg.handles["elur.perm"];
+        expect(isModuleHandle(h)).toBe(true);
+        if (!isModuleHandle(h)) return;
+        expect(await h.requestPermission("cam")).toBe(true);
+        expect(onCmd).toBe(0);   // el comando estándar no cae al impl
+        // id ajeno al def → la puerta JS rechaza antes del bridge.
+        await expect(h.requestPermission("mic"))
+            .rejects.toMatchObject({ code: "unknown_command" });
+    });
+
+    it("permission.request sin hook del impl → unavailable", async () => {
+        const permDef: NativeModuleDef = {
+            ...echoDef,
+            name: "elur.perm",
+            permissions: [{ id: "cam", required: true, web: "camera" }],
+        };
+        registerWebModule({
+            name: "elur.perm",
+            onCommand(_id, _c, _a, reply) { reply.ok("{}"); },
+        });
+        const rt = createWebModuleRuntime();
+        const neg = await rt.negotiate({ optional: [permDef] });
+        const h = neg.handles["elur.perm"];
+        if (!isModuleHandle(h)) return;
+        await expect(h.requestPermission("cam"))
+            .rejects.toMatchObject({ code: "unavailable" });
     });
 });
 

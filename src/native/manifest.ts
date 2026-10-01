@@ -9,9 +9,12 @@
 // v4: host objects por handles — `<obj>/create`, `<obj>/<método>` y
 // `release` con `handleId` como commands ordinarios; `release-all`
 // sobre MODULE_CTL y purge por época (spec §7, ADR-0079).
+// v5: `sharedMemory` declara sus campos en type-strings del DSL
+// (ADR-0092) y `permission.request` pasa a comando estándar de todo
+// módulo con `permissions` (spec §10.2, ADR-0093).
 
 /** Versión del ABI host ↔ módulo. */
-export const NATIVE_ABI_VERSION = 4;
+export const NATIVE_ABI_VERSION = 5;
 
 /** Capability que habilita regiones de memoria compartida (CESM). */
 export const SHARED_MEMORY_CAPABILITY = "elur.shared-memory";
@@ -21,6 +24,12 @@ export const SHARED_MEMORY_CAPABILITY = "elur.shared-memory";
  *  del host lo atiende internamente, nunca despacha a módulos de
  *  usuario. Cero glue nuevo por motor. */
 export const MODULE_CTL = "__elur_module_ctl";
+
+/** Comando estándar de petición de permiso (spec §10.2, ABI v5): todo
+ *  módulo con `permissions` lo responde — `{id}` → `{granted: bool}`.
+ *  El host ejecuta el flujo de su plataforma; nunca se auto-dispara
+ *  dentro de dispatch: la app decide cuándo llamarlo. */
+export const PERMISSION_REQUEST = "permission.request";
 
 /** Códigos de error canónicos host↔JS (v4.1 §6.2.5 + adiciones
  *  `module_not_found`/`session_reset` — modulos-nativos.md §10). */
@@ -40,17 +49,22 @@ export const PLATFORM_NAMES = [
     "android", "ios", "windows", "macos", "linux", "web",
 ];
 
-/** Declaración de una región CESM en el manifiesto (§6.4.11, ADR-0055).
- *  `ring` está reservado — no implementado aún (creación lanza
- *  InvalidArgument en el core nativo). */
-export type SharedRegionDecl = {
-    mode?: "plain" | "ring";
-    access?: "read" | "write" | "readWrite";
-    byteLength: number;
-    /** Solo regiones worklet-safe pueden proyectarse en mini-contextos
-     *  del hilo UI (§6.4.14). */
-    workletSafe?: boolean;
-};
+/** Declaración de una región CESM en el manifiesto (§6.4.11, ADR-0055)
+ *  — en type-strings del DSL desde ABI v5 (ADR-0092), una sola notación
+ *  en todo el def. Vocabulario de campos cerrado (fail-loud):
+ *
+ *    mode        unión literal ⊆ {'plain','ring'} — un literal único
+ *                fija el modo ("'plain'"); 'ring' está reservado y
+ *                declararlo rechaza (no implementado, ADR-0055).
+ *    access      unión literal ⊆ {'read','write','readWrite'}.
+ *    byteLength  requerido, "number" — el tamaño concreto lo fija el
+ *                host al crear la región (el decl es contrato, no
+ *                instancia: CESM se crea host-side y JS adjunta por
+ *                nombre).
+ *    workletSafe "boolean"["?"] — solo regiones worklet-safe se
+ *                proyectan en mini-contextos del hilo UI (§6.4.14).
+ */
+export type SharedRegionDecl = Record<string, string>;
 
 // Manifiesto del plugin (elur.plugin.json — §6.2.7, ADR-0077)
 // Artefacto GENERADO del def TS por `elur plugin manifest` — nunca

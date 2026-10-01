@@ -199,6 +199,22 @@ describe("generateTsApi — facade tipado", () => {
     it("eventos del módulo → on<Evento> tipado", () => {
         expect(ts).toContain("onShutter(cb: (data: unknown) => void)");
     });
+
+    it("permissions → requestPermission tipado (§10.2, ADR-0093)", () => {
+        const pdef = defineNativeModule({
+            ...cameraDef,
+            name: "elur.cam2",
+            permissions: [{
+                id: "camera", required: true,
+                android: "android.permission.CAMERA",
+            }],
+        });
+        const ts2 = generateTsApi(pdef);
+        expect(ts2).toContain("requestPermission(id: string): Promise<boolean>");
+        expect(ts2).toContain("this.h.requestPermission(id)");
+        // Sin permissions el helper no existe en el facade.
+        expect(ts).not.toContain("requestPermission");
+    });
 });
 
 describe("generateKotlinModule — esqueleto host", () => {
@@ -236,6 +252,29 @@ describe("generateKotlinModule — esqueleto host", () => {
         expect(kt).toContain("onEventSubscription");
         expect(kt).toContain("PlatformViewEmit");
         expect(kt).toContain('"preview" to {');
+    });
+
+    it("threading/timeoutMs del def → overrides del host (ADR-0094)", () => {
+        // takePhoto declara threading:"worker" + timeoutMs:8000
+        expect(kt).toContain('override fun threading(command: String): String');
+        expect(kt).toContain('"takePhoto" -> "worker"');
+        expect(kt).toContain('override fun timeoutMs(command: String): Long');
+        expect(kt).toContain('"takePhoto" -> 8000L');
+    });
+
+    it("permissions del def → mapa id→permiso Android (ADR-0093)", () => {
+        const pdef = defineNativeModule({
+            ...cameraDef,
+            name: "elur.cam2",
+            permissions: [
+                { id: "camera", required: true, android: "android.permission.CAMERA" },
+                { id: "mic", required: false },  // sin mapeo android → ausente del mapa
+            ],
+        });
+        const kt2 = generateKotlinModule(pdef, { pkg: "com.elurjs.camera" });
+        expect(kt2).toContain("override val permissions = mapOf(");
+        expect(kt2).toContain('"camera" to "android.permission.CAMERA"');
+        expect(kt2).not.toContain('"mic"');
     });
 });
 
@@ -309,6 +348,28 @@ describe("createModuleMock — módulo host-side conforme al def", () => {
             ok: () => { }, err: (c) => { code = c; },
         });
         expect(code).toBe("unknown_command");
+    });
+
+    it("permission.request: id declarado → granted; ajeno → unknown_command (§10.2)", () => {
+        const pdef = defineNativeModule({
+            ...cameraDef,
+            name: "elur.cam2",
+            permissions: [{ id: "camera", required: true }],
+        });
+        const m = createModuleMock(pdef);
+        const out: string[] = [];
+        const reply = {
+            ok: (j: string) => out.push("ok:" + j),
+            err: (c: string) => out.push("err:" + c),
+        };
+        m.onCommand(1, "permission.request", '{"id":"camera"}', reply);
+        expect(out[0]).toBe('ok:{"granted":true}');
+        m.onCommand(2, "permission.request", '{"id":"mic"}', reply);
+        expect(out[1]).toBe("err:unknown_command");
+        // Def sin permissions → el comando estándar no existe.
+        const m2 = createModuleMock(cameraDef);
+        m2.onCommand(3, "permission.request", '{"id":"camera"}', reply);
+        expect(out[2]).toBe("err:unknown_command");
     });
 });
 

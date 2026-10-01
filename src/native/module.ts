@@ -1,5 +1,5 @@
-// Primitivas del plugin SDK — §6.2 · NATIVE_ABI_VERSION 4
-// (ADR-0043/0051/0076/0079).
+// Primitivas del plugin SDK — §6.2 · NATIVE_ABI_VERSION 5
+// (ADR-0043/0051/0076/0079/0092/0093).
 // Contrato JS↔host:
 //   JS → host:   ElurBridge.callCommand(callId, module, command, argsJson)
 //                ElurBridge.cancelCommand(callId)          [opcional]
@@ -29,6 +29,7 @@
 import {
     MODULE_CTL,
     NATIVE_ABI_VERSION,
+    PERMISSION_REQUEST,
     PLATFORM_NAMES,
     SHARED_MEMORY_CAPABILITY,
 } from "./manifest";
@@ -41,7 +42,7 @@ import type {
 import { isSharedMarker, resolveSharedMarker } from "./sharedMemory";
 import { parseSpecType } from "./specType";
 
-export { NATIVE_ABI_VERSION, SHARED_MEMORY_CAPABILITY, MODULE_CTL };
+export { NATIVE_ABI_VERSION, SHARED_MEMORY_CAPABILITY, MODULE_CTL, PERMISSION_REQUEST };
 export {
     attachSharedRegion,
     disposeSharedRegions,
@@ -153,6 +154,71 @@ function checkCommandSpecs(
     }
 }
 
+/** Vocabulario cerrado de campos de una región CESM declarada
+ *  (ADR-0092): cada campo es una type-string del DSL que fija el
+ *  dominio admisible — un literal único pinna el valor. */
+const SHARED_REGION_FIELDS: Record<string, boolean> = {
+    mode: true, access: true, byteLength: true, workletSafe: true,
+};
+const REGION_MODES: Record<string, boolean> = { plain: true, ring: true };
+const REGION_ACCESS: Record<string, boolean> = {
+    read: true, write: true, readWrite: true,
+};
+
+function checkSharedRegionDecl(
+    name: string, region: string, d: Record<string, string> | undefined,
+): void {
+    const at = "[native] " + name + ".sharedMemory." + region;
+    if (!d || typeof d !== "object") {
+        throw new Error(at + " debe ser mapa campo→type-string (ADR-0092)");
+    }
+    for (const f in d) {
+        if (!SHARED_REGION_FIELDS[f]) {
+            throw new Error(at + "." + f + ": campo fuera del vocabulario");
+        }
+    }
+    if (typeof d.byteLength !== "string") {
+        throw new Error(at + " sin byteLength (type-string \"number\")");
+    }
+    checkTypeMap(name, "sharedMemory." + region, d);
+    const bl = parseSpecType(d.byteLength);
+    if (bl.kind !== "primitive" || bl.name !== "number" ||
+        bl.optional || bl.nullable) {
+        throw new Error(at + ".byteLength debe ser \"number\"");
+    }
+    if (d.mode !== undefined) {
+        const m = parseSpecType(d.mode);
+        if (m.kind !== "literal") {
+            throw new Error(at + ".mode debe ser unión literal ('plain'|'ring')");
+        }
+        for (const v of m.values) {
+            if (!REGION_MODES[v]) {
+                throw new Error(at + ".mode '" + v + "' fuera del vocabulario");
+            }
+            if (v === "ring") {
+                throw new Error(at + ".mode 'ring' reservado — sin implementar (ADR-0055)");
+            }
+        }
+    }
+    if (d.access !== undefined) {
+        const a = parseSpecType(d.access);
+        if (a.kind !== "literal") {
+            throw new Error(at + ".access debe ser unión literal (read|write|readWrite)");
+        }
+        for (const v of a.values) {
+            if (!REGION_ACCESS[v]) {
+                throw new Error(at + ".access '" + v + "' fuera del vocabulario");
+            }
+        }
+    }
+    if (d.workletSafe !== undefined) {
+        const w = parseSpecType(d.workletSafe);
+        if (w.kind !== "primitive" || w.name !== "boolean") {
+            throw new Error(at + ".workletSafe debe ser \"boolean\"");
+        }
+    }
+}
+
 /** Valida el manifiesto contra el ABI vigente. Fall-loud. */
 export function defineNativeModule(def: NativeModuleDef): NativeModuleDef {
     if (!def || typeof def !== "object") throw new Error("[native] def inválida");
@@ -206,13 +272,7 @@ export function defineNativeModule(def: NativeModuleDef): NativeModuleDef {
             );
         }
         for (const region in def.sharedMemory) {
-            const d = def.sharedMemory[region];
-            if (!d || typeof d.byteLength !== "number" || d.byteLength <= 0) {
-                throw new Error("[native] " + def.name + "." + region + " sin byteLength > 0");
-            }
-            if (d.mode === "ring") {
-                throw new Error("[native] " + def.name + "." + region + ": mode ring sin implementar (ADR-0055)");
-            }
+            checkSharedRegionDecl(def.name, region, def.sharedMemory[region]);
         }
     }
     if (def.types) {
@@ -316,6 +376,11 @@ export type ModuleHandle = {
      *  command `<object>/create`; la reply {handleId,…} se envuelve en
      *  HostObjectHandle. */
     createObject(object: string, args?: Record<string, unknown>): Promise<HostObjectHandle>;
+    /** Comando estándar `permission.request {id}` (spec §10.2, ABI v5):
+     *  dispara el flujo de permiso de la plataforma para un `id`
+     *  declarado en `def.permissions` → `granted`. Módulo sin
+     *  `permissions` o id no declarado → `unknown_command`. */
+    requestPermission(id: string): Promise<boolean>;
 };
 
 /** Entrada negociada: handle vivo o sentinel explícito — nunca null
@@ -406,6 +471,11 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
     }
 
     function invoke(def: NativeModuleDef, command: string, args?: Record<string, unknown>): Invocation {
+        // `permission.request` es comando estándar (§10.2): existe en
+        // todo módulo con `permissions` aunque no figure en `commands`.
+        if (command === PERMISSION_REQUEST) {
+            return permissionInvoke(def, args && args.id);
+        }
         if (!def.commands || !def.commands[command]) {
             const p = Promise.reject(
                 moduleError("unknown_command", "[native] " + def.name + "." + command + " no declarado"),
@@ -414,6 +484,29 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
             return p;
         }
         return invokeRaw(def.name, command, args);
+    }
+
+    /** `permission.request {id}` — el id debe estar declarado en
+     *  `def.permissions`; id ausente/ajeno → `unknown_command` sin
+     *  tocar el bridge (fail-loud como un comando no declarado). */
+    function permissionInvoke(def: NativeModuleDef, id: unknown): Invocation {
+        const perms = def.permissions;
+        let declared = false;
+        if (perms && typeof id === "string") {
+            for (const p of perms) {
+                if (p && p.id === id) { declared = true; break; }
+            }
+        }
+        if (!declared) {
+            const p = Promise.reject(moduleError(
+                "unknown_command",
+                "[native] " + def.name + "." + PERMISSION_REQUEST +
+                ": id '" + String(id) + "' no declarado en permissions",
+            )) as Invocation;
+            p.cancel = () => { };
+            return p;
+        }
+        return invokeRaw(def.name, PERMISSION_REQUEST, { id });
     }
 
     // ── Host objects por handle (ADR-0079 §7) ────────────────────────
@@ -635,6 +728,11 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
             def,
             invoke: (command, args) => invoke(def, command, args),
             createObject: (object, args) => createObject(def, object, args),
+            requestPermission: (id) =>
+                permissionInvoke(def, id).then((d) => {
+                    const r = d as { granted?: unknown } | null;
+                    return !!(r && r.granted === true);
+                }),
             on: (event, cb) => {
                 if (!def.events || !def.events[event]) {
                     throw moduleError(

@@ -442,4 +442,351 @@ class ModuleRegistryTest {
         assertEquals(1, m.sessionEnds)
         assertEquals(0, m.table.size)
     }
+
+    // ── permission.request estándar (ADR-0093 §10.2) ─────────────────
+
+    private class PermHarness(
+            requester: ((String, (Boolean) -> Unit) -> Boolean)? = null,
+    ) {
+        val sent = mutableListOf<Captured>()
+        val registry =
+                ModuleRegistry(
+                        postToJs = { h, p -> sent.add(Captured(h, p)) },
+                        permissionRequester = requester,
+                )
+        fun lastResult() =
+                sent
+                        .filter { it.handler == "__elur_module_result" }
+                        .map { JSONObject(it.payload) }
+                        .last()
+    }
+
+    private class PermModule : ElurModule {
+        override val name = "elur.m"
+        override val permissions = mapOf("perm-x" to "android.permission.X")
+        var commands = 0
+        override fun onCommand(
+                callId: Int,
+                command: String,
+                argsJson: String,
+                reply: ModuleReply,
+        ) {
+            commands++
+            reply.ok("{}")
+        }
+    }
+
+    @Test
+    fun `permission request concede via flujo del host sin tocar onCommand`() {
+        var grant: ((Boolean) -> Unit)? = null
+        val h = PermHarness { _, cont ->
+            grant = cont
+            true
+        }
+        val m = PermModule()
+        h.registry.register(m)
+        h.registry.dispatch(1, "elur.m", "permission.request", """{"id":"perm-x"}""")
+        grant!!(true)
+        val r = h.lastResult()
+        assertTrue(r.getBoolean("ok"))
+        assertTrue(r.getJSONObject("data").getBoolean("granted"))
+        assertEquals(0, m.commands) // el comando estándar no cae al módulo
+    }
+
+    @Test
+    fun `permission request con id no declarado → unknown_command`() {
+        val h = PermHarness { _, _ -> true }
+        h.registry.register(PermModule())
+        h.registry.dispatch(2, "elur.m", "permission.request", """{"id":"ghost"}""")
+        val e = h.lastResult().getJSONObject("error")
+        assertEquals("unknown_command", e.getString("code"))
+    }
+
+    @Test
+    fun `permission request sin flujo de host → unavailable`() {
+        val h = PermHarness() // permissionRequester = null
+        h.registry.register(PermModule())
+        h.registry.dispatch(3, "elur.m", "permission.request", """{"id":"perm-x"}""")
+        val e = h.lastResult().getJSONObject("error")
+        assertEquals("unavailable", e.getString("code"))
+    }
+
+    @Test
+    fun `permission request con requester que no arranca → unavailable`() {
+        val h = PermHarness { _, _ -> false }
+        h.registry.register(PermModule())
+        h.registry.dispatch(4, "elur.m", "permission.request", """{"id":"perm-x"}""")
+        val e = h.lastResult().getJSONObject("error")
+        assertEquals("unavailable", e.getString("code"))
+    }
+
+    // ── Colas worker + timeoutMs (ADR-0094 §12) ──────────────────────
+
+    private class QueuedModule : ElurModule {
+        override val name = "elur.q"
+        val threads = HashMap<String, String>()
+        override fun threading(command: String) = if (command == "heavy") "worker" else "main"
+        override fun onCommand(
+                callId: Int,
+                command: String,
+                argsJson: String,
+                reply: ModuleReply,
+        ) {
+            threads[command] = Thread.currentThread().name
+            reply.ok("{}")
+        }
+    }
+
+    @Test
+    fun `command worker corre en el executor y main en el caller`() {
+        val m = QueuedModule()
+        val reg =
+                ModuleRegistry(
+                        postToJs = { _, _ -> },
+                        // Executor que corre el Runnable en un hilo
+                        // marcado y bloquea al caller hasta terminar —
+                        // prueba el routing sin asincronía real.
+                        workerExecutor =
+                                java.util.concurrent.Executor { r ->
+                                    Thread(r, "elur-test-worker").also {
+                                        it.start()
+                                        it.join(2000)
+                                    }
+                                },
+                )
+        reg.register(m)
+        reg.dispatch(1, "elur.q", "heavy", "{}")
+        reg.dispatch(2, "elur.q", "lite", "{}")
+        assertEquals("elur-test-worker", m.threads["heavy"])
+        assertTrue(m.threads["lite"] != "elur-test-worker")
+    }
+
+    @Test
+    fun `timeoutMs expira responde timeout y cancela el command`() {
+        val posts = mutableListOf<String>()
+        var fire: (() -> Unit)? = null
+        val h =
+                ModuleRegistry(
+                        postToJs = { _, p -> posts.add(p) },
+                        timeoutScheduler = { _, action -> fire = action },
+                )
+        var cancelled = -1
+        val m =
+                object : ElurModule {
+                    override val name = "elur.m"
+                    override fun timeoutMs(command: String) = if (command == "slow") 50L else 0L
+                    override fun onCommand(
+                            callId: Int,
+                            command: String,
+                            argsJson: String,
+                            reply: ModuleReply,
+                    ) {} // nunca responde
+                    override fun onCancel(callId: Int) {
+                        cancelled = callId
+                    }
+                }
+        h.register(m)
+        h.dispatch(7, "elur.m", "slow", "{}")
+        fire!!()
+        assertTrue(posts.last().contains("\"timeout\""))
+        assertEquals(7, cancelled)
+    }
+
+    @Test
+    fun `reply tardía tras timeout se descarta`() {
+        val posts = mutableListOf<String>()
+        var fire: (() -> Unit)? = null
+        var captured: ModuleReply? = null
+        val h =
+                ModuleRegistry(
+                        postToJs = { _, p -> posts.add(p) },
+                        timeoutScheduler = { _, action -> fire = action },
+                )
+        h.register(
+                object : ElurModule {
+                    override val name = "elur.m"
+                    override fun timeoutMs(command: String) = 10L
+                    override fun onCommand(
+                            callId: Int,
+                            command: String,
+                            argsJson: String,
+                            reply: ModuleReply,
+                    ) {
+                        captured = reply
+                    }
+                }
+        )
+        h.dispatch(8, "elur.m", "slow", "{}")
+        fire!!()
+        captured!!.ok("{}")
+        assertEquals(1, posts.size) // solo el timeout — la tardía no viaja
+    }
+
+    @Test
+    fun `doble reply del módulo se descarta (reply-once en el host)`() {
+        val posts = mutableListOf<String>()
+        val h = ModuleRegistry(postToJs = { _, p -> posts.add(p) })
+        h.register(
+                object : ElurModule {
+                    override val name = "elur.m"
+                    override fun onCommand(
+                            callId: Int,
+                            command: String,
+                            argsJson: String,
+                            reply: ModuleReply,
+                    ) {
+                        reply.ok("{}")
+                        reply.ok("{\"extra\":1}") // segunda reply — no viaja
+                    }
+                }
+        )
+        h.dispatch(9, "elur.m", "go", "{}")
+        assertEquals(1, posts.size)
+    }
+
+    // ── Carril TCK-módulos (ADR-0095 §18) ────────────────────────────
+
+    private fun tckHarness(): Harness {
+        val h = Harness()
+        h.registry.register(ElurTckModule())
+        return h
+    }
+
+    @Test
+    fun `tck echo round-trip por el wire`() {
+        val h = tckHarness()
+        h.registry.dispatch(1, "elur.tck", "echo", """{"msg":"tck"}""")
+        val r = h.lastResult()
+        assertTrue(r.getBoolean("ok"))
+        assertEquals("tck", r.getJSONObject("data").getString("pong"))
+    }
+
+    @Test
+    fun `tck fail propaga el código canónico pedido`() {
+        val h = tckHarness()
+        h.registry.dispatch(1, "elur.tck", "fail", """{"code":"unavailable"}""")
+        assertEquals("unavailable", h.lastResult().getJSONObject("error").getString("code"))
+    }
+
+    @Test
+    fun `tck slow corre en worker y cancel lo responde cancelled descartado`() {
+        val posts = mutableListOf<String>()
+        val threads = mutableListOf<String>()
+        val h =
+                ModuleRegistry(
+                        postToJs = { _, p -> posts.add(p) },
+                        workerExecutor =
+                                java.util.concurrent.Executor { r ->
+                                    Thread(
+                                                    {
+                                                        threads.add(Thread.currentThread().name)
+                                                        r.run()
+                                                    },
+                                                    "elur-tck-worker",
+                                            )
+                                            .also {
+                                                it.start()
+                                                it.join(2000)
+                                            }
+                                },
+                )
+        h.register(ElurTckModule())
+        h.dispatch(1, "elur.tck", "slow", "{}")
+        assertEquals(listOf("elur-tck-worker"), threads) // §12: la cola la declara el comando
+        h.cancel(1)
+        // onCancel respondió cancelled, pero callId ya estaba consumido
+        // — la reply no viaja (la cancelación ya rechazó en JS).
+        assertEquals(0, posts.size)
+    }
+
+    @Test
+    fun `tck eventos gated por suscripción y frame por carril coalesced`() {
+        val h = tckHarness()
+        h.registry.dispatch(1, ModuleRegistry.CTL_MODULE, "handshake", "{}")
+        h.registry.dispatch(2, "elur.tck", "emitTick", """{"v":1}""")
+        assertTrue(h.events().isEmpty()) // sin suscriptor → gate cerrado
+        h.registry.dispatch(
+                3,
+                ModuleRegistry.CTL_MODULE,
+                "subscribe",
+                """{"module":"elur.tck","event":"tick","sessionId":1}"""
+        )
+        h.registry.dispatch(4, "elur.tck", "emitTick", """{"v":1}""")
+        h.registry.dispatch(
+                5,
+                ModuleRegistry.CTL_MODULE,
+                "subscribe",
+                """{"module":"elur.tck","event":"frame","sessionId":1}"""
+        )
+        h.registry.dispatch(6, "elur.tck", "emitFrame", """{"v":2}""")
+        val evs = h.events()
+        assertEquals(2, evs.size)
+        assertEquals("tick", evs[0].getString("event"))
+        assertEquals(1.0, evs[0].getJSONObject("data").getDouble("v"), 0.001)
+        assertEquals("frame", evs[1].getString("event"))
+        assertEquals("elur.tck:frame", h.coalesced()[0].coalesceKey)
+    }
+
+    @Test
+    fun `tck host object probe crea invoca y libera`() {
+        val h = tckHarness()
+        h.registry.dispatch(1, "elur.tck", "probe/create", "{}")
+        val d = h.lastResult().getJSONObject("data")
+        val hid = d.getString("handleId")
+        assertEquals(0, d.getInt("n"))
+        h.registry.dispatch(2, "elur.tck", "probe/bump", """{"handleId":"$hid"}""")
+        assertEquals(1, h.lastResult().getJSONObject("data").getInt("n"))
+        h.registry.dispatch(3, "elur.tck", "release", """{"handleId":"$hid"}""")
+        h.registry.dispatch(4, "elur.tck", "probe/bump", """{"handleId":"$hid"}""")
+        assertEquals("unavailable", h.lastResult().getJSONObject("error").getString("code"))
+    }
+
+    @Test
+    fun `tck handshake purga handles y responde session_reset al slow en vuelo`() {
+        val posts = mutableListOf<String>()
+        val h =
+                ModuleRegistry(
+                        postToJs = { _, p -> posts.add(p) },
+                        workerExecutor =
+                                java.util.concurrent.Executor { r ->
+                                    Thread(r, "elur-tck-worker").also {
+                                        it.start()
+                                        it.join(2000)
+                                    }
+                                },
+                )
+        h.register(ElurTckModule())
+        h.dispatch(1, "elur.tck", "slow", "{}")
+        h.dispatch(2, ModuleRegistry.CTL_MODULE, "handshake", "{}")
+        // onSessionEnd respondió session_reset al pending antes del ok
+        // del handshake — dos results: el reset y el hello.
+        val results = posts.map { JSONObject(it) }
+        val slow = results.find { it.optInt("callId") == 1 }
+        assertEquals("session_reset", slow!!.getJSONObject("error").getString("code"))
+        assertEquals(1, results.last().getJSONObject("data").getInt("sessionId"))
+        // probe del epoch viejo muerto
+        h.dispatch(3, "elur.tck", "probe/create", "{}")
+        val hid = JSONObject(posts.last()).getJSONObject("data").getString("handleId")
+        h.dispatch(4, ModuleRegistry.CTL_MODULE, "handshake", "{}")
+        h.dispatch(5, "elur.tck", "probe/bump", """{"handleId":"$hid"}""")
+        assertEquals(
+                "unavailable",
+                JSONObject(posts.last()).getJSONObject("error").getString("code")
+        )
+    }
+
+    @Test
+    fun `tck permission request via flujo del host`() {
+        var grant: ((Boolean) -> Unit)? = null
+        val h = PermHarness { _, cont ->
+            grant = cont
+            true
+        }
+        h.registry.register(ElurTckModule())
+        h.registry.dispatch(1, "elur.tck", "permission.request", """{"id":"tck-perm"}""")
+        grant!!(true)
+        assertTrue(h.lastResult().getJSONObject("data").getBoolean("granted"))
+        h.registry.dispatch(2, "elur.tck", "permission.request", """{"id":"ghost"}""")
+        assertEquals("unknown_command", h.lastResult().getJSONObject("error").getString("code"))
+    }
 }

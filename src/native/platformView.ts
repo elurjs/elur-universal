@@ -1,4 +1,4 @@
-// Platform Views por contrato — spec §13 · NATIVE_ABI_VERSION 4
+// Platform Views por contrato — spec §13 · NATIVE_ABI_VERSION 5
 // (ADR-0080).
 //
 // `<platform-view>` en ui`` sigue emitiendo el nodo ad-hoc; esta

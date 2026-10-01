@@ -28,7 +28,7 @@ var cameraDef = {
         },
     },
     platformViews: { preview: { props: { torch: "boolean" } } },
-    sharedMemory: { frame: { byteLength: 4096, mode: "plain" } },
+    sharedMemory: { frame: { byteLength: "number", mode: "'plain'" } },
 };
 
 // generación — exports espejan el def, ordenados
