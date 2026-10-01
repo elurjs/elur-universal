@@ -227,7 +227,8 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   + codec binario opt-in `elur.binary-codec` sobre rings CESM +
   `elur dev --json` NDJSON (ADR-0106), y el carril del v5 §9.2: perfil
   L1 de layout + oráculo Yoga host-side contra el engine vendored
-  (19/19, ADR-0107), semántica a11y como op dedicada `update-semantics`
+  (19/19, ADR-0107; vendored bumped a 3.2.1 por ADR-0110 — corpus
+  intacto), semántica a11y como op dedicada `update-semantics`
   con TCK T4 (ADR-0108, DL_ABI 9) y protocolo composition-safe de
   text input con evento `composition` + deferral de `value` en ambos
   backends (ADR-0109).

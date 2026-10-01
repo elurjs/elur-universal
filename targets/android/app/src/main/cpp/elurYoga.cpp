@@ -58,7 +58,8 @@ JNIEnv *getEnv(bool &attached) {
 // MeasureFunc de hojas → Kotlin measureNode(id, w, wMode, h, hMode) → long
 // (width<<32 | height en bits de int). Corre en el hilo JS durante
 // calculateLayout — view.measure() no exige UI thread.
-YGSize measureLeaf(YGNodeRef node, float w, YGMeasureMode wMode, float h,
+// Yoga 3.x (ADR-0110): el callback recibe YGNodeConstRef.
+YGSize measureLeaf(YGNodeConstRef node, float w, YGMeasureMode wMode, float h,
                    YGMeasureMode hMode) {
   if (!g_renderer || !g_measureMid)
     return {0, 0};
@@ -182,8 +183,14 @@ void yogaInit(JavaVM *jvm, jobject renderer) {
   if (attached)
     g_jvm->DetachCurrentThread();
 
-  if (!g_config)
+  if (!g_config) {
     g_config = YGConfigNew();
+    // ADR-0110 / decisión de stack §1: errata None explícita — Yoga 3.2
+    // default ya es W3C-conforme (main activaba MinSizeUndefinedInsteadOfAuto
+    // |FlexFirstPassUsesRunningTotals); fijarlo explícito blinda el contrato
+    // si el default upstream cambia.
+    YGConfigSetErrata(g_config, YGErrataNone);
+  }
 }
 
 void yogaReset() {

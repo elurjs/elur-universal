@@ -6,9 +6,10 @@ Estado: implementado — 2026-10-01.
 
 El v5 §9.2 paso 6 pide: perfil L1 explícito, Yoga pineado, corpus de
 casos, comparación contra oráculo con valores medidos. Yoga en Android
-es **vendored 2.0.1** (`targets/android/app/src/main/cpp/yoga/`) —
+es **vendored** (`targets/android/app/src/main/cpp/yoga/`) —
 compilado con `YGConfigNew()` sin `useWebDefaults`, lo que diverge del
-default CSS en puntos medibles.
+default CSS en puntos medibles. (Al escribir: 2.0.1; bumped a 3.2.1
+por ADR-0110 con el corpus intacto — 19/19 sin cambiar un expect.)
 
 ## Decisión
 
@@ -47,9 +48,10 @@ divergir del binario en producción. El runner `cli/layout-oracle.mjs`:
 
 ### Pin
 
-`yogacore` = `targets/android/app/src/main/cpp/yoga/` — Yoga **2.0.1**
-vendored (C++17). Bump = ADR + re-run del oráculo — el corpus es la
-red de detección de divergencia.
+`yogacore` = `targets/android/app/src/main/cpp/yoga/` — Yoga **3.2.1**
+vendored (C++20; era 2.0.1 al crear este ADR — bump ADR-0110). Bump
+futuro = ADR + re-run del oráculo — el corpus es la red de detección
+de divergencia.
 
 ## Alternativas descartadas
 

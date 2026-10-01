@@ -113,3 +113,4 @@ maestro §A.3.1.
 | ADR-0107 | Perfil de layout L1 + oráculo Yoga host-side contra el engine vendored | Implementado |
 | ADR-0108 | Semántica de accesibilidad como op `update-semantics` (DL_ABI 9, TCK T4) | Implementado |
 | ADR-0109 | Protocolo composition-safe de text input + evento `composition` (EVENT_CONTRACT 2) | Implementado |
+| ADR-0110 | Yoga vendored 2.0.1 → 3.2.1 (C++20, `Errata::None` explícito, corpus intacto) | Implementado |

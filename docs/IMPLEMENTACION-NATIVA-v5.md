@@ -161,7 +161,8 @@ binario solo a llamadas binarias). IEEE-754 completo sin DataView
 - Divergencia normativa vs CSS: **`flexShrink` default = 0** (Yoga sin
   `useWebDefaults` — sin shrink implícito); `%` de margin/padding se
   resuelven contra el content-box del padre (igual que CSS real).
-- Oráculo: `native/layout-oracle/` compila el **Yoga vendored** (2.0.1)
+- Oráculo: `native/layout-oracle/` compila el **Yoga vendored**
+  (**3.2.1** — bump desde 2.0.1 por ADR-0110, corpus intacto 19/19)
   host-side — no un npm paralelo; `cli/layout-oracle.mjs` corre el
   corpus `tests/layout/corpus/` y compara rects (±0.5pt).
   **19/19 verde.**
@@ -244,12 +245,13 @@ cobertura; "diferida" = decisión tomada con criterio de reactivación.
   backpressure por frame) se valida con el primer módulo consumidor.
 - Codec binario: implementado; adopción práctica espera módulos con
   overhead de JSON medible.
-- Layout fuera de L1: grid, sticky, aspectRatio×min/max — no
-  certificados (fuera del corpus).
-- **Bump Yoga 2.0.1 → 3.2.x** (decisión de stack §1, v5 §9.2 paso 6):
-  pendiente con trigger nombrado — ADR propio + adaptación de
-  `elurYoga.cpp` (C++20, `YGNodeConstRef`) + `Errata::None` explícito +
-  re-validación del corpus (el oráculo es la red de detección).
+- Layout fuera de L1: grid, sticky — no certificados (fuera del
+  corpus); `boxSizing`/`static`/`contents` existen en Yoga 3.2.1 pero
+  no se adoptaron en el wrapper (ADR-0110).
+- ~~Bump Yoga 2.0.1 → 3.2.x~~ **hecho** (ADR-0110): vendored 3.2.1,
+  C++20, `Errata::None` explícito, corpus 19/19 sin cambiar expects.
+  Diferido dentro del bump: `PointScaleFactor` (pipeline sigue en px
+  físicos) y eliminar el mini-flex de ElurListView (U12).
 - `state` a11y estructurado (checked/selected/disabled dict) y `hint`
   — vocabulario propio pendiente (ADR-0108 §diferidos).
 - SDUI y 120 Hz — fuera de scope explícito.

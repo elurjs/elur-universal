@@ -189,6 +189,8 @@ static void dump(YGNodeRef n) {
 int main() {
   g_cfg = YGConfigNew();
   YGConfigSetPointScaleFactor(g_cfg, 0.f); // sin rounding a px — raw
+  YGConfigSetErrata(g_cfg, YGErrataNone);  // explícita — mismo contrato
+                                           // que el bridge (ADR-0110)
   char line[8192];
   while (std::fgets(line, sizeof(line), stdin)) {
     std::istringstream ss(line);

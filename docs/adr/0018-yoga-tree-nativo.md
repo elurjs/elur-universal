@@ -16,8 +16,9 @@ visibility hidden) — no sirve para uso nativo.
 
 ## Decisión
 
-- **yogacore vendored**: `cpp/yoga/` = yoga 2.0.1 fuente (misma versión
-  que el aar que reemplaza; 336K, ~12 .cpp) compilada estática en ambos
+- **yogacore vendored**: `cpp/yoga/` = yoga fuente compilada estática
+  en ambos (vendored era 2.0.1 al escribir este ADR; actualizado a
+  3.2.1 por ADR-0110)
   bridges.
 - **`elurYoga.{h,cpp}`** (engine-agnostic): `id → {YGNodeRef, type}`.
   Los bridges observan el stream de ops en `flushOps` (`yogaObserveOp*`

@@ -24,12 +24,14 @@ target_compile_definitions(quickjs PRIVATE _GNU_SOURCE)
 # El runtime embebido no usa std/os modules
 target_compile_definitions(quickjs PRIVATE QJS_DISABLE_DEBUGGER)
 
-# yogacore vendored (yoga 2.0.1) — árbol de layout único en C++ (P1-TREE)
-file(GLOB YOGA_SOURCES yoga/*.cpp yoga/event/*.cpp)
+# yogacore vendored (yoga 3.2.1 — ADR-0110) — árbol de layout único en
+# C++ (P1-TREE). 3.x reorganiza las fuentes en subdirs (algorithm/, node/…)
+# y exige C++20 (enums/YogaEnums.h usa concepts + <bit>).
+file(GLOB_RECURSE YOGA_SOURCES yoga/*.cpp)
 add_library(yogacore STATIC ${YOGA_SOURCES})
 target_include_directories(yogacore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(yogacore PRIVATE -fexceptions -frtti)
-set_target_properties(yogacore PROPERTIES CXX_STANDARD 17)
+set_target_properties(yogacore PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 
 # CESM (ADR-0055): core engine-agnostic + adapters en framework/native/cesm —
 # header-only, compartido por todos los hosts nativos; Android solo lo consume.
