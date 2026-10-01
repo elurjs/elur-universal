@@ -261,6 +261,12 @@ class MainActivity : Activity() {
         val stateModule = ElurStateModule(savedInstanceState?.getString(KEY_NAV_SNAPSHOT))
         this.stateModule = stateModule
         renderer.registerModule(stateModule)
+        // ADR-0095: el módulo de contrato solo se registra para assets
+        // elurTck* — los carriles de verificación lo negocian como
+        // required; en la app normal no aparece en el handshake.
+        if (appAsset.startsWith("elurTck")) {
+            renderer.registerModule(ElurTckModule())
+        }
         // ADR-0076: el registro sigue siendo explícito del host, pero
         // ya no es mudo — el handshake de __elur_module_ctl publica esta
         // lista y services.modules.required la verifica en el mount.

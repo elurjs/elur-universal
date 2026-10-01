@@ -46,10 +46,20 @@ observar la entrega sin timers (los engines embebidos no exponen
 
 ## Consecuencias
 
-- El carril corre en 3 lanes: vitest (`test-module-tck`), parity
-  (`tests/parity/module-tck.js` — QuickJS + Hermes) y JVM
-  (`ModuleRegistryTest` — 7 casos TCK). On-device queda registrar
-  `ElurTckModule` y correr `runModuleTck` contra el runtime real.
+- El carril corre en 4 lanes: vitest (`test-module-tck`), parity
+  (`tests/parity/module-tck.js` — QuickJS + Hermes, en CI), JVM
+  (`ModuleRegistryTest` — 7 casos TCK) y **on-device**: la entrada
+  `tests/tck/modules.ts` se bunda como `elurTckModules.js`
+  (`bun run gen:tck-modules`), corre `runModuleTck(host.modules)`
+  contra el bridge real y reporta `[tck] … PASS|FAIL` + `TCK-END` por
+  logcat. `MainActivity` registra `ElurTckModule` solo cuando el
+  `appAsset` es `elurTck*` — en la app normal no aparece en el
+  handshake. Push + start:
+  `adb push generated/elurTckModules.js /data/local/tmp/` +
+  `am start -e appAsset elurTckModules.js -e engine quickjs|hermes`.
+- En engines locales sin `ElurBridge` el carril reporta FAIL (el host
+  no es module-capable) — ese es su trabajo; el runner
+  `bun run test:tck-modules` lo muestra.
 - Un host nuevo es *module-capable* cuando `runModuleTck` reporta
   `ok:true` — certificación ejecutable, no checklist manual.
 - `TckReport.hello` expone el descriptor del handshake para el reporte.

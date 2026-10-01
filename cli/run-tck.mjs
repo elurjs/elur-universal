@@ -24,9 +24,17 @@ const HERMESC = process.env.HERMESC_BIN
     ?? [join(root, "../hermes/build/bin/hermesc"),
     join(root, "node_modules/hermes-compiler/hermesc/linux64-bin/hermesc")].find(existsSync);
 
-const src = join(GEN, "elurTck.js");
+// --bundle <name> elige el carril (default elurTck de sesión;
+// elurTckModules = carril TCK-módulos ADR-0095 — en local sin
+// ElurBridge el negotiate required falla: es la respuesta correcta,
+// el carril certifica el host on-device).
+const bundle = args.includes("--bundle")
+    ? args[args.indexOf("--bundle") + 1]
+    : "elurTck";
+
+const src = join(GEN, `${bundle}.js`);
 if (!existsSync(src)) {
-    console.error("[tck] generated/elurTck.js no existe — correr `bun run gen:tck`");
+    console.error(`[tck] generated/${bundle}.js no existe — correr \`bun run gen:tck\``);
     process.exit(1);
 }
 
@@ -43,9 +51,9 @@ if (engineFlag === "all" || engineFlag === "hermes") {
         console.error("[tck] hermes/hermesc no encontrados (HERMES_BIN/HERMESC_BIN)");
         if (engineFlag === "hermes") process.exit(1);
     } else {
-        const es5 = join(GEN, "elurTck.es5.js");
+        const es5 = join(GEN, `${bundle}.es5.js`);
         if (!existsSync(es5)) {
-            console.error("[tck] falta elurTck.es5.js — correr `bun run gen:tck`");
+            console.error(`[tck] falta ${bundle}.es5.js — correr \`bun run gen:tck\``);
             process.exit(1);
         }
         const tmp = join(tmpdir(), "elur-tck-hermes");
@@ -53,7 +61,7 @@ if (engineFlag === "all" || engineFlag === "hermes") {
         lanes.push({
             name: "hermes",
             run: () => {
-                const hbc = join(tmp, "elurTck.hbc");
+                const hbc = join(tmp, `${bundle}.hbc`);
                 execFileSync(HERMESC, ["-emit-binary", "-O", "-out", hbc, es5],
                     { encoding: "utf8" });
                 return spawnSync(HERMES, [hbc], { encoding: "utf8" });
