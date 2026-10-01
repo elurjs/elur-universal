@@ -16,7 +16,7 @@ import { writeFileSync, readFileSync, mkdirSync, rmSync } from "node:fs";
 import { resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { injectWorkletSrc } from "./gen-worklet-src.mjs";
-import { platformDefines, platformResolvePlugin } from "./platform-plugin.mjs";
+import { platformDefines, platformResolvePlugin } from "./platform-plugin.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");

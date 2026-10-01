@@ -1,7 +1,7 @@
 // mountApp — composition root único (ADR-0101).
 //
 // En bundles de plataforma este archivo NO se emite: el resolver de
-// cli/platform-plugin.mjs redirige `import "./mount"` (o el subpath
+// cli/platform-plugin.ts redirige `import "./mount"` (o el subpath
 // `@elurjs/universal/app/mount`) al sibling `mount.<plataforma>.ts`
 // antes de leer este — la impl correcta entra al grafo y la ajena no.
 //

@@ -208,11 +208,20 @@ gestionados (cli/gen-host-integration.mjs); `elur create` scaffold +
   sourceSets de paquetes gestionados (ADR-0102/0103,
   `cli/gen-host-integration.mjs`) y `elur create`/`elur doctor`
   (ADR-0103) — detalle completo del toolchain en
-  `propuestas/toolchain-y-distribucion.md`.
+  `propuestas/toolchain-y-distribucion.md`. Además, toolchain de
+  release implementado (ADR-0104): `elur.app.json` consumido por el
+  build (applicationId/version/scheme/engine), `signingConfigs.release`
+  por `keystore/release.properties` o env + `--aab`, `--splits` por ABI
+  + keep-rules R8 generadas del grafo de plugins, linker flag 16 KB en
+  los `.so` del repo + verificación ELF en `elur doctor`, motor Hermes
+  publicable como AAR local (`:engines:hermesvm` → `elur engines` →
+  `dist/maven`), `elur dev` (watch → rebuild → assets al canal dev
+  `/data/local/tmp`) y `elur plugin create`/`add` (scaffold +
+  instalación en consumidor).
   Abiertos por decisión, no por deuda: CESM `mode:"ring"`
-  (ADR-0096, deferral con semántica fijada) y
-  `plugin create`/`add`/debugger/codec binario (ADR-0097, sin
-  ecosistema que los justifique).
+  (ADR-0096, deferral con semántica fijada) y debugger
+  interactivo/codec binario (ADR-0097 — `create`/`add` ya se
+  implementaron por ADR-0104).
 - **Residuales no bloqueantes**: firma de publicación real (del
   publisher, R7.1); publicación externa de paquetes
   npm/AAR (`deuda/i18n-libreria-separada.md` §residual);

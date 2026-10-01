@@ -1,6 +1,8 @@
 # ADR-0097 — Tooling de plugins diferido: `create`, `add`, debugger, codec binario
 
-Estado: aceptado (diferido) — 2026-09-30
+Estado: parcialmente superado por ADR-0104 — `create`/`add`
+implementados; debugger interactivo y codec binario siguen diferidos
+con los criterios de abajo. 2026-09-30 (rev. 2026-10)
 
 ## Contexto
 

@@ -222,7 +222,7 @@ describe("generateKotlinModule — esqueleto host", () => {
 
     it("clase ElurModule con nombre del def", () => {
         expect(kt).toContain("package com.elurjs.camera");
-        expect(kt).toContain("class ElurElurCameraModule : ElurModule, ElurEventSource, ElurPlatformViewSource");
+        expect(kt).toContain("class ElurElurCameraModule(context: Context) : ElurModule, ElurEventSource, ElurPlatformViewSource");
         expect(kt).toContain('override val name = "elur.camera"');
     });
 

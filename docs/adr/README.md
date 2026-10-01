@@ -100,10 +100,11 @@ maestro §A.3.1.
 | ADR-0094 | Dispatch `worker`/`any` y `timeoutMs` en ModuleRegistry | Aceptado (implementado) |
 | ADR-0095 | Carril TCK-módulos (`elur.tck` + `runModuleTck`) | Aceptado (implementado) |
 | ADR-0096 | CESM `mode: "ring"`: deferral con semántica fijada | Aceptado (diferido) |
-| ADR-0097 | Tooling de plugins diferido: `create`, `add`, debugger, codec binario | Aceptado (diferido) |
+| ADR-0097 | Tooling de plugins diferido: `create`, `add`, debugger, codec binario | Parcialmente superado (ADR-0104): `create`/`add` implementados; debugger y codec siguen diferidos |
 | ADR-0098 | `moduleAbi` declarado por el host en el handshake | Aceptado (implementado) |
 | ADR-0099 | Resolución ambient de módulos (facades estilo RN) | Aceptado (implementado) |
 | ADR-0100 | Auto-declaración de módulos por import (`declareModule`) | Aceptado (implementado) |
 | ADR-0101 | Resolución por plataforma en build + `Platform` + `mountApp` | Implementado |
 | ADR-0102 | Merge de permisos `plugin.json` → `AndroidManifest` en build | Implementado |
 | ADR-0103 | Registrant de módulos generado + ownership híbrido del proyecto nativo | Implementado |
+| ADR-0104 | Toolchain de release: signing, AAB, splits, keep-rules, 16 KB, motores AAR, `elur dev`, `plugin create/add` | Implementado |

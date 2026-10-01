@@ -9,6 +9,9 @@
 //   elur plugin sync     <dir...>
 //   elur plugin codegen  <defFile.ts> --lang ts|kotlin [--export NAME]
 //        [--pkg kotlin.pkg] [--out <file>]
+//   elur plugin create   <dir> --name @scope/pkg --module <mod>
+//        [--class <FQN>] [--platforms android,web]
+//   elur plugin add      <pkg>        — instala + integra al host
 //
 // manifest — escribe elur.plugin.json junto al def (o --out).
 // check    — regenera y compara con el manifest existente: drift → exit 1.
@@ -19,22 +22,33 @@
 //            def, a stdout o --out. Los mocks NO se generan: son
 //            createModuleMock(def) en runtime — derivados del def, sin
 //            artefacto que derivar.
+// create   — scaffold de paquete plugin (ADR-0097/0103): src/index.ts
+//            con def+declareModule, android/ con esqueleto Kotlin del
+//            codegen, elur.plugin.json ya en sync con bindings,
+//            index.web.ts sibling, package.json (sideEffects:true).
+// add      — bun add + re-corre la integración de host (registrant,
+//            permisos, sourceSets) — el equivalente al autolinking.
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirnameCli = dirname(fileURLToPath(import.meta.url));
 import {
     checkDuplicateCapabilities,
     checkPluginManifestShape,
     defToPluginManifest,
     verifyPluginManifest,
 } from "../src/native/pluginManifest";
+import { NATIVE_ABI_VERSION } from "../src/native/module";
 import {
     generateKotlinModule,
     generateTsApi,
 } from "../src/native/codegen";
 
 const args = process.argv.slice(2);
-const cmd = args[0];           // manifest | check | sync | codegen
+const cmd = args[0];           // manifest | check | sync | codegen | create | add
 const positional = args.slice(1).filter((a) => !a.startsWith("--"));
 
 function opt(name) {
@@ -42,14 +56,18 @@ function opt(name) {
     return i >= 0 ? args[i + 1] : undefined;
 }
 
-if (cmd !== "manifest" && cmd !== "check" && cmd !== "sync" && cmd !== "codegen") {
+const KNOWN = ["manifest", "check", "sync", "codegen", "create", "add"];
+if (!KNOWN.includes(cmd)) {
     console.error(
         "uso: elur plugin manifest <defFile.ts> [--export NAME] " +
         "[--pkg @scope/name] [--web entry] [--out elur.plugin.json]\n" +
         "     elur plugin check <defFile.ts> [--export NAME] [--manifest file]\n" +
         "     elur plugin sync <dir...>\n" +
         "     elur plugin codegen <defFile.ts> --lang ts|kotlin " +
-        "[--export NAME] [--pkg kotlin.pkg] [--out file]",
+        "[--export NAME] [--pkg kotlin.pkg] [--out file]\n" +
+        "     elur plugin create <dir> --name @scope/pkg --module <mod> " +
+        "[--class FQN] [--platforms android,web]\n" +
+        "     elur plugin add <pkg>   (bun add + integración de host)",
     );
     process.exit(1);
 }
@@ -297,7 +315,154 @@ async function cmdCodegen() {
     }
 }
 
+const pascal = (s) =>
+    s.split(/[^a-zA-Z0-9]+|(?=[A-Z])/).filter(Boolean)
+        .map((w) => w[0].toUpperCase() + w.slice(1)).join("");
+
+// Scaffold de paquete plugin (ADR-0097 reactivado por el modelo de
+// consumo completo): def + declareModule + facade, esqueleto Kotlin
+// del codegen, manifest ya en sync con bindings, sideEffects:true.
+async function cmdCreate() {
+    const dir = positional[0] && resolve(positional[0]);
+    const pkgName = opt("--name");
+    const modName = opt("--module");
+    if (!dir || !pkgName || !modName) {
+        console.error("[plugin] create <dir> --name @scope/pkg --module <mod> " +
+            "[--class FQN] [--platforms android,web]");
+        process.exit(1);
+    }
+    if (existsSync(dir) && readdirSync(dir).length) {
+        console.error(`[plugin] ${dir} existe y no está vacío`);
+        process.exit(1);
+    }
+    const platforms = (opt("--platforms") ?? "android")
+        .split(",").map((s) => s.trim()).filter(Boolean);
+    const cls = opt("--class") ??
+        `com.${pkgName.replace(/^@/, "").replace(/[^a-zA-Z0-9]+/g, ".")
+            .toLowerCase()}.Elur${pascal(modName)}Module`;
+    const ktPkg = cls.slice(0, cls.lastIndexOf("."));
+    const ktCls = cls.slice(cls.lastIndexOf(".") + 1);
+
+    mkdirSync(join(dir, "src"), { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({
+        name: pkgName,
+        version: "0.1.0",
+        type: "module",
+        main: "./src/index.ts",
+        exports: {
+            ".": "./src/index.ts",
+            "./package.json": "./package.json",
+        },
+        // Obligatorio (ADR-0100): sin esto el bundler descarta el
+        // módulo como "puro" y declareModule nunca corre.
+        sideEffects: true,
+        // file: al framework local — al publicar, pasa a semver.
+        dependencies: { "@elurjs/universal": `file:${resolve(__dirnameCli, "..")}` },
+    }, null, 4) + "\n");
+
+    writeFileSync(join(dir, "src/index.ts"),
+        `// ${pkgName} — paquete sobre el contrato de módulos (ADR-0076/0099/0100).
+import type {
+    ModuleEntry, ModuleHandle, NativeModuleDef,
+} from "@elurjs/universal/native";
+import {
+    declareModule, NATIVE_ABI_VERSION, resolveModule,
+} from "@elurjs/universal/native";
+
+export const ${modName.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_MODULE = "${modName}";
+
+/** Def del módulo — fuente de autoría; elur.plugin.json se regenera. */
+export const ${modName}ModuleDef: NativeModuleDef = {
+    name: "${modName}",
+    abiVersion: NATIVE_ABI_VERSION,
+    version: "0.1.0",
+    capabilities: ["${modName}"],
+    platforms: ${JSON.stringify(platforms)},
+    commands: {
+        ping: { input: {}, output: { pong: "string" } },
+    },
+};
+
+// ADR-0100: auto-declarado por import — mount lo negocia optional.
+declareModule(${modName}ModuleDef);
+
+function isHandle(m: ModuleEntry | ModuleHandle): m is ModuleHandle {
+    return typeof (m as ModuleHandle).invoke === "function";
+}
+
+/** Facade ambient (ADR-0099): sin arg → registro del mount vigente. */
+export async function ping(entry?: ModuleEntry | ModuleHandle | null) {
+    if (entry === undefined) entry = resolveModule("${modName}");
+    if (!entry || !isHandle(entry)) return null;
+    const r = await entry.invoke("ping", {}) as { pong?: unknown };
+    return typeof r?.pong === "string" ? r.pong : null;
+}
+`);
+
+    // Def del scaffold — el mismo objeto que index.ts declara; no se
+    // re-importa el archivo (el destino puede no tener bun install
+    // todavía — create funciona sobre un dir vacío).
+    const def = {
+        name: modName,
+        abiVersion: NATIVE_ABI_VERSION,
+        version: "0.1.0",
+        capabilities: [modName],
+        platforms,
+        commands: { ping: { input: {}, output: { pong: "string" } } },
+    };
+    if (platforms.includes("android")) {
+        const ktDir = join(dir, "android/src/main/java",
+            ...ktPkg.split("."));
+        mkdirSync(ktDir, { recursive: true });
+        writeFileSync(join(ktDir, `${ktCls}.kt`),
+            generateKotlinModule(def, { pkg: ktPkg }));
+    }
+    if (platforms.includes("web")) {
+        writeFileSync(join(dir, "src/index.web.ts"),
+            `// Variante web del barrel (ADR-0101): el resolver elige este
+// archivo en bundles --platform web. Añade aquí el registerWebModule
+// de tu implementación web si la hay — ver packages/kv/src/web.ts.
+export * from "./index.js";
+`);
+    }
+    const manifest = defToPluginManifest(def, {
+        name: pkgName,
+        preserve: {
+            bindings: platforms.includes("android")
+                ? { android: { class: cls } }
+                : undefined,
+        },
+    });
+    writeFileSync(join(dir, "elur.plugin.json"),
+        JSON.stringify(manifest, null, 4) + "\n");
+    console.log(`[plugin] ${pkgName} → ${dir}`);
+    console.log(`  module=${modName} class=${cls} platforms=${platforms}`);
+    console.log("  siguiente: implementa los TODO del .kt + facade real");
+}
+
+// `plugin add` — autolinking de la época actual: instala la dep y
+// re-corre la integración de host (registrant + permisos + sourceSets).
+function cmdAdd() {
+    const pkg = positional[0];
+    if (!pkg) {
+        console.error("[plugin] add <pkg> — nombre npm o path");
+        process.exit(1);
+    }
+    execFileSync("bun", ["add", pkg], { stdio: "inherit" });
+    const kts = join(process.cwd(), "targets/android/app/build.gradle.kts");
+    if (existsSync(kts)) {
+        execFileSync("bun",
+            [join(__dirnameCli, "gen-host-integration.mjs")],
+            { stdio: "inherit" });
+    } else {
+        console.log("[plugin] sin targets/android — integración omitida");
+    }
+    console.log(`[plugin] ${pkg} añadido — import y mount son suficientes`);
+}
+
 if (cmd === "manifest") await cmdManifest();
 else if (cmd === "check") await cmdCheck();
 else if (cmd === "codegen") await cmdCodegen();
+else if (cmd === "create") await cmdCreate();
+else if (cmd === "add") cmdAdd();
 else await cmdSync();

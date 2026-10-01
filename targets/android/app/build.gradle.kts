@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -30,6 +32,27 @@ android {
         }
     }
 
+    // T-6: firma de release — keystore/release.properties (gitignored)
+    // o env ELUR_STORE_FILE/ELUR_STORE_PASSWORD/ELUR_KEY_ALIAS/
+    // ELUR_KEY_PASSWORD. Sin credenciales, release sigue firmado debug
+    // (perfil medible on-device — ADR-0083); la firma real nunca vive
+    // en el repo.
+    signingConfigs {
+        create("release") {
+            val props = Properties()
+            val propsFile = rootProject.file("keystore/release.properties")
+            if (propsFile.exists()) propsFile.inputStream().use { props.load(it) }
+            (props.getProperty("storeFile") ?: System.getenv("ELUR_STORE_FILE"))
+                ?.let { storeFile = file(it) }
+            storePassword =
+                props.getProperty("storePassword") ?: System.getenv("ELUR_STORE_PASSWORD")
+            keyAlias =
+                props.getProperty("keyAlias") ?: System.getenv("ELUR_KEY_ALIAS")
+            keyPassword =
+                props.getProperty("keyPassword") ?: System.getenv("ELUR_KEY_PASSWORD")
+        }
+    }
+
     buildTypes {
         // ADR-0083: el id real lo lleva release; debug añade el sufijo
         // .dev para que ambos convivan sin colisión de prefs/paquetas.
@@ -37,14 +60,33 @@ android {
             applicationIdSuffix = ".dev"
         }
         release {
-            isMinifyEnabled = false
-            // Firma debug = perfil medible on-device (Perfetto/energía);
-            // la firma de distribución es responsabilidad del publisher.
-            signingConfig = signingConfigs.getByName("debug")
+            // T-6: -Pelur.minify=true activa R8 + shrinkResources con las
+            // keep-rules generadas (proguard-rules-elur.pro — bindings y
+            // entry points JNI del shell).
+            isMinifyEnabled = (findProperty("elur.minify") as String?) == "true"
+            isShrinkResources = (findProperty("elur.minify") as String?) == "true"
+            val hasReleaseSigning =
+                rootProject.file("keystore/release.properties").exists() ||
+                    System.getenv("ELUR_STORE_FILE") != null
+            signingConfig = signingConfigs.getByName(
+                if (hasReleaseSigning) "release" else "debug"
+            )
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
+                "proguard-rules.pro",
+                "proguard-rules-elur.pro"
             )
+        }
+    }
+
+    // T-6: -Pelur.splits=true → APK por ABI + universal; universal
+    // queda para distribución directa y los splits para Play/ABI-aware.
+    splits {
+        abi {
+            isEnable = (findProperty("elur.splits") as String?) == "true"
+            reset()
+            include("arm64-v8a", "x86_64")
+            isUniversalApk = true
         }
     }
     compileOptions {

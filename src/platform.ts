@@ -20,7 +20,7 @@ export type PlatformName =
     "android" | "ios" | "web" | "desktop" | "node";
 
 /** Orden de sufijos de archivo por plataforma — espejo de
- *  cli/platform-plugin.mjs (la fuente ejecutable es la del plugin;
+ *  cli/platform-plugin.ts (la fuente ejecutable es la del plugin;
  *  esta constante es documentación consumible desde el runtime). */
 export const PLATFORM_FILE_ORDER: Record<string, string[]> = {
     android: ["android", "native"],

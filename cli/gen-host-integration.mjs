@@ -19,7 +19,11 @@ import {
 import { resolve, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+    applyAppConfigGradle,
+    applyAppConfigManifestScheme,
+    applyAppConfigStrings,
     generateAndroidModuleRegistrar,
+    generateProguardKeepRules,
     mergeAndroidManifestPermissions,
     mergeGradleModuleSources,
 } from "../src/native/hostArtifacts";
@@ -151,6 +155,50 @@ if (ktsAfter !== ktsBefore) {
 console.log(
     `[host-integration] sourceSets: ${srcDirs.length} srcDir(s) de paquete` +
     (ktsAfter !== ktsBefore ? " — actualizado" : " — sin cambios"));
+
+// 4. Keep rules R8 (T-6): clases instanciadas por el registrant +
+//    entry points JNI del shell → app/proguard-rules-elur.pro.
+const proPath =
+    join(root, "targets/android/app/proguard-rules-elur.pro");
+const proSrc = generateProguardKeepRules(bindings);
+const proPrev = existsSync(proPath) ? readFileSync(proPath, "utf8") : null;
+if (proPrev !== proSrc) writeFileSync(proPath, proSrc);
+console.log(
+    `[host-integration] proguard: ${bindings.length} keep(s) de binding` +
+    (proPrev !== proSrc ? " — actualizado" : " — sin cambios"));
+
+// 5. Identidad de app (ADR-0103 §3/T-2): elur.app.json → defaultConfig,
+//    strings.xml y scheme del deep-link. Se lee del cwd (raíz de la app
+//    consumidora) o de --config <path>; el repo del framework no lo
+//    tiene → la sección es no-op en builds internos.
+const cfgPath = args.includes("--config")
+    ? resolve(args[args.indexOf("--config") + 1])
+    : join(process.cwd(), "elur.app.json");
+let cfgChanged = 0;
+if (existsSync(cfgPath)) {
+    let cfg;
+    try {
+        cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+    } catch (e) {
+        console.error(`[host-integration] elur.app.json inválido: ${e.message}`);
+        process.exit(1);
+    }
+    const apply = (path, fn) => {
+        if (!existsSync(path)) return;
+        const b = readFileSync(path, "utf8");
+        const a = fn(b, cfg);
+        if (a !== b) { writeFileSync(path, a); cfgChanged++; }
+    };
+    apply(gradlePath, applyAppConfigGradle);
+    apply(manifestPath, applyAppConfigManifestScheme);
+    apply(join(root, "targets/android/app/src/main/res/values/strings.xml"),
+        applyAppConfigStrings);
+    console.log(
+        `[host-integration] elur.app.json (${cfgPath}) aplicada` +
+        (cfgChanged ? ` — ${cfgChanged} artefacto(s)` : " — sin cambios"));
+} else {
+    console.log("[host-integration] sin elur.app.json — identidad del template");
+}
 
 // Reporte: plataforma android declarada sin binding → fail-loud.
 let bad = 0;

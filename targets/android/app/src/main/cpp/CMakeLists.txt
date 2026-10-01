@@ -39,6 +39,10 @@ target_include_directories(elur-cesm INTERFACE ${ELUR_NATIVE_DIR})
 
 add_library(elur-bridge SHARED elurBridge.cpp dlEncoderQjs.cpp elurYoga.cpp elurUiWorklet.cpp)
 target_link_libraries(elur-bridge PRIVATE quickjs yogacore elur-cesm log)
+# T-6: 16KB page size (Play, nov 2025) — los .so propios salen con
+# p_align=4096 por default del NDK; max-page-size=16384 alinea los
+# segmentos PT_LOAD para dispositivos 16KB (arm64/x86_64).
+target_link_options(elur-bridge PRIVATE -Wl,-z,max-page-size=16384)
 
 # Hermes V1 (libhermesvm.so, HBC 99 — matchea hermesc 260318099.0.2) vendorizado
 # en hermes-libs/<abi>/ desde com.facebook.hermes:hermes-android 260318099.0.2.
@@ -56,12 +60,14 @@ if(EXISTS "${HERMES_LIBS_DIR}/libhermesvm.so")
     target_include_directories(jsi PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/hermes-libs/include)
     target_compile_options(jsi PRIVATE -Wno-non-virtual-dtor -fexceptions -frtti)
     set_target_properties(jsi PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+    target_link_options(jsi PRIVATE -Wl,-z,max-page-size=16384)
 
     add_library(elur-bridge-hermes SHARED elurBridgeHermes.cpp dlEncoderJsi.cpp elurYoga.cpp)
     target_include_directories(elur-bridge-hermes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/hermes-libs/include)
     target_compile_options(elur-bridge-hermes PRIVATE -fexceptions -frtti)
     set_target_properties(elur-bridge-hermes PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
     target_link_libraries(elur-bridge-hermes PRIVATE hermesvm jsi yogacore elur-cesm log)
+    target_link_options(elur-bridge-hermes PRIVATE -Wl,-z,max-page-size=16384)
     message(STATUS "Hermes V1 found for ${ANDROID_ABI} — building elur-bridge-hermes")
 else()
     message(STATUS "Hermes V1 not found for ${ANDROID_ABI} — skipping elur-bridge-hermes")

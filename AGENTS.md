@@ -54,6 +54,18 @@ bun run gen:hbc        # hermesc -emit-binary -O sobre generated/*.es5.js
 bun run gen:bundle     # genérico: bun cli/gen-bundle.mjs <entry> <out> --expose a,b
 bun run build:web      # elur build --target web → targets/web/dist/
 bun run build:android  # elur build --target android --apk → assets + APK
+
+# toolchain (ADR-0101…0104):
+bun cli/elur.mjs build --target android --aab --release --engine hermes [--splits] [--minify]
+bun cli/elur.mjs dev --target web|android      # watch → rebuild → push assets dev
+bun cli/elur.mjs doctor                        # entorno + alineación 16KB de .so
+bun cli/elur.mjs create <dir>                  # scaffold app consumidora
+bun cli/elur.mjs engines                       # publica hermesvm AAR → dist/maven
+bun cli/elur.mjs plugin create <dir> --name @s/x --module x [--class FQN]
+bun cli/elur.mjs plugin add <spec>             # bun add + re-integración de host
+# signing release: targets/android/keystore/release.properties (gitignored)
+# o env ELUR_STORE_FILE/ELUR_STORE_PASSWORD/ELUR_KEY_ALIAS/ELUR_KEY_PASSWORD
+# elur.app.json (raíz de la app): name/applicationId/scheme/engine/version*
 ```
 
 No corras la suite de vitest entera en una sola pasada sin limitar workers:

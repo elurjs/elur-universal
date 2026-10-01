@@ -5,8 +5,8 @@
 //
 //   bun cli/elur.mjs doctor [--target android|web]
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import { execFileSync } from "node:child_process";
 
 const args = process.argv.slice(2);
@@ -23,6 +23,49 @@ function cmdVersion(cmd, argv = ["--version"]) {
         return execFileSync(cmd, argv, { stdio: ["ignore", "pipe", "ignore"] })
             .toString().split("\n")[0].trim();
     } catch { return null; }
+}
+
+// T-6 — Google Play exige alineación 16KB en .so (nov 2025). Se leen
+// los program headers ELF sin depender de readelf: PT_LOAD debe tener
+// p_align ≥ 0x4000. Devuelve { align } o null si no es ELF válido.
+function soMaxLoadAlign(path) {
+    const fd = readFileSync(path);
+    if (fd.length < 64 || fd.readUInt32BE(0) !== 0x7f454c46) return null;
+    const is64 = fd[4] === 2;
+    let phoff, phentsize, phnum, alignOff, alignSize;
+    if (is64) {
+        phoff = Number(fd.readBigUInt64LE(0x20));
+        phentsize = fd.readUInt16LE(0x36);
+        phnum = fd.readUInt16LE(0x38);
+        alignOff = 0x30; alignSize = 8;
+    } else {
+        phoff = fd.readUInt32LE(0x1c);
+        phentsize = fd.readUInt16LE(0x2a);
+        phnum = fd.readUInt16LE(0x2c);
+        alignOff = 0x1c; alignSize = 4;
+    }
+    let max = 0;
+    for (let i = 0; i < phnum; i++) {
+        const e = phoff + i * phentsize;
+        if (e + phentsize > fd.length) return null;
+        const pType = fd.readUInt32LE(e);
+        if (pType !== 1) continue; // PT_LOAD
+        const a = alignSize === 8
+            ? Number(fd.readBigUInt64LE(e + alignOff))
+            : fd.readUInt32LE(e + alignOff);
+        if (a > max) max = a;
+    }
+    return { align: max };
+}
+
+function findSo(dir, out = []) {
+    if (!existsSync(dir)) return out;
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (e.isDirectory()) findSo(p, out);
+        else if (e.name.endsWith(".so")) out.push(p);
+    }
+    return out;
 }
 
 console.log("[doctor] toolchain");
@@ -75,6 +118,50 @@ if (target === "android" || !target) {
     hermesc
         ? ok(`hermesc ${hermesc} — pin hermes-compiler=260318099.0.2 (HBC 99)`)
         : warn("hermesc no resoluble — gen:hbc lo necesita");
+
+    // T-6: alineación 16KB de los .so nativos — vendored (src/main/cpp)
+    // + merged_native_libs (lo que entra al APK tras el último build).
+    // Solo cuentan los ABIs declarados en abiFilters — intermediates de
+    // builds viejos pueden acumular ABIs ya retirados (x86/armeabi).
+    const appRoot = join(process.cwd(), "targets/android/app");
+    let abiFilter = null;
+    try {
+        const kts = readFileSync(join(appRoot, "build.gradle.kts"), "utf8");
+        const m = kts.match(/abiFilters\s*\+=\s*listOf\(([^)]*)\)/);
+        if (m) {
+            abiFilter = new Set(
+                [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]));
+        }
+    } catch { /* sin kts legible — reportar todo */ }
+    const soDirs = [
+        join(appRoot, "src/main/cpp"),
+        join(appRoot, "build/intermediates/merged_native_libs"),
+    ];
+    const sos = [];
+    for (const d of soDirs) findSo(d, sos);
+    const inAbi = (p) => !abiFilter ||
+        [...abiFilter].some((a) => p.includes(`/${a}/`));
+    const filtered = sos.filter(inAbi);
+    if (!filtered.length) {
+        warn("sin .so que revisar — corre assembleDebug para el check 16KB");
+    } else {
+        let misaligned = 0;
+        const reported = new Set();
+        for (const p of filtered) {
+            const rel = relative(process.cwd(), p);
+            if (reported.has(rel)) continue;
+            reported.add(rel);
+            const r = soMaxLoadAlign(p);
+            if (!r) { warn(`${rel}: ELF ilegible`); continue; }
+            if (r.align >= 0x4000) {
+                ok(`${rel} — align ${r.align}`);
+            } else {
+                misaligned++;
+                fail(`${rel} — align ${r.align} < 16384 (16KB page size)`);
+            }
+        }
+        if (!misaligned) ok(`${reported.size} .so alineados a 16KB`);
+    }
 }
 
 process.exit(bad ? 1 : 0);

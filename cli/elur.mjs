@@ -6,7 +6,7 @@
 //   bun cli/elur.mjs build --target android --apk → + gradle assembleDebug
 
 import { execFileSync, execSync } from "node:child_process";
-import { copyFileSync, mkdirSync, existsSync, readdirSync, rmSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, existsSync, readdirSync, readFileSync, rmSync, renameSync, writeFileSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -50,18 +50,45 @@ if (cmd === "doctor") {
     process.exit(0);
 }
 
+if (cmd === "dev") {
+    // Loop de desarrollo (T-8): watch → rebuild → install/relaunch.
+    run("bun", "cli/dev.mjs", ...args.slice(1));
+    process.exit(0);
+}
+
+if (cmd === "engines") {
+    // T-5: publica los binarios de motor como AAR a dist/maven (repo
+    // dir local — el remoto es la pieza pendiente de publicación).
+    execSync("./gradlew :engines:hermesvm:publishAllPublicationsToDistRepository",
+        { cwd: join(root, "targets/android"), stdio: "inherit" });
+    console.log("[elur] hermesvm AAR → dist/maven (consumidor: maven repo + implementation)");
+    process.exit(0);
+}
+
 if (cmd !== "build") {
-    console.error(`uso: elur build --target web|android [--app entry.ts] [--apk] [--require-hbc] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file] | elur plugin manifest|check|sync|codegen …`);
+    console.error(`uso: elur build --target web|android [--app entry.ts] [--apk|--aab] [--release] [--engine quickjs|hermes] [--splits] [--minify] [--require-hbc] [--config elur.app.json] | elur dev … | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file] | elur plugin manifest|check|sync|codegen|create|add …`);
     process.exit(1);
 }
 
 const target = args[args.indexOf("--target") + 1];
 const withApk = args.includes("--apk");
+const withAab = args.includes("--aab");
+const withSplits = args.includes("--splits");
+const withMinify = args.includes("--minify");
 // --app <entry.ts>: composition root de la app (V17 — modelo público).
 // El entry importa su app y el framework; los defaults son los del
 // ejemplo. La app exporta createApp(): AppResult (ver screen-host.ts).
 const appEntry = args.includes("--app")
     ? args[args.indexOf("--app") + 1]
+    : null;
+// T-2: identidad de la app — elur.app.json en el cwd (raíz de la app
+// consumidora) o --config <path>. El repo del framework no lo tiene:
+// allí la config no aplica y engine queda por flag.
+const configPath = args.includes("--config")
+    ? resolve(args[args.indexOf("--config") + 1])
+    : join(process.cwd(), "elur.app.json");
+const appCfg = existsSync(configPath)
+    ? JSON.parse(readFileSync(configPath, "utf8"))
     : null;
 // V16: --require-hbc → un fallo de gen-hbc aborta el build (release);
 // sin él se sigue con fallback a source JS PERO se borran los .hbc
@@ -69,12 +96,13 @@ const appEntry = args.includes("--app")
 // ADR-0083: --release exige --engine <quickjs|hermes> (el manifiesto lo
 // declara y el host lo ejecuta — sin declaración release no arranca) e
 // implica --require-hbc cuando el engine declarado es hermes.
+// T-2: elur.app.json.engine sirve de default cuando no hay --engine.
 const isRelease = args.includes("--release");
-const engineArg = args.includes("--engine")
+const engineArg = (args.includes("--engine")
     ? args[args.indexOf("--engine") + 1]
-    : null;
+    : appCfg?.engine) ?? null;
 if (isRelease && engineArg !== "quickjs" && engineArg !== "hermes") {
-    console.error(`[elur] --release requiere --engine quickjs|hermes (engine declarado)`);
+    console.error(`[elur] --release requiere --engine quickjs|hermes (engine declarado o elur.app.json.engine)`);
     process.exit(1);
 }
 const requireHbc = args.includes("--require-hbc") || (isRelease && engineArg === "hermes");
@@ -85,7 +113,7 @@ if (target === "web") {
     // ADR-0101: el bundle web lleva resolución X.web.ts + define
     // __ELUR_PLATFORM__="web" — mismo pipeline que los nativos.
     const { platformResolvePlugin, platformDefines } =
-        await import("./platform-plugin.mjs");
+        await import("./platform-plugin.ts");
     const result = await Bun.build({
         entrypoints: [resolve(root, appEntry ?? "examples/entry.ts")],
         target: "browser",
@@ -105,8 +133,10 @@ if (target === "web") {
     mkdirSync(assets, { recursive: true });
 
     // ADR-0102/0103: integración de paquetes con el host — merge de
-    // permisos al AndroidManifest + ElurModuleRegistrar.kt generado.
-    run("bun", "cli/gen-host-integration.mjs");
+    // permisos al AndroidManifest + ElurModuleRegistrar.kt generado +
+    // keep-rules + identidad de app (elur.app.json, T-2).
+    run("bun", "cli/gen-host-integration.mjs",
+        ...(appCfg ? ["--config", configPath] : []));
 
     // 1. signals + app bundle (reconciler + ui + host + counter en un solo IIFE)
     run("bun", "cli/gen-signals.mjs");
@@ -176,11 +206,19 @@ if (target === "web") {
     run("bun", "cli/gen-manifest.mjs", "--dir", assets,
         ...(engineArg ? ["--engine", engineArg] : []));
 
-    // 6. opcional: compilar el APK (ADR-0083: release = assembleRelease
-    //    firmado debug — perfil medible; la firma de distribución es del
-    //    publisher)
-    if (withApk) {
-        execSync(`./gradlew ${isRelease ? "assembleRelease" : "assembleDebug"}`,
+    // 6. opcional: compilar el APK/AAB (T-6: --aab → bundleRelease para
+    //    Play; --splits/-Pelur.splits → APK por ABI + universal;
+    //    --minify/-Pelur.minify → R8 + shrinkResources con las
+    //    keep-rules generadas de proguard-rules-elur.pro).
+    if (withApk || withAab) {
+        const task = withAab
+            ? (isRelease ? "bundleRelease" : "bundleDebug")
+            : (isRelease ? "assembleRelease" : "assembleDebug");
+        const props = [
+            withSplits ? "-Pelur.splits=true" : null,
+            withMinify ? "-Pelur.minify=true" : null,
+        ].filter(Boolean).join(" ");
+        execSync(`./gradlew ${props ? props + " " : ""}${task}`,
             { cwd: join(root, "targets/android"), stdio: "inherit" });
     }
 } else {

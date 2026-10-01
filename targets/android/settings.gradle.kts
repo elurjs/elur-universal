@@ -21,3 +21,8 @@ dependencyResolutionManagement {
 
 rootProject.name = "Elur Universal"
 include(":app")
+// T-5: binarios de motor como AAR publicable — libhermesvm.so sale del
+// vendored dir de :app y se publica a targets/android/dist/maven para
+// que apps consumidoras lo resuelvan como dependencia versionada en vez
+// de copiar .so. El repo del framework sigue por sourceSets (dev path).
+include(":engines:hermesvm")

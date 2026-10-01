@@ -1,4 +1,4 @@
-// cli/platform-plugin.mjs — resolución de archivos por plataforma
+// cli/platform-plugin.ts — resolución de archivos por plataforma
 // (ADR-0101). Plugin Bun.build: para cada specifier resuelto a un
 // archivo, prefiere el sibling `<base>.<plataforma>.<ext>` si existe —
 // Metro-style: el archivo ajeno nunca entra al grafo del bundle.
@@ -19,10 +19,11 @@
 
 import { existsSync } from "node:fs";
 import { dirname, resolve, extname } from "node:path";
+import type { BunPlugin } from "bun";
 
 const RESOLVABLE_EXTS = [".ts", ".tsx", ".js", ".mjs", ".jsx"];
 
-export const PLATFORM_FILE_ORDER = {
+export const PLATFORM_FILE_ORDER: Record<string, string[]> = {
     android: ["android", "native"],
     ios: ["ios", "native"],
     desktop: ["desktop", "native"],
@@ -34,7 +35,9 @@ export const PLATFORM_FILE_ORDER = {
  *  `spec` importada desde `importer`, o null si no hay variante.
  *  `spec` puede ser relativo o bare — la resolución base es la de Bun;
  *  el plugin solo comprueba siblings del archivo resultante. */
-export function resolvePlatformFile(spec, importerDir, platform) {
+export function resolvePlatformFile(
+    spec: string, importerDir: string, platform: string,
+): string | null {
     const suffixes = PLATFORM_FILE_ORDER[platform];
     if (!suffixes || !suffixes.length) return null;
     // Extensión explícita = escape literal ("./index.js" desde
@@ -69,8 +72,8 @@ export function resolvePlatformFile(spec, importerDir, platform) {
 }
 
 /** Plugin Bun.build para `elur build` / gen-bundle. */
-export function platformResolvePlugin(platform) {
-    const plugin = {
+export function platformResolvePlugin(platform: string): BunPlugin {
+    const plugin: BunPlugin = {
         name: "elur-platform-resolve",
         setup(build) {
             build.onResolve({ filter: /[\s\S]*/ }, (args) => {
@@ -85,6 +88,6 @@ export function platformResolvePlugin(platform) {
 }
 
 /** Define map para Bun.build: el literal viaja al artefacto. */
-export function platformDefines(platform) {
+export function platformDefines(platform: string): Record<string, string> {
     return { "__ELUR_PLATFORM__": JSON.stringify(platform) };
 }

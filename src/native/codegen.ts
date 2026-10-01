@@ -323,6 +323,10 @@ export function generateKotlinModule(
     L.push("// Esqueleto: los reply.err TODO son el cuerpo a implementar.");
     if (opts && opts.pkg) L.push("package " + opts.pkg);
     L.push("");
+    // El registrant generado instancia con (activity) por defecto —
+    // bindings.android.ctor (ADR-0103). Context cubre el caso común
+    // (SharedPreferences, services, assets); Activity is-a Context.
+    L.push("import android.content.Context");
     L.push("import org.json.JSONObject");
     L.push("");
 
@@ -357,8 +361,10 @@ export function generateKotlinModule(
     if (def.platformViews && Object.keys(def.platformViews).length) {
         ifaces.push("ElurPlatformViewSource");
     }
-    L.push("class " + cls + " : " + ifaces.join(", ") + " {");
+    L.push("class " + cls + "(context: Context) : " + ifaces.join(", ") + " {");
     L.push("    override val name = \"" + def.name + "\"");
+    L.push("");
+    L.push("    @Suppress(\"unused\") private val appContext = context");
     if (def.permissions && def.permissions.length) {
         // §10.2 — permission.request lo atiende el registry contra este
         // mapa id→permiso Android; sin mapeo android el id no existe

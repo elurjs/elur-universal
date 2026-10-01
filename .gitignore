@@ -25,3 +25,6 @@ targets/android/local.properties
 
 *.log
 .DS_Store
+
+# Credenciales de firma release — nunca en el repo (T-6)
+targets/android/keystore/
