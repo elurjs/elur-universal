@@ -161,6 +161,14 @@ dependencies {
     // Baseline Profiles: instala el perfil en el primer arranque cuando
     // el módulo de benchmark lo genera (Macrobenchmark — tooling §5).
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+    // Coil 3 (ADR-0115): engine de fetch+decode del path remoto de
+    // imágenes — disk cache, okhttp, downsampling al bucket destino.
+    // La capa semántica (identidad src+bucket, waiters dedup, budgets,
+    // purga por holder) queda en ElurImageService — Coil solo provee
+    // fetchRemoteDecoded. data:/assets siguen por el path propio.
+    implementation("io.coil-kt.coil3:coil:3.2.0")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.2.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     // ADR-0054 — RecyclerView: host nativo de `list` con renderPolicy
     // "native" (ventana/recycle/bind a nivel item, cero round-trip JS).
     implementation("androidx.recyclerview:recyclerview:1.4.0")

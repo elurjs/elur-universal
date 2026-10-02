@@ -228,6 +228,41 @@ class ElurImageServiceTest {
     }
 
     @Test
+    fun `fetchRemoteDecoded delegado mantiene waiters y entrega`() {
+        // ADR-0115: el path Coil delega fetch+decode — la identidad de
+        // request, waiters dedup y la entrega por generación no cambian.
+        val e = env()
+        val delegated = mutableListOf<Pair<String, Int>>()
+        val svc =
+                ElurImageService<FakeView, FakeBmp>(
+                        submit = { e.tasks.addLast(it) },
+                        postMain = { e.main.addLast(it) },
+                        fetchRemote = { error("delegado — no debe llamarse") },
+                        fetchLocal = { it.toByteArray() },
+                        decode = { _, _ -> error("delegado — no debe llamarse") },
+                        setImage = { v, b -> e.delivered += v to b },
+                        tagOf = { it.tag },
+                        isAlive = { _, v -> v in e.alive },
+                        byteCountOf = { it.bytes },
+                        decodeBase64 = { it.toByteArray() },
+                        log = { _, _ -> },
+                        fetchRemoteDecoded = { src, px ->
+                            delegated += src to px
+                            FakeBmp(8)
+                        },
+                )
+        val v1 = view(e, "https://x/a.png")
+        val v2 = view(e, "https://x/a.png")
+        svc.load(1, v1, "https://x/a.png", 100)
+        svc.load(2, v2, "https://x/a.png", 100)
+        e.pump()
+        // single-flight: UNA llamada delegada para dos waiters
+        assertEquals(1, delegated.size)
+        assertEquals("https://x/a.png" to 128, delegated[0])
+        assertEquals(2, e.delivered.size)
+    }
+
+    @Test
     fun `destBucket cuantiza potencias de dos`() {
         assertEquals(ElurImageService.MAX_IMAGE_SIDE, ElurImageService.destBucket(0))
         assertEquals(64, ElurImageService.destBucket(10))

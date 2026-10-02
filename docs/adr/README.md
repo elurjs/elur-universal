@@ -121,3 +121,5 @@ maestro §A.3.1.
 | ADR-0111 | Hot reload con estado (devSeq + snapshot de proceso / sessionStorage) + linter de módulos completo | Implementado |
 | ADR-0112 | Métricas nativas reales — `nativeYogaNodeCount` (g_nodes JsThread) + heap JS (`JS_ComputeMemoryUsage`/`getHeapInfo`) muestreados a `ElurMetrics` | Implementado |
 | ADR-0113 | CESM proyección ampliada — cas, waitVersion/notify, buffer(), bytes, strings, structs + ringWait; NATIVE_ABI 7 | Implementado |
+| ADR-0114 | Deps androidx — core explícito, activity unifica back (ComponentActivity+OnBackPressedCallback), window viewport eager, tracing Perfetto, profileinstaller baseline | Implementado |
+| ADR-0115 | Coil 3 como fetch+decode remoto de imágenes delegado en ElurImageService (capa JVM intacta) | Implementado |

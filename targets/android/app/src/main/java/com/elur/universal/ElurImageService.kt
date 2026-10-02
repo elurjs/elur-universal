@@ -39,6 +39,13 @@ class ElurImageService<V : Any, B : Any>(
         private val decodeBase64: (payload: String) -> ByteArray,
         private val log: (msg: String, err: Throwable?) -> Unit,
         private val onDelivered: (holderId: Int, view: V) -> Unit = { _, _ -> },
+        /**
+         * ADR-0115: fetch+decode remoto delegado (Coil). Cuando se provee, `loadRemote` lo usa en
+         * vez del par fetchRemote+decode — la identidad de request (src+bucket), waiters, budgets y
+         * purga se conservan idénticos; solo cambia quién materializa el bitmap. `null` → path
+         * clásico HttpURLConnection+decodeSampled.
+         */
+        private val fetchRemoteDecoded: ((src: String, targetPx: Int) -> B?)? = null,
 ) {
     /** Clave de request/cache: src + bucket de destino. */
     private data class ReqKey(val src: String, val bucket: Int)
@@ -129,10 +136,14 @@ class ElurImageService<V : Any, B : Any>(
                 var bmp: B? = null
                 var fetched = 0
                 try {
-                    val bytes = fetchRemote(src)
-                    fetched = bytes.size
-                    inFlightBytes.addAndGet(fetched)
-                    bmp = decode(bytes, key.bucket)
+                    if (fetchRemoteDecoded != null) {
+                        bmp = fetchRemoteDecoded.invoke(src, key.bucket)
+                    } else {
+                        val bytes = fetchRemote(src)
+                        fetched = bytes.size
+                        inFlightBytes.addAndGet(fetched)
+                        bmp = decode(bytes, key.bucket)
+                    }
                     // Presión total: si las vistas ya retienen más que el
                     // presupuesto live, cachear solo degrada — se entrega
                     // sin cachear (la entrega no depende del cache).

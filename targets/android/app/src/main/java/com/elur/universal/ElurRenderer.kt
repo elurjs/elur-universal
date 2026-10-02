@@ -73,11 +73,48 @@ class ElurRenderer(
      * src+bucket, waiters dedup por view, purga por holder, budgets). El renderer solo inyecta las
      * primitivas Android (fetch/decode/deliver) — la semántica es JVM-testable.
      */
+    /**
+     * Coil 3 (ADR-0115): engine de fetch+decode para el path remoto de ElurImageService — disk
+     * cache propia de Coil, okhttp, downsampling al bucket destino (Size(px,px)). Memory cache OFF:
+     * el cache del servicio ya lleva budgets por bytes + liveBytes; duplicar sería contar dos
+     * veces. El path remoto sin Coil (fetchRemote+decode) queda como fallback si el loader no
+     * inicializa.
+     */
+    private val coilLoader: coil3.ImageLoader? =
+            runCatching {
+                        coil3.ImageLoader.Builder(container.context)
+                                .components {
+                                    add(coil3.network.okhttp.OkHttpNetworkFetcherFactory())
+                                }
+                                .memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
+                                .build()
+                    }
+                    .getOrNull()
+
+    private fun coilFetch(src: String, targetPx: Int): android.graphics.Bitmap? {
+        val loader = coilLoader ?: return null
+        return kotlinx.coroutines.runBlocking {
+            val req =
+                    coil3.request.ImageRequest.Builder(container.context)
+                            .data(src)
+                            // El bucket de destino ES la request identity —
+                            // Coil samplea el decode a ese tamaño (no entrega
+                            // el bitmap full-size de la fuente remota).
+                            .size(coil3.size.Size(targetPx, targetPx))
+                            .build()
+            val result = loader.execute(req)
+            (result as? coil3.request.SuccessResult)?.image
+                    ?.let { it as? coil3.BitmapImage }
+                    ?.bitmap
+        }
+    }
+
     private val imageService =
             ElurImageService<android.widget.ImageView, android.graphics.Bitmap>(
                     submit = { task -> imageExecutor.execute(task) },
                     postMain = { action -> mainHandler.post(action) },
                     fetchRemote = { src -> fetchImageBytes(src) },
+                    fetchRemoteDecoded = if (coilLoader != null) this::coilFetch else null,
                     fetchLocal = { src ->
                         container.context.assets.open(src).use { readBounded(it, MAX_IMAGE_BYTES) }
                     },

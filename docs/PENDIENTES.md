@@ -150,8 +150,11 @@ reporte nuevo:
 - [ ] Delegado de layout por subárbol (masonry/flow) — hueco: Yoga solo
   mide hojas.
 - [ ] `PrecomputedText` fuera del hilo UI — decisión de stack §6.
-- [ ] Coil 3 para imágenes — decisión de stack; hoy loader propio
-  (LruCache + BitmapFactory).
+- [x] Coil 3 para imágenes (ADR-0115): adopción por delegación — Coil
+  provee `fetchRemoteDecoded` (disk cache + okhttp + downsampling al
+  bucket destino); `ElurImageService` conserva identidad de request,
+  waiters, budgets y purga (16/16 tests JVM). data:/assets quedan en el
+  path propio. Verificado on-device con feedstress (thumbnails reales).
 - [ ] Codecs wire generados desde esquema — decisión de stack; hoy 4
   consumidores escritos a mano.
 - [x] Deps androidx (ADR-0114): `core` declarado explícito (ya se usaba
