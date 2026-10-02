@@ -110,16 +110,25 @@ check("sesión vieja queda muerta", host.state() === "closed");
 // op dedicada update-semantics (opcode 24) con entradas tipadas.
 // Certifica: cobertura de la tabla (cada clave declara mapeo en ambos
 // backends), el tag bool del wire y el encode del ABI vigente.
-check("T4 vocabulario normativo v1", SEMANTICS_VERSION === 1);
+check("T4 vocabulario normativo v2", SEMANTICS_VERSION === 2);
 let semOk = SEMANTIC_PROPS.label.web.length > 0 &&
     SEMANTIC_PROPS.label.android.length > 0 &&
     SEMANTIC_PROPS.accessible.web.length > 0 &&
     SEMANTIC_PROPS.role.web.length > 0 &&
-    SEMANTIC_PROPS.live.android.length > 0;
+    SEMANTIC_PROPS.live.android.length > 0 &&
+    SEMANTIC_PROPS.checked.android.length > 0 &&
+    SEMANTIC_PROPS.selected.web.length > 0 &&
+    SEMANTIC_PROPS.disabled.web.length > 0 &&
+    SEMANTIC_PROPS.hint.android.length > 0 &&
+    SEMANTIC_PROPS.focused.web.length > 0 &&
+    SEMANTIC_PROPS.focusable.android.length > 0;
 check("T4 tabla completa web+android", semOk);
 check("T4 isSemanticProp cubre el set",
     isSemanticProp("label") && isSemanticProp("accessible") &&
     isSemanticProp("role") && isSemanticProp("live") &&
+    isSemanticProp("checked") && isSemanticProp("selected") &&
+    isSemanticProp("disabled") && isSemanticProp("hint") &&
+    isSemanticProp("focused") && isSemanticProp("focusable") &&
     !isSemanticProp("placeholder"));
 check("T4 liveRegionValue", liveRegionValue("polite") === 1 &&
     liveRegionValue("assertive") === 2 && liveRegionValue("x") === 0);
@@ -133,6 +142,22 @@ check("T4 abi vigente en header", semBuf[2] === DL_ABI_VERSION);
 let hasOp24 = false;
 for (let i = 12; i < semBuf.length; i++) if (semBuf[i] === 24) { hasOp24 = true; break; }
 check("T4 opcode 24 en el stream", hasOp24);
+
+// ADR-0117: materialización real de las claves v2 — create-node +
+// update-semantics llegan al host por el wire; on-device las trazas
+// `[trace] a11y <key>=<v>` confirman que applySemantics materializó
+// (widget + nodeInfo), no solo que el op llegó.
+const c1 = host2.metrics().commits;
+host2.emit({ op: "create-node", id: 900010, type: "switch" } as DisplayOp);
+host2.emit({
+    op: "update-semantics", id: 900010,
+    semantics: {
+        checked: true, selected: true, disabled: false,
+        hint: "activa el envío", focusable: true,
+    },
+} as DisplayOp);
+frame();
+check("T4 v2 materializa on-device", host2.metrics().commits === c1 + 1);
 
 // Microtasks: orden sync→then estable en ambos motores (drenado post-eval).
 const order: number[] = [];

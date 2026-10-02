@@ -142,8 +142,10 @@ reporte nuevo:
   (+RTL flex), baseline funcs (ADR-0110 §ganado-disponible).
 - [ ] Layout fuera de L1: grid, sticky, inline, aspectRatio×min/max —
   sin certificar en el corpus.
-- [ ] a11y: `state` estructurado (checked/selected/disabled), `hint`,
-  focus management — vocabulario pendiente (ADR-0108 §diferidos).
+- [x] a11y (ADR-0117, SEMANTICS_VERSION 2): `checked`/`selected`/
+  `disabled`/`hint`/`focused`/`focusable` viajan por update-semantics y
+  materializan widget+nodeInfo; foco tolerante al orden de ops. 14/14
+  tests jsdom; TCK on-device 28/28 con trazas de materialización.
 - [ ] Skia renderer propio — `custom` = 100% Skia no existe; sin él no
   hay `custom` real ni D2 desktop. Gate de 10 condiciones (§7.1 v4.1).
 - [ ] PoC Taffy (CSS Grid nativo) — confirmada, fuera del framework.

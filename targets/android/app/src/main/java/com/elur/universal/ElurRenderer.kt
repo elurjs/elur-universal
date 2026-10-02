@@ -1828,10 +1828,50 @@ class ElurRenderer(
      * ADR-0108 — apply de `update-semantics`: materialización a11y por clave (src/ir/semantics.ts =
      * fuente normativa). Valores tipados: Double | String | Boolean | JSONObject.NULL (retirada).
      */
+    /**
+     * ADR-0117: estado a11y que solo existe en el node info (role/hint/ checkable+checked) se
+     * acumula por view en [a11yMeta] — un delegate por clave se pisaría entre sí (cada
+     * setAccessibilityDelegate reemplaza al anterior).
+     */
+    private class A11yMeta {
+        var role: CharSequence? = null
+        var hint: CharSequence? = null
+        var checkable = false
+        var checked = false
+    }
+    private val a11yMeta = HashMap<View, A11yMeta>()
+
+    private fun a11y(view: View): A11yMeta {
+        val existing = a11yMeta[view]
+        if (existing != null) return existing
+        val meta = A11yMeta()
+        a11yMeta[view] = meta
+        androidx.core.view.ViewCompat.setAccessibilityDelegate(
+                view,
+                object : androidx.core.view.AccessibilityDelegateCompat() {
+                    override fun onInitializeAccessibilityNodeInfo(
+                            host: View,
+                            info: androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+                    ) {
+                        super.onInitializeAccessibilityNodeInfo(host, info)
+                        val m = a11yMeta[host] ?: return
+                        m.role?.let { info.roleDescription = it }
+                        m.hint?.let { info.hintText = it }
+                        if (m.checkable) {
+                            info.isCheckable = true
+                            info.isChecked = m.checked
+                        }
+                    }
+                }
+        )
+        return meta
+    }
+
     private fun applySemantics(id: Int, semantics: Map<String, Any>) {
         val view = views[id] ?: return
         for ((key, value) in semantics) {
             val null_ = value === JSONObject.NULL
+            val on = !null_ && (value === true || value.toString() == "true")
             when (key) {
                 "label" -> {
                     view.contentDescription = if (null_) null else value.toString()
@@ -1852,20 +1892,7 @@ class ElurRenderer(
                     // Rol a11y declarado (ARIA sin prefijo) →
                     // roleDescription del node info — TalkBack lo
                     // anuncia ("botón", "imagen"…).
-                    val role = if (null_) null else value.toString()
-                    androidx.core.view.ViewCompat.setAccessibilityDelegate(
-                            view,
-                            object : androidx.core.view.AccessibilityDelegateCompat() {
-                                override fun onInitializeAccessibilityNodeInfo(
-                                        host: View,
-                                        info:
-                                                androidx.core.view.accessibility.AccessibilityNodeInfoCompat
-                                ) {
-                                    super.onInitializeAccessibilityNodeInfo(host, info)
-                                    info.roleDescription = role
-                                }
-                            }
-                    )
+                    a11y(view).role = if (null_) null else value.toString()
                 }
                 "live" -> {
                     // "polite"|"assertive" — null/otro → no-región.
@@ -1876,6 +1903,38 @@ class ElurRenderer(
                                 else -> View.ACCESSIBILITY_LIVE_REGION_NONE
                             }
                 }
+                "checked" -> {
+                    // ADR-0117: estado del widget Y del node info.
+                    (view as? android.widget.CompoundButton)?.isChecked = on
+                    val m = a11y(view)
+                    m.checkable = !null_
+                    m.checked = on
+                }
+                "selected" -> view.isSelected = on
+                "disabled" -> view.isEnabled = !on
+                "hint" -> a11y(view).hint = if (null_) null else value.toString()
+                "focused" -> {
+                    if (on) {
+                        view.isFocusableInTouchMode = true
+                        // ADR-0117: requestFocus sobre una view detached es
+                        // no-op — post difiere hasta el attach (View.post
+                        // encola pre-attach en Android moderno).
+                        view.post { view.requestFocus() }
+                    } else if (!null_) {
+                        view.clearFocus()
+                    }
+                }
+                "focusable" -> view.isFocusable = on
+            }
+            if (ElurTrace.enabled &&
+                            (key == "checked" ||
+                                    key == "selected" ||
+                                    key == "disabled" ||
+                                    key == "hint" ||
+                                    key == "focused" ||
+                                    key == "focusable")
+            ) {
+                Log.i("ElurTrace", "[trace] a11y $key=${if (null_) "null" else value}")
             }
         }
     }
@@ -3139,6 +3198,7 @@ class ElurRenderer(
         // solo crece retiene el View y re-emite sobre un id muerto).
         inputWatchers.remove(id)?.let { w -> (view as? EditText)?.removeTextChangedListener(w) }
         views.remove(id)
+        a11yMeta.remove(view)
         handlers.remove(id)
         pvNodes.remove(id)
         pvHandlers.keys.removeAll { it.startsWith("$id:") }

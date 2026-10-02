@@ -432,7 +432,9 @@ export interface CapabilityEntry {
 export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     placeholder: { web: "exact", android: "exact" },
     value: { web: "exact", android: "exact" },
-    checked: { web: "approx", android: "exact", note: "web: asignación genérica de propiedad DOM" },
+    // ADR-0117: `checked` viaja por update-semantics — materializa
+    // widget (input.checked / CompoundButton.isChecked) y estado a11y.
+    checked: { web: "exact", android: "exact", note: "op update-semantics (SEMANTICS_VERSION 2)" },
     min: { web: "approx", android: "exact", note: "web: propiedad DOM genérica (input range)" },
     max: { web: "approx", android: "exact", note: "web: propiedad DOM genérica (input range)" },
     src: { web: "exact", android: "exact" },
@@ -451,6 +453,12 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // ADR-0108: vocabulario semántico dedicado (op update-semantics).
     role: { web: "exact", android: "exact" },
     live: { web: "exact", android: "exact" },
+    // ADR-0117: estado estructurado + hint + foco (v2).
+    selected: { web: "exact", android: "exact" },
+    disabled: { web: "exact", android: "exact" },
+    hint: { web: "exact", android: "exact" },
+    focused: { web: "exact", android: "exact" },
+    focusable: { web: "exact", android: "exact" },
     dir: { web: "exact", android: "exact" },
     as: {
         web: "exact", android: "approx",

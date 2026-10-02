@@ -863,6 +863,9 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
             // SEMANTIC_PROPS (src/ir/semantics.ts); null retira la clave.
             const el = elementMap.get(op.id);
             if (el) {
+                // focused se aplica al final — un focus() antes de
+                // focusable/tabindex sería no-op en DOM real.
+                let focusIntent: boolean | null = null;
                 for (const [key, value] of Object.entries(op.semantics)) {
                     if (key === "label") {
                         if (value == null) {
@@ -884,7 +887,59 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                         const lv = liveRegionValue(value);
                         if (lv) el.setAttribute("aria-live", lv === 2 ? "assertive" : "polite");
                         else el.removeAttribute("aria-live");
+                    } else if (key === "checked") {
+                        // ADR-0117: input real → propiedad checked (a11y
+                        // nativa); resto → aria-checked como estado.
+                        const on = value === true || value === "true";
+                        if (el instanceof HTMLInputElement) {
+                            el.checked = value == null ? false : on;
+                        } else if (value == null) {
+                            el.removeAttribute("aria-checked");
+                        } else {
+                            el.setAttribute("aria-checked", String(on));
+                        }
+                    } else if (key === "selected") {
+                        if (value == null) el.removeAttribute("aria-selected");
+                        else el.setAttribute("aria-selected", String(value === true || value === "true"));
+                    } else if (key === "disabled") {
+                        const off = value === true || value === "true";
+                        if (value == null || !off) {
+                            el.removeAttribute("aria-disabled");
+                            if ("disabled" in el) (el as any).disabled = false;
+                        } else {
+                            el.setAttribute("aria-disabled", "true");
+                            if ("disabled" in el) (el as any).disabled = true;
+                        }
+                    } else if (key === "hint") {
+                        if (value == null) {
+                            el.removeAttribute("aria-placeholder");
+                            el.removeAttribute("aria-description");
+                        } else if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+                            el.setAttribute("aria-placeholder", String(value));
+                        } else {
+                            el.setAttribute("aria-description", String(value));
+                        }
+                    } else if (key === "focused") {
+                        if (value != null) focusIntent = value === true || value === "true";
+                    } else if (key === "focusable") {
+                        const on = value === true || value === "true";
+                        if (value == null) el.removeAttribute("tabindex");
+                        else el.setAttribute("tabindex", on ? "0" : "-1");
                     }
+                }
+                if (focusIntent === true) {
+                    // ADR-0117: update-semantics puede llegar antes de
+                    // insert-child — focus() sobre detached es no-op, así
+                    // que la intención queda pendiente y la materializa
+                    // insert-child una vez conectado.
+                    (el as any).__elurFocus = true;
+                    if (el.isConnected) {
+                        (el as HTMLElement).focus();
+                        (el as any).__elurFocus = false;
+                    }
+                } else if (focusIntent === false) {
+                    (el as any).__elurFocus = false;
+                    (el as HTMLElement).blur();
                 }
             }
             break;
@@ -1044,6 +1099,12 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
             // insertarlo de nuevo sería no-op que invalida layout.
             if (ctx.adopt && child.parentElement === parent) break;
             parent.insertBefore(child, parent.children[op.index] ?? null);
+            // ADR-0117: foco declarado pendiente — se materializa al
+            // conectar (update-semantics llegó antes del attach).
+            if ((child as any).__elurFocus) {
+                (child as any).__elurFocus = false;
+                (child as HTMLElement).focus();
+            }
             break;
         }
         case "delete-node": {

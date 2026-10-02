@@ -104,3 +104,91 @@ describe("accesibilidad (label/accessible)", () => {
         expect(html).toContain('aria-live="polite"');
     });
 });
+
+describe("accesibilidad v2 — state estructurado + hint + foco (ADR-0117)", () => {
+    it("checked en input → propiedad checked (a11y nativa)", () => {
+        const c = document.createElement("div");
+        document.body.appendChild(c);
+        const app = ui`<text-input checked=${true}/>`;
+        renderIR({ container: c, ir: app.document, signals: app.signals, handlers: {} });
+        const input = c.querySelector("input")!;
+        expect(input.checked).toBe(true);
+        c.remove();
+    });
+
+    it("checked en nodo no-input → aria-checked", () => {
+        const c = document.createElement("div");
+        document.body.appendChild(c);
+        const app = ui`<row checked=${true} role="checkbox"><text>x</text></row>`;
+        renderIR({ container: c, ir: app.document, signals: app.signals, handlers: {} });
+        const el = c.firstElementChild as HTMLElement;
+        expect(el.getAttribute("aria-checked")).toBe("true");
+        expect(el.getAttribute("role")).toBe("checkbox");
+        c.remove();
+    });
+
+    it("disabled → aria-disabled + atributo disabled en form elements", () => {
+        const c = document.createElement("div");
+        document.body.appendChild(c);
+        const app = ui`<button disabled=${true}><text>off</text></button>`;
+        renderIR({ container: c, ir: app.document, signals: app.signals, handlers: {} });
+        const btn = c.querySelector("button")!;
+        expect(btn.getAttribute("aria-disabled")).toBe("true");
+        expect(btn.disabled).toBe(true);
+        c.remove();
+    });
+
+    it("selected → aria-selected; hint → aria-placeholder en input / aria-description fuera", () => {
+        const c = document.createElement("div");
+        document.body.appendChild(c);
+        const app = ui`
+            <column>
+                <text-input hint="ej: ana@x.es"/>
+                <row selected=${true} hint="fila marcada"><text>r</text></row>
+            </column>`;
+        renderIR({ container: c, ir: app.document, signals: app.signals, handlers: {} });
+        expect(c.querySelector("input")!.getAttribute("aria-placeholder")).toBe("ej: ana@x.es");
+        const row = c.querySelector("[aria-selected]")!;
+        expect(row.getAttribute("aria-selected")).toBe("true");
+        expect(row.getAttribute("aria-description")).toBe("fila marcada");
+        c.remove();
+    });
+
+    it("focusable → tabindex; focused=true toma el foco", () => {
+        const c = document.createElement("div");
+        document.body.appendChild(c);
+        const app = ui`<row focusable=${true} focused=${true}><text>f</text></row>`;
+        renderIR({ container: c, ir: app.document, signals: app.signals, handlers: {} });
+        const el = c.firstElementChild as HTMLElement;
+        expect(el.getAttribute("tabindex")).toBe("0");
+        expect(document.activeElement).toBe(el);
+        c.remove();
+    });
+
+    it("ADR-0117: claves v2 viajan por update-semantics", () => {
+        const ops: DisplayOp[] = [];
+        const app = ui`<row checked=${false} hint="h" focusable=${true}><text>x</text></row>`;
+        const rec = createReconciler({
+            ir: app.document, signals: app.signals,
+            emit: (op) => ops.push(op), idMap: createIdMap(), idPrefix: "t:", handlers: {},
+        });
+        const sem = ops.find(o => o.op === "update-semantics") as any;
+        expect(sem.semantics.checked).toBe(false);
+        expect(sem.semantics.hint).toBe("h");
+        expect(sem.semantics.focusable).toBe(true);
+        rec.dispose();
+    });
+
+    it("SSR serializa state/hint/focusable (checked→aria-checked)", () => {
+        const html = ssrHtml(ui`
+            <column>
+                <row checked=${true} disabled=${true} hint="ayuda" focusable=${false}><text>x</text></row>
+                <text-input hint="pon texto"/>
+            </column>`);
+        expect(html).toContain('aria-checked="true"');
+        expect(html).toContain('aria-disabled="true"');
+        expect(html).toContain('aria-description="ayuda"');
+        expect(html).toContain('tabindex="-1"');
+        expect(html).toContain('aria-placeholder="pon texto"');
+    });
+});

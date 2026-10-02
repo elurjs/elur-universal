@@ -173,7 +173,35 @@ export function createHtmlApplicator() {
                         const lv = liveRegionValue(v);
                         if (lv) n.attrs["aria-live"] = lv === 2 ? "assertive" : "polite";
                         else delete n.attrs["aria-live"];
+                    } else if (k === "checked") {
+                        // ADR-0117: SSR no puede fijar propiedad DOM —
+                        // aria-checked es la representación declarativa.
+                        if (v == null) delete n.attrs["aria-checked"];
+                        else n.attrs["aria-checked"] = String(v === true || v === "true");
+                    } else if (k === "selected") {
+                        if (v == null) delete n.attrs["aria-selected"];
+                        else n.attrs["aria-selected"] = String(v === true || v === "true");
+                    } else if (k === "disabled") {
+                        const off = v === true || v === "true";
+                        if (v == null || !off) {
+                            delete n.attrs["aria-disabled"]; delete n.attrs["disabled"];
+                        } else {
+                            n.attrs["aria-disabled"] = "true"; n.attrs["disabled"] = "";
+                        }
+                    } else if (k === "hint") {
+                        if (v == null) {
+                            delete n.attrs["aria-placeholder"]; delete n.attrs["aria-description"];
+                        } else if (n.type === "text-input") {
+                            n.attrs["aria-placeholder"] = String(v);
+                        } else {
+                            n.attrs["aria-description"] = String(v);
+                        }
+                    } else if (k === "focusable") {
+                        const on = v === true || v === "true";
+                        if (v == null) delete n.attrs["tabindex"];
+                        else n.attrs["tabindex"] = on ? "0" : "-1";
                     }
+                    // focused: acción runtime — sin representación SSR.
                 }
                 break;
             }
