@@ -275,6 +275,20 @@ class ElurRenderer(
         ElurUiWorklet.viewLookup = { null }
     }
 
+    /**
+     * ADR-0106 — I/O CESM del registry: anillos por nombre vía JsBridge (g_cesm es mutex-guardado y
+     * el ring es SPSC — seguro desde main).
+     */
+    private val cesmIoImpl =
+            CesmIo(
+                    createRegion = { name, bytes, ring, ws ->
+                        if (ring) bridge.cesmCreateRing(name, bytes, ws)
+                        else bridge.cesmCreateRegion(name, bytes, ws)
+                    },
+                    ringRead = { name, n -> bridge.cesmRingReadByName(name, n) },
+                    ringWrite = { name, bytes -> bridge.cesmRingWriteByName(name, bytes) },
+            )
+
     // ADR-0043/0051/0076: superficie de módulos nativos. JS llama
     // ElurBridge.callCommand → JNI → aquí (hilo JS) → dispatch en main.
     // La respuesta vuelve por __elur_module_result vía JsBridge. El canal
@@ -305,6 +319,12 @@ class ElurRenderer(
                         if (cesmEnabled) setOf("commands", "events", "sharedMemory", "binaryCodec")
                         else setOf("commands", "events")
                     },
+                    // ADR-0106 — I/O CESM para `cesm.create` y los
+                    // marcadores $bin del codec: anillos por nombre sobre
+                    // el JsBridge. g_cesm es mutex-guardado y el ring es
+                    // SPSC — llamadas seguras desde main. Provider porque
+                    // cesmEnabled se activa tras construir el renderer.
+                    cesmIo = { if (cesmEnabled) cesmIoImpl else null },
                     // ADR-0094 §12 — timeouts de CommandSpec.timeoutMs se
                     // arman contra el main looper; worker commands salen
                     // al executor del registry.

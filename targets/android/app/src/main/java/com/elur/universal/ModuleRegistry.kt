@@ -197,10 +197,12 @@ class ModuleRegistry(
                 ((permission: String, cont: (Boolean) -> Unit) -> Boolean)? =
                 null,
         /**
-         * ADR-0106 — transporte binario sobre rings CESM: null = host sin CESM → "cesm.create"
-         * unavailable, marcadores $bin → error.
+         * ADR-0106 — transporte binario sobre rings CESM: provider para que el flag de CESM
+         * (activado tras construir el renderer) decida por llamada; null = host sin memoria
+         * compartida → "cesm.create" responde `unavailable` y los marcadores `$bin` fallan
+         * `internal`.
          */
-        private val cesmIo: CesmIo? = null,
+        private val cesmIo: () -> CesmIo? = { null },
 ) {
 
     companion object {
@@ -214,7 +216,7 @@ class ModuleRegistry(
          * `NATIVE_ABI_VERSION` (src/native/manifest.ts). La loguea MainActivity al init (R7.3); el
          * runtime JS valida `def.abiVersion` contra la suya — un drift se ve en logcat.
          */
-        const val MODULE_ABI_VERSION = 6
+        const val MODULE_ABI_VERSION = 7
     }
 
     // Las replies pueden llegar desde el pool worker (§12) — los mapas
@@ -293,7 +295,7 @@ class ModuleRegistry(
                     null
                 }
         if (bin != null) {
-            val io = cesmIo
+            val io = cesmIo()
             val region = bin.optString("\$bin")
             val len = bin.optInt("len", 0)
             val bytes = io?.ringRead?.invoke(region, len)
@@ -536,7 +538,7 @@ class ModuleRegistry(
                 // ADR-0106 — creación bajo demanda de regiones CESM
                 // declaradas (codec binario, rings de streaming):
                 // {name, byteLength, mode?, workletSafe?} → {handle}.
-                val io = cesmIo
+                val io = cesmIo()
                 if (io == null) {
                     postToJs(
                             "__elur_module_result",
@@ -651,7 +653,7 @@ class ModuleRegistry(
                         // `<region>/out` si el encode cabe; JSON si no.
                         val binRegion = binaryCalls.remove(callId)
                         if (binRegion != null) {
-                            val io = cesmIo
+                            val io = cesmIo()
                             val encoded =
                                     try {
                                         BinaryCodec.encode(

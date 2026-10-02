@@ -9,23 +9,27 @@
 
 import { createEmbeddedHost } from "../../src/backends/android";
 import { runModuleTck } from "../../src/native/tck";
+import { setModuleTraceLive } from "../../src/native/module";
 
+// Traza live (ADR-0106): cada call/result del canal sale por logcat —
+// diagnóstico del carril on-device.
+setModuleTraceLive(true);
 const host = createEmbeddedHost({});
 
 runModuleTck(host.modules).then((rep) => {
     for (const c of rep.checks) {
         console.log(
             `[tck] ${c.name} ${c.ok ? "PASS" : "FAIL"}` +
-                (c.detail ? " — " + c.detail : ""),
+            (c.detail ? " — " + c.detail : ""),
         );
     }
     const hello = rep.hello;
     console.log(
         "[tck] hello " +
-            (hello
-                ? `platform=${hello.platform} sessionId=${hello.sessionId} ` +
-                  `modules=[${hello.modules.join(",")}]`
-                : "null"),
+        (hello
+            ? `platform=${hello.platform} sessionId=${hello.sessionId} ` +
+            `modules=[${hello.modules.join(",")}]`
+            : "null"),
     );
     console.log(`[tck] TCK-END passed=${rep.passed} failed=${rep.failed}`);
 });

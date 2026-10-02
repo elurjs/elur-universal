@@ -34,7 +34,15 @@ export const tckModuleDef = defineNativeModule({
     name: TCK_MODULE,
     abiVersion: NATIVE_ABI_VERSION,
     version: "1.0.0",
-    capabilities: ["elur.tck"],
+    capabilities: ["elur.tck", "elur.shared-memory", "elur.binary-codec"],
+    /** ADR-0106 — consumidor real del codec binario: en un host que
+     *  anuncie "binaryCodec" los commands viajan por el ring `tck.bin`
+     *  (args + reply <region>/out); sin él caen a JSON — la misma lista
+     *  de checks certifica ambos carriles. */
+    sharedMemory: {
+        "tck.bin": { byteLength: "number", mode: "'ring'" },
+    },
+    binaryCodec: { region: "tck.bin", byteLength: 8192 },
     permissions: [{
         id: "tck-perm",
         required: false,
@@ -192,11 +200,14 @@ export async function runModuleTck(rt: ModuleRuntime): Promise<TckReport> {
     };
 
     // §8.3 — negociación: required presente → handle; optional fantasma
-    // → sentinel. El ghost def reutiliza el canónico con otro nombre.
+    // → sentinel. El ghost def reutiliza el canónico con otro nombre;
+    // codec/región se retiran — no pertenecen a la probe de ausencia.
     const ghost = {
         ...tckModuleDef,
         name: "elur.tck.ghost",
         capabilities: ["elur.tck.ghost"],
+        sharedMemory: undefined,
+        binaryCodec: undefined,
     };
     const neg = await rt.negotiate({
         required: [tckModuleDef],
@@ -220,6 +231,21 @@ export async function runModuleTck(rt: ModuleRuntime): Promise<TckReport> {
         check("echo round-trip", r?.pong === "tck");
     } catch (e) {
         check("echo round-trip", false, errCode(e));
+    }
+    // ADR-0106 — si el host anuncia "binaryCodec" el def lo declara y el
+    // invoke anterior DEBE haber viajado por el ring: la traza del call
+    // graba el marker {$bin,len} como args. Sin la primitiva el canal fue
+    // JSON y no hay nada que verificar (el check no se emite).
+    if (neg.hello && neg.hello.primitives.indexOf("binaryCodec") >= 0) {
+        let binWire = false;
+        for (const e of rt.trace().last(64)) {
+            if (e.dir === "call" && e.module === TCK_MODULE &&
+                e.name === "echo" && typeof e.args === "string" &&
+                e.args.indexOf("\"$bin\"") >= 0) {
+                binWire = true;
+            }
+        }
+        check("codec binario: echo viajó por {$bin} marker", binWire);
     }
     try {
         await h.invoke("no-existe");

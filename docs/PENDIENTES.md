@@ -73,8 +73,11 @@ reporte nuevo:
   del cambio a op dedicada — re-verificar `role`/`live`/`label`).
 - [ ] Protocolo `composition` con IME real en device (evento + deferral
   de `value`/`selection`).
-- [ ] Codec binario `elur.binary-codec` en device (requiere un consumidor
-  o harness TCK que lo ejercite).
+- [x] Codec binario `elur.binary-codec` en device → verificado
+  2026-10-02: `tckModuleDef` declara `binaryCodec` (región `tck.bin`);
+  `TCK-END passed=16` on-device incluye el check "$bin marker" — args y
+  replies reales por rings CESM. `CesmIo` wired en ElurRenderer; bug fix:
+  `codecInvoke().cancel()` temprano ya no se pierde (gate `early`).
 
 ## 3. Gaps de tooling/contrato verificados en código
 
@@ -109,9 +112,11 @@ reporte nuevo:
   `writeBytes`/`readBytes`, `writeString`/`readString` `[u32][utf8]`,
   `writeStruct`/`readStruct` con layout declarativo, `ringWait` en ring.
   35/35 tests host + qjs-side; manifests regenerados.
-- [ ] Codec binario: adopción práctica cuando un módulo tenga overhead
-  de JSON medible; perfil de streaming del ring (tamaños, backpressure
-  por frame) se valida con el primer consumidor.
+- [x] Codec binario: consumidor real = `elur.tck` on-device +
+  harness `tests/parity/binary-codec.js` (host simulado, ambos engines).
+  Medición: bin=102B vs json=81B en payload pequeño — el codec evita el
+  doble serialize/parse, no encoge el wire. Backpressure → fallback JSON
+  ejercitado en parity.
 - [x] `getYogaCount` métrica nativa real — comentario en
   `ElurRenderer.kt` (~línea 924) documenta el data race; implementación
   honesta requiere post generation-guarded al JsThread. → implementado

@@ -59,6 +59,12 @@ export {
     resolveSharedMarker,
     sharedMemoryAvailable,
 } from "./sharedMemory";
+export {
+    BINARY_CODEC_CAPABILITY,
+    decodeBin,
+    encodeBin,
+    isBinMarker,
+} from "./binaryCodec";
 export { setModuleTraceLive, moduleTraceLive } from "./trace";
 export type { ModuleTrace, ModuleTraceEntry } from "./trace";
 export type { SharedRegion, SharedRegionDecl } from "./sharedMemory";
@@ -645,7 +651,19 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
         def: NativeModuleDef, command: string, args?: Record<string, unknown>,
     ): Invocation {
         let inner: Invocation | null = null;
-        const p = ensureCodecRegions(def).then((ok) => {
+        let cancelled = false;
+        let cancelEarly: (() => void) | null = null;
+        // La cancelación no espera al setup de regiones: `early` rechaza
+        // de inmediato; la cadena continúa pero `cancelled` corta antes
+        // de emitir el invokeRaw — el comando nunca llega al wire.
+        const early = new Promise<never>((_, rej) => {
+            cancelEarly = () =>
+                rej(moduleError("cancelled", "[native] invocación cancelada"));
+        });
+        const chain = ensureCodecRegions(def).then((ok) => {
+            if (cancelled) {
+                throw moduleError("cancelled", "[native] invocación cancelada");
+            }
             if (ok) {
                 const region = def.binaryCodec!.region;
                 let ring: ReturnType<typeof attachSharedRing> = null;
@@ -661,8 +679,13 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
             }
             inner = invokeRaw(def.name, command, args);
             return inner;
-        }) as Invocation;
-        p.cancel = () => { if (inner) inner.cancel(); };
+        });
+        const p = Promise.race([early, chain]) as Invocation;
+        p.cancel = () => {
+            cancelled = true;
+            if (inner) inner.cancel();
+            else cancelEarly!();
+        };
         return p;
     }
 

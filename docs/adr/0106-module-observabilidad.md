@@ -72,6 +72,29 @@ se conserva la salida humana.
 
 ## Estado de cada pieza
 
-Todas implementadas y cubiertas por tests; el codec y `cesm.create` se
-validan end-to-end on-device en cuanto un paquete real negocie
-`binaryCodec` — el shape del wire está fijado por el contrato.
+Todas implementadas y cubiertas por tests.
+
+**Verificado on-device 2026-10-02** (emulator-5554, quickjs, cesm on):
+`elur.tck` declara `binaryCodec` (región `tck.bin`, 8192B) — la corrida
+`elurTckModules` ejercita el codec real: `cesm.create` crea ambos rings
+vía `CesmIo` (provider perezoso sobre `JsBridge.cesmCreateRing`),
+`echo`/`fail`/`emitTick`/`emitFrame` viajan `{$bin:tck.bin,len}` y las
+replies vuelven `{$bin:tck.bin/out,len}` decodificadas por el runtime.
+`TCK-END passed=16` incluye el check "codec binario: echo viajó por
+{$bin} marker" (observable en `rt.trace()`).
+
+Hallazgo medido (parity harness, qjs+hermes): para el payload del
+harness el codec ocupa 102B frente a 81B de JSON — el formato plano
+tagged no encoge payloads pequeños; su valor es evitar el doble
+serialize/parse UTF-8 y el string intermedio en el bridge, no el
+tamaño del wire. Fallback JSON verificado por backpressure de ring.
+
+**Fix asociado (cancel temprano):** `codecInvoke().cancel()` llamado
+antes de que resolviera `ensureCodecRegions` se perdía (`inner` null →
+no-op) — el invoke quedaba pendiente para siempre (detectado on-device
+con `slow`). Ahora un gate `early` rechaza `cancelled` de inmediato y el
+flag corta la cadena antes de emitir el wire — el comando jamás llega
+al host. Cobertura: `tests/unit/test-binary-codec.test.ts` (26 asserts
+incl. runtime path: wire, cancel temprano, fallback CESM-ausente) y
+`tests/parity/binary-codec.js` (11 asserts, host simulado CESM en ambos
+engines).
