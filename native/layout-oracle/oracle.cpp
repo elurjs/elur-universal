@@ -21,14 +21,22 @@ static std::unordered_map<std::string, YGNodeRef> g_nodes;
 static std::vector<std::string> g_order;
 
 static YGEdge edgeOf(const std::string &k) {
-  if (k == "Top")
+  if (k == "Top" || k == "BlockStart")
     return YGEdgeTop;
-  if (k == "Bottom")
+  if (k == "Bottom" || k == "BlockEnd")
     return YGEdgeBottom;
-  if (k == "Left" || k == "Start")
+  if (k == "Left")
     return YGEdgeLeft;
-  if (k == "Right" || k == "End")
+  if (k == "Right")
     return YGEdgeRight;
+  if (k == "Start" || k == "InlineStart")
+    return YGEdgeStart;
+  if (k == "End" || k == "InlineEnd")
+    return YGEdgeEnd;
+  if (k == "Horizontal" || k == "Inline")
+    return YGEdgeHorizontal;
+  if (k == "Vertical" || k == "Block")
+    return YGEdgeVertical;
   return YGEdgeAll;
 }
 
@@ -150,22 +158,42 @@ static void applyProp(YGNodeRef n, const std::string &kv) {
       YGNodeStyleSetMargin(n, e, num);
   } else if (k == "aspectRatio")
     YGNodeStyleSetAspectRatio(n, num);
+  else if (k == "boxSizing")
+    YGNodeStyleSetBoxSizing(n, v == "content-box" ? YGBoxSizingContentBox
+                                                  : YGBoxSizingBorderBox);
+  else if (k == "direction")
+    YGNodeStyleSetDirection(n, v == "rtl" ? YGDirectionRTL : YGDirectionLTR);
+  else if (k == "display")
+    YGNodeStyleSetDisplay(n, v == "none"       ? YGDisplayNone
+                             : v == "contents" ? YGDisplayContents
+                                               : YGDisplayFlex);
+  else if (k.rfind("border", 0) == 0 && k.size() > 11 &&
+           k.compare(k.size() - 5, 5, "Width") == 0) {
+    std::string edge = k.substr(6, k.size() - 11);
+    YGNodeStyleSetBorder(n, edgeOf(edge), num);
+  } else if (k == "borderWidth")
+    YGNodeStyleSetBorder(n, YGEdgeAll, num);
   else if (k == "position")
     YGNodeStyleSetPositionType(n, v == "absolute" ? YGPositionTypeAbsolute
+                                  : v == "static" ? YGPositionTypeStatic
                                                   : YGPositionTypeRelative);
   else if (k.rfind("inset", 0) == 0 || k == "left" || k == "right" ||
-           k == "top" || k == "bottom") {
-    // left/right/top/bottom y insetTop/…
+           k == "top" || k == "bottom" || k == "start" || k == "end") {
+    // left/right/top/bottom/start/end + insetInlineStart/…/BlockStart/…
     std::string ek = k;
     if (k.rfind("inset", 0) == 0 && k.size() > 5)
       ek = k.substr(5);
-    YGEdge e = ek == "left"     ? YGEdgeLeft
-               : ek == "right"  ? YGEdgeRight
-               : ek == "top"    ? YGEdgeTop
-               : ek == "bottom" ? YGEdgeBottom
-               : ek == "Start"  ? YGEdgeStart
-               : ek == "End"    ? YGEdgeEnd
-                                : YGEdgeAll;
+    YGEdge e = ek == "left"          ? YGEdgeLeft
+               : ek == "right"       ? YGEdgeRight
+               : ek == "top"         ? YGEdgeTop
+               : ek == "bottom"      ? YGEdgeBottom
+               : ek == "start"       ? YGEdgeStart
+               : ek == "end"         ? YGEdgeEnd
+               : ek == "InlineStart" ? YGEdgeStart
+               : ek == "InlineEnd"   ? YGEdgeEnd
+               : ek == "BlockStart"  ? YGEdgeTop
+               : ek == "BlockEnd"    ? YGEdgeBottom
+                                     : YGEdgeAll;
     if (pct)
       YGNodeStyleSetPositionPercent(n, e, num);
     else

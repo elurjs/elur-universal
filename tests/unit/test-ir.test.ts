@@ -347,3 +347,104 @@ describe("strictProps / strictEvents (R4.6, ADR-0086)", () => {
         expect(ops.find((op) => op.op === "attach-event")?.event).toBe("eventoRaro");
     });
 });
+
+// ADR-0118 / §5.3 — vocabulario Yoga 3.2.1: boxSizing, position:static,
+// display:contents, direction, bordes lógicos y widths por edge. La
+// validación estricta acepta el contrato portátil completo.
+describe("Vocabulario Yoga 3.2.1 (ADR-0118)", () => {
+    it("validateStyleValue acepta los enums nuevos", async () => {
+        const { validateStyleValue } = await import("../../src/ir/schema");
+        expect(validateStyleValue("boxSizing", "border-box")).toBe(true);
+        expect(validateStyleValue("boxSizing", "content-box")).toBe(true);
+        expect(validateStyleValue("boxSizing", "padding-box")).toBe(false);
+        expect(validateStyleValue("position", "static")).toBe(true);
+        expect(validateStyleValue("position", "sticky")).toBe(false);
+        expect(validateStyleValue("display", "contents")).toBe(true);
+        expect(validateStyleValue("display", "grid")).toBe(false);
+        expect(validateStyleValue("direction", "rtl")).toBe(true);
+        expect(validateStyleValue("direction", "auto")).toBe(false);
+        expect(validateStyleValue("alignItems", "baseline")).toBe(true);
+        expect(validateStyleValue("alignContent", "space-evenly")).toBe(true);
+        expect(validateStyleValue("alignContent", "auto")).toBe(false);
+        expect(validateStyleValue("justifyContent", "space-evenly")).toBe(true);
+        expect(validateStyleValue("aspectRatio", 2)).toBe(true);
+        expect(validateStyleValue("aspectRatio", "2")).toBe(false);
+    });
+
+    it("claves lógicas y por-edge validan dims como las físicas", async () => {
+        const { validateStyleValue } = await import("../../src/ir/schema");
+        for (const k of [
+            "paddingInlineStart", "paddingBlockEnd", "inset",
+            "insetInlineStart", "insetBlockEnd",
+        ]) {
+            expect(validateStyleValue(k, 8)).toBe(true);
+            expect(validateStyleValue(k, "10%")).toBe(true);
+            expect(validateStyleValue(k, "auto")).toBe(false);
+        }
+        for (const k of [
+            "marginInlineStart", "marginBlockEnd", "marginInline",
+        ]) {
+            expect(validateStyleValue(k, "auto")).toBe(true);
+        }
+        for (const k of [
+            "borderTopWidth", "borderInlineStartWidth", "borderBlockEndWidth",
+        ]) {
+            expect(validateStyleValue(k, 2)).toBe(true);
+            expect(validateStyleValue(k, "2px")).toBe(false);
+        }
+    });
+
+    it("las claves nuevas están en STRICT_FLEXBOX_KEYS", () => {
+        for (const k of [
+            "boxSizing", "direction", "alignContent",
+            "paddingInlineStart", "paddingBlockEnd", "marginInlineStart",
+            "inset", "insetInlineEnd", "borderInlineStartWidth",
+        ]) {
+            expect(STRICT_FLEXBOX_KEYS.has(k)).toBe(true);
+        }
+    });
+
+    it("update-style estricto emite el vocabulario nuevo sin warnings", async () => {
+        const { createReconciler } = await import("../../src/reconciler/reconciler");
+        const ops: { op: string; style?: Record<string, unknown> }[] = [];
+        const warns: string[] = [];
+        const origWarn = console.warn;
+        console.warn = (m: string) => warns.push(m);
+        try {
+            createReconciler({
+                strictStyles: true,
+                ir: {
+                    irVersion: IR_VERSION,
+                    root: {
+                        id: "root", type: "column",
+                        style: {
+                            direction: "rtl",
+                            boxSizing: "content-box",
+                            display: "contents",
+                            paddingInlineStart: 12,
+                            marginBlockEnd: 4,
+                            insetInlineStart: 8,
+                            borderInlineStartWidth: 2,
+                        } as never,
+                    },
+                    handlers: {},
+                },
+                signals: {},
+                emit: (op) => ops.push(op as never),
+            });
+        } finally {
+            console.warn = origWarn;
+        }
+        const styleOp = ops.find((op) => op.op === "update-style");
+        expect(styleOp?.style).toEqual({
+            direction: "rtl",
+            boxSizing: "content-box",
+            display: "contents",
+            paddingInlineStart: 12,
+            marginBlockEnd: 4,
+            insetInlineStart: 8,
+            borderInlineStartWidth: 2,
+        });
+        expect(warns).toHaveLength(0);
+    });
+});

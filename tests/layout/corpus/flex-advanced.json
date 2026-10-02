@@ -359,6 +359,77 @@
           40
         ]
       }
+    },
+    {
+      "name": "aspect-ratio-from-height",
+      "root": {
+        "w": 100,
+        "h": 100
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {}
+        },
+        {
+          "id": "leaf",
+          "parent": "root",
+          "style": {
+            "height": 40,
+            "aspectRatio": 0.5
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "leaf": [
+          0,
+          0,
+          20,
+          40
+        ]
+      }
+    },
+    {
+      "name": "aspect-ratio-clamped-by-max",
+      "root": {
+        "w": 100,
+        "h": 100
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {}
+        },
+        {
+          "id": "leaf",
+          "parent": "root",
+          "style": {
+            "width": 60,
+            "maxHeight": 20,
+            "aspectRatio": 1
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "leaf": [
+          0,
+          0,
+          20,
+          20
+        ]
+      }
     }
   ]
 }

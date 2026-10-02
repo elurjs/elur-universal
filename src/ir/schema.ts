@@ -220,14 +220,33 @@ export type HandlerDescriptor = {
 export type StyleKey =
     // Dimensiones
     | "width" | "height" | "minWidth" | "maxWidth" | "minHeight" | "maxHeight"
+    // ADR-0118: boxSizing — width/height border-box (default Yoga/W3C)
+    // o content-box (excluye padding+border). direction — dirección de
+    // escritura del nodo y descendientes: resuelve los bordes lógicos
+    // Start/End e invierte el orden del flex (CSS direction en web,
+    // YGNodeStyleSetDirection en Android).
+    | "boxSizing" | "direction"
     // Flexbox
     | "flexDirection" | "flexWrap" | "alignItems" | "alignSelf" | "justifyContent"
+    | "alignContent"
     | "flexGrow" | "flexShrink" | "flexBasis" | "gap" | "rowGap" | "columnGap"
-    // Spacing
+    // ADR-0118: aspectRatio — ratio w/h (número) aplicado por Yoga/CSS
+    // cuando una dimensión queda indefinida; igualdad de comportamiento
+    // con `aspect-ratio` CSS requiere min/max respetuosos.
+    | "aspectRatio"
+    // Spacing (ADR-0118: variantes lógicas inline/block — Start/End se
+    // resuelven por `direction`; Block* = top/bottom en horizontal-tb)
     | "padding" | "paddingTop" | "paddingRight" | "paddingBottom" | "paddingLeft"
+    | "paddingInline" | "paddingInlineStart" | "paddingInlineEnd"
+    | "paddingBlock" | "paddingBlockStart" | "paddingBlockEnd"
     | "margin" | "marginTop" | "marginRight" | "marginBottom" | "marginLeft"
-    // Posición y apilado
+    | "marginInline" | "marginInlineStart" | "marginInlineEnd"
+    | "marginBlock" | "marginBlockStart" | "marginBlockEnd"
+    // Posición y apilado (inset*/Start/End: offsets por borde lógico;
+    // position:static = en flujo sin offsets — ADR-0118)
     | "position" | "top" | "right" | "bottom" | "left" | "zIndex"
+    | "inset" | "insetInlineStart" | "insetInlineEnd"
+    | "insetBlockStart" | "insetBlockEnd"
     | "display" | "overflow"
     // Texto y color
     | "color" | "backgroundColor" | "fontSize" | "fontWeight" | "lineHeight"
@@ -235,8 +254,12 @@ export type StyleKey =
     | "textDecoration" | "letterSpacing"
     // Visual
     | "opacity" | "boxShadow" | "objectFit"
-    // Bordes
+    // Bordes (widths por edge: Yoga reserva el espacio; el stroke visual
+    // en Android es uniforme y sale de `borderWidth` — ADR-0118)
     | "borderRadius" | "borderWidth" | "borderColor" | "borderStyle"
+    | "borderTopWidth" | "borderRightWidth" | "borderBottomWidth" | "borderLeftWidth"
+    | "borderInlineStartWidth" | "borderInlineEndWidth"
+    | "borderBlockStartWidth" | "borderBlockEndWidth"
     // Transforms (ADR-0038 — propiedades de compositor, post-layout:
     // no pasan por Yoga — igual que CSS transform no afecta layout.
     // translateX/Y en unidades lógicas; scaleX/Y factor; rotate grados.
@@ -332,16 +355,26 @@ function dimValue(v: unknown, allowAuto: boolean): boolean {
 const DIM_AUTO = new Set([
     "width", "height", "flexBasis",
     "margin", "marginTop", "marginRight", "marginBottom", "marginLeft",
+    "marginInline", "marginInlineStart", "marginInlineEnd",
+    "marginBlock", "marginBlockStart", "marginBlockEnd",
 ]);
 const DIM_NO_AUTO = new Set([
     "minWidth", "maxWidth", "minHeight", "maxHeight",
     "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+    "paddingInline", "paddingInlineStart", "paddingInlineEnd",
+    "paddingBlock", "paddingBlockStart", "paddingBlockEnd",
     "top", "right", "bottom", "left",
+    "inset", "insetInlineStart", "insetInlineEnd",
+    "insetBlockStart", "insetBlockEnd",
 ]);
 const NUM_ONLY = new Set([
     "gap", "rowGap", "columnGap", "flexGrow", "flexShrink", "zIndex",
+    "aspectRatio",
     "fontSize", "lineHeight", "letterSpacing",
-    "borderRadius", "borderWidth", "opacity",
+    "borderRadius", "borderWidth", "borderTopWidth", "borderRightWidth",
+    "borderBottomWidth", "borderLeftWidth", "borderInlineStartWidth",
+    "borderInlineEndWidth", "borderBlockStartWidth", "borderBlockEndWidth",
+    "opacity",
     "translateX", "translateY", "scaleX", "scaleY", "rotate",
 ]);
 const STRING_FREE = new Set([
@@ -354,13 +387,22 @@ const ENUMS: Record<string, ReadonlySet<string>> = {
     flexWrap: new Set(["wrap", "nowrap"]),
     justifyContent: new Set([
         "flex-start", "center", "flex-end", "space-between", "space-around",
+        "space-evenly",
     ]),
-    alignItems: new Set(["flex-start", "center", "flex-end", "stretch"]),
+    alignItems: new Set([
+        "flex-start", "center", "flex-end", "stretch", "baseline",
+    ]),
     alignSelf: new Set([
         "flex-start", "center", "flex-end", "stretch", "baseline",
     ]),
-    position: new Set(["relative", "absolute"]),
-    display: new Set(["flex", "none"]),
+    alignContent: new Set([
+        "flex-start", "center", "flex-end", "stretch", "space-between",
+        "space-around", "space-evenly", "baseline",
+    ]),
+    position: new Set(["relative", "absolute", "static"]),
+    display: new Set(["flex", "none", "contents"]),
+    boxSizing: new Set(["border-box", "content-box"]),
+    direction: new Set(["ltr", "rtl"]),
     overflow: new Set(["visible", "hidden", "scroll", "auto"]),
     fontStyle: new Set(["normal", "italic"]),
     textAlign: new Set(["auto", "left", "right", "center", "justify", "start", "end"]),
@@ -394,17 +436,29 @@ export function validateStyleValue(key: string, value: unknown): boolean {
 /** Validación runtime en el lado embebido (stand-in del linter de Capa 7). */
 export const STRICT_FLEXBOX_KEYS: ReadonlySet<string> = new Set<string>([
     "width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight",
+    "boxSizing", "direction",
     "flexDirection", "flexWrap", "alignItems", "alignSelf", "justifyContent",
+    "alignContent",
     "flexGrow", "flexShrink", "flexBasis", "gap", "rowGap", "columnGap",
+    "aspectRatio",
     "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+    "paddingInline", "paddingInlineStart", "paddingInlineEnd",
+    "paddingBlock", "paddingBlockStart", "paddingBlockEnd",
     "margin", "marginTop", "marginRight", "marginBottom", "marginLeft",
+    "marginInline", "marginInlineStart", "marginInlineEnd",
+    "marginBlock", "marginBlockStart", "marginBlockEnd",
     "position", "top", "right", "bottom", "left", "zIndex",
+    "inset", "insetInlineStart", "insetInlineEnd",
+    "insetBlockStart", "insetBlockEnd",
     "display", "overflow",
     "color", "backgroundColor", "fontSize", "fontWeight", "lineHeight",
     "fontFamily", "fontStyle", "textTransform", "textAlign",
     "textDecoration", "letterSpacing",
     "opacity", "boxShadow", "objectFit",
     "borderRadius", "borderWidth", "borderColor", "borderStyle",
+    "borderTopWidth", "borderRightWidth", "borderBottomWidth",
+    "borderLeftWidth", "borderInlineStartWidth", "borderInlineEndWidth",
+    "borderBlockStartWidth", "borderBlockEndWidth",
     "translateX", "translateY", "scaleX", "scaleY", "rotate",
 ]);
 

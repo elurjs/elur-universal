@@ -643,6 +643,51 @@ class ElurRenderer(
     private val UNBOUNDED_TEXT_WIDTH = 1 shl 20
     @Volatile private var measureOffUiWarned = false
 
+    /**
+     * StaticLayout off-UI del contenido actual del TextView — mismo resultado que la pasada de
+     * medida del widget, sin tocar la View. Thread-safe por contrato de
+     * PrecomputedText/StaticLayout. Devuelve null en cualquier fallo de plataforma (el llamador cae
+     * al path clásico).
+     */
+    private fun buildOffUiTextLayout(view: TextView, w: Float, wMode: Int): android.text.Layout? {
+        return runCatching {
+                    val text = view.text ?: return null
+                    val params = androidx.core.widget.TextViewCompat.getTextMetricsParams(view)
+                    val precomputed = androidx.core.text.PrecomputedTextCompat.create(text, params)
+                    // API 29+: StaticLayout reusa el shaping solo si recibe el
+                    // PrecomputedText de plataforma, no el wrapper compat.
+                    val seq: CharSequence =
+                            if (android.os.Build.VERSION.SDK_INT >= 29) precomputed.precomputedText
+                            else precomputed
+                    val padW = view.compoundPaddingLeft + view.compoundPaddingRight
+                    val availW =
+                            if (wMode == 0) UNBOUNDED_TEXT_WIDTH
+                            else (w.toInt() - padW).coerceAtLeast(0)
+                    val builder =
+                            android.text.StaticLayout.Builder.obtain(
+                                            seq,
+                                            0,
+                                            seq.length,
+                                            params.textPaint,
+                                            availW
+                                    )
+                                    .setLineSpacing(
+                                            view.lineSpacingExtra,
+                                            view.lineSpacingMultiplier
+                                    )
+                                    .setIncludePad(view.includeFontPadding)
+                                    .setEllipsize(view.ellipsize)
+                                    .setMaxLines(view.maxLines)
+                                    .setTextDirection(params.textDirection)
+                    if (android.os.Build.VERSION.SDK_INT >= 23) {
+                        builder.setBreakStrategy(view.breakStrategy)
+                                .setHyphenationFrequency(view.hyphenationFrequency)
+                    }
+                    builder.build()
+                }
+                .getOrNull()
+    }
+
     private fun tryMeasureTextOffUi(
             view: TextView,
             id: Int,
@@ -654,42 +699,9 @@ class ElurRenderer(
     ): Long? {
         val packed =
                 runCatching {
-                            val text = view.text ?: return@runCatching null
-                            val params =
-                                    androidx.core.widget.TextViewCompat.getTextMetricsParams(view)
-                            val precomputed =
-                                    androidx.core.text.PrecomputedTextCompat.create(text, params)
-                            // API 29+: StaticLayout reusa el shaping solo si recibe el
-                            // PrecomputedText de plataforma, no el wrapper compat.
-                            val seq: CharSequence =
-                                    if (android.os.Build.VERSION.SDK_INT >= 29)
-                                            precomputed.precomputedText
-                                    else precomputed
+                            val layout =
+                                    buildOffUiTextLayout(view, w, wMode) ?: return@runCatching null
                             val padW = view.compoundPaddingLeft + view.compoundPaddingRight
-                            val availW =
-                                    if (wMode == 0) UNBOUNDED_TEXT_WIDTH
-                                    else (w.toInt() - padW).coerceAtLeast(0)
-                            val builder =
-                                    android.text.StaticLayout.Builder.obtain(
-                                                    seq,
-                                                    0,
-                                                    seq.length,
-                                                    params.textPaint,
-                                                    availW
-                                            )
-                                            .setLineSpacing(
-                                                    view.lineSpacingExtra,
-                                                    view.lineSpacingMultiplier
-                                            )
-                                            .setIncludePad(view.includeFontPadding)
-                                            .setEllipsize(view.ellipsize)
-                                            .setMaxLines(view.maxLines)
-                                            .setTextDirection(params.textDirection)
-                            if (android.os.Build.VERSION.SDK_INT >= 23) {
-                                builder.setBreakStrategy(view.breakStrategy)
-                                        .setHyphenationFrequency(view.hyphenationFrequency)
-                            }
-                            val layout = builder.build()
                             var desiredW = 0f
                             for (i in 0 until layout.lineCount) {
                                 desiredW = kotlin.math.max(desiredW, layout.getLineMax(i))
@@ -876,6 +888,29 @@ class ElurRenderer(
             Log.w("ElurRenderer", "measureNode timeout nodo=$id sin medida previa — 0")
         }
         return packed
+    }
+
+    /**
+     * ADR-0118: BaselineFunc de Yoga — corre en el hilo JS durante calculateLayout, sin latch.
+     * TextView/Button: baseline de la primera línea vía StaticLayout off-UI (misma construcción que
+     * la medida). Otras hojas: `view.baseline` si el widget ya reportó uno, y si no el borde
+     * inferior (h) — el default de Yoga cuando un nodo no declara baseline.
+     */
+    @Keep
+    fun baselineNode(id: Int, w: Float, h: Float): Float {
+        if (ElurTrace.enabled) Log.i("ElurTrace", "[trace] baseline id=$id w=$w h=$h")
+        val view = views[id] ?: return h
+        if (view === container || destroyed) return h
+        if (view is TextView && view !is EditText) {
+            val layout = buildOffUiTextLayout(view, w, 1) // AT_MOST — ancho ya resuelto por Yoga
+            if (layout != null && layout.lineCount > 0) {
+                val out = (layout.getLineBaseline(0) + view.extendedPaddingTop).toFloat()
+                if (ElurTrace.enabled) Log.i("ElurTrace", "[trace] baseline id=$id → $out")
+                return out
+            }
+        }
+        val b = runCatching { view.baseline }.getOrDefault(-1)
+        return if (b > 0) b.toFloat() else h
     }
 
     @Keep
@@ -2340,7 +2375,24 @@ class ElurRenderer(
                     view.rotation = (value as? Number)?.toFloat() ?: 0f
                 }
                 "display" -> {
-                    view.visibility = if (value.toString() == "none") View.GONE else View.VISIBLE
+                    when (value.toString()) {
+                        "none" -> view.visibility = View.GONE
+                        // ADR-0118: contents — la View no genera caja:
+                        // Yoga le asigna 0x0 pero emitLayout la expande
+                        // al bbox de las hijas (coords del abuelo) para
+                        // que HWUI las dibuje. Sin caja propia: fondo y
+                        // bordes no pintan, y sin clip los descendientes
+                        // no quedan recortados por sus bounds.
+                        "contents" -> {
+                            view.visibility = View.VISIBLE
+                            view.background = null
+                            (view as? ViewGroup)?.let {
+                                it.clipChildren = false
+                                it.clipToPadding = false
+                            }
+                        }
+                        else -> view.visibility = View.VISIBLE
+                    }
                 }
                 "overflow" -> {
                     val clip = value.toString() == "hidden"
@@ -3390,6 +3442,12 @@ class ElurRenderer(
             // debe ser LEFT fija para que leftMargin/topMargin sean literales.
             params.gravity = android.view.Gravity.TOP or android.view.Gravity.LEFT
             view.layoutParams = params
+        }
+        if (ElurTrace.enabled) {
+            Log.i(
+                    "ElurTrace",
+                    "[trace] layout id=$id x=${x.toInt()} y=${y.toInt()} w=${w.toInt()} h=${h.toInt()}"
+            )
         }
         // R4.7: la vista con press puede haber cambiado de bounds — el
         // rect del TouchDelegate se recalcula cuando el layout aterriza.

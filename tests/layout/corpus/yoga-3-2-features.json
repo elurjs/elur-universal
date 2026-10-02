@@ -1,0 +1,152 @@
+{
+  "comment": "ADR-0118 / §5.3: features Yoga 3.2.1 — boxSizing, position:static, display:contents, bordes lógicos Start/End (+RTL flex), borders en layout. Rects esperados verificados contra el Yoga vendored (oráculo host).",
+  "cases": [
+    {
+      "name": "rtl-row-logical-padding",
+      "root": { "w": 100, "h": 50 },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "flexDirection": "row",
+            "direction": "rtl",
+            "paddingInlineStart": 20,
+            "paddingInlineEnd": 10
+          }
+        },
+        { "id": "a", "parent": "root", "style": { "width": 30, "height": 10 } },
+        { "id": "b", "parent": "root", "style": { "width": 30, "height": 10 } }
+      ],
+      "expect": {
+        "root": [0, 0, 100, 50],
+        "a": [50, 0, 30, 10],
+        "b": [20, 0, 30, 10]
+      }
+    },
+    {
+      "name": "boxsizing-content-vs-border",
+      "root": { "w": 200, "h": 200 },
+      "nodes": [
+        { "id": "root", "style": {} },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": { "width": 100, "height": 50, "padding": 10, "boxSizing": "content-box" }
+        },
+        {
+          "id": "b",
+          "parent": "root",
+          "style": { "width": 100, "height": 50, "padding": 10, "boxSizing": "border-box" }
+        }
+      ],
+      "expect": {
+        "root": [0, 0, 200, 200],
+        "a": [0, 0, 120, 70],
+        "b": [0, 70, 100, 50]
+      }
+    },
+    {
+      "name": "display-contents-hoists-children",
+      "root": { "w": 100, "h": 50 },
+      "nodes": [
+        { "id": "root", "style": { "flexDirection": "column" } },
+        { "id": "c", "parent": "root", "style": { "display": "contents" } },
+        { "id": "a", "parent": "c", "style": { "width": 30, "height": 10 } },
+        { "id": "b", "parent": "c", "style": { "width": 20, "height": 10 } },
+        { "id": "d", "parent": "root", "style": { "width": 10, "height": 5 } }
+      ],
+      "expect": {
+        "root": [0, 0, 100, 50],
+        "c": [0, 0, 0, 0],
+        "a": [0, 0, 30, 10],
+        "b": [0, 10, 20, 10],
+        "d": [0, 20, 10, 5]
+      }
+    },
+    {
+      "name": "position-static-ignores-offsets",
+      "root": { "w": 100, "h": 50 },
+      "nodes": [
+        { "id": "root", "style": { "flexDirection": "column" } },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": { "width": 30, "height": 10, "position": "static", "top": 50, "left": 20 }
+        },
+        {
+          "id": "b",
+          "parent": "root",
+          "style": { "width": 30, "height": 10, "position": "relative", "top": 5, "left": 20 }
+        }
+      ],
+      "expect": {
+        "root": [0, 0, 100, 50],
+        "a": [0, 0, 30, 10],
+        "b": [20, 15, 30, 10]
+      }
+    },
+    {
+      "name": "rtl-inset-inline-start",
+      "root": { "w": 100, "h": 50 },
+      "nodes": [
+        { "id": "root", "style": { "direction": "rtl" } },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": { "width": 30, "height": 10, "position": "absolute", "insetInlineStart": 15 }
+        },
+        {
+          "id": "b",
+          "parent": "root",
+          "style": { "width": 10, "height": 10, "position": "absolute", "start": 5 }
+        }
+      ],
+      "expect": {
+        "root": [0, 0, 100, 50],
+        "a": [55, 0, 30, 10],
+        "b": [85, 0, 10, 10]
+      }
+    },
+    {
+      "name": "border-widths-reserve-space",
+      "root": { "w": 100, "h": 60 },
+      "nodes": [
+        { "id": "root", "style": {} },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": { "width": 50, "height": 30, "borderWidth": 5 }
+        },
+        {
+          "id": "b",
+          "parent": "root",
+          "style": { "width": 50, "height": 30, "borderTopWidth": 4, "borderInlineStartWidth": 6 }
+        }
+      ],
+      "expect": {
+        "root": [0, 0, 100, 60],
+        "a": [0, 0, 50, 30],
+        "b": [0, 30, 50, 30]
+      }
+    },
+    {
+      "name": "logical-margin-rtl",
+      "root": { "w": 100, "h": 50 },
+      "nodes": [
+        {
+          "id": "root",
+          "style": { "flexDirection": "row", "direction": "rtl" }
+        },
+        {
+          "id": "a",
+          "parent": "root",
+          "style": { "width": 30, "height": 10, "marginInlineStart": 10 }
+        }
+      ],
+      "expect": {
+        "root": [0, 0, 100, 50],
+        "a": [60, 0, 30, 10]
+      }
+    }
+  ]
+}

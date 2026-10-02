@@ -137,9 +137,18 @@ reporte nuevo:
   (U12 / decisión de stack §1).
 - [ ] `PointScaleFactor` — pipeline en px físicos; migrar a unidades
   lógicas + rounding interno (ADR-0110 §diferidos).
-- [ ] Features Yoga 3.2.1 no adoptadas en el wrapper: `boxSizing`,
-  `position:static`, `display:contents`, bordes lógicos Start/End
-  (+RTL flex), baseline funcs (ADR-0110 §ganado-disponible).
+- [x] Features Yoga 3.2.1 en el wrapper (ADR-0118): `alignContent`,
+  `aspectRatio` (unitless — sin ×density), `boxSizing`, `direction`,
+  edges lógicos Inline/Block en padding/margin/inset/border,
+  `position:static`, `display:contents` (Android: bounds=bbox de hijas,
+  View transparente — aproximación documentada), baseline callback
+  (`baselineLeaf` → `baselineNode` StaticLayout off-UI) y
+  `border*Width` por edge (reserva Yoga; stroke visual uniforme).
+  Vocabulario en `StyleKey`/ENUMS/dims/`STRICT_FLEXBOX_KEYS`; web lo
+  recibe vía camelCase→CSS. Corpus yoga-3-2-features.json 7 casos +
+  aspect-ratio — 28/28 oráculo. On-device (emulator-5554, 2026-10-02):
+  RTL+logical padding, contents con hijas dibujadas (121×431), static
+  vs relative, baselineNode→67.0, aspectRatio 105×53 y 26×53.
 - [ ] Layout fuera de L1: grid, sticky, inline, aspectRatio×min/max —
   sin certificar en el corpus.
 - [x] a11y (ADR-0117, SEMANTICS_VERSION 2): `checked`/`selected`/
