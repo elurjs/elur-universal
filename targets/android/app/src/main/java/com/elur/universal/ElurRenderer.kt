@@ -18,6 +18,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.annotation.Keep
+import androidx.tracing.Trace
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -991,6 +992,10 @@ class ElurRenderer(
         // main, después de que C++ calculó). Sin el aviso quedan con h≈0.
         val dirtyLeaves = HashSet<Int>()
 
+        // androidx.tracing (ADR-0114): sección Perfetto por batch —
+        // "Elur.applyBinary" aparece en un systrace del host con el
+        // tiempo de decode+apply por frame.
+        Trace.beginSection("Elur.applyBinary")
         for (op in decoded.ops) {
             when (op) {
                 is WireOp.CreateNode -> createNode(op.id, op.type)
@@ -1051,6 +1056,7 @@ class ElurRenderer(
                 is WireOp.ResetNode -> resetNode(op.id)
             }
         }
+        Trace.endSection()
 
         val t1 = System.nanoTime()
         val totalMs = (t1 - t0) / 1_000_000.0
@@ -1126,6 +1132,7 @@ class ElurRenderer(
     private fun applyOps(ops: org.json.JSONArray) {
 
         val dirtyLeaves = HashSet<Int>()
+        Trace.beginSection("Elur.applyOps")
         for (i in 0 until ops.length()) {
             val op = ops.getJSONObject(i)
             when (op.getString("op")) {
@@ -1241,6 +1248,7 @@ class ElurRenderer(
                 }
             }
         }
+        Trace.endSection()
 
         // El path JSON es debug: el layout lo emite el árbol Yoga C++
         // solo en el camino binario (flushOps). Los layouts llegan como

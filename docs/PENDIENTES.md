@@ -154,8 +154,13 @@ reporte nuevo:
   (LruCache + BitmapFactory).
 - [ ] Codecs wire generados desde esquema — decisión de stack; hoy 4
   consumidores escritos a mano.
-- [ ] Deps androidx pendientes: activity/core/window/profileinstaller/
-  tracing.
+- [x] Deps androidx (ADR-0114): `core` declarado explícito (ya se usaba
+  transitivo), `activity` migra el back a `ComponentActivity` +
+  `OnBackPressedCallback` unificado (elimina el dual-path <33/33+/34+),
+  `window` da viewport eager vía `WindowMetricsCalculator`, `tracing`
+  instrumenta los loops de apply para Perfetto, `profileinstaller`
+  reporta el estado del baseline profile en dev. Verificado on-device
+  API 35: `TCK-END passed=16`, back en raíz cierra.
 - [ ] Tooling de tests: fast-check, androidx.test/UIAutomator+ATF,
   Macrobenchmark, axe-core.
 - [ ] Destino del router legacy de `@elurjs/core` — decisión tomada

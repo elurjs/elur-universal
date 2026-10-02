@@ -146,6 +146,21 @@ dependencies {
     implementation("com.facebook.soloader:soloader:0.10.5")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.annotation:annotation:1.9.1")
+    // androidx explícitas (ADR-0114) — core ya se usaba transitivo vía
+    // material/recyclerview (ViewCompat/WindowInsetsCompat): se declara.
+    implementation("androidx.core:core:1.16.0")
+    // ComponentActivity + OnBackPressedDispatcher: unifica el back
+    // legacy (<33) con OnBackInvoked (33+) y el progreso predictivo
+    // (34+) en OnBackPressedCallback — elimina el dual-path manual.
+    implementation("androidx.activity:activity:1.10.1")
+    // WindowMetricsCalculator — viewport inicial eager (onCreate, antes
+    // del primer layout); under edge-to-edge bounds == container real.
+    implementation("androidx.window:window:1.4.0")
+    // Perfetto/systrace sections en el path de commit (Trace.beginSection).
+    implementation("androidx.tracing:tracing:1.3.0")
+    // Baseline Profiles: instala el perfil en el primer arranque cuando
+    // el módulo de benchmark lo genera (Macrobenchmark — tooling §5).
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     // ADR-0054 — RecyclerView: host nativo de `list` con renderPolicy
     // "native" (ventana/recycle/bind a nivel item, cero round-trip JS).
     implementation("androidx.recyclerview:recyclerview:1.4.0")

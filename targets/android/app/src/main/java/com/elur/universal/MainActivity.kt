@@ -1,21 +1,56 @@
 package com.elur.universal
 
-import android.app.Activity
-import android.os.Build
 import android.os.Bundle
-import android.window.OnBackInvokedCallback
-import android.window.OnBackInvokedDispatcher
+import androidx.activity.BackEventCompat
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.window.layout.WindowMetricsCalculator
 import com.facebook.soloader.SoLoader
 
 /**
  * QuickJS-ng (default) o Hermes V1 via extra "engine" en el intent (am start -e engine hermes).
  * Mismo JsBridge contract en ambos.
  */
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
     private lateinit var renderer: ElurRenderer
     private lateinit var container: ElurShellView
     private var bridge: EngineBridge? = null
-    private var backCallback: OnBackInvokedCallback? = null
+    // androidx.activity (ADR-0114): UN callback cubre los tres carriles
+    // — <33 el dispatcher invoca handleOnBackPressed; 33 registra
+    // OnBackInvokedCallback internamente; 34+ OnBackAnimationCallback
+    // alimenta handleOnBackStarted/Progressed/Cancelled con
+    // BackEventCompat.progress. Habilitado solo con stack JS >1 (las
+    // ops nav-* del renderer derivan navDepth); en la raíz el sistema
+    // finaliza la activity.
+    private val backPressedCallback =
+            object : OnBackPressedCallback(false) {
+                override fun handleOnBackStarted(backEvent: BackEventCompat) {
+                    backDx = 0f
+                    if (::renderer.isInitialized) renderer.onSwipeBegin()
+                }
+
+                override fun handleOnBackProgressed(backEvent: BackEventCompat) {
+                    if (!::renderer.isInitialized) return
+                    val w = container.width.toFloat().coerceAtLeast(1f)
+                    backDx = (backEvent.progress * w).coerceIn(0f, w)
+                    renderer.onSwipeMove(backDx)
+                }
+
+                override fun handleOnBackPressed() {
+                    if (!sessionAlive()) return
+                    if (::renderer.isInitialized && renderer.swipeActive()) {
+                        // El preview siguió al dedo — commit por el MISMO
+                        // driver reversible del edge-drag (ADR-0075).
+                        renderer.onSwipeEnd(backDx, 400f, false)
+                    } else {
+                        bridge?.jsBridge?.callHandler("__elur_back")
+                    }
+                }
+
+                override fun handleOnBackCancelled() {
+                    if (::renderer.isInitialized) renderer.onSwipeEnd(backDx, 0f, true)
+                }
+            }
     private var backDx = 0f
     private var navDepth = 0
     private var stateModule: ElurStateModule? = null
@@ -238,8 +273,38 @@ class MainActivity : Activity() {
         container = ElurShellView(this)
         setContentView(container)
 
+        // androidx.window: viewport inicial eager — computeCurrentWindowMetrics
+        // da los bounds de la ventana en onCreate, antes del primer layout
+        // (bajo edge-to-edge coinciden con el container). Evita un frame
+        // de viewport 0×0; el reporte del listener corrige tras el layout.
+        val wm = WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(this).bounds
+        bridge!!.jsBridge.setViewport(
+                wm.width().toFloat(),
+                wm.height().toFloat(),
+                resources.displayMetrics.density
+        )
+
         // Platform views: "web:webview" → WebView real
         ElurRenderer.PlatformViews.register("web", "webview") { ctx -> android.webkit.WebView(ctx) }
+
+        // androidx.profileinstaller (ADR-0114): en dev reporta el estado
+        // de compilación del baseline profile — RESULT_CODE_COMPILED_WITH_
+        // PROFILE cuando el Macrobenchmark generado esté instalado.
+        if (dev) {
+            val fut = androidx.profileinstaller.ProfileVerifier.getCompilationStatusAsync()
+            fut.addListener(
+                    {
+                        runCatching {
+                            val s = fut.get()
+                            android.util.Log.i(
+                                    "ElurBridge",
+                                    "[elur] baseline-profile compile=${s.profileInstallResultCode}"
+                            )
+                        }
+                    },
+                    java.util.concurrent.Executors.newSingleThreadExecutor()
+            )
+        }
 
         // benchmark extra → silencia [binary-perf] por batch (DoD: sin
         // logging por frame en mediciones). Ej: -e benchmark true
@@ -281,16 +346,15 @@ class MainActivity : Activity() {
             renderer.cesmEnabled = true
         }
 
-        // API 33+: el back lo gobierna OnBackInvokedDispatcher — el
-        // override onBackPressed() ya no se invoca (API 36 lo fuerza,
-        // enableOnBackInvokedCallback implícito). El callback se
-        // registra solo cuando el stack JS tiene >1 entry (derivado de
-        // ops nav-* en el renderer — el view tree no lo refleja: push
-        // detach la previa); en la raíz el sistema aplica su default
-        // (finish → launcher).
+        // El back lo gobierna OnBackPressedDispatcher (androidx.activity):
+        // el callback se habilita solo cuando el stack JS tiene >1 entry
+        // (derivado de ops nav-* en el renderer — el view tree no lo
+        // refleja: push detach la previa); en la raíz el sistema aplica
+        // su default (finish → launcher).
+        onBackPressedDispatcher.addCallback(this, backPressedCallback)
         renderer.onNavDepthChanged = { depth ->
             navDepth = depth
-            updateBackCallback()
+            backPressedCallback.isEnabled = depth > 1
         }
 
         val signalsSource = assets.open("elurSignals.js").bufferedReader().use { it.readText() }
@@ -426,7 +490,7 @@ class MainActivity : Activity() {
         return super.dispatchTouchEvent(ev)
     }
 
-    override fun onNewIntent(intent: android.content.Intent?) {
+    override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         // Relaunch con otro bundle u OTRO MOTOR o toggle A/B distinto
         // (dev loop): finish+start recrea la activity — onDestroy postea
@@ -466,71 +530,6 @@ class MainActivity : Activity() {
         dispatchDeepLink(intent)
     }
 
-    private fun updateBackCallback() {
-        if (Build.VERSION.SDK_INT < 33) return
-        val canGoBack = navDepth > 1
-        if (canGoBack == (backCallback != null)) return
-        if (canGoBack) {
-            // U21/ADR-0075: protocolo back inicio/progreso/cancel/commit.
-            // API 34+: OnBackAnimationCallback recibe BackEvent.progress
-            // del gesto predictivo del sistema — se conduce por el MISMO
-            // driver reversible del edge-drag (onSwipeBegin/Move/End):
-            // el preview sigue al dedo y commit/cancel caen en el mismo
-            // contrato __elur_swipe_*. API 33 no expone progreso — se
-            // queda con el commit directo (nav-pop con su transición).
-            val cb: OnBackInvokedCallback =
-                    if (Build.VERSION.SDK_INT >= 34) {
-                        object : android.window.OnBackAnimationCallback {
-                            override fun onBackStarted(backEvent: android.window.BackEvent) {
-                                backDx = 0f
-                                if (::renderer.isInitialized) renderer.onSwipeBegin()
-                            }
-                            override fun onBackProgressed(backEvent: android.window.BackEvent) {
-                                if (!::renderer.isInitialized) return
-                                val w = container.width.toFloat().coerceAtLeast(1f)
-                                backDx = (backEvent.progress * w).coerceIn(0f, w)
-                                renderer.onSwipeMove(backDx)
-                            }
-                            override fun onBackInvoked() {
-                                if (::renderer.isInitialized && renderer.swipeActive()) {
-                                    renderer.onSwipeEnd(backDx, 400f, false)
-                                } else {
-                                    // Sin preview en vuelo (gesto instantáneo
-                                    // antes del mount) — commit directo.
-                                    bridge?.jsBridge?.callHandler("__elur_back")
-                                }
-                            }
-                            override fun onBackCancelled() {
-                                if (::renderer.isInitialized) {
-                                    renderer.onSwipeEnd(backDx, 0f, true)
-                                }
-                            }
-                        }
-                    } else {
-                        OnBackInvokedCallback { bridge?.jsBridge?.callHandler("__elur_back") }
-                    }
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(
-                    OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                    cb
-            )
-            backCallback = cb
-        } else {
-            backCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
-            backCallback = null
-        }
-    }
-
-    // Path legacy (API <33): mismo criterio — dispatch a JS solo si el
-    // stack tiene profundidad; en la raíz super finaliza la activity.
-    @Deprecated("Shell mínimo — el back real lo materializa el shell nativo (Phase 1)")
-    override fun onBackPressed() {
-        if (navDepth > 1 && sessionAlive()) {
-            bridge?.jsBridge?.callHandler("__elur_back")
-        } else {
-            super.onBackPressed()
-        }
-    }
-
     /**
      * R4.5: fontScale/orientación/teclado ya no recrean la Activity (configChanges en el manifest —
      * el estado JS sobrevive). El viewport nuevo se reporta al engine y el renderer re-mide todas
@@ -568,7 +567,7 @@ class MainActivity : Activity() {
      */
     override fun onRequestPermissionsResult(
             requestCode: Int,
-            permissions: Array<out String>,
+            permissions: Array<String>,
             grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
@@ -602,14 +601,10 @@ class MainActivity : Activity() {
         // R2.3: marcar la superficie ANTES de cerrar el bridge — los
         // apply posteados en vuelo se descartan como stale commits.
         if (::renderer.isInitialized) renderer.destroy()
-        // El callback de back queda registrado en el dispatcher del
-        // proceso — una activity zombie no debe interceptar el back
-        // de la instancia nueva.
-        backCallback?.let {
-            if (Build.VERSION.SDK_INT >= 33)
-                    onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
-            backCallback = null
-        }
+        // Una activity zombie no debe interceptar el back de la
+        // instancia nueva — el dispatcher androidx libera el callback
+        // al DESTROYED del lifecycle, lo quitamos explícito antes.
+        backPressedCallback.remove()
         // V13: __elur_close + nativeDestroy van dentro del guard de
         // sesión en destroy() — un cierre estampado de una activity
         // zombie llegaría al runtime de la sesión nueva.
