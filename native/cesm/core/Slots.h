@@ -6,6 +6,7 @@
 // completo — es el canal de signals para worklets (§6.4.14).
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -25,12 +26,15 @@ inline bool validIndex(const Region &r, size_t i) { return i < slotCount(r); }
 inline bool write(Region &r, size_t i, double v) {
   if (r.access() == Access::Read || !validIndex(r, i))
     return false;
-  std::lock_guard<std::mutex> lock(r.writeMutex());
-  r.seq().fetch_add(1, std::memory_order_release);
-  uint64_t bits;
-  std::memcpy(&bits, &v, 8);
-  std::memcpy(r.data() + i * kSlotSize, &bits, kSlotSize);
-  r.seq().fetch_add(1, std::memory_order_release);
+  {
+    std::lock_guard<std::mutex> lock(r.writeMutex());
+    r.seq().fetch_add(1, std::memory_order_release);
+    uint64_t bits;
+    std::memcpy(&bits, &v, 8);
+    std::memcpy(r.data() + i * kSlotSize, &bits, kSlotSize);
+    r.seq().fetch_add(1, std::memory_order_release);
+  }
+  r.cv().notify_all();
   return true;
 }
 
@@ -41,12 +45,58 @@ inline bool write(Region &r, size_t i, double v) {
 inline bool writeAll(Region &r, const double *vals, size_t n) {
   if (r.access() == Access::Read || n > slotCount(r))
     return false;
-  std::lock_guard<std::mutex> lock(r.writeMutex());
-  r.seq().fetch_add(1, std::memory_order_release);
-  std::memcpy(r.data(), vals, n * kSlotSize);
-  r.seq().fetch_add(1, std::memory_order_release);
+  {
+    std::lock_guard<std::mutex> lock(r.writeMutex());
+    r.seq().fetch_add(1, std::memory_order_release);
+    std::memcpy(r.data(), vals, n * kSlotSize);
+    r.seq().fetch_add(1, std::memory_order_release);
+  }
+  r.cv().notify_all();
   return true;
 }
+
+/**
+ * ADR-0113 — CAS sobre slot f64: escribe `v` solo si el slot sigue
+ * valiendo `expected` (comparación por bits — NaN distingue payloads).
+ * Devuelve si el intercambio ocurrió. La versión solo avanza cuando
+ * el intercambio sucede: un CAS fallido no es una escritura.
+ */
+inline bool cas(Region &r, size_t i, double expected, double v) {
+  if (r.access() == Access::Read || !validIndex(r, i))
+    return false;
+  uint64_t expBits, curBits;
+  std::memcpy(&expBits, &expected, 8);
+  {
+    std::lock_guard<std::mutex> lock(r.writeMutex());
+    std::memcpy(&curBits, r.data() + i * kSlotSize, kSlotSize);
+    if (curBits != expBits)
+      return false;
+    r.seq().fetch_add(1, std::memory_order_release);
+    uint64_t bits;
+    std::memcpy(&bits, &v, 8);
+    std::memcpy(r.data() + i * kSlotSize, &bits, kSlotSize);
+    r.seq().fetch_add(1, std::memory_order_release);
+  }
+  r.cv().notify_all();
+  return true;
+}
+
+/**
+ * ADR-0113 — duerme hasta que la versión difiera de `expected` o venza
+ * `timeoutMs` (0 = no esperar — equivale a leer `version`). Devuelve
+ * la versión actual (== expected = timeout). Wakeups espurios son
+ * posibles (notify explícito) — el llamador reevalúa el predicado.
+ */
+inline uint64_t waitVersion(Region &r, uint64_t expected, uint32_t timeoutMs) {
+  std::unique_lock<std::mutex> lk(r.cvMutex());
+  r.cv().wait_for(lk, std::chrono::milliseconds(timeoutMs), [&] {
+    return r.seq().load(std::memory_order_acquire) != expected;
+  });
+  return r.seq().load(std::memory_order_acquire);
+}
+
+/** ADR-0113 — despierta a los waiters sin escribir datos. */
+inline void notify(Region &r) { r.cv().notify_all(); }
 
 /** Lectura single-slot con seqlock (retry si la escritura está en curso). */
 inline bool read(const Region &r, size_t i, double &out) {

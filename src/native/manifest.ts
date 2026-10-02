@@ -14,9 +14,13 @@
 // módulo con `permissions` (spec §10.2, ADR-0093).
 // v6: `sharedMemory.mode:"ring"` implementado — buffer circular de
 // bytes SPSC con write parcial fail-on-full (ADR-0105).
+// v7: proyección CESM ampliada — `cas`, `waitVersion`/`notify`,
+// `buffer()` ArrayBuffer crudo, `writeBytes`/`readBytes`,
+// `writeString`/`readString`, `writeStruct`/`readStruct` sobre plain;
+// `ringWait` sobre ring (ADR-0113).
 
 /** Versión del ABI host ↔ módulo. */
-export const NATIVE_ABI_VERSION = 6;
+export const NATIVE_ABI_VERSION = 7;
 
 /** Capability que habilita regiones de memoria compartida (CESM). */
 export const SHARED_MEMORY_CAPABILITY = "elur.shared-memory";

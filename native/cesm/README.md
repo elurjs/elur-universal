@@ -39,12 +39,12 @@ host con lado C++ propio; web no consume CESM (un solo motor).
 - Capability gate inyectado por el host (`setCapabilityGate`); sin
   gate → todo denegado (opt-in, default cerrado).
 - Proyección JS idéntica en ambos motores:
-  `ElurSharedMemory.attach(name)` → `{get,set,readAll,writeAll,version,dispose}`.
+  `ElurSharedMemory.attach(name)` → `{get,set,readAll,writeAll,version,dispose}` + proyección ampliada ADR-0113 (`cas`/`waitVersion`/`notify`/`buffer`/`writeBytes`/`readBytes`/`writeString`/`readString`/`writeStruct`/`readStruct`; `ringWait` en ring).
 - Facade JS DOM-free en `src/native/sharedMemory.ts`:
   `attachSharedRegion` devuelve `null` si el host no ofrece CESM →
   el llamador usa el fallback serializado (regla §6.4.10).
 - Contrato de módulo: `NativeModuleDef.sharedMemory` +
-  `SHARED_MEMORY_CAPABILITY` (`NATIVE_ABI_VERSION` 6 — ring desde v6,
+  `SHARED_MEMORY_CAPABILITY` (`NATIVE_ABI_VERSION` 7 — ring desde v6, proyección ampliada desde v7,
   plain desde v2).
 
 ## Canal de eventos continuos (aplicado en Android)
@@ -55,12 +55,27 @@ mismo objeto de datos que el fallback JSON. Aplicado a scroll por nodo
 (`{y,vh[,ty]}`) y `select` (`{start,end}`). Sin CESM → JSON idéntico
 de siempre (fallback §6.4.10). Detalle en ADR-0055.
 
-## Diferido explícitamente
+## Proyección ampliada (ADR-0113, NATIVE_ABI 7)
 
-`waitForSignal`/`notify`/CAS expuestos, proyección `ArrayBuffer` cruda
-(hoy los slots van por accessors para garantizar el protocolo seqlock;
-los rings van por ops dedicadas), strings/struct complejos. El runner
-de worklets consumidor ya existe — UIThreadRunner lee regiones
+Sobre regiones `plain`, además de `get/set/readAll/writeAll/version`:
+
+- `cas(i, expected, v)` → bool — CAS por bits del f64; la versión solo
+  avanza si el intercambio sucede.
+- `waitVersion(v, timeoutMs)` → versión — duerme el hilo llamante hasta
+  que la versión cambie o venza el timeout (workers, no hilo principal).
+- `notify()` → despierta waiters sin escribir.
+- `buffer()` → `ArrayBuffer` zero-copy sobre la región — **sin seqlock**
+  (el acceso byte a byte no es atómico; `version()` es la guarda).
+- `writeBytes`/`readBytes(offset, …)` — rangos crudos seqlock-checked.
+- `writeString`/`readString(offset, …)` — `[u32 len LE][utf8]`.
+- `writeStruct`/`readStruct(offset, layout, …)` — layout declarativo
+  `["f64","i32","u8","str"]`, little-endian secuencial.
+
+Sobre `ring`: `ringWait(timeoutMs)` → bytes legibles al despertar
+(0 = timeout) — el consumidor evita polling; el productor notifica en
+cada `ringWrite`.
+
+El runner de worklets consumidor ya existe — UIThreadRunner lee regiones
 workletSafe desde el hilo UI (ADR-0087 §cesm, `worklet(…, {cesm})`);
 el **perfil de streaming** del ring (tamaños, backpressure por frame)
 se valida con el primer módulo consumidor.

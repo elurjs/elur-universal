@@ -26,6 +26,35 @@ export type SharedRegion = {
     version(): number;
     /** Suelta la proyección (la región vive mientras haya otras). */
     dispose(): void;
+
+    /** ADR-0113 — CAS sobre slot f64: escribe `v` solo si el slot sigue
+     *  valiendo `expected` (comparación por bits). true = intercambio. */
+    cas?(i: number, expected: number, v: number): boolean;
+    /** ADR-0113 — duerme hasta que version() != `v` o venza `timeoutMs`.
+     *  Devuelve la versión actual (== v = timeout). Pensado para
+     *  workers: bloquea el hilo llamante. */
+    waitVersion?(v: number, timeoutMs: number): number;
+    /** ADR-0113 — despierta waiters sin escribir (wakeup espurio). */
+    notify?(): void;
+    /** ADR-0113 — ArrayBuffer zero-copy sobre la región. SIN seqlock:
+     *  acceso byte a byte no atómico — usar version() como guarda. */
+    buffer?(): ArrayBuffer;
+    /** ADR-0113 — escribe `bytes` (ints 0-255) en `offset` bajo seqlock. */
+    writeBytes?(offset: number, bytes: number[]): number;
+    /** ADR-0113 — lee `n` bytes desde `offset` (seqlock-consistente). */
+    readBytes?(offset: number, n: number): number[];
+    /** ADR-0113 — string en `offset` como [u32 len][utf8]; devuelve
+     *  los bytes totales escritos (0 = no cabe / read-only). */
+    writeString?(offset: number, s: string): number;
+    /** ADR-0113 — lee el string en `offset` (null = prefijo inválido). */
+    readString?(offset: number): string | null;
+    /** ADR-0113 — struct empacado: `layout` = kinds "f64"|"i32"|"u8"|"str",
+     *  `values` paralelo. Little-endian secuencial desde `offset`, una
+     *  transacción seqlock. Devuelve bytes escritos (0 = no cabe). */
+    writeStruct?(offset: number, layout: string[], values: (number | string)[]): number;
+    /** ADR-0113 — lee el struct en `offset` con el layout esperado
+     *  (null = el contenido no casa con el layout). */
+    readStruct?(offset: number, layout: string[]): (number | string)[] | null;
 };
 
 /** Región `mode:"ring"` (ADR-0105): buffer circular de bytes SPSC.
@@ -46,6 +75,10 @@ export type SharedRing = SharedRegion & {
     ringFree(): number;
     /** Capacidad total del ring en bytes. */
     ringCapacity(): number;
+    /** ADR-0113 — duerme hasta que haya bytes legibles o venza
+     *  `timeoutMs` (0 = timeout). El productor notifica en cada write;
+     *  el consumidor evita polling. */
+    ringWait?(timeoutMs: number): number;
 };
 
 type SharedMemoryGlobal = {

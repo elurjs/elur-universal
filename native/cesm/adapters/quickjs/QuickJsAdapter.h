@@ -10,6 +10,7 @@
 // finalizer de clase (GC) o por dispose() explícito.
 #pragma once
 
+#include "../../core/Bytes.h"
 #include "../../core/Core.h"
 #include "../../core/Ring.h"
 #include "../../core/Slots.h"
@@ -153,6 +154,242 @@ JSValue regionDispose(JSContext *ctx, JSValueConst self, int, JSValueConst *) {
   return JS_UNDEFINED;
 }
 
+// ── ADR-0113: CAS, wait/notify, bytes crudos, strings, structs ──────
+
+JSValue regionCas(JSContext *ctx, JSValueConst self, int argc,
+                  JSValueConst *argv) {
+  auto *ref = thisRegion(ctx, self);
+  if (!ref || !*ref)
+    return JS_ThrowInternalError(ctx, "region disposed");
+  int64_t i;
+  double exp, v;
+  if (argc < 3 || JS_ToInt64(ctx, &i, argv[0]) ||
+      JS_ToFloat64(ctx, &exp, argv[1]) || JS_ToFloat64(ctx, &v, argv[2]))
+    return JS_EXCEPTION;
+  return JS_NewBool(ctx, slots::cas(**ref, static_cast<size_t>(i), exp, v));
+}
+
+JSValue regionWaitVersion(JSContext *ctx, JSValueConst self, int argc,
+                          JSValueConst *argv) {
+  auto *ref = thisRegion(ctx, self);
+  if (!ref || !*ref)
+    return JS_ThrowInternalError(ctx, "region disposed");
+  int64_t v, ms;
+  if (argc < 2 || JS_ToInt64(ctx, &v, argv[0]) ||
+      JS_ToInt64(ctx, &ms, argv[1]) || ms < 0)
+    return JS_ThrowTypeError(ctx, "waitVersion expects (version, timeoutMs)");
+  uint64_t cur = slots::waitVersion(**ref, static_cast<uint64_t>(v),
+                                    static_cast<uint32_t>(ms));
+  return JS_NewFloat64(ctx, static_cast<double>(cur));
+}
+
+JSValue regionNotify(JSContext *ctx, JSValueConst self, int, JSValueConst *) {
+  auto *ref = thisRegion(ctx, self);
+  if (!ref || !*ref)
+    return JS_ThrowInternalError(ctx, "region disposed");
+  slots::notify(**ref);
+  return JS_UNDEFINED;
+}
+
+// ArrayBuffer crudo zero-copy: el buffer apunta a region->data() y
+// retiene el shared_ptr — el runtime lo suelta llamando a la función
+// con size=0 al liberar el ArrayBuffer (finalizer). SIN seqlock: el
+// acceso byte a byte no es atómico — el llamador usa version() como
+// guarda. Resize rechazado (memoria no gestionada por el motor).
+void *bufferRealloc(JSRuntime *, void *opaque, void *, size_t size) {
+  if (size == 0)
+    delete static_cast<RegionRef *>(opaque);
+  return nullptr;
+}
+
+JSValue regionBuffer(JSContext *ctx, JSValueConst self, int, JSValueConst *) {
+  auto *ref = thisRegion(ctx, self);
+  if (!ref || !*ref)
+    return JS_ThrowInternalError(ctx, "region disposed");
+  return JS_NewArrayBuffer(ctx, (*ref)->data(), (*ref)->byteLength(), 0,
+                           bufferRealloc, new RegionRef(*ref), false);
+}
+
+JSValue regionWriteBytes(JSContext *ctx, JSValueConst self, int argc,
+                         JSValueConst *argv) {
+  auto *ref = thisRegion(ctx, self);
+  if (!ref || !*ref)
+    return JS_ThrowInternalError(ctx, "region disposed");
+  int64_t off;
+  if (argc < 2 || JS_ToInt64(ctx, &off, argv[0]) || off < 0 ||
+      !JS_IsArray(argv[1]))
+    return JS_ThrowTypeError(ctx, "writeBytes expects (offset, byteArray)");
+  int64_t len = 0;
+  JSValue lenVal = JS_GetPropertyStr(ctx, argv[1], "length");
+  JS_ToInt64(ctx, &len, lenVal);
+  JS_FreeValue(ctx, lenVal);
+  std::vector<uint8_t> buf(static_cast<size_t>(len));
+  for (int64_t i = 0; i < len; ++i) {
+    JSValue v = JS_GetPropertyUint32(ctx, argv[1], static_cast<uint32_t>(i));
+    int32_t b;
+    if (JS_ToInt32(ctx, &b, v) || b < 0 || b > 255) {
+      JS_FreeValue(ctx, v);
+      return JS_ThrowRangeError(ctx, "byte out of range 0-255");
+    }
+    buf[static_cast<size_t>(i)] = static_cast<uint8_t>(b);
+    JS_FreeValue(ctx, v);
+  }
+  if (!bytes::write(**ref, static_cast<size_t>(off), buf.data(), buf.size()))
+    return JS_ThrowRangeError(ctx, "range out of bounds or read-only");
+  return JS_NewFloat64(ctx, static_cast<double>(len));
+}
+
+JSValue regionReadBytes(JSContext *ctx, JSValueConst self, int argc,
+                        JSValueConst *argv) {
+  auto *ref = thisRegion(ctx, self);
+  if (!ref || !*ref)
+    return JS_ThrowInternalError(ctx, "region disposed");
+  int64_t off, n;
+  if (argc < 2 || JS_ToInt64(ctx, &off, argv[0]) || off < 0 ||
+      JS_ToInt64(ctx, &n, argv[1]) || n < 0)
+    return JS_ThrowTypeError(ctx, "readBytes expects (offset, n)");
+  std::vector<uint8_t> buf(static_cast<size_t>(n));
+  if (!bytes::read(**ref, static_cast<size_t>(off), buf.data(), buf.size()))
+    return JS_ThrowRangeError(ctx, "range out of bounds or write-only");
+  JSValue arr = JS_NewArray(ctx);
+  for (size_t i = 0; i < buf.size(); ++i)
+    JS_SetPropertyUint32(ctx, arr, i, JS_NewInt32(ctx, buf[i]));
+  return arr;
+}
+
+JSValue regionWriteString(JSContext *ctx, JSValueConst self, int argc,
+                          JSValueConst *argv) {
+  auto *ref = thisRegion(ctx, self);
+  if (!ref || !*ref)
+    return JS_ThrowInternalError(ctx, "region disposed");
+  int64_t off;
+  if (argc < 2 || JS_ToInt64(ctx, &off, argv[0]) || off < 0 ||
+      !JS_IsString(argv[1]))
+    return JS_ThrowTypeError(ctx, "writeString expects (offset, string)");
+  const char *s = JS_ToCString(ctx, argv[1]);
+  if (!s)
+    return JS_EXCEPTION;
+  size_t n = bytes::writeString(**ref, static_cast<size_t>(off), s);
+  JS_FreeCString(ctx, s);
+  return JS_NewFloat64(ctx, static_cast<double>(n));
+}
+
+JSValue regionReadString(JSContext *ctx, JSValueConst self, int argc,
+                         JSValueConst *argv) {
+  auto *ref = thisRegion(ctx, self);
+  if (!ref || !*ref)
+    return JS_ThrowInternalError(ctx, "region disposed");
+  int64_t off;
+  if (argc < 1 || JS_ToInt64(ctx, &off, argv[0]) || off < 0)
+    return JS_ThrowTypeError(ctx, "readString expects an offset");
+  std::string s;
+  if (!bytes::readString(**ref, static_cast<size_t>(off), s))
+    return JS_NULL;
+  return JS_NewStringLen(ctx, s.data(), s.size());
+}
+
+// Structs: layout = array de kind-strings ["f64","i32","u8","str"];
+// values = array paralelo (number|string). Empaque LE secuencial
+// desde offset, una transacción seqlock.
+bool jsLayout(JSContext *ctx, JSValueConst arr,
+              std::vector<bytes::FieldKind> &out) {
+  if (!JS_IsArray(arr))
+    return false;
+  int64_t len = 0;
+  JSValue lenVal = JS_GetPropertyStr(ctx, arr, "length");
+  JS_ToInt64(ctx, &len, lenVal);
+  JS_FreeValue(ctx, lenVal);
+  out.clear();
+  out.reserve(static_cast<size_t>(len));
+  for (int64_t i = 0; i < len; ++i) {
+    JSValue v = JS_GetPropertyUint32(ctx, arr, static_cast<uint32_t>(i));
+    const char *name = JS_ToCString(ctx, v);
+    JS_FreeValue(ctx, v);
+    bytes::FieldKind k;
+    bool ok = name && bytes::fieldKindFromName(name, k);
+    if (name)
+      JS_FreeCString(ctx, name);
+    if (!ok)
+      return false;
+    out.push_back(k);
+  }
+  return true;
+}
+
+JSValue regionWriteStruct(JSContext *ctx, JSValueConst self, int argc,
+                          JSValueConst *argv) {
+  auto *ref = thisRegion(ctx, self);
+  if (!ref || !*ref)
+    return JS_ThrowInternalError(ctx, "region disposed");
+  int64_t off;
+  if (argc < 3 || JS_ToInt64(ctx, &off, argv[0]) || off < 0)
+    return JS_ThrowTypeError(ctx,
+                             "writeStruct expects (offset, layout, values)");
+  std::vector<bytes::FieldKind> kinds;
+  if (!jsLayout(ctx, argv[1], kinds) || !JS_IsArray(argv[2]))
+    return JS_ThrowTypeError(ctx, "layout must be an array of kind names");
+  std::vector<bytes::Field> fields(kinds.size());
+  for (size_t i = 0; i < kinds.size(); ++i) {
+    fields[i].kind = kinds[i];
+    JSValue v = JS_GetPropertyUint32(ctx, argv[2], static_cast<uint32_t>(i));
+    if (kinds[i] == bytes::FieldKind::STR) {
+      const char *s = JS_ToCString(ctx, v);
+      if (s)
+        fields[i].str = s;
+      if (s)
+        JS_FreeCString(ctx, s);
+      else {
+        JS_FreeValue(ctx, v);
+        return JS_ThrowTypeError(ctx, "str field expects a string");
+      }
+    } else if (JS_ToFloat64(ctx, &fields[i].num, v)) {
+      JS_FreeValue(ctx, v);
+      return JS_ThrowTypeError(ctx, "numeric field expects a number");
+    }
+    JS_FreeValue(ctx, v);
+  }
+  size_t n = bytes::writeStruct(**ref, static_cast<size_t>(off), fields.data(),
+                                fields.size());
+  return JS_NewFloat64(ctx, static_cast<double>(n));
+}
+
+JSValue regionReadStruct(JSContext *ctx, JSValueConst self, int argc,
+                         JSValueConst *argv) {
+  auto *ref = thisRegion(ctx, self);
+  if (!ref || !*ref)
+    return JS_ThrowInternalError(ctx, "region disposed");
+  int64_t off;
+  if (argc < 2 || JS_ToInt64(ctx, &off, argv[0]) || off < 0)
+    return JS_ThrowTypeError(ctx, "readStruct expects (offset, layout)");
+  std::vector<bytes::FieldKind> kinds;
+  if (!jsLayout(ctx, argv[1], kinds))
+    return JS_ThrowTypeError(ctx, "layout must be an array of kind names");
+  std::vector<bytes::Field> out;
+  if (!bytes::readStruct(**ref, static_cast<size_t>(off), kinds.data(),
+                         kinds.size(), out))
+    return JS_NULL;
+  JSValue arr = JS_NewArray(ctx);
+  for (size_t i = 0; i < out.size(); ++i) {
+    JSValue v = out[i].kind == bytes::FieldKind::STR
+                    ? JS_NewStringLen(ctx, out[i].str.data(), out[i].str.size())
+                    : JS_NewFloat64(ctx, out[i].num);
+    JS_SetPropertyUint32(ctx, arr, i, v);
+  }
+  return arr;
+}
+
+JSValue ringWait(JSContext *ctx, JSValueConst self, int argc,
+                 JSValueConst *argv) {
+  auto *ref = thisRegion(ctx, self);
+  if (!ref || !*ref)
+    return JS_ThrowInternalError(ctx, "region disposed");
+  int64_t ms;
+  if (argc < 1 || JS_ToInt64(ctx, &ms, argv[0]) || ms < 0)
+    return JS_ThrowTypeError(ctx, "ringWait expects timeoutMs");
+  return JS_NewFloat64(ctx, static_cast<double>(ring::waitData(
+                                **ref, static_cast<uint32_t>(ms))));
+}
+
 // ── Ring (ADR-0105): buffer de bytes SPSC, write parcial/fail-on-full.
 // La fuente es un array JS de ints 0-255 (misma convención que
 // readAll/writeAll — TypedArray no es parte de la proyección
@@ -266,6 +503,36 @@ JSValue attach(JSContext *ctx, JSValueConst self, int argc,
                       JS_NewCFunction(ctx, ringFree, "ringFree", 0));
     JS_SetPropertyStr(ctx, obj, "ringCapacity",
                       JS_NewCFunction(ctx, ringCapacity, "ringCapacity", 0));
+    JS_SetPropertyStr(ctx, obj, "ringWait",
+                      JS_NewCFunction(ctx, ringWait, "ringWait", 1));
+  } else {
+    // ADR-0113 — proyección ampliada plain (CAS/wait/notify/bytes/
+    // string/struct). En ring no aplican: la versión seq no avanza
+    // con ring writes (es stream, no latest-value) y cas/get/set son
+    // semántica de slots.
+    JS_SetPropertyStr(ctx, obj, "cas",
+                      JS_NewCFunction(ctx, regionCas, "cas", 3));
+    JS_SetPropertyStr(
+        ctx, obj, "waitVersion",
+        JS_NewCFunction(ctx, regionWaitVersion, "waitVersion", 2));
+    JS_SetPropertyStr(ctx, obj, "notify",
+                      JS_NewCFunction(ctx, regionNotify, "notify", 0));
+    JS_SetPropertyStr(ctx, obj, "buffer",
+                      JS_NewCFunction(ctx, regionBuffer, "buffer", 0));
+    JS_SetPropertyStr(ctx, obj, "writeBytes",
+                      JS_NewCFunction(ctx, regionWriteBytes, "writeBytes", 2));
+    JS_SetPropertyStr(ctx, obj, "readBytes",
+                      JS_NewCFunction(ctx, regionReadBytes, "readBytes", 2));
+    JS_SetPropertyStr(
+        ctx, obj, "writeString",
+        JS_NewCFunction(ctx, regionWriteString, "writeString", 2));
+    JS_SetPropertyStr(ctx, obj, "readString",
+                      JS_NewCFunction(ctx, regionReadString, "readString", 1));
+    JS_SetPropertyStr(
+        ctx, obj, "writeStruct",
+        JS_NewCFunction(ctx, regionWriteStruct, "writeStruct", 3));
+    JS_SetPropertyStr(ctx, obj, "readStruct",
+                      JS_NewCFunction(ctx, regionReadStruct, "readStruct", 2));
   }
   return obj;
 }

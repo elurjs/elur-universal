@@ -23,7 +23,7 @@ describe("ModuleTrace — ring de tráfico del canal (ADR-0106)", () => {
         rt.trace(); // existe desde la construcción
         // call registrada al invocar (pre-result)
         const def = {
-            name: "elur.test", abiVersion: 6, version: "1",
+            name: "elur.test", abiVersion: 7, version: "1",
             capabilities: ["x"], commands: { ping: { input: {}, output: {} } },
         };
         rt.register(def as never);
@@ -47,7 +47,7 @@ describe("ModuleTrace — ring de tráfico del canal (ADR-0106)", () => {
         const { bridge, calls } = stubBridge();
         const rt = createModuleRuntime(bridge);
         rt.register({
-            name: "m", abiVersion: 6, version: "1", capabilities: ["x"],
+            name: "m", abiVersion: 7, version: "1", capabilities: ["x"],
             commands: { c: { input: {}, output: {} } },
             events: { ev: { class: "discrete" } },
         } as never);

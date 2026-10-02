@@ -10,6 +10,7 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -51,6 +52,13 @@ public:
   /** Serializa escritores concurrentes (lectores son lock-free). */
   std::mutex &writeMutex() { return writeMutex_; }
 
+  /** Wait/notify (ADR-0113): los escritores llaman cv_.notify_all()
+   *  tras publicar (slots/ring); los waiters duermen en cvMutex_+cv_
+   *  con prediccado sobre seq/head — nunca spin. notify() explícito
+   *  despierta sin cambiar datos (la versión no se contamina). */
+  std::mutex &cvMutex() { return cvMutex_; }
+  std::condition_variable &cv() { return cv_; }
+
   Region(const Region &) = delete;
   Region &operator=(const Region &) = delete;
 
@@ -62,6 +70,8 @@ private:
   std::atomic<uint64_t> ringHead_{0};
   std::atomic<uint64_t> ringTail_{0};
   std::mutex writeMutex_;
+  std::mutex cvMutex_;
+  std::condition_variable cv_;
 };
 
 } // namespace elur::cesm

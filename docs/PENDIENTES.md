@@ -102,8 +102,13 @@ reporte nuevo:
 
 ## 4. Diferidos con consumidor pendiente (decisión tomada, no deuda)
 
-- [ ] CESM: `waitForSignal`/`notify`/CAS expuestos, proyección
-  `ArrayBuffer` cruda, strings/struct complejos.
+- [x] CESM: `waitForSignal`/`notify`/CAS expuestos, proyección
+  `ArrayBuffer` cruda, strings/struct complejos. → implementado
+  (ADR-0113, NATIVE_ABI 7): `cas` por bits f64, `waitVersion`/`notify`
+  por condition_variable, `buffer()` ArrayBuffer zero-copy,
+  `writeBytes`/`readBytes`, `writeString`/`readString` `[u32][utf8]`,
+  `writeStruct`/`readStruct` con layout declarativo, `ringWait` en ring.
+  35/35 tests host + qjs-side; manifests regenerados.
 - [ ] Codec binario: adopción práctica cuando un módulo tenga overhead
   de JSON medible; perfil de streaming del ring (tamaños, backpressure
   por frame) se valida con el primer consumidor.

@@ -21,6 +21,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -33,7 +34,7 @@ namespace elur::cesm::ring {
 inline size_t capacity(const Region &r) { return r.byteLength(); }
 inline size_t size(const Region &r) {
   return static_cast<size_t>(r.ringHead().load(std::memory_order_acquire) -
-                           r.ringTail().load(std::memory_order_acquire));
+                             r.ringTail().load(std::memory_order_acquire));
 }
 inline size_t freeSpace(const Region &r) { return capacity(r) - size(r); }
 
@@ -41,18 +42,22 @@ inline size_t freeSpace(const Region &r) { return capacity(r) - size(r); }
 inline size_t write(Region &r, const uint8_t *src, size_t len) {
   if (r.access() == Access::Read)
     return 0;
-  std::lock_guard<std::mutex> lock(r.writeMutex());
-  const size_t cap = capacity(r);
-  const uint64_t head = r.ringHead().load(std::memory_order_relaxed);
-  const size_t free_ = cap - size(r);
-  const size_t n = len < free_ ? len : free_;
-  const size_t off = static_cast<size_t>(head % cap);
-  const size_t first = (cap - off) < n ? (cap - off) : n;
-  std::memcpy(r.data() + off, src, first);
-  if (n > first)
-    std::memcpy(r.data(), src + first, n - first);
-  // Publicación release: los bytes preceden al avance de head.
-  r.ringHead().store(head + n, std::memory_order_release);
+  size_t n;
+  {
+    std::lock_guard<std::mutex> lock(r.writeMutex());
+    const size_t cap = capacity(r);
+    const uint64_t head = r.ringHead().load(std::memory_order_relaxed);
+    const size_t free_ = cap - size(r);
+    n = len < free_ ? len : free_;
+    const size_t off = static_cast<size_t>(head % cap);
+    const size_t first = (cap - off) < n ? (cap - off) : n;
+    std::memcpy(r.data() + off, src, first);
+    if (n > first)
+      std::memcpy(r.data(), src + first, n - first);
+    // Publicación release: los bytes preceden al avance de head.
+    r.ringHead().store(head + n, std::memory_order_release);
+  }
+  r.cv().notify_all();
   return n;
 }
 
@@ -73,6 +78,16 @@ inline size_t read(Region &r, uint8_t *dst, size_t n) {
     std::memcpy(dst + first, r.data(), k - first);
   r.ringTail().store(tail + k, std::memory_order_release);
   return k;
+}
+
+/** ADR-0113 — duerme hasta que haya bytes legibles o venza `timeoutMs`.
+ *  Devuelve `size()` al despertar (0 = timeout). El productor notifica
+ *  en cada write; el consumidor evita polling. */
+inline size_t waitData(Region &r, uint32_t timeoutMs) {
+  std::unique_lock<std::mutex> lk(r.cvMutex());
+  r.cv().wait_for(lk, std::chrono::milliseconds(timeoutMs),
+                  [&] { return size(r) > 0; });
+  return size(r);
 }
 
 /** Vacía el ring (consume todo lo pendiente). */

@@ -11,7 +11,7 @@ function assert(cond, msg) {
     if (cond) { passed++; } else { failed++; console.log("FAIL: " + msg); }
 }
 
-assert(NATIVE_ABI_VERSION === 6, "NATIVE_ABI_VERSION=6 (ADR-0105)");
+assert(NATIVE_ABI_VERSION === 7, "NATIVE_ABI_VERSION=7 (ADR-0113)");
 assert(MODULE_CTL === "__elur_module_ctl", "canal de control reservado");
 
 var cameraDef = {

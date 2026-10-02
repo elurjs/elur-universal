@@ -14,10 +14,10 @@ cmake -B build -S . && cmake --build build && ./build/cesm_tests
 
 `QJS_ROOT` (cache var) apunta a `../../../../quickjs-ng` por defecto.
 
-## Resultado — 2026-10-01, x86_64, GCC 13.3.0, quickjs-ng v0.16.2
+## Resultado — 2026-10-02, x86_64, GCC 13.3.0, quickjs-ng v0.16.2
 
 ```
-== 24 tests, 0 fallos ==
+== 35 tests, 0 fallos ==
 ```
 
 | Test | Qué prueba |
@@ -45,7 +45,18 @@ cmake -B build -S . && cmake --build build && ./build/cesm_tests
 | qjs_capability_denied_throws | attach denegado lanza `shared_memory_access_denied` en JS |
 | qjs_projection_keeps_region_alive | release del registry + proyección viva + GC |
 | qjs_ring_from_js | `attachSharedRing` desde JS real: write/read/available/free/capacity |
-| qjs_ring_wraparound_js | wraparound del ring observado desde JS |
+| qjs_ring_wraparound_js | wraparound del ring observado desde JS + `ringWait` timeout |
+| cas_exchange_and_fail | CAS: intercambio, mismatch, bounds, read-only (ADR-0113) |
+| cas_version_only_on_exchange | la versión seq solo avanza en intercambio real |
+| wait_version_wakes_on_write | `waitVersion` despierto por `slots::write` |
+| wait_version_timeout | `waitVersion` devuelve la misma versión al vencer |
+| explicit_notify_wakes_waiters | `notify` despierta sin escritura (misma versión) |
+| ring_wait_data | `ringWait` despierto por `ring::write`, 0 en vacío |
+| bytes_roundtrip | writeBytes/readBytes crudos + bounds + acceso |
+| string_roundtrip | `[u32][utf8]` roundtrip, prefijo corrupto, no-cabe |
+| struct_roundtrip | `[f64,i32,u8,str]` roundtrip + layout incompatible |
+| bytes_seqlock_consistency | 100k structs bajo estrés — 0 lecturas rasgadas |
+| qjs_sync_projection_from_js | proyección JS completa ADR-0113: cas/wait/buffer/bytes/string/struct |
 
 Adapter Hermes: `cesm_hermes_compile_check` compila `RegionObject`/
 `SharedMemoryObject`/`installElurSharedMemory` contra `jsi/jsi.h`
@@ -57,7 +68,7 @@ vendorizado (no hay libhermes enlazable en x86).
 - `bun run test` (vitest) — `test-shared-memory.test.ts` +
   `test-native-module.test.ts` verdes.
 - `bun run test:parity` — 66/66 runs (33 × qjs + hermes), incluido
-  `shared-memory.js` (fallback null + validación de manifiesto ABI 6
+  `shared-memory.js` (fallback null + validación de manifiesto ABI 7
   con `attachSharedRing` expuesto).
 - `cd targets/android && ./gradlew assembleDebug` — BUILD SUCCESSFUL,
   ambas ABIs (arm64-v8a, x86_64) con ambos bridges enlazando el core.

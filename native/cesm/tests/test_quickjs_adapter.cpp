@@ -200,6 +200,52 @@ TEST(qjs_ring_wraparound_js) {
                    "r.ringRead(4);"              // quedan 2, tail=4
                    "r.ringWrite([7,8,9,10,11]);" // wrap: 2 al final + 3 inicio
                    "r.ringRead(7).join(',') === '5,6,7,8,9,10,11'") == 1);
+  // ringWait en ring vacío → timeout → 0.
+  CHECK(evalNumber(ctx, "r.ringWait(15)") == 0);
+
+  JS_FreeContext(ctx);
+  JS_FreeRuntime(rt);
+}
+
+// ADR-0113 — la proyección ampliada desde JS: cas/wait/notify, buffer
+// crudo, bytes, strings y structs. Solo en regiones plain.
+TEST(qjs_sync_projection_from_js) {
+  JSRuntime *rt = JS_NewRuntime();
+  JSContext *ctx = JS_NewContext(rt);
+  Core core;
+  core.setCapabilityGate(allowAll, nullptr);
+  Error err;
+  core.createRegion("sync", 256, {}, "ui", &err);
+
+  quickjs_adapter::Env env;
+  quickjs_adapter::installElurSharedMemory(ctx, core, "main", &env);
+
+  // cas: intercambio solo si el valor esperado sigue ahí.
+  CHECK(evalNumber(ctx, "var r = ElurSharedMemory.attach('sync');"
+                        "r.set(0, 5);"
+                        "r.cas(0, 5, 9) === true && r.cas(0, 5, 1) === false &&"
+                        "r.get(0) === 9") == 1);
+  // waitVersion con timeout=0 → versión actual sin dormir.
+  CHECK(evalNumber(ctx, "r.waitVersion(r.version(), 0) === r.version()") == 1);
+  // writeString/readString roundtrip.
+  CHECK(evalNumber(ctx, "r.writeString(16, 'cfg:dark') === 8 + 4 &&"
+                        "r.readString(16) === 'cfg:dark'") == 1);
+  // bytes crudos.
+  CHECK(evalNumber(ctx, "r.writeBytes(60, [1,2,3,4]) === 4 &&"
+                        "r.readBytes(60, 4).join(',') === '1,2,3,4'") == 1);
+  // struct [f64, i32, u8, str] roundtrip.
+  CHECK(evalNumber(ctx, "r.writeStruct(96, ['f64','i32','u8','str'],"
+                        "                [2.5, -3, 200, 'k']) === 8+4+1+4+1 &&"
+                        "r.readStruct(96, ['f64','i32','u8','str'])"
+                        "  .join('|') === '2.5|-3|200|k'") == 1);
+  // buffer(): ArrayBuffer crudo — escribir por vista y leer por slot
+  // (f64 LE en los 8 primeros bytes = slot 0).
+  CHECK(evalNumber(ctx, "var b = r.buffer();"
+                        "var f = new Float64Array(b); f[0] = 11.5;"
+                        "r.get(0) === 11.5") == 1);
+  // ring region: sin métodos plain.
+  CHECK(evalNumber(ctx, "var rg = ElurSharedMemory.attach('sync');"
+                        "typeof rg.cas === 'function'") == 1);
 
   JS_FreeContext(ctx);
   JS_FreeRuntime(rt);

@@ -120,3 +120,4 @@ maestro §A.3.1.
 | ADR-0110 | Yoga vendored 2.0.1 → 3.2.1 (C++20, `Errata::None` explícito, corpus intacto) | Implementado |
 | ADR-0111 | Hot reload con estado (devSeq + snapshot de proceso / sessionStorage) + linter de módulos completo | Implementado |
 | ADR-0112 | Métricas nativas reales — `nativeYogaNodeCount` (g_nodes JsThread) + heap JS (`JS_ComputeMemoryUsage`/`getHeapInfo`) muestreados a `ElurMetrics` | Implementado |
+| ADR-0113 | CESM proyección ampliada — cas, waitVersion/notify, buffer(), bytes, strings, structs + ringWait; NATIVE_ABI 7 | Implementado |

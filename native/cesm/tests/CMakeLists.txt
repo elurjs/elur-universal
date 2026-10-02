@@ -24,6 +24,7 @@ add_executable(cesm_tests
     test_core.cpp
     test_ring.cpp
     test_slots.cpp
+    test_sync.cpp
     test_quickjs_adapter.cpp
     test_main.cpp)
 
