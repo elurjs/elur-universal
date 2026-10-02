@@ -632,6 +632,101 @@ class ElurRenderer(
                 else -> View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
             }
 
+    /**
+     * ADR-0116: medida de texto en el propio hilo JS — `PrecomputedTextCompat` + `StaticLayout` son
+     * thread-safe por contrato (no mutan la View), así que una hoja TextView/Button no necesita el
+     * latch a main. Devuelve el packed (w<<32|h) ya cacheado, o null para que el llamador caiga al
+     * path de latch (editable, imagen, control nativo, o cualquier fallo de plataforma). Misma
+     * matemática de constraints que View.measure: padding compuesto dentro de la spec, desired =
+     * max line width, min = suggestedMinimum*.
+     */
+    private val UNBOUNDED_TEXT_WIDTH = 1 shl 20
+    @Volatile private var measureOffUiWarned = false
+
+    private fun tryMeasureTextOffUi(
+            view: TextView,
+            id: Int,
+            cacheKey: String,
+            w: Float,
+            wMode: Int,
+            h: Float,
+            hMode: Int
+    ): Long? {
+        val packed =
+                runCatching {
+                            val text = view.text ?: return@runCatching null
+                            val params =
+                                    androidx.core.widget.TextViewCompat.getTextMetricsParams(view)
+                            val precomputed =
+                                    androidx.core.text.PrecomputedTextCompat.create(text, params)
+                            // API 29+: StaticLayout reusa el shaping solo si recibe el
+                            // PrecomputedText de plataforma, no el wrapper compat.
+                            val seq: CharSequence =
+                                    if (android.os.Build.VERSION.SDK_INT >= 29)
+                                            precomputed.precomputedText
+                                    else precomputed
+                            val padW = view.compoundPaddingLeft + view.compoundPaddingRight
+                            val availW =
+                                    if (wMode == 0) UNBOUNDED_TEXT_WIDTH
+                                    else (w.toInt() - padW).coerceAtLeast(0)
+                            val builder =
+                                    android.text.StaticLayout.Builder.obtain(
+                                                    seq,
+                                                    0,
+                                                    seq.length,
+                                                    params.textPaint,
+                                                    availW
+                                            )
+                                            .setLineSpacing(
+                                                    view.lineSpacingExtra,
+                                                    view.lineSpacingMultiplier
+                                            )
+                                            .setIncludePad(view.includeFontPadding)
+                                            .setEllipsize(view.ellipsize)
+                                            .setMaxLines(view.maxLines)
+                                            .setTextDirection(params.textDirection)
+                            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                                builder.setBreakStrategy(view.breakStrategy)
+                                        .setHyphenationFrequency(view.hyphenationFrequency)
+                            }
+                            val layout = builder.build()
+                            var desiredW = 0f
+                            for (i in 0 until layout.lineCount) {
+                                desiredW = kotlin.math.max(desiredW, layout.getLineMax(i))
+                            }
+                            val measuredW =
+                                    resolveMeasureSize(
+                                                    kotlin.math.ceil(desiredW).toInt() + padW,
+                                                    w,
+                                                    wMode
+                                            )
+                                            .coerceAtLeast(view.minimumWidth)
+                            val measuredH =
+                                    resolveMeasureSize(
+                                                    layout.height +
+                                                            view.extendedPaddingTop +
+                                                            view.extendedPaddingBottom,
+                                                    h,
+                                                    hMode
+                                            )
+                                            .coerceAtLeast(view.minimumHeight)
+                            packMeasuredSize(measuredW, measuredH)
+                        }
+                        .getOrNull()
+                        ?: return null
+        lastMeasures[id] = packed
+        val cache =
+                measureCache.getOrPut(id) {
+                    object : java.util.LinkedHashMap<String, Long>() {
+                        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Long>?) =
+                                size > MAX_MEASURE_ENTRIES
+                    }
+                }
+        cache[cacheKey] = packed
+        ElurMetrics.recordMeasureOffUi()
+        return packed
+    }
+
     private fun doMeasure(
             view: View,
             id: Int,
@@ -738,6 +833,11 @@ class ElurRenderer(
         measureCache[id]?.get(cacheKey)?.let {
             ElurMetrics.recordMeasureHit()
             return it
+        }
+        if (view is TextView && view !is EditText) {
+            tryMeasureTextOffUi(view, id, cacheKey, w, wMode, h, hMode)?.let {
+                return it
+            }
         }
         if (deferring) {
             pendingMeasures.add(MeasureReq(id, w, wMode, h, hMode))

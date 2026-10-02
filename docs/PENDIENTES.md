@@ -149,7 +149,10 @@ reporte nuevo:
 - [ ] PoC Taffy (CSS Grid nativo) — confirmada, fuera del framework.
 - [ ] Delegado de layout por subárbol (masonry/flow) — hueco: Yoga solo
   mide hojas.
-- [ ] `PrecomputedText` fuera del hilo UI — decisión de stack §6.
+- [x] `PrecomputedText` fuera del hilo UI (ADR-0116): las hojas
+  TextView/Button se miden en el hilo JS con PrecomputedTextCompat +
+  StaticLayout; EditText/imagen/controles quedan en el latch. On-device:
+  34/39 medidas off-UI, 0 timeouts (feedstress, emulator-5554).
 - [x] Coil 3 para imágenes (ADR-0115): adopción por delegación — Coil
   provee `fetchRemoteDecoded` (disk cache + okhttp + downsampling al
   bucket destino); `ElurImageService` conserva identidad de request,

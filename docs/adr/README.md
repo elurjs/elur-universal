@@ -123,3 +123,4 @@ maestro §A.3.1.
 | ADR-0113 | CESM proyección ampliada — cas, waitVersion/notify, buffer(), bytes, strings, structs + ringWait; NATIVE_ABI 7 | Implementado |
 | ADR-0114 | Deps androidx — core explícito, activity unifica back (ComponentActivity+OnBackPressedCallback), window viewport eager, tracing Perfetto, profileinstaller baseline | Implementado |
 | ADR-0115 | Coil 3 como fetch+decode remoto de imágenes delegado en ElurImageService (capa JVM intacta) | Implementado |
+| ADR-0116 | Medida de texto off-UI: PrecomputedTextCompat+StaticLayout en el hilo JS para hojas TextView (87% sin latch on-device) | Implementado |

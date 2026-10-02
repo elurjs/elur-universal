@@ -80,6 +80,9 @@ object ElurMetrics {
     var yogaMeasureCacheHits = 0L
         private set
     var yogaMeasureTimeouts = 0L
+
+    /** Medidas de texto resueltas en el hilo JS (PrecomputedText) sin latch a main. */
+    var yogaMeasureOffUi = 0L
         private set
     /** Tandas de requestLeafRemeasure (dirty leaves post-apply + config change). */
     var remeasureRequests = 0L
@@ -177,6 +180,11 @@ object ElurMetrics {
     }
 
     @Synchronized
+    fun recordMeasureOffUi() {
+        yogaMeasureOffUi++
+    }
+
+    @Synchronized
     fun recordRemeasure(leaves: Int) {
         remeasureRequests++
         remeasuredLeaves += leaves
@@ -193,6 +201,7 @@ object ElurMetrics {
             "[metrics-host] gen=$sessionGen commits=$commitsApplied ops=$opsApplied " +
                     "apply=${r1(decodeApplyMsTotal)}ms qw=${r1(queueWaitMsTotal)}ms " +
                     "yoga=$yogaMeasureCalls/hit=$yogaMeasureCacheHits/to=$yogaMeasureTimeouts" +
+                    "/offui=$yogaMeasureOffUi " +
                     "/nodes=$yogaNodeCount " +
                     "stale=$staleCommits jsq=${JsThread.queueDepth}/${JsThread.queueDepthMax}"
 
@@ -223,6 +232,7 @@ object ElurMetrics {
                                 .put("calls", yogaMeasureCalls)
                                 .put("cacheHits", yogaMeasureCacheHits)
                                 .put("timeouts", yogaMeasureTimeouts)
+                                .put("offUi", yogaMeasureOffUi)
                                 .put("remeasureReqs", remeasureRequests)
                                 .put("remeasuredLeaves", remeasuredLeaves)
                                 .put("nodes", yogaNodeCount)

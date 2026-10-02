@@ -115,15 +115,17 @@ class ElurMetricsTest {
     }
 
     @Test
-    fun `onReport se invoca cada REPORT_EVERY commits`() {
+    fun `onReport reporta en el primer commit y cada REPORT_EVERY`() {
         val reports = mutableListOf<String>()
         ElurMetrics.onReport = { reports.add(it) }
         repeat(ElurMetrics.REPORT_EVERY + 10) {
             ElurMetrics.recordCommit(it.toLong(), 1, 1, 0.0, 0.0, 0)
         }
-        assertEquals(1, reports.size)
-        assertTrue(reports[0].startsWith("[metrics-host] gen=7"))
-        assertTrue(reports[0].contains("commits=600"))
+        // commits 1 y REPORT_EVERY: el primero hace que toda sesión (aunque sea
+        // corta) muestree nodos Yoga / heap JS al menos una vez.
+        assertEquals(2, reports.size)
+        assertTrue(reports[1].startsWith("[metrics-host] gen=7"))
+        assertTrue(reports[1].contains("commits=600"))
     }
 
     @Test
