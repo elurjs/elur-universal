@@ -78,18 +78,27 @@ reporte nuevo:
 
 ## 3. Gaps de tooling/contrato verificados en código
 
-- [ ] `elur plugin sync` no verifica registro (P8 de §17.2): la spec dice
+**Resueltos 2026-10-02 (ADR-0111):**
+
+- [x] `elur plugin sync` no verifica registro (P8 de §17.2): la spec dice
   "verifica `elur.plugin.json` ↔ clases registradas" pero la
-  implementación solo valida shape del manifest y regenera del def —
-  no cruza contra `ElurModuleRegistrar` ni contra las clases Kotlin del
-  paquete.
-- [ ] Linter de módulos incompleto (§14.2 de `modulos-nativos.md`):
-  `plugin check` valida forma; falta el linter completo (nombres de
+  implementación solo validaba shape del manifest y regenera del def —
+  no cruzaba contra `ElurModuleRegistrar` ni contra las clases Kotlin del
+  paquete. → `sync` ahora exige que `bindings.<p>.class` tenga fichero
+  que la declare (`<Simple>.kt`/`.swift` bajo `<p>/`), defs exportadas
+  sin manifest y `declareModule` sin manifest son error.
+- [x] Linter de módulos incompleto (§14.2 de `modulos-nativos.md`):
+  `plugin check` validaba forma; faltaba el linter completo (nombres de
   módulo, capabilities duplicadas, eventos sin clase, props no válidas,
-  target no soportado, módulos declarados-no-registrados).
-- [ ] Hot reload con preservación de estado (propuesta v5): `elur dev`
-  hace watch→rebuild→push de assets pero no preserva estado entre
-  rebuilds.
+  target no soportado, módulos declarados-no-registrados). →
+  `lintModuleName` + `lintNativeModuleDef` (defineNativeModule completo)
+  corren en `check` y `sync`.
+- [x] Hot reload con preservación de estado (propuesta v5): `elur dev`
+  hacía watch→rebuild→push de assets pero no preservaba estado entre
+  rebuilds — y el mismo `appAsset` ni siquiera relanzaba. → `devSeq`
+  por rebuild + snapshot sembrado vía holder de proceso (Android) /
+  sessionStorage (web, módulo `state` + restore gate en mountWebApp).
+  Verificado on-device: `getRestore has=true` tras relaunch.
 
 ## 4. Diferidos con consumidor pendiente (decisión tomada, no deuda)
 

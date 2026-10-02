@@ -9,9 +9,21 @@ import {
 } from "../backends/web";
 import { createWebHistoryAdapter } from "../adapters/web-history";
 import { createScreenHost } from "../router/screen-host";
+import { effect } from "@elurjs/core/signals";
 import { mergeDeclaredModules, moduleError } from "../native/module";
 import type { ModuleEntry, ModuleRuntime } from "../native/module";
-import { createWebModuleRuntime } from "../native/webModule";
+import {
+    createWebModuleRuntime,
+    registeredWebModules,
+    registerWebModule,
+} from "../native/webModule";
+import type { WebModule } from "../native/webModule";
+import {
+    loadRestoreSnapshot,
+    persistSnapshot,
+    restoreNavStack,
+    snapshotState,
+} from "./state";
 import type { AppDefinition, HostServices, MountHandle } from "./types";
 
 /** Servicios web: HostServices + ganchos específicos del target DOM. */
@@ -60,6 +72,15 @@ export async function mountWebApp(
     }
 
     if ("router" in app) {
+        // ADR-0111: el módulo "state" web (sessionStorage) alimenta el
+        // mismo contrato save/getRestore que el host Android — un
+        // refresh preserva nav+app mientras la pestaña viva. Impl del
+        // framework: solo se registra si la app no trae uno propio.
+        if (registeredWebModules().indexOf("state") < 0) {
+            registerWebModule(webStateModule);
+        }
+        if (!moduleRuntime) moduleRuntime = createWebModuleRuntime();
+        const rt = moduleRuntime;
         const applier = createWebApplier(container, handlers);
         const host = createScreenHost({
             router: app.router,
@@ -84,12 +105,42 @@ export async function mountWebApp(
                 });
             },
         });
-        app.router.connect(adapter);
-        // La URL inicial incluye el query — droparlo rompe rutas que
-        // leen params de query al arrancar.
-        await app.router.push(
-            services.initialUrl
-            ?? location.pathname + location.search);
+        // Restore gate (ADR-0111, espejo de embedded.ts): el snapshot
+        // previo viaja ANTES del push inicial; los pushes de
+        // restoreNavStack no tocan history — el adapter se conecta tras
+        // el restore para no duplicar entradas con las que el browser
+        // ya retiene de la sesión anterior. Solo aplica si el top del
+        // snapshot coincide con la URL viva (un refresh aterriza donde
+        // estaba) y la app no fuerza initialUrl — un mount en otra ruta
+        // no es una recreación y no debe rescatar nav ajena.
+        let snapshot = await loadRestoreSnapshot(rt);
+        const topUrl = snapshot && snapshot.nav.stack.length
+            ? snapshot.nav.stack[snapshot.nav.stack.length - 1].url
+            : null;
+        if (services.initialUrl !== undefined ||
+            topUrl !== location.pathname + location.search) {
+            snapshot = null;
+        }
+        if (snapshot) {
+            await restoreNavStack(app.router, snapshot.nav);
+            if (services.state && snapshot.app !== undefined) {
+                services.state.restore(snapshot.app);
+            }
+            app.router.connect(adapter);
+        } else {
+            app.router.connect(adapter);
+            // La URL inicial incluye el query — droparlo rompe rutas
+            // que leen params de query al arrancar.
+            await app.router.push(
+                services.initialUrl
+                ?? location.pathname + location.search);
+        }
+        // Persistencia reactiva: cada commit de nav empuja {nav,app} —
+        // un refresh pierde como mucho el commit en vuelo.
+        const stopPersist = effect(() => {
+            app.router.stack.value;
+            persistSnapshot(rt, snapshotState(app.router, services.state));
+        });
         // El shell existe tras el primer render APLICADO: settled()
         // cubre factories/loaders async pero el applier commitea por
         // rAF — sin este frame el querySelector no encuentra el shell.
@@ -111,6 +162,7 @@ export async function mountWebApp(
             ready: Promise.resolve(),
             modules,
             dispose() {
+                stopPersist();
                 adapter.dispose();
                 host.dispose();
                 moduleRuntime?.reset();
@@ -133,6 +185,40 @@ export async function mountWebApp(
         dispose() { moduleRuntime?.reset(); },
     };
 }
+
+const WEB_STATE_KEY = "elur:state";
+
+/** Impl web del módulo "state" (ADR-0111): el snapshot NavState vive
+ *  en sessionStorage — sobrevive refresh/hot-reload dentro de la
+ *  pestaña, muere con ella (misma semántica que el proceso del host).
+ *  El payload es opaco: el impl nunca lo inspecciona, igual que
+ *  ElurStateModule en Android. */
+const webStateModule: WebModule = {
+    name: "state",
+    onCommand(_callId, command, argsJson, reply) {
+        if (command === "save") {
+            try {
+                sessionStorage.setItem(WEB_STATE_KEY, argsJson);
+            } catch { /* storage lleno/denegado — persistencia best-effort */ }
+            reply.ok("{}");
+        } else if (command === "getRestore") {
+            let snapshot: unknown = null;
+            try {
+                const raw = sessionStorage.getItem(WEB_STATE_KEY);
+                // Consume-on-read: un segundo mount en la misma pestaña
+                // no debe rescatar el snapshot del anterior; el effect
+                // de persistencia lo re-escribe en el próximo commit.
+                if (raw) {
+                    sessionStorage.removeItem(WEB_STATE_KEY);
+                    snapshot = JSON.parse(raw);
+                }
+            } catch { /* json corrupto → boot fresco */ }
+            reply.ok(JSON.stringify({ snapshot }));
+        } else {
+            reply.err("unknown_command", "comando desconocido: " + command);
+        }
+    },
+};
 
 /** Loader SPA por defecto: GET /__elur-js/data; !ok → error a onError
  *  (V08) en vez de undefined silencioso. */

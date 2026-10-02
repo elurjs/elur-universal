@@ -132,9 +132,14 @@ function rebuild() {
             join(root, "generated/elurApp.js"), `/data/local/tmp/${devAsset}`);
         const id = debugAppId();
         if (id) {
+            // ADR-0111: devSeq único por rebuild — onNewIntent lo usa de
+            // trigger de relaunch aunque asset/engine sean idénticos, y
+            // el host siembra el snapshot vivo (nav+app) en la instancia
+            // nueva → hot reload con estado preservado.
             tryRun("adb", "shell", "am", "start", "-n",
                 `${id}/com.elur.universal.MainActivity`,
                 "-e", "appAsset", devAsset,
+                "-e", "devSeq", String(Date.now()),
                 ...(engineExtra ? ["-e", "engine", engineExtra] : []));
         }
         log("dev.build.end", {

@@ -215,6 +215,40 @@ export function checkPluginManifestShape(manifest: unknown): string[] {
 }
 
 /**
+ * Forma canónica de nombre de módulo (§14.2 — linter): minúsculas,
+ *  separadores `.` `_` `-`. El prefijo `__elur` está reservado a los
+ *  nombres internos del wire (MODULE_CTL) — un plugin no puede
+ *  reclamarlo.
+ */
+export const MODULE_NAME_RE = /^[a-z][a-z0-9]*([._-][a-z0-9]+)*$/;
+
+export function lintModuleName(name: unknown, ctx: string): string[] {
+    if (typeof name !== "string" || !name) return [ctx + " requerido"];
+    if (name.indexOf("__elur") === 0) {
+        return [ctx + " '" + name + "' usa el prefijo reservado __elur_*"];
+    }
+    if (!MODULE_NAME_RE.test(name)) {
+        return [ctx + " '" + name + "' fuera de la forma canónica " +
+            "(minúsculas; separadores . _ -)"];
+    }
+    return [];
+}
+
+/** Linter del def (§14.2): nombre canónico + la validación contractual
+ *  completa de defineNativeModule (eventos sin clase, props fuera del
+ *  DSL, targets fuera del vocabulario, def no serializable). */
+export function lintNativeModuleDef(def: unknown): string[] {
+    const d = def as NativeModuleDef | null;
+    const errs = lintModuleName(d && d.name, "def.name");
+    try {
+        defineNativeModule(d as NativeModuleDef);
+    } catch (e) {
+        errs.push((e as Error).message);
+    }
+    return errs;
+}
+
+/**
  * Capabilities duplicadas entre manifests de un workspace (§8.4 —
  *  el linter del contrato). {capability → paquetes} donde >1 reclaman.
  */

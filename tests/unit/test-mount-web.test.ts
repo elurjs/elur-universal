@@ -61,4 +61,50 @@ describe("U16 — mountWebApp", () => {
         expect(h.screenHost!.topEntry?.match.url).toBe("/");
         h.dispose();
     });
+
+    it("ADR-0111: un refresh restaura el stack completo desde sessionStorage", async () => {
+        // Mount 1 en / → push /search: el effect de persistencia
+        // escribe {stack:[/,/search?q=x]} en sessionStorage (sync —
+        // el bridge web despacha onCommand en el mismo stack).
+        window.history.replaceState({}, "", "/");
+        sessionStorage.clear();
+        const app1 = routedApp();
+        const c1 = document.createElement("div");
+        const h1 = await mountWebApp(defineApp(app1), c1);
+        await h1.screenHost!.settled();
+        await app1.router.push("/search?q=x");
+        await h1.screenHost!.settled();
+        h1.dispose();
+        // Refresh: location ya es el top persistido → restore gate
+        // reconstruye el stack completo en vez de push fresco.
+        window.history.replaceState({}, "", "/search?q=x");
+        const app2 = routedApp();
+        const c2 = document.createElement("div");
+        const h2 = await mountWebApp(defineApp(app2), c2);
+        const stack = app2.router.stack.value;
+        expect(stack.length).toBe(2);
+        expect(stack[0].match.url).toBe("/");
+        expect(stack[1].match.url).toBe("/search?q=x");
+        h2.dispose();
+    });
+
+    it("ADR-0111: mount en otra URL ignora el snapshot (no es refresh)", async () => {
+        window.history.replaceState({}, "", "/");
+        sessionStorage.clear();
+        const app1 = routedApp();
+        const h1 = await mountWebApp(defineApp(app1), document.createElement("div"));
+        await h1.screenHost!.settled();
+        await app1.router.push("/search?q=x");
+        h1.dispose();
+        // Segundo mount en / con el snapshot apuntando a /search —
+        // no es una recreación: push fresco sobre la URL viva.
+        const app2 = routedApp();
+        const h2 = await mountWebApp(defineApp(app2), document.createElement("div"),
+            { initialUrl: "/" });
+        expect(app2.router.stack.value.length).toBe(1);
+        expect(app2.router.stack.value[0].match.url).toBe("/");
+        h2.dispose();
+        sessionStorage.clear();
+        window.history.replaceState({}, "", "/");
+    });
 });

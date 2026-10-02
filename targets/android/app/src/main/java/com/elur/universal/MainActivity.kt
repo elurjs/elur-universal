@@ -23,6 +23,8 @@ class MainActivity : Activity() {
     private var currentEngine = "quickjs"
     private var currentNativeList = true
     private var currentCesm = true
+    private var devMode = false
+    private var currentDevSeq: String? = null
     // Token de la sesión que esta activity inició — destroy solo cierra
     // el runtime si sigue siendo la sesión viva (restart fuera de orden:
     // una segunda task puede dejar esta activity zombie sin onDestroy
@@ -169,6 +171,11 @@ class MainActivity : Activity() {
         currentEngine = engine
         currentNativeList = nativeList
         currentCesm = cesm
+        devMode = dev
+        // ADR-0111: el loop dev estampa devSeq único por rebuild — mismo
+        // asset, código nuevo. Se conserva para detectar el intent de
+        // relaunch en onNewIntent.
+        currentDevSeq = if (dev) intent.getStringExtra("devSeq") else null
         // Carril A/B resuelto (U14): el intent pedido no prueba el path —
         // esto registra lo que la sesión realmente configuró.
         android.util.Log.i(
@@ -246,7 +253,13 @@ class MainActivity : Activity() {
         // U21/ADR-0075: módulo "state" — retiene el último snapshot de
         // NavState que JS empuja tras cada commit y lo devuelve por
         // getRestore cuando la activity renace con savedInstanceState.
-        val stateModule = ElurStateModule(savedInstanceState?.getString(KEY_NAV_SNAPSHOT))
+        val stateModule =
+                ElurStateModule(
+                        savedInstanceState?.getString(KEY_NAV_SNAPSHOT)
+                                ?: if (dev && intent.getBooleanExtra("hotReload", false))
+                                        ElurStateModule.consumeHotSnapshot()
+                                else null
+                )
         this.stateModule = stateModule
         renderer.registerModule(stateModule)
         // ADR-0095: el módulo de contrato solo se registra para assets
@@ -426,10 +439,23 @@ class MainActivity : Activity() {
                         intent.getBooleanExtra("nativeList", true) != currentNativeList) ||
                         (intent?.hasExtra("cesm") == true &&
                                 intent.getBooleanExtra("cesm", true) != currentCesm)
+        // ADR-0111: devSeq es el trigger del hot reload — `elur dev`
+        // estampa uno nuevo por rebuild, así el relaunch ocurre aunque
+        // asset/engine/toggles sean idénticos.
+        val newDevSeq = intent?.getStringExtra("devSeq")
+        val devReload = devMode && newDevSeq != null && newDevSeq != currentDevSeq
         if ((newAsset != null && newAsset != currentAsset) ||
                         (newEngine != null && newEngine != currentEngine) ||
-                        toggleFlip
+                        toggleFlip ||
+                        devReload
         ) {
+            // Mismo app (mismo asset o asset ausente) → preservar el
+            // snapshot vivo: finish()+start no entrega savedInstanceState,
+            // el holder de proceso lo pasa a la instancia nueva.
+            if (devMode && (newAsset == null || newAsset == currentAsset)) {
+                ElurStateModule.pendingHotSnapshot = stateModule?.lastSnapshot
+                intent!!.putExtra("hotReload", true)
+            }
             finish()
             startActivity(intent)
             return

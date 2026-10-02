@@ -12,6 +12,13 @@ import org.json.JSONObject
 // escribe lastSnapshot en onSaveInstanceState → tras force-stop el
 // sistema recrea con savedInstanceState → el módulo nace ya sembrado
 // con ese json → mount negocia getRestore antes del push inicial.
+//
+// Hot reload (dev, ADR-0111): un relaunch por devSeq/engine-flip con
+// mismo asset siembra el snapshot vía el holder de proceso
+// `pendingHotSnapshot` — finish()+startActivity no entrega
+// savedInstanceState; la memoria del proceso sí sobrevive. El seed se
+// consume una sola vez: un boot posterior sin el extra `hotReload` no
+// lo ve.
 class ElurStateModule(savedJson: String?) : ElurModule {
     override val name = "state"
 
@@ -19,8 +26,22 @@ class ElurStateModule(savedJson: String?) : ElurModule {
     var lastSnapshot: String? = null
         private set
 
-    /** Snapshot rescatado del Bundle — inmutable tras la recreación. */
+    /** Snapshot rescatado del Bundle o del holder de hot reload — inmutable tras la recreación. */
     private val restoreJson: String? = savedJson
+
+    companion object {
+        /**
+         * Snapshot en tránsito entre instancias de activity del mismo proceso — solo se
+         * siembra/consume en el relaunch dev con `hotReload=true`.
+         */
+        @Volatile var pendingHotSnapshot: String? = null
+
+        fun consumeHotSnapshot(): String? {
+            val s = pendingHotSnapshot
+            pendingHotSnapshot = null
+            return s
+        }
+    }
 
     override fun onCommand(callId: Int, command: String, argsJson: String, reply: ModuleReply) {
         when (command) {

@@ -39,6 +39,8 @@ import {
     checkDuplicateCapabilities,
     checkPluginManifestShape,
     defToPluginManifest,
+    lintNativeModuleDef,
+    lintModuleName,
     verifyPluginManifest,
 } from "../src/native/pluginManifest";
 import { NATIVE_ABI_VERSION } from "../src/native/module";
@@ -151,6 +153,12 @@ async function cmdCheck() {
     }
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
     const shapeErrs = checkPluginManifestShape(manifest);
+    const lintErrs = lintNativeModuleDef(def);
+    if (lintErrs.length) {
+        console.error(`[plugin] LINT ${defFile}:`);
+        for (const e of lintErrs) console.error(`  - ${e}`);
+        process.exit(1);
+    }
     const drift = shapeErrs.length ? shapeErrs : verifyPluginManifest(manifest, def);
     if (drift.length) {
         console.error(`[plugin] DERIVA en ${manifestPath}:`);
@@ -172,6 +180,43 @@ async function findManifests(dir, out) {
     return out;
 }
 
+function walkTsFiles(d, out) {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+        if (e.isDirectory() && e.name !== "node_modules" &&
+            e.name[0] !== ".") walkTsFiles(join(d, e.name), out);
+        else if (e.isFile() && e.name.endsWith(".ts") &&
+            !e.name.endsWith(".d.ts")) out.push(join(d, e.name));
+    }
+    return out;
+}
+
+/** P8: la clase declarada en bindings.<p>.class debe existir en el
+ *  paquete — busca `<SimpleName>.<ext>` bajo <dir>/<platform>/ y exige
+ *  que el fichero la declare. Sin fichero el registrant generado queda
+ *  roto (gen-host-integration lo emitiría apuntando a nada). */
+const BINDING_SRC = {
+    android: { dir: "android", ext: ".kt" },
+    ios: { dir: "ios", ext: ".swift" },
+};
+
+function findClassDecl(pkgDir, platform, fqn) {
+    const spec = BINDING_SRC[platform];
+    if (!spec || !existsSync(join(pkgDir, spec.dir))) return undefined;
+    const simple = fqn.slice(fqn.lastIndexOf(".") + 1);
+    const re = new RegExp("\\b(class|object|struct)\\s+" + simple + "\\b");
+    const stack = [join(pkgDir, spec.dir)];
+    while (stack.length) {
+        const d = stack.pop();
+        for (const e of readdirSync(d, { withFileTypes: true })) {
+            const p = join(d, e.name);
+            if (e.isDirectory()) stack.push(p);
+            else if (e.isFile() && e.name === simple + spec.ext &&
+                re.test(readFileSync(p, "utf8"))) return p;
+        }
+    }
+    return null;
+}
+
 async function cmdSync() {
     const dirs = positional;
     if (!dirs.length) {
@@ -186,11 +231,20 @@ async function cmdSync() {
         process.exit(1);
     }
     const parsed = [];
+    const manifestNamesByDir = {};
+    for (const mPath of manifests) {
+        const m = JSON.parse(readFileSync(mPath, "utf8"));
+        parsed.push(m);
+        (manifestNamesByDir[dirname(mPath)] =
+            manifestNamesByDir[dirname(mPath)] || []).push(m.moduleName);
+    }
     let bad = 0;
     for (const mPath of manifests) {
         const manifest = JSON.parse(readFileSync(mPath, "utf8"));
-        parsed.push(manifest);
         const errs = checkPluginManifestShape(manifest);
+        for (const e of lintModuleName(manifest.moduleName, "moduleName")) {
+            errs.push(e);
+        }
         if (errs.length) {
             bad++;
             console.error(`[plugin] ${mPath} mal formado:`);
@@ -201,18 +255,12 @@ async function cmdSync() {
         // un def cuyo name coincida con moduleName — el manifest vive
         // en la raíz del paquete, el def típicamente en src/.
         const dir = dirname(mPath);
-        const candidates = [];
-        (function walk(d) {
-            for (const e of readdirSync(d, { withFileTypes: true })) {
-                if (e.isDirectory() && e.name !== "node_modules" &&
-                    e.name[0] !== ".") walk(join(d, e.name));
-                else if (e.isFile() && e.name.endsWith(".ts") &&
-                    !e.name.endsWith(".d.ts")) candidates.push(join(d, e.name));
-            }
-        })(dir);
+        const candidates = walkTsFiles(dir, []);
         let hit = null;
+        const defsInPkg = {};
         for (const f of candidates) {
             for (const d of await loadDefs(f)) {
+                defsInPkg[d.def.name] = f;
                 if (d.def.name === manifest.moduleName) hit = d.def;
             }
         }
@@ -222,11 +270,29 @@ async function cmdSync() {
                 `[plugin] ${mPath}: ningún .ts del dir exporta def '${manifest.moduleName}'`);
             continue;
         }
+        // §14.2 — linter del def: nombre, eventos sin clase, props,
+        // targets, serializabilidad (defineNativeModule completo).
+        const lintErrs = lintNativeModuleDef(hit);
+        if (lintErrs.length) {
+            bad++;
+            console.error(`[plugin] LINT ${mPath} ↔ ${hit.name}:`);
+            for (const e of lintErrs) console.error(`  - ${e}`);
+        }
         const drift = verifyPluginManifest(manifest, hit);
         if (drift.length) {
             bad++;
             console.error(`[plugin] DERIVA ${mPath} ↔ ${hit.name}:`);
             for (const d of drift) console.error(`  - ${d}`);
+        }
+        // §14.2 — declarados-no-registrados: def exportada por el
+        // paquete sin manifest propio (el host nunca la registraría).
+        for (const name in defsInPkg) {
+            if (manifestNamesByDir[dir].indexOf(name) < 0) {
+                bad++;
+                console.error(
+                    `[plugin] def '${name}' (${defsInPkg[name]}) sin ` +
+                    `elur.plugin.json — declarada pero no registrable`);
+            }
         }
         // §14.1 + ADR-0082: plataforma declarada → binding presente en
         // el paquete. Nativas = carpeta <pkg>/<platform>; "web" =
@@ -273,6 +339,20 @@ async function cmdSync() {
                     }
                 }
             }
+            // P8 — manifest ↔ clase registrada: el FQN declarado debe
+            // tener su fichero fuente declarando la clase dentro del
+            // paquete. Sin <p>/ no falla aquí (warning abajo — binding
+            // interno del framework o pendiente de empaquetar).
+            if (cls) {
+                const found = findClassDecl(dir, p, cls);
+                if (found === null) {
+                    bad++;
+                    console.error(
+                        `[plugin] ${mPath}: bindings.${p}.class '${cls}' ` +
+                        `sin fichero que la declare en ${p}/ — el ` +
+                        `registrant generado quedaría roto`);
+                }
+            }
             if (!existsSync(join(dir, p))) {
                 console.warn(
                     `[plugin] ${mPath}: plataforma '${p}' sin carpeta ` +
@@ -285,6 +365,31 @@ async function cmdSync() {
         bad++;
         console.error(
             `[plugin] capability duplicada '${cap}': ${dups[cap].join(", ")}`);
+    }
+    // §14.2 — paquetes con declareModule() pero sin manifest: el módulo
+    // nunca llega al registrant del host. Solo cuenta ficheros dentro
+    // de un paquete (con package.json propio) por debajo del dir
+    // escaneado — el propio scan root (framework o app) puede tener
+    // defs internas que viajan por otros medios.
+    for (const d of dirs) {
+        const root = resolve(d);
+        for (const f of walkTsFiles(root, [])) {
+            const src = readFileSync(f, "utf8");
+            if (!/declareModule\s*\(/.test(src) ||
+                /function\s+declareModule/.test(src)) continue;
+            let pkg = dirname(f);
+            while (pkg !== root && pkg.length > root.length &&
+                !existsSync(join(pkg, "package.json"))) {
+                pkg = dirname(pkg);
+            }
+            if (pkg === root ||
+                !existsSync(join(pkg, "package.json")) ||
+                existsSync(join(pkg, "elur.plugin.json"))) continue;
+            bad++;
+            console.error(
+                `[plugin] ${f}: declareModule() sin elur.plugin.json ` +
+                `en ${pkg} — declarado no registrable`);
+        }
     }
     if (bad) process.exit(1);
     console.log(`[plugin] ${manifests.length} manifest(s) en sync, sin capabilities duplicadas`);
