@@ -3,6 +3,10 @@
 Los textos formales se redactan en Phase 1. Estado y evidencia: documento
 maestro §A.3.1.
 
+> **Nota**: ADR-0002…0012 existen solo como entrada de índice — sus
+> decisiones viven en el documento maestro v4.1 y nunca se extrajeron a
+> archivo propio. El registro formal con archivo comienza en ADR-0013.
+
 | ADR | Tema | Estado |
 | --- | --- | --- |
 | ADR-0002 | Modelo transaccional render/update + detach/destroy | Implementado y validado (v4.0) |

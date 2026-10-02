@@ -14,41 +14,51 @@ cmake -B build -S . && cmake --build build && ./build/cesm_tests
 
 `QJS_ROOT` (cache var) apunta a `../../../../quickjs-ng` por defecto.
 
-## Resultado — 2026-09-23, x86_64, GCC 13.3.0, quickjs-ng v0.16.2
+## Resultado — 2026-10-01, x86_64, GCC 13.3.0, quickjs-ng v0.16.2
 
 ```
-== 15 tests, 0 fallos ==
+== 24 tests, 0 fallos ==
 ```
 
 | Test | Qué prueba |
 | --- | --- |
 | core_create_attach_release | create/attach/release, handle inválido tras release, proyección viva sigue válida |
 | core_capability_gate | sin gate → Denied; gate por requester |
-| core_duplicate_and_invalid | duplicado, byteLength 0, ring no implementado, handle desconocido |
+| core_duplicate_and_invalid | duplicado, byteLength 0, mode inválido, handle desconocido |
 | core_projection_outlives_release | shared_ptr de proyección retiene la región tras release del registry |
 | core_engine_registry | registerEngine + introspección |
+| core_clear_session_boundary | clear() retira el registry; proyección viva conserva datos; nombre reutilizable |
 | slots_roundtrip | write/read f64, version seq |
 | slots_bounds_and_access | fuera de rango, región read-only |
 | slots_batch_consistency | writeAll/readAll atómicos |
 | slots_seqlock_stress | 200k lotes (i,i+1,i+2) con lector concurrente — **0 lecturas rasgadas** |
 | slots_latest_wins | último lote completo visible |
+| ring_create_and_capacity | creación `mode:"ring"`, capacidad, `ringAvailable`/`ringFree` |
+| ring_write_read_fifo | write+read FIFO básico |
+| ring_fail_on_full_never_drops | write parcial fail-on-full — 0 = sin espacio, nunca drop silencioso |
+| ring_wraparound | wraparound del buffer circular |
+| ring_access_gating | gating de `ringWrite`/`ringRead` por el decl `access` |
+| ring_reset_discards_pending | reset vacía el ring |
+| ring_plain_region_has_no_ring_semantics | región `plain` no expone ops de ring |
 | qjs_attach_and_slots_from_js | API JS completa sobre runtime real; dispose → excepción |
 | qjs_two_runtimes_share_region | dos JSRuntime (dos heaps) comparten región — modelo del canal Hermes↔worklet |
 | qjs_capability_denied_throws | attach denegado lanza `shared_memory_access_denied` en JS |
 | qjs_projection_keeps_region_alive | release del registry + proyección viva + GC |
-| core_clear_session_boundary | clear() retira el registry; proyección viva conserva datos; nombre reutilizable |
+| qjs_ring_from_js | `attachSharedRing` desde JS real: write/read/available/free/capacity |
+| qjs_ring_wraparound_js | wraparound del ring observado desde JS |
 
 Adapter Hermes: `cesm_hermes_compile_check` compila `RegionObject`/
 `SharedMemoryObject`/`installElurSharedMemory` contra `jsi/jsi.h`
 vendorizado (no hay libhermes enlazable en x86).
 
-## Otros niveles ejecutados (2026-09-23)
+## Otros niveles ejecutados (2026-10-01)
 
 - `bun run typecheck` — limpio.
-- `bun run test` (vitest) — `test-shared-memory.test.ts` 7/7 +
-  `test-native-module.test.ts` 13/13.
-- `bun run test:parity` — 34/34 runs (17 qjs + 17 hermes), incluido
-  `shared-memory.js` (fallback null + validación de manifiesto ABI v2).
+- `bun run test` (vitest) — `test-shared-memory.test.ts` +
+  `test-native-module.test.ts` verdes.
+- `bun run test:parity` — 66/66 runs (33 × qjs + hermes), incluido
+  `shared-memory.js` (fallback null + validación de manifiesto ABI 6
+  con `attachSharedRing` expuesto).
 - `cd targets/android && ./gradlew assembleDebug` — BUILD SUCCESSFUL,
   ambas ABIs (arm64-v8a, x86_64) con ambos bridges enlazando el core.
 
@@ -57,8 +67,12 @@ vendorizado (no hay libhermes enlazable en x86).
 - Runtime Hermes real no probado en host (sin libhermes x86); la
   proyección JSI es simétrica a la de QuickJS y compile-checks, pero la
   verificación final es en dispositivo.
-- El canal CESM aún no tiene consumidor de producción: llega con el
-  runner de worklets (Phase 1.5). El JNI `cesmCreateRegion` existe para
-  pruebas de integración en dispositivo.
+- El ring CESM no tiene aún verificación on-device: el JNI
+  `cesmRingWrite`/`cesmRingRead` compila y enlaza en ambos bridges, y la
+  semántica queda cubierta por los tests host — la corrida en
+  dispositivo queda registrada en `docs/PENDIENTES.md` §2. El primer
+  consumidor de producción del ring será el codec binario
+  (`elur.binary-codec`, ADR-0106) cuando un módulo lo adopte; el modo
+  `plain` sí tiene consumidor real vía UIThreadRunner (ADR-0087 §cesm).
 - Race entre `JS_NewClassID` y registro por runtime resuelto con `Env`
   por runtime (ver QuickJsAdapter.h) — encontrado por crash en tests.

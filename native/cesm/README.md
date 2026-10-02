@@ -22,12 +22,18 @@ conocen su motor pero no la plataforma. El glue de plataforma (JNI,
 habilitación por host) vive en `targets/<p>/` — Android es hoy el único
 host con lado C++ propio; web no consume CESM (un solo motor).
 
-## Qué implementa el MVP
+## Qué implementa
 
 - Regiones `plain` latest-value: `{ seq u64, slots f64[N] }` con
   seqlock — lectura libre de locks con retry, escritura serializada
   por mutex de región, lotes atómicos (`readAll`/`writeAll` ven el lote
   completo o el anterior, nunca mezcla).
+- Regiones `ring` (ADR-0105): byte ring **SPSC** — `ringWrite` parcial
+  fail-on-full (0 = sin espacio, nunca drop silencioso), `ringRead`
+  FIFO con wraparound, `ringAvailable`/`ringFree`/`ringCapacity`.
+  Facade JS: `attachSharedRing(name)`. Aloja streams y el codec
+  binario `elur.binary-codec` (ADR-0106); el ctl `cesm.create` las crea
+  bajo demanda sin declararlas en el manifest.
 - Handles `u64` opacos; proyecciones JS retienen `shared_ptr` — la
   región sobrevive a `releaseRegion` mientras haya proyección viva.
 - Capability gate inyectado por el host (`setCapabilityGate`); sin
@@ -38,7 +44,8 @@ host con lado C++ propio; web no consume CESM (un solo motor).
   `attachSharedRegion` devuelve `null` si el host no ofrece CESM →
   el llamador usa el fallback serializado (regla §6.4.10).
 - Contrato de módulo: `NativeModuleDef.sharedMemory` +
-  `SHARED_MEMORY_CAPABILITY` (`NATIVE_ABI_VERSION` 2).
+  `SHARED_MEMORY_CAPABILITY` (`NATIVE_ABI_VERSION` 6 — ring desde v6,
+  plain desde v2).
 
 ## Canal de eventos continuos (aplicado en Android)
 
@@ -50,10 +57,13 @@ de siempre (fallback §6.4.10). Detalle en ADR-0055.
 
 ## Diferido explícitamente
 
-Regiones `ring` (audio/cámara), `waitForSignal`/`notify`/CAS expuestos,
-proyección `ArrayBuffer` cruda (hoy los slots van por accessors para
-garantizar el protocolo seqlock), strings/struct complejos, y el runner
-de worklets consumidor (Phase 1.5).
+`waitForSignal`/`notify`/CAS expuestos, proyección `ArrayBuffer` cruda
+(hoy los slots van por accessors para garantizar el protocolo seqlock;
+los rings van por ops dedicadas), strings/struct complejos. El runner
+de worklets consumidor ya existe — UIThreadRunner lee regiones
+workletSafe desde el hilo UI (ADR-0087 §cesm, `worklet(…, {cesm})`);
+el **perfil de streaming** del ring (tamaños, backpressure por frame)
+se valida con el primer módulo consumidor.
 
 ## Uso desde un host nativo
 

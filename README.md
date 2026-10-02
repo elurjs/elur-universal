@@ -1,51 +1,70 @@
 # Elur Universal — framework
 
 Un solo framework: **un IR, un reconciler, backends puros**. Documento maestro:
-`../Elur-Universal-Documento-Arquitectura-v4.1.pdf`.
+`../Elur-Universal-Documento-Arquitectura-v4.1.pdf` (la propuesta v5 vive en
+`../planes/PROPUESTA-DOCUMENTO-MAESTRO-v5.md`).
 
-> Estado: scaffold inicial (post-Fase 0). Las PoC de `../PoC` y `../PoC_router`
-> quedaron como oráculo de tests y evidencia; este código se escribe de cero.
+Estado vigente: `docs/ESTADO.md` (fuente viva por commit) · pendientes y
+diferidos: `docs/PENDIENTES.md` · implementación nativa consolidada:
+`docs/IMPLEMENTACION-NATIVA-v5.md`.
 
 ## Estructura
 
 ```text
 src/
-  ir/            Capa 0 — IRNode/IRDocument, irVersion, builder ui``
-  reconciler/    Capa 3 — IR + signals → ops (DOM-free, engine-agnostic)
+  ir/            IRNode/IRDocument, irVersion, builder ui``, semantics.ts
+  reconciler/    IR + signals → DisplayOps (DOM-free, engine-agnostic)
   transport/     Display List binario (runtime) + JSON (debug)
-  router/        Router universal — core DOM-free + adapters (history, intent, ssr)
-  hydration/     Marcadores data-elur + hydrate() (spike E1 como referencia)
-  engine/        Capa 2 — contrato JsBridge, entry embebido, polyfills (setImmediate)
-  backends/      Capa 4 — contract.ts (aplicador puro) + web/ (DOM)
-  native/        §6.2 — defineNativeModule, elur.plugin.json, Commands/HostObjects/PlatformViews
-  layout/        Capa 5 — Yoga (tipos/bindings; la instancia vive en el target)
-  animations/    Capa 6 — worklets/animaciones (Phase 1.5, vacío por diseño)
+  router/        Router universal — core DOM-free + adapters
+  adapters/      Integración con Kit (bridge, SSR, request, history, nav)
+  ssr/           Aplicador SSR (createHtmlApplicator) + render-page
+  hydration/     Reservado (data-elur / hydrate() pendiente de consumidor)
+  backends/      Capa JS de los aplicadores: web/ (DOM) + android/
+                 (marshaling a ElurBridge) + textInputProtocol.ts
+  native/        Contrato de módulos nativos: def/manifest, registry wire,
+                 codegen (TS/Kotlin/mock), sharedMemory (CESM facade +
+                 ring), binaryCodec, platformView, trace, tck, webModule
+  animations/    Worklets: runner main-thread + UIThreadRunner, gestos,
+                 scroll, binds compositor, capture check
+  app/           mountApp/mountEmbeddedApp, host embebido, snapshot de estado
   platform.ts    Escape hatch: platform({ web, native, default })
+  layout/        Reservado (la instancia Yoga vive en el target)
 
-cli/             Capa 7 — elur build --target, gen-es5 (Babel), gen-hbc (hermesc HBC 96)
+cli/             Toolchain: elur build/dev/doctor/create/debug/engines,
+                 plugin manifest|check|sync|codegen|create|add, gen-es5
+                 (Babel ie11), gen-hbc (hermesc HBC 99), gen-bundle,
+                 gen-host-integration, layout-oracle, run-tck/run-parity
 
 targets/
-  android/       Shell Kotlin + JNI/C++ (bridges, renderers Platform Views/Skia, Yoga)
-  ios/           Futuro — spike pendiente (ADR-0010, requiere Mac)
+  android/       Shell Kotlin + JNI/C++ (bridges QuickJS/Hermes, renderers
+                 Platform Views, Yoga 3.2.1 vendored, CESM glue)
+  ios/           Futuro — spec lista (ADR-0010, requiere Mac)
   web/           Vite/SSR server de referencia
 
-tests/
-  unit/          vitest + jsdom
-  parity/        mismos tests en QuickJS-ng real (paridad dev/prod, §5.2)
-  stress/        ops, heap, navegación, estrés on-device
-  e2e/           Playwright (Chromium)
+native/          C++ host compartido, platform+engine agnóstico:
+                 cesm/ (core+adapters qjs/hermes, tests host) y
+                 layout-oracle/ (binario contra el Yoga vendored)
 
-docs/adr/        ADR-0002 … ADR-0013 (textos formales — Phase 1)
+packages/        Librerías de dominio sobre el contrato de módulos:
+                 @elurjs/i18n, @elurjs/kv, @elurjs/location
+
+tests/           unit (vitest+jsdom) · parity (mismos tests en QuickJS-ng y
+                 Hermes reales) · stress · e2e (Playwright) · tck ·
+                 wire corpus · layout corpus · i18n corpus · bench
+
+docs/adr/        ADR-0013 … ADR-0110 (índice en docs/adr/README.md)
 ```
 
 ## Reglas de oro (de los ADRs / A.7)
 
-- `src/reconciler`, `src/router`, `src/engine`: **cero imports de DOM/plataforma**.
-  Deben transpilar a ES5 y correr igual en V8, QuickJS-ng y Hermes.
-- No `TextEncoder`/`TextDecoder` en código embebido (no existen en QuickJS/Hermes)
-  → encode binario va en `src/transport/` con encoder nativo en targets.
-- `effect()` corre síncrono al registrarse: render pass ≠ update pass; el flush
-  es del reconciler/backend, nunca del effect.
+- `src/reconciler`, `src/router`, `src/ir`, `src/transport`: **cero imports
+  de DOM/plataforma**. Deben transpilar a ES5 y correr igual en V8,
+  QuickJS-ng y Hermes — verificado por los lanes de paridad.
+- No `TextEncoder`/`TextDecoder`/`SharedArrayBuffer`/class fields en código
+  embebido → encode binario va en `src/transport/` con encoder nativo en
+  targets.
+- `effect()` corre síncrono al registrarse: render pass ≠ update pass; el
+  flush es del reconciler/backend, nunca del effect.
 - `remove-child` = detach (conserva nodo/estado); `delete-node` = destroy
   (libera recursos e índices auxiliares).
 - El árbol del reconciler es la única fuente de verdad del orden de hijos.
@@ -54,15 +73,15 @@ docs/adr/        ADR-0002 … ADR-0013 (textos formales — Phase 1)
 ## Construir tu app
 
 ```bash
-bun cli/elur.mjs build --target android --app path/to/tu-entry.ts [--apk]
-bun cli/elur.mjs build --target web     --app path/to/tu-entry.ts
-bun run bench                             # baseline reproducible (ADR-0052)
+bun cli/elur.mjs create mi-app          # scaffold consumidor
+bun cli/elur.mjs build --target android --app path/to/entry.ts [--apk|--aab]
+bun cli/elur.mjs build --target web     --app path/to/entry.ts
+bun cli/elur.mjs dev --target android   # watch → rebuild → push assets
+bun cli/elur.mjs doctor                 # sanidad del entorno
 ```
 
-`--app` es el composition root: un módulo que importa el framework
-(`src/index.ts`), llama a su `createApp()` y cablea el backend — ver
-`targets/android/entry.ts` como plantilla. La app exporta
-`createApp(): AppResult` (`{document, signals, handlers?}` o
-`{router, routes, shells, handlers}`). Plugins nativos:
-`defineNativeModule(def)` + `host.modules` (ADR-0043/0051); en el host,
-`renderer.registerModule(impl: ElurModule)`.
+`--app` es el composition root: `mountApp()` resuelve a
+`mount.<plataforma>.ts` en build (ADR-0101). Plugins nativos:
+`bun add @elurjs/x` + `import { createX }` — el import auto-declara el
+módulo (ADR-0099/0100); `elur build` genera `ElurModuleRegistrar.kt`, el
+merge de permisos y los sourceSets (ADR-0102/0103).

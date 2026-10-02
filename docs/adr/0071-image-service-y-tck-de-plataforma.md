@@ -90,7 +90,7 @@ screencap con pixel-checks vía PIL + logcat + dumpsys), no "no crashea":
 
 Resultado: **17/17 en QuickJS y 17/17 en Hermes** (2026-09-25,
 emulator-5554 x86_64 API 35). Reporte + screenshot en
-`docs/bench/tck-platform-*/`.
+`docs/benchmarks/tck-platform-*/`.
 
 `network_security_config.xml` permite cleartext **solo** a `10.0.2.2`
 (host del emulador) — el server del TCK no usa TLS; todo otro dominio

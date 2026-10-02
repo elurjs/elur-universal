@@ -1,0 +1,162 @@
+# Pendientes — checklist de auditoría documental y deuda
+
+Resultado de la lectura completa del corpus (planes, propuestas, ADRs
+0013–0110, ESTADO, deuda, benchmarks, READMEs) cruzado contra el código.
+Fecha de la auditoría: 2026-10-01.
+
+Marcar `[x]` al cerrar cada ítem. Cuando un ítem se resuelva, actualizar
+también el documento afectado en el mismo commit.
+
+## 1. Contradicciones documentales a corregir
+
+**Resueltas 2026-10-01** — todos los documentos sincronizados:
+
+- [x] `docs/propuestas/modulos-nativos.md` §16.1 (~línea 839): dice que
+  `mode:"ring"` está "declarado y diferido formalmente (ADR-0096)" —
+  implementado por ADR-0105 (NATIVE_ABI 6). §16.2 dice que CESM "no es
+  para payloads/binarios grandes" — el codec binario (ADR-0106) viaja
+  por ring CESM.
+- [x] `docs/propuestas/modulos-nativos.md` §14.2 (~línea 778):
+  "`create`/`add`/debugger quedan diferidos formalmente (ADR-0097)" y
+  "el codec binario opcional sigue diferido" — superado por ADR-0104
+  (`create`/`add`) y ADR-0106 (debugger + codec).
+- [x] `docs/propuestas/toolchain-y-distribucion.md` §10 (~línea 261):
+  "`elur dev` (pendiente ADR-0097)" — implementado en ADR-0104.
+- [x] `docs/propuestas/toolchain-y-distribucion.md` T-8 (~línea 296):
+  "logs estructurados diferidos" — implementados en ADR-0106
+  (`elur dev --json` NDJSON).
+- [x] `docs/propuestas/toolchain-y-distribucion.md` §11 (~líneas
+  276–277): tabla stale — Display List ABI 8 → 9; Módulos nativos 5 → 6.
+- [x] `docs/adr/0102` (~línea 34): cabecera "implementado" pero el
+  cuerpo dice "Pendiente de implementación en `cli/elur.mjs`" —
+  `gen-host-integration.mjs` ya mergea permisos (llamado desde
+  `elur.mjs`). Actualizar consecuencias del ADR.
+- [x] `planes/REVISION-ARQUITECTURA-Y-DEFINICIONES-PENDIENTES.md`:
+  §9 (~línea 885) declara D01–D16 "adoptadas como decisiones
+  normativas" pero §13 (~línea 1137) conserva los checkboxes `[ ]` sin
+  marcar y §14.4 (~líneas 1342, 1474) sigue diciendo "propuestas, no
+  aprobadas" / "sin aprobación de D01–D16". Sincronizar el checklist y
+  los textos de §14.
+- [x] `planes/DECISIONES-DE-STACK.md` tabla resumen (línea 15): "Yoga
+  2.0.1 sin cambios → actualizar a 3.2.x" — el §1 ya marca implementado
+  (ADR-0110); actualizar la fila y separar lo que sigue pendiente
+  (mini-flex, PointScaleFactor).
+- [x] `native/cesm/README.md`: sección "Diferido explícitamente" lista
+  `ring` (implementado ADR-0105); dice `NATIVE_ABI_VERSION` 2 (hoy 6);
+  "runner de worklets consumidor" diferido (UIThreadRunner consume CESM,
+  ADR-0087).
+- [x] `native/cesm/tests/README.md`: "15 tests" → 24; la tabla describe
+  "ring no implementado" (ya implementado); "canal CESM sin consumidor
+  de producción" (el worklet UI lo consume); "paridad 34/34" → 66/66.
+- [x] `framework/README.md`: obsoleto completo — "scaffold inicial",
+  lista `src/engine/` (no existe), no lista `adapters/`/`animations/`/
+  `app/`/`ssr/` (`animations/` dice "vacío por diseño" y contiene el
+  sistema de worklets), "hermesc HBC 96" → 99, "ADR-0002 … ADR-0013" →
+  0013–0110, y no documenta `dev`/`doctor`/`create`/`plugin`/`engines`/
+  `debug`/`mountApp`/paquetes.
+- [x] `docs/deuda/i18n-libreria-separada.md`: dice "la app lo registra
+  explícitamente en su composition root" — superado por
+  `ElurModuleRegistrar.kt` generado (ADR-0103).
+- [x] `planes/PLAN-DE-TRABAJO.md`: ~línea 361 "captura validada en build
+  pendiente" (implementado ADR-0090); ~línea 383 "pendiente verificación
+  en dispositivo" del swipe-back (verificado 2026-09-29); ~línea 393
+  "destino del router legacy (decisión pendiente)" (ADR-0091).
+
+## 2. Evidencia on-device pendiente del batch 2026-10-01
+
+El TCK de plataforma (`docs/benchmarks/tck-platform-2026-09-25/`) es anterior
+a DL_ABI 9 / ring / codec / composition. Correr on-device y archivar el
+reporte nuevo:
+
+- [ ] Ring CESM vía JNI en device (hoy: 24 tests host x86 + qjs).
+- [ ] `update-semantics` ABI 9 end-to-end (TalkBack se verificó antes
+  del cambio a op dedicada — re-verificar `role`/`live`/`label`).
+- [ ] Protocolo `composition` con IME real en device (evento + deferral
+  de `value`/`selection`).
+- [ ] Codec binario `elur.binary-codec` en device (requiere un consumidor
+  o harness TCK que lo ejercite).
+
+## 3. Gaps de tooling/contrato verificados en código
+
+- [ ] `elur plugin sync` no verifica registro (P8 de §17.2): la spec dice
+  "verifica `elur.plugin.json` ↔ clases registradas" pero la
+  implementación solo valida shape del manifest y regenera del def —
+  no cruza contra `ElurModuleRegistrar` ni contra las clases Kotlin del
+  paquete.
+- [ ] Linter de módulos incompleto (§14.2 de `modulos-nativos.md`):
+  `plugin check` valida forma; falta el linter completo (nombres de
+  módulo, capabilities duplicadas, eventos sin clase, props no válidas,
+  target no soportado, módulos declarados-no-registrados).
+- [ ] Hot reload con preservación de estado (propuesta v5): `elur dev`
+  hace watch→rebuild→push de assets pero no preserva estado entre
+  rebuilds.
+
+## 4. Diferidos con consumidor pendiente (decisión tomada, no deuda)
+
+- [ ] CESM: `waitForSignal`/`notify`/CAS expuestos, proyección
+  `ArrayBuffer` cruda, strings/struct complejos.
+- [ ] Codec binario: adopción práctica cuando un módulo tenga overhead
+  de JSON medible; perfil de streaming del ring (tamaños, backpressure
+  por frame) se valida con el primer consumidor.
+- [ ] `getYogaCount` métrica nativa real — comentario en
+  `ElurRenderer.kt` (~línea 924) documenta el data race; implementación
+  honesta requiere post generation-guarded al JsThread.
+- [ ] Heap JS en métricas — sin API de engine (ausencia aceptada).
+
+## 5. Workstreams abiertos de stack
+
+- [ ] Mini-flex de `ElurListView` — eliminarlo midiendo filas con Yoga
+  (U12 / decisión de stack §1).
+- [ ] `PointScaleFactor` — pipeline en px físicos; migrar a unidades
+  lógicas + rounding interno (ADR-0110 §diferidos).
+- [ ] Features Yoga 3.2.1 no adoptadas en el wrapper: `boxSizing`,
+  `position:static`, `display:contents`, bordes lógicos Start/End
+  (+RTL flex), baseline funcs (ADR-0110 §ganado-disponible).
+- [ ] Layout fuera de L1: grid, sticky, inline, aspectRatio×min/max —
+  sin certificar en el corpus.
+- [ ] a11y: `state` estructurado (checked/selected/disabled), `hint`,
+  focus management — vocabulario pendiente (ADR-0108 §diferidos).
+- [ ] Skia renderer propio — `custom` = 100% Skia no existe; sin él no
+  hay `custom` real ni D2 desktop. Gate de 10 condiciones (§7.1 v4.1).
+- [ ] PoC Taffy (CSS Grid nativo) — confirmada, fuera del framework.
+- [ ] Delegado de layout por subárbol (masonry/flow) — hueco: Yoga solo
+  mide hojas.
+- [ ] `PrecomputedText` fuera del hilo UI — decisión de stack §6.
+- [ ] Coil 3 para imágenes — decisión de stack; hoy loader propio
+  (LruCache + BitmapFactory).
+- [ ] Codecs wire generados desde esquema — decisión de stack; hoy 4
+  consumidores escritos a mano.
+- [ ] Deps androidx pendientes: activity/core/window/profileinstaller/
+  tracing.
+- [ ] Tooling de tests: fast-check, androidx.test/UIAutomator+ATF,
+  Macrobenchmark, axe-core.
+- [ ] Destino del router legacy de `@elurjs/core` — decisión tomada
+  (ADR-0091, límite de capas); ejecutar la retirada si aplica.
+
+## 6. Excluidos por scope (no deuda — documentado)
+
+- iOS completo (ADR-0010, requiere Mac; spec lista en
+  `toolchain-y-distribucion.md` §9/T-7).
+- Desktop D1 (Tauri v2) — siguiente target confirmado.
+- Publicación npm pública de `@elurjs/*`.
+- SPM/xcframework (depende de iOS).
+- Firma real de release (plumbing implementado, keystore del publisher).
+- Maven Central/Sonatype real (repo remoto por env ya soportado).
+- Infra externa: device farm, CI multi-host, OTA+SBOM, app de producto
+  real fuera del repo, gobernanza RFC.
+- SDUI y 120 Hz — fuera de scope explícito.
+
+## 7. Organización documental menor
+
+**Resueltas 2026-10-01:**
+
+- [x] `docs/bench/` y `docs/benchmarks/` coexisten con propósitos
+  solapados — unificar o documentar el criterio. → `docs/bench/`
+  eliminado; el TCK platform report vive ahora en
+  `docs/benchmarks/tck-platform-2026-09-25/` (referencia actualizada en
+  ADR-0071).
+- [x] Índice de ADRs lista ADR-0002…0012 sin archivos (los textos
+  formales "se redactan en Phase 1" nunca se escribieron) — crear stubs
+  con la decisión o anotar que el registro formal empieza en 0013. →
+  nota añadida en `docs/adr/README.md` aclarando que el registro formal
+  con archivo comienza en ADR-0013.

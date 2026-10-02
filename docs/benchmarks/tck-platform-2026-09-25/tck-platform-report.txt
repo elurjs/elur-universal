@@ -1,0 +1,34 @@
+[tck-platform] TCK-BOOT PASS — engine=hermes
+[tck-platform] TCK-HERMES-PAIR PASS — bridge=hermes-hbc (hbc = par npm+device)
+[tck-platform] TCK-IMG-REMOTE PASS — [20,160,70]
+[tck-platform] TCK-IMG-DATA PASS — [250,123,124]
+[tck-platform] TCK-IMG-ASSET PASS — [30,60,220]
+[tck-platform] TCK-IMG-ERROR PASS — [224,224,224]
+[tck-platform] TCK-IMG-SLOW-PENDING PASS — [221,221,238]
+[tck-platform] TCK-IMG-SLOW PASS — [20,160,70]
+[tck-platform] TCK-IMG-ERROR-LOG PASS
+[tck-platform] TCK-RTL PASS — inkX ltr=156 rtl=396
+[tck-platform] TCK-FONT PASS — serif+mono presentes — typeface verificable en tck-shot.png
+[tck-platform] TCK-A11Y PASS — labels→content-desc presentes
+[tck-platform] TCK-A11Y-HIDDEN INFO — accessible=false → dump sí lo lista (limitación de uiautomator)
+[tck-platform] TCK-I18N PASS — locale=en-US num="1,234,567.891" date="Sep 25, 2026" plural="2 items" dir=ltr
+[tck-platform] TCK-IME PASS — shown=true typed=true
+[tck-platform] TCK-SCROLL PASS — visibles=fila 11,fila 12
+[tck-platform] TCK-SCROLL-IMG PASS — 2/2 imágenes de fila cargadas
+[tck-platform] TCK-MEM INFO — PSS total before=64118KB after=69516KB delta=5398KB
+[tck-platform] TCK-MEM PASS — delta<150MB
+[tck-platform] TCK-ENERGY INFO — uid 10209:
+[tck-platform] TCK-GEOM-1080x2400 PASS — maxR=1080 maxB=2400 win=1080x2400
+[tck-platform] TCK-GEOM-840x1600 PASS — maxR=840 maxB=1600 win=840x1600
+[tck-platform] TCK-GEOM-1600x900 PASS — maxR=1600 maxB=900 win=1600x900
+[tck-platform] TCK-LIFECYCLE PASS — re-init tras force-stop
+[tck-platform] TCK-LC-BOOT PASS — engine=hermes
+[tck-platform] TCK-LC-NAV PASS — estado=estado:none
+[tck-platform] TCK-LC-SWIPE-CANCEL PASS — cancel corto mantiene detalle
+[tck-platform] TCK-LC-SWIPE-COMMIT PASS — edge swipe commitea el pop
+[tck-platform] TCK-LC-BACK PASS — keyevent back → home
+[tck-platform] TCK-LC-ESTADO-FRESH PASS — pre-kill: estado:none
+[tck-platform] TCK-LC-RESTORE PASS — post-kill: estado:saved-session atDetail=true
+[tck-platform] TCK-LC-BACK-RESTORED PASS — back sobre stack restaurado → home
+[tck-platform] TCK-NO-CRASH PASS
+[tck-platform] TCK-END passed=30 failed=0

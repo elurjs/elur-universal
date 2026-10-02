@@ -31,5 +31,8 @@ fusiona al de la app automáticamente.
   def → manifest → runtime.
 - Sin esta pieza el modelo tiene un hueco visible: el comando estándar
   funciona pero el permiso nunca se materializa.
-- Spec: `docs/propuestas/modelo-de-consumo.md` §8. Pendiente de
-  implementación en `cli/elur.mjs` (`build --target android`).
+- Spec: `docs/propuestas/modelo-de-consumo.md` §8. Implementado en
+  `cli/gen-host-integration.mjs` (`mergeAndroidManifestPermissions`),
+  invocado por `elur build --target android` — verificado con
+  `@elurjs/location` (ACCESS_COARSE_LOCATION materializado en el
+  manifest del consumidor).
