@@ -781,6 +781,23 @@ Java_com_elur_universal_ElurBridge_nativeMarkLeavesDirty(JNIEnv *env,
   elur::yogaFlushLayoutFrame(reqSeq);
 }
 
+// ADR-0112: g_nodes.size() — SOLO JsThread (data race si main lee).
+extern "C" JNIEXPORT jint JNICALL
+Java_com_elur_universal_ElurBridge_nativeYogaNodeCount(JNIEnv *, jobject) {
+  return (jint)elur::yogaNodeCount();
+}
+
+// ADR-0112: heap JS real — JS_ComputeMemoryUsage del runtime QuickJS.
+// SOLO JsThread. -1 si el runtime está muerto (sesión cerrada).
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_elur_universal_ElurBridge_nativeJsHeapBytes(JNIEnv *, jobject) {
+  if (!g_rt)
+    return -1;
+  JSMemoryUsage s;
+  JS_ComputeMemoryUsage(g_rt, &s);
+  return (jlong)s.memory_used_size;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_elur_universal_ElurBridge_nativeSetGcEnabled(JNIEnv *env, jobject thiz,
                                                       jboolean enabled) {

@@ -95,6 +95,20 @@ object ElurMetrics {
     @JvmField var engine: String = ""
     @JvmField var buildFp: String = ""
 
+    // ADR-0112: nodos vivos del árbol Yoga nativo (g_nodes). La lectura
+    // es JsThread-confined — el renderer cablea `yogaCountSampler` que
+    // postea la lectura y aterriza aquí por callback en main; el valor
+    // del dump puede ir un reporte por detrás (nunca una lectura con
+    // data race). -1 = engine sin soporte / aún sin muestra.
+    @Volatile var yogaNodeCount = -1
+    @JvmField var yogaCountSampler: (() -> Unit)? = null
+
+    // ADR-0112: bytes del heap JS (JS_ComputeMemoryUsage / instrumentation
+    // .getHeapInfo) — misma disciplina JsThread-confined que yogaNodeCount.
+    // -1 = engine sin soporte / aún sin muestra.
+    @Volatile var jsHeapBytes = -1L
+    @JvmField var jsHeapSampler: (() -> Unit)? = null
+
     /** Sink del resumen cadenciado — MainActivity lo cablea a Log.i. */
     @JvmField var onReport: ((String) -> Unit)? = null
 
@@ -140,7 +154,9 @@ object ElurMetrics {
         bytesApplied += bytes
         decodeApplyMsTotal += decodeApplyMs
         queueWaitMsTotal += queueWaitMs
-        if (commitsApplied % REPORT_EVERY == 0L) {
+        if (commitsApplied == 1L || commitsApplied % REPORT_EVERY == 0L) {
+            yogaCountSampler?.invoke() // muestrea async — aterriza en el próximo reporte
+            jsHeapSampler?.invoke()
             onReport?.invoke(summaryLine())
         }
     }
@@ -176,7 +192,8 @@ object ElurMetrics {
     fun summaryLine(): String =
             "[metrics-host] gen=$sessionGen commits=$commitsApplied ops=$opsApplied " +
                     "apply=${r1(decodeApplyMsTotal)}ms qw=${r1(queueWaitMsTotal)}ms " +
-                    "yoga=$yogaMeasureCalls/hit=$yogaMeasureCacheHits/to=$yogaMeasureTimeouts " +
+                    "yoga=$yogaMeasureCalls/hit=$yogaMeasureCacheHits/to=$yogaMeasureTimeouts" +
+                    "/nodes=$yogaNodeCount " +
                     "stale=$staleCommits jsq=${JsThread.queueDepth}/${JsThread.queueDepthMax}"
 
     /**
@@ -208,6 +225,7 @@ object ElurMetrics {
                                 .put("timeouts", yogaMeasureTimeouts)
                                 .put("remeasureReqs", remeasureRequests)
                                 .put("remeasuredLeaves", remeasuredLeaves)
+                                .put("nodes", yogaNodeCount)
                 )
                 .put("staleCommits", staleCommits)
                 .put(
@@ -253,6 +271,7 @@ object ElurMetrics {
                 .put("javaKb", javaKb)
                 .put("nativeKb", nativeKb)
                 .put("graphicsKb", stat("summary.graphics"))
+                .put("jsBytes", jsHeapBytes)
                 .put("pssKb", mi.totalPss)
     }
 

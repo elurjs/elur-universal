@@ -16,6 +16,7 @@
 #include <ctime>
 #include <hermes/hermes.h>
 #include <jni.h>
+#include <jsi/instrumentation.h>
 #include <jsi/jsi.h>
 #include <memory>
 #include <vector>
@@ -801,6 +802,27 @@ Java_com_elur_universal_ElurBridgeHermes_nativeMarkLeavesDirty(JNIEnv *env,
     elur::yogaMarkLeafDirty(elems[i]);
   env->ReleaseIntArrayElements(ids, elems, JNI_ABORT);
   elur::yogaFlushLayoutFrame(reqSeq);
+}
+
+// ADR-0112: g_nodes.size() — SOLO JsThread (data race si main lee).
+extern "C" JNIEXPORT jint JNICALL
+Java_com_elur_universal_ElurBridgeHermes_nativeYogaNodeCount(JNIEnv *,
+                                                             jobject) {
+  return (jint)elur::yogaNodeCount();
+}
+
+// ADR-0112: heap JS real — instrumentation().getHeapInfo() del runtime
+// Hermes ("hermes_allocatedBytes"). SOLO JsThread. -1 sin runtime.
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_elur_universal_ElurBridgeHermes_nativeJsHeapBytes(JNIEnv *, jobject) {
+  if (!g_runtime)
+    return -1;
+  auto info = g_runtime->instrumentation().getHeapInfo(false);
+  auto it = info.find("hermes_allocatedBytes");
+  if (it != info.end())
+    return (jlong)it->second;
+  it = info.find("hermes_heapSize");
+  return it != info.end() ? (jlong)it->second : -1;
 }
 
 // CESM JNI (ADR-0055): el host Kotlin crea regiones; JS adjunta por nombre.

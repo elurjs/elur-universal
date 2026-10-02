@@ -21,6 +21,24 @@ interface JsBridge {
      */
     fun requestLeafRemeasure(ids: IntArray, reqSeq: Int)
 
+    /**
+     * ADR-0112: conteo real del árbol Yoga nativo (g_nodes). La lectura es JsThread-confined — esta
+     * API postea la lectura y entrega el valor por callback en main. -1 si el engine no lo
+     * implementa.
+     */
+    fun yogaNodeCount(cb: (Int) -> Unit) {
+        cb(-1)
+    }
+
+    /**
+     * ADR-0112: bytes del heap JS (QuickJS `JS_ComputeMemoryUsage` / Hermes
+     * `instrumentation().getHeapInfo`). Misma disciplina: lectura JsThread-confined, callback en
+     * main. -1 si el engine no lo expone.
+     */
+    fun jsHeapBytes(cb: (Long) -> Unit) {
+        cb(-1)
+    }
+
     // CESM (ADR-0055): opt-in del host + regiones por nombre. El write
     // es directo (no postea — llamarlo desde el hilo productor).
     fun cesmSetEnabled(enabled: Boolean)

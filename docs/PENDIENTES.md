@@ -107,10 +107,19 @@ reporte nuevo:
 - [ ] Codec binario: adopción práctica cuando un módulo tenga overhead
   de JSON medible; perfil de streaming del ring (tamaños, backpressure
   por frame) se valida con el primer consumidor.
-- [ ] `getYogaCount` métrica nativa real — comentario en
+- [x] `getYogaCount` métrica nativa real — comentario en
   `ElurRenderer.kt` (~línea 924) documenta el data race; implementación
-  honesta requiere post generation-guarded al JsThread.
-- [ ] Heap JS en métricas — sin API de engine (ausencia aceptada).
+  honesta requiere post generation-guarded al JsThread. → implementado
+  (ADR-0112): `nativeYogaNodeCount` JNI en ambos bridges lee
+  `g_nodes.size()` en el JsThread vía `postStamped` + generation guard;
+  aterriza en `ElurMetrics.yogaNodeCount` por callback main. Muestreo en
+  commit #1 y cada `REPORT_EVERY`. Verificado on-device: `"nodes":15`.
+- [x] Heap JS en métricas — sin API de engine (ausencia aceptada). →
+  implementado (ADR-0112): QuickJS `JS_ComputeMemoryUsage`
+  (`memory_used_size`) y Hermes `instrumentation().getHeapInfo(false)`
+  (`hermes_allocatedBytes`/`hermes_heapSize`), misma disciplina
+  JsThread-confined; `ElurMetrics.jsHeapBytes` → `mem.jsBytes` del dump.
+  Verificado on-device: `"jsBytes":2136310` (~2.1 MB, QuickJS).
 
 ## 5. Workstreams abiertos de stack
 

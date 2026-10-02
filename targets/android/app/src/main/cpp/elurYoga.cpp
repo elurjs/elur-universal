@@ -210,6 +210,9 @@ void yogaReset() {
   }
 }
 
+// Métrica del registro real — JsThread-confined (ver elurYoga.h).
+int yogaNodeCount() { return static_cast<int>(g_nodes.size()); }
+
 void yogaCreateNode(int id, const std::string &type) {
   YGNodeRef node = YGNodeNewWithConfig(g_config);
   if (type == "column")

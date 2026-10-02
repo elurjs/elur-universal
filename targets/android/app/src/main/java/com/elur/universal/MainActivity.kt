@@ -354,6 +354,9 @@ class MainActivity : Activity() {
         ElurMetrics.engine = engine
         ElurMetrics.buildFp = manifestFp ?: "dev"
         ElurMetrics.onReport = { android.util.Log.i("ElurMetrics", it) }
+        // ADR-0112: conteo honesto de g_nodes — muestreo async por
+        // reporte (JsThread-confined), una lectura directa es data race.
+        renderer.installYogaCountSampler()
 
         // R7.3: el host loguea las versiones de contrato que declara —
         // un logcat muestra el par host↔bundle (dlAbi/moduleAbi del

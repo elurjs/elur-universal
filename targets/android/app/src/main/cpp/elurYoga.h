@@ -7,20 +7,20 @@
 
 #pragma once
 
+#include "dlEncoder.h"
 #include <jni.h>
 #include <string>
-#include "dlEncoder.h"
 
 namespace elur {
 
 // Inicializa el módulo (llamado una vez por init del bridge).
-void yogaInit(JavaVM* jvm, jobject renderer);
+void yogaInit(JavaVM *jvm, jobject renderer);
 
 // Libera todo el árbol y el renderer (reset entre inits).
 void yogaReset();
 
 // Mirror de ops del Display List sobre el árbol.
-void yogaCreateNode(int id, const std::string& type);
+void yogaCreateNode(int id, const std::string &type);
 void yogaInsertChild(int parentId, int childId, int index);
 void yogaRemoveChild(int parentId, int childId);
 void yogaMoveChild(int parentId, int childId, int index);
@@ -31,7 +31,8 @@ void yogaDeleteNode(int id);
 // (h≈0) cacheada para siempre. No-op en nodos sin measureFunc.
 void yogaMarkLeafDirty(int id);
 // style entry: value es num×density si isNum, o string a resolver.
-void yogaSetStyle(int id, const std::string& key, double num, const std::string& str, bool isNum);
+void yogaSetStyle(int id, const std::string &key, double num,
+                  const std::string &str, bool isNum);
 
 // Viewport reportado por Kotlin (px reales). Marca dirty y, si hay
 // cambios pendientes, calcula y emite layout ops directo al renderer.
@@ -39,7 +40,12 @@ void yogaSetViewport(float w, float h, float density);
 
 // Si el árbol está dirty y hay viewport: calculateLayout y append de
 // ops `layout` al buffer. Devuelve cuántos ops emitió.
-int yogaLayoutIfDirty(DLBuf& out);
+int yogaLayoutIfDirty(DLBuf &out);
+
+// Nodos vivos del árbol (g_nodes.size()) — métrica de registro real.
+// SOLO llamarlo en el JsThread: g_nodes no tiene sincronización, una
+// lectura concurrente desde main es data race (V13/ADR-0111).
+int yogaNodeCount();
 
 // Emite los layout ops calculados como un frame propio al renderer.
 // R4.4/ADR-0085: reqSeq > 0 liga la respuesta al requestLeafRemeasure
@@ -49,4 +55,4 @@ int yogaLayoutIfDirty(DLBuf& out);
 // toma un id del contador interno (base 1e6, nunca colisiona).
 void yogaFlushLayoutFrame(int reqSeq);
 
-}  // namespace elur
+} // namespace elur

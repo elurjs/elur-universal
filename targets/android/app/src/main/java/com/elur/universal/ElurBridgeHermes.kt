@@ -25,6 +25,8 @@ object ElurBridgeHermes : JsBridge {
         private external fun nativeSetGcEnabled(enabled: Boolean)
         private external fun nativeSetViewport(w: Float, h: Float, density: Float)
         private external fun nativeMarkLeavesDirty(ids: IntArray, reqSeq: Int)
+        private external fun nativeYogaNodeCount(): Int
+        private external fun nativeJsHeapBytes(): Long
         private external fun nativeCesmSetEnabled(enabled: Boolean)
         private external fun nativeCesmCreateRegion(
                 name: String,
@@ -159,6 +161,25 @@ object ElurBridgeHermes : JsBridge {
         override fun requestLeafRemeasure(ids: IntArray, reqSeq: Int) =
                 JsThread.postStamped { gen ->
                         if (gen == JsThread.generation) nativeMarkLeavesDirty(ids, reqSeq)
+                }
+
+        // ADR-0112: lectura generation-guarded de g_nodes — el callback
+        // aterriza en main; un conteo de una época muerta se descarta.
+        override fun yogaNodeCount(cb: (Int) -> Unit) =
+                JsThread.postStamped { gen ->
+                        if (gen == JsThread.generation) {
+                                val n = nativeYogaNodeCount()
+                                android.os.Handler(android.os.Looper.getMainLooper()).post { cb(n) }
+                        }
+                }
+
+        // ADR-0112: heap Hermes (instrumentation.getHeapInfo) — mismo sello.
+        override fun jsHeapBytes(cb: (Long) -> Unit) =
+                JsThread.postStamped { gen ->
+                        if (gen == JsThread.generation) {
+                                val n = nativeJsHeapBytes()
+                                android.os.Handler(android.os.Looper.getMainLooper()).post { cb(n) }
+                        }
                 }
 
         // CESM (ADR-0055): opt-in — el host habilita la capability y crea

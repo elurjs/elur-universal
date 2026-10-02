@@ -921,10 +921,16 @@ class ElurRenderer(
 
     fun getViewCount(): Int = views.size
 
-    // V13: NO exponer "yogaCount" devolviendo views.size — el registro
-    // real es g_nodes en elurYoga.cpp (hilo JS). Una lectura síncrona
-    // desde main sería data race; la métrica honesta sería un post
-    // generation-guarded al JsThread — se añade cuando haya consumidor.
+    // ADR-0112: conteo real del árbol Yoga — el registro es g_nodes en
+    // elurYoga.cpp (JsThread). La lectura se postea generation-guarded
+    // y aterriza por callback; `yogaCountSampler` dispara una muestra
+    // por reporte cadenciado (ElurMetrics).
+    fun installYogaCountSampler() {
+        ElurMetrics.yogaCountSampler = {
+            bridge.yogaNodeCount { n -> ElurMetrics.yogaNodeCount = n }
+        }
+        ElurMetrics.jsHeapSampler = { bridge.jsHeapBytes { n -> ElurMetrics.jsHeapBytes = n } }
+    }
 
     // ADR-0026: el callback C++ corre en el hilo JS — las ops aplican
     // Views en main. El post mantiene orden FIFO entre frames.
