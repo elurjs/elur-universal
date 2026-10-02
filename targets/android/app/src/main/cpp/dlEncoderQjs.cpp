@@ -175,6 +175,61 @@ static void navStateQjs(JSContext *ctx, JSValueConst op, DLBuf &w) {
 static void encodeOpQjs(JSContext *ctx, JSValueConst op, DLBuf &w);
 static void encodeOpsQjs(JSContext *ctx, JSValueConst ops, DLBuf &w);
 
+// ADR-0119 — adaptador Obj del vocabulario wire generado (dlOps.inc):
+// la tabla canónica wireSchema define op→campos; este adaptador es lo
+// único engine-specific (cómo leer props de un JSValue).
+class ObjQjs {
+  JSContext *ctx;
+  JSValueConst v;
+
+public:
+  ObjQjs(JSContext *c, JSValueConst o) : ctx(c), v(o) {}
+  bool isStr(const char *n) const {
+    JSValue p = JS_GetPropertyStr(ctx, v, n);
+    bool r = JS_IsString(p);
+    JS_FreeValue(ctx, p);
+    return r;
+  }
+  bool isObj(const char *n) const {
+    JSValue p = JS_GetPropertyStr(ctx, v, n);
+    bool r = JS_IsObject(p);
+    JS_FreeValue(ctx, p);
+    return r;
+  }
+  bool isArr(const char *n) const {
+    JSValue p = JS_GetPropertyStr(ctx, v, n);
+    bool r = JS_IsArray(p);
+    JS_FreeValue(ctx, p);
+    return r;
+  }
+  int32_t i32(const char *n) const { return propI32(ctx, v, n); }
+  double num(const char *n) const {
+    JSValue p = JS_GetPropertyStr(ctx, v, n);
+    double d = 0;
+    JS_ToFloat64(ctx, &d, p);
+    JS_FreeValue(ctx, p);
+    return d;
+  }
+  bool b(const char *n) const { return propBool(ctx, v, n); }
+  std::string s(const char *n) const { return propStr(ctx, v, n); }
+  std::string json(const char *n) const {
+    JSValue p = JS_GetPropertyStr(ctx, v, n);
+    std::string r = jsonStringify(ctx, p);
+    JS_FreeValue(ctx, p);
+    return r;
+  }
+  void entries(const char *n, bool sem, DLBuf &w) const {
+    JSValue p = JS_GetPropertyStr(ctx, v, n);
+    if (sem)
+      encodeSemanticsQjs(ctx, p, w);
+    else
+      encodeStyleQjs(ctx, p, w);
+    JS_FreeValue(ctx, p);
+  }
+  void navState(DLBuf &w) const { navStateQjs(ctx, v, w); }
+  uint8_t transition() const { return elur::transitionCode(ctx, v); }
+};
+
 static void encodeOpsQjs(JSContext *ctx, JSValueConst ops, DLBuf &w) {
   JSValue lv = JS_GetPropertyStr(ctx, ops, "length");
   int64_t n = 0;
@@ -190,170 +245,17 @@ static void encodeOpsQjs(JSContext *ctx, JSValueConst ops, DLBuf &w) {
 
 static void encodeOpQjs(JSContext *ctx, JSValueConst op, DLBuf &w) {
   const std::string kind = propStr(ctx, op, "op");
-
-  if (kind == "create-node") {
-    w.u8(static_cast<uint8_t>(DLOp::CreateNode));
-    w.i32(propI32(ctx, op, "id"));
-    w.str16(propStr(ctx, op, "type"));
-  } else if (kind == "update-text") {
-    w.u8(static_cast<uint8_t>(DLOp::UpdateText));
-    w.i32(propI32(ctx, op, "id"));
-    w.str32(propStr(ctx, op, "value"));
-  } else if (kind == "update-style") {
-    w.u8(static_cast<uint8_t>(DLOp::UpdateStyle));
-    w.i32(propI32(ctx, op, "id"));
-    JSValue s = JS_GetPropertyStr(ctx, op, "style");
-    encodeStyleQjs(ctx, s, w);
-    JS_FreeValue(ctx, s);
-  } else if (kind == "update-props") {
-    w.u8(static_cast<uint8_t>(DLOp::UpdateProps));
-    w.i32(propI32(ctx, op, "id"));
-    JSValue p = JS_GetPropertyStr(ctx, op, "changedProps");
-    w.str32(jsonStringify(ctx, p));
-    JS_FreeValue(ctx, p);
-  } else if (kind == "update-semantics") {
-    w.u8(static_cast<uint8_t>(DLOp::UpdateSemantics));
-    w.i32(propI32(ctx, op, "id"));
-    JSValue s = JS_GetPropertyStr(ctx, op, "semantics");
-    encodeSemanticsQjs(ctx, s, w);
-    JS_FreeValue(ctx, s);
-  } else if (kind == "insert-child") {
-    w.u8(static_cast<uint8_t>(DLOp::InsertChild));
-    w.i32(propI32(ctx, op, "parentId"));
-    w.i32(propI32(ctx, op, "childId"));
-    w.i32(propI32(ctx, op, "index"));
-  } else if (kind == "remove-child") {
-    w.u8(static_cast<uint8_t>(DLOp::RemoveChild));
-    w.i32(propI32(ctx, op, "parentId"));
-    w.i32(propI32(ctx, op, "childId"));
-  } else if (kind == "move-child") {
-    w.u8(static_cast<uint8_t>(DLOp::MoveChild));
-    w.i32(propI32(ctx, op, "parentId"));
-    w.i32(propI32(ctx, op, "childId"));
-    w.i32(propI32(ctx, op, "index"));
-  } else if (kind == "delete-node") {
-    w.u8(static_cast<uint8_t>(DLOp::DeleteNode));
-    w.i32(propI32(ctx, op, "id"));
-  } else if (kind == "attach-event") {
-    w.u8(static_cast<uint8_t>(DLOp::AttachEvent));
-    w.i32(propI32(ctx, op, "id"));
-    w.str16(propStr(ctx, op, "event"));
-    w.str16(propStr(ctx, op, "handler"));
-    // ADR-0034 (ABI v4): clase de entrega — 1=continuous (coalescible).
-    w.u8(propStr(ctx, op, "class") == "continuous" ? 1 : 0);
-    // ABI v6 (ADR-0054): contexto de entrega opcional (JSON objeto) —
-    // filas template de lista llevan {"key"} del item bindeado.
-    JSValue p = JS_GetPropertyStr(ctx, op, "payload");
-    if (JS_IsString(p)) {
-      w.u8(1);
-      w.str32(propStr(ctx, op, "payload"));
-    } else {
-      w.u8(0);
-    }
-    JS_FreeValue(ctx, p);
-  } else if (kind == "detach-event") {
-    w.u8(static_cast<uint8_t>(DLOp::DetachEvent));
-    w.i32(propI32(ctx, op, "id"));
-    w.str16(propStr(ctx, op, "event"));
-  } else if (kind == "nav-push") {
-    w.u8(static_cast<uint8_t>(DLOp::NavPush));
-    w.str16(propStr(ctx, op, "shellId"));
-    w.str16(propStr(ctx, op, "entryId"));
-    w.u8(transitionCode(ctx, op));
-    navStateQjs(ctx, op, w);
-  } else if (kind == "nav-pop") {
-    w.u8(static_cast<uint8_t>(DLOp::NavPop));
-    w.str16(propStr(ctx, op, "shellId"));
-    w.str16(propStr(ctx, op, "entryId"));
-    w.u8(transitionCode(ctx, op));
-    navStateQjs(ctx, op, w);
-  } else if (kind == "nav-replace") {
-    w.u8(static_cast<uint8_t>(DLOp::NavReplace));
-    w.str16(propStr(ctx, op, "shellId"));
-    w.str16(propStr(ctx, op, "fromId"));
-    w.str16(propStr(ctx, op, "toId"));
-    w.u8(transitionCode(ctx, op));
-    navStateQjs(ctx, op, w);
-  } else if (kind == "create-platform-view") {
-    w.u8(static_cast<uint8_t>(DLOp::CreatePlatformView));
-    w.i32(propI32(ctx, op, "id"));
-    w.str16(propStr(ctx, op, "module"));
-    w.str16(propStr(ctx, op, "view"));
-    JSValue p = JS_GetPropertyStr(ctx, op, "props");
-    w.str32(JS_IsObject(p) ? jsonStringify(ctx, p) : "");
-    JS_FreeValue(ctx, p);
-  } else if (kind == "update-platform-view-props") {
-    w.u8(static_cast<uint8_t>(DLOp::UpdatePlatformViewProps));
-    w.i32(propI32(ctx, op, "id"));
-    JSValue p = JS_GetPropertyStr(ctx, op, "changedProps");
-    w.str32(jsonStringify(ctx, p));
-    JS_FreeValue(ctx, p);
-  } else if (kind == "set-platform-view-visible") {
-    w.u8(static_cast<uint8_t>(DLOp::SetPlatformViewVisible));
-    w.i32(propI32(ctx, op, "id"));
-    w.u8(propBool(ctx, op, "visible") ? 1 : 0);
-  } else if (kind == "layout") {
-    w.u8(static_cast<uint8_t>(DLOp::Layout));
-    w.i32(propI32(ctx, op, "id"));
-    for (const char *f : {"x", "y", "w", "h"}) {
-      JSValue v = JS_GetPropertyStr(ctx, op, f);
-      double d = 0;
-      JS_ToFloat64(ctx, &d, v);
-      w.f32(static_cast<float>(d));
-      JS_FreeValue(ctx, v);
-    }
-  } else if (kind == "set-list-template") {
-    // ADR-0054: i32 id · f64 rowHeight · str32 template JSON.
-    w.u8(static_cast<uint8_t>(DLOp::SetListTemplate));
-    w.i32(propI32(ctx, op, "id"));
-    JSValue rh = JS_GetPropertyStr(ctx, op, "rowHeight");
-    double rd = 0;
-    JS_ToFloat64(ctx, &rd, rh);
-    w.f64(rd);
-    JS_FreeValue(ctx, rh);
-    JSValue t = JS_GetPropertyStr(ctx, op, "template");
-    w.str32(jsonStringify(ctx, t));
-    JS_FreeValue(ctx, t);
-  } else if (kind == "set-list-items") {
-    w.u8(static_cast<uint8_t>(DLOp::SetListItems));
-    w.i32(propI32(ctx, op, "id"));
-    JSValue it = JS_GetPropertyStr(ctx, op, "items");
-    w.str32(jsonStringify(ctx, it));
-    JS_FreeValue(ctx, it);
-  } else if (kind == "list-splice") {
-    w.u8(static_cast<uint8_t>(DLOp::ListSplice));
-    w.i32(propI32(ctx, op, "id"));
-    w.i32(propI32(ctx, op, "index"));
-    w.i32(propI32(ctx, op, "removeCount"));
-    JSValue it = JS_GetPropertyStr(ctx, op, "items");
-    w.str32(JS_IsArray(it) ? jsonStringify(ctx, it) : "");
-    JS_FreeValue(ctx, it);
-  } else if (kind == "list-update") {
-    // ADR-0060: patch por key — str32 fieldsJson + str32 removedJson.
-    w.u8(static_cast<uint8_t>(DLOp::ListUpdate));
-    w.i32(propI32(ctx, op, "id"));
-    w.str16(propStr(ctx, op, "key"));
-    JSValue f = JS_GetPropertyStr(ctx, op, "fields");
-    w.str32(jsonStringify(ctx, f));
-    JS_FreeValue(ctx, f);
-    JSValue rm = JS_GetPropertyStr(ctx, op, "removed");
-    w.str32(JS_IsArray(rm) ? jsonStringify(ctx, rm) : "[]");
-    JS_FreeValue(ctx, rm);
-  } else if (kind == "list-move") {
-    w.u8(static_cast<uint8_t>(DLOp::ListMove));
-    w.i32(propI32(ctx, op, "id"));
-    w.i32(propI32(ctx, op, "from"));
-    w.i32(propI32(ctx, op, "to"));
-  } else if (kind == "reset-node") {
-    // ADR-0057: i32 id — reset de estado efímero al rebind.
-    w.u8(static_cast<uint8_t>(DLOp::ResetNode));
-    w.i32(propI32(ctx, op, "id"));
-  } else if (kind == "batch-update") {
+  // batch-update: contenedor JS-side — se expande a hojas, no viaja.
+  if (kind == "batch-update") {
     JSValue inner = JS_GetPropertyStr(ctx, op, "ops");
     if (JS_IsArray(inner))
       encodeOpsQjs(ctx, inner, w);
     JS_FreeValue(ctx, inner);
+    return;
   }
+  // ADR-0119: emit por op derivado del esquema canónico (dlOps.inc).
+  ObjQjs o(ctx, op);
+#include "dlOps.inc"
 }
 
 // Cuenta ops reales tras expandir batch-update recursivamente (header

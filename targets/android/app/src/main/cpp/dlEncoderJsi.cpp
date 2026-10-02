@@ -141,6 +141,42 @@ static void encodeSemanticsJsi(jsi::Runtime &rt, const jsi::Value &semV,
 // Expande batch-update (igual que el encoder JS: op contenedora no viaja).
 static void encodeOpJsi(jsi::Runtime &rt, const jsi::Object &op, DLBuf &w);
 
+// ADR-0119 — adaptador Obj del vocabulario wire generado (dlOps.inc):
+// la tabla canónica wireSchema define op→campos; este adaptador es lo
+// único engine-specific (cómo leer props de un jsi::Object).
+class ObjJsi {
+  jsi::Runtime &rt;
+  const jsi::Object &o;
+
+public:
+  ObjJsi(jsi::Runtime &r, const jsi::Object &ob) : rt(r), o(ob) {}
+  bool isStr(const char *n) const { return o.getProperty(rt, n).isString(); }
+  bool isObj(const char *n) const { return o.getProperty(rt, n).isObject(); }
+  bool isArr(const char *n) const {
+    auto p = o.getProperty(rt, n);
+    return p.isObject() && p.asObject(rt).isArray(rt);
+  }
+  int32_t i32(const char *n) const { return propI32(rt, o, n); }
+  double num(const char *n) const {
+    auto p = o.getProperty(rt, n);
+    return p.isNumber() ? p.asNumber() : 0.0;
+  }
+  bool b(const char *n) const { return propBool(rt, o, n); }
+  std::string s(const char *n) const { return propStr(rt, o, n); }
+  std::string json(const char *n) const {
+    return jsonStringify(rt, o.getProperty(rt, n));
+  }
+  void entries(const char *n, bool sem, DLBuf &w) const {
+    auto p = o.getProperty(rt, n);
+    if (sem)
+      encodeSemanticsJsi(rt, p, w);
+    else
+      encodeStyleJsi(rt, p, w);
+  }
+  void navState(DLBuf &w) const { navStateJsi(rt, o, w); }
+  uint8_t transition() const { return elur::transitionCode(rt, o); }
+};
+
 static void encodeOpsJsi(jsi::Runtime &rt, const jsi::Array &ops, DLBuf &w) {
   size_t n = ops.size(rt);
   for (size_t i = 0; i < n; i++) {
@@ -152,148 +188,17 @@ static void encodeOpsJsi(jsi::Runtime &rt, const jsi::Array &ops, DLBuf &w) {
 
 static void encodeOpJsi(jsi::Runtime &rt, const jsi::Object &op, DLBuf &w) {
   const std::string kind = propStr(rt, op, "op");
-  auto prop = [&](const char *name) { return op.getProperty(rt, name); };
-
-  if (kind == "create-node") {
-    w.u8(static_cast<uint8_t>(DLOp::CreateNode));
-    w.i32(propI32(rt, op, "id"));
-    w.str16(propStr(rt, op, "type"));
-  } else if (kind == "update-text") {
-    w.u8(static_cast<uint8_t>(DLOp::UpdateText));
-    w.i32(propI32(rt, op, "id"));
-    w.str32(propStr(rt, op, "value"));
-  } else if (kind == "update-style") {
-    w.u8(static_cast<uint8_t>(DLOp::UpdateStyle));
-    w.i32(propI32(rt, op, "id"));
-    encodeStyleJsi(rt, prop("style"), w);
-  } else if (kind == "update-props") {
-    w.u8(static_cast<uint8_t>(DLOp::UpdateProps));
-    w.i32(propI32(rt, op, "id"));
-    w.str32(jsonStringify(rt, prop("changedProps")));
-  } else if (kind == "update-semantics") {
-    w.u8(static_cast<uint8_t>(DLOp::UpdateSemantics));
-    w.i32(propI32(rt, op, "id"));
-    encodeSemanticsJsi(rt, prop("semantics"), w);
-  } else if (kind == "insert-child") {
-    w.u8(static_cast<uint8_t>(DLOp::InsertChild));
-    w.i32(propI32(rt, op, "parentId"));
-    w.i32(propI32(rt, op, "childId"));
-    w.i32(propI32(rt, op, "index"));
-  } else if (kind == "remove-child") {
-    w.u8(static_cast<uint8_t>(DLOp::RemoveChild));
-    w.i32(propI32(rt, op, "parentId"));
-    w.i32(propI32(rt, op, "childId"));
-  } else if (kind == "move-child") {
-    w.u8(static_cast<uint8_t>(DLOp::MoveChild));
-    w.i32(propI32(rt, op, "parentId"));
-    w.i32(propI32(rt, op, "childId"));
-    w.i32(propI32(rt, op, "index"));
-  } else if (kind == "delete-node") {
-    w.u8(static_cast<uint8_t>(DLOp::DeleteNode));
-    w.i32(propI32(rt, op, "id"));
-  } else if (kind == "attach-event") {
-    w.u8(static_cast<uint8_t>(DLOp::AttachEvent));
-    w.i32(propI32(rt, op, "id"));
-    w.str16(propStr(rt, op, "event"));
-    w.str16(propStr(rt, op, "handler"));
-    // ADR-0034 (ABI v4): clase de entrega — 1=continuous (coalescible).
-    w.u8(propStr(rt, op, "class") == "continuous" ? 1 : 0);
-    // ABI v6 (ADR-0054): contexto de entrega opcional (JSON objeto).
-    auto p = prop("payload");
-    if (p.isString()) {
-      w.u8(1);
-      w.str32(propStr(rt, op, "payload"));
-    } else {
-      w.u8(0);
-    }
-  } else if (kind == "detach-event") {
-    w.u8(static_cast<uint8_t>(DLOp::DetachEvent));
-    w.i32(propI32(rt, op, "id"));
-    w.str16(propStr(rt, op, "event"));
-  } else if (kind == "nav-push") {
-    w.u8(static_cast<uint8_t>(DLOp::NavPush));
-    w.str16(propStr(rt, op, "shellId"));
-    w.str16(propStr(rt, op, "entryId"));
-    w.u8(transitionCode(rt, op));
-    navStateJsi(rt, op, w);
-  } else if (kind == "nav-pop") {
-    w.u8(static_cast<uint8_t>(DLOp::NavPop));
-    w.str16(propStr(rt, op, "shellId"));
-    w.str16(propStr(rt, op, "entryId"));
-    w.u8(transitionCode(rt, op));
-    navStateJsi(rt, op, w);
-  } else if (kind == "nav-replace") {
-    w.u8(static_cast<uint8_t>(DLOp::NavReplace));
-    w.str16(propStr(rt, op, "shellId"));
-    w.str16(propStr(rt, op, "fromId"));
-    w.str16(propStr(rt, op, "toId"));
-    w.u8(transitionCode(rt, op));
-    navStateJsi(rt, op, w);
-  } else if (kind == "create-platform-view") {
-    w.u8(static_cast<uint8_t>(DLOp::CreatePlatformView));
-    w.i32(propI32(rt, op, "id"));
-    w.str16(propStr(rt, op, "module"));
-    w.str16(propStr(rt, op, "view"));
-    auto props = prop("props");
-    w.str32(props.isObject() ? jsonStringify(rt, props) : std::string());
-  } else if (kind == "update-platform-view-props") {
-    w.u8(static_cast<uint8_t>(DLOp::UpdatePlatformViewProps));
-    w.i32(propI32(rt, op, "id"));
-    w.str32(jsonStringify(rt, prop("changedProps")));
-  } else if (kind == "set-platform-view-visible") {
-    w.u8(static_cast<uint8_t>(DLOp::SetPlatformViewVisible));
-    w.i32(propI32(rt, op, "id"));
-    w.u8(propBool(rt, op, "visible") ? 1 : 0);
-  } else if (kind == "layout") {
-    w.u8(static_cast<uint8_t>(DLOp::Layout));
-    w.i32(propI32(rt, op, "id"));
-    for (const char *f : {"x", "y", "w", "h"}) {
-      auto v = prop(f);
-      w.f32(v.isNumber() ? static_cast<float>(v.asNumber()) : 0.f);
-    }
-  } else if (kind == "set-list-template") {
-    // ADR-0054: i32 id · f64 rowHeight · str32 template JSON.
-    w.u8(static_cast<uint8_t>(DLOp::SetListTemplate));
-    w.i32(propI32(rt, op, "id"));
-    auto rh = prop("rowHeight");
-    w.f64(rh.isNumber() ? rh.asNumber() : 0.0);
-    w.str32(jsonStringify(rt, prop("template")));
-  } else if (kind == "set-list-items") {
-    w.u8(static_cast<uint8_t>(DLOp::SetListItems));
-    w.i32(propI32(rt, op, "id"));
-    w.str32(jsonStringify(rt, prop("items")));
-  } else if (kind == "list-splice") {
-    w.u8(static_cast<uint8_t>(DLOp::ListSplice));
-    w.i32(propI32(rt, op, "id"));
-    w.i32(propI32(rt, op, "index"));
-    w.i32(propI32(rt, op, "removeCount"));
-    auto it = prop("items");
-    w.str32(it.isObject() && it.asObject(rt).isArray(rt) ? jsonStringify(rt, it)
-                                                         : std::string());
-  } else if (kind == "list-update") {
-    // ADR-0060: patch por key — str32 fieldsJson + str32 removedJson.
-    w.u8(static_cast<uint8_t>(DLOp::ListUpdate));
-    w.i32(propI32(rt, op, "id"));
-    w.str16(propStr(rt, op, "key"));
-    w.str32(jsonStringify(rt, prop("fields")));
-    auto rm = prop("removed");
-    w.str32(rm.isObject() && rm.asObject(rt).isArray(rt) ? jsonStringify(rt, rm)
-                                                         : "[]");
-  } else if (kind == "list-move") {
-    w.u8(static_cast<uint8_t>(DLOp::ListMove));
-    w.i32(propI32(rt, op, "id"));
-    w.i32(propI32(rt, op, "from"));
-    w.i32(propI32(rt, op, "to"));
-  } else if (kind == "reset-node") {
-    // ADR-0057: i32 id — reset de estado efímero al rebind.
-    w.u8(static_cast<uint8_t>(DLOp::ResetNode));
-    w.i32(propI32(rt, op, "id"));
-  } else if (kind == "batch-update") {
-    auto inner = prop("ops");
+  // batch-update: contenedor JS-side — se expande a hojas, no viaja.
+  if (kind == "batch-update") {
+    auto inner = op.getProperty(rt, "ops");
     if (inner.isObject() && inner.asObject(rt).isArray(rt)) {
       encodeOpsJsi(rt, inner.asObject(rt).asArray(rt), w);
     }
+    return;
   }
+  // ADR-0119: emit por op derivado del esquema canónico (dlOps.inc).
+  ObjJsi o(rt, op);
+#include "dlOps.inc"
 }
 
 // Cuenta ops reales tras expandir batch-update recursivamente (header

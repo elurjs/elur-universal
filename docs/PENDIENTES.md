@@ -169,8 +169,14 @@ reporte nuevo:
   bucket destino); `ElurImageService` conserva identidad de request,
   waiters, budgets y purga (16/16 tests JVM). data:/assets quedan en el
   path propio. Verificado on-device con feedstress (thumbnails reales).
-- [ ] Codecs wire generados desde esquema — decisión de stack; hoy 4
-  consumidores escritos a mano.
+- [x] Codecs wire generados desde esquema (ADR-0119):
+  `src/transport/wireSchema.ts` es la tabla canónica op→campos; el
+  encoder TS la interpreta en runtime (`writeField`), y
+  `cli/gen-wire-codec.mjs` compila `dlOps.inc` (emit compartido por los
+  encoders qjs/jsi sobre adaptadores `Obj`) + `DlOpsDecode.kt`
+  (`readOp` del decoder, readers en `DlReader`). Verificado byte-exact:
+  corpus vitest 4/4 + DlDecoderTest JVM + `ENC-PARITY PASS` 1006B/30ops
+  en QuickJS y Hermes on-device.
 - [x] Deps androidx (ADR-0114): `core` declarado explícito (ya se usaba
   transitivo), `activity` migra el back a `ComponentActivity` +
   `OnBackPressedCallback` unificado (elimina el dual-path <33/33+/34+),

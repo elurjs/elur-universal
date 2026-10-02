@@ -155,104 +155,16 @@ object DlDecoder {
     }
 
     private fun readOp(buf: ByteBuffer): WireOp {
-        return when (val opCode = buf.get().toInt() and 0xFF) {
-            1 -> WireOp.CreateNode(buf.getInt(), readStr16(buf))
-            2 -> WireOp.UpdateText(buf.getInt(), readStr32(buf))
-            3 -> WireOp.UpdateStyle(buf.getInt(), readStyleEntries(buf))
-            4 -> WireOp.UpdateProps(buf.getInt(), readJsonObject(buf))
-            5 -> WireOp.InsertChild(buf.getInt(), buf.getInt(), buf.getInt())
-            6 -> WireOp.RemoveChild(buf.getInt(), buf.getInt())
-            7 -> WireOp.MoveChild(buf.getInt(), buf.getInt(), buf.getInt())
-            8 -> WireOp.DeleteNode(buf.getInt())
-            9 -> {
-                val id = buf.getInt()
-                val event = readStr16(buf)
-                val handler = readStr16(buf)
-                val continuous = buf.get().toInt() == 1 // u8 class (ADR-0034)
-                // ABI v6 (ADR-0054): u8 hasPayload · str32 payload?
-                val payload = if (buf.get().toInt() == 1) readStr32(buf) else null
-                WireOp.AttachEvent(id, event, handler, continuous, payload)
-            }
-            10 -> WireOp.DetachEvent(buf.getInt(), readStr16(buf))
-            11 -> {
-                // nav-push: str16 shellId · str16 entryId · u8 transition · navState
-                val shellId = readStr16(buf)
-                val entryId = readStr16(buf)
-                val transition = buf.get().toInt()
-                val nav = readNavState(buf)
-                WireOp.NavPush(shellId, entryId, transition, nav.depth, nav.navV, nav.stack)
-            }
-            12 -> {
-                val shellId = readStr16(buf)
-                val entryId = readStr16(buf)
-                val transition = buf.get().toInt()
-                val nav = readNavState(buf)
-                WireOp.NavPop(shellId, entryId, transition, nav.depth, nav.navV, nav.stack)
-            }
-            13 -> {
-                val shellId = readStr16(buf)
-                val fromId = readStr16(buf)
-                val toId = readStr16(buf)
-                val transition = buf.get().toInt()
-                val nav = readNavState(buf)
-                WireOp.NavReplace(shellId, fromId, toId, transition, nav.depth, nav.navV, nav.stack)
-            }
-            14 -> {
-                val id = buf.getInt()
-                val module = readStr16(buf)
-                val view = readStr16(buf)
-                val propsJson = readStr32(buf)
-                WireOp.CreatePlatformView(
-                        id,
-                        module,
-                        view,
-                        if (propsJson.isEmpty()) null else JSONObject(propsJson)
-                )
-            }
-            15 -> WireOp.UpdatePlatformViewProps(buf.getInt(), readJsonObject(buf))
-            16 -> WireOp.SetPlatformViewVisible(buf.getInt(), buf.get().toInt() != 0)
-            17 ->
-                    WireOp.Layout(
-                            buf.getInt(),
-                            buf.getFloat(),
-                            buf.getFloat(),
-                            buf.getFloat(),
-                            buf.getFloat()
-                    )
-            18 -> {
-                val id = buf.getInt()
-                val rowHeight = buf.getDouble()
-                WireOp.SetListTemplate(id, rowHeight, readJsonObject(buf))
-            }
-            19 -> WireOp.SetListItems(buf.getInt(), readJsonArray(buf))
-            20 -> {
-                val id = buf.getInt()
-                val index = buf.getInt()
-                val removeCount = buf.getInt()
-                val itemsJson = readStr32(buf)
-                WireOp.ListSplice(
-                        id,
-                        index,
-                        removeCount,
-                        if (itemsJson.isEmpty()) JSONArray() else JSONArray(itemsJson)
-                )
-            }
-            21 -> {
-                // ABI v8 (ADR-0060): fieldsJson + removedJson
-                val id = buf.getInt()
-                val key = readStr16(buf)
-                val fields = readJsonObject(buf)
-                val removed = readJsonArray(buf)
-                WireOp.ListUpdate(id, key, fields, removed)
-            }
-            22 -> WireOp.ListMove(buf.getInt(), buf.getInt(), buf.getInt())
-            23 -> WireOp.ResetNode(buf.getInt())
-            24 -> WireOp.UpdateSemantics(buf.getInt(), readSemanticEntries(buf))
-            else -> throw IllegalArgumentException("opcode desconocido: $opCode")
-        }
+        // ADR-0119: los casos por opcode se generan del esquema canónico
+        // (cli/gen-wire-codec.mjs → DlOpsDecode.kt); los readers son los
+        // mismos de DlReader — el corpus/fuzz cubre ambos.
+        return DlOpsDecode.readOp(buf, buf.get().toInt() and 0xFF)
     }
+}
 
-    private fun readStr16(buf: ByteBuffer): String {
+/** Readers del wire compartidos por el decoder generado (ADR-0119). */
+internal object DlReader {
+    fun str16(buf: ByteBuffer): String {
         val len = buf.getShort().toInt() and 0xFFFF
         require(len <= buf.remaining()) { "str16 len=$len > remaining=${buf.remaining()}" }
         val bytes = ByteArray(len)
@@ -260,7 +172,7 @@ object DlDecoder {
         return String(bytes, Charsets.UTF_8)
     }
 
-    private fun readStr32(buf: ByteBuffer): String {
+    fun str32(buf: ByteBuffer): String {
         val len = buf.getInt()
         require(len >= 0 && len <= buf.remaining()) {
             "str32 len=$len > remaining=${buf.remaining()}"
@@ -274,8 +186,8 @@ object DlDecoder {
      * Los payloads JSON se parsean en decode — un JSON malformado rechaza el frame entero antes de
      * mutar nada (U15).
      */
-    private fun readJsonObject(buf: ByteBuffer): JSONObject {
-        val s = readStr32(buf)
+    fun jsonObject(buf: ByteBuffer): JSONObject {
+        val s = str32(buf)
         try {
             return JSONObject(s)
         } catch (e: Exception) {
@@ -283,8 +195,8 @@ object DlDecoder {
         }
     }
 
-    private fun readJsonArray(buf: ByteBuffer): JSONArray {
-        val s = readStr32(buf)
+    fun jsonArray(buf: ByteBuffer): JSONArray {
+        val s = str32(buf)
         try {
             return JSONArray(s)
         } catch (e: Exception) {
@@ -292,15 +204,15 @@ object DlDecoder {
         }
     }
 
-    private fun readStyleEntries(buf: ByteBuffer): Map<String, Any> {
+    fun styleEntries(buf: ByteBuffer): Map<String, Any> {
         val count = buf.getInt()
         require(count >= 0) { "update-style count=$count" }
         val map = LinkedHashMap<String, Any>(count)
         for (e in 0 until count) {
-            val key = readStr16(buf)
+            val key = str16(buf)
             when (buf.get().toInt() and 0xFF) {
                 0 -> map[key] = buf.getDouble()
-                1 -> map[key] = readStr16(buf)
+                1 -> map[key] = str16(buf)
                 // tag 2 = null → retira la clave (transforms);
                 // JSONObject.NULL conserva la semántica previa.
                 2 -> map[key] = JSONObject.NULL
@@ -311,15 +223,15 @@ object DlDecoder {
     }
 
     /** ADR-0108: mismo esquema tipado que update-style + tag 3=Boolean. */
-    private fun readSemanticEntries(buf: ByteBuffer): Map<String, Any> {
+    fun semanticEntries(buf: ByteBuffer): Map<String, Any> {
         val count = buf.getInt()
         require(count >= 0) { "update-semantics count=$count" }
         val map = LinkedHashMap<String, Any>(count)
         for (e in 0 until count) {
-            val key = readStr16(buf)
+            val key = str16(buf)
             when (buf.get().toInt() and 0xFF) {
                 0 -> map[key] = buf.getDouble()
-                1 -> map[key] = readStr16(buf)
+                1 -> map[key] = str16(buf)
                 2 -> map[key] = JSONObject.NULL
                 3 -> map[key] = (buf.get().toInt() != 0)
                 else -> throw IllegalArgumentException("update-semantics: tag desconocido")
@@ -328,14 +240,14 @@ object DlDecoder {
         return map
     }
 
-    private class NavState(val depth: Int, val navV: Int, val stack: List<String>)
+    class NavState(val depth: Int, val navV: Int, val stack: List<String>)
 
-    private fun readNavState(buf: ByteBuffer): NavState {
+    fun navState(buf: ByteBuffer): NavState {
         val depth = buf.getShort().toInt() and 0xFFFF
         val navV = buf.get().toInt() and 0xFF
         val n = buf.get().toInt() and 0xFF
         val ids = ArrayList<String>(n)
-        for (i in 0 until n) ids.add(readStr16(buf))
+        for (i in 0 until n) ids.add(str16(buf))
         return NavState(depth, navV, ids)
     }
 }

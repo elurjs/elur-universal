@@ -112,6 +112,7 @@ export enum OpCode {
 // Ops (vista TS; el wire es lo de arriba)
 
 import type { Style } from "../ir/schema";
+import { WIRE_OPS, type WireField, type WireOpDef } from "./wireSchema";
 
 export type DisplayOp =
     | { op: "create-node"; id: number; type: string }
@@ -302,138 +303,105 @@ function navState(
     for (const id of op.stack) w.str16(id);
 }
 
-function encodeOp(op: DisplayOp, w: ReturnType<typeof createWriter>) {
-    switch (op.op) {
-        case "create-node":
-            w.u8(OpCode.CreateNode); w.i32(op.id); w.str16(op.type); break;
-        case "update-text":
-            w.u8(OpCode.UpdateText); w.i32(op.id); w.str32(op.value); break;
-        case "update-style": {
-            // ABI v5 (ADR-0050): entradas tipadas — sin JSON embebido.
-            // tag 0=f64, 1=str16, 2=null (null retira la clave — las
-            // transforms la usan para retirar partes, ADR-0038).
-            w.u8(OpCode.UpdateStyle); w.i32(op.id);
-            const entries = Object.entries(op.style);
-            w.i32(entries.length);
-            const scratch = new DataView(new ArrayBuffer(8));
-            for (const [k, v] of entries) {
-                w.str16(k);
-                if (v == null) {
-                    w.u8(2);
-                } else if (typeof v === "number") {
-                    w.u8(0);
-                    scratch.setFloat64(0, v, false);
-                    for (let i = 0; i < 8; i++) w.u8(scratch.getUint8(i));
-                } else {
-                    w.u8(1); w.str16(String(v));
-                }
+type W = ReturnType<typeof createWriter>;
+
+const F32_SCRATCH = new DataView(new ArrayBuffer(4));
+const F64_SCRATCH = new DataView(new ArrayBuffer(8));
+
+function f32w(w: W, v: number) {
+    // f32 big-endian manual via DataView sobre un scratch buffer.
+    F32_SCRATCH.setFloat32(0, v, false);
+    for (let i = 0; i < 4; i++) w.u8(F32_SCRATCH.getUint8(i));
+}
+
+function f64w(w: W, v: number) {
+    F64_SCRATCH.setFloat64(0, v, false);
+    for (let i = 0; i < 8; i++) w.u8(F64_SCRATCH.getUint8(i));
+}
+
+/** Entradas tipadas update-style/update-semantics (ABI v5, ADR-0050 +
+ *  tag 3=bool de ADR-0108): str16 key · u8 tag · f64|str16|u8|∅.
+ *  null retira la clave (transforms, ADR-0038). */
+function writeEntries(w: W, obj: Record<string, unknown>, sem: boolean) {
+    const entries = Object.entries(obj);
+    w.i32(entries.length);
+    for (const [k, v] of entries) {
+        w.str16(k);
+        if (v == null) {
+            w.u8(2);
+        } else if (sem && typeof v === "boolean") {
+            w.u8(3); w.u8(v ? 1 : 0);
+        } else if (typeof v === "number") {
+            w.u8(0); f64w(w, v);
+        } else {
+            w.u8(1); w.str16(String(v));
+        }
+    }
+}
+
+const OP_DEFS = new Map<string, WireOpDef>();
+for (const d of WIRE_OPS) OP_DEFS.set(d.name, d);
+
+/** Escribe un campo del payload según el esquema (ADR-0119) — los kinds
+ *  codifican tanto el layout como la guarda cuando el prop falta. */
+function writeField(f: WireField, op: Record<string, unknown>, w: W) {
+    const v = f.k === "transition" || f.k === "navState" ? undefined : op[f.n];
+    switch (f.k) {
+        case "num":
+            if (f.t === "i32") w.i32(v as number);
+            else if (f.t === "u16") w.u16(v as number);
+            else if (f.t === "u8") w.u8(v as number);
+            else if (f.t === "f32") f32w(w, v as number);
+            else f64w(w, v as number);
+            break;
+        case "str":
+            if (f.t === "str16") w.str16(v as string);
+            else w.str32(v as string);
+            break;
+        case "entries":
+            writeEntries(w, (v ?? {}) as Record<string, unknown>, f.sem);
+            break;
+        case "enum8":
+            w.u8(v === f.on ? 1 : 0);
+            break;
+        case "bool8":
+            w.u8(v ? 1 : 0);
+            break;
+        case "json":
+            if (f.shape === "objOrEmpty" || f.shape === "arrOrEmpty") {
+                w.str32(v ? JSON.stringify(v) : "");
+            } else if (f.shape === "arrDefault") {
+                w.str32(JSON.stringify(v ?? []));
+            } else {
+                w.str32(JSON.stringify(v));
             }
             break;
-        }
-        case "update-props":
-            w.u8(OpCode.UpdateProps); w.i32(op.id);
-            w.str32(JSON.stringify(op.changedProps)); break;
-        case "update-semantics": {
-            // Entradas tipadas como update-style + tag 3=bool(u8):
-            // str16 key · u8 tag · payload (0=f64, 1=str16, 2=null, 3=bool)
-            w.u8(OpCode.UpdateSemantics); w.i32(op.id);
-            const semEntries = Object.entries(op.semantics);
-            w.i32(semEntries.length);
-            const semScratch = new DataView(new ArrayBuffer(8));
-            for (const [k, v] of semEntries) {
-                w.str16(k);
-                if (v == null) {
-                    w.u8(2);
-                } else if (typeof v === "boolean") {
-                    w.u8(3); w.u8(v ? 1 : 0);
-                } else if (typeof v === "number") {
-                    w.u8(0);
-                    semScratch.setFloat64(0, v, false);
-                    for (let i = 0; i < 8; i++) w.u8(semScratch.getUint8(i));
-                } else {
-                    w.u8(1); w.str16(String(v));
-                }
-            }
-            break;
-        }
-        case "insert-child":
-            w.u8(OpCode.InsertChild);
-            w.i32(op.parentId); w.i32(op.childId); w.i32(op.index); break;
-        case "remove-child":
-            w.u8(OpCode.RemoveChild); w.i32(op.parentId); w.i32(op.childId); break;
-        case "move-child":
-            w.u8(OpCode.MoveChild);
-            w.i32(op.parentId); w.i32(op.childId); w.i32(op.index); break;
-        case "delete-node":
-            w.u8(OpCode.DeleteNode); w.i32(op.id); break;
-        case "attach-event":
-            w.u8(OpCode.AttachEvent); w.i32(op.id);
-            w.str16(op.event); w.str16(op.handler);
-            w.u8(op.class === "continuous" ? 1 : 0);
+        case "optStr32":
             // ABI v6 (ADR-0054): contexto de entrega opcional (JSON objeto).
-            w.u8(op.payload !== undefined ? 1 : 0);
-            if (op.payload !== undefined) w.str32(op.payload);
+            w.u8(v !== undefined ? 1 : 0);
+            if (v !== undefined) w.str32(v as string);
             break;
-        case "detach-event":
-            w.u8(OpCode.DetachEvent); w.i32(op.id); w.str16(op.event); break;
-        case "nav-push":
-            w.u8(OpCode.NavPush); w.str16(op.shellId); w.str16(op.entryId);
-            w.u8(transitionCode(op.transition)); navState(w, op); break;
-        case "nav-pop":
-            w.u8(OpCode.NavPop); w.str16(op.shellId); w.str16(op.entryId);
-            w.u8(transitionCode(op.transition)); navState(w, op); break;
-        case "nav-replace":
-            w.u8(OpCode.NavReplace); w.str16(op.shellId);
-            w.str16(op.fromId); w.str16(op.toId);
-            w.u8(transitionCode(op.transition)); navState(w, op); break;
-        case "create-platform-view":
-            w.u8(OpCode.CreatePlatformView); w.i32(op.id);
-            w.str16(op.module); w.str16(op.view);
-            w.str32(op.props ? JSON.stringify(op.props) : ""); break;
-        case "update-platform-view-props":
-            w.u8(OpCode.UpdatePlatformViewProps); w.i32(op.id);
-            w.str32(JSON.stringify(op.changedProps)); break;
-        case "set-platform-view-visible":
-            w.u8(OpCode.SetPlatformViewVisible); w.i32(op.id);
-            w.u8(op.visible ? 1 : 0); break;
-        case "layout":
-            w.u8(OpCode.Layout); w.i32(op.id);
-            // f32 big-endian manual via DataView sobre un scratch buffer
-            for (const f of [op.x, op.y, op.w, op.h]) {
-                const scratch = new DataView(new ArrayBuffer(4));
-                scratch.setFloat32(0, f, false);
-                for (let i = 0; i < 4; i++) w.u8(scratch.getUint8(i));
-            }
+        case "transition":
+            w.u8(transitionCode(op.transition as TransitionSpec));
             break;
-        case "set-list-template": {
-            w.u8(OpCode.SetListTemplate); w.i32(op.id);
-            // f64 big-endian — mismo patrón que update-style (ABI v5)
-            const scratch = new DataView(new ArrayBuffer(8));
-            scratch.setFloat64(0, op.rowHeight, false);
-            for (let i = 0; i < 8; i++) w.u8(scratch.getUint8(i));
-            w.str32(JSON.stringify(op.template)); break;
-        }
-        case "set-list-items":
-            w.u8(OpCode.SetListItems); w.i32(op.id);
-            w.str32(JSON.stringify(op.items)); break;
-        case "list-splice":
-            w.u8(OpCode.ListSplice); w.i32(op.id);
-            w.i32(op.index); w.i32(op.removeCount);
-            w.str32(op.items ? JSON.stringify(op.items) : ""); break;
-        case "list-update":
-            w.u8(OpCode.ListUpdate); w.i32(op.id);
-            w.str16(op.key); w.str32(JSON.stringify(op.fields));
-            w.str32(JSON.stringify(op.removed ?? [])); break;
-        case "list-move":
-            w.u8(OpCode.ListMove); w.i32(op.id);
-            w.i32(op.from); w.i32(op.to); break;
-        case "reset-node":
-            w.u8(OpCode.ResetNode); w.i32(op.id); break;
-        case "batch-update":
-            // contenedor JS-side — se expande, no viaja como op al wire
-            for (const inner of op.ops) encodeOp(inner, w);
+        case "navState":
+            navState(w, op as { depth: number; v: number; stack: string[] });
             break;
     }
+}
+
+function encodeOp(op: DisplayOp, w: W) {
+    // batch-update: contenedor JS-side — se expande, no viaja como op.
+    if (op.op === "batch-update") {
+        for (const inner of op.ops) encodeOp(inner, w);
+        return;
+    }
+    // ADR-0119: el payload se deriva del esquema canónico wireSchema.
+    const def = OP_DEFS.get(op.op);
+    if (!def) return;
+    w.u8(def.code);
+    const rec = op as unknown as Record<string, unknown>;
+    for (const f of def.fields) writeField(f, rec, w);
 }
 
 /** Número de ops reales que una op produce al expandirse en el wire. */
