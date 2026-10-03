@@ -103,6 +103,8 @@ export const WIRE_OPS: readonly WireOpDef[] = [
         fields: [ID, { k: "json", n: "changedProps", shape: "obj" }],
     },
     { code: 16, name: "set-platform-view-visible", fields: [ID, { k: "bool8", n: "visible" }] },
+    // ADR-0120: x/y/w/h viajan en unidades LÓGICAS (px/density) — el
+    // aplicador convierte a px físicos; era px hasta DL_ABI_VERSION 9.
     { code: 17, name: "layout", fields: [ID, f32("x"), f32("y"), f32("w"), f32("h")] },
     {
         code: 18, name: "set-list-template",

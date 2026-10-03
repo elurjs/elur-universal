@@ -70,9 +70,11 @@ YGSize measureLeaf(YGNodeConstRef node, float w, YGMeasureMode wMode, float h,
 
   bool attached;
   JNIEnv *env = getEnv(attached);
-  jlong packed = env->CallLongMethod(g_renderer, g_measureMid, id, w,
-                                     static_cast<jint>(wMode), h,
-                                     static_cast<jint>(hMode));
+  // ADR-0120: el contrato JNI de medida sigue en px (Android mide px);
+  // el árbol corre en unidades lógicas — conversión en el borde.
+  jlong packed = env->CallLongMethod(g_renderer, g_measureMid, id,
+                                     w * g_density, static_cast<jint>(wMode),
+                                     h * g_density, static_cast<jint>(hMode));
   if (env->ExceptionCheck()) {
     env->ExceptionClear();
     if (attached)
@@ -82,8 +84,10 @@ YGSize measureLeaf(YGNodeConstRef node, float w, YGMeasureMode wMode, float h,
   if (attached)
     g_jvm->DetachCurrentThread();
   YGSize out;
-  out.width = static_cast<float>(static_cast<int32_t>(packed >> 32));
-  out.height = static_cast<float>(static_cast<int32_t>(packed & 0xffffffffLL));
+  out.width =
+      static_cast<float>(static_cast<int32_t>(packed >> 32)) / g_density;
+  out.height = static_cast<float>(static_cast<int32_t>(packed & 0xffffffffLL)) /
+               g_density;
   return out;
 }
 
@@ -99,7 +103,9 @@ float baselineLeaf(YGNodeConstRef node, float w, float h) {
     return h;
   bool attached;
   JNIEnv *env = getEnv(attached);
-  jfloat b = env->CallFloatMethod(g_renderer, g_baselineMid, id, w, h);
+  // ADR-0120: w/h llegan en unidades lógicas; baselineNode devuelve px.
+  jfloat b = env->CallFloatMethod(g_renderer, g_baselineMid, id, w * g_density,
+                                  h * g_density);
   if (env->ExceptionCheck()) {
     env->ExceptionClear();
     if (attached)
@@ -108,7 +114,7 @@ float baselineLeaf(YGNodeConstRef node, float w, float h) {
   }
   if (attached)
     g_jvm->DetachCurrentThread();
-  return b <= 0 ? h : b;
+  return b <= 0 ? h : b / g_density;
 }
 
 bool isLeafType(const std::string &type) {
@@ -391,7 +397,9 @@ void yogaSetStyle(int id, const std::string &key, double num,
   if (it == g_nodes.end())
     return;
   YGNodeRef n = it->second.node;
-  float v = static_cast<float>(num) * g_density;
+  // ADR-0120: unidades lógicas — sin ×density (solo la medida y la
+  // emisión convierten en el borde JNI/emisor).
+  float v = static_cast<float>(num);
   float pct = 0.f;
 
   if (key == "flexDirection") {
@@ -613,9 +621,14 @@ void yogaSetStyle(int id, const std::string &key, double num,
 }
 
 void yogaSetViewport(float w, float h, float density) {
-  g_vpW = w;
-  g_vpH = h;
-  g_density = density;
+  // ADR-0120: el viewport entra en px físicos; el árbol corre en
+  // unidades lógicas (px/density) y PointScaleFactor redondea el
+  // resultado al grid de px en el borde absoluto de cada nodo.
+  g_density = density > 0 ? density : 1;
+  g_vpW = w / g_density;
+  g_vpH = h / g_density;
+  if (g_config)
+    YGConfigSetPointScaleFactor(g_config, g_density);
   g_hasViewport = true;
   g_dirty = true;
   // resize del viewport: la app puede no tener ops pendientes —

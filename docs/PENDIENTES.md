@@ -135,8 +135,12 @@ reporte nuevo:
 
 - [ ] Mini-flex de `ElurListView` — eliminarlo midiendo filas con Yoga
   (U12 / decisión de stack §1).
-- [ ] `PointScaleFactor` — pipeline en px físicos; migrar a unidades
-  lógicas + rounding interno (ADR-0110 §diferidos).
+- [x] `PointScaleFactor` — pipeline migrado a unidades lógicas
+  (ADR-0120, `DL_ABI_VERSION` 9→10): viewport ÷density, estilos sin
+  escalar, `YGConfigSetPointScaleFactor(ρ)` redondea bordes absolutos
+  al grid de px, op `layout` viaja lógico y `applyLayout` convierte.
+  Verificado on-device (API 35, ρ=2.625): cada coord emitida es
+  múltiplo exacto de 1/ρ (ej. x=329.5238 → 865px).
 - [x] Features Yoga 3.2.1 en el wrapper (ADR-0118): `alignContent`,
   `aspectRatio` (unitless — sin ×density), `boxSizing`, `direction`,
   edges lógicos Inline/Block en padding/margin/inset/border,

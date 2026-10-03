@@ -127,3 +127,4 @@ maestro §A.3.1.
 | ADR-0117 | Semántica v2 (SEMANTICS_VERSION 2): checked/selected/disabled/hint/focused/focusable — state a11y+widget, foco pendiente pre-attach | Implementado |
 | ADR-0118 | Vocabulario Yoga 3.2.1: alignContent, aspectRatio (unitless), boxSizing, direction, edges lógicos, static, contents (bbox Android), baseline callback | Implementado |
 | ADR-0119 | Codecs wire desde esquema — wireSchema.ts canónico → encoder TS runtime + dlOps.inc (qjs/jsi) + DlOpsDecode.kt; enc-parity byte-exacto on-device | Implementado |
+| ADR-0120 | Unidades lógicas + PointScaleFactor: árbol Yoga en px/ρ, op `layout` lógico en el wire (DL_ABI_VERSION 10), snapping al grid de px verificado on-device | Implementado |

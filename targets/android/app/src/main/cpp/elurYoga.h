@@ -30,7 +30,9 @@ void yogaDeleteNode(int id);
 // del batch — sin este segundo dirty la hoja conserva la medida vacía
 // (h≈0) cacheada para siempre. No-op en nodos sin measureFunc.
 void yogaMarkLeafDirty(int id);
-// style entry: value es num×density si isNum, o string a resolver.
+// style entry: value es num en unidades LÓGICAS si isNum (ADR-0120 —
+// sin ×density), o string a resolver. Los ops `layout` emitidos llevan
+// coordenadas lógicas: applyLayout convierte a px en Kotlin.
 void yogaSetStyle(int id, const std::string &key, double num,
                   const std::string &str, bool isNum);
 

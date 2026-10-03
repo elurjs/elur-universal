@@ -3413,28 +3413,37 @@ class ElurRenderer(
 
     // OP_LAYOUT (17): posición absoluta calculada por el árbol Yoga C++
     // (hilo JS). x,y son relativos al padre → LayoutParams margins.
+    // ADR-0120: los coords viajan en unidades lógicas (px/density) —
+    // el árbol corre en lógico y Yoga redondea al grid de px vía
+    // PointScaleFactor; aquí se convierte al px físico del widget.
     private fun applyLayout(id: Int, x: Float, y: Float, w: Float, h: Float) {
         val view = views[id] ?: return
         if (view === container) return
+
+        val density = container.resources.displayMetrics.density
+        val l = Math.round(x * density)
+        val t = Math.round(y * density)
+        val wp = Math.round(w * density)
+        val hp = Math.round(h * density)
 
         val parent = view.parent
         if (parent is android.widget.ScrollView) {
             // hijo de ScrollView: alto explícito para el rango de scroll
             val lp =
                     view.layoutParams as? android.widget.FrameLayout.LayoutParams
-                            ?: android.widget.FrameLayout.LayoutParams(w.toInt(), h.toInt())
+                            ?: android.widget.FrameLayout.LayoutParams(wp, hp)
             lp.width = android.widget.FrameLayout.LayoutParams.MATCH_PARENT
-            lp.height = h.toInt()
+            lp.height = hp
             view.layoutParams = lp
-            view.setMinimumHeight(h.toInt())
+            view.setMinimumHeight(hp)
         } else {
             val params =
                     view.layoutParams as? FrameLayout.LayoutParams
-                            ?: FrameLayout.LayoutParams(w.toInt(), h.toInt())
-            params.width = w.toInt()
-            params.height = h.toInt()
-            params.leftMargin = x.toInt()
-            params.topMargin = y.toInt()
+                            ?: FrameLayout.LayoutParams(wp, hp)
+            params.width = wp
+            params.height = hp
+            params.leftMargin = l
+            params.topMargin = t
             // U17/ADR-0071: la gravedad default de FrameLayout es TOP|START —
             // con dir=rtl (layoutDirection RTL en el padre) el "start" se
             // vuelve la derecha y todos los hijos se anclan superpuestos al
@@ -3444,10 +3453,7 @@ class ElurRenderer(
             view.layoutParams = params
         }
         if (ElurTrace.enabled) {
-            Log.i(
-                    "ElurTrace",
-                    "[trace] layout id=$id x=${x.toInt()} y=${y.toInt()} w=${w.toInt()} h=${h.toInt()}"
-            )
+            Log.i("ElurTrace", "[trace] layout id=$id x=$x y=$y w=$w h=$h px=$l,$t,$wp,$hp")
         }
         // R4.7: la vista con press puede haber cambiado de bounds — el
         // rect del TouchDelegate se recalcula cuando el layout aterriza.
@@ -3464,7 +3470,7 @@ class ElurRenderer(
  * Display List ABI esperado por el decoder binario (src/transport/format.ts DL_ABI_VERSION).
  * Mismatch → require() falla ruidoso — nunca parseo de un formato distinto (R7.3).
  */
-internal const val DL_ABI_VERSION = 9
+internal const val DL_ABI_VERSION = 10 // ADR-0120: op layout en unidades lógicas
 
 /**
  * V11 — presupuestos del pipeline de imágenes: cola de trabajo acotada (rechazo → inFlight

@@ -44,9 +44,9 @@ enum class DLOp : uint8_t {
   UpdateSemantics = 24,
 };
 
-constexpr uint8_t DL_ABI_VERSION = 9; // ADR-0108: update-semantics
-constexpr uint8_t DL_MAGIC_HI = 0x45; // 'E'
-constexpr uint8_t DL_MAGIC_LO = 0x4c; // 'L'
+constexpr uint8_t DL_ABI_VERSION = 10; // ADR-0120: layout en unidades lógicas
+constexpr uint8_t DL_MAGIC_HI = 0x45;  // 'E'
+constexpr uint8_t DL_MAGIC_LO = 0x4c;  // 'L'
 
 class DLBuf {
 public:
