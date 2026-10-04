@@ -179,9 +179,19 @@ reporte nuevo:
   `disabled`/`hint`/`focused`/`focusable` viajan por update-semantics y
   materializan widget+nodeInfo; foco tolerante al orden de ops. 14/14
   tests jsdom; TCK on-device 28/28 con trazas de materialización.
-- [ ] Skia renderer propio — `custom` = 100% Skia no existe; sin él no
-  hay `custom` real ni D2 desktop. Gate de 10 condiciones (§7.1 v4.1).
-- [ ] PoC Taffy (CSS Grid nativo) — confirmada, fuera del framework.
+- [~] Skia renderer propio (ADR-0123) — **canvas `custom` existe**:
+  `renderPolicy:"custom"` en `canvas` pinta por libelur-skia.so raster
+  (flat-pool JNI, draw-list ADR-0020 completo, cap `skia` por presencia,
+  degradación a views con warn). Verificado on-device: output
+  píxel-equivalente al backend views. **Abierto**: renderer del árbol
+  completo (hit testing, foco, IME, a11y, texto shaping, GPU) — gate de
+  ~10 condiciones (§7.1 v4.1) sin el cual `custom` no puede ser default.
+- [x] PoC Taffy (ADR-0124) — evaluación externa completada (taffy
+  0.14.0, harness Rust en tests/layout/taffy-poc): paridad con
+  GridDelegate verificada; gap real = fr units, spans, tracks mixtos,
+  auto-placement (~188µs/1000 celdas). Adopción diferida — encaje como
+  delegado built-in tras `layout:"grid"` si un consumidor exige CSS Grid
+  completo; Yoga sigue siendo el motor del árbol principal.
 - [x] Delegado de layout por subárbol (ADR-0122): `layout` StyleKey
   marca el nodo (canal update-style — el árbol es JsThread-confined);
   Yoga 3.2.1 prohíbe measure func con hijos, así que el delegado corre

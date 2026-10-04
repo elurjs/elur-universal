@@ -2081,6 +2081,9 @@ class ElurRenderer(
                             // draw-list (ADR-0020): JSONArray de comandos
                             if (value is org.json.JSONArray) it.setCommands(value)
                         }
+                // ADR-0123: superficie del canvas — "custom" → Skia raster
+                // (cap `skia`); resto → Platform Views. El wrapper decide.
+                "renderPolicy" -> (view as? ElurCanvasView)?.setRenderPolicy(value.toString())
                 "keyboard" ->
                         (view as? EditText)?.inputType =
                                 when (value.toString()) {
@@ -2280,33 +2283,6 @@ class ElurRenderer(
     // Las props geométricas (flex*, padding, margin, width…) ya no se
     // aplican aquí: las procesa el árbol Yoga en C++ observando la op
     // update-style. Este método solo aplica estilos visuales al View.
-    // ADR-0024: colores llegan como Number empaquetado o string CSS
-    // ("#rgb"/"#rrggbb"/"#aarrggbb"/nombre). parseColor cubre ambos.
-    private fun parseElurColor(value: Any?, fallback: Int): Int {
-        return when (value) {
-            // Los colores viajan por el wire como f64 (ABI v5): un ARGB
-            // opaco (>Int.MAX, p.ej. 0xFF22AA66) llega como Double y
-            // Double.toInt() SATURA a 0x7FFFFFFF — blanco 50% alpha. La
-            // conversión correcta es Long→Int (trunca los 32 bits bajos).
-            is Number -> value.toLong().toInt()
-            is String -> {
-                // Color.parseColor solo acepta #RRGGBB / #AARRGGBB — el
-                // vocabulario web usa #RGB/#RGBA: expandir a 6/8 dígitos.
-                var v = value
-                if (v.length == 4 && v[0] == '#') {
-                    v = "#" + v[1] + v[1] + v[2] + v[2] + v[3] + v[3]
-                } else if (v.length == 5 && v[0] == '#') {
-                    v = "#" + v[1] + v[1] + v[2] + v[2] + v[3] + v[3] + v[4] + v[4]
-                }
-                try {
-                    android.graphics.Color.parseColor(v)
-                } catch (e: IllegalArgumentException) {
-                    fallback
-                }
-            }
-            else -> fallback
-        }
-    }
 
     private fun updateStyle(id: Int, style: Map<String, Any>) {
         val view = views[id]
@@ -3196,6 +3172,9 @@ class ElurRenderer(
     @Volatile var nativeListEnabled = true
     fun supportsNativeList(): Boolean = nativeListEnabled
 
+    /** Cap `skia` (ADR-0123): true si libelur-skia.so cargó — canvas `custom` usa raster Skia. */
+    fun supportsSkia(): Boolean = ElurSkiaCanvasView.isAvailable
+
     private fun setListTemplate(id: Int, template: JSONObject, rowHeight: Double) {
         val host = views[id] as? ViewGroup ?: return
         // ADR-0054: si el nodo lista cuelga de un ScrollView, el padre lo
@@ -3725,3 +3704,34 @@ private val TEXT_MEASURE_KEYS =
                 "textAlign",
                 "textDecoration"
         )
+
+/**
+ * ADR-0024: colores llegan como Number empaquetado o string CSS
+ * ("#rgb"/"#rrggbb"/"#aarrggbb"/nombre) — cubre ambos. Compartida por el
+ * renderer (estilos) y los backends de `canvas` (draw-list, ADR-0020/0123).
+ */
+internal fun parseElurColor(value: Any?, fallback: Int): Int {
+    return when (value) {
+        // Los colores viajan por el wire como f64 (ABI v5): un ARGB
+        // opaco (>Int.MAX, p.ej. 0xFF22AA66) llega como Double y
+        // Double.toInt() SATURA a 0x7FFFFFFF — blanco 50% alpha. La
+        // conversión correcta es Long→Int (trunca los 32 bits bajos).
+        is Number -> value.toLong().toInt()
+        is String -> {
+            // Color.parseColor solo acepta #RRGGBB / #AARRGGBB — el
+            // vocabulario web usa #RGB/#RGBA: expandir a 6/8 dígitos.
+            var v = value
+            if (v.length == 4 && v[0] == '#') {
+                v = "#" + v[1] + v[1] + v[2] + v[2] + v[3] + v[3]
+            } else if (v.length == 5 && v[0] == '#') {
+                v = "#" + v[1] + v[1] + v[2] + v[2] + v[3] + v[3] + v[4] + v[4]
+            }
+            try {
+                android.graphics.Color.parseColor(v)
+            } catch (e: IllegalArgumentException) {
+                fallback
+            }
+        }
+        else -> fallback
+    }
+}

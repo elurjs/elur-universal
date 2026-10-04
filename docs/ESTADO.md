@@ -256,6 +256,18 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   referencia (greedy por columna, `columns`/`gap`) verificado
   on-device — columnas 487px+gap21, box auto=col más alta. 3/3 JVM +
   14/14 paridad + 28/28 test-ir.
+- **§5.6/§5.7 evaluados y acotados** (2026-10-03) —
+  **Skia**: `canvas` con `renderPolicy:"custom"` pinta por
+  `libelur-skia.so` raster (ADR-0123): flat-pool JNI del draw-list
+  ADR-0020 completo, cap `skia` por `supportsSkia()` en ambos bridges,
+  degradación a views con warn. On-device: mismo draw-list en views y
+  Skia → salida píxel-equivalente; 31/31 test-ir + 17/17 paridad.
+  Primer píxel Skia real del framework — el renderer del árbol
+  completo (hit testing/foco/IME/a11y/GPU) queda abierto tras el gate
+  §7.1.
+  **Taffy**: PoC externa en `tests/layout/taffy-poc` (ADR-0124):
+  paridad con GridDelegate; gap = fr/spans/intrinsic tracks; adopción
+  diferida — encaje natural como delegado built-in tras `layout:"grid"`.
 - **§5.4 layout fuera de L1: cerrado honesto** (2026-10-03) —
   `GridDelegate` built-in (columns uniformes, fila al máximo)
   certifica que el mecanismo ADR-0122 generaliza: on-device 3 cols

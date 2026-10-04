@@ -130,3 +130,5 @@ maestro §A.3.1.
 | ADR-0120 | Unidades lógicas + PointScaleFactor: árbol Yoga en px/ρ, op `layout` lógico en el wire (DL_ABI_VERSION 10), snapping al grid de px verificado on-device | Implementado |
 | ADR-0121 | Árboles Yoga por view-holder: ElurListView pierde el mini-flex — YogaRowScope posiciona por rects del árbol compartido, hojas miden vía measureLeaf enrutado | Implementado |
 | ADR-0122 | Delegado de layout por subárbol: `layout` StyleKey marca el nodo; post-pasada customMeasure fija dims auto y customLayout sustituye rects de hijos — masonry de referencia | Implementado |
+| ADR-0123 | `canvas` con `renderPolicy:"custom"` sobre libelur-skia raster (flat-pool JNI del draw-list ADR-0020); cap `skia` por presencia — primer píxel Skia del framework, árbol completo sigue gated §7.1 | Implementado |
+| ADR-0124 | Evaluación Taffy 0.14 (CSS Grid nativo, PoC Rust externa): paridad con GridDelegate verificada; gap real = fr/spans/intrinsic tracks — adopción diferida, encaje como delegado built-in | Diferido |

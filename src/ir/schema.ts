@@ -503,6 +503,13 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         note: "web: `el.url = v` no navega un iframe — falta mapeo a src",
     },
     draw: { web: "exact", android: "exact" },
+    // ADR-0123: superficie del nodo `canvas` — "custom" elige el backend
+    // raster Skia (cap `skia`); "auto"/"native" = Platform Views. Web
+    // tiene una sola superficie (canvas DOM acelerado): la ignora.
+    renderPolicy: {
+        web: "approx", android: "exact",
+        note: "solo `canvas`; web: única superficie (la ignora)",
+    },
     keyboard: { web: "exact", android: "exact" },
     autocomplete: { web: "exact", android: "exact" },
     enterkey: { web: "exact", android: "exact" },

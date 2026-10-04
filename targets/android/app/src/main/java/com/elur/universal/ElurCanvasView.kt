@@ -6,19 +6,60 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.util.Log
 import android.view.View
+import android.widget.FrameLayout
 import androidx.core.graphics.PathParser
 import org.json.JSONArray
 
 /**
- * View de `canvas` (ADR-0020): replay del draw-list sobre android.graphics.Canvas (Platform Views).
- * El path Skia (opt-in, renderer del árbol completo) consume el MISMO vocabulario de comandos —
- * solo cambia la superficie.
- *
- * Los comandos llegan como JSONArray vía prop `draw` (update-props). Cada comando lleva su pintura
- * (fill/stroke/lineWidth) — replay determinista, sin estado ambiente.
+ * Nodo `canvas` (ADR-0020): wrapper que elige superficie por `renderPolicy` (ADR-0123, §5.6).
+ * `auto`/`native` → [ViewsCanvasImpl] (replay sobre android.graphics.Canvas, Platform Views);
+ * `custom` → [ElurSkiaCanvasView] (replay del MISMO draw-list sobre libskia raster). `custom` sin
+ * la cap `skia` (libelur-skia.so ausente) degrada a views con warn — nunca crash.
  */
-class ElurCanvasView(context: Context) : View(context) {
+class ElurCanvasView(context: Context) : FrameLayout(context) {
+
+    private var impl: View = ViewsCanvasImpl(context)
+    private var commands: JSONArray? = null
+    private var policy: String = "auto"
+
+    init {
+        addView(impl, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    fun setCommands(cmds: JSONArray) {
+        commands = cmds
+        forward()
+    }
+
+    fun setRenderPolicy(p: String) {
+        if (p == policy) return
+        policy = p
+        val want = p == "custom"
+        val have = impl is ElurSkiaCanvasView
+        if (want == have) return
+        if (want && !ElurSkiaCanvasView.isAvailable) {
+            Log.w("ElurCanvas", "renderPolicy='custom' sin cap skia — degradando a views")
+            return
+        }
+        impl = if (want) ElurSkiaCanvasView(context) else ViewsCanvasImpl(context)
+        removeAllViews()
+        addView(impl, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        forward()
+    }
+
+    private fun forward() {
+        val cmds = commands ?: return
+        when (val v = impl) {
+            is ElurSkiaCanvasView -> v.setCommands(cmds)
+            is ViewsCanvasImpl -> v.setCommands(cmds)
+        }
+    }
+}
+
+/** Replay del draw-list ADR-0020 sobre android.graphics.Canvas (Platform Views). */
+private class ViewsCanvasImpl(context: Context) : View(context) {
 
     private var commands: JSONArray? = null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -36,7 +77,7 @@ class ElurCanvasView(context: Context) : View(context) {
             when (c.optString("op")) {
                 "clear" -> {
                     if (c.has("color")) {
-                        canvas.drawColor(parseColor(c.optString("color")))
+                        canvas.drawColor(parseElurColor(c.optString("color"), Color.BLACK))
                     } else {
                         canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
                     }
@@ -54,13 +95,13 @@ class ElurCanvasView(context: Context) : View(context) {
                     val radius = c.optDouble("radius", 0.0).toFloat()
                     if (c.has("fill")) {
                         paint.style = Paint.Style.FILL
-                        paint.color = parseColor(c.optString("fill"))
+                        paint.color = parseElurColor(c.optString("fill"), Color.BLACK)
                         if (radius > 0f) canvas.drawRoundRect(r, radius, radius, paint)
                         else canvas.drawRect(r, paint)
                     }
                     if (c.has("stroke")) {
                         paint.style = Paint.Style.STROKE
-                        paint.color = parseColor(c.optString("stroke"))
+                        paint.color = parseElurColor(c.optString("stroke"), Color.BLACK)
                         paint.strokeWidth = c.optDouble("lineWidth", 1.0).toFloat()
                         if (radius > 0f) canvas.drawRoundRect(r, radius, radius, paint)
                         else canvas.drawRect(r, paint)
@@ -73,12 +114,12 @@ class ElurCanvasView(context: Context) : View(context) {
                     val r = c.optDouble("r").toFloat()
                     if (c.has("fill")) {
                         paint.style = Paint.Style.FILL
-                        paint.color = parseColor(c.optString("fill"))
+                        paint.color = parseElurColor(c.optString("fill"), Color.BLACK)
                         canvas.drawCircle(x, y, r, paint)
                     }
                     if (c.has("stroke")) {
                         paint.style = Paint.Style.STROKE
-                        paint.color = parseColor(c.optString("stroke"))
+                        paint.color = parseElurColor(c.optString("stroke"), Color.BLACK)
                         paint.strokeWidth = c.optDouble("lineWidth", 1.0).toFloat()
                         canvas.drawCircle(x, y, r, paint)
                         paint.style = Paint.Style.FILL
@@ -86,7 +127,7 @@ class ElurCanvasView(context: Context) : View(context) {
                 }
                 "line" -> {
                     paint.style = Paint.Style.STROKE
-                    paint.color = parseColor(c.optString("stroke", "#000000"))
+                    paint.color = parseElurColor(c.optString("stroke", "#000000"), Color.BLACK)
                     paint.strokeWidth = c.optDouble("lineWidth", 1.0).toFloat()
                     canvas.drawLine(
                             c.optDouble("x1").toFloat(),
@@ -102,12 +143,12 @@ class ElurCanvasView(context: Context) : View(context) {
                     if (p != null) {
                         if (c.has("fill")) {
                             paint.style = Paint.Style.FILL
-                            paint.color = parseColor(c.optString("fill"))
+                            paint.color = parseElurColor(c.optString("fill"), Color.BLACK)
                             canvas.drawPath(p, paint)
                         }
                         if (c.has("stroke")) {
                             paint.style = Paint.Style.STROKE
-                            paint.color = parseColor(c.optString("stroke"))
+                            paint.color = parseElurColor(c.optString("stroke"), Color.BLACK)
                             paint.strokeWidth = c.optDouble("lineWidth", 1.0).toFloat()
                             canvas.drawPath(p, paint)
                             paint.style = Paint.Style.FILL
@@ -115,7 +156,7 @@ class ElurCanvasView(context: Context) : View(context) {
                     }
                 }
                 "text" -> {
-                    paint.color = parseColor(c.optString("color", "#000000"))
+                    paint.color = parseElurColor(c.optString("color", "#000000"), Color.BLACK)
                     paint.textSize =
                             c.optDouble("size", 14.0).toFloat() * resources.displayMetrics.density
                     paint.textAlign =
@@ -146,11 +187,4 @@ class ElurCanvasView(context: Context) : View(context) {
             }
         }
     }
-
-    private fun parseColor(s: String): Int =
-            try {
-                Color.parseColor(s)
-            } catch (e: IllegalArgumentException) {
-                Color.BLACK
-            }
 }

@@ -70,6 +70,9 @@ export interface ReconcilerOptions {
      *  list-move) y el host posee ventana, recycle y bind. Sin la cap,
      *  o con filas factory, se usa el path JS (ventana + pool). */
     nativeList?: boolean;
+    /** ADR-0123 — cap "skia": `canvas` con renderPolicy:"custom" pinta
+     *  por el backend raster Skia. Sin ella degrada a views con warn. */
+    skia?: boolean;
 }
 
 export interface ReconcilerHandle {
@@ -229,6 +232,8 @@ interface ReconcilerContext {
     remapPos: number;
     /** ADR-0054 — cap "native-list" negociada por el host. */
     nativeList: boolean;
+    /** ADR-0123 — cap "skia" negociada por el host. */
+    skia: boolean;
     /** ADR-0054 — payload de entrega (JSON) que se estampa en cada
      *  attach-event emitido durante el render de una fila template:
      *  `{"key": "<itemKey>"}` — el host lo mergea en `data` del envelope
@@ -1990,6 +1995,23 @@ function renderNode(
         }
     }
 
+    // ADR-0123 — `renderPolicy` declarado en un `canvas` viaja como prop
+    // para que el host elija superficie (views | Skia raster). "custom"
+    // sin cap `skia` degrada con warn — el prop no viaja y el host queda
+    // en su impl views por defecto.
+    if (!isPlatformView && node.type === "canvas" && node.renderPolicy !== undefined) {
+        if (node.renderPolicy === "custom" && !ctx.skia) {
+            if (typeof console !== "undefined" && console.warn) {
+                console.warn(
+                    "[elur] canvas renderPolicy='custom' sin cap skia — " +
+                    "degrada a Platform Views",
+                );
+            }
+        } else {
+            ctx.emit({ op: "update-props", id, changedProps: { renderPolicy: node.renderPolicy } });
+        }
+    }
+
     // Texto: estático o reactivo
     if (typeof node.text === "string") {
         ctx.emit({ op: "update-text", id, value: node.text });
@@ -2126,6 +2148,7 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         remapIds: undefined,
         remapPos: 0,
         nativeList: options.nativeList === true,
+        skia: options.skia === true,
         rowEventPayload: undefined,
     };
 

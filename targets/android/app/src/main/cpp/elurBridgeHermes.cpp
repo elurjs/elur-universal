@@ -260,6 +260,21 @@ static jsi::Value js_supports_native_list(jsi::Runtime &rt,
   return jsi::Value(ok == JNI_TRUE);
 }
 
+// ElurBridge.supportsSkia() — ADR-0123: cap "skia" (libelur-skia.so
+// cargada; canvas renderPolicy:"custom" pinta por raster Skia).
+static jsi::Value js_supports_skia(jsi::Runtime &rt, const jsi::Value &thisVal,
+                                   const jsi::Value *args, size_t count) {
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "supportsSkia", "()Z");
+  jboolean ok = mid ? env->CallBooleanMethod(g_renderer, mid) : JNI_FALSE;
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return jsi::Value(ok == JNI_TRUE);
+}
+
 // ElurBridge.uiWorkletStart(specJson) — ADR-0087/0088: mismo contrato que
 // el bridge QuickJS. El contexto UI es QuickJS siempre (ElurUiWorklet) —
 // este método solo reenvía el specJson al renderer; nada del payload
@@ -527,6 +542,11 @@ static void register_host_objects(jsi::Runtime &rt) {
       jsi::Function::createFromHostFunction(
           rt, jsi::PropNameID::forAscii(rt, "supportsNativeList"), 0,
           js_supports_native_list));
+  // ADR-0123: cap "skia" (libelur-skia.so presente).
+  elurBridge.setProperty(rt, "supportsSkia",
+                         jsi::Function::createFromHostFunction(
+                             rt, jsi::PropNameID::forAscii(rt, "supportsSkia"),
+                             0, js_supports_skia));
   // ADR-0087: cap "ui-worklet" — los métodos declarados bastan para que el
   // backend instale el UiThreadRunner (detección por presencia). El contexto
   // UI es QuickJS y los resultados vuelven por __elur_uiwk (callHandlerWith-

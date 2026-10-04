@@ -46,6 +46,26 @@ target_link_libraries(elur-bridge PRIVATE quickjs yogacore elur-cesm log)
 # segmentos PT_LOAD para dispositivos 16KB (arm64/x86_64).
 target_link_options(elur-bridge PRIVATE -Wl,-z,max-page-size=16384)
 
+# Skia raster backend para `canvas` renderPolicy:"custom" (ADR-0123, §5.6):
+# lib propia (carga lazy desde ElurSkiaCanvasView) — si el prebuilt no está,
+# la cap `skia` reporta false y el nodo cae al backend Platform Views.
+# Los artefactos (libskia.a + include/) son locales (gitignored): copiar
+# desde el build del PoC o reconstruir Skia m147a.
+set(SKIA_LIBS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/skia-libs/${ANDROID_ABI})
+if(EXISTS "${SKIA_LIBS_DIR}/libskia.a")
+    add_library(skia STATIC IMPORTED)
+    set_property(TARGET skia PROPERTY IMPORTED_LOCATION ${SKIA_LIBS_DIR}/libskia.a)
+    add_library(elur-skia SHARED elurSkia.cpp)
+    target_include_directories(elur-skia PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/skia-libs)
+    target_compile_options(elur-skia PRIVATE -fexceptions -frtti)
+    set_target_properties(elur-skia PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+    target_link_libraries(elur-skia PRIVATE skia jnigraphics log)
+    target_link_options(elur-skia PRIVATE -Wl,-z,max-page-size=16384)
+    message(STATUS "Skia prebuilt found for ${ANDROID_ABI} — building elur-skia")
+else()
+    message(STATUS "Skia prebuilt not found for ${ANDROID_ABI} — canvas 'custom' degradará a views")
+endif()
+
 # Hermes V1 (libhermesvm.so, HBC 99 — matchea hermesc 260318099.0.2) vendorizado
 # en hermes-libs/<abi>/ desde com.facebook.hermes:hermes-android 260318099.0.2.
 # jsi se compila desde hermes@260318099.0.0-stable (su IRuntime ABI no es la

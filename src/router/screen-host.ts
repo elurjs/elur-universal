@@ -133,6 +133,8 @@ export function createScreenHost(opts: {
      * las listas usan el path JS (ventana + pool estructural).
      */
     nativeList?: boolean;
+    /** ADR-0123 — cap "skia", propagada a cada reconciler de pantalla. */
+    skia?: boolean;
 }) {
     const { router, routes, emit, handlers } = opts;
     const shellKey = opts.shellId ?? "main";
@@ -321,6 +323,7 @@ export function createScreenHost(opts: {
                 keyFns: uiResult.keyFns,
                 factories: uiResult.factories,
                 nativeList: opts.nativeList,
+                skia: opts.skia,
             });
         } catch (e) {
             // Rollback del merge de handlers (el reconciler ya revirtió

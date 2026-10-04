@@ -60,6 +60,12 @@ interface NativeBridge {
      */
     supportsNativeList?(): boolean;
     /**
+     * ADR-0123: el host declara la cap "skia" — `canvas` con
+     * renderPolicy:"custom" pinta vía libelur-skia.so (raster CPU).
+     * Sin el método, degrada a Platform Views con warn.
+     */
+    supportsSkia?(): boolean;
+    /**
      * ADR-0043/0051/0076: invoca un comando de módulo nativo. El host
      * responde por `__elur_module_result` con
      * `{callId,ok,data|error}` — asíncrono, nunca bloquea el hilo JS.
@@ -109,6 +115,8 @@ export interface HostCapabilities {
     nativeList: boolean;
     /** ADR-0087 — segundo contexto JS en el hilo UI para worklets. */
     uiWorklet: boolean;
+    /** ADR-0123 — backend raster Skia para `canvas` renderPolicy:"custom". */
+    skia: boolean;
 }
 
 /**
@@ -719,6 +727,8 @@ export function createEmbeddedHost(
                     nativeList: typeof b?.supportsNativeList === "function" &&
                         b.supportsNativeList() === true,
                     uiWorklet: typeof b?.uiWorkletStart === "function",
+                    skia: typeof b?.supportsSkia === "function" &&
+                        b.supportsSkia() === true,
                 },
             };
         },

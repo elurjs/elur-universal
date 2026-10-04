@@ -152,6 +152,36 @@ try {
         "layoutParams pasa strictProps");
     var wLayout = warns.filter(function (w) { return w.indexOf("layout") >= 0; });
     assert(wLayout.length === 0, "sin warnings para el vocabulario ADR-0122");
+
+    // --- ADR-0123: canvas renderPolicy — prop portable, web la ignora ---
+    ops = [];
+    createReconciler({
+        strictProps: true,
+        skia: true,
+        ir: {
+            irVersion: 9,
+            root: {
+                id: "cv", type: "canvas",
+                renderPolicy: "custom",
+                props: { draw: [], renderPolicy: "custom" },
+            },
+            handlers: {},
+        },
+        signals: {},
+        emit: function (op) { ops.push(op); },
+    });
+    var rpProp = null;
+    var rpField = null;
+    for (var q = 0; q < ops.length; q++) {
+        if (ops[q].op === "update-props") {
+            if (ops[q].changedProps.renderPolicy === "custom" && ops[q].changedProps.draw !== undefined) rpProp = ops[q];
+            else if (ops[q].changedProps.renderPolicy === "custom") rpField = ops[q];
+        }
+    }
+    assert(rpProp !== null, "renderPolicy prop pasa strictProps");
+    assert(rpField !== null, "renderPolicy IR-field emite update-props");
+    var wRp = warns.filter(function (w) { return w.indexOf("renderPolicy") >= 0 || w.indexOf("skia") >= 0; });
+    assert(wRp.length === 0, "sin warnings para el vocabulario ADR-0123");
 } finally {
     console.warn = origWarn;
 }

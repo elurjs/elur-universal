@@ -389,6 +389,7 @@ describe("R7.3 — superficie de versiones del runtime", () => {
             requestFrame: false,
             nativeList: false,
             uiWorklet: false,
+            skia: false,
         });
     });
 

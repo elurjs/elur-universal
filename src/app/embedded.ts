@@ -40,7 +40,9 @@ export function mountEmbeddedApp(
     const host = createEmbeddedHost(handlers, {
         gauges: () => (liveMetrics ? liveMetrics() : {}),
     });
-    const nativeList = host.versions().caps.nativeList;
+    const caps = host.versions().caps;
+    const nativeList = caps.nativeList;
+    const skia = caps.skia;
     // Negociación de módulos declarados (ADR-0076 §8.3): handshake contra
     // __elur_module_ctl — abre el epoch de sesión en el host y prueba la
     // presencia de cada def. required ausente → aborto transaccional:
@@ -72,6 +74,7 @@ export function mountEmbeddedApp(
             emit: host.emit,
             handlers,
             nativeList,
+            skia,
             loadData: services.loadData,
             importer: services.importer,
             onError: services.onError,
@@ -145,6 +148,7 @@ export function mountEmbeddedApp(
         keyFns: app.keyFns,
         factories: app.factories,
         nativeList,
+        skia,
     });
     liveMetrics = () => rec.metrics();
     return {

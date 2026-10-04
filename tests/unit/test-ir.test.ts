@@ -500,3 +500,86 @@ describe("Delegado de layout por subárbol (ADR-0122)", () => {
         expect(warns).toHaveLength(0);
     });
 });
+
+describe("canvas renderPolicy (ADR-0123)", () => {
+    it("canvas + renderPolicy IR-field → update-props con la política", async () => {
+        const { createReconciler } = await import("../../src/reconciler/reconciler");
+        const ops: { op: string; changedProps?: Record<string, unknown> }[] = [];
+        createReconciler({
+            skia: true,
+            ir: {
+                irVersion: IR_VERSION,
+                root: {
+                    id: "cv", type: "canvas",
+                    renderPolicy: "custom",
+                    props: { draw: [] },
+                },
+                handlers: {},
+            },
+            signals: {},
+            emit: (op) => ops.push(op as never),
+        });
+        const emitted = ops.filter((op) => op.op === "update-props")
+            .flatMap((op) => Object.keys(op.changedProps ?? {}));
+        expect(emitted).toContain("renderPolicy");
+        const rp = ops.find((op) => op.changedProps?.renderPolicy !== undefined);
+        expect(rp?.changedProps?.renderPolicy).toBe("custom");
+    });
+
+    it("custom sin cap skia → warn + no emite la prop (degrada a views)", async () => {
+        const { createReconciler } = await import("../../src/reconciler/reconciler");
+        const ops: { op: string; changedProps?: Record<string, unknown> }[] = [];
+        const warns: string[] = [];
+        const origWarn = console.warn;
+        console.warn = (m: string) => warns.push(m);
+        try {
+            createReconciler({
+                skia: false,
+                ir: {
+                    irVersion: IR_VERSION,
+                    root: {
+                        id: "cv", type: "canvas",
+                        renderPolicy: "custom",
+                        props: { draw: [] },
+                    },
+                    handlers: {},
+                },
+                signals: {},
+                emit: (op) => ops.push(op as never),
+            });
+        } finally {
+            console.warn = origWarn;
+        }
+        const rp = ops.find((op) => op.changedProps?.renderPolicy !== undefined);
+        expect(rp).toBeUndefined();
+        expect(warns.some((w) => w.includes("skia"))).toBe(true);
+    });
+
+    it("renderPolicy como prop en canvas viaja por update-props (strictProps)", async () => {
+        const { createReconciler } = await import("../../src/reconciler/reconciler");
+        const ops: { op: string; changedProps?: Record<string, unknown> }[] = [];
+        const warns: string[] = [];
+        const origWarn = console.warn;
+        console.warn = (m: string) => warns.push(m);
+        try {
+            createReconciler({
+                strictProps: true,
+                ir: {
+                    irVersion: IR_VERSION,
+                    root: {
+                        id: "cv", type: "canvas",
+                        props: { draw: [], renderPolicy: "custom" },
+                    },
+                    handlers: {},
+                },
+                signals: {},
+                emit: (op) => ops.push(op as never),
+            });
+        } finally {
+            console.warn = origWarn;
+        }
+        const props = ops.find((op) => op.op === "update-props")?.changedProps;
+        expect(props?.renderPolicy).toBe("custom");
+        expect(warns).toHaveLength(0);
+    });
+});

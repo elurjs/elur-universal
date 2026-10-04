@@ -335,6 +335,21 @@ static JSValue js_supports_native_list(JSContext *ctx, JSValueConst this_val,
   return JS_NewBool(ctx, ok == JNI_TRUE);
 }
 
+// ElurBridge.supportsSkia() — ADR-0123: cap "skia" (libelur-skia.so
+// cargada; canvas renderPolicy:"custom" pinta por raster Skia).
+static JSValue js_supports_skia(JSContext *ctx, JSValueConst this_val, int argc,
+                                JSValueConst *argv) {
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "supportsSkia", "()Z");
+  jboolean ok = mid ? env->CallBooleanMethod(g_renderer, mid) : JNI_FALSE;
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return JS_NewBool(ctx, ok == JNI_TRUE);
+}
+
 // ElurBridge.uiWorkletStart(specJson) — ADR-0087/R6.2: registra un spec
 // serializable en el segundo contexto QuickJS del hilo UI (ElurUiWorklet).
 // Resultados por __elur_uiwk: {id, status:"done|cancelled", finals}.
@@ -591,6 +606,9 @@ Java_com_elur_universal_ElurBridge_nativeInit(JNIEnv *env, jobject thiz,
   JS_SetPropertyStr(
       g_ctx, elurBridge, "supportsNativeList",
       JS_NewCFunction(g_ctx, js_supports_native_list, "supportsNativeList", 0));
+  JS_SetPropertyStr(
+      g_ctx, elurBridge, "supportsSkia",
+      JS_NewCFunction(g_ctx, js_supports_skia, "supportsSkia", 0));
   // ADR-0087: cap "ui-worklet" — su presencia declara el segundo
   // contexto QuickJS en el hilo UI. Ausente (p.ej. Hermes) → el runner
   // JS cae al MainThreadRunner declarado.
