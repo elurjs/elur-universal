@@ -271,9 +271,13 @@ function createWriter() {
                 (v >>> 8) & 0xff, v & 0xff,
             );
         },
-        /** u16 len + utf8 payload */
+        /** u16 len + utf8 payload — >0xffff bytes no cabe en el
+         *  prefijo: fail-fast (truncar desincronizaría el frame). */
         str16(s: string) {
             const b = utf8Bytes(s);
+            if (b.length > 0xffff) {
+                throw new Error(`str16 overflow: ${b.length} > 65535`);
+            }
             this.u16(b.length);
             for (const byte of b) bytes.push(byte);
         },
@@ -299,6 +303,11 @@ function navState(
 ) {
     w.u16(op.depth);
     w.u8(op.v);
+    // >0xff entradas no cabe en el prefijo u8: fail-fast (truncar
+    // escribiría más str16 de los que el decoder lee → frame desync).
+    if (op.stack.length > 0xff) {
+        throw new Error(`navState stack overflow: ${op.stack.length} > 255`);
+    }
     w.u8(op.stack.length);
     for (const id of op.stack) w.str16(id);
 }

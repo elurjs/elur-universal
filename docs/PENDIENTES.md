@@ -225,10 +225,19 @@ reporte nuevo:
   instrumenta los loops de apply para Perfetto, `profileinstaller`
   reporta el estado del baseline profile en dev. Verificado on-device
   API 35: `TCK-END passed=16`, back en raíz cierra.
-- [ ] Tooling de tests: fast-check, androidx.test/UIAutomator+ATF,
-  Macrobenchmark, axe-core.
-- [ ] Destino del router legacy de `@elurjs/core` — decisión tomada
-  (ADR-0091, límite de capas); ejecutar la retirada si aplica.
+- [x] Tooling de tests: fast-check (property tests del wire —
+  arbitrarios derivados de `wireSchema`, decoder espejo, P1-P4;
+  detectó overflow silencioso en `str16`/navState → fail-fast en los
+  3 encoders), axe-core (vitest+jsdom sobre el backend web: pantalla
+  a11y completa 0 violaciones, pantalla rota detecta `image-alt`),
+  androidx.test on-device (`connectedDebugAndroidTest` 4/4:
+  UIAutomator cold-launch + ATF vía `AccessibilityChecks` sobre la
+  jerarquía real), Macrobenchmark (módulo `:benchmark`, `profileable`
+  en manifest; en TCG las métricas perfetto hacen `Assume` skip —
+  fallback `am start -W` mide cold 465/436/443ms).
+- [x] Destino del router legacy de `@elurjs/core` — resuelto por
+  ADR-0091: el router de core pertenece a otra superficie (SPA web),
+  nada en universal lo importa; no aplica retirada dentro de este repo.
 
 ## 6. Excluidos por scope (no deuda — documentado)
 

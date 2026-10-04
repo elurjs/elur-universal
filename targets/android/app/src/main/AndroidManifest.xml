@@ -15,7 +15,9 @@
          la ventana se desplaza sin resize y el árbol nunca se entera. -->
 
     <!-- BEGIN ELUR MODULE PERMISSIONS (generated — do not edit) -->
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" /> <!-- @elurjs/location -->
+    <uses-permission
+        android:name="android.permission.ACCESS_COARSE_LOCATION"
+    /> <!-- @elurjs/location -->
     <!-- END ELUR MODULE PERMISSIONS -->
 
     <application
@@ -25,6 +27,10 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/Theme.Material3.Light.NoActionBar"
     >
+        <!-- §5 tooling: Macrobenchmark — shell puede perfilar el proceso
+             (StartupTimingMetric/trace sections) sin root. -->
+        <profileable android:shell="true" />
+
         <!-- Resizeable (U21/ADR-0075): sin opt-out — con targetSdk 36 el
              sistema lo ignora en pantallas ≥600dp y API 37 lo elimina.
              El renderer soporta relayout: configChanges entrega el

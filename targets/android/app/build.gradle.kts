@@ -176,4 +176,12 @@ dependencies {
     // U13: org.json en JVM para tests del verificador de manifiesto
     // (ElurManifest es Kotlin puro — la API coincide con android).
     testImplementation("org.json:json:20250107")
+    // §5 tooling — instrumentación on-device:
+    // UIAutomator conduce el dispositivo; ATF (Accessibility Test
+    // Framework de Google, vía espresso-accessibility) valida la
+    // jerarquía de Views real en cada check espresso.
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
+    androidTestImplementation("androidx.test.espresso:espresso-accessibility:3.6.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 }

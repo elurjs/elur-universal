@@ -161,6 +161,12 @@ static void navStateQjs(JSContext *ctx, JSValueConst op, DLBuf &w) {
     JS_ToInt64(ctx, &n, lv);
     JS_FreeValue(ctx, lv);
   }
+  // >0xff no cabe en el prefijo u8: fail-fast — truncar escribiría más
+  // str16 de los que el decoder lee (espejo del guard de format.ts).
+  if (n > 0xff) {
+    JS_FreeValue(ctx, stack);
+    throw std::overflow_error("navState stack overflow");
+  }
   w.u8(static_cast<uint8_t>(n));
   for (int64_t i = 0; i < n; i++) {
     JSValue e = JS_GetPropertyUint32(ctx, stack, static_cast<uint32_t>(i));

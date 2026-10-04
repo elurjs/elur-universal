@@ -26,3 +26,7 @@ include(":app")
 // que apps consumidoras lo resuelvan como dependencia versionada en vez
 // de copiar .so. El repo del framework sigue por sourceSets (dev path).
 include(":engines:hermesvm")
+
+// §5 tooling: Macrobenchmark — mide startup macro on-device contra el
+// :app instalado (connectedCheck del módulo).
+include(":benchmark")

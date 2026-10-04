@@ -247,6 +247,29 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
 
 ## Cierres recientes
 
+- **§5.13b tooling de tests: adoptado** (2026-10-03) —
+  **fast-check**: property tests del wire en
+  `tests/unit/test-wire-property.test.ts` — arbitrarios derivados del
+  propio `wireSchema` (un op nuevo en la tabla obtiene cobertura sin
+  tocar el test) + decoder espejo que lee la misma tabla: P1
+  determinismo byte-exact, P2 `opCount` == hojas expandidas, P3
+  roundtrip decode(encode) ≡ proyección por guardas, P4 límites.
+  **Hallazgo real**: `str16` >0xffff B y navState >0xff entradas
+  truncaban el prefijo en silencio (desync del frame) → fail-fast en
+  los 3 encoders (format.ts + dlEncoderQjs/Jsi).
+  **axe-core**: `tests/unit/test-axe-a11y.test.ts` (jsdom) — pantalla
+  con semántica completa → 0 violaciones; pantalla rota → `image-alt`
+  detectado (la señal no pasa vacuamente).
+  **androidx.test on-device**: `app/src/androidTest/` con ATF
+  (`AccessibilityChecks` de espresso-accessibility valida la
+  jerarquía real en cada check) + UIAutomator (cold launch fuera de
+  proceso) — `connectedDebugAndroidTest` 4/4 en emulador.
+  **Macrobenchmark**: módulo `:benchmark` (`com.android.test`) con
+  cold/warm `StartupTimingMetric`; `profileable` en el manifest.
+  En este emulador (TCG) perfetto no emite slices UI/RT de la app →
+  las métricas hacen `Assume` skip honesto (corren en dispositivo
+  real); fallback `am start -W` mide cold launch real:
+  **465/436/443ms** (3 réplicas, Pixel_7 API35, 2026-10-03).
 - **§5.8 delegado de layout por subárbol: implementado** (ADR-0122,
   2026-10-03) — `layout` StyleKey marca el nodo por `update-style`
   (JsThread-confined); Yoga 3.2.1 prohíbe measure func con hijos, así

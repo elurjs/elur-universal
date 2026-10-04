@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- API 30+: sin visibilidad declarada, el runner no resuelve el
+         launcher intent del paquete objetivo (startActivityAndWait no
+         lanza nada → "no UI/RT slices"). -->
+    <queries>
+        <package android:name="com.elur.universal" />
+        <package android:name="com.elur.universal.dev" />
+    </queries>
+</manifest>

@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -77,7 +78,12 @@ public:
       bytes.push_back(static_cast<uint8_t>((u >> (i * 8)) & 0xff));
     }
   }
+  // >0xffff no cabe en el prefijo u16: fail-fast (truncar
+  // desincronizaría el frame) — espejo del guard de format.ts.
   void str16(const std::string &s) {
+    if (s.size() > 0xffff) {
+      throw std::overflow_error("str16 overflow");
+    }
     u16(static_cast<uint32_t>(s.size()));
     bytes.insert(bytes.end(), s.begin(), s.end());
   }

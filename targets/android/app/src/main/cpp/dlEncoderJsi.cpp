@@ -65,6 +65,10 @@ static void navStateJsi(jsi::Runtime &rt, const jsi::Object &op, DLBuf &w) {
     arr = stack.asObject(rt).asArray(rt);
     n = arr.size(rt);
   }
+  // >0xff no cabe en el prefijo u8: fail-fast (espejo de format.ts).
+  if (n > 0xff) {
+    throw std::overflow_error("navState stack overflow");
+  }
   w.u8(static_cast<uint8_t>(n));
   for (size_t i = 0; i < n; i++) {
     auto e = arr.getValueAtIndex(rt, i);
