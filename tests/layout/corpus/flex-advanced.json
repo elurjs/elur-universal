@@ -430,6 +430,115 @@
           20
         ]
       }
+    },
+    {
+      "name": "aspect-ratio-clamped-by-min-width",
+      "root": {
+        "w": 100,
+        "h": 100
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {}
+        },
+        {
+          "id": "leaf",
+          "parent": "root",
+          "style": {
+            "height": 30,
+            "minWidth": 70,
+            "aspectRatio": 2
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "leaf": [
+          0,
+          0,
+          70,
+          30
+        ]
+      }
+    },
+    {
+      "name": "aspect-ratio-explicit-dim-beats-clamp",
+      "root": {
+        "w": 100,
+        "h": 100
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {}
+        },
+        {
+          "id": "leaf",
+          "parent": "root",
+          "style": {
+            "height": 40,
+            "maxWidth": 30,
+            "aspectRatio": 2
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "leaf": [
+          0,
+          0,
+          30,
+          40
+        ]
+      }
+    },
+    {
+      "name": "aspect-ratio-min-and-max-window",
+      "root": {
+        "w": 100,
+        "h": 100
+      },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {}
+        },
+        {
+          "id": "leaf",
+          "parent": "root",
+          "style": {
+            "height": 50,
+            "minWidth": 20,
+            "maxWidth": 60,
+            "aspectRatio": 2
+          }
+        }
+      ],
+      "expect": {
+        "root": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "leaf": [
+          0,
+          0,
+          60,
+          50
+        ]
+      }
     }
   ]
 }

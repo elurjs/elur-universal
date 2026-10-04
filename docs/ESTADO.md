@@ -256,6 +256,14 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   referencia (greedy por columna, `columns`/`gap`) verificado
   on-device — columnas 487px+gap21, box auto=col más alta. 3/3 JVM +
   14/14 paridad + 28/28 test-ir.
+- **§5.4 layout fuera de L1: cerrado honesto** (2026-10-03) —
+  `GridDelegate` built-in (columns uniformes, fila al máximo)
+  certifica que el mecanismo ADR-0122 generaliza: on-device 3 cols
+  ×321px, filas a máx de hijas (y=173), 4/4 JVM. `aspectRatio`×
+  min/max certificado en corpus 31/31 (main explícito manda; cross
+  deriva por ratio y clampa por dim sin back-prop). **sticky**
+  diferido — exige posición de scroll en layout; **inline**
+  excluido — motor de texto, no modelo de cajas.
 - **R7.7 energía: cerrado** — medida real unplugged 2026-09-28
   (fuel gauge, adb WiFi, Xiaomi charoite, 2 sesiones × réplicas):
   ventana 180s estable — workload fling sostenido 7.3µAh/min

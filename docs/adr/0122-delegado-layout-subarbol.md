@@ -77,11 +77,13 @@ JS (fases A/B) — `ConcurrentHashMap` + `CopyOnWriteArrayList`
 
 ## Consecuencias
 
-- **Cubierto**: mecanismo completo + `masonry` de referencia (greedy
-  por columna más baja, `columns`/`gap` por `layoutParams`), dims auto
-  desde el delegado, hijos dinámicos, custom anidado (el padre da el
-  rect; el hijo posiciona los suyos), toggle `layout` on/off por signal
-  (null → str vacío → flag off — los encoders emiten `""` para null y
+- **Cubierto**: mecanismo completo + `masonry` y `grid` built-in de
+  referencia (masonry = greedy por columna más baja; grid = columnas
+  uniformes con fila al máximo de sus hijas — ambos leen
+  `columns`/`gap` por `layoutParams`), dims auto desde el delegado,
+  hijos dinámicos, custom anidado (el padre da el rect; el hijo
+  posiciona los suyos), toggle `layout` on/off por signal (null → str
+  vacío → flag off — los encoders emiten `""` para null y
   `applyStyleProp` lo trata como ausente universal).
 - Los hijos del nodo delegado consumen una pasada de flex "en vano"
   (sus rects se sustituyen) — precio del invariante de Yoga; el coste
@@ -98,9 +100,9 @@ JS (fases A/B) — `ConcurrentHashMap` + `CopyOnWriteArrayList`
 - El delegado mide sus hijos en cada pasada (fase A + fase B) — el
   reference impl no cachea entre fases; un delegado con cache propio
   puede evitarlo.
-- `ElurCustomLayoutTest` (JVM, 3 casos) verifica el math greedy; la
-  paridad `strict-mode` cubre el vocabulario; la verificación end-to-end
-  es on-device (ver abajo).
+- `ElurCustomLayoutTest` (JVM, 4 casos) verifica el math de ambos
+  delegados; la paridad `strict-mode` cubre el vocabulario; la
+  verificación end-to-end es on-device (ver abajo).
 
 ## Verificación (2026-10-03, Pixel_7 API 35, ρ=2.625, examples/masonry)
 
@@ -110,8 +112,13 @@ JS (fases A/B) — `ConcurrentHashMap` + `CopyOnWriteArrayList`
   gap 21px — m1/m4/m5 en col 0 (y=0/179/318), m2/m3/m6 en col 1
   (x=508, y=0/100/357); tail a y=557 justo bajo el box. Greedy
   verificado item a item contra el algoritmo.
-- `ElurCustomLayoutTest`: 3/3 — asignación greedy, altura del box,
-  defaults `columns=2`/`gap=0` y `columns=1`.
+- `GridDelegate` on-device (mismo run, sección grid del ejemplo):
+  3 cols × 321px + gap 16px sobre `columns=3, gap=6`; fila 0 a
+  `max(h)=158px`, fila 1 en y=173 (=158+16) con 2 celdas; box
+  `h=304px`; tail2 a y=956 justo debajo.
+- `ElurCustomLayoutTest`: 4/4 — asignación greedy masonry, altura del
+  box, defaults `columns=2`/`gap=0` y `columns=1`; grid posiciona por
+  celda con fila al máximo.
 - Paridad `strict-mode`: 14/14 — `layout`/`layoutParams` pasan
   strictStyles/strictProps sin warnings.
 - `test-ir`: 28/28 — `layout` es StyleKey válido, `layoutParams`

@@ -68,6 +68,7 @@ object ElurCustomLayout {
 
     init {
         register("masonry", MasonryDelegate)
+        register("grid", GridDelegate)
     }
 }
 
@@ -123,6 +124,61 @@ object MasonryDelegate : ElurCustomLayout.Delegate {
             flat[o++] = p.rects[i + 2]
             flat[o++] = p.colW.toInt()
             flat[o++] = p.rects[i + 3]
+        }
+        return flat
+    }
+}
+
+/**
+ * Grid uniforme de referencia (§5.4): `columns` celdas de ancho igual repartiendo `gap`, cada hijo
+ * en la celda `i/columns, i%columns`; la fila mide al hijo más alto. Sin spanning ni template-areas
+ * — el grid completo queda para un delegado de módulo (mismo contrato).
+ */
+object GridDelegate : ElurCustomLayout.Delegate {
+
+    private class Pass(
+            val colW: Float,
+            val rowHeights: FloatArray,
+            val childHeights: IntArray,
+            val gap: Float,
+            val cols: Int
+    )
+
+    private fun run(node: ElurCustomLayout.Ctx, availW: Float): Pass {
+        val cols = max(1, node.params?.optInt("columns", 2) ?: 2)
+        val gap = node.px(node.params?.opt("gap"))
+        val colW = ((availW - gap * (cols - 1)) / cols).coerceAtLeast(0f)
+        val rows = (node.children.size + cols - 1) / cols
+        val rowH = FloatArray(rows)
+        val childH = IntArray(node.children.size)
+        node.children.forEachIndexed { i, cid ->
+            val m = node.measureChild(cid, colW) ?: intArrayOf(0, 0)
+            childH[i] = m[1]
+            val r = i / cols
+            if (m[1] > rowH[r]) rowH[r] = m[1].toFloat()
+        }
+        return Pass(colW, rowH, childH, gap, cols)
+    }
+
+    override fun measure(node: ElurCustomLayout.Ctx, availW: Float, availH: Float): IntArray {
+        val p = run(node, availW)
+        var total = 0f
+        p.rowHeights.forEachIndexed { r, rh -> total += rh + (if (r > 0) p.gap else 0f) }
+        return intArrayOf(availW.toInt(), total.toInt())
+    }
+
+    override fun layout(node: ElurCustomLayout.Ctx, w: Float, h: Float): IntArray {
+        val p = run(node, w)
+        val tops = FloatArray(p.rowHeights.size)
+        for (r in 1 until p.rowHeights.size) tops[r] = tops[r - 1] + p.rowHeights[r - 1] + p.gap
+        val flat = IntArray(node.children.size * 5)
+        var o = 0
+        node.children.forEachIndexed { i, cid ->
+            flat[o++] = cid
+            flat[o++] = ((i % p.cols) * (p.colW + p.gap)).toInt()
+            flat[o++] = tops[i / p.cols].toInt()
+            flat[o++] = p.colW.toInt()
+            flat[o++] = p.childHeights[i]
         }
         return flat
     }

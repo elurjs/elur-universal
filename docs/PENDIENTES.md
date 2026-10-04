@@ -160,8 +160,21 @@ reporte nuevo:
   aspect-ratio — 28/28 oráculo. On-device (emulator-5554, 2026-10-02):
   RTL+logical padding, contents con hijas dibujadas (121×431), static
   vs relative, baselineNode→67.0, aspectRatio 105×53 y 26×53.
-- [ ] Layout fuera de L1: grid, sticky, inline, aspectRatio×min/max —
-  sin certificar en el corpus.
+- [x] Layout fuera de L1 — certificación honesta (2026-10-03):
+  - **grid**: `GridDelegate` built-in sobre el mecanismo ADR-0122
+    (`columns`/`gap` en `layoutParams`; fila al máximo de sus hijos).
+    JVM test + on-device emulator-5554: 3 cols × 321px + gap 16px,
+    fila 1 en y=173 (=max60dp+gap), tail bajo el box. Prueba que el
+    mecanismo de delegados generaliza, no solo masonry.
+  - **aspectRatio×min/max**: corpus flex-advanced 31/31 — regla Yoga
+    3.2.1 verificada: el main axis explícito es base; el cross deriva
+    por ratio y luego se clampea por dim SIN back-propagación al main
+    (w=100 h=30 ratio2 minW=70 → h=30, w=70).
+  - **sticky**: diferido — requiere posición de scroll en layout
+    (el árbol Yoga no la conoce hoy; exige canal scroll→layout nuevo).
+  - **inline**: excluido del modelo de cajas — requiere motor de
+    texto con line-breaking (Skia/Paragraph o TextLayout), no es
+    extensión de Yoga.
 - [x] a11y (ADR-0117, SEMANTICS_VERSION 2): `checked`/`selected`/
   `disabled`/`hint`/`focused`/`focusable` viajan por update-semantics y
   materializan widget+nodeInfo; foco tolerante al orden de ops. 14/14

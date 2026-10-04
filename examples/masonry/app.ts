@@ -18,6 +18,15 @@ export function createApp(): UIResult {
                 <view id="m6" style=${{ height: 40, backgroundColor: "#3ac" }} />
             </column>
             <view id="tail" style=${{ height: 20, backgroundColor: "#999" }} />
+            <column id="gridwall" style=${{ layout: "grid", marginTop: 16 }}
+                    layoutParams=${{ columns: 3, gap: 6 }}>
+                <view id="c1" style=${{ height: 40, backgroundColor: "#e41" }} />
+                <view id="c2" style=${{ height: 60, backgroundColor: "#4a4" }} />
+                <view id="c3" style=${{ height: 30, backgroundColor: "#36f" }} />
+                <view id="c4" style=${{ height: 50, backgroundColor: "#f80" }} />
+                <view id="c5" style=${{ height: 45, backgroundColor: "#a3c" }} />
+            </column>
+            <view id="tail2" style=${{ height: 20, backgroundColor: "#444" }} />
         </column>
     `;
 }
