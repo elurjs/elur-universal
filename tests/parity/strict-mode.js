@@ -123,6 +123,35 @@ try {
     }
     assert(loose !== null && loose.changedProps.cualquierCosa === 1, "sin strict la prop pasa");
     assert(looseEv !== null && looseEv.event === "eventoRaro", "sin strict el evento emite");
+
+    // --- ADR-0122: delegado de layout — `layout` StyleKey + `layoutParams` portable ---
+    ops = [];
+    createReconciler({
+        strictStyles: true,
+        strictProps: true,
+        ir: {
+            irVersion: 9,
+            root: {
+                id: "w", type: "column",
+                style: { layout: "masonry" },
+                props: { layoutParams: { columns: 2, gap: 8 } },
+            },
+            handlers: {},
+        },
+        signals: {},
+        emit: function (op) { ops.push(op); },
+    });
+    var wStyle = null;
+    var wProps = null;
+    for (var p = 0; p < ops.length; p++) {
+        if (ops[p].op === "update-style") wStyle = ops[p];
+        if (ops[p].op === "update-props") wProps = ops[p];
+    }
+    assert(wStyle !== null && wStyle.style.layout === "masonry", "layout pasa strictStyles");
+    assert(wProps !== null && wProps.changedProps.layoutParams.columns === 2,
+        "layoutParams pasa strictProps");
+    var wLayout = warns.filter(function (w) { return w.indexOf("layout") >= 0; });
+    assert(wLayout.length === 0, "sin warnings para el vocabulario ADR-0122");
 } finally {
     console.warn = origWarn;
 }

@@ -56,6 +56,15 @@ void yogaRowStyleReset(int treeId, int key, const std::string &name);
 jintArray yogaRowLayout(JNIEnv *env, int treeId, float wPx);
 void yogaRowFree(int treeId);
 
+// ADR-0122: delegado de layout por subárbol. `layout` prop marca el
+// nodo (los hijos siguen adjuntos — Yoga 3.2.1 prohíbe measure func en
+// nodos con hijos): post-pasada, ElurRenderer.customMeasure fija las
+// dims auto (SetWidth/Height + recálculo) y customLayout aporta los
+// rects de hijos → g_customRects. yogaMeasureChild corre
+// CalculateLayout del subárbol de un hijo al ancho que el delegado da.
+void yogaSetCustomLayout(int id, bool on);
+bool yogaMeasureChild(int id, float wPx, float hPx, float out[2]);
+
 // Nodos vivos del árbol (g_nodes.size()) — métrica de registro real.
 // SOLO llamarlo en el JsThread: g_nodes no tiene sincronización, una
 // lectura concurrente desde main es data race (V13/ADR-0111).

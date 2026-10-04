@@ -913,6 +913,62 @@ class ElurRenderer(
         return if (b > 0) b.toFloat() else h
     }
 
+    // ── ADR-0122: delegados de layout por subárbol ─────────────────────
+
+    /**
+     * id → nombre del delegado (prop `layout`); null/ausente = flex Yoga normal. ConcurrentHashMap:
+     * escrito en main (applyStyleOnView), leído en el hilo de layout JS (customCtx dentro de
+     * CalculateLayout).
+     */
+    private val customLayoutNodes = java.util.concurrent.ConcurrentHashMap<Int, String>()
+
+    /** id → params del delegado (prop `layoutParams`, JSON con números en unidades lógicas). */
+    private val customLayoutParams = java.util.concurrent.ConcurrentHashMap<Int, JSONObject>()
+
+    /**
+     * parentId → hijos en orden de insert — el delegado los recorre en ese orden.
+     * CopyOnWriteArrayList: muta en main (insert/remove/move), itera en el hilo de layout —
+     * snapshot consistente sin locks.
+     */
+    private val childOrder =
+            java.util.concurrent.ConcurrentHashMap<
+                    Int, java.util.concurrent.CopyOnWriteArrayList<Int>>()
+
+    private fun customCtx(id: Int): ElurCustomLayout.Ctx? {
+        val name = customLayoutNodes[id] ?: return null
+        return ElurCustomLayout.Ctx(
+                id,
+                name,
+                customLayoutParams[id],
+                childOrder[id] ?: emptyList(),
+                container.context.resources.displayMetrics.density
+        )
+    }
+
+    /**
+     * JNI desde yogaLayoutIfDirty (hilo de layout, post-pasada): tamaño deseado de la caja en px —
+     * el delegado mide a sus hijos por measureChild (CalculateLayout standalone del subárbol). Solo
+     * las dims cuyo estilo es auto adoptan el resultado (ver ADR-0122).
+     */
+    @Suppress("unused")
+    fun customMeasure(id: Int, w: Float, h: Float): Long {
+        val ctx = customCtx(id) ?: return 0L
+        val d = ElurCustomLayout.delegate(ctx.name) ?: return 0L
+        val wh = d.measure(ctx, w, h)
+        return (wh[0].toLong() shl 32) or (wh[1].toLong() and 0xffffffffL)
+    }
+
+    /**
+     * JNI desde yogaLayoutIfDirty (hilo de layout, tras CalculateLayout): rects delegados en px
+     * `[childId, l, t, w, h]*` relativos al nodo — emitLayout los usa en vez de los de Yoga.
+     */
+    @Suppress("unused")
+    fun customLayout(id: Int, w: Float, h: Float): IntArray? {
+        val ctx = customCtx(id) ?: return null
+        val d = ElurCustomLayout.delegate(ctx.name) ?: return null
+        return d.layout(ctx, w, h)
+    }
+
     @Keep
     fun applyDisplayList(json: String) {
         Log.i("ElurRenderer", "[applyDisplayList] queued: $json")
@@ -2144,6 +2200,14 @@ class ElurRenderer(
                 "animate-exit" ->
                         // ADR-0023: spec guardada — corre en deleteNode.
                         (value as? org.json.JSONObject)?.let { exitSpecs[id] = it }
+                // ADR-0122: params del delegado de layout (el flag
+                // `layout` viaja por update-style — el árbol C++ es
+                // JsThread-confined y las props aplican en main).
+                "layoutParams" ->
+                        if (views.containsKey(id)) {
+                            if (value is org.json.JSONObject) customLayoutParams[id] = value
+                            else customLayoutParams.remove(id)
+                        }
             }
         }
     }
@@ -2265,6 +2329,29 @@ class ElurRenderer(
         merged.putAll(style)
         for ((key, value) in style) {
             when (key) {
+                // ADR-0122: `layout` nombra el delegado — el flag nativo
+                // lo pone yogaSetStyle (canal JS); aquí solo se anota el
+                // nombre para resolver el delegate en customMeasure.
+                // transformKey>0 = nodo real (los pseudo-ids de fila no
+                // son delegables).
+                "layout" -> {
+                    if (transformKey > 0) {
+                        val name = value?.toString()?.takeIf { it.isNotEmpty() }
+                        // Delegado desconocido = la marca nativa queda pero
+                        // customCtx falla → el nodo sigue con flex normal
+                        // (degradación graceful, no 0×0).
+                        if (name != null && ElurCustomLayout.delegate(name) != null) {
+                            customLayoutNodes[transformKey] = name
+                            // El flag C++ se activa en el pase anterior a
+                            // este registro (update-style se espeja nativo
+                            // antes de aplicar en main) — sin re-dirty el
+                            // delegado no corre hasta el próximo op.
+                            requestRemeasure(intArrayOf(transformKey))
+                        } else {
+                            customLayoutNodes.remove(transformKey)
+                        }
+                    }
+                }
                 "backgroundColor" -> {
                     applyBackground(view, merged)
                 }
@@ -2496,6 +2583,10 @@ class ElurRenderer(
         } else {
             group.addView(child, minOf(index, group.childCount))
         }
+        // ADR-0122: orden de hijos para el delegado de layout — sigue
+        // al árbol de Views (los absorbidos por button no entran).
+        val order = childOrder.getOrPut(parentId) { java.util.concurrent.CopyOnWriteArrayList() }
+        order.add(minOf(index, order.size), childId)
     }
 
     /**
@@ -3259,6 +3350,11 @@ class ElurRenderer(
         scrollSettle.remove(id)?.let { mainHandler.removeCallbacks(it) }
         textTransforms.remove(id)
         styleStates.remove(id)
+        // ADR-0122: estado del delegado de layout del nodo muerto.
+        customLayoutNodes.remove(id)
+        customLayoutParams.remove(id)
+        childOrder.remove(id)
+        childOrder.values.forEach { it.remove(id) }
         absorbedByButton.remove(id)
         absorbedByButton.entries.removeAll { it.value == id }
         pendingZero.remove(id)
@@ -3351,6 +3447,7 @@ class ElurRenderer(
             requestRemeasure(intArrayOf(parentId))
             return
         }
+        childOrder[parentId]?.remove(childId)
 
         if (parent is ViewGroup && child != null) {
             // ADR-0023: un hijo con exit-spec pasa al ViewOverlay del
@@ -3406,6 +3503,10 @@ class ElurRenderer(
         val parent = views[parentId]
         val child = views[childId]
 
+        childOrder[parentId]?.let { order ->
+            order.remove(childId)
+            order.add(minOf(index, order.size), childId)
+        }
         // View tree: remove and re-add at new index
         if (parent is ViewGroup && child != null) {
             parent.removeView(child)

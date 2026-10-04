@@ -259,6 +259,10 @@ static void yogaObserveOpJsi(jsi::Runtime &rt, const jsi::Object &op) {
         yogaSetStyle(id, key, val.asNumber(), "", true);
       } else if (val.isString()) {
         yogaSetStyle(id, key, 0, val.asString(rt).utf8(rt), false);
+      } else if (val.isNull() || val.isUndefined()) {
+        // ADR-0122: null/undefined = valor ausente — str vacío: `layout`
+        // lo toma como off, el resto no-op.
+        yogaSetStyle(id, key, 0, "", false);
       }
     }
   } else if (kind == "batch-update") {

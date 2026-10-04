@@ -247,6 +247,15 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
 
 ## Cierres recientes
 
+- **§5.8 delegado de layout por subárbol: implementado** (ADR-0122,
+  2026-10-03) — `layout` StyleKey marca el nodo por `update-style`
+  (JsThread-confined); Yoga 3.2.1 prohíbe measure func con hijos, así
+  que el delegado corre post-pasada: `customMeasure` fija dims auto y
+  `customLayout` sustituye rects de hijos directos. `layoutParams`
+  prop portable (web: `approx`, ignorada explícita). `masonry` de
+  referencia (greedy por columna, `columns`/`gap`) verificado
+  on-device — columnas 487px+gap21, box auto=col más alta. 3/3 JVM +
+  14/14 paridad + 28/28 test-ir.
 - **R7.7 energía: cerrado** — medida real unplugged 2026-09-28
   (fuel gauge, adb WiFi, Xiaomi charoite, 2 sesiones × réplicas):
   ventana 180s estable — workload fling sostenido 7.3µAh/min

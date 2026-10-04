@@ -1023,6 +1023,9 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                         }
                     } else if (key === "shell") {
                         materializeShell(el, value as { kind?: string; tabs?: Array<{ id: string; label: string }> }, handlers);
+                    } else if (key === "layoutParams") {
+                        // ADR-0122: sin delegados de layout en web —
+                        // capability `approx`: recibida e ignorada, no expando.
                     } else if (key === "placeholder") {
                         (el as HTMLInputElement).placeholder = String(value);
                     } else if (key === "value") {

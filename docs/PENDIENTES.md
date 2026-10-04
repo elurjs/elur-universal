@@ -169,8 +169,15 @@ reporte nuevo:
 - [ ] Skia renderer propio — `custom` = 100% Skia no existe; sin él no
   hay `custom` real ni D2 desktop. Gate de 10 condiciones (§7.1 v4.1).
 - [ ] PoC Taffy (CSS Grid nativo) — confirmada, fuera del framework.
-- [ ] Delegado de layout por subárbol (masonry/flow) — hueco: Yoga solo
-  mide hojas.
+- [x] Delegado de layout por subárbol (ADR-0122): `layout` StyleKey
+  marca el nodo (canal update-style — el árbol es JsThread-confined);
+  Yoga 3.2.1 prohíbe measure func con hijos, así que el delegado corre
+  post-pasada: `customMeasure` fija dims auto (SetWidth/Height+recalc)
+  y `customLayout` sustituye rects de hijos vía `g_customRects`.
+  `layoutParams` prop portable (web la ignora). `masonry` de referencia
+  (greedy por columna) verificado on-device — greedy item a item, box
+  auto=columna más alta, tail bajo el box; 3/3 tests JVM + 14/14
+  paridad + 28/28 test-ir.
 - [x] `PrecomputedText` fuera del hilo UI (ADR-0116): las hojas
   TextView/Button se miden en el hilo JS con PrecomputedTextCompat +
   StaticLayout; EditText/imagen/controles quedan en el latch. On-device:

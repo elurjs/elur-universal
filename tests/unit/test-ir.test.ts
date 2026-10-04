@@ -448,3 +448,55 @@ describe("Vocabulario Yoga 3.2.1 (ADR-0118)", () => {
         expect(warns).toHaveLength(0);
     });
 });
+
+// ADR-0122 / §5.8 — delegado de layout por subárbol: `layout` es StyleKey
+// (viaja por update-style — el árbol Yoga es JsThread-confined), su valor
+// es el nombre del delegado, `layoutParams` es prop portable opaca.
+describe("Delegado de layout por subárbol (ADR-0122)", () => {
+    it("`layout` es StyleKey válido y acepta nombre de delegado o null", async () => {
+        const { validateStyleValue } = await import("../../src/ir/schema");
+        expect(STRICT_FLEXBOX_KEYS.has("layout")).toBe(true);
+        expect(validateStyleValue("layout", "masonry")).toBe(true);
+        expect(validateStyleValue("layout", "acme.flow")).toBe(true);
+        expect(validateStyleValue("layout", null)).toBe(true); // reset → caja opaca off
+        expect(validateStyleValue("layout", 3)).toBe(false);
+    });
+
+    it("`layoutParams` es prop portable (web la ignora explícitamente)", async () => {
+        const { isPortableProp, PROPS_CAPABILITY } = await import("../../src/ir/schema");
+        expect(isPortableProp("layoutParams")).toBe(true);
+        expect(PROPS_CAPABILITY["layoutParams"].android).toBe("exact");
+        expect(PROPS_CAPABILITY["layoutParams"].web).toBe("approx");
+    });
+
+    it("update-style/update-props estrictos emiten el contrato completo", async () => {
+        const { createReconciler } = await import("../../src/reconciler/reconciler");
+        const ops: { op: string; style?: Record<string, unknown>; changedProps?: Record<string, unknown> }[] = [];
+        const warns: string[] = [];
+        const origWarn = console.warn;
+        console.warn = (m: string) => warns.push(m);
+        try {
+            createReconciler({
+                strictStyles: true,
+                strictProps: true,
+                ir: {
+                    irVersion: IR_VERSION,
+                    root: {
+                        id: "root", type: "column",
+                        style: { layout: "masonry" } as never,
+                        props: { layoutParams: { columns: 3, gap: 8 } },
+                    },
+                    handlers: {},
+                },
+                signals: {},
+                emit: (op) => ops.push(op as never),
+            });
+        } finally {
+            console.warn = origWarn;
+        }
+        expect(ops.find((op) => op.op === "update-style")?.style).toEqual({ layout: "masonry" });
+        const props = ops.find((op) => op.op === "update-props")?.changedProps;
+        expect(props?.layoutParams).toEqual({ columns: 3, gap: 8 });
+        expect(warns).toHaveLength(0);
+    });
+});

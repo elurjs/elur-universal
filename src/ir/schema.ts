@@ -248,6 +248,11 @@ export type StyleKey =
     | "inset" | "insetInlineStart" | "insetInlineEnd"
     | "insetBlockStart" | "insetBlockEnd"
     | "display" | "overflow"
+    // ADR-0122: delegado de layout por subárbol — un delegado
+    // registrado (masonry built-in, módulos nativos) fija las dims auto
+    // del nodo y sustituye los rects flex de sus hijos directos. Sus
+    // parámetros viajan por la prop `layoutParams` (update-props).
+    | "layout"
     // Texto y color
     | "color" | "backgroundColor" | "fontSize" | "fontWeight" | "lineHeight"
     | "fontFamily" | "fontStyle" | "textTransform" | "textAlign"
@@ -379,6 +384,7 @@ const NUM_ONLY = new Set([
 ]);
 const STRING_FREE = new Set([
     "fontFamily", "boxShadow", "color", "backgroundColor", "borderColor",
+    "layout",
 ]);
 const ENUMS: Record<string, ReadonlySet<string>> = {
     // Intersección portátil — Yoga solo mapea row/column (los reverse no
@@ -450,7 +456,7 @@ export const STRICT_FLEXBOX_KEYS: ReadonlySet<string> = new Set<string>([
     "position", "top", "right", "bottom", "left", "zIndex",
     "inset", "insetInlineStart", "insetInlineEnd",
     "insetBlockStart", "insetBlockEnd",
-    "display", "overflow",
+    "display", "overflow", "layout",
     "color", "backgroundColor", "fontSize", "fontWeight", "lineHeight",
     "fontFamily", "fontStyle", "textTransform", "textAlign",
     "textDecoration", "letterSpacing",
@@ -533,6 +539,12 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     "activeTab": {
         web: "approx", android: "exact",
         note: "shell tabs: android selecciona el item del BNV; web marca aria-current",
+    },
+    // ADR-0122: parámetros del delegado de layout (`layout:` style) —
+    // passthrough opaco al backend; cada target decide el objeto.
+    "layoutParams": {
+        web: "approx", android: "exact",
+        note: "web: recibida e ignorada explícitamente (sin delegados aún); android: objeto al delegado (masonry: columns/gap)",
     },
 };
 

@@ -320,6 +320,10 @@ static void yogaObserveOpQjs(JSContext *ctx, JSValueConst op) {
             const char *vs = JS_ToCString(ctx, val);
             yogaSetStyle(id, ks ? ks : "", 0, vs ? vs : "", false);
             JS_FreeCString(ctx, vs);
+          } else if (JS_IsNull(val) || JS_IsUndefined(val)) {
+            // ADR-0122: null/undefined = valor ausente — viaja como str
+            // vacío: `layout` lo toma como off, el resto no-op.
+            yogaSetStyle(id, ks ? ks : "", 0, "", false);
           }
           JS_FreeValue(ctx, val);
           JS_FreeCString(ctx, ks);
