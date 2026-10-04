@@ -4,7 +4,12 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-01 (grupos 2–4 del plan nativo
+Última actualización: 2026-10-04 (verificación en dispositivo físico
+Xiaomi charoite 25100RA69G API 36 — instrumentación 6/6: ATF,
+UIAutomator, update-semantics end-to-end, composition IME con
+InputConnection real; TCK 28/28 + módulos 16/16 on-device; Macrobenchmark
+con traces perfetto válidos — cold ~971ms, warm ~350ms). Anterior:
+2026-10-01 (grupos 2–4 del plan nativo
 implementados: CESM `mode:"ring"` end-to-end NATIVE_ABI 6 (ADR-0105);
 observabilidad de módulos — traza acotada + `elur debug` + codec
 binario `elur.binary-codec` sobre ring CESM + `elur dev --json`

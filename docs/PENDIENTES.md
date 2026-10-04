@@ -68,11 +68,24 @@ El TCK de plataforma (`docs/benchmarks/tck-platform-2026-09-25/`) es anterior
 a DL_ABI 9 / ring / codec / composition. Correr on-device y archivar el
 reporte nuevo:
 
-- [ ] Ring CESM vía JNI en device (hoy: 24 tests host x86 + qjs).
-- [ ] `update-semantics` ABI 9 end-to-end (TalkBack se verificó antes
-  del cambio a op dedicada — re-verificar `role`/`live`/`label`).
-- [ ] Protocolo `composition` con IME real en device (evento + deferral
-  de `value`/`selection`).
+- [x] Ring CESM vía JNI en device (hoy: 24 tests host x86 + qjs) —
+  verificado 2026-10-04 en físico (Xiaomi charoite API 36):
+  `TCK-END passed=16` incluye "codec binario: echo viajó por {$bin}
+  marker" — los args viajan por el ring `tck.bin` (CesmIo →
+  `cesmRing*ByName` JNI → Ring.h).
+- [x] `update-semantics` ABI 9 end-to-end — verificado 2026-10-04 en
+  físico: TCK sesión `passed=28` (T4: abi vigente, opcode 24 en
+  stream, v2 materializa on-device) + `ElurSemanticsTest` (probe
+  `examples/a11ysem`): label→contentDescription, role→extra
+  `AccessibilityNodeInfo.roleDescription`, live→accessibilityLiveRegion,
+  checked/selected/disabled/hint/accessible=false materializados en el
+  nodeInfo real.
+- [x] Protocolo `composition` con IME real en device — verificado
+  2026-10-04 en físico: `ElurImeTest` (probe `examples/imecomp`)
+  conduce un InputConnection real — `setComposingText` abre tramo
+  SPAN_COMPOSING → el eco `value` programático se DIFIERE (el tramo
+  provisional no se pisa), las fases start/update/end llegan al JS y
+  `commitText` aplica el valor diferido.
 - [x] Codec binario `elur.binary-codec` en device → verificado
   2026-10-02: `tckModuleDef` declara `binaryCodec` (región `tck.bin`);
   `TCK-END passed=16` on-device incluye el check "$bin marker" — args y
