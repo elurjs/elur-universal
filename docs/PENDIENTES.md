@@ -230,11 +230,16 @@ reporte nuevo:
   detectó overflow silencioso en `str16`/navState → fail-fast en los
   3 encoders), axe-core (vitest+jsdom sobre el backend web: pantalla
   a11y completa 0 violaciones, pantalla rota detecta `image-alt`),
-  androidx.test on-device (`connectedDebugAndroidTest` 4/4:
-  UIAutomator cold-launch + ATF vía `AccessibilityChecks` sobre la
-  jerarquía real), Macrobenchmark (módulo `:benchmark`, `profileable`
-  en manifest; en TCG las métricas perfetto hacen `Assume` skip —
-  fallback `am start -W` mide cold 465/436/443ms).
+  androidx.test on-device (`connectedDebugAndroidTest` 4/4 tanto en
+  emulador como en físico — Xiaomi charoite API 36: UIAutomator
+  cold-launch + ATF vía `AccessibilityChecks` sobre la jerarquía
+  real), Macrobenchmark (módulo `:benchmark`, `profileable` en
+  manifest; métricas `StartupTimingMetric` en `Assume` skip donde el
+  entorno no emite los slices requeridos — TCG sin UI/RT, MIUI sin
+  `launching` de system_server; los traces son válidos:
+  `android_startups` extrae cold 991/966/955ms y warm 402/350/274ms
+  en físico; fallback `am start -W`: 762/766/767ms físico,
+  465/436/443ms emulador).
 - [x] Destino del router legacy de `@elurjs/core` — resuelto por
   ADR-0091: el router de core pertenece a otra superficie (SPA web),
   nada en universal lo importa; no aplica retirada dentro de este repo.

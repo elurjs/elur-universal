@@ -31,6 +31,11 @@ android {
         // producción correr sobre build release en dispositivo físico.
         testInstrumentationRunnerArguments["androidx.benchmark.suppressErrors"] =
             "EMULATOR,DEBUGGABLE"
+        // MIUI no entrega broadcasts a apps force-stopped (stock sí), así que
+        // el DROP_SHADER_CACHE de profileinstaller resulta en 0. El drop sigue
+        // intentándose y funciona en AOSP; en MIUI degrada a warning.
+        testInstrumentationRunnerArguments["androidx.benchmark.dropShaders.throwOnFailure"] =
+            "false"
     }
 
     targetProjectPath = ":app"
@@ -40,5 +45,5 @@ android {
 dependencies {
     implementation("androidx.test.ext:junit:1.2.1")
     implementation("androidx.test.uiautomator:uiautomator:2.3.0")
-    implementation("androidx.benchmark:benchmark-macro-junit4:1.3.4")
+    implementation("androidx.benchmark:benchmark-macro-junit4:1.5.0")
 }

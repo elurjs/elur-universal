@@ -265,11 +265,18 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   jerarquía real en cada check) + UIAutomator (cold launch fuera de
   proceso) — `connectedDebugAndroidTest` 4/4 en emulador.
   **Macrobenchmark**: módulo `:benchmark` (`com.android.test`) con
-  cold/warm `StartupTimingMetric`; `profileable` en el manifest.
-  En este emulador (TCG) perfetto no emite slices UI/RT de la app →
-  las métricas hacen `Assume` skip honesto (corren en dispositivo
-  real); fallback `am start -W` mide cold launch real:
-  **465/436/443ms** (3 réplicas, Pixel_7 API35, 2026-10-03).
+  cold/warm `StartupTimingMetric` (benchmark-macro 1.5.0);
+  `profileable` en el manifest; `dropShaders.throwOnFailure=false`
+  (MIUI no entrega el broadcast de profileinstaller a apps
+  force-stopped — en AOSP sigue intentándose). `StartupTimingMetric`
+  exige slices que no todos los entornos emiten (emulador TCG sin
+  UI/RT; MIUI sin `launching` de system_server) → `Assume` skip
+  honesto. Verificado en dispositivo físico (Xiaomi charoite
+  25100RA69G, API 36, 2026-10-04): traces perfetto válidos por
+  iteración; `android_startups` extrae **cold 991/966/955ms** y
+  **warm 402/350/274ms** (intent→primer frame); fallback `am start
+  -W` mide cold launch real **762/766/767ms**. En emulador Pixel_7
+  API35 el mismo fallback midió 465/436/443ms (2026-10-03).
 - **§5.8 delegado de layout por subárbol: implementado** (ADR-0122,
   2026-10-03) — `layout` StyleKey marca el nodo por `update-style`
   (JsThread-confined); Yoga 3.2.1 prohíbe measure func con hijos, así

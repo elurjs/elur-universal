@@ -51,13 +51,15 @@ class StartupBenchmark {
                                 )
                         }
                 } catch (e: IllegalArgumentException) {
-                        // El emulador TCG no emite slices UI/RT en el
-                        // trace perfetto → la métrica queda vacía. Es
+                        // La métrica exige slices que el entorno puede no
+                        // emitir: emulador TCG sin UI/RT en perfetto, MIUI
+                        // sin el slice `launching` de system_server. Es
                         // limitación del entorno, no de la app: skip
-                        // honesto en vez de fallo (en dispositivo real
-                        // corre completo).
+                        // honesto en vez de fallo. Los traces capturados
+                        // siguen siendo válidos — `android_startups` de
+                        // trace_processor extrae TTID/TTFD de ellos.
                         Assume.assumeNoException(
-                                "perfetto sin slices UI/RT en este entorno",
+                                "perfetto sin slices requeridos por la métrica en este entorno",
                                 e,
                         )
                 }
