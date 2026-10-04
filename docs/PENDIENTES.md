@@ -133,8 +133,15 @@ reporte nuevo:
 
 ## 5. Workstreams abiertos de stack
 
-- [ ] Mini-flex de `ElurListView` — eliminarlo midiendo filas con Yoga
-  (U12 / decisión de stack §1).
+- [x] Mini-flex de `ElurListView` → Yoga por view-holder (ADR-0121):
+  un árbol por holder compartiendo `g_config` (lógico + PSF);
+  `YogaRowScope` posiciona por rects, hojas con `measureLeaf` enrutado
+  a `ElurRowYoga.measureRowNode` (contexto marcado, thread UI),
+  binds de layout parchean el nodo (`null` → reset). Dirección por
+  tipo (`"row"`/`"column"`) igual que el árbol principal — bug
+  encontrado y corregido en verificación. On-device (Pixel_7, 2026-10-03):
+  geometría exacta (gap/align/flexGrow/medida intrínseca), recycling,
+  toggle switch, Coil, 56 fps 600 items. TCK 28/28 ambos engines.
 - [x] `PointScaleFactor` — pipeline migrado a unidades lógicas
   (ADR-0120, `DL_ABI_VERSION` 9→10): viewport ÷density, estilos sin
   escalar, `YGConfigSetPointScaleFactor(ρ)` redondea bordes absolutos

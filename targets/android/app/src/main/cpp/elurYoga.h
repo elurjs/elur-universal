@@ -44,6 +44,18 @@ void yogaSetViewport(float w, float h, float density);
 // ops `layout` al buffer. Devuelve cuántos ops emitió.
 int yogaLayoutIfDirty(DLBuf &out);
 
+// ADR-0121: árboles Yoga de fila para ElurListView — la plantilla se
+// registra al inflar el holder y sus hojas miden la View reciclada real
+// vía ElurRowYoga.measureRowNode. Estilos en unidades lógicas; rects
+// devueltos en px (la conversión vive en C++).
+int yogaRowTreeCreate(JNIEnv *env, jobject rowYoga);
+void yogaRowNode(int treeId, int key, int parentKey, const std::string &type);
+void yogaRowStyle(int treeId, int key, const std::string &name, bool isNum,
+                  double num, const std::string &str);
+void yogaRowStyleReset(int treeId, int key, const std::string &name);
+jintArray yogaRowLayout(JNIEnv *env, int treeId, float wPx);
+void yogaRowFree(int treeId);
+
 // Nodos vivos del árbol (g_nodes.size()) — métrica de registro real.
 // SOLO llamarlo en el JsThread: g_nodes no tiene sincronización, una
 // lectura concurrente desde main es data race (V13/ADR-0111).

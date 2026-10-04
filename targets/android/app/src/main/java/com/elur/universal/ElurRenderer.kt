@@ -3280,6 +3280,8 @@ class ElurRenderer(
             // a una señal sin subs es no-op, pero el detach es gratis.
             deadList.uiScrollReport = null
             deadList.uiBindRow = null
+            // ADR-0121: los árboles Yoga de los holders mueren con la lista.
+            deadList.release()
             imageService.removeViews(deadList.collectImageViews())
         }
         // V11: si el nodo esperaba una imagen, su waiter sale YA — no

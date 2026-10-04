@@ -7,6 +7,7 @@
 #include "elurYoga.h"
 #include "yoga/Yoga.h"
 #include <android/log.h>
+#include <cmath>
 #include <unordered_map>
 #include <vector>
 
@@ -45,6 +46,30 @@ bool g_hasViewport = false;
 // update-text del hijo → dirty del button.
 std::unordered_map<int, int> g_absorbedByButton;
 
+// ── ADR-0121: árboles Yoga de fila (ElurListView) ───────────────────
+// Un árbol por view-holder: la plantilla se registra al inflar y los
+// binds de estilo parchean el mismo nodo. El contexto del nodo marca
+// fila con el bit 62 para que measureLeaf enrute a measureRowNode en
+// vez de al renderer principal.
+constexpr int64_t ROW_CTX_MARK = 1LL << 62;
+
+struct RowTree {
+  YGNodeRef root;
+  std::unordered_map<int, YGNodeRef> nodes;
+};
+std::unordered_map<int, RowTree> g_rowTrees;
+int g_nextRowTreeId = 1;
+jobject g_rowYoga = nullptr; // singleton ElurRowYoga (global ref)
+jmethodID g_rowMeasureMid = nullptr;
+
+int64_t rowCtx(int treeId, int key) {
+  return ROW_CTX_MARK | ((int64_t)(treeId & 0x3fffffff) << 32) | (uint32_t)key;
+}
+
+bool isRowContainer(const std::string &type) {
+  return type == "row" || type == "column" || type == "list";
+}
+
 JNIEnv *getEnv(bool &attached) {
   attached = false;
   JNIEnv *env = nullptr;
@@ -56,17 +81,55 @@ JNIEnv *getEnv(bool &attached) {
   return env;
 }
 
+// Medida de hojas de fila (contexto marcado ROW_CTX_MARK): delega en
+// ElurRowYoga.measureRowNode(treeId, key, w, wMode, h, hMode) — la View
+// reciclada real se mide en el mismo thread que CalculateLayout (UI).
+bool rowMeasure(int64_t ctx, float w, YGMeasureMode wMode, float h,
+                YGMeasureMode hMode, YGSize &out) {
+  if (!g_rowYoga || !g_rowMeasureMid)
+    return false;
+  int treeId = static_cast<int>((ctx >> 32) & 0x3fffffff);
+  int key = static_cast<int>(static_cast<uint32_t>(ctx & 0xffffffff));
+  bool attached;
+  JNIEnv *env = getEnv(attached);
+  jlong packed = env->CallLongMethod(g_rowYoga, g_rowMeasureMid, treeId, key,
+                                     w * g_density, static_cast<jint>(wMode),
+                                     h * g_density, static_cast<jint>(hMode));
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    if (attached)
+      g_jvm->DetachCurrentThread();
+    return false;
+  }
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  out.width =
+      static_cast<float>(static_cast<int32_t>(packed >> 32)) / g_density;
+  out.height = static_cast<float>(static_cast<int32_t>(packed & 0xffffffffLL)) /
+               g_density;
+  return true;
+}
+
 // MeasureFunc de hojas → Kotlin measureNode(id, w, wMode, h, hMode) → long
 // (width<<32 | height en bits de int). Corre en el hilo JS durante
 // calculateLayout — view.measure() no exige UI thread.
 // Yoga 3.x (ADR-0110): el callback recibe YGNodeConstRef.
 YGSize measureLeaf(YGNodeConstRef node, float w, YGMeasureMode wMode, float h,
                    YGMeasureMode hMode) {
+  int64_t ctx =
+      static_cast<int64_t>(reinterpret_cast<intptr_t>(YGNodeGetContext(node)));
+  if (ctx == 0)
+    return {0, 0};
+  // ADR-0121: hojas de árbol de fila — su contexto va marcado y mide la
+  // View reciclada real vía ElurRowYoga.measureRowNode.
+  if (ctx & ROW_CTX_MARK) {
+    YGSize out{0, 0};
+    rowMeasure(ctx, w, wMode, h, hMode, out);
+    return out;
+  }
   if (!g_renderer || !g_measureMid)
     return {0, 0};
-  int id = static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(node)));
-  if (id == 0)
-    return {0, 0};
+  int id = static_cast<int>(ctx);
 
   bool attached;
   JNIEnv *env = getEnv(attached);
@@ -96,11 +159,15 @@ YGSize measureLeaf(YGNodeConstRef node, float w, YGMeasureMode wMode, float h,
 // la baseline solo si algún hermano usa align baseline. Fallback h =
 // borde inferior, la semántica por defecto de Yoga sin baseline func.
 float baselineLeaf(YGNodeConstRef node, float w, float h) {
+  int64_t ctx =
+      static_cast<int64_t>(reinterpret_cast<intptr_t>(YGNodeGetContext(node)));
+  // Las hojas de fila no llevan baseline func (baseline=bottom por
+  // defecto) — el check es defensivo por si se habilitara.
+  if (ctx == 0 || (ctx & ROW_CTX_MARK))
+    return h;
   if (!g_renderer || !g_baselineMid)
     return h;
-  int id = static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(node)));
-  if (id == 0)
-    return h;
+  int id = static_cast<int>(ctx);
   bool attached;
   JNIEnv *env = getEnv(attached);
   // ADR-0120: w/h llegan en unidades lógicas; baselineNode devuelve px.
@@ -259,6 +326,15 @@ void yogaReset() {
   g_absorbedByButton.clear();
   g_root = nullptr;
   g_dirty = false;
+  // ADR-0121: los árboles de fila mueren con el renderer — las listas
+  // que los poseían quedan destruidas con el resto del árbol.
+  for (auto &[tid, t] : g_rowTrees) {
+    for (auto &[key, node] : t.nodes)
+      YGNodeFree(node);
+    if (t.root)
+      YGNodeFree(t.root);
+  }
+  g_rowTrees.clear();
   if (g_renderer && g_jvm) {
     bool attached;
     JNIEnv *env = getEnv(attached);
@@ -391,12 +467,11 @@ static bool pctOf(const std::string &s, float &out) {
   return true;
 }
 
-void yogaSetStyle(int id, const std::string &key, double num,
-                  const std::string &str, bool isNum) {
-  auto it = g_nodes.find(id);
-  if (it == g_nodes.end())
-    return;
-  YGNodeRef n = it->second.node;
+// Núcleo de estilos compartido entre el árbol principal (yogaSetStyle)
+// y los árboles de fila de ElurListView (ADR-0121 — yogaRowStyle).
+// Devuelve true si la clave afecta layout (dirty); false si es visual.
+bool applyStyleProp(YGNodeRef n, const std::string &key, double num,
+                    const std::string &str, bool isNum) {
   // ADR-0120: unidades lógicas — sin ×density (solo la medida y la
   // emisión convierten en el borde JNI/emisor).
   float v = static_cast<float>(num);
@@ -449,13 +524,13 @@ void yogaSetStyle(int id, const std::string &key, double num,
     else if (str == "baseline")
       YGNodeStyleSetAlignContent(n, YGAlignBaseline);
     else
-      return;
+      return false;
   } else if (key == "aspectRatio") {
     // ADR-0118: ratio w/h unitless — sin density (num crudo como
     // flexGrow/flexShrink). Yoga lo aplica cuando una dimensión queda
     // indefinida; min/max ganan al ratio.
     if (!isNum)
-      return;
+      return false;
     YGNodeStyleSetAspectRatio(n, static_cast<float>(num));
   } else if (key == "gap") {
     YGNodeStyleSetGap(n, YGGutterAll, v);
@@ -470,7 +545,7 @@ void yogaSetStyle(int id, const std::string &key, double num,
     else if (pctOf(str, pct))
       YGNodeStyleSetPaddingPercent(n, e, pct);
     else
-      return;
+      return false;
   } else if (key.rfind("margin", 0) == 0) {
     YGEdge e = edgeOf(key.substr(6));
     if (isNum)
@@ -480,7 +555,7 @@ void yogaSetStyle(int id, const std::string &key, double num,
     else if (str == "auto")
       YGNodeStyleSetMarginAuto(n, e);
     else
-      return;
+      return false;
   } else if (key == "width") {
     if (isNum)
       YGNodeStyleSetWidth(n, v);
@@ -489,7 +564,7 @@ void yogaSetStyle(int id, const std::string &key, double num,
     else if (str == "auto")
       YGNodeStyleSetWidthAuto(n);
     else
-      return;
+      return false;
   } else if (key == "height") {
     if (isNum)
       YGNodeStyleSetHeight(n, v);
@@ -498,7 +573,7 @@ void yogaSetStyle(int id, const std::string &key, double num,
     else if (str == "auto")
       YGNodeStyleSetHeightAuto(n);
     else
-      return;
+      return false;
   } else if (key == "flexGrow") {
     YGNodeStyleSetFlexGrow(n,
                            static_cast<float>(num)); // unitless — sin density
@@ -534,7 +609,7 @@ void yogaSetStyle(int id, const std::string &key, double num,
     else if (pctOf(str, pct))
       YGNodeStyleSetPositionPercent(n, e, pct);
     else
-      return;
+      return false;
   } else if (key == "flexWrap") {
     YGNodeStyleSetFlexWrap(n, str == "wrap" ? YGWrapWrap : YGWrapNoWrap);
   } else if (key == "alignSelf") {
@@ -556,35 +631,35 @@ void yogaSetStyle(int id, const std::string &key, double num,
     else if (str == "auto")
       YGNodeStyleSetFlexBasisAuto(n);
     else
-      return;
+      return false;
   } else if (key == "minWidth") {
     if (isNum)
       YGNodeStyleSetMinWidth(n, v);
     else if (pctOf(str, pct))
       YGNodeStyleSetMinWidthPercent(n, pct);
     else
-      return;
+      return false;
   } else if (key == "maxWidth") {
     if (isNum)
       YGNodeStyleSetMaxWidth(n, v);
     else if (pctOf(str, pct))
       YGNodeStyleSetMaxWidthPercent(n, pct);
     else
-      return;
+      return false;
   } else if (key == "minHeight") {
     if (isNum)
       YGNodeStyleSetMinHeight(n, v);
     else if (pctOf(str, pct))
       YGNodeStyleSetMinHeightPercent(n, pct);
     else
-      return;
+      return false;
   } else if (key == "maxHeight") {
     if (isNum)
       YGNodeStyleSetMaxHeight(n, v);
     else if (pctOf(str, pct))
       YGNodeStyleSetMaxHeightPercent(n, pct);
     else
-      return;
+      return false;
   } else if (key == "display") {
     // "none" colapsa el nodo del layout (GONE visual va en Kotlin).
     // ADR-0118: "contents" — el nodo no genera caja; sus hijos se
@@ -613,11 +688,156 @@ void yogaSetStyle(int id, const std::string &key, double num,
     if (isNum)
       YGNodeStyleSetBorder(n, edgeOf(edge), v);
     else
-      return;
+      return false;
   } else {
-    return; // estilo visual (color, fontSize…) — no afecta layout
+    return false; // estilo visual (color, fontSize…) — no afecta layout
   }
-  g_dirty = true;
+  return true;
+}
+
+void yogaSetStyle(int id, const std::string &key, double num,
+                  const std::string &str, bool isNum) {
+  auto it = g_nodes.find(id);
+  if (it == g_nodes.end())
+    return;
+  if (applyStyleProp(it->second.node, key, num, str, isNum))
+    g_dirty = true;
+}
+
+// ── ADR-0121: API pública de los árboles de fila — el estado vive en
+// el namespace anónimo junto a ROW_CTX_MARK (ver arriba). Los rects se
+// devuelven en px (la conversión vive aquí — Kotlin solo posiciona).
+int yogaRowTreeCreate(JNIEnv *env, jobject rowYoga) {
+  if (!g_rowYoga) {
+    g_rowYoga = env->NewGlobalRef(rowYoga);
+    jclass cls = env->GetObjectClass(rowYoga);
+    g_rowMeasureMid = env->GetMethodID(cls, "measureRowNode", "(IIFIFI)J");
+    env->DeleteLocalRef(cls);
+  }
+  int id = g_nextRowTreeId++;
+  RowTree t;
+  t.root = g_config ? YGNodeNewWithConfig(g_config) : YGNodeNew();
+  g_rowTrees[id] = t;
+  return id;
+}
+
+void yogaRowNode(int treeId, int key, int parentKey, const std::string &type) {
+  auto t = g_rowTrees.find(treeId);
+  if (t == g_rowTrees.end())
+    return;
+  YGNodeRef n = g_config ? YGNodeNewWithConfig(g_config) : YGNodeNew();
+  t->second.nodes[key] = n;
+  // La dirección por defecto viene del tipo, igual que en yogaCreateNode
+  // del árbol principal — un flexDirection de estilo la sobrescribe.
+  if (type == "column")
+    YGNodeStyleSetFlexDirection(n, YGFlexDirectionColumn);
+  else if (type == "row")
+    YGNodeStyleSetFlexDirection(n, YGFlexDirectionRow);
+  // Hojas: medida intrínseca vía measureRowNode (la View real). El
+  // contexto marcado enruta measureLeaf al mid de fila. Sin baseline
+  // func en filas — Yoga aplica baseline=bottom por defecto.
+  if (!isRowContainer(type)) {
+    YGNodeSetMeasureFunc(n, measureLeaf);
+    YGNodeSetContext(n, reinterpret_cast<void *>(
+                            static_cast<intptr_t>(rowCtx(treeId, key))));
+  }
+  YGNodeRef parent = parentKey == 0 ? t->second.root
+                     : t->second.nodes.count(parentKey)
+                         ? t->second.nodes[parentKey]
+                         : t->second.root;
+  YGNodeInsertChild(parent, n, YGNodeGetChildCount(parent));
+}
+
+void yogaRowStyle(int treeId, int key, const std::string &name, bool isNum,
+                  double num, const std::string &str) {
+  auto t = g_rowTrees.find(treeId);
+  if (t == g_rowTrees.end())
+    return;
+  auto n = t->second.nodes.find(key);
+  if (n == t->second.nodes.end())
+    return;
+  applyStyleProp(n->second, name, num, str, isNum);
+}
+
+// Reset de una propiedad bound: el campo resolvió a null → Undefined
+// (o su default numérico/enum). Cobertura = keys de layout que pueden
+// venir por bind; el resto no se resetea porque nunca llegó por esta
+// vía.
+void yogaRowStyleReset(int treeId, int key, const std::string &name) {
+  auto t = g_rowTrees.find(treeId);
+  if (t == g_rowTrees.end())
+    return;
+  auto n = t->second.nodes.find(key);
+  if (n == t->second.nodes.end())
+    return;
+  YGNodeRef node = n->second;
+  if (name == "width")
+    YGNodeStyleSetWidth(node, YGUndefined);
+  else if (name == "height")
+    YGNodeStyleSetHeight(node, YGUndefined);
+  else if (name == "minWidth")
+    YGNodeStyleSetMinWidth(node, YGUndefined);
+  else if (name == "minHeight")
+    YGNodeStyleSetMinHeight(node, YGUndefined);
+  else if (name == "maxWidth")
+    YGNodeStyleSetMaxWidth(node, YGUndefined);
+  else if (name == "maxHeight")
+    YGNodeStyleSetMaxHeight(node, YGUndefined);
+  else if (name == "flexGrow")
+    YGNodeStyleSetFlexGrow(node, 0);
+  else if (name == "flexShrink")
+    YGNodeStyleSetFlexShrink(node, 0);
+  else if (name == "aspectRatio")
+    YGNodeStyleSetAspectRatio(node, YGUndefined);
+  else if (name.rfind("margin", 0) == 0)
+    YGNodeStyleSetMargin(node, edgeOf(name.substr(6)), YGUndefined);
+  else if (name.rfind("padding", 0) == 0)
+    YGNodeStyleSetPadding(node, edgeOf(name.substr(7)), YGUndefined);
+  else if (name == "gap" || name == "rowGap" || name == "columnGap")
+    YGNodeStyleSetGap(node, YGGutterAll, YGUndefined);
+  else if (name == "position")
+    YGNodeStyleSetPositionType(node, YGPositionTypeRelative);
+  else if (name.rfind("inset", 0) == 0 || name == "left" || name == "top" ||
+           name == "right" || name == "bottom" || name == "start" ||
+           name == "end")
+    YGNodeStyleSetPosition(node, edgeOf(name.substr(5)), YGUndefined);
+}
+
+jintArray yogaRowLayout(JNIEnv *env, int treeId, float wPx) {
+  auto t = g_rowTrees.find(treeId);
+  if (t == g_rowTrees.end())
+    return nullptr;
+  const float wLogical = wPx / g_density;
+  YGNodeStyleSetWidth(t->second.root, wLogical);
+  YGNodeCalculateLayout(t->second.root, wLogical, YGUndefined, YGDirectionLTR);
+  // [key, l, t, w, h] en px — mismo rounding que applyLayout (ADR-0120).
+  jintArray out = env->NewIntArray(t->second.nodes.size() * 5);
+  std::vector<jint> buf;
+  buf.reserve(t->second.nodes.size() * 5);
+  for (auto &[key, node] : t->second.nodes) {
+    buf.push_back(key);
+    buf.push_back(
+        static_cast<jint>(lroundf(YGNodeLayoutGetLeft(node) * g_density)));
+    buf.push_back(
+        static_cast<jint>(lroundf(YGNodeLayoutGetTop(node) * g_density)));
+    buf.push_back(
+        static_cast<jint>(lroundf(YGNodeLayoutGetWidth(node) * g_density)));
+    buf.push_back(
+        static_cast<jint>(lroundf(YGNodeLayoutGetHeight(node) * g_density)));
+  }
+  env->SetIntArrayRegion(out, 0, buf.size(), buf.data());
+  return out;
+}
+
+void yogaRowFree(int treeId) {
+  auto t = g_rowTrees.find(treeId);
+  if (t == g_rowTrees.end())
+    return;
+  for (auto &[key, node] : t->second.nodes)
+    YGNodeFree(node);
+  if (t->second.root)
+    YGNodeFree(t->second.root);
+  g_rowTrees.erase(t);
 }
 
 void yogaSetViewport(float w, float h, float density) {
@@ -743,3 +963,62 @@ void yogaFlushLayoutFrame(int reqSeq) {
 }
 
 } // namespace elur
+
+// ── ADR-0121: exports JNI de árboles de fila ────────────────────────
+// Los símbolos viven en ambas variantes del bridge (elurYoga.cpp se
+// compila en elur-bridge y elur-bridge-hermes): ElurRowYoga no carga
+// librería propia — los nombres se resuelven contra la lib del engine
+// activo, ya cargada antes de que exista ninguna lista.
+extern "C" JNIEXPORT jint JNICALL
+Java_com_elur_universal_ElurRowYoga_nativeTreeCreate(JNIEnv *env,
+                                                     jobject thiz) {
+  return elur::yogaRowTreeCreate(env, thiz);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurRowYoga_nativeRowNode(JNIEnv *env, jobject thiz,
+                                                  jint treeId, jint key,
+                                                  jint parentKey,
+                                                  jstring type) {
+  const char *c = env->GetStringUTFChars(type, nullptr);
+  elur::yogaRowNode(treeId, key, parentKey, c ? c : "");
+  if (c)
+    env->ReleaseStringUTFChars(type, c);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurRowYoga_nativeRowStyle(JNIEnv *env, jobject thiz,
+                                                   jint treeId, jint key,
+                                                   jstring name, jboolean isNum,
+                                                   jdouble num, jstring str) {
+  const char *n = env->GetStringUTFChars(name, nullptr);
+  const char *s = str ? env->GetStringUTFChars(str, nullptr) : nullptr;
+  elur::yogaRowStyle(treeId, key, n ? n : "", isNum, num, s ? s : "");
+  if (n)
+    env->ReleaseStringUTFChars(name, n);
+  if (s)
+    env->ReleaseStringUTFChars(str, s);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurRowYoga_nativeRowStyleReset(JNIEnv *env,
+                                                        jobject thiz,
+                                                        jint treeId, jint key,
+                                                        jstring name) {
+  const char *n = env->GetStringUTFChars(name, nullptr);
+  elur::yogaRowStyleReset(treeId, key, n ? n : "");
+  if (n)
+    env->ReleaseStringUTFChars(name, n);
+}
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_com_elur_universal_ElurRowYoga_nativeRowLayout(JNIEnv *env, jobject thiz,
+                                                    jint treeId, jfloat wPx) {
+  return elur::yogaRowLayout(env, treeId, wPx);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_elur_universal_ElurRowYoga_nativeRowFree(JNIEnv *env, jobject thiz,
+                                                  jint treeId) {
+  elur::yogaRowFree(treeId);
+}

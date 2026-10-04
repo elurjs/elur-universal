@@ -4,7 +4,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -33,9 +32,10 @@ import org.json.JSONObject
  * ```
  * - `children` → recursivo.
  *
- * Layout de fila: los nodos internos no pasan por Yoga — se mapean a LinearLayout/FrameLayout
- * (flexDirection→orientación, padding/margin→insets, flexGrow→weight, width/height→lp, gap→ margins
- * entre hijos, alignItems/justifyContent→gravity aproximado). La raíz ocupa MATCH_PARENT ×
+ * Layout de fila (ADR-0121): un árbol Yoga por view-holder — los nodos internos se registran al
+ * inflar (`ElurRowYoga.node`/`style`) y [YogaRowScope] posiciona a las hijas por los rects del
+ * cálculo real (gap, justifyContent, alignItems, flexGrow, edges lógicos… todo el vocabulario del
+ * wrapper). Las hojas miden su View real vía `measureRowNode`. La raíz ocupa MATCH_PARENT ×
  * rowHeight (fija — el contrato virtual ya exige altura fija).
  */
 interface ElurListHost {
@@ -70,6 +70,9 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
     private val adapter = RowAdapter()
     private var density = resources.displayMetrics.density
     private var rowHeightPx = 0
+    private var rowHeightLogical = 0f
+    /** Árboles Yoga vivos de los holders — se liberan en release()/template swap (ADR-0121). */
+    private val liveTrees = mutableSetOf<ElurRowYoga.RowTree>()
     /** Último {y,vh} reportado — dedup del layout listener (ver init). */
     private var lastReportedY = -1f
     private var lastReportedVh = -1f
@@ -141,6 +144,11 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
 
     fun setTemplate(template: JSONObject, rowHeight: Double) {
         rowHeightPx = (rowHeight * density).toInt()
+        rowHeightLogical = rowHeight.toFloat()
+        // Los holders de la plantilla previa se scrappean con ella —
+        // sus árboles Yoga mueren aquí (los nuevos se crean al inflar).
+        liveTrees.forEach { ElurRowYoga.treeFree(it) }
+        liveTrees.clear()
         val t = parseRow(template)
         indexTree(t, intArrayOf(0))
         // ADR-0062: la versión de plantilla ES el viewType. Un cambio de
@@ -189,6 +197,12 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             android.util.Log.i("ElurTrace", "[trace] adapter move $from→$to")
         }
         adapter.move(from, to)
+    }
+
+    /** Libera los árboles Yoga de los holders — el renderer lo llama al morir el nodo lista. */
+    fun release() {
+        liveTrees.forEach { ElurRowYoga.treeFree(it) }
+        liveTrees.clear()
     }
 
     // ── Modelo de datos del adapter ──────────────────────────────────
@@ -309,20 +323,33 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             keyRef: Array<String>,
             binds: MutableList<Pair<Set<String>, (JSONObject) -> Unit>>,
             guard: BooleanArray,
-            seq: Int
+            seq: Int,
+            tree: ElurRowYoga.RowTree,
+            parentKey: Int
     ): View {
         val pid = rowPseudoId(seq, t)
-        // Contenedores flex → LinearLayout; el resto sale de la fábrica común.
+        // ADR-0121: contenedores → YogaRowScope (posiciona por rects del
+        // árbol); el resto sale de la fábrica común.
         val view: View =
                 when (t.type) {
-                    "column" -> LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-                    "row" -> LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-                    "list" -> LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                    "column", "row", "list" ->
+                            YogaRowScope(context).apply {
+                                rowTree = tree
+                                nodeKey = pid
+                            }
                     else -> host.createRowView(t.type, pid)
                 }
-        // Estilo estático: layout (flex) se mapea a params/padding; lo
-        // visual va por el aplicador compartido.
-        applyLayoutStyle(view, t.style)
+        ElurRowYoga.node(tree, pid, parentKey, t.type)
+        tree.views[pid] = view
+        // Estilo estático: todo al nodo Yoga EXCEPTO padding en hojas —
+        // ahí es visual (setPadding entra en la medida intrínseca;
+        // mandarlo además a Yoga doblaría el inset). En contenedores el
+        // padding es puro Yoga (el padding de la ViewGroup es inerte).
+        val isScope = view is YogaRowScope
+        for ((k, v) in t.style) {
+            if (!isScope && k.startsWith("padding")) applyRowPadding(view, mapOf(k to v))
+            else ElurRowYoga.style(tree, pid, k, v)
+        }
         host.applyRowStyles(view, t.style, pid)
         if (t.props.isNotEmpty()) host.applyRowProps(view, pid, t.props)
         if (view is TextView && t.staticText != null) view.text = t.staticText
@@ -352,36 +379,28 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
                     setOf(f) to
                             { fields ->
                                 val v = fields.opt(f)
-                                // U12: un bind de style que toca layout
-                                // actualiza los LayoutParams — el aplicador
-                                // visual solo los ignoraba y el nodo quedaba
-                                // con la geometría vieja.
+                                // ADR-0121: bind de style que toca layout
+                                // parchea el nodo Yoga (misma key, mismo
+                                // contrato — null resetea a Undefined).
+                                // padding en hoja queda visual (feeds la
+                                // medida intrínseca, no el nodo).
                                 if (k in ROW_LAYOUT_BIND_KEYS) {
-                                    applyLayoutPatch(view, k, v)
+                                    if (!isScope && k.startsWith("padding")) {
+                                        applyRowPadding(view, mapOf(k to v))
+                                    } else {
+                                        ElurRowYoga.style(tree, pid, k, v)
+                                    }
+                                    view.requestLayout()
                                 } else {
                                     host.applyRowStyles(view, mapOf(k to v), pid)
                                 }
                             }
             )
         }
-        if (view is ViewGroup) {
-            val gap = (t.style["gap"] as? Number)?.toFloat()?.times(density)?.toInt() ?: 0
-            val alignItems = t.style["alignItems"]?.toString() ?: "stretch"
-            val spaceBetween =
-                    t.style["justifyContent"]?.toString() == "space-between" && view is LinearLayout
-            t.children.forEachIndexed { i, c ->
-                // U12: space-between se expresa con spacers de peso entre
-                // hijos — el gravity no lo puede (aproximación honesta del
-                // mini-flex, no silencio).
-                if (spaceBetween && i > 0) {
-                    val spacer = View(context)
-                    view.addView(spacer, LinearLayout.LayoutParams(0, 0).apply { weight = 1f })
-                }
-                val child = inflateRow(c, keyRef, binds, guard, seq)
-                // gap aplica siempre: con space-between es el espacio
-                // mínimo y el spacer reparte el sobrante (CSS).
-                val lp = childLayoutParams(view, c, i > 0, gap, alignItems)
-                view.addView(child, lp)
+        if (view is YogaRowScope) {
+            for (c in t.children) {
+                val child = inflateRow(c, keyRef, binds, guard, seq, tree, pid)
+                view.addKeyedChild(child, rowPseudoId(seq, c))
             }
         } else if (view is android.widget.Button) {
             // Contrato del aplicador (insertChild): el hijo text de un
@@ -401,69 +420,9 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
         return view
     }
 
-    /** Layout params del hijo dentro del contenedor de fila (mini-flex). */
-    private fun childLayoutParams(
-            parent: View,
-            c: TNode,
-            withGap: Boolean,
-            gap: Int,
-            alignItems: String
-    ): ViewGroup.LayoutParams {
-        val horizontal = (parent as? LinearLayout)?.orientation == LinearLayout.HORIZONTAL
-        // Flexbox: el eje principal (width en row, height en column) usa
-        // wrap — con flexGrow>0 la medida es 0+weight. El eje cruzado
-        // estira SOLO si la alineación efectiva es stretch (default);
-        // alignSelf del hijo gana sobre alignItems del padre (U12 —
-        // antes el cross-axis era MATCH_PARENT siempre y alignItems
-        // center/end quedaba como gravity no-op).
-        val align = c.style["alignSelf"]?.toString() ?: alignItems
-        val stretch = align == "stretch" || align == "auto"
-        val weight = (c.style["flexGrow"] as? Number)?.toFloat() ?: 0f
-        val w = if (horizontal && weight > 0) 0 else dim(c.style["width"], !horizontal && stretch)
-        val h = if (!horizontal && weight > 0) 0 else dim(c.style["height"], horizontal && stretch)
-        val lp: ViewGroup.MarginLayoutParams =
-                if (parent is LinearLayout) {
-                    LinearLayout.LayoutParams(w, h).apply {
-                        this.weight = weight
-                        if (withGap && gap > 0) {
-                            if (horizontal) marginStart = gap else topMargin = gap
-                        }
-                        // alignSelf/alignItems no-stretch → gravity del eje
-                        // cruzado por hijo (LinearLayout.LayoutParams.gravity
-                        // aplica al eje cruzado).
-                        if (!stretch) {
-                            gravity =
-                                    when (align) {
-                                        "center" ->
-                                                if (horizontal) android.view.Gravity.CENTER_VERTICAL
-                                                else android.view.Gravity.CENTER_HORIZONTAL
-                                        "flex-end", "end" ->
-                                                if (horizontal) android.view.Gravity.BOTTOM
-                                                else android.view.Gravity.END
-                                        else -> 0
-                                    }
-                        }
-                    }
-                } else FrameLayout.LayoutParams(w, h)
-        // margins del propio nodo (margin*)
-        val m = margins(c.style)
-        lp.leftMargin += m[0]
-        lp.topMargin += m[1]
-        lp.rightMargin += m[2]
-        lp.bottomMargin += m[3]
-        return lp
-    }
-
-    private fun dim(v: Any?, matchParentDefault: Boolean): Int =
-            when {
-                v is Number -> (v.toFloat() * density).toInt()
-                matchParentDefault -> ViewGroup.LayoutParams.MATCH_PARENT
-                else -> ViewGroup.LayoutParams.WRAP_CONTENT
-            }
-
     /**
-     * Keys de style que cambian geometría — un bind reactivo sobre ellas debe re-layout, no solo
-     * repaint (U12).
+     * Keys de style que cambian geometría — un bind reactivo sobre ellas parchea el nodo Yoga, no
+     * solo repinta (U12/ADR-0121).
      */
     private val ROW_LAYOUT_BIND_KEYS =
             setOf(
@@ -482,69 +441,12 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
                     "paddingLeft"
             )
 
-    /** Patch reactivo de layout sobre una view de fila ya inflada. */
-    private fun applyLayoutPatch(view: View, key: String, value: Any?) {
-        val px = (value as? Number)?.toFloat()?.times(density)?.toInt()
-        when (key) {
-            "width", "height" -> {
-                val lp = view.layoutParams ?: return
-                if (key == "width") lp.width = px ?: ViewGroup.LayoutParams.WRAP_CONTENT
-                else lp.height = px ?: ViewGroup.LayoutParams.WRAP_CONTENT
-                view.layoutParams = lp
-            }
-            "flexGrow" -> {
-                val lp = view.layoutParams as? LinearLayout.LayoutParams ?: return
-                lp.weight = (value as? Number)?.toFloat() ?: 0f
-                view.layoutParams = lp
-            }
-            "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft" -> {
-                // Override por lado — el patch reemplaza ese edge, no suma.
-                view.setPadding(
-                        if (key == "padding" || key == "paddingLeft") px ?: 0 else view.paddingLeft,
-                        if (key == "padding" || key == "paddingTop") px ?: 0 else view.paddingTop,
-                        if (key == "padding" || key == "paddingRight") px ?: 0
-                        else view.paddingRight,
-                        if (key == "padding" || key == "paddingBottom") px ?: 0
-                        else view.paddingBottom
-                )
-            }
-            else -> {
-                // margin* — el lp puede no ser MarginLayoutParams en raíz de fila.
-                val lp = view.layoutParams as? ViewGroup.MarginLayoutParams ?: return
-                val m = px ?: 0
-                when (key) {
-                    "margin" -> lp.setMargins(m, m, m, m)
-                    "marginLeft" -> lp.leftMargin = m
-                    "marginTop" -> lp.topMargin = m
-                    "marginRight" -> lp.rightMargin = m
-                    "marginBottom" -> lp.bottomMargin = m
-                }
-                view.layoutParams = lp
-            }
-        }
-    }
-
     /**
-     * [left, top, right, bottom] en px desde margin* de style. U12: longhand hace override del
-     * shorthand (semántica CSS), no suma.
+     * Padding visual sobre una HOJA de fila (text/image/button): queda en la View porque entra en
+     * su medida intrínseca — mandarlo además al nodo Yoga doblaría el inset. Longhand hace override
+     * del shorthand (CSS), no suma. `null` → 0 (reset al reciclar).
      */
-    private fun margins(s: Map<String, Any?>): IntArray {
-        fun px(k: String, fallback: Int) =
-                ((s[k] as? Number)?.toFloat()?.times(density))?.toInt() ?: fallback
-        val all = px("margin", 0)
-        return intArrayOf(
-                px("marginLeft", all),
-                px("marginTop", all),
-                px("marginRight", all),
-                px("marginBottom", all)
-        )
-    }
-
-    /**
-     * Padding + gravity del contenedor desde style estático. U12: paddingLeft/etc. hacen override
-     * de padding (CSS), no suman.
-     */
-    private fun applyLayoutStyle(view: View, s: Map<String, Any?>) {
+    private fun applyRowPadding(view: View, s: Map<String, Any?>) {
         fun px(k: String, fallback: Int) =
                 ((s[k] as? Number)?.toFloat()?.times(density))?.toInt() ?: fallback
         val pAll = px("padding", 0)
@@ -554,36 +456,6 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
                 px("paddingRight", pAll),
                 px("paddingBottom", pAll)
         )
-        (view as? LinearLayout)?.let { ll ->
-            val horizontal = ll.orientation == LinearLayout.HORIZONTAL
-            var g = 0
-            when (s["justifyContent"]?.toString()) {
-                "center" ->
-                        g =
-                                g or
-                                        if (horizontal) android.view.Gravity.CENTER_HORIZONTAL
-                                        else android.view.Gravity.CENTER_VERTICAL
-                "flex-end", "end" ->
-                        g =
-                                g or
-                                        if (horizontal) android.view.Gravity.END
-                                        else android.view.Gravity.BOTTOM
-                "space-between" -> {} // aproximación: sin pesos, gravity no lo expresa
-            }
-            when (s["alignItems"]?.toString()) {
-                "center" ->
-                        g =
-                                g or
-                                        if (horizontal) android.view.Gravity.CENTER_VERTICAL
-                                        else android.view.Gravity.CENTER_HORIZONTAL
-                "flex-end", "end" ->
-                        g =
-                                g or
-                                        if (horizontal) android.view.Gravity.BOTTOM
-                                        else android.view.Gravity.END
-            }
-            if (g != 0) ll.gravity = g
-        }
     }
 
     private fun resolveText(t: TNode, fields: JSONObject): String {
@@ -781,7 +653,20 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             // MATCH_PARENT: una view sin params llega al LayoutManager con
             // el default del parent y queda wrap-content (filas más
             // estrechas que el RecyclerView).
-            val root = inflateRow(t, keyRef, binds, guard, holderSeq++)
+            // ADR-0121: un árbol Yoga por holder — la plantilla se
+            // registra al inflar y los binds la parchean por pseudo-id.
+            val tree = ElurRowYoga.treeCreate()
+            liveTrees.add(tree)
+            val seq = holderSeq++
+            val root = inflateRow(t, keyRef, binds, guard, seq, tree, 0)
+            (root as? YogaRowScope)?.apply {
+                isTreeRoot = true
+                fixedHeightPx = rowHeightPx
+            }
+            // Altura contractual de la fila en el nodo raíz del árbol —
+            // los hijos miden contra ella (el LP del RecyclerView la
+            // repite en px para el itemView).
+            ElurRowYoga.style(tree, rowPseudoId(seq, t), "height", rowHeightLogical)
             // U17: los ImageViews del holder se registran — si la lista
             // muere (deleteNode del nodo lista), el renderer purga sus
             // waiters de imagen por identidad de vista.
