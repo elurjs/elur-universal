@@ -322,7 +322,9 @@ describe("R3.4 — contrato de APIs del runtime embebido", () => {
         // parte del contrato declarado desde V15.
         // ADR-0054: `supportsNativeList` declara la cap "native-list".
         // ADR-0087: `uiWorklet*` es el canal lateral del contexto UI.
+        // ADR-0123: `supportsSkia` declara la cap "skia" (canvas raster).
         const declared = new Set(["flushOps", "flushBinary", "flush", "requestFrame", "engine", "supportsNativeList",
+            "supportsSkia",
             "uiWorkletStart", "uiWorkletCancel", "uiWorkletSyncSignal", "uiWorkletReset"]);
         const inner = makeBridge();
         const strict = new Proxy(inner, {
