@@ -527,6 +527,10 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     focused: { web: "exact", android: "exact" },
     focusable: { web: "exact", android: "exact" },
     dir: { web: "exact", android: "exact" },
+    href: {
+        web: "exact", android: "approx",
+        note: "enlace real con as=\"a\"; android: ignorada — la navegación va por @press",
+    },
     as: {
         web: "exact", android: "approx",
         note: "android: solo h1..h6 → heading de accesibilidad",

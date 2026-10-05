@@ -183,6 +183,28 @@ describe("kit SSR universal (ui`` pages)", () => {
         expect(nav.current.params.id).toBe("7");
     });
 
+    it("generateMetadata de la página + <head> configurable del handler", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "elur-univ-meta-"));
+        writeFileSync(
+            join(dir, "page.ts"),
+            `import { ui } from ${JSON.stringify(join(fwRoot, "src/ir/ui.ts"))};
+export function generateMetadata() { return { title: "Mareas", description: "Pleamar y bajamar" }; }
+export default function Home() { return ui\`<column><text as="h1">Hola</text></column>\`; }`,
+        );
+        const h = await createUniversalSsrHandler({
+            appDir: dir,
+            title: "Fallback",
+            headLinks: ["<style>body{margin:0}</style>"],
+            htmlAttributes: { "data-theme": "day" },
+        });
+        const html = await (await h(new Request("http://x.test/"))).text();
+        rmSync(dir, { recursive: true, force: true });
+        expect(html).toContain("<title data-elur-head>Mareas</title>");
+        expect(html).toContain('name="description" content="Pleamar y bajamar"');
+        expect(html).toContain("<style>body{margin:0}</style>");
+        expect(html).toContain('data-theme="day"');
+    });
+
     it("404 para rutas sin match", async () => {
         const res = await handler(new Request("http://x.test/no-existe"));
         expect(res.status).toBe(404);

@@ -22,6 +22,7 @@ import type { RouteRecord, ShellDef } from "../router/types";
 import { NAV_STATE_VERSION } from "../router/types";
 import type { SSRNavPayload } from "../adapters/ssr-resolver";
 import type { UIResult } from "../ir/ui";
+import type { PageMetadata } from "@elurjs/kit";
 
 export type UniversalPageProps = {
     params: Record<string, string | string[]>;
@@ -32,6 +33,14 @@ export type UniversalPageProps = {
 
 export type UniversalPageModule = {
     default: (props: UniversalPageProps) => UIResult;
+    /** Metadatos de `<head>` por página (title, description, canonical,
+     *  openGraph…) — misma convención que las páginas kit. */
+    generateMetadata?: (ctx: {
+        params: Record<string, string | string[]>;
+        searchParams: URLSearchParams;
+        data?: unknown;
+        request?: unknown;
+    }) => PageMetadata | Promise<PageMetadata>;
 };
 
 export type UniversalLayoutModule = {
@@ -39,7 +48,10 @@ export type UniversalLayoutModule = {
 };
 
 export type RenderUniversalBodyResult =
-    | { kind: "ok"; body: string; nav: SSRNavPayload; data: unknown }
+    | {
+        kind: "ok"; body: string; nav: SSRNavPayload; data: unknown;
+        metadata?: PageMetadata;
+    }
     | { kind: "kit" }
     | { kind: "redirect"; url: string; status: number }
     | { kind: "not-found" };
@@ -143,6 +155,7 @@ export async function renderUniversalBody(opts: {
 
         // Loader data (kit page.data.ts) + layouts (kit layout.ts universal).
         let data: unknown;
+        let metadata: PageMetadata | undefined;
         let result: UIResult | null = null;
         const meta = record?.meta as
             | { dataPath?: string; layouts?: string[] }
@@ -184,6 +197,15 @@ export async function renderUniversalBody(opts: {
                 router,
             } as UniversalPageProps);
             if (result != null && !isUIResult(result)) return { kind: "kit" };
+            if (typeof mod.generateMetadata === "function") {
+                metadata = await mod.generateMetadata({
+                    params: top.match.params,
+                    searchParams: new URLSearchParams(
+                        top.match.url.split("?")[1] ?? ""),
+                    data,
+                    request: opts.request,
+                });
+            }
             // Kit compone layouts de dentro hacia fuera: el último del array
             // envuelve primero la página → layouts[0] queda más externo.
             const layoutPaths = meta?.layouts ?? [];
@@ -226,7 +248,7 @@ export async function renderUniversalBody(opts: {
         }
 
         for (const op of ops) app.apply(op);
-        return { kind: "ok", body: app.serialize(shellId), nav, data };
+        return { kind: "ok", body: app.serialize(shellId), nav, data, metadata };
     } finally {
         // R3.6: dispose incondicional — un throw de factory/loader/importer
         // ya no fuga el router (suscripciones y effects de la request).

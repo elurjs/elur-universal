@@ -56,6 +56,15 @@ export type UniversalSsrOptions = {
     actionSecurity?: ActionSecurityOptions;
     /** Streaming SSR con loading boundary (`loading.ts`). Default true. */
     streaming?: boolean;
+    /** `<title>` por defecto cuando la página no exporta generateMetadata. */
+    title?: string;
+    /** HTML crudo dentro de `<head>`: `<style>` global, `<link rel=icon>`,
+     *  `<meta name=theme-color>`… */
+    headLinks?: string[];
+    /** Scripts síncronos en `<head>` (antes del primer pintado). */
+    headScripts?: string[];
+    /** Atributos extra de `<html>` (p.ej. `data-theme`). */
+    htmlAttributes?: Record<string, string>;
 };
 
 const STREAM_HEADERS = {
@@ -145,8 +154,11 @@ export async function createUniversalSsrHandler(
                 lmod.default as Parameters<typeof renderToString>[0],
             );
         const shellHtml = documentShell({
-            title: "Loading...",
+            title: opts.title ?? "Loading...",
             lang: opts.lang,
+            htmlAttributes: opts.htmlAttributes,
+            headLinks: opts.headLinks,
+            headScripts: opts.headScripts,
             body: `<div id="${boundaryId}">${loadingHtml}</div>`,
             data: { __elur_js_streaming: true, page: url.pathname },
             actions: publicActionNames,
@@ -392,8 +404,12 @@ export async function createUniversalSsrHandler(
         }
 
         const html = documentShell({
-            title: "Elur Universal",
+            title: r.metadata?.title ?? opts.title ?? "Elur Universal",
+            metadata: r.metadata,
             lang: opts.lang,
+            htmlAttributes: opts.htmlAttributes,
+            headLinks: opts.headLinks,
+            headScripts: opts.headScripts,
             body: r.body + serializeNavPayload(r.nav),
             data: r.data,
             actions: publicActionNames,

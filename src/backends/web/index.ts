@@ -1233,16 +1233,29 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                     const extra = op.payload !== undefined
                         ? JSON.parse(op.payload) as Record<string, unknown>
                         : undefined;
-                    const fn = (e?: unknown) => handler(makeEnvelope(
-                        op.event as EventName,
-                        "user",
-                        {
-                            ...(pickEventData(op.event, el, e as Event | undefined) as
-                                Record<string, unknown>),
-                            ...extra,
-                        } as EventDataMap[EventName],
-                        Date.now(),
-                    ));
+                    const fn = (e?: unknown) => {
+                        // Enlace real (<a href>): un clic plano lo resuelve el
+                        // router por @press — sin esto el navegador recargaría
+                        // el documento. Ctrl/Meta/Shift/Alt o target externo
+                        // conservan el comportamiento nativo (nueva pestaña).
+                        const me = e as MouseEvent | undefined;
+                        if (op.event === "press" && el instanceof HTMLAnchorElement &&
+                            el.hasAttribute("href") && me && me.button === 0 &&
+                            !me.metaKey && !me.ctrlKey && !me.shiftKey && !me.altKey &&
+                            (!el.target || el.target === "_self")) {
+                            me.preventDefault();
+                        }
+                        handler(makeEnvelope(
+                            op.event as EventName,
+                            "user",
+                            {
+                                ...(pickEventData(op.event, el, e as Event | undefined) as
+                                    Record<string, unknown>),
+                                ...extra,
+                            } as EventDataMap[EventName],
+                            Date.now(),
+                        ));
+                    };
                     el.addEventListener(domEvent, fn as EventListener);
                     // Viewport inicial: el reconciler arranca con vh=0
                     // (ventana mínima) — el primer reporte la expande.
