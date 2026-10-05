@@ -206,6 +206,11 @@ bool isLeafType(const std::string &type) {
          type == "switch" || type == "slider";
 }
 
+void clearPadding(YGNodeRef node) {
+  for (int e = YGEdgeLeft; e <= YGEdgeAll; e++)
+    YGNodeStyleSetPadding(node, static_cast<YGEdge>(e), YGUndefined);
+}
+
 // ADR-0118: edges físicos + lógicos (Start/End resuelven por direction
 // del nodo — RTL flex) + shorthands Horizontal/Vertical. Sufijos
 // "InlineStart"/"InlineEnd" (nombres CSS lógicos) equivalen a Start/End.
@@ -421,6 +426,8 @@ void yogaInsertChild(int parentId, int childId, int index) {
     YGNodeSetMeasureFunc(p->second.node, measureLeaf);
     YGNodeSetBaselineFunc(p->second.node, baselineLeaf);
     g_absorbedByButton[childId] = parentId;
+    // Pasa a hoja medida: el padding que llegó antes vive ya en la View.
+    clearPadding(p->second.node);
     return;
   }
   // Re-parenting/reorder: el reconciler puede re-insertar un hijo ya
@@ -795,6 +802,11 @@ void yogaSetStyle(int id, const std::string &key, double num,
     yogaSetCustomLayout(id, !str.empty());
     return;
   }
+  // Hoja medida: el padding lo lleva la View (Kotlin applyLeafPadding) y
+  // la medida de texto ya lo incluye — aplicarlo también aquí lo contaría
+  // dos veces en la caja.
+  if (key.rfind("padding", 0) == 0 && YGNodeHasMeasureFunc(it->second.node))
+    return;
   if (applyStyleProp(it->second.node, key, num, str, isNum))
     g_dirty = true;
 }
@@ -854,6 +866,8 @@ void yogaRowStyle(int treeId, int key, const std::string &name, bool isNum,
   // ADR-0122: los delegados no aplican dentro de filas (la medida
   // delegada es del árbol principal) — `layout` se ignora aquí.
   if (name == "layout")
+    return;
+  if (name.rfind("padding", 0) == 0 && YGNodeHasMeasureFunc(n->second))
     return;
   applyStyleProp(n->second, name, num, str, isNum);
 }

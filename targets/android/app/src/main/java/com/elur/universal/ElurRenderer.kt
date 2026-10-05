@@ -1237,7 +1237,7 @@ class ElurRenderer(
                     // fontSize vía update-style quedaba con geometría
                     // obsoleta (solo update-text/props re-medían).
                     if (op.style.keys.any { TEXT_MEASURE_KEYS.contains(it) }) {
-                        dirtyLeaves.add(op.id)
+                        dirtyLeaves.add(absorbedByButton[op.id] ?: op.id)
                     }
                 }
                 is WireOp.UpdateProps -> {
@@ -1320,7 +1320,8 @@ class ElurRenderer(
                 continue
             }
             val v = views[l.id]
-            if (v is TextView && v.text.isNotEmpty()) {
+            // display:none da rect 0 legítimo — no es una medida perdida.
+            if (v is TextView && v.text.isNotEmpty() && v.visibility == View.VISIBLE) {
                 pendingZero.putIfAbsent(l.id, 0)
             }
         }
@@ -1648,8 +1649,15 @@ class ElurRenderer(
                             Button(container.context).apply {
                                 minHeight = 0
                                 minimumHeight = 0
+                                minWidth = 0
+                                minimumWidth = 0
                                 includeFontPadding = false
                                 setPadding(0, 0, 0, 0)
+                                // Paridad con web: el texto se pinta tal cual
+                                // (mayúsculas solo vía textTransform) y sin la
+                                // elevación Material, que el estilo no expresa.
+                                isAllCaps = false
+                                stateListAnimator = null
                             }
                     "text-input" ->
                             ElurEditText(container.context).apply {
@@ -2288,6 +2296,17 @@ class ElurRenderer(
         val view = views[id]
         if (view == null) return
         applyStyleOnView(view, style, id)
+        absorbedByButton[id]?.let { pid -> forwardTextStyle(pid, style) }
+    }
+
+    /**
+     * El hijo `text` absorbido por un Button no se monta: su tipografía y color deben pintarse en
+     * el label del Button (en web el `<span>` interior los conserva).
+     */
+    private fun forwardTextStyle(buttonId: Int, style: Map<String, Any>) {
+        val button = views[buttonId] as? Button ?: return
+        val text = style.filterKeys { it in BUTTON_TEXT_KEYS }
+        if (text.isNotEmpty()) applyStyleOnView(button, text, buttonId)
     }
 
     /**
@@ -2336,6 +2355,13 @@ class ElurRenderer(
                     when (view) {
                         is TextView -> view.setTextColor(color)
                         is Button -> view.setTextColor(color)
+                    }
+                    // Placeholder: mismo color con menos opacidad — sigue
+                    // al tema como `::placeholder{color:currentColor}`.
+                    if (view is EditText) {
+                        view.setHintTextColor(
+                                androidx.core.graphics.ColorUtils.setAlphaComponent(color, 0x99)
+                        )
                     }
                 }
                 "fontSize" -> {
@@ -2486,6 +2512,64 @@ class ElurRenderer(
                 }
             }
         }
+        if (view is TextView && style.keys.any { it in LEAF_PADDING_KEYS }) {
+            applyLeafPadding(view, merged, density)
+        }
+    }
+
+    /**
+     * Padding en vistas hoja (text, text-input, button): Yoga ya reserva el espacio en la caja,
+     * pero el contenido solo se desplaza si la View lo lleva como padding propio — sin esto el
+     * texto quedaba pegado al borde (en web el padding sí insetea el contenido). Precedencia de
+     * Yoga: borde físico > lógico (Start/End según dirección) > eje > `padding`.
+     */
+    private fun applyLeafPadding(view: TextView, s: Map<String, Any>, density: Float) {
+        fun n(k: String): Float? = (s[k] as? Number)?.toFloat()
+        val all = n("padding") ?: 0f
+        val inline = n("paddingInline") ?: all
+        val block = n("paddingBlock") ?: all
+        val rtl = view.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val start = n("paddingInlineStart") ?: inline
+        val end = n("paddingInlineEnd") ?: inline
+        val left = n("paddingLeft") ?: if (rtl) end else start
+        val right = n("paddingRight") ?: if (rtl) start else end
+        val top = n("paddingTop") ?: n("paddingBlockStart") ?: block
+        val bottom = n("paddingBottom") ?: n("paddingBlockEnd") ?: block
+        view.setPadding(
+                (left * density).toInt(),
+                (top * density).toInt(),
+                (right * density).toInt(),
+                (bottom * density).toInt()
+        )
+    }
+
+    /**
+     * Fondo resuelto por View — la pantalla en cima del shell lo presta a las barras del sistema.
+     */
+    private val backgroundByView = java.util.WeakHashMap<View, Int>()
+
+    /**
+     * Edge-to-edge: status/nav bar dejan ver el `container`. Se pinta con el fondo de la pantalla
+     * visible en cima del shell y los iconos se invierten según su luminancia — sin esto la franja
+     * conservaba el color del tema Material, ajeno a la app (y roto en temas oscuros).
+     */
+    private fun syncSystemBars(shell: ViewGroup) {
+        var color: Int? = null
+        for (i in shell.childCount - 1 downTo 0) {
+            val v = shell.getChildAt(i)
+            if (v.visibility == View.VISIBLE) {
+                color = backgroundByView[v]
+                if (color != null) break
+            }
+        }
+        val c = color ?: return
+        container.setBackgroundColor(c)
+        val window = (container.context as? Activity)?.window ?: return
+        val light = androidx.core.graphics.ColorUtils.calculateLuminance(c) > 0.5
+        androidx.core.view.WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
     }
 
     private val textTransforms = mutableMapOf<Int, String>()
@@ -2517,6 +2601,8 @@ class ElurRenderer(
         drawable.cornerRadius = radius * density
         if (bWidth > 0f) drawable.setStroke((bWidth * density).toInt(), bColor)
         view.background = drawable
+        backgroundByView[view] = bgColor
+        (view.parent as? ElurShellView)?.let { syncSystemBars(it) }
     }
 
     private fun insertChild(parentId: Int, childId: Int, index: Int) {
@@ -2538,6 +2624,7 @@ class ElurRenderer(
                         )
             }
             parent.text = text
+            styleStates[childId]?.let { forwardTextStyle(parentId, it) }
             return
         }
 
@@ -2559,6 +2646,7 @@ class ElurRenderer(
         } else {
             group.addView(child, minOf(index, group.childCount))
         }
+        if (group is ElurShellView) syncSystemBars(group)
         // ADR-0122: orden de hijos para el delegado de layout — sigue
         // al árbol de Views (los absorbidos por button no entran).
         val order = childOrder.getOrPut(parentId) { java.util.concurrent.CopyOnWriteArrayList() }
@@ -3459,6 +3547,7 @@ class ElurRenderer(
             // en views) — la op nav-* de este frame lo re-añade como
             // overlay para animarlo fuera.
             if (parent === container) detachedScreen = child
+            if (parent is ElurShellView) syncSystemBars(parent)
         }
     }
 
@@ -3692,6 +3781,33 @@ internal fun isStaleLayoutResponse(frameId: Int, lastAppliedSeq: Int): Boolean {
     return seq in 1 until HOST_LAYOUT_SEQ_BASE && seq <= lastAppliedSeq
 }
 
+private val BUTTON_TEXT_KEYS =
+        setOf(
+                "color",
+                "fontSize",
+                "fontWeight",
+                "fontFamily",
+                "fontStyle",
+                "letterSpacing",
+                "textDecoration",
+                "lineHeight"
+        )
+
+private val LEAF_PADDING_KEYS =
+        setOf(
+                "padding",
+                "paddingTop",
+                "paddingRight",
+                "paddingBottom",
+                "paddingLeft",
+                "paddingInline",
+                "paddingInlineStart",
+                "paddingInlineEnd",
+                "paddingBlock",
+                "paddingBlockStart",
+                "paddingBlockEnd"
+        )
+
 private val TEXT_MEASURE_KEYS =
         setOf(
                 "fontSize",
@@ -3707,8 +3823,8 @@ private val TEXT_MEASURE_KEYS =
 
 /**
  * ADR-0024: colores llegan como Number empaquetado o string CSS
- * ("#rgb"/"#rrggbb"/"#aarrggbb"/nombre) — cubre ambos. Compartida por el
- * renderer (estilos) y los backends de `canvas` (draw-list, ADR-0020/0123).
+ * ("#rgb"/"#rrggbb"/"#aarrggbb"/nombre) — cubre ambos. Compartida por el renderer (estilos) y los
+ * backends de `canvas` (draw-list, ADR-0020/0123).
  */
 internal fun parseElurColor(value: Any?, fallback: Int): Int {
     return when (value) {
