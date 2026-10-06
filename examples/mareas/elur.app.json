@@ -4,6 +4,8 @@
     "scheme": "mareas",
     "versionName": "1.0",
     "versionCode": 1,
+    "lang": "es",
+    "schemeCookie": "mareas.scheme",
     "fonts": [
         {
             "family": "Mareas Serif",

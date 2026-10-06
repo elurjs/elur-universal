@@ -25,6 +25,9 @@ export const theme = createTheme({
     initial: "system",
     system: { light: "day", dark: "night" },
     persist: "mareas.theme",
+    // ADR-0141: el SSR lee esta cookie (o Sec-CH) y renderiza ya en el
+    // esquema elegido — sin destello de tema en la primera pintada.
+    cookie: "mareas.scheme",
 });
 
 /** Tokens de color reactivos al modo efectivo. */
@@ -49,4 +52,5 @@ export const space = { xs: 4, s: 8, m: 12, l: 16, xl: 24, xxl: 40 };
 
 /** Fondo del `<body>` para el HTML servido (antes de hidratar). */
 export const PAPER_DAY = PALETTE.day.paper;
+export const PAPER_NIGHT = PALETTE.night.paper;
 export const LIGHT_DAY = PALETTE.day.light;
