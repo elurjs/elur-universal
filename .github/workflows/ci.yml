@@ -132,6 +132,36 @@ jobs:
         run: bun run test:e2e
         # webServer en playwright.config.ts buildea targets/web/dist
 
+  visual-parity-web:
+    name: paridad visual web (golden) + oráculo Chromium
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install deps
+        run: bun install --frozen-lockfile
+
+      - name: Playwright chromium
+        run: bunx playwright install --with-deps chromium
+
+      # Corpus de layout L1 ejecutado como flexbox real en Chromium —
+      # certifica que los `expect` del corpus (semántica Yoga) siguen
+      # vigentes y que las divergencias están en web-divergences.json.
+      - name: Oráculo de layout en Chromium
+        run: bun cli/layout-oracle-web.mjs
+
+      # Baseline de rects commiteada (--now fija el reloj: determinista).
+      - name: Mareas SSR + golden de paridad geométrica
+        run: |
+          bun examples/mareas/serve.ts & SSR_PID=$!
+          for i in $(seq 1 30); do curl -sf -o /dev/null http://localhost:3418/ && break; sleep 1; done
+          bun cli/visual-parity.mjs --url http://localhost:3418/ --web-only \
+            --now 1700000000000 --viewport 390x844 \
+            --golden tests/e2e/golden/mareas-web-parity.json
+          kill $SSR_PID
+
   android:
     name: assembleDebug + assets (target android)
     runs-on: ubuntu-latest

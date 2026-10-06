@@ -1,6 +1,7 @@
 package com.elur.universal
 
 import android.view.View
+import android.widget.TextView
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -98,7 +99,19 @@ object ElurRowYoga {
         val v = trees[treeId]?.views?.get(key) ?: return 0L
         v.measure(spec(w, wMode), spec(h, hMode))
         val mw = v.measuredWidth.coerceAtLeast(0)
-        val mh = v.measuredHeight.coerceAtLeast(0)
+        var mh = v.measuredHeight.coerceAtLeast(0)
+        // ADR-0140: con line-height declarado la caja es lineCount×lh×textSize —
+        // el widget reporta el extent natural de la última línea (~±0.8dp corto),
+        // igual que StaticLayout en la hoja normal.
+        if (v is TextView) {
+            val lh = v.getTag(R.id.elur_line_height) as? Float
+            if (lh != null && v.lineCount > 0) {
+                mh =
+                        Math.round(v.lineCount * lh * v.textSize) +
+                                v.extendedPaddingTop +
+                                v.extendedPaddingBottom
+            }
+        }
         return (mw.toLong() shl 32) or (mh.toLong() and 0xffffffffL)
     }
 

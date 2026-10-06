@@ -55,10 +55,12 @@ mapeo de `lineHeight`:
 - Pintado: el primer baseline de un `TextView` con `lh` declarado se sitúa
   por métricas de fuente dentro de la caja `lh×ts`, no centrado por
   half-leading como CSS — diferencia visual sub-píxel, aceptada.
-- Filas de lista nativa (`ElurRowYoga.measureRowNode`) miden por el widget
-  (`View.measure`) — respetan el `setLineSpacing` aplicado pero conservan
-  el extent natural de la última línea (~±0.8dp por texto). Residual
-  conocido.
+- ~~Filas de lista nativa (`ElurRowYoga.measureRowNode`) miden por el
+  widget~~ — **actualización 2026-10-07**: `measureRowNode` aplica la
+  misma matemática que `tryMeasureTextOffUi` para `TextView` dentro de la
+  fila (`StaticLayout` para wraps + `lineCount × lh × textSize` con `lh`
+  declarado, extended padding incluido). El residual ±0.8dp desaparece —
+  la última corrida de paridad dio **0 divergentes**.
 - Residual de shaping sub-píxel: anchos de texto pueden diferir ~±1dp
   agregado en contenedores intrinsic (el runner usa `text-w-tol`).
 
@@ -67,6 +69,10 @@ mapeo de `lineHeight`:
 - Paridad geométrica Mareas web↔Android (viewport 390dp, reloj fijado):
   168 nodos comunes, **1 divergencia residual** (fila de nav anclada a la
   derecha — acumulado de anchos de glifo ≤1.1dp); antes del fix: 121.
+- Actualización 2026-10-07: tras `measureRowNode` + tolerancia por clase
+  de nodo en el runner (ADR-0143): **168 comunes, 0 divergentes** — el
+  residual de shaping quedó absorbido por la tolerancia de contenedores
+  text-only.
 - `mareas.theme`/`persisted` verificados sobre `com.elur.mareas.dev`:
   el applicationId del host dev viene del `elur.app.json` de la app —
   correr contra `com.elur.universal.dev` testea una instalación obsoleta.

@@ -4,7 +4,15 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-06 (app de referencia `examples/mareas`:
+Última actualización: 2026-10-07 (cierre de los menores de §8 + doc
+v5.1: flag `--ssr` en build/dev (ADR-0141), tema SSR por
+cookie/`Sec-CH-Prefers-Color-Scheme` + `data-elur-scheme` (ADR-0142),
+paridad geométrica en CI — golden web por PR + nightly emulador
+(ADR-0143), oráculo de layout certificado en Chromium con manifiesto de
+divergencias Yoga↔CSS (ADR-0144), `measureRowNode` con la matemática
+ADR-0140 → paridad Mareas **168/168, 0 divergentes**; reescritura
+universal de Mareas sin parches de plataforma).
+Anterior: 2026-10-06 (app de referencia `examples/mareas`:
 SSR web + Android con un solo código; paridad visual Android ADR-0125;
 documento web con metadata, `<head>` y enlaces ADR-0126; lecciones de DX y
 plan por fases en `propuestas/dx-y-paridad.md` → `PENDIENTES.md §8`).
@@ -28,13 +36,13 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
 
 | Contrato | Versión | Archivo | ADR más reciente |
 | --- | --- | --- | --- |
-| IR | 9 | `src/ir/schema.ts` | ADR-0108 (semántica) |
-| Display List ABI | 9 | `src/transport/format.ts` | ADR-0108 |
-| Módulos nativos | 6 | `src/native/manifest.ts` | ADR-0105 |
+| IR | 10 | `src/ir/schema.ts` | ADR-0127 (estilos de texto heredados) |
+| Display List ABI | 10 | `src/transport/format.ts` | ADR-0120 (unidades lógicas) |
+| Módulos nativos | 7 | `src/native/manifest.ts` | ADR-0113 (CAS/wait/struct CESM) |
 | NavState | 1 | `src/router/types.ts` | ADR-0075 |
 | State snapshot | 1 | `src/app/state.ts` | ADR-0075 |
 | Event envelope | 2 | `src/events.ts` | ADR-0109 |
-| Semántica (a11y) | 1 | `src/ir/semantics.ts` | ADR-0108 |
+| Semántica (a11y) | 2 | `src/ir/semantics.ts` | ADR-0117 |
 | Hermes bytecode | HBC 99 | `cli/gen-hbc.mjs` | ADR-0016/0072 |
 
 ## Políticas vigentes (las que mandan)

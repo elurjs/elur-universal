@@ -50,7 +50,7 @@ const str32 = (n: string): WireField => ({ k: "str", n, t: "str32" });
 
 const ID = i32("id");
 
-/** Los 24 opcodes del ABI v9 — espejo de los payloads de format.ts. */
+/** Los 24 opcodes del ABI v10 — espejo de los payloads de format.ts. */
 export const WIRE_OPS: readonly WireOpDef[] = [
     { code: 1, name: "create-node", fields: [ID, str16("type")] },
     { code: 2, name: "update-text", fields: [ID, str32("value")] },

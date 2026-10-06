@@ -349,3 +349,100 @@ export default function Home() { return ui\`<column><text as="h1">Hola</text></c
         expect(html).toContain('id="elur-nav-state"');
     });
 });
+
+describe("ADR-0141 — esquema por cookie/Sec-CH en SSR", () => {
+    it("cookie/Sec-CH fijan systemColorScheme durante el render", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "elur-univ-scheme-"));
+        writeFileSync(
+            join(dir, "page.ts"),
+            `import { ui } from ${JSON.stringify(join(fwRoot, "src/ir/ui.ts"))};
+import { systemColorScheme } from ${JSON.stringify(join(fwRoot, "src/style/theme.ts"))};
+export default function Scheme() {
+    return ui\`<column><text as="h1">scheme=\${systemColorScheme}</text></column>\`;
+}`,
+        );
+        const h = await createUniversalSsrHandler({
+            appDir: dir, schemeCookie: "t.scheme",
+        });
+        try {
+            const plain = await h(new Request("http://x.test/"));
+            expect(await plain.text()).toContain("scheme=light");
+            expect(plain.headers.get("Accept-CH"))
+                .toBe("Sec-CH-Prefers-Color-Scheme");
+            expect(plain.headers.get("Critical-CH"))
+                .toBe("Sec-CH-Prefers-Color-Scheme");
+            expect(plain.headers.get("Vary"))
+                .toContain("Sec-CH-Prefers-Color-Scheme");
+
+            const dark = await h(new Request("http://x.test/", {
+                headers: { cookie: "other=1; t.scheme=dark" },
+            }));
+            expect(await dark.text()).toContain("scheme=dark");
+
+            const hint = await h(new Request("http://x.test/", {
+                headers: { "sec-ch-prefers-color-scheme": "dark" },
+            }));
+            expect(await hint.text()).toContain("scheme=dark");
+
+            // cookie gana sobre el client hint (elección explícita)
+            const both = await h(new Request("http://x.test/", {
+                headers: {
+                    cookie: "t.scheme=light",
+                    "sec-ch-prefers-color-scheme": "dark",
+                },
+            }));
+            expect(await both.text()).toContain("scheme=light");
+
+            // la signal vuelve al estado del proceso tras el request
+            const after = await h(new Request("http://x.test/"));
+            expect(await after.text()).toContain("scheme=light");
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it("sin schemeCookie no se piden client hints ni se fija esquema", async () => {
+        const res = await handler(new Request("http://x.test/"));
+        expect(res.headers.get("Accept-CH")).toBeNull();
+        expect(res.headers.get("Critical-CH")).toBeNull();
+    });
+
+    it("createTheme({cookie}) escribe y borra la cookie vía sink", async () => {
+        const { createTheme, setThemeCookieSink, setThemeCookieSource } =
+            await import("../../src/style/theme");
+        const writes: [string, string | null][] = [];
+        const jar = new Map<string, string>();
+        setThemeCookieSink((name, sc) => {
+            writes.push([name, sc]);
+            if (sc === null) jar.delete(name); else jar.set(name, sc);
+        });
+        setThemeCookieSource((name) =>
+            (jar.get(name) as "light" | "dark" | undefined) ?? null);
+        try {
+            const t = createTheme({
+                modes: { day: { bg: "#fff" }, night: { bg: "#000" } },
+                initial: "system",
+                system: { light: "day", dark: "night" },
+                cookie: "t.scheme",
+            });
+            t.set("night");
+            expect(writes[writes.length - 1]).toEqual(["t.scheme", "dark"]);
+            t.set("day");
+            expect(writes[writes.length - 1]).toEqual(["t.scheme", "light"]);
+            t.set("system");
+            expect(writes[writes.length - 1]).toEqual(["t.scheme", null]);
+            // semilla: cookie dark → initial = modo dark del mapa
+            jar.set("t.scheme", "dark");
+            const seeded = createTheme({
+                modes: { day: { bg: "#fff" }, night: { bg: "#000" } },
+                initial: "system",
+                system: { light: "day", dark: "night" },
+                cookie: "t.scheme",
+            });
+            expect(seeded.choice.value).toBe("night");
+        } finally {
+            setThemeCookieSink(null);
+            setThemeCookieSource(null);
+        }
+    });
+});

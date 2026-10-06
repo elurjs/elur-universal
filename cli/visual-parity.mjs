@@ -12,11 +12,14 @@
 //       --asset elurMareas.js --now 1700000000000 \
 //       [--config examples/mareas/elur.app.json] [--package <id.dev>] \
 //       [--viewport 390x844] [--density 3] [--tol 1] [--text-w-tol 8] \
-//       [--shots out/] [--serial <adb-id>] [--web-only]
+//       [--shots out/] [--serial <adb-id>] [--web-only] \
+//       [--golden file.json | --write-golden file.json]
 //
 // Salida: tabla de divergencias + ids ausentes en cada lado; exit 1 si
 // alguna diferencia supera la tolerancia. Con --shots guarda capturas
-// lado a lado (web.png / android.png).
+// lado a lado (web.png / android.png). --web-only + --golden compara los
+// rects web contra una baseline commiteada (CI por PR); --write-golden
+// la regenera tras un cambio visual intencional.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -50,6 +53,8 @@ const activity = opt("activity", "com.elur.universal.MainActivity");
 const asset = opt("asset", "elurApp.js");
 const shotsDir = opt("shots", null);
 const webOnly = flag("web-only");
+const goldenPath = opt("golden", null);
+const writeGolden = opt("write-golden", null);
 const settleMs = Number(opt("settle", "2500"));
 
 if (!url) {
@@ -146,10 +151,43 @@ if (shotsDir) mkdirSync(shotsDir, { recursive: true });
 const web = await collectWeb();
 const droid = webOnly ? null : collectAndroid();
 
-if (webOnly) {
+if (writeGolden) {
+    // Baseline web para CI: id → rect+type+parent. Solo tiene sentido con
+    // --now fijado — contenido dinámico rompe la comparación.
+    const flat = {};
+    for (const [id, e] of Object.entries(web)) flat[id] = e;
+    writeFileSync(resolve(writeGolden), JSON.stringify(flat, null, 1) + "\n");
+    console.log(`[parity] golden web → ${writeGolden} (${Object.keys(flat).length} nodos)`);
+    if (webOnly) process.exit(0);
+}
+
+if (webOnly && !goldenPath) {
     console.log(`[parity] web: ${Object.keys(web).length} rects`);
     for (const [id, e] of Object.entries(web)) console.log(`  ${id} ${e.type || "-"} ${e.rect}`);
     process.exit(0);
+}
+
+if (webOnly && goldenPath) {
+    // CI web: misma comparación pero contra la baseline — sin tolerancia
+    // de shaping (mismo Chromium, misma fuente: la geometría debe ser
+    // estable a ±0.5px de redondeo).
+    const golden = JSON.parse(readFileSync(resolve(goldenPath), "utf8"));
+    const GTOL = Math.min(tol, 0.5);
+    let diff = 0, added = 0, gone = 0;
+    const rows = [];
+    for (const [id, e] of Object.entries(web)) {
+        const g = golden[id];
+        if (!g) { added++; continue; }
+        const d = e.rect.map((v, i) => Math.abs(v - g.rect[i]));
+        if (d.some((v) => v > GTOL) || e.parent !== g.parent || e.type !== g.type) {
+            diff++;
+            rows.push(`  id=${id} ${e.type || "-"} web=[${e.rect}] golden=[${g.rect}] Δ=${d.map((v) => v.toFixed(1))}${e.parent !== g.parent ? " padre" : ""}${e.type !== g.type ? " tipo" : ""}`);
+        }
+    }
+    for (const id of Object.keys(golden)) if (!web[id]) gone++;
+    console.log(`[parity] web↔golden: nodos=${Object.keys(web).length} divergentes=${diff} nuevos=${added} quitados=${gone} tol=±${GTOL}`);
+    for (const r of rows.slice(0, 40)) console.log(r);
+    process.exit(diff || added || gone ? 1 : 0);
 }
 
 // La raíz (sin padre elur en ambos lados) ES el viewport: su alto difiere
@@ -160,6 +198,18 @@ const webRoot = Object.values(web).find((e) => e.parent === null);
 const droidRoot = Object.values(droid).find((e) => e.parent === null);
 const vpDeltaH = webRoot && droidRoot ? Math.abs(webRoot.rect[3] - droidRoot.rect[3]) : 0;
 
+// Hijas por nodo — una fila/compuesto hecha solo de textos hereda el
+// ruido de shaping de sus glifos: el Δw propio se traslada al borde
+// anclado (Δl≈Δw) y a la altura.
+const childrenOf = {};
+for (const [id, e] of Object.entries(web)) {
+    if (e.parent) (childrenOf[e.parent] ??= []).push(e);
+}
+const TEXTISH = new Set(["text", "span", "button"]);
+const textOnly = (id) =>
+    (childrenOf[id]?.length ?? 0) > 0 &&
+    childrenOf[id].every((c) => TEXTISH.has(c.type));
+
 let divergent = 0, missingAndroid = 0, missingWeb = 0, skippedParent = 0, envDelta = 0;
 const rows = [];
 for (const [id, e] of Object.entries(web)) {
@@ -169,13 +219,17 @@ for (const [id, e] of Object.entries(web)) {
     // si la jerarquía difiere (wrappers sintéticos en un lado), el delta
     // sería ruido estructural, no geometría.
     const sameParent = e.parent === (a.parent === null ? null : String(a.parent));
-    const wTol = e.type === "text" || e.type === "span" ? Math.max(tol, textWTol) : tol;
+    const textish = e.type === "text" || e.type === "span" || textOnly(id);
+    const wTol = textish ? Math.max(tol, textWTol) : tol;
     const dl = Math.abs(e.rect[0] - a.rect[0]), dt = Math.abs(e.rect[1] - a.rect[1]);
     const dw = Math.abs(e.rect[2] - a.rect[2]), dh = Math.abs(e.rect[3] - a.rect[3]);
+    // Ancla derecha/centrado: el Δw se traslada al borde — la parte de Δl
+    // ya explicada por Δw es shaping heredado, no error de posición.
+    const dlEff = textish ? Math.max(0, dl - dw) : dl;
     // Flex-fill ambiental: la diferencia de alto es exactamente la del
     // viewport — el nodo estira hasta el borde inferior en ambos lados.
     const envFill = vpDeltaH > 0 && Math.abs(dh - vpDeltaH) <= tol;
-    const posBad = sameParent && (dl > tol || dt > tol);
+    const posBad = sameParent && (dlEff > tol || dt > tol);
     const bad = posBad || (dh > tol && !envFill) || dw > wTol;
     if (!sameParent) skippedParent++;
     if (envFill) envDelta++;

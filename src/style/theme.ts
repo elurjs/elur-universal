@@ -43,6 +43,28 @@ export function setSystemColorScheme(v: ColorScheme): void {
     if (v === "light" || v === "dark") scheme.value = v;
 }
 
+// ADR-0141 — cookie de esquema para SSR sin destello: el backend con DOM
+// (web) registra escritor y lector; el DOM-free solo declara los puntos.
+// El valor escrito es el esquema RESUELTO ("light"|"dark"), no el modo —
+// el handler SSR solo necesita alimentar systemColorScheme.
+let themeCookieSink: ((name: string, scheme: ColorScheme | null) => void) | null = null;
+let themeCookieSource: ((name: string) => ColorScheme | null) | null = null;
+
+/** Registra el escritor de cookies del host (web: document.cookie). */
+export function setThemeCookieSink(
+    fn: ((name: string, scheme: ColorScheme | null) => void) | null,
+): void {
+    themeCookieSink = fn;
+}
+
+/** Registra el lector de cookies del host — siembra `initial` antes de
+ *  que kv resuelva la elección persistida (hidratación sin flash). */
+export function setThemeCookieSource(
+    fn: ((name: string) => ColorScheme | null) | null,
+): void {
+    themeCookieSource = fn;
+}
+
 export interface ThemeSpec<M extends string> {
     /** Tokens por modo — mismas claves en todos (se verifica al crear). */
     modes: Record<M, Record<string, string | number>>;
@@ -54,6 +76,12 @@ export interface ThemeSpec<M extends string> {
     system?: { light: NoInfer<M>; dark: NoInfer<M> };
     /** Clave kv ambient para persistir `choice` (nada en SSR). */
     persist?: string;
+    /** Nombre de cookie con el esquema resuelto para SSR (ADR-0141):
+     *  elección explícita → "light"|"dark" vía el mapa `system`;
+     *  "system" → borra la cookie (el servidor sigue Sec-CH). Requiere
+     *  `system` — un modo fuera del mapa no es expresable como esquema
+     *  y no escribe nada. */
+    cookie?: string;
 }
 
 export interface Theme<M extends string> {
@@ -76,7 +104,15 @@ export function createTheme<M extends string>(spec: ThemeSpec<M>): Theme<M> {
     if (spec.initial === "system" && !spec.system) {
         throw new Error("[elur] createTheme: initial:'system' requiere `system` {light,dark}");
     }
-    const choice = signal<M | "system">(spec.initial ?? first);
+    // ADR-0141: la cookie siembra `initial` con el modo que el SSR ya
+    // pintó — kv sigue siendo la fuente autoritativa cuando resuelve.
+    let initial = spec.initial ?? first;
+    if (spec.cookie && spec.system) {
+        const sc = themeCookieSource?.(spec.cookie);
+        if (sc === "dark") initial = spec.system.dark;
+        else if (sc === "light") initial = spec.system.light;
+    }
+    const choice = signal<M | "system">(initial);
     const mode = computed<M>(() => {
         const c = choice.value;
         if (c !== "system") return c;
@@ -90,6 +126,25 @@ export function createTheme<M extends string>(spec: ThemeSpec<M>): Theme<M> {
     for (const k of Object.keys(base)) {
         const key = k as keyof Tokens;
         tokens[key] = computed(() => spec.modes[mode.value][key]) as Signal<Tokens[keyof Tokens]>;
+    }
+
+    if (spec.cookie) {
+        const name = spec.cookie;
+        // choice→esquema por el mapa system; "system" borra la cookie
+        // (SSR sigue el client hint); modo fuera del mapa no escribe.
+        effect(() => {
+            const c = choice.value;
+            if (c === "system") {
+                themeCookieSink?.(name, null);
+                return;
+            }
+            const sys = spec.system;
+            const sc: ColorScheme | null = !sys ? null
+                : c === sys.dark ? "dark"
+                    : c === sys.light ? "light"
+                        : null;
+            if (sc) themeCookieSink?.(name, sc);
+        });
     }
 
     if (spec.persist) {

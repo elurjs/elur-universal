@@ -1,0 +1,84 @@
+name: android-parity
+
+# Paridad geométrica web↔Android de Mareas en emulador real. Nightly +
+# manual: los runners ubuntu-latest traen KVM; el boot + assembleDebug
+# tardan ~15 min, demasiado para gating por PR (el lane web↔golden de
+# ci.yml cubre la regresión geométrica del backend web por PR).
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+env:
+  QJS_VERSION: v0.16.2
+
+jobs:
+  parity:
+    name: paridad geométrica Mareas (emulador)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install deps
+        run: bun install --frozen-lockfile
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Cache qjs
+        id: cache-qjs
+        uses: actions/cache@v4
+        with:
+          path: /tmp/quickjs-ng/build/qjs
+          key: qjs-${{ env.QJS_VERSION }}-${{ runner.os }}
+
+      - name: Build qjs (upstream ${{ env.QJS_VERSION }})
+        if: steps.cache-qjs.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch ${{ env.QJS_VERSION }} https://github.com/quickjs-ng/quickjs /tmp/quickjs-ng
+          cmake -S /tmp/quickjs-ng -B /tmp/quickjs-ng/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/quickjs-ng/build --target qjs_exe -j"$(nproc)"
+
+      - name: Build APK dev de Mareas (assets + host-integration)
+        run: |
+          QJS_BIN=/tmp/quickjs-ng/build/qjs bun cli/elur.mjs build --target android --apk \
+            --app examples/mareas/entry.ts --config examples/mareas/elur.app.json
+
+      - name: Bundle JS de Mareas para appAsset
+        run: bun cli/gen-bundle.mjs examples/mareas/entry.ts generated/elurMareas.js --platform android
+
+      - name: Emulador API 34 + paridad web↔Android
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          script: |
+            bun examples/mareas/serve.ts & SSR_PID=$!
+            for i in $(seq 1 30); do curl -sf -o /dev/null http://localhost:3418/ && break; sleep 1; done
+            adb install -r targets/android/app/build/outputs/apk/debug/app-debug.apk
+            adb push generated/elurMareas.js /data/local/tmp/
+            bun cli/visual-parity.mjs --url http://localhost:3418/ \
+              --config examples/mareas/elur.app.json --asset elurMareas.js \
+              --now 1700000000000 --viewport 390x844 --shots out/parity
+            kill $SSR_PID
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parity-shots
+          path: out/parity/
+          if-no-files-found: ignore

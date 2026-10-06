@@ -20,7 +20,11 @@ import { type DisplayOp, type IdMap, type TransitionSpec } from "../../transport
 import { makeEnvelope, type EventDataMap, type EventName } from "../../events";
 import { createDisplayListBatcher } from "./batcher";
 import { applyStateStyles, injectBaseCss } from "./base-css";
-import { setSystemColorScheme } from "../../style/theme";
+import {
+    setSystemColorScheme,
+    setThemeCookieSink,
+    setThemeCookieSource,
+} from "../../style/theme";
 import { createReconciler } from "../../reconciler/reconciler";
 
 // Tipos públicos
@@ -161,6 +165,22 @@ export function createWebApplier(
         setSystemColorScheme(mq.matches ? "dark" : "light");
         mq.addEventListener?.("change", (e: MediaQueryListEvent) =>
             setSystemColorScheme(e.matches ? "dark" : "light"));
+    }
+    // ADR-0141: sink+source de cookie para createTheme({cookie}) — el
+    // esquema resuelto viaja al SSR de la siguiente navegación y siembra
+    // el initial de la hidratación (misma pintada, sin flash).
+    {
+        const doc = container.ownerDocument;
+        setThemeCookieSink((name, schemeV) => {
+            doc.cookie = schemeV === null
+                ? `${name}=; Path=/; Max-Age=0; SameSite=Lax`
+                : `${name}=${schemeV}; Path=/; Max-Age=31536000; SameSite=Lax`;
+        });
+        setThemeCookieSource((name) => {
+            const m = doc.cookie.match(
+                new RegExp(`(?:^|;\\s*)${name}=(light|dark)(?:;|$)`));
+            return m ? (m[1] as "light" | "dark") : null;
+        });
     }
     const ctx: DomApplyCtx = { elementMap, handlers: handlers as Record<string, (e?: unknown) => void>, container, listeners };
     const batcher = createDisplayListBatcher((op) => applyDomOp(op, ctx));

@@ -3,6 +3,8 @@
 //
 //   bun cli/elur.mjs dev --target android [--app entry.ts] [--engine X]
 //   bun cli/elur.mjs dev --target web [--app entry.ts]
+//   bun cli/elur.mjs dev --target web --ssr --app <appDir> [--port 3418]
+//        [--config cfg] [--shells m] [--scheme-cookie n] [--out dir]
 //   --full   fuerza rebuild APK + adb install (Kotlin/manifest/plugins)
 //   --json   logs estructurados NDJSON por stdout (ADR-0106): una línea
 //            {"ts":ms,"ev":"dev.build.end",...} por evento; la salida de
@@ -13,7 +15,7 @@
 // adb push + am start (sin gradle, sin install). Web solo rebuja dist/
 // — el refresh del navegador es del usuario.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
     existsSync, readdirSync, readFileSync, statSync, watch,
 } from "node:fs";
@@ -33,6 +35,28 @@ const appEntry = opt("--app") ?? "examples/entry.ts";
 const engineExtra = opt("--engine");
 const full = args.includes("--full");
 const jsonLogs = args.includes("--json");
+// ADR-0142: --ssr en web sirve el SSR real en dev — rebuild del bundle
+// server+client y restart del proceso bun por cambio.
+const ssr = target === "web" && args.includes("--ssr");
+const ssrPort = opt("--port") ?? "3418";
+let ssrProc = null;
+const ssrOutDir = () =>
+    opt("--out") ?? join(
+        dirname(resolve(root, appEntry)), "dist", "ssr");
+function restartSsrServer() {
+    ssrProc?.kill("SIGTERM");
+    const serverJs = join(ssrOutDir(), "server.js");
+    ssrProc = spawn("bun", [serverJs], {
+        cwd: root,
+        env: { ...process.env, PORT: ssrPort },
+        stdio: jsonLogs ? ["ignore", 2, 2] : "inherit",
+    });
+    ssrProc.on("exit", () => { /* el restart del próximo rebuild cubre */ });
+}
+const killSsr = () => { try { ssrProc?.kill("SIGKILL"); } catch { } };
+process.on("exit", killSsr);
+process.on("SIGINT", () => { killSsr(); process.exit(130); });
+process.on("SIGTERM", () => { killSsr(); process.exit(143); });
 
 // Logging NDJSON (ADR-0106): --json emite un objeto por línea en stdout;
 // los subprocesos van a stderr (fd 2) para que el stream quede limpio.
@@ -88,6 +112,25 @@ function rebuild() {
     log("dev.build.start", { target, app: appEntry, msg: "rebuilding" });
     try {
         if (target === "web") {
+            if (ssr) {
+                // --app aquí es el directorio de rutas (app/), como
+                // en build --ssr/--ssg. --config/--shells/--out pasan.
+                const ssrArgs = ["build", "--target", "web", "--ssr",
+                    "--app", appEntry];
+                for (const f of ["--config", "--shells", "--out",
+                    "--lang", "--title", "--scheme-cookie"]) {
+                    const v = opt(f);
+                    if (v) ssrArgs.push(f, v);
+                }
+                run("bun", "cli/elur.mjs", ...ssrArgs);
+                restartSsrServer();
+                log("dev.build.end", {
+                    ok: true, ms: Date.now() - t0,
+                    port: ssrPort,
+                    msg: `SSR rebuild + server reiniciado (:${ssrPort})`
+                });
+                return;
+            }
             run("bun", "cli/elur.mjs", "build", "--target", "web",
                 "--app", appEntry);
             log("dev.build.end", {

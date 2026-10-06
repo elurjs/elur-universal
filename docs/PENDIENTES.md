@@ -12,16 +12,24 @@ también el documento afectado en el mismo commit.
 **Detectadas 2026-10-06** (construcción de `examples/mareas` —
 `propuestas/dx-y-paridad.md` §7):
 
-- [ ] Documento maestro v5.0 §13.1 y `IMPLEMENTACION-NATIVA-v5.md` D03:
+- [x] Documento maestro v5.0 §13.1 y `IMPLEMENTACION-NATIVA-v5.md` D03:
   declaran SSG implementado — no existe para páginas `ui``` (solo el
   `build()` de kit para `html```). Corregir al cerrar §8 (SSG) o
-  rebajar a "pendiente".
-- [ ] Documento maestro v5.0 §13.3: streaming SSR como "futuro" — ya
-  existe (`loading.ts` + boundary en `adapters/kit-ssr.ts`).
-- [ ] ADR-0107: `flex` en el vocabulario L1 certificado — ausente de
-  `StyleKey` (strict lo elimina).
-- [ ] ADR-0107 presenta la divergencia L1/CSS como propiedad del motor;
-  el backend web no aplica L1 (ver §8 fase A).
+  rebajar a "pendiente". → SSG universal implementado (ADR-0137,
+  `generateStaticParams` + `staticSite`); el documento maestro refleja
+  la realidad en v5.1.
+- [x] Documento maestro v5.0 §13.3: streaming SSR como "futuro" — ya
+  existe (`loading.ts` + boundary en `adapters/kit-ssr.ts`). →
+  documentado como implementado en v5.1 (ADR-0137).
+- [x] ADR-0107: `flex` en el vocabulario L1 certificado — ausente de
+  `StyleKey` (strict lo elimina). → resuelto por ADR-0127: el reconciler
+  expande el shorthand `flex` a grow/shrink/basis antes del style —
+  `StyleKey` conserva las claves atómicas.
+- [x] ADR-0107 presenta la divergencia L1/CSS como propiedad del motor;
+  el backend web no aplica L1 (ver §8 fase A). → resuelto por ADR-0127:
+  el backend web aplica `ELUR_BASE_CSS` + el perfil L1 completo; las
+  divergencias Yoga↔CSS restantes están certificadas en
+  `web-divergences.json` (ADR-0144).
 
 **Resueltas 2026-10-01** — todos los documentos sincronizados:
 
@@ -314,8 +322,9 @@ metadata, `<head>`, enlaces (ADR-0126).
 
 - [x] §3.1 Backend web aplica el perfil L1 + shorthand `flex` expandido
   en el reconciler — **ADR-0127** (`ELUR_BASE_CSS` con
-  `min-width/height:0`, `box-sizing`, `border:0 solid`). Pendiente solo:
-  corpus del oráculo en Chromium (→ §3.16).
+  `min-width/height:0`, `box-sizing`, `border:0 solid`). Corpus del
+  oráculo certificado en Chromium real — **ADR-0144**
+  (`cli/layout-oracle-web.mjs` + manifiesto `web-divergences.json`).
 - [x] §3.2 Hoja base del documento web — **ADR-0127**: `ELUR_BASE_CSS`
   inyectada por SSR, SPA e hidratación (reset UA, `hN` solo semántica,
   placeholder, foco, `color-scheme`).
@@ -332,8 +341,9 @@ metadata, `<head>`, enlaces (ADR-0126).
   overlay `?__inspect=1` (web) / `-e inspect true` (Android) vía
   `elur inspect`, avisos strict en reconciler (basis sin shrink bajo
   row+wrap, texto largo en row) y host (scroll-view sin contenido que
-  desplazar). Pendiente solo: enganche a CI (web cada PR / Android
-  nightly) una vez reescrita Mareas.
+  desplazar). Enganche a CI — **ADR-0143**: job `visual-parity-web` por
+  PR (oráculo Chromium + golden commiteado 168 nodos) y workflow
+  `android-parity.yml` nightly/manual con emulador KVM.
 
 **Fase B — autoría** *(implementada 2026-10-06)*
 
@@ -351,15 +361,18 @@ metadata, `<head>`, enlaces (ADR-0126).
 - [x] §3.10 `elur gen-routes` → `routes.gen.ts` (lazy, layouts en orden
   SSR, loaders server-only excluidos); `href` navega sin `@press`
   (router/`openUrl`); `kind:"tabs", chrome:"none"` — **ADR-0133**.
-  Pendiente: `elur dev/build --target web --ssr` (flag del CLI).
+  Flag SSR — **ADR-0141**: `build --target web --ssr` emite `dist/ssr/`
+  autocontenido; `dev --target web --ssr` reconstruye y reinicia.
 - [x] §3.11 Hidratación con negociación de módulos + `onReady`; timers
   embebidos (`setTimer`/`__elur_timer`, pausa en suspended, cancel en
   close); `clock()` perezoso; `persisted()` en `@elurjs/kv` —
   **ADR-0134**.
 - [x] §3.7 `createTheme` + `systemColorScheme` (matchMedia web /
   `uiMode` Android, `__elur_scheme` en config change) — **ADR-0132**.
-  Pendiente: cookie/`Sec-CH` para SSR sin destello (hook ya existe:
-  `setSystemColorScheme` por request).
+  SSR sin destello — **ADR-0142**: `schemeCookie` + client-hint
+  `Sec-CH-Prefers-Color-Scheme` (`Accept-CH`/`Critical-CH`/`Vary`),
+  `setSystemColorScheme` por request, `data-elur-scheme` en `<html>` y
+  sink de cookie en el backend web (`createTheme({cookie})`).
 
 **Fase D — capacidades**
 
@@ -394,10 +407,10 @@ metadata, `<head>`, enlaces (ADR-0126).
   reinicio; `elur_kv.xml` guarda las 5 claves.
 - [x] Medida `lineHeight` = caja CSS exacta — **ADR-0140**
   (`lineCount × lh × fontSize`, `measureKey` con tipografía, `EditText`
-  en el path off-UI). Paridad geométrica: **168 comunes, 1 residual**
-  (fila nav right-anchored, shaping sub-píxel ≤1.1dp); los deltas de
-  viewport (barra de estado) cuentan como `flex-fill`/`viewportΔ` en el
-  runner, no como divergencias.
-- Pendiente: residual de `measureRowNode` (filas de lista nativa miden
-  por widget — extent natural de última línea, ~±0.8dp/texto) y el
-  enganche del runner a CI.
+  en el path off-UI). `measureRowNode` (filas de lista nativa) usa la
+  misma matemática para `TextView` — el residual ±0.8dp desaparece.
+  Paridad geométrica: **168 comunes, 0 divergentes** — el residual de
+  shaping del id=5 queda absorbido por la tolerancia de contenedores
+  text-only del runner (ADR-0143); los deltas de viewport (barra de
+  estado) cuentan como `flex-fill`/`viewportΔ`, no como divergencias.
+- [x] Runner enganchado a CI — **ADR-0143** (ver §3.16 arriba).

@@ -93,7 +93,7 @@ if (cmd === "engines") {
 }
 
 if (cmd !== "build") {
-    console.error(`uso: elur build --target web|android [--app entry.ts] [--apk|--aab] [--release] [--engine quickjs|hermes] [--splits] [--minify] [--require-hbc] [--config elur.app.json] | elur build --target web --ssg --app <appDir> [--shells m] [--site url] [--out dir] | elur dev … | elur gen-routes [--app dir] [--out file] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file] [--static] | elur plugin manifest|check|sync|codegen|create|add …`);
+    console.error(`uso: elur build --target web|android [--app entry.ts] [--apk|--aab] [--release] [--engine quickjs|hermes] [--splits] [--minify] [--require-hbc] [--config elur.app.json] | elur build --target web --ssg|--ssr --app <appDir> [--shells m] [--site url|--scheme-cookie n] [--out dir] | elur dev … | elur gen-routes [--app dir] [--out file] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file] [--static] | elur plugin manifest|check|sync|codegen|create|add …`);
     process.exit(1);
 }
 
@@ -134,11 +134,26 @@ if (isRelease && engineArg !== "quickjs" && engineArg !== "hermes") {
 }
 const requireHbc = args.includes("--require-hbc") || (isRelease && engineArg === "hermes");
 
-if (target === "web" && args.includes("--ssg")) {
-    // ADR-0137: SSG universal — --app apunta al directorio de rutas
-    // (app/), no al entry. --shells/--site/--out/--lang/--title pasan
-    // tal cual a build-ssg.
-    const appDirSsg = appEntry ?? "src/app";
+// --app puede ser el directorio de rutas (app/) o el entry.ts de la app —
+// con fichero se deriva <dir>/app; así el mismo flag sirve en todos los
+// modos de build (ADR-0142).
+const routesDir = appEntry && appEntry.endsWith(".ts")
+    ? join(dirname(resolve(appEntry)), "app")
+    : appEntry;
+
+if (target === "web" && args.includes("--ssr")) {
+    // ADR-0142: servidor SSR autocontenido → dist/ssr/server.js.
+    const ssrArgs = ["--app", routesDir ?? "src/app"];
+    if (appCfg) ssrArgs.push("--config", configPath);
+    for (const f of ["--shells", "--out", "--lang", "--title", "--port", "--scheme-cookie", "--head", "--framework"]) {
+        const i = args.indexOf(f);
+        if (i >= 0 && args[i + 1]) ssrArgs.push(f, args[i + 1]);
+    }
+    run("bun", "cli/build-ssr.mjs", ...ssrArgs);
+} else if (target === "web" && args.includes("--ssg")) {
+    // ADR-0137: SSG universal — --shells/--site/--out/--lang/--title
+    // pasan tal cual a build-ssg.
+    const appDirSsg = routesDir ?? "src/app";
     const ssgArgs = ["--app", appDirSsg];
     if (appCfg) ssgArgs.push("--config", configPath);
     for (const f of ["--shells", "--site", "--out", "--lang", "--title", "--framework"]) {
