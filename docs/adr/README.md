@@ -142,4 +142,6 @@ maestro §A.3.1.
 | ADR-0132 | `createTheme`: modos nombrados con tokens-signal, `initial:"system"` siguiendo `systemColorScheme` (matchMedia web / uiMode Android), persist opcional por kv ambient | Implementado |
 | ADR-0133 | Navegación: `app/` fuente única con `elur gen-routes` → `routes.gen.ts` lazy, `href` navega sin `@press` (router interno / `openUrl` externo), `ShellDef.chrome:"none"` | Implementado |
 | ADR-0134 | Servicios ambient: `declareModule`/`whenModule`, hidratación con negociación + `onReady`, timers embebidos (`setTimer`/`__elur_timer`, pausa en suspended), `clock()`, `persisted()` | Implementado |
+| ADR-0135 | Registro de fuentes: `elur.app.json` `fonts[]` (+ plugins) → assets Android + `fonts.json` + `ElurFontRegistry` (stack CSS × peso × cursiva por vista); web `/_elur/fonts/` + `@font-face` en SSR | Implementado |
+| ADR-0136 | i18n: `DateOpts.zone` con tabla DST mínima (UE/EEUU/fijas) en `zones.ts`, precedencia `tzOffsetMinutes` > `zone` > host; locale/hostInfo reactivos por signals; `createI18nSync` para SSR determinista | Implementado |
 | ADR-0138 | Plantillas de fila `ui``` para la lista nativa: `repeat({template})` con `row.*` (FieldRef → binding `kind:"field"`, `list.renderItem`) | Implementado |

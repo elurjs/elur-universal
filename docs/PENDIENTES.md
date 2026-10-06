@@ -356,10 +356,14 @@ metadata, `<head>`, enlaces (ADR-0126).
 
 **Fase D — capacidades**
 
-- [ ] §3.9 Registro de fuentes (`elur.app.json` → assets Android +
-  `@font-face` web) y stacks CSS en `fontFamily` Android.
-- [ ] §3.12 i18n: zonas con horario de verano (`zone`), locale reactivo
-  y patrón síncrono para SSR/hidratación.
+- [x] §3.9 Registro de fuentes — **ADR-0135**: `elur.app.json` `fonts[]`
+  (+ plugins) → `assets/fonts/` + `fonts.json` + `ElurFontRegistry`
+  (stack CSS × peso × cursiva por vista); web `/_elur/fonts/` +
+  `@font-face` en SSR.
+- [x] §3.12 i18n — **ADR-0136**: `DateOpts.zone` con tabla DST mínima
+  (UE/EEUU/fijas) en `zones.ts`, precedencia `tzOffsetMinutes` > `zone`
+  > host; locale/hostInfo reactivos por signals; `createI18nSync` para
+  SSR determinista.
 - [x] §3.13 Lista nativa con plantillas `ui``` — **ADR-0138**
   (`repeat({template})`, `row.*` → `kind:"field"`).
 - [ ] §3.14 SSG universal (`buildUniversalStatic`, `generateStaticParams`,
