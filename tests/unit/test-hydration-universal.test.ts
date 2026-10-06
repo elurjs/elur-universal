@@ -172,4 +172,44 @@ describe("hidratación universal (data-elur-id)", () => {
         await hydrateUniversal({ container, routes, shells: [] });
         expect(container.textContent).toContain("SPA");
     });
+
+    it("staticSite: navegación SPA a ruta con loader no llama a /__elur-js/data", async () => {
+        // ADR-0137: sin endpoint de data — el loadData delega a
+        // location.assign (document nav al HTML pre-renderizado). Lo
+        // observable en jsdom: fetch jamás se invoca y la pantalla no
+        // monta degradada (la promesa queda pendiente tras assign).
+        const fetches: string[] = [];
+        const origFetch = globalThis.fetch;
+        globalThis.fetch = ((u: unknown) => {
+            fetches.push(String(u));
+            return Promise.reject(new Error("no fetch en static"));
+        }) as typeof fetch;
+        try {
+            const routes: RouteRecord[] = [
+                {
+                    path: "/",
+                    component: async () => ({
+                        default: () => ui`<text as="h1">home</text>`,
+                    }),
+                },
+                {
+                    path: "/p/:id",
+                    component: async () => ({
+                        default: (p: { params: { id: string } }) =>
+                            ui`<text>detalle ${p.params.id}</text>`,
+                    }),
+                    meta: { hasLoader: true },
+                },
+            ];
+            const container = document.createElement("div");
+            document.body.appendChild(container);
+            await hydrateUniversal({
+                container, routes, shells: [], staticSite: true,
+            });
+            expect(container.textContent).toContain("home");
+            expect(fetches).toEqual([]);
+        } finally {
+            globalThis.fetch = origFetch;
+        }
+    });
 });

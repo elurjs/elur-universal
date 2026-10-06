@@ -24,6 +24,7 @@ import {
     scanActions,
     matchRoute,
     documentShell,
+    buildHeadTags,
     handleActionRequest,
     renderPage,
     renderToString,
@@ -88,9 +89,18 @@ const STREAM_HEADERS = {
 };
 
 /** Chunk resuelto: mismo contrato que buildResolvedChunk de kit —
- * template + script que swapea el boundary y dispara elur:rendered. */
-function buildResolvedChunk(boundaryId: string, resolvedHtml: string): string {
-    return `<template id="${boundaryId}-tpl">${resolvedHtml}</template><script>(function(){var t=document.getElementById(${escapeJsonForScript(JSON.stringify(boundaryId + "-tpl"))});var f=document.getElementById(${escapeJsonForScript(JSON.stringify(boundaryId))});if(t&&f){f.replaceWith(t.content.cloneNode(true));}document.dispatchEvent(new CustomEvent("elur:rendered"));})();<\/script>`;
+ * template + script que swapea el boundary y dispara elur:rendered.
+ * `headTags` (ADR-0129 §3.15): metadata de la página llega DESPUÉS del
+ * primer chunk — el script reemplaza los tags data-elur-head del shell
+ * inicial (igual que hace el router cliente en cada navegación). */
+function buildResolvedChunk(
+    boundaryId: string, resolvedHtml: string, headTags?: string,
+): string {
+    const headSync = headTags
+        ? `document.head.querySelectorAll("[data-elur-head]").forEach(function(e){e.remove()});` +
+        `document.head.insertAdjacentHTML("beforeend",${escapeJsonForScript(JSON.stringify(headTags))});`
+        : "";
+    return `<template id="${boundaryId}-tpl">${resolvedHtml}</template><script>(function(){var t=document.getElementById(${escapeJsonForScript(JSON.stringify(boundaryId + "-tpl"))});var f=document.getElementById(${escapeJsonForScript(JSON.stringify(boundaryId))});if(t&&f){f.replaceWith(t.content.cloneNode(true));}${headSync}document.dispatchEvent(new CustomEvent("elur:rendered"));})();<\/script>`;
 }
 
 function buildErrorNotice(): string {
@@ -210,10 +220,20 @@ export async function createUniversalSsrHandler(
                     });
                     if (aborted) return;
                     if (r.kind === "ok") {
+                        // §3.15: metadata por página llega tras el
+                        // primer chunk — buildHeadTags emite tags
+                        // data-elur-head y el script los swapea.
+                        const headTags = r.metadata
+                            ? buildHeadTags(
+                                r.metadata,
+                                opts.title ?? "Elur Universal",
+                            )
+                            : undefined;
                         send(
                             buildResolvedChunk(
                                 boundaryId,
                                 r.body + navScripts(r.nav, r.data),
+                                headTags,
                             ),
                         );
                     } else if (r.kind === "redirect") {

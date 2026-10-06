@@ -36,6 +36,10 @@ const outPath = resolve(
 );
 const container = arg("--container") ?? "app";
 const framework = arg("--framework");
+// ADR-0137: --static → el cliente hidrata en modo sitio estático —
+// las navegaciones SPA a páginas con loader caen a navegación de
+// documento (no hay endpoint /__elur-js/data en un hosting estático).
+const staticSite = args.includes("--static");
 const outDir = dirname(outPath);
 
 // path cwd-relative (scanRoutes) → specifier relativo al archivo generado
@@ -101,7 +105,7 @@ ${layoutEntries.join("\n")}
 
 void hydrateUniversal({
     container: document.getElementById(${JSON.stringify(container)})!,
-    routes,
+    routes,${staticSite ? "\n    staticSite: true," : ""}
     importer: (p) => layoutImporters[p]?.() ?? import(/* @vite-ignore */ p),
 });
 `;

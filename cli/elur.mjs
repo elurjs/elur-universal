@@ -80,7 +80,7 @@ if (cmd === "engines") {
 }
 
 if (cmd !== "build") {
-    console.error(`uso: elur build --target web|android [--app entry.ts] [--apk|--aab] [--release] [--engine quickjs|hermes] [--splits] [--minify] [--require-hbc] [--config elur.app.json] | elur dev … | elur gen-routes [--app dir] [--out file] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file] | elur plugin manifest|check|sync|codegen|create|add …`);
+    console.error(`uso: elur build --target web|android [--app entry.ts] [--apk|--aab] [--release] [--engine quickjs|hermes] [--splits] [--minify] [--require-hbc] [--config elur.app.json] | elur build --target web --ssg --app <appDir> [--shells m] [--site url] [--out dir] | elur dev … | elur gen-routes [--app dir] [--out file] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file] [--static] | elur plugin manifest|check|sync|codegen|create|add …`);
     process.exit(1);
 }
 
@@ -121,7 +121,19 @@ if (isRelease && engineArg !== "quickjs" && engineArg !== "hermes") {
 }
 const requireHbc = args.includes("--require-hbc") || (isRelease && engineArg === "hermes");
 
-if (target === "web") {
+if (target === "web" && args.includes("--ssg")) {
+    // ADR-0137: SSG universal — --app apunta al directorio de rutas
+    // (app/), no al entry. --shells/--site/--out/--lang/--title pasan
+    // tal cual a build-ssg.
+    const appDirSsg = appEntry ?? "src/app";
+    const ssgArgs = ["--app", appDirSsg];
+    if (appCfg) ssgArgs.push("--config", configPath);
+    for (const f of ["--shells", "--site", "--out", "--lang", "--title", "--framework"]) {
+        const i = args.indexOf(f);
+        if (i >= 0 && args[i + 1]) ssgArgs.push(f, args[i + 1]);
+    }
+    run("bun", "cli/build-ssg.mjs", ...ssgArgs);
+} else if (target === "web") {
     const dist = join(root, "targets/web/dist");
     mkdirSync(dist, { recursive: true });
     // ADR-0101: el bundle web lleva resolución X.web.ts + define

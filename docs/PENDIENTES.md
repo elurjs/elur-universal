@@ -366,8 +366,9 @@ metadata, `<head>`, enlaces (ADR-0126).
   SSR determinista.
 - [x] §3.13 Lista nativa con plantillas `ui``` — **ADR-0138**
   (`repeat({template})`, `row.*` → `kind:"field"`).
-- [ ] §3.14 SSG universal (`buildUniversalStatic`, `generateStaticParams`,
-  `elur build --target web --ssg`).
+- [x] §3.14 SSG universal — **ADR-0137**: `buildUniversalStatic` +
+  `generateStaticParams` + `elur build --target web --ssg` +
+  `staticSite` (document nav sin endpoint) + sitemap + fuentes/public.
 - [x] §3.15 Bordes por lado en Android — `ElurBoxDrawable` (ADR-0131).
-  Pendiente: metadata en streaming SSR (primer chunk usa `title` del
-  handler).
+  Metadata en streaming SSR resuelta: el chunk resuelto swapea los tags
+  `data-elur-head` del shell inicial (ADR-0137).

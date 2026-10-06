@@ -144,4 +144,5 @@ maestro §A.3.1.
 | ADR-0134 | Servicios ambient: `declareModule`/`whenModule`, hidratación con negociación + `onReady`, timers embebidos (`setTimer`/`__elur_timer`, pausa en suspended), `clock()`, `persisted()` | Implementado |
 | ADR-0135 | Registro de fuentes: `elur.app.json` `fonts[]` (+ plugins) → assets Android + `fonts.json` + `ElurFontRegistry` (stack CSS × peso × cursiva por vista); web `/_elur/fonts/` + `@font-face` en SSR | Implementado |
 | ADR-0136 | i18n: `DateOpts.zone` con tabla DST mínima (UE/EEUU/fijas) en `zones.ts`, precedencia `tzOffsetMinutes` > `zone` > host; locale/hostInfo reactivos por signals; `createI18nSync` para SSR determinista | Implementado |
+| ADR-0137 | SSG universal: `buildUniversalStatic` sobre el pipeline SSR (streaming off), `generateStaticParams` expande dinámicas, `elur build --target web --ssg`, `staticSite` → document nav sin endpoint de data, metadata en streaming por swap `data-elur-head` | Implementado |
 | ADR-0138 | Plantillas de fila `ui``` para la lista nativa: `repeat({template})` con `row.*` (FieldRef → binding `kind:"field"`, `list.renderItem`) | Implementado |

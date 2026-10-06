@@ -39,6 +39,10 @@ export type HydrateOptions = {
      *  negocian igual que en `mountWebApp`, siempre TRAS el replay (los
      *  servicios que reaccionan a la negociación no alteran la adopción). */
     modules?: { required?: NativeModuleDef[]; optional?: NativeModuleDef[] };
+    /** ADR-0137 — build estático (SSG): no existe `/__elur-js/data` — una
+     *  navegación SPA a una página con loader se resuelve como navegación
+     *  de documento al HTML pre-renderizado (`location.assign`). */
+    staticSite?: boolean;
     /** Tras hidratar y negociar módulos (`app/client.ts` → `onReady`). */
     onReady?: () => void;
 };
@@ -116,21 +120,30 @@ export async function hydrateUniversal(opts: HydrateOptions): Promise<void> {
         // La data SSR pertenece al top servido (R3.6) — el resto de
         // entries con loader fetchea la suya al montar (navegación SPA).
         dataUrl: nav?.current?.url,
-        loadData: async ({ url }) => {
-            // V08 — semántica explícita: un !ok es un error público con
-            // status, no un "sin data" silencioso (screen-host lo enruta
-            // a opts.onError; la pantalla monta degradada, no muda).
-            const res = await fetch(
-                `/__elur-js/data?url=${encodeURIComponent(url)}`);
-            if (!res.ok) {
-                const err = new Error(
-                    `data load failed: ${res.status} ${url}`,
-                ) as Error & { status?: number };
-                err.status = res.status;
-                throw err;
+        loadData: opts.staticSite
+            // ADR-0137: sin endpoint de data — document nav al HTML
+            // pre-renderizado. La promesa nunca resuelve: la descarga
+            // del documento desmonta esta página antes de que una
+            // mount degradada sin data pueda pintar.
+            ? ({ url }) => {
+                location.assign(url);
+                return new Promise<never>(() => { });
             }
-            return ((await res.json()) as { data?: unknown }).data;
-        },
+            : async ({ url }) => {
+                // V08 — semántica explícita: un !ok es un error público con
+                // status, no un "sin data" silencioso (screen-host lo enruta
+                // a opts.onError; la pantalla monta degradada, no muda).
+                const res = await fetch(
+                    `/__elur-js/data?url=${encodeURIComponent(url)}`);
+                if (!res.ok) {
+                    const err = new Error(
+                        `data load failed: ${res.status} ${url}`,
+                    ) as Error & { status?: number };
+                    err.status = res.status;
+                    throw err;
+                }
+                return ((await res.json()) as { data?: unknown }).data;
+            },
         importer: opts.importer,
         onDelegate,
     });
