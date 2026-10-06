@@ -39,7 +39,7 @@ globalThis.ElurBridge = {
 
 function doc(text) {
     return {
-        irVersion: 9,
+        irVersion: 10,
         root: { type: "text", text: text },
     };
 }

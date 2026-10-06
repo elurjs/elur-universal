@@ -84,10 +84,10 @@ describe("ui`` template → IRDocument", () => {
         void handlers;
     });
 
-    it("ui`` anidado con varios hijos raíz no descarta hermanos", () => {
-        // El documento anidado con >1 hijo top-level conserva todos —
-        // la columna sintética pasa a ser el root (antes solo montaba
-        // el primero: ${cond ? ui`a b` : ui`c`} perdía b).
+    it("ui`` anidado con varios hijos raíz se disuelve en el padre", () => {
+        // El documento anidado con >1 hijo top-level es un fragmento:
+        // sus hijos se disuelven en el children[] del padre (ADR-0127) —
+        // sin columna sintética, el gap/wrap del padre sigue aplicando.
         const frag = ui`
             <image src="x" />
             <text>primero</text>
@@ -98,9 +98,7 @@ describe("ui`` template → IRDocument", () => {
                 ${frag}
             </column>
         `;
-        const nested = document.root.children![0];
-        expect(nested.type).toBe("column");
-        expect(nested.children!.map((c) => c.type)).toEqual(
+        expect(document.root.children!.map((c) => c.type)).toEqual(
             ["image", "text", "text"]);
     });
 

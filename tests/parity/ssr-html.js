@@ -34,6 +34,12 @@ var ops = [
     { op: "insert-child", parentId: 7, childId: 8, index: 0 },
     { op: "insert-child", parentId: 6, childId: 7, index: 0 },
     { op: "insert-child", parentId: 2, childId: 6, index: 2 },
+    // ADR-0129: content-visibility solo en filas de list — la row suelta
+    // dentro del scroll-view NO lo lleva; la de la list sí.
+    { op: "create-node", id: 9, type: "list" },
+    { op: "create-node", id: 10, type: "row" },
+    { op: "insert-child", parentId: 9, childId: 10, index: 0 },
+    { op: "insert-child", parentId: 2, childId: 9, index: 3 },
     { op: "detach-event", id: 4, event: "hover" },   // no-op sin attach previo
     {
         op: "nav-replace", shellId: "main", fromId: "", toId: "entry-1",
@@ -65,7 +71,17 @@ mustContain(html, 'display:flex', "flex implícito column");
 mustContain(html, 'gap:8px', "style kebab+px");
 mustContain(html, 'padding:16px', "padding px");
 mustContain(html, 'data-elur-scroll', "scroll-view marcado");
-mustContain(html, 'content-visibility:auto', "virtualización row");
+// ADR-0129: exactamente una ocurrencia, en la fila de la list (id=10);
+// la row suelta del scroll-view (id=7) no la lleva.
+var iRow = html.indexOf('data-elur-id="7"');
+var iListRow = html.indexOf('data-elur-id="10"');
+var iCv = html.indexOf('content-visibility:auto');
+if (iCv === -1 || iCv < iListRow || iCv < iRow) {
+    throw new Error("content-visibility solo en fila de list\nHTML: " + html);
+}
+if (html.indexOf('content-visibility', iCv + 1) !== -1) {
+    throw new Error("content-visibility duplicado fuera de la list\nHTML: " + html);
+}
 mustContain(html, 'item', "item de lista serializado");
 mustContain(html, 'flex-direction:row', "row direction");
 

@@ -60,7 +60,7 @@ function itemKey(item) { return String(item.id); }
 
 function virtIR(withBinding) {
     return {
-        irVersion: 9,
+        irVersion: 10,
         root: {
             id: "root",
             type: "column",
@@ -265,7 +265,7 @@ function test_pool_probe_shape_keys() {
                         children: [{ type: "text", text: { binding: { kind: "signal", signal: "label" }, initial: "" } }]
                     };
                 return {
-                    document: { irVersion: 9, root: row, handlers: {} },
+                    document: { irVersion: 10, root: row, handlers: {} },
                     signals: { label: signal(it.label) },
                     handlers: { p1: function () { } },
                 };

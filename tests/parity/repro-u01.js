@@ -27,7 +27,7 @@ function mk(i) {
 function itemKey(it) { return String(it.id); }
 
 var doc = {
-    irVersion: 9,
+    irVersion: 10,
     root: {
         id: "root", type: "column",
         children: [{

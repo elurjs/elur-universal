@@ -45,7 +45,7 @@ function itemKey(item) { return String(item.id); }
 
 function nativeIR(policy, materialization) {
     return {
-        irVersion: 9,
+        irVersion: 10,
         root: {
             id: "root",
             type: "column",
@@ -92,7 +92,7 @@ function harness(doc, nativeList, items) {
             factories: {
                 f1: function (it) {
                     return {
-                        document: { irVersion: 9, root: ROW, handlers: {} },
+                        document: { irVersion: 10, root: ROW, handlers: {} },
                         signals: { label: signal(it.label) },
                         handlers: {},
                     };
@@ -291,7 +291,7 @@ var ROW2 = {
 };
 function doc2() {
     return {
-        irVersion: 9,
+        irVersion: 10,
         root: {
             id: "root", type: "column",
             children: [{
@@ -404,7 +404,7 @@ function test_u05_no_key_reextraction() {
 // el perfil de fila del host no puede expresar la plantilla.
 function docTpl(tpl, materialization) {
     return {
-        irVersion: 9,
+        irVersion: 10,
         root: {
             id: "root", type: "column",
             children: [{

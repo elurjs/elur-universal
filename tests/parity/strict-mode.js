@@ -23,7 +23,7 @@ try {
     createReconciler({
         strictProps: true,
         ir: {
-            irVersion: 9,
+            irVersion: 10,
             root: {
                 id: "in", type: "text-input",
                 props: { placeholder: "nombre", url: "https://x.test", inventada: 1 },
@@ -49,7 +49,7 @@ try {
     createReconciler({
         strictEvents: true,
         ir: {
-            irVersion: 9,
+            irVersion: 10,
             root: {
                 id: "b", type: "button",
                 events: {
@@ -80,7 +80,7 @@ try {
         strictProps: true,
         strictEvents: true,
         ir: {
-            irVersion: 9,
+            irVersion: 10,
             root: {
                 id: "map", type: "platform-view",
                 props: { module: "map", view: "view", zoom: 2 },
@@ -104,7 +104,7 @@ try {
     ops = [];
     createReconciler({
         ir: {
-            irVersion: 9,
+            irVersion: 10,
             root: {
                 id: "n", type: "text-input",
                 props: { cualquierCosa: 1 },
@@ -130,7 +130,7 @@ try {
         strictStyles: true,
         strictProps: true,
         ir: {
-            irVersion: 9,
+            irVersion: 10,
             root: {
                 id: "w", type: "column",
                 style: { layout: "masonry" },
@@ -159,7 +159,7 @@ try {
         strictProps: true,
         skia: true,
         ir: {
-            irVersion: 9,
+            irVersion: 10,
             root: {
                 id: "cv", type: "canvas",
                 renderPolicy: "custom",
