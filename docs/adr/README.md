@@ -134,3 +134,12 @@ maestro §A.3.1.
 | ADR-0124 | Evaluación Taffy 0.14 (CSS Grid nativo, PoC Rust externa): paridad con GridDelegate verificada; gap real = fr/spans/intrinsic tracks — adopción diferida, encaje como delegado built-in | Diferido |
 | ADR-0125 | Paridad visual Android: Button neutro (sin mayúsculas/elevación/minWidth), estilo del texto absorbido en el label, padding de hojas en la View (Yoga no lo duplica), barras del sistema con el fondo de la pantalla visible, placeholder del color del texto | Implementado |
 | ADR-0126 | Documento web: `generateMetadata` en páginas universales, `<head>` configurable del handler SSR (`title`/`headLinks`/`headScripts`/`htmlAttributes`), `href` portable y clic plano en `<a>` resuelto por el router | Implementado |
+| ADR-0127 | Perfil L1 en ambos motores: `ELUR_BASE_CSS` aplica L1 en web, shorthand `flex`→longhands y herencia de estilos de texto resueltos en el reconciler — IR_VERSION 10 | Implementado |
+| ADR-0128 | Pantallas que llenan: defaults `screenRoot`/`scroll-view`, shell web recortado (`position:relative; overflow-x:clip`) con layering de transición corregido, fragmentos disueltos y `list` no virtual `display:contents` | Implementado |
+| ADR-0129 | Paridad residual: `content-visibility:auto` solo en filas de `list`; `canvas` Android en unidades lógicas (escala por densidad una vez) | Implementado |
+| ADR-0130 | `${() => expr}` en `ui```: expresiones reactivas (texto/prop/style por clave) y regiones dinámicas `() => cond ? ui : null` como `list` keyed | Implementado |
+| ADR-0131 | `stateStyle` (pressed/hovered/focused/selected/disabled): solo claves visuales, hoja gestionada compartida web/SSR, StateListDrawable/ColorStateList/StateListAnimator en Android | Implementado |
+| ADR-0132 | `createTheme`: modos nombrados con tokens-signal, `initial:"system"` siguiendo `systemColorScheme` (matchMedia web / uiMode Android), persist opcional por kv ambient | Implementado |
+| ADR-0133 | Navegación: `app/` fuente única con `elur gen-routes` → `routes.gen.ts` lazy, `href` navega sin `@press` (router interno / `openUrl` externo), `ShellDef.chrome:"none"` | Implementado |
+| ADR-0134 | Servicios ambient: `declareModule`/`whenModule`, hidratación con negociación + `onReady`, timers embebidos (`setTimer`/`__elur_timer`, pausa en suspended), `clock()`, `persisted()` | Implementado |
+| ADR-0138 | Plantillas de fila `ui``` para la lista nativa: `repeat({template})` con `row.*` (FieldRef → binding `kind:"field"`, `list.renderItem`) | Implementado |

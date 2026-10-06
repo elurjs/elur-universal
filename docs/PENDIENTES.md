@@ -310,44 +310,49 @@ geométrico web↔Android.
 **Ya corregido**: paridad visual Android (ADR-0125) y documento web —
 metadata, `<head>`, enlaces (ADR-0126).
 
-**Fase A — base de paridad**
+**Fase A — base de paridad** *(implementada 2026-10-06)*
 
-- [ ] §3.1 Backend web aplica el perfil L1 (`flex-shrink:0;
-  min-width/height:0` por defecto) + shorthand `flex` expandido en el
-  reconciler + avisos strict; corpus del oráculo también en Chromium.
-- [ ] §3.2 Hoja base del documento web (`ELUR_BASE_CSS`) aplicada por
-  SSR, montaje SPA e hidratación: reset UA, `border: 0 solid`,
-  `hN` solo semántica, placeholder y foco.
-- [ ] §3.3 Shell que llena el viewport y recorta (`overflow:hidden`) —
-  **bug del router web**: barra de scroll horizontal y salto durante
-  `nav-push`/`nav-pop` —; defaults de raíz de pantalla y de
-  `scroll-view` (`flexShrink:1`, `minHeight:0`, `YGOverflowScroll`).
-- [ ] §3.15 `content-visibility` solo en filas de `list`; `canvas`
-  Android en unidades lógicas (densidad).
+- [x] §3.1 Backend web aplica el perfil L1 + shorthand `flex` expandido
+  en el reconciler — **ADR-0127** (`ELUR_BASE_CSS` con
+  `min-width/height:0`, `box-sizing`, `border:0 solid`). Pendiente solo:
+  corpus del oráculo en Chromium (→ §3.16).
+- [x] §3.2 Hoja base del documento web — **ADR-0127**: `ELUR_BASE_CSS`
+  inyectada por SSR, SPA e hidratación (reset UA, `hN` solo semántica,
+  placeholder, foco, `color-scheme`).
+- [x] §3.3 Shell `position:relative; overflow-x:clip` + layering de
+  transición corregido (entrante arriba en push, saliente arriba en pop)
+  — **bug del router web resuelto** —; defaults `screenRoot` y
+  `scroll-view` (`flexShrink:1`, `minHeight:0`) — **ADR-0128**.
+- [x] §3.15 `content-visibility` solo en filas de `list`; `canvas`
+  Android en unidades lógicas — **ADR-0129**.
 - [ ] §3.16 Runner de paridad geométrica por `data-elur-id`
   (`cli/visual-parity.mjs`) con Mareas como primer fixture.
 
-**Fase B — autoría**
+**Fase B — autoría** *(implementada 2026-10-06)*
 
-- [ ] §3.4 `${() => expr}` en `ui``` (texto, props, estilos, regiones
-  dinámicas `() => cond ? ui`…` : null`).
-- [ ] §3.5 Fragmentos y `list` no virtuales con `display: contents`;
-  `repeat` acepta `ReadonlySignal`.
-- [ ] §3.6 Herencia de estilos de texto resuelta en el reconciler
-  (`IR_VERSION` 9 → 10).
-- [ ] §3.8 `stateStyle` (pressed/hovered/focused/disabled/selected).
+- [x] §3.4 `${() => expr}` en `ui``` — **ADR-0130** (texto, props,
+  estilo por clave, regiones dinámicas `() => cond ? ui : null`).
+- [x] §3.5 Fragmentos disueltos y `list` no virtual `display:contents` —
+  **ADR-0128**. `repeat` tipa `ReadonlySignal`.
+- [x] §3.6 Herencia de estilos de texto en el reconciler — **ADR-0127**
+  (`IR_VERSION` 9 → 10; fixtures de paridad regenerados).
+- [x] §3.8 `stateStyle` — **ADR-0131** (web + SSR con serializador
+  compartido; Android con `ElurBoxDrawable` + state lists).
 
-**Fase C — estructura de app**
+**Fase C — estructura de app** *(implementada 2026-10-06)*
 
-- [ ] §3.10 `app/` como fuente única de rutas (`elur gen-routes` →
-  `routes.gen.ts` para SSR, hidratación y `mountApp`); `href` navega sin
-  `@press`; `kind:"tabs", chrome:"none"`; `elur dev/build --target web
-  --ssr`.
-- [ ] §3.11 Hidratación con negociación de módulos + `onReady`; timers en
-  el host embebido (`setTimer`/`__elur_timer`, R3.4); `clock()`;
-  `persisted()`.
-- [ ] §3.7 `createTheme` + `platform.colorScheme` + SSR sin destello por
-  cookie.
+- [x] §3.10 `elur gen-routes` → `routes.gen.ts` (lazy, layouts en orden
+  SSR, loaders server-only excluidos); `href` navega sin `@press`
+  (router/`openUrl`); `kind:"tabs", chrome:"none"` — **ADR-0133**.
+  Pendiente: `elur dev/build --target web --ssr` (flag del CLI).
+- [x] §3.11 Hidratación con negociación de módulos + `onReady`; timers
+  embebidos (`setTimer`/`__elur_timer`, pausa en suspended, cancel en
+  close); `clock()` perezoso; `persisted()` en `@elurjs/kv` —
+  **ADR-0134**.
+- [x] §3.7 `createTheme` + `systemColorScheme` (matchMedia web /
+  `uiMode` Android, `__elur_scheme` en config change) — **ADR-0132**.
+  Pendiente: cookie/`Sec-CH` para SSR sin destello (hook ya existe:
+  `setSystemColorScheme` por request).
 
 **Fase D — capacidades**
 
@@ -355,7 +360,10 @@ metadata, `<head>`, enlaces (ADR-0126).
   `@font-face` web) y stacks CSS en `fontFamily` Android.
 - [ ] §3.12 i18n: zonas con horario de verano (`zone`), locale reactivo
   y patrón síncrono para SSR/hidratación.
-- [ ] §3.13 Lista nativa con plantillas `ui``` (`RowRef`/`FieldRef`).
+- [x] §3.13 Lista nativa con plantillas `ui``` — **ADR-0138**
+  (`repeat({template})`, `row.*` → `kind:"field"`).
 - [ ] §3.14 SSG universal (`buildUniversalStatic`, `generateStaticParams`,
   `elur build --target web --ssg`).
-- [ ] §3.15 Bordes por lado en Android; metadata en streaming SSR.
+- [x] §3.15 Bordes por lado en Android — `ElurBoxDrawable` (ADR-0131).
+  Pendiente: metadata en streaming SSR (primer chunk usa `title` del
+  handler).
