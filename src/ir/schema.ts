@@ -3,8 +3,10 @@
 
 import type { Signal } from "@elurjs/core/signals";
 
-/** Versión del contrato IR. Bumpear con cada cambio de schema (ADR). */
-export const IR_VERSION = 9;
+/** Versión del contrato IR. Bumpear con cada cambio de schema (ADR).
+ *  10 (ADR-0127/0129/0131/0133): herencia de estilos de texto, `flex`
+ *  shorthand, `stateStyle`, `EventBinding.payload`, `ShellDef.chrome`. */
+export const IR_VERSION = 10;
 
 export type IRDocument = {
     irVersion: number;                                  // siempre presente; == IR_VERSION
@@ -135,6 +137,11 @@ export type IRNode = {
      *  Marcador estructural (evita el ciclo con animations/worklet);
      *  nunca cruza el wire — el runtime lo consume al montar el nodo. */
     dragFx?: { readonly __isWorklet: true };
+    /** ADR-0128 — raíz sintética de un `ui``` con varias raíces. Al
+     *  interpolarse en otro `ui``` se disuelve (sus hijos pasan al padre:
+     *  `gap`/`flexWrap` siguen aplicando); como raíz de documento actúa
+     *  de columna. No cruza el wire. */
+    fragment?: true;
 };
 
 /** Factory por item de lista (ADR-0014). Estructuralmente idéntica al
@@ -230,6 +237,10 @@ export type StyleKey =
     | "flexDirection" | "flexWrap" | "alignItems" | "alignSelf" | "justifyContent"
     | "alignContent"
     | "flexGrow" | "flexShrink" | "flexBasis" | "gap" | "rowGap" | "columnGap"
+    // ADR-0127: `flex` lo expande el reconciler a longhands antes del
+    // wire (ningún backend lo interpreta): n > 0 → grow n, shrink 1,
+    // basis 0; 0 → inflexible; n < 0 → shrink -n.
+    | "flex"
     // ADR-0118: aspectRatio — ratio w/h (número) aplicado por Yoga/CSS
     // cuando una dimensión queda indefinida; igualdad de comportamiento
     // con `aspect-ratio` CSS requiere min/max respetuosos.
@@ -259,8 +270,8 @@ export type StyleKey =
     | "textDecoration" | "letterSpacing"
     // Visual
     | "opacity" | "boxShadow" | "objectFit"
-    // Bordes (widths por edge: Yoga reserva el espacio; el stroke visual
-    // en Android es uniforme y sale de `borderWidth` — ADR-0118)
+    // Bordes (widths por edge: Yoga reserva el espacio; Android dibuja
+    // el trazo por lado con ElurBoxDrawable — ADR-0131; web: CSS)
     | "borderRadius" | "borderWidth" | "borderColor" | "borderStyle"
     | "borderTopWidth" | "borderRightWidth" | "borderBottomWidth" | "borderLeftWidth"
     | "borderInlineStartWidth" | "borderInlineEndWidth"
@@ -341,6 +352,49 @@ export const TRANSFORM_STYLE_KEYS: ReadonlySet<string> = new Set<string>([
     "translateX", "translateY", "scaleX", "scaleY", "rotate",
 ]);
 
+/**
+ * ADR-0131 — `stateStyle`: variantes visuales por estado de vista, prop
+ * serializable (precedente `animate`, ADR-0023 — JSON en update-props,
+ * sin ABI). Forma:
+ *
+ *   stateStyle={{ pressed: {opacity: .7}, selected: {backgroundColor: c} }}
+ *
+ * Solo claves de STATE_STYLE_KEYS — un estado nunca re-layout; el resto
+ * se descarta en la serialización (y avisa con strictStyles). El cambio
+ * de estado NO cruza el puente JS: web lo materializa en una hoja
+ * gestionada (`[data-elur-id]:active`, `:hover` en `@media(hover:hover)`,
+ * `:focus-visible`, `[aria-selected]`, `[aria-disabled]` con !important,
+ * pues el estilo base viaja inline) y Android en StateListDrawable/
+ * ColorStateList/StateListAnimator sobre los estados de vista que ya fija
+ * la semántica (ADR-0117). Prioridad (gana el último en empate CSS, el
+ * primero en StateListDrawable): disabled > pressed > focused > hovered
+ * > selected. `hovered` es `no` en Android sin puntero (approx por
+ * state_hovered, solo visible con mouse/TV).
+ */
+export type StateStyleName =
+    "pressed" | "hovered" | "focused" | "selected" | "disabled";
+
+export type StateStyleSpec = {
+    [S in StateStyleName]?: Style;
+};
+
+/** Claves permitidas dentro de stateStyle — visuales sin re-layout. */
+export const STATE_STYLE_KEYS: ReadonlySet<string> = new Set<string>([
+    "color", "backgroundColor", "opacity",
+    "borderColor", "borderWidth", "borderRadius",
+    "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth",
+    "borderInlineStartWidth", "borderInlineEndWidth",
+    "borderBlockStartWidth", "borderBlockEndWidth",
+    "textDecoration", "fontWeight", "fontStyle", "letterSpacing",
+    "translateX", "translateY", "scaleX", "scaleY", "rotate",
+]);
+
+/** Prioridad de estados, de MENOR a MAYOR (CSS: último gana; Android
+ *  StateListDrawable: primero gana → el host invierte el orden). */
+export const STATE_STYLE_ORDER: readonly StateStyleName[] = [
+    "selected", "hovered", "focused", "pressed", "disabled",
+];
+
 // V14 — validación de VALORES en modo estricto (no solo claves). La
 // tabla acota al contrato portátil: lo que Yoga (elurYoga.cpp) y el
 // applyStyle de Kotlin interpretan de verdad — un valor fuera de la
@@ -373,7 +427,7 @@ const DIM_NO_AUTO = new Set([
     "insetBlockStart", "insetBlockEnd",
 ]);
 const NUM_ONLY = new Set([
-    "gap", "rowGap", "columnGap", "flexGrow", "flexShrink", "zIndex",
+    "gap", "rowGap", "columnGap", "flex", "flexGrow", "flexShrink", "zIndex",
     "aspectRatio",
     "fontSize", "lineHeight", "letterSpacing",
     "borderRadius", "borderWidth", "borderTopWidth", "borderRightWidth",
@@ -445,7 +499,7 @@ export const STRICT_FLEXBOX_KEYS: ReadonlySet<string> = new Set<string>([
     "boxSizing", "direction",
     "flexDirection", "flexWrap", "alignItems", "alignSelf", "justifyContent",
     "alignContent",
-    "flexGrow", "flexShrink", "flexBasis", "gap", "rowGap", "columnGap",
+    "flex", "flexGrow", "flexShrink", "flexBasis", "gap", "rowGap", "columnGap",
     "aspectRatio",
     "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
     "paddingInline", "paddingInlineStart", "paddingInlineEnd",
@@ -543,6 +597,11 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     "animate-exit": {
         web: "approx", android: "approx",
         note: "spec guardada y corrida al delete-node — subset WAAPI en ambos",
+    },
+    // ADR-0131: variantes visuales por estado (ver StateStyleSpec).
+    stateStyle: {
+        web: "exact", android: "approx",
+        note: "android: hovered solo con puntero; corners de borde por lado no mitrados",
     },
     // Prop de nodo shell (ADR-0075): screen-host la emite al cambiar el
     // tab activo — restore/deeplink pueden aterrizar en un tab no-default

@@ -13,6 +13,7 @@ import { effect, signal, type Signal } from "@elurjs/core/signals";
 import { EVENT_DEFAULT_CLASS } from "../ir/events";
 import {
     IR_VERSION,
+    STATE_STYLE_KEYS,
     STRICT_FLEXBOX_KEYS,
     isPortableEvent,
     isPortableProp,
@@ -54,6 +55,11 @@ export interface ReconcilerOptions {
      *  claves fuera de STRICT_FLEXBOX_KEYS se eliminan del update-style
      *  con warn (default false = pasan — contrato best-effort visual). */
     strictStyles?: boolean;
+    /** ADR-0128 — el documento es la raíz de una pantalla: su nodo raíz
+     *  recibe los defaults de llenado (`SCREEN_ROOT_DEFAULTS`) en las
+     *  claves que el autor no fijó. ScreenHost y el SSR universal lo
+     *  activan; fragmentos (loading de streaming) no. */
+    screenRoot?: boolean;
     /** ADR-0086/R4.6 — modo estricto de props: una clave fuera de
      *  PROPS_CAPABILITY o marcada `no` en algún backend se elimina del
      *  update-props con warn. Props de platform-view exentas — su
@@ -215,6 +221,12 @@ interface ReconcilerContext {
     scrollerStack: number[];
     /** ADR-0034 — modo estricto de estilos (ver ReconcilerOptions). */
     strictStyles: boolean;
+    /** ADR-0128 (ver ReconcilerOptions.screenRoot). */
+    screenRoot: boolean;
+    /** ADR-0127 — estilo de texto heredable efectivo por nodo (valores o
+     *  bindings). Mapa por id y no pila de recursión: las filas de lista
+     *  se renderizan después y parten del estilo del nodo lista. */
+    inheritedText: Map<number, Record<string, unknown>>;
     /** ADR-0086 — modo estricto de props y eventos (ver ReconcilerOptions). */
     strictProps: boolean;
     strictEvents: boolean;
@@ -311,6 +323,71 @@ function emitStyle(
     ctx.emit({ op: "update-style", id, style: style as Style });
 }
 
+/** ADR-0127 — claves tipográficas que heredan los descendientes con
+ *  texto. Los backends no implementan cascada (ADR-0003): el reconciler
+ *  las emite en cada nodo de `TEXT_BEARING` que no las fija. */
+const TEXT_INHERITED_KEYS = [
+    "color", "fontFamily", "fontSize", "fontWeight", "fontStyle",
+    "lineHeight", "letterSpacing", "textAlign", "textTransform",
+];
+const TEXT_BEARING = new Set(["text", "button", "text-input"]);
+
+/** ADR-0128 — defaults de rol (el estilo del autor gana por clave). La
+ *  raíz de pantalla llena el shell; un scroll-view encoge bajo su
+ *  contenido (CSS resuelve `min-height:auto` a 0 en contenedores de
+ *  scroll, Yoga no). */
+const SCREEN_ROOT_DEFAULTS: Record<string, unknown> = {
+    flexGrow: 1, flexShrink: 1, flexBasis: 0, minHeight: 0,
+};
+const SCROLL_VIEW_DEFAULTS: Record<string, unknown> = { flexShrink: 1, minHeight: 0 };
+
+/** ADR-0127 — `flex` → longhands; los longhands explícitos ganan. */
+function expandFlex(style: Record<string, unknown>): Record<string, unknown> {
+    if (!("flex" in style)) return style;
+    const { flex, ...rest } = style;
+    const b = flex as { kind?: string } | null;
+    const bound = !!b && typeof b === "object" && b.kind === "signal";
+    const n = bound ? 1 : Number(flex);
+    const parts: Record<string, unknown> = n > 0
+        ? { flexGrow: bound ? flex : n, flexShrink: 1, flexBasis: 0 }
+        : n < 0 ? { flexGrow: 0, flexShrink: -n } : { flexGrow: 0, flexShrink: 0 };
+    return { ...parts, ...rest };
+}
+
+/** Estilo efectivo del nodo: defaults de rol < herencia de texto <
+ *  estilo propio (con `flex` expandido). Registra además el estilo
+ *  heredable que verán sus descendientes. */
+function resolveStyle(
+    node: IRNode, parentId: number | undefined, id: number, ctx: ReconcilerContext,
+): Record<string, unknown> | undefined {
+    const own = node.style ? expandFlex(node.style as Record<string, unknown>) : undefined;
+    let defaults: Record<string, unknown> | undefined;
+    if (parentId === undefined && ctx.screenRoot) {
+        // Con tamaño propio explícito solo queda el clamp (shrink +
+        // min 0 — lo que permite que el scroll interno encoja como en
+        // CSS); sin él la raíz llena el shell.
+        defaults = own && ("height" in own || "flexGrow" in own || "flexBasis" in own)
+            ? SCROLL_VIEW_DEFAULTS
+            : SCREEN_ROOT_DEFAULTS;
+    } else if (node.type === "scroll-view") {
+        defaults = SCROLL_VIEW_DEFAULTS;
+    }
+    const parentInh = parentId !== undefined ? ctx.inheritedText.get(parentId) : undefined;
+    let inh = parentInh;
+    if (own) {
+        for (const k of TEXT_INHERITED_KEYS) {
+            if (k in own) {
+                if (inh === parentInh) inh = { ...parentInh };
+                inh![k] = own[k];
+            }
+        }
+    }
+    if (inh) ctx.inheritedText.set(id, inh);
+    const fromParent = TEXT_BEARING.has(node.type) ? parentInh : undefined;
+    if (!own && !defaults && !fromParent) return undefined;
+    return { ...defaults, ...fromParent, ...own };
+}
+
 /** Registra id como hijo de parentId (parent-link para detach). */
 function trackChild(ctx: ReconcilerContext, parentId: number, id: number): void {
     ctx.nodeParents.set(id, parentId);
@@ -325,6 +402,7 @@ function trackChild(ctx: ReconcilerContext, parentId: number, id: number): void 
 function teardownNode(id: number, ctx: ReconcilerContext): void {
     ctx.workletAnims.get(id)?.cancel();
     ctx.workletAnims.delete(id);
+    ctx.inheritedText.delete(id);
     const hs = ctx.nodeHandlers.get(id);
     if (hs) {
         if (ctx.handlers) for (const h of hs) delete ctx.handlers[h];
@@ -847,6 +925,11 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
     // lógicas. El reconciler emite la geometría de cada fila (absolute +
     // top = index*rowHeight) y el height total del contenedor lista.
     const virt = listDef.virtual;
+    // ADR-0128: la lista no virtual no genera caja — sus filas participan
+    // del flex del padre (gap, wrap, align) como si fueran hijas directas.
+    if (!virt && !(node.style && "display" in node.style)) {
+        emitStyle(ctx, listId, { display: "contents" });
+    }
     const rowH = virt ? Math.max(1, virt.rowHeight) : 0;
     const overscan = virt ? Math.max(0, virt.overscan ?? 4) : 0;
     let feedSig: Signal<{ y: number; vh: number; ty?: number }> | undefined;
@@ -1874,9 +1957,10 @@ function renderNode(
     // Estilo — valores con binding {kind:"signal"} → update-style
     // reactivo parcial por clave (mismo mecanismo que props, §ADR-0023
     // extiende la semántica: cualquier StyleKey puede ser reactiva).
-    if (node.style) {
+    const nodeStyle = resolveStyle(node, parentId, id, ctx);
+    if (nodeStyle) {
         const staticStyle: Record<string, unknown> = {};
-        for (const [key, value] of Object.entries(node.style)) {
+        for (const [key, value] of Object.entries(nodeStyle)) {
             const b = value as { kind?: string; signal?: string } | null;
             if (b && typeof b === "object" && b.kind === "signal" && b.signal) {
                 const sig = ctx.signals[b.signal];
@@ -1948,6 +2032,28 @@ function renderNode(
                     );
                 }
                 continue;
+            }
+            // ADR-0131: stateStyle admite solo claves visuales — en
+            // strictStyles las de layout se eliminan con warn (un estado
+            // nunca puede provocar re-layout, ni siquiera por bug).
+            if (key === "stateStyle" && value && typeof value === "object" &&
+                ctx.strictStyles) {
+                const spec = value as Record<string, Record<string, unknown>>;
+                for (const st of Object.keys(spec)) {
+                    const sub = spec[st];
+                    if (!sub || typeof sub !== "object") continue;
+                    for (const sk of Object.keys(sub)) {
+                        if (!STATE_STYLE_KEYS.has(sk)) {
+                            if (typeof console !== "undefined" && console.warn) {
+                                console.warn(
+                                    `[elur] strictStyles: stateStyle.${st}.${sk} ` +
+                                    `no es clave visual — eliminada (nodo ${id})`,
+                                );
+                            }
+                            delete sub[sk];
+                        }
+                    }
+                }
             }
             // Si es un binding, resolver al valor actual
             if (value && typeof value === "object" && "kind" in value) {
@@ -2142,6 +2248,8 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         workletAnims: new Map(),
         scrollerStack: [],
         strictStyles: options.strictStyles ?? false,
+        screenRoot: options.screenRoot === true,
+        inheritedText: new Map(),
         strictProps: options.strictProps ?? false,
         strictEvents: options.strictEvents ?? false,
         bindDisposes: new Map(),

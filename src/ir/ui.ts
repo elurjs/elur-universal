@@ -2,21 +2,24 @@
 // Tagged template que produce IRDocument + registro de signals/handlers.
 // DOM-free obligatorio: corre en V8, QuickJS-ng y Hermes.
 //
-// Soporte MVP (tracer bullet):
 //   ui`<column style=${{gap:12}}>
 //        <text as="h1">Contador: ${count}</text>
+//        <text>${() => count.value * 2}</text>
+//        ${() => count.value > 3 ? ui`<text>¡muchos!</text>` : null}
 //        <button @press=${inc}><text>+</text></button>
 //      </column>`
 //
 // - Tags = IRNodeType directo (column, row, text, button, text-input…).
 // - Atributos: name="lit" | name=${value} (Signal → Binding) | name → true.
-// - style=${{...}} → node.style (StyleKey tipado).
+// - style=${{...}} → node.style; valores Signal o `() => v` por clave.
 // - @event=${fn} → events + handler registrado (kind "js").
 // - Texto → child { type:"text", text: string | TextBinding }.
 //   En nodos `text` se hoista a node.text.
-// - Interpolación Signal en texto → template binding (parts + expressions).
-//
-// TODO Phase 1+: directivas (repeat, show), ui`` anidados, control flow.
+// - ADR-0130: `${() => expr}` es una expresión reactiva (computed) en
+//   texto, props y estilos; si devuelve UIResult/null/false/array es una
+//   región dinámica (lista keyed de 0..n sobre `repeat`).
+// - ADR-0128: un UIResult multi-raíz interpolado se disuelve en el padre.
+// - ADR-0133: `href` sin `@press` navega vía `setLinkNavigator`.
 
 import type {
     Binding,
@@ -30,6 +33,7 @@ import { IR_VERSION, isSignal } from "./schema";
 import { EVENT_DEFAULT_CLASS } from "./events";
 import type { Worklet } from "../animations/worklet";
 import { registerSignalName } from "./signal-names";
+import { computed, untrack } from "@elurjs/core/signals";
 import type { Signal } from "@elurjs/core/signals";
 
 // Detección estructural de Worklet (Capa 6) sin importarla — Capa 0 es la
@@ -76,6 +80,93 @@ let globalHN = 0;
 let globalSN = 0;
 let globalKN = 0;
 let globalFN = 0;
+
+/** ADR-0133 — destino de los `href` sin `@press`. Lo instala el host de
+ *  pantallas (URL interna → router; externa → apertura del sistema);
+ *  sin host (SSR, tests) el press es no-op. */
+let linkNavigator: ((href: string) => void) | undefined;
+export function setLinkNavigator(fn: ((href: string) => void) | undefined): void {
+    linkNavigator = fn;
+}
+
+/** ADR-0138 — referencia a un campo del item dentro de una plantilla de
+ *  fila (`repeat({ template: (row) => ui`…${row.campo}…` })`): `ui```
+ *  la traduce al binding por nombre de campo que consume el host. */
+export type FieldRef = { readonly __elurField: string };
+export type RowRefs = { readonly [field: string]: FieldRef };
+
+let templateDepth = 0;
+
+function fieldOf(v: unknown): string | undefined {
+    if (typeof v !== "object" || v === null) return undefined;
+    const f = (v as { __elurField?: unknown }).__elurField;
+    if (typeof f !== "string") return undefined;
+    if (templateDepth === 0) {
+        throw new Error(`[elur] row.${f} solo es válido dentro de repeat({ template })`);
+    }
+    return f;
+}
+
+function rowRefs(): RowRefs {
+    return new Proxy({}, {
+        get(_t, k) {
+            if (typeof k !== "string") return undefined;
+            if (/^s\d+$/.test(k)) {
+                throw new Error(`[elur] campo de fila '${k}' colisiona con el registro de signals`);
+            }
+            return { __elurField: k } satisfies FieldRef;
+        },
+    }) as RowRefs;
+}
+
+function hasNestedSignal(v: unknown, depth = 0): boolean {
+    if (depth > 4 || typeof v !== "object" || v === null) return false;
+    if (isSignal(v)) return true;
+    for (const k in v as Record<string, unknown>) {
+        if (hasNestedSignal((v as Record<string, unknown>)[k], depth + 1)) return true;
+    }
+    return false;
+}
+
+function readNested(v: unknown): unknown {
+    if (isSignal(v)) return v.value;
+    if (Array.isArray(v)) return v.map(readNested);
+    if (typeof v !== "object" || v === null) return v;
+    const out: Record<string, unknown> = {};
+    for (const k in v as Record<string, unknown>) out[k] = readNested((v as Record<string, unknown>)[k]);
+    return out;
+}
+
+const regionKeys = new WeakMap<object, string>();
+let regionN = 0;
+
+function isRegionValue(v: unknown): boolean {
+    return v === null || v === undefined || v === false || Array.isArray(v) || isUIResult(v);
+}
+
+/** ADR-0130 — región dinámica: la expresión se re-evalúa y cada UIResult
+ *  nuevo (identidad de objeto) es una fila nueva de una lista keyed. La
+ *  lista no virtual no genera caja (ADR-0128). */
+function region(expr: Signal<unknown>): IRNode {
+    const items = computed(() => {
+        const r = expr.value;
+        if (r === null || r === undefined || r === false) return [];
+        return (Array.isArray(r) ? r : [r]).filter(isUIResult);
+    });
+    return repeat({
+        items,
+        key: (r: UIResult) => {
+            let k = regionKeys.get(r);
+            if (k === undefined) { k = `r${regionN++}`; regionKeys.set(r, k); }
+            return k;
+        },
+        render: (r: UIResult) => {
+            const root = r.document.root;
+            if (root.fragment) root.style = { display: "contents", ...root.style };
+            return r;
+        },
+    });
+}
 
 // Envoltura de handlers continuous (§6.3.3): la instala animations/
 // (coalesceContinuous) — ir/ no puede importar capas superiores. Si
@@ -188,12 +279,21 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
         if (attrName === "style") {
             // Per-key signals: style=${{ color: sig }} → binding por
             // clave (update-style reactivo parcial — igual que props).
-            if (v && typeof v === "object" && !isSignal(v)) {
+            // `style=${() => ({...})}`: una binding por clave presente en
+            // la primera evaluación (el conjunto de claves debe ser estable).
+            if (typeof v === "function") {
+                const whole = computed(v as () => Record<string, unknown>);
+                const out: Record<string, unknown> = {};
+                // Igual que pushInterpolated: .value untracked — peek()
+                // no evalúa el computed perezoso.
+                for (const k of Object.keys(untrack(() => whole.value) ?? {})) {
+                    out[k] = { kind: "signal", signal: regSignal(computed(() => (whole.value ?? {})[k])) } satisfies Binding;
+                }
+                n.style = out as IRNode["style"];
+            } else if (v && typeof v === "object" && !isSignal(v)) {
                 const out: Record<string, unknown> = {};
                 for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-                    out[k] = isSignal(val)
-                        ? ({ kind: "signal", signal: regSignal(val) } satisfies Binding)
-                        : val;
+                    out[k] = bindValue(val);
                 }
                 n.style = out as IRNode["style"];
             } else {
@@ -224,11 +324,39 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
                     : (EVENT_DEFAULT_CLASS as Record<string, "discrete" | "continuous">)[ev] ?? "discrete",
             };
         } else {
-            (n.props ??= {})[attrName] = isSignal(v)
-                ? ({ kind: "signal", signal: regSignal(v) } satisfies Binding)
-                : v;
+            (n.props ??= {})[attrName] = typeof v === "object" && v !== null &&
+                !isSignal(v) && fieldOf(v) === undefined && hasNestedSignal(v)
+                ? { kind: "signal", signal: regSignal(computed(() => readNested(v))) } satisfies Binding
+                : bindValue(v);
         }
         attrName = ""; attrState = "none";
+    };
+
+    // Valor de atributo/estilo → binding si es reactivo (Signal, `() => v`
+    // o campo de fila); estático si no.
+    const bindValue = (v: unknown): unknown => {
+        const field = fieldOf(v);
+        if (field !== undefined) return { kind: "signal", signal: field } satisfies Binding;
+        if (isSignal(v)) return { kind: "signal", signal: regSignal(v) } satisfies Binding;
+        if (typeof v === "function") {
+            return { kind: "signal", signal: regSignal(computed(v as () => unknown)) } satisfies Binding;
+        }
+        return v;
+    };
+
+    // ADR-0133: `href` implica enlace — `<a>` en web y, sin `@press`
+    // explícito, un press que delega en el navegador de enlaces.
+    const finalizeNode = (n: IRNode) => {
+        const href = n.props?.href;
+        if (href === undefined) return;
+        if (n.props!.as === undefined) n.props!.as = "a";
+        const b = href as { kind?: string; signal?: string };
+        const bound = typeof href === "object" && href !== null && b.kind === "signal";
+        if (n.events?.press || (bound && !signals[b.signal!])) return;
+        const hId = regHandler(() => {
+            linkNavigator?.(bound ? String(signals[b.signal!].value ?? "") : String(href));
+        });
+        (n.events ??= {}).press = { handler: hId, class: "discrete" };
     };
 
     const commitTag = () => {
@@ -241,6 +369,7 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
         } else {
             (cur().children ??= []).push(n);
             if (name.endsWith("/")) n.type = name.slice(0, -1) as IRNodeType;
+            finalizeNode(n);
             stack.push(n);
         }
         mode = "text"; name = ""; node = null; closing = false;
@@ -249,24 +378,46 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
     const commitSelfClose = () => {
         const n = node as IRNode;
         (cur().children ??= []).push(n);
+        finalizeNode(n);
         hoistText(n);
         mode = "text"; name = ""; node = null;
     };
 
+    const mergeResult = (v: UIResult) => {
+        Object.assign(signals, v.signals);
+        Object.assign(handlers, v.handlers);
+        Object.assign(docHandlers, v.document.handlers ?? {});
+        if (v.keyFns) Object.assign(keyFns, v.keyFns);
+        if (v.factories) Object.assign(factories, v.factories);
+    };
+
     const pushInterpolated = (v: unknown) => {
-        if (isSignal(v)) {
+        const field = fieldOf(v);
+        if (field !== undefined) {
+            tExprs.push({ signal: field });
+            tParts.push("");
+        } else if (typeof v === "function") {
+            // ADR-0130: la primera evaluación (sin tracking) clasifica la
+            // expresión — texto reactivo o región dinámica. peek() NO
+            // evalúa un computed perezoso (devuelve el sentinel interno):
+            // la lectura untracked de .value fuerza la evaluación.
+            const expr = computed(v as () => unknown);
+            if (isRegionValue(untrack(() => expr.value))) {
+                pushInterpolated(region(expr));
+            } else {
+                addSignalExpr(expr);
+            }
+        } else if (isSignal(v)) {
             addSignalExpr(v);
         } else if (isUIResult(v)) {
             // UIResult anidado (layouts: ${children}): splice del root
             // + merge de registries. Los nombres sN/hN/kN son globales
             // → merge seguro, sin colisiones entre pantalla y layout.
             flushText();
-            (cur().children ??= []).push(v.document.root);
-            Object.assign(signals, v.signals);
-            Object.assign(handlers, v.handlers);
-            Object.assign(docHandlers, v.document.handlers ?? {});
-            if (v.keyFns) Object.assign(keyFns, v.keyFns);
-            if (v.factories) Object.assign(factories, v.factories);
+            const r = v.document.root;
+            if (r.fragment && r.children) (cur().children ??= []).push(...r.children);
+            else (cur().children ??= []).push(r);
+            mergeResult(v);
         } else if (
             v && typeof v === "object" &&
             typeof (v as IRNode).type === "string"
@@ -294,6 +445,7 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
                 if (meta.factory) {
                     factories[child.list!.renderItem as string] = meta.factory;
                 }
+                if (meta.template) mergeResult(meta.template);
                 delete child.__repeat;
             }
             (cur().children ??= []).push(child);
@@ -401,6 +553,7 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
         throw new Error(`[elur-ui] ${stack.length - 1} tag(s) sin cerrar`);
     }
 
+    if (root.children?.length !== 1) root.fragment = true;
     const doc: IRDocument = {
         irVersion: IR_VERSION,
         // Múltiples hijos raíz → la columna sintética ES el root:
@@ -437,18 +590,25 @@ type RepeatMeta = {
     /** ADR-0033 — feed de scroll {y,vh} de lista virtual; se registra
      *  como signal nombrada al interpolar el nodo en ui``. */
     scrollSig?: Signal<{ y: number; vh: number }>;
+    /** ADR-0138 — UIResult de la plantilla de fila: sus registries se
+     *  mergean en el UIResult que interpola la lista. */
+    template?: UIResult;
 };
 
 export function repeat<T>(opts: {
-    items: Signal<T[]>;
+    /** Signal o computed — basta con leer `.value`. */
+    items: Signal<T[]> | { readonly value: T[] };
     key: (item: T) => string;
     /** Fila factory — closure por item (poder total JS, path reconciler). */
     render?: (item: T) => UIResult;
-    /** ADR-0054 — fila template: IRNode serializable con binds por campo
-     *  (`{kind:"signal", signal:"<field>"}`). Excluyente con `render`.
-     *  Requisito del propietario `host` (RecyclerView &c.) — la factory
-     *  no es expresable como datos y degrada a `materialization:"js"`. */
-    template?: IRNode;
+    /** ADR-0054/0138 — fila template, excluyente con `render`. Forma
+     *  recomendada: `(row) => ui`…${row.campo}…``, invocada UNA vez — cada
+     *  `row.campo` es binding al campo del item (texto, props y estilos);
+     *  los valores derivados van precalculados en el modelo del item y
+     *  los handlers reciben `e.data.key`. También acepta el IRNode
+     *  serializable. Requisito del propietario `host` (RecyclerView &c.) —
+     *  la factory no es expresable como datos y degrada a `js`. */
+    template?: IRNode | ((row: RowRefs) => UIResult);
     /** ADR-0056 — superficie de render del subárbol (default "auto"):
      *  `native` = vistas del SO, `custom` = renderer Skia (sin Skia debe
      *  degradar con diagnóstico, nunca en silencio). SOLO elige quién
@@ -482,6 +642,18 @@ export function repeat<T>(opts: {
     if (!opts.render && !opts.template) {
         throw new Error("[elur] repeat() requiere `render` (factory) o `template` (IR)");
     }
+    let templateResult: UIResult | undefined;
+    if (typeof opts.template === "function") {
+        templateDepth++;
+        try {
+            templateResult = opts.template(rowRefs());
+        } finally {
+            templateDepth--;
+        }
+    }
+    const templateNode = templateResult
+        ? templateResult.document.root
+        : opts.template as IRNode | undefined;
     const node: IRNode & { __repeat?: RepeatMeta } = {
         type: "list",
         ...(opts.policy ? { renderPolicy: opts.policy } : {}),
@@ -491,7 +663,7 @@ export function repeat<T>(opts: {
             // ADR-0037: id serializable — la función vive en
             // __repeat.factory → UIResult.factories al interpolar.
             // ADR-0054: en template-mode el IRNode viaja directo en el IR.
-            renderItem: opts.template ?? `f${globalFN++}`,
+            renderItem: templateNode ?? `f${globalFN++}`,
             poolSize: opts.poolSize,
             materialization: opts.materialization,
             virtual: opts.virtual
@@ -506,6 +678,7 @@ export function repeat<T>(opts: {
         keyFn: opts.key,
         factory: opts.render as ListItemFactory,
         scrollSig: opts.virtual?.scroll,
+        template: templateResult,
     };
     return node;
 }
