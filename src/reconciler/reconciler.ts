@@ -1946,7 +1946,12 @@ function renderNode(
             props: statics,
         });
     } else if (!remap) {
-        ctx.emit({ op: "create-node", id, type: node.type });
+        // ADR-0129: un nodo con `list` se reporta como type "list" — sus
+        // hijas las gestiona el diff keyed (display:contents si no es
+        // virtual, absolutas si lo es), así que el tipo propio de layout
+        // no se usa y el marcador es lo que distingue filas de lista
+        // (content-visibility en web/SSR, contenedor sin clip en host).
+        ctx.emit({ op: "create-node", id, type: node.list ? "list" : node.type });
     }
 
     // Track parent para detach e hijos para destroy en cascada

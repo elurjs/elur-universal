@@ -119,8 +119,15 @@ function rowRefs(): RowRefs {
     }) as RowRefs;
 }
 
+// Los objetos marcados como opacos (un Worklet lleva sus signals
+// capturadas en .signals — son del driver, no data de la prop) son
+// hojas: ni se buscan bindings dentro ni se re-escriben.
+function isOpaqueValue(v: object): boolean {
+    return (v as { __isWorklet?: boolean }).__isWorklet === true;
+}
+
 function hasNestedSignal(v: unknown, depth = 0): boolean {
-    if (depth > 4 || typeof v !== "object" || v === null) return false;
+    if (depth > 4 || typeof v !== "object" || v === null || isOpaqueValue(v)) return false;
     if (isSignal(v)) return true;
     for (const k in v as Record<string, unknown>) {
         if (hasNestedSignal((v as Record<string, unknown>)[k], depth + 1)) return true;
@@ -131,7 +138,7 @@ function hasNestedSignal(v: unknown, depth = 0): boolean {
 function readNested(v: unknown): unknown {
     if (isSignal(v)) return v.value;
     if (Array.isArray(v)) return v.map(readNested);
-    if (typeof v !== "object" || v === null) return v;
+    if (typeof v !== "object" || v === null || isOpaqueValue(v)) return v;
     const out: Record<string, unknown> = {};
     for (const k in v as Record<string, unknown>) out[k] = readNested((v as Record<string, unknown>)[k]);
     return out;
