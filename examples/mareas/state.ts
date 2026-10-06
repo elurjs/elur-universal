@@ -1,18 +1,35 @@
-// Estado compartido de Mareas. Preferencias persistidas con @elurjs/kv
-// (SharedPreferences en Android, localStorage en web) y búsqueda del
-// puerto más cercano con @elurjs/location — mismas llamadas en ambas
-// plataformas; cada composition root negocia los módulos.
-import { signal, computed, effect } from "@elurjs/core/signals";
-import { createKvStore } from "@elurjs/kv";
+// Estado compartido de Mareas. Las preferencias son signals
+// `persisted()` (ADR-0134: kv ambient — SharedPreferences en Android,
+// localStorage en web; inertes en SSR) y el reloj es `clock()`
+// (tickea solo con suscriptores; `debugNow` lo fija en paridad).
+// Buscar el puerto más cercano usa @elurjs/location — las importaciones
+// declaran los módulos y el mount los negocia (ADR-0100/0134).
+import { signal, computed } from "@elurjs/core/signals";
+import { persisted } from "@elurjs/kv";
 import { locate } from "@elurjs/location";
+import { clock } from "../../src/app/clock";
 import { PORTS, distanceKm } from "./ports";
-import { mode, type Mode } from "./theme";
-import { lang, unit, type Lang, type Unit } from "./i18n";
+// ADR-0101: en el bundle web esto resuelve `services.web.ts`, que
+// registra las variantes DOM de los módulos ambientes.
+import "./services";
 
-export const favorites = signal<string[]>([]);
+export const favorites = persisted(
+    signal<string[]>([]),
+    "mareas.favorites",
+    (v) => (Array.isArray(v) ? v.filter((id) => typeof id === "string" && PORTS.some((p) => p.id === id)) : undefined),
+);
+export const nearest = persisted(
+    signal<{ id: string; km: number } | null>(null),
+    "mareas.nearest",
+    (v) => {
+        const n = v as { id?: unknown; km?: unknown } | null;
+        return n === null || (typeof n?.id === "string" && typeof n?.km === "number" && PORTS.some((p) => p.id === n.id))
+            ? (v as { id: string; km: number } | null)
+            : null;
+    },
+);
 export const query = signal("");
-export const now = signal(Date.now());
-export const nearest = signal<{ id: string; km: number } | null>(null);
+export const now = clock(30_000);
 export type GeoState = "idle" | "busy" | "ok" | "denied" | "unavailable";
 export const geo = signal<GeoState>("idle");
 
@@ -26,37 +43,6 @@ export const isFavorite = (id: string) => computed(() => favorites.value.indexOf
 export function toggleFavorite(id: string): void {
     const list = favorites.value;
     favorites.value = list.indexOf(id) >= 0 ? list.filter((x) => x !== id) : [id].concat(list);
-}
-
-type Prefs = { mode?: Mode; lang?: Lang; unit?: Unit; favorites?: string[]; nearest?: { id: string; km: number } | null };
-
-const KEY = "mareas.prefs";
-let connected = false;
-
-/** Hidrata preferencias desde kv y las persiste en cada cambio. */
-export async function connectStore(): Promise<void> {
-    if (connected) return;
-    connected = true;
-    const store = await createKvStore();
-    if (!store) return;
-    try {
-        const raw = await store.get(KEY);
-        const p = raw ? (JSON.parse(raw) as Prefs) : {};
-        if (p.mode === "day" || p.mode === "night") mode.value = p.mode;
-        if (p.lang === "es" || p.lang === "en") lang.value = p.lang;
-        if (p.unit === "m" || p.unit === "ft") unit.value = p.unit;
-        if (Array.isArray(p.favorites)) favorites.value = p.favorites.filter((id) => PORTS.some((x) => x.id === id));
-        if (p.nearest && PORTS.some((x) => x.id === p.nearest!.id)) nearest.value = p.nearest;
-    } catch {
-        // Preferencias corruptas: se sobrescriben con el estado actual.
-    }
-    effect(() => {
-        const snapshot: Prefs = {
-            mode: mode.value, lang: lang.value, unit: unit.value,
-            favorites: favorites.value, nearest: nearest.value,
-        };
-        void store.set(KEY, JSON.stringify(snapshot)).catch(() => { });
-    });
 }
 
 /** Lee la posición y fija el puerto más cercano. */

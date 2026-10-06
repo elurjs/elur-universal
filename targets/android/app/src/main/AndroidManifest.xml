@@ -15,9 +15,7 @@
          la ventana se desplaza sin resize y el árbol nunca se entera. -->
 
     <!-- BEGIN ELUR MODULE PERMISSIONS (generated — do not edit) -->
-    <uses-permission
-        android:name="android.permission.ACCESS_COARSE_LOCATION"
-    /> <!-- @elurjs/location -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" /> <!-- @elurjs/location -->
     <!-- END ELUR MODULE PERMISSIONS -->
 
     <application
@@ -62,7 +60,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="elur" android:host="app" />
+                <data android:scheme="mareas" android:host="app" />
             </intent-filter>
             <!-- App Links verificados (https): requieren dominio real +
                  assetlinks.json en el host — añadir <data android:scheme=

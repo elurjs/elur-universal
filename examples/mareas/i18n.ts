@@ -2,13 +2,16 @@
 // salidas en servidor, navegador, QuickJS y Hermes — la hidratación
 // compara texto servido contra texto cliente.
 import { signal, computed } from "@elurjs/core/signals";
+import { persisted } from "@elurjs/kv";
 import { utcOffsetMin, type Port } from "./ports";
 
 export type Lang = "es" | "en";
-export const lang = signal<Lang>("es");
+export const lang = persisted(signal<Lang>("es"), "mareas.lang",
+    (v) => (v === "es" || v === "en" ? v : undefined));
 
 export type Unit = "m" | "ft";
-export const unit = signal<Unit>("m");
+export const unit = persisted(signal<Unit>("m"), "mareas.unit",
+    (v) => (v === "m" || v === "ft" ? v : undefined));
 
 const M = {
     es: {
@@ -47,6 +50,7 @@ const M = {
         chart: "Carta",
         day: "Día",
         night: "Noche",
+        system: "Sistema",
         nearest: "Puerto más cercano",
         locate: "Usar mi ubicación",
         locating: "Buscando tu posición…",
@@ -94,6 +98,7 @@ const M = {
         chart: "Chart",
         day: "Day",
         night: "Night",
+        system: "System",
         nearest: "Nearest port",
         locate: "Use my location",
         locating: "Finding your position…",

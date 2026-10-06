@@ -5,11 +5,15 @@
 
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 import { createUniversalSsrHandler } from "../../src/adapters/kit-ssr";
+import type { AppFontDecl } from "../../src/native/hostArtifacts";
 import { platformResolvePlugin, platformDefines } from "../../cli/platform-plugin";
 import { LIGHT_DAY, PAPER_DAY } from "./theme";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const appConfig = JSON.parse(readFileSync(resolve(__dirname, "elur.app.json"), "utf8")) as { fonts?: AppFontDecl[] };
+
 const root = resolve(__dirname, "../..");
 const outDir = resolve(root, "generated/mareas-web");
 const appDir = resolve(__dirname, "app");
@@ -35,27 +39,17 @@ if (!built.success) {
     process.exit(1);
 }
 
-const css = [
-    "*,*::before,*::after{box-sizing:border-box}",
-    `html,body{margin:0;height:100%;background:${PAPER_DAY}}`,
-    "#app,#app>[data-elur-type=\"shell\"]{height:100%}",
-    "[data-elur-type=\"shell\"]{display:flex;flex-direction:column}",
-    "h1,h2,h3{margin:0;font-weight:normal}",
-    "button{cursor:pointer;margin:0}",
-    `a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid ${LIGHT_DAY};outline-offset:2px}`,
-    "input::placeholder{color:currentColor;opacity:.6}",
-    "@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}",
-].join("");
-
 const handler = await createUniversalSsrHandler({
     appDir,
     lang: "es",
     title: "Mareas",
     clientEntry: "/_elur/client.js",
+    fonts: appConfig.fonts,
+    fontsDir: __dirname,
     headLinks: [
         `<meta name="theme-color" content="${PAPER_DAY}" />`,
         `<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="${PAPER_DAY}"/><rect x="3" y="7" width="2" height="6" fill="#1F6F8B"/><rect x="7" y="4" width="2" height="9" fill="${LIGHT_DAY}"/><rect x="11" y="6" width="2" height="7" fill="#1F6F8B"/></svg>`)}" />`,
-        `<style>${css}</style>`,
+        `<style>html,body{background:${PAPER_DAY}}</style>`,
     ],
 });
 

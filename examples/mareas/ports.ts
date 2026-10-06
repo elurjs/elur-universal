@@ -4,14 +4,17 @@
 // hora local del puerto (península CET/CEST, Canarias WET/WEST), como en
 // una tabla de mareas impresa. DOM-free: corre en V8, QuickJS y Hermes.
 
+import { zoneOffsetMinutes } from "@elurjs/i18n";
+
 export type Port = {
     id: string;
     name: string;
     region: string;
     lat: number;
     lng: number;
-    /** Desfase base respecto a UTC en minutos (sin horario de verano). */
-    tz: number;
+    /** Zona horaria IANA — el desfase con DST lo resuelve
+     *  `@elurjs/i18n` (`zoneOffsetMinutes`, ADR-0136). */
+    zone: "Europe/Madrid" | "Atlantic/Canary";
     /** Nivel medio sobre el cero hidrográfico (m). */
     z0: number;
     /** [amplitud m, fase °] de las constituyentes M2 y S2. */
@@ -20,17 +23,17 @@ export type Port = {
 };
 
 export const PORTS: Port[] = [
-    { id: "a-coruna", name: "A Coruña", region: "Galicia", lat: 43.37, lng: -8.40, tz: 60, z0: 2.05, m2: [1.2, 100], s2: [0.42, 130] },
-    { id: "vigo", name: "Vigo", region: "Galicia", lat: 42.24, lng: -8.72, tz: 60, z0: 2.0, m2: [1.25, 95], s2: [0.44, 125] },
-    { id: "gijon", name: "Gijón", region: "Asturias", lat: 43.55, lng: -5.66, tz: 60, z0: 2.55, m2: [1.3, 105], s2: [0.45, 135] },
-    { id: "santander", name: "Santander", region: "Cantabria", lat: 43.46, lng: -3.8, tz: 60, z0: 2.8, m2: [1.33, 108], s2: [0.46, 138] },
-    { id: "bilbao", name: "Bilbao", region: "País Vasco", lat: 43.35, lng: -3.04, tz: 60, z0: 2.4, m2: [1.32, 110], s2: [0.46, 140] },
-    { id: "donostia", name: "Donostia", region: "País Vasco", lat: 43.32, lng: -1.99, tz: 60, z0: 2.35, m2: [1.31, 112], s2: [0.45, 142] },
-    { id: "huelva", name: "Huelva", region: "Andalucía", lat: 37.25, lng: -6.95, tz: 60, z0: 1.9, m2: [1.05, 60], s2: [0.38, 85] },
-    { id: "cadiz", name: "Cádiz", region: "Andalucía", lat: 36.53, lng: -6.29, tz: 60, z0: 1.85, m2: [1.0, 55], s2: [0.36, 80] },
-    { id: "tarifa", name: "Tarifa", region: "Andalucía", lat: 36.01, lng: -5.6, tz: 60, z0: 0.85, m2: [0.4, 50], s2: [0.14, 75] },
-    { id: "las-palmas", name: "Las Palmas", region: "Canarias", lat: 28.14, lng: -15.41, tz: 0, z0: 1.45, m2: [0.75, 10], s2: [0.28, 35] },
-    { id: "barcelona", name: "Barcelona", region: "Cataluña", lat: 41.37, lng: 2.18, tz: 60, z0: 0.25, m2: [0.06, 230], s2: [0.02, 250] },
+    { id: "a-coruna", name: "A Coruña", region: "Galicia", lat: 43.37, lng: -8.40, zone: "Europe/Madrid", z0: 2.05, m2: [1.2, 100], s2: [0.42, 130] },
+    { id: "vigo", name: "Vigo", region: "Galicia", lat: 42.24, lng: -8.72, zone: "Europe/Madrid", z0: 2.0, m2: [1.25, 95], s2: [0.44, 125] },
+    { id: "gijon", name: "Gijón", region: "Asturias", lat: 43.55, lng: -5.66, zone: "Europe/Madrid", z0: 2.55, m2: [1.3, 105], s2: [0.45, 135] },
+    { id: "santander", name: "Santander", region: "Cantabria", lat: 43.46, lng: -3.8, zone: "Europe/Madrid", z0: 2.8, m2: [1.33, 108], s2: [0.46, 138] },
+    { id: "bilbao", name: "Bilbao", region: "País Vasco", lat: 43.35, lng: -3.04, zone: "Europe/Madrid", z0: 2.4, m2: [1.32, 110], s2: [0.46, 140] },
+    { id: "donostia", name: "Donostia", region: "País Vasco", lat: 43.32, lng: -1.99, zone: "Europe/Madrid", z0: 2.35, m2: [1.31, 112], s2: [0.45, 142] },
+    { id: "huelva", name: "Huelva", region: "Andalucía", lat: 37.25, lng: -6.95, zone: "Europe/Madrid", z0: 1.9, m2: [1.05, 60], s2: [0.38, 85] },
+    { id: "cadiz", name: "Cádiz", region: "Andalucía", lat: 36.53, lng: -6.29, zone: "Europe/Madrid", z0: 1.85, m2: [1.0, 55], s2: [0.36, 80] },
+    { id: "tarifa", name: "Tarifa", region: "Andalucía", lat: 36.01, lng: -5.6, zone: "Europe/Madrid", z0: 0.85, m2: [0.4, 50], s2: [0.14, 75] },
+    { id: "las-palmas", name: "Las Palmas", region: "Canarias", lat: 28.14, lng: -15.41, zone: "Atlantic/Canary", z0: 1.45, m2: [0.75, 10], s2: [0.28, 35] },
+    { id: "barcelona", name: "Barcelona", region: "Cataluña", lat: 41.37, lng: 2.18, zone: "Europe/Madrid", z0: 0.25, m2: [0.06, 230], s2: [0.02, 250] },
 ];
 
 export const portById = (id: string): Port | undefined => PORTS.find((p) => p.id === id);
@@ -50,16 +53,11 @@ export function heightAt(p: Port, ms: number): number {
         + p.s2[0] * Math.cos((W_S2 * t - p.s2[1]) * RAD);
 }
 
-function lastSundayUtc(year: number, month: number): number {
-    const d = new Date(Date.UTC(year, month + 1, 0, 1));
-    return d.getTime() - d.getUTCDay() * DAY;
-}
-
-/** Desfase UTC del puerto en `ms`, con el horario de verano de la UE. */
+/** Desfase UTC del puerto en `ms`, con el horario de verano resuelto
+ *  por la tabla de zonas del framework (ADR-0136 — ya no se calcula
+ *  a mano). */
 export function utcOffsetMin(p: Port, ms: number): number {
-    const y = new Date(ms).getUTCFullYear();
-    const summer = ms >= lastSundayUtc(y, 2) && ms < lastSundayUtc(y, 9);
-    return p.tz + (summer ? 60 : 0);
+    return zoneOffsetMinutes(p.zone, ms) ?? (p.zone === "Europe/Madrid" ? 60 : 0);
 }
 
 /** Medianoche local del puerto para el día que contiene `ms`, en UTC. */

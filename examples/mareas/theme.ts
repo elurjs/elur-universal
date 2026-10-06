@@ -2,11 +2,12 @@
 // fondo marino, azul de agua y un único acento magenta — en las cartas
 // el magenta señala luces y avisos; aquí marca "ahora" y lo que importa.
 // Contraste AA verificado para todo par texto/fondo en ambos modos.
-import { signal, computed } from "@elurjs/core/signals";
+// `createTheme` (ADR-0132): elección día/noche/sistema persistida en kv
+// ("mareas.theme") y modo "system" resuelto por el esquema del SO.
+import { createTheme } from "../../src/app";
 import { FONT_TEXT, FONT_DATA } from "./fonts";
 
 export type Mode = "day" | "night";
-export const mode = signal<Mode>("day");
 
 const PALETTE = {
     day: {
@@ -19,20 +20,17 @@ const PALETTE = {
     },
 };
 
+export const theme = createTheme({
+    modes: PALETTE,
+    initial: "system",
+    system: { light: "day", dark: "night" },
+    persist: "mareas.theme",
+});
+
+/** Tokens de color reactivos al modo efectivo. */
+export const c = theme.tokens;
+
 type Tone = keyof typeof PALETTE.day;
-const tone = (k: Tone) => computed(() => PALETTE[mode.value][k]);
-
-export const c = {
-    paper: tone("paper"),
-    surface: tone("surface"),
-    ink: tone("ink"),
-    sounding: tone("sounding"),
-    water: tone("water"),
-    shoal: tone("shoal"),
-    light: tone("light"),
-    rule: tone("rule"),
-};
-
 type Color = (typeof c)[Tone];
 
 /** Escala tipográfica (cuarta justa sobre 16): 13 · 16 · 21 · 28 · 37 · 64. */

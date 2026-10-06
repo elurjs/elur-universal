@@ -1,0 +1,30 @@
+{
+  "fonts": {
+    "Mareas Serif": [
+      {
+        "file": "DejaVuSerif.ttf",
+        "style": "normal"
+      },
+      {
+        "file": "DejaVuSerif-Bold.ttf",
+        "weight": 700,
+        "style": "normal"
+      },
+      {
+        "file": "DejaVuSerif-Italic.ttf",
+        "style": "italic"
+      }
+    ],
+    "Mareas Mono": [
+      {
+        "file": "DejaVuSansMono.ttf",
+        "style": "normal"
+      },
+      {
+        "file": "DejaVuSansMono-Bold.ttf",
+        "weight": 700,
+        "style": "normal"
+      }
+    ]
+  }
+}

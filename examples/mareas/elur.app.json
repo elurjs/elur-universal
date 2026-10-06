@@ -3,5 +3,30 @@
     "applicationId": "com.elur.mareas",
     "scheme": "mareas",
     "versionName": "1.0",
-    "versionCode": 1
+    "versionCode": 1,
+    "fonts": [
+        {
+            "family": "Mareas Serif",
+            "src": "fonts/DejaVuSerif.ttf"
+        },
+        {
+            "family": "Mareas Serif",
+            "src": "fonts/DejaVuSerif-Bold.ttf",
+            "weight": 700
+        },
+        {
+            "family": "Mareas Serif",
+            "src": "fonts/DejaVuSerif-Italic.ttf",
+            "style": "italic"
+        },
+        {
+            "family": "Mareas Mono",
+            "src": "fonts/DejaVuSansMono.ttf"
+        },
+        {
+            "family": "Mareas Mono",
+            "src": "fonts/DejaVuSansMono-Bold.ttf",
+            "weight": 700
+        }
+    ]
 }
