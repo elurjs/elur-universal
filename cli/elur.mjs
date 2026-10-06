@@ -70,6 +70,19 @@ if (cmd === "debug") {
     process.exit(0);
 }
 
+if (cmd === "inspect") {
+    // Docs §3.16 — overlay de cajas+ids: `?__inspect=1` en web,
+    // `-e inspect true` en Android.
+    run("bun", "cli/inspect.mjs", ...args.slice(1));
+    process.exit(0);
+}
+
+if (cmd === "visual-parity") {
+    // Docs §3.16 — paridad geométrica web↔Android por data-elur-id.
+    run("bun", "cli/visual-parity.mjs", ...args.slice(1));
+    process.exit(0);
+}
+
 if (cmd === "engines") {
     // T-5: publica los binarios de motor como AAR a dist/maven (repo
     // dir local — el remoto es la pieza pendiente de publicación).

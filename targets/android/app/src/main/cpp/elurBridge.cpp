@@ -383,6 +383,23 @@ static JSValue js_elur_color_scheme(JSContext *ctx, JSValueConst this_val,
   return out;
 }
 
+// ElurBridge.debugNow() → ms fijados por "-e now" (docs §3.16) o ≤0 —
+// reloj determinista del runner de paridad; clock() lo consulta.
+static JSValue js_elur_debug_now(JSContext *ctx, JSValueConst this_val,
+                                 int argc, JSValueConst *argv) {
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "debugNow", "()D");
+  JSValue out = JS_NewFloat64(ctx, -1);
+  if (mid)
+    out = JS_NewFloat64(ctx, env->CallDoubleMethod(g_renderer, mid));
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return out;
+}
+
 static JSValue js_elur_open_url(JSContext *ctx, JSValueConst this_val, int argc,
                                 JSValueConst *argv) {
   if (argc < 1)
@@ -693,6 +710,8 @@ Java_com_elur_universal_ElurBridge_nativeInit(JNIEnv *env, jobject thiz,
   JS_SetPropertyStr(
       g_ctx, elurBridge, "colorScheme",
       JS_NewCFunction(g_ctx, js_elur_color_scheme, "colorScheme", 0));
+  JS_SetPropertyStr(g_ctx, elurBridge, "debugNow",
+                    JS_NewCFunction(g_ctx, js_elur_debug_now, "debugNow", 0));
   JS_SetPropertyStr(
       g_ctx, elurBridge, "callCommand",
       JS_NewCFunction(g_ctx, js_elur_call_command, "callCommand", 4));

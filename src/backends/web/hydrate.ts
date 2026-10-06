@@ -23,6 +23,8 @@ import type { RouteRecord, ShellDef } from "../../router/types";
 import { injectBaseCss } from "./base-css";
 import { negotiateWebModules } from "../../native/webModule";
 import type { NativeModuleDef } from "../../native/module";
+import { setDebugNow } from "../../app/clock";
+import { installInspector, inspectRequested } from "./inspect";
 
 export type HydrateOptions = {
     container: HTMLElement;
@@ -60,6 +62,14 @@ export type HydrateOptions = {
 export async function hydrateUniversal(opts: HydrateOptions): Promise<void> {
     const { container, routes, shells = [] } = opts;
     const handlers = opts.handlers ?? {};
+    // Reloj determinista (docs §3.16): `?__now=<ms>` fija clock() — el
+    // runner de paridad usa la misma hora en web y Android (-e now).
+    const nowQ = typeof location !== "undefined"
+        ? new URLSearchParams(location.search).get("__now") : null;
+    if (nowQ !== null) setDebugNow(Number(nowQ));
+    if (typeof location !== "undefined" && inspectRequested(location)) {
+        installInspector(document);
+    }
     injectBaseCss(document);
     container.setAttribute("data-elur-root", "");
 

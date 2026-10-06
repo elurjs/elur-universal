@@ -1036,6 +1036,81 @@ class ElurRenderer(
         return if (mode == android.content.res.Configuration.UI_MODE_NIGHT_YES) "dark" else "light"
     }
 
+    /**
+     * Reloj determinista (docs §3.16): `-e now <ms>` fija `clock()` en JS para que web y Android
+     * comparen la misma escena. ≤0 = real.
+     */
+    @Keep fun debugNow(): Double = ElurTrace.debugNowMs.toDouble()
+
+    // Inspector (docs §3.16): overlay con cajas+ids en ViewOverlay.
+    private var inspectDrawable: InspectDrawable? = null
+
+    /**
+     * `-e inspect true` (dev): dibuja los rects de cada vista con su id del Display List sobre el
+     * container — el mismo overlay que web pinta con `?__inspect=1`.
+     */
+    fun setInspectEnabled(on: Boolean) {
+        if (on && inspectDrawable == null) {
+            val d = InspectDrawable()
+            d.setBounds(0, 0, container.width, container.height)
+            container.overlay.add(d)
+            inspectDrawable = d
+            container.postOnAnimation(inspectTick)
+        } else if (!on) {
+            inspectDrawable?.let { container.overlay.remove(it) }
+            inspectDrawable = null
+        }
+    }
+
+    private val inspectTick =
+            object : Runnable {
+                override fun run() {
+                    val d = inspectDrawable ?: return
+                    d.setBounds(0, 0, container.width, container.height)
+                    d.invalidateSelf()
+                    container.postOnAnimation(this)
+                }
+            }
+
+    private inner class InspectDrawable : android.graphics.drawable.Drawable() {
+        private val stroke =
+                android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0x99FF40A0.toInt()
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 2f
+                }
+        private val text =
+                android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0xFF7EF0D4.toInt()
+                    textSize = 22f
+                    typeface = android.graphics.Typeface.MONOSPACE
+                }
+        private val labelBg = android.graphics.Paint().apply { color = 0xE614141E.toInt() }
+
+        override fun draw(canvas: android.graphics.Canvas) {
+            val rootLoc = IntArray(2)
+            container.getLocationOnScreen(rootLoc)
+            val tmp = IntArray(2)
+            for ((id, v) in views.entries.sortedBy { it.key }) {
+                if (v.visibility != View.VISIBLE || !v.isAttachedToWindow) continue
+                v.getLocationOnScreen(tmp)
+                val l = (tmp[0] - rootLoc[0]).toFloat()
+                val t = (tmp[1] - rootLoc[1]).toFloat()
+                canvas.drawRect(l, t, l + v.width, t + v.height, stroke)
+                val label = "$id"
+                val tw = text.measureText(label) + 8
+                canvas.drawRect(l, t - 26, l + tw, t, labelBg)
+                canvas.drawText(label, l + 4, t - 5, text)
+            }
+        }
+
+        override fun setAlpha(alpha: Int) {}
+
+        override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
+
+        override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+    }
+
     // ADR-0133: `href` externo (http:, mailto:, tel:…) → app del sistema.
     @Keep
     fun openUrl(url: String) {
@@ -1411,7 +1486,78 @@ class ElurRenderer(
                 dirtyLeaves.size
         )
 
+        // Paridad geométrica (docs §3.16, D5): con la traza activa se
+        // vuelca el rect de cada vista tras el próximo layout — el
+        // runner los compara con getBoundingClientRect de la web por
+        // data-elur-id. Post-layout: las ops de este frame aún no se
+        // han medido — el dump espera al siguiente pase de layout.
+        if (ElurTrace.enabled) {
+            container.post { dumpLayoutRects() }
+        }
+
         ackCommit(frame)
+    }
+
+    /**
+     * Volcado de rects por `ElurTrace`: `[rect] id=N p=P l,t,w,h` en unidades lógicas, con l/t
+     * relativos a la vista del padre elur-id más cercano (un drift acumulado del ancestro —
+     * métricas de fuente, barra de estado — no contamina al hijo); P=-1 → relativo al container
+     * raíz. Cerradas por `[rect] end`. Solo corre con `-e trace true`.
+     */
+    private fun dumpLayoutRects() {
+        val density = container.resources.displayMetrics.density
+        val rootLoc = IntArray(2)
+        container.getLocationOnScreen(rootLoc)
+        val tmp = IntArray(2)
+        val parTmp = IntArray(2)
+        val byView = HashMap<View, Int>(views.size * 2)
+        for ((id, v) in views) byView[v] = id
+        Log.i("ElurTrace", "[rect] begin")
+        for ((id, v) in views.entries.sortedBy { it.key }) {
+            if (v.visibility != View.VISIBLE || !v.isAttachedToWindow) continue
+            // Padre elur más cercano por la cadena de Views — hay
+            // contenedores sintéticos sin id entre medias.
+            var parId = -1
+            var par: View? = v.parent as? View
+            while (par != null && par !== container) {
+                val pid = byView[par]
+                if (pid != null) {
+                    parId = pid
+                    break
+                }
+                par = par.parent as? View
+            }
+            if (par != null) par.getLocationOnScreen(parTmp)
+            else {
+                parTmp[0] = rootLoc[0]
+                parTmp[1] = rootLoc[1]
+            }
+            v.getLocationOnScreen(tmp)
+            val l = (tmp[0] - parTmp[0]) / density
+            val t = (tmp[1] - parTmp[1]) / density
+            val w = v.width / density
+            val h = v.height / density
+            Log.i(
+                    "ElurTrace",
+                    "[rect] id=$id p=$parId " +
+                            "${"%.1f".format(l)},${"%.1f".format(t)}," +
+                            "${"%.1f".format(w)},${"%.1f".format(h)}"
+            )
+            // Aviso strict (docs §3.16): scroll-view cuyo contenido no
+            // supera su alto — casi siempre un hijo con alto fijo donde
+            // debía medirse por contenido (o al revés). Una vez por id.
+            if (v is android.widget.ScrollView && ElurTrace.scrollWarned.add(id)) {
+                val content = v.getChildAt(0)?.height ?: 0
+                if (content > 0 && content <= v.height) {
+                    Log.w(
+                            "ElurRenderer",
+                            "[strict] scroll-view id=$id: contenido " +
+                                    "${content}px ≤ viewport ${v.height}px — nada que desplazar"
+                    )
+                }
+            }
+        }
+        Log.i("ElurTrace", "[rect] end")
     }
 
     private fun applyOps(ops: org.json.JSONArray) {

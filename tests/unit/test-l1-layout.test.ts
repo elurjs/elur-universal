@@ -137,3 +137,37 @@ describe("ADR-0128 — hoja base web", () => {
         expect(ELUR_BASE_CSS).toContain("prefers-reduced-motion");
     });
 });
+
+describe("§3.16 — avisos strict de layout", () => {
+    function warnsOf(res: ReturnType<typeof ui>) {
+        const warns: string[] = [];
+        const orig = console.warn;
+        console.warn = (m: string) => warns.push(String(m));
+        try { render(res); } finally { console.warn = orig; }
+        return warns;
+    }
+
+    it("flexBasis sin flexShrink bajo row+wrap → warn", () => {
+        const res = ui`
+            <column style=${{ flexDirection: "row", flexWrap: "wrap" }}>
+                <column style=${{ flexBasis: 120 }}></column>
+            </column>`;
+        expect(warnsOf(res).some(w => w.includes("flexBasis") && w.includes("flexShrink"))).toBe(true);
+    });
+
+    it("flexBasis con flexShrink → sin warn", () => {
+        const res = ui`
+            <column style=${{ flexDirection: "row", flexWrap: "wrap" }}>
+                <column style=${{ flexBasis: 120, flexShrink: 1 }}></column>
+            </column>`;
+        expect(warnsOf(res).some(w => w.includes("flexBasis"))).toBe(false);
+    });
+
+    it("texto largo en row sin shrink → warn; en column → no", () => {
+        const long = "x".repeat(40);
+        const row = ui`<row><text>${long}</text></row>`;
+        const col = ui`<column><text>${long}</text></column>`;
+        expect(warnsOf(row).some(w => w.includes("texto largo"))).toBe(true);
+        expect(warnsOf(col).some(w => w.includes("texto largo"))).toBe(false);
+    });
+});

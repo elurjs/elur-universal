@@ -66,6 +66,8 @@ interface NativeBridge {
     openUrl?(url: string): void;
     /** ADR-0132: esquema del SO "light"|"dark" (Configuration.uiMode). */
     colorScheme?(): string;
+    /** Docs §3.16: ms fijados por `-e now` (paridad geométrica) o ≤0. */
+    debugNow?(): number;
     /**
      * ADR-0054: el host declara la cap "native-list" — entiende las ops
      * set-list-template / set-list-items / list-splice / list-update /

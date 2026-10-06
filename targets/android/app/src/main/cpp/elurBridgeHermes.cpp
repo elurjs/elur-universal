@@ -323,6 +323,23 @@ static jsi::Value js_elur_color_scheme(jsi::Runtime &rt,
   return out;
 }
 
+// ElurBridge.debugNow() → ms fijados por "-e now" (docs §3.16) o ≤0 —
+// reloj determinista del runner de paridad; clock() lo consulta.
+static jsi::Value js_elur_debug_now(jsi::Runtime &rt, const jsi::Value &thisVal,
+                                    const jsi::Value *args, size_t count) {
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "debugNow", "()D");
+  double v = -1;
+  if (mid)
+    v = env->CallDoubleMethod(g_renderer, mid);
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return jsi::Value(v);
+}
+
 // ElurBridge.supportsNativeList() — ADR-0054: cap "native-list" (ElurListView/
 // RecyclerView a nivel item). Lo decide Kotlin — sin el método, false.
 static jsi::Value js_supports_native_list(jsi::Runtime &rt,
@@ -624,6 +641,10 @@ static void register_host_objects(jsi::Runtime &rt) {
                          jsi::Function::createFromHostFunction(
                              rt, jsi::PropNameID::forAscii(rt, "colorScheme"),
                              0, js_elur_color_scheme));
+  elurBridge.setProperty(
+      rt, "debugNow",
+      jsi::Function::createFromHostFunction(
+          rt, jsi::PropNameID::forAscii(rt, "debugNow"), 0, js_elur_debug_now));
   elurBridge.setProperty(rt, "callCommand",
                          jsi::Function::createFromHostFunction(
                              rt, jsi::PropNameID::forAscii(rt, "callCommand"),

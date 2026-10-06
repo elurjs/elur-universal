@@ -15,13 +15,35 @@ import type { Signal } from "@elurjs/core/signals";
 
 interface Subscribable { _subs?: Set<unknown> }
 
+let debugNow: number | null = null;
+
+/** Fija la hora que devuelve `clock()` — runner de paridad geométrica
+ *  (docs §3.16): web la inyecta con `?__now=` y Android con
+ *  `-e now <ms>` (ElurBridge.debugNow). `null` restaura el reloj real. */
+export function setDebugNow(ms: number | null): void {
+    debugNow = ms;
+}
+
+function nowMs(): number {
+    if (debugNow !== null) return debugNow;
+    const g = globalThis as Record<string, unknown>;
+    if (typeof g.__ELUR_NOW__ === "number") return g.__ELUR_NOW__;
+    const b = g.ElurBridge as { debugNow?: () => number } | undefined;
+    const v = b?.debugNow?.();
+    if (typeof v === "number" && v > 0) return v;
+    return Date.now();
+}
+
 export function clock(intervalMs = 30_000): Signal<number> {
-    const inner = signal(Date.now());
+    const inner = signal(nowMs());
     const subs = inner as unknown as Subscribable;
     let timer: ReturnType<typeof setInterval> | null = null;
 
     const arm = () => {
         if (timer !== null || typeof setInterval !== "function") return;
+        // Reloj fijado (debug/paridad): tickear re-notificaría el mismo
+        // valor cada intervalo — el valor queda congelado sin timer.
+        if (debugNow !== null) return;
         timer = setInterval(() => {
             // Sin suscriptores: desarmar — la próxima lectura suscrita
             // re-arma. (Lecturas fuera de effect no registran sub.)
@@ -30,7 +52,7 @@ export function clock(intervalMs = 30_000): Signal<number> {
                 timer = null;
                 return;
             }
-            inner.value = Date.now();
+            inner.value = nowMs();
         }, Math.max(1, intervalMs | 0));
     };
 

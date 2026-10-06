@@ -388,6 +388,39 @@ function resolveStyle(
     return { ...defaults, ...fromParent, ...own };
 }
 
+/** Avisos strict de layout (docs §3.1/§3.16): patrones que en L1
+ *  (flexShrink:0 por defecto) desbordan donde CSS encogía — el autor los
+ *  ve en web antes de descubrirlos en el dispositivo. */
+function warnLayoutSmells(
+    parent: IRNode, child: IRNode, parentStyle: Record<string, unknown> | undefined,
+): void {
+    if (typeof console === "undefined" || typeof console.warn !== "function") return;
+    // `row` como tipo ya implica flex-direction:row en los backends —
+    // un style que lo contradiga (`flexDirection:"column"`) gana.
+    const isRow = parentStyle?.flexDirection
+        ? parentStyle.flexDirection === "row"
+        : parent.type === "row";
+    if (!isRow) return;
+    const cs = child.style
+        ? expandFlex(child.style as Record<string, unknown>)
+        : undefined;
+    if (parentStyle?.flexWrap === "wrap" && cs && "flexBasis" in cs && !("flexShrink" in cs)) {
+        console.warn(
+            `[elur] strict: hijo de row+wrap con flexBasis=${cs.flexBasis} ` +
+            "sin flexShrink — con L1 no encoge; en Android desborda " +
+            "(declare flexShrink o use `flex`)"
+        );
+    }
+    const txt = typeof child.text === "string" ? child.text : "";
+    if (child.type === "text" && txt.length > 32 &&
+        (!cs || !("flexShrink" in cs))) {
+        console.warn(
+            `[elur] strict: texto largo (${txt.length} chars) dentro de row ` +
+            "sin flexShrink — con L1 desborda en vez de encoger"
+        );
+    }
+}
+
 /** Registra id como hijo de parentId (parent-link para detach). */
 function trackChild(ctx: ReconcilerContext, parentId: number, id: number): void {
     ctx.nodeParents.set(id, parentId);
@@ -2208,6 +2241,7 @@ function renderNode(
     // Hijos (solo si no es lista — las listas manejan sus hijos via diff)
     if (node.children && !node.list) {
         for (let i = 0; i < node.children.length; i++) {
+            warnLayoutSmells(node, node.children[i], nodeStyle);
             renderNode(node.children[i], id, i, ctx);
         }
     }

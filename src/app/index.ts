@@ -3,7 +3,7 @@
 // (mountWebApp) vive en ../web.ts — DOM-bound, fuera de este barrel.
 
 export { defineApp } from "./types";
-export { clock } from "./clock";
+export { clock, setDebugNow } from "./clock";
 export { createTheme, systemColorScheme, setSystemColorScheme } from "../style/theme";
 export type { Theme, ThemeSpec, ColorScheme } from "../style/theme";
 export type { AppDefinition, HostServices, MountHandle, AppStateContract } from "./types";

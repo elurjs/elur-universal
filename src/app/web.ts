@@ -25,6 +25,8 @@ import {
     snapshotState,
 } from "./state";
 import type { AppDefinition, HostServices, MountHandle } from "./types";
+import { setDebugNow } from "./clock";
+import { installInspector, inspectRequested } from "../backends/web/inspect";
 
 /** Servicios web: HostServices + ganchos específicos del target DOM. */
 export interface WebAppServices extends HostServices {
@@ -46,6 +48,14 @@ export async function mountWebApp(
     services: WebAppServices = {},
 ): Promise<WebMountHandle> {
     const handlers: Record<string, (e?: unknown) => void> = app.handlers;
+    // Reloj determinista (docs §3.16): `?__now=<ms>` fija clock() — el
+    // runner de paridad usa la misma hora en web y Android (-e now).
+    const nowQ = typeof location !== "undefined"
+        ? new URLSearchParams(location.search).get("__now") : null;
+    if (nowQ !== null) setDebugNow(Number(nowQ));
+    if (typeof location !== "undefined" && inspectRequested(location)) {
+        installInspector(document);
+    }
 
     // ADR-0076 §8.3 + ADR-0082: web tiene registry de variantes —
     // registerWebModule al importar `fallback.web` del paquete. La

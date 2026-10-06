@@ -325,8 +325,15 @@ metadata, `<head>`, enlaces (ADR-0126).
   `scroll-view` (`flexShrink:1`, `minHeight:0`) — **ADR-0128**.
 - [x] §3.15 `content-visibility` solo en filas de `list`; `canvas`
   Android en unidades lógicas — **ADR-0129**.
-- [ ] §3.16 Runner de paridad geométrica por `data-elur-id`
-  (`cli/visual-parity.mjs`) con Mareas como primer fixture.
+- [x] §3.16 Paridad geométrica + inspector + avisos strict —
+  **ADR-0139**: `elur visual-parity` (rects web por `data-elur-id` ↔
+  volcado `[rect]` de `ElurTrace` en Android, tolerancia ±1dp, texto con
+  margen en w), reloj determinista (`?__now=`/`-e now`/`setDebugNow`),
+  overlay `?__inspect=1` (web) / `-e inspect true` (Android) vía
+  `elur inspect`, avisos strict en reconciler (basis sin shrink bajo
+  row+wrap, texto largo en row) y host (scroll-view sin contenido que
+  desplazar). Pendiente solo: enganche a CI (web cada PR / Android
+  nightly) una vez reescrita Mareas.
 
 **Fase B — autoría** *(implementada 2026-10-06)*
 

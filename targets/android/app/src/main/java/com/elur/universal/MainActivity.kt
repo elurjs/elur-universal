@@ -188,6 +188,9 @@ class MainActivity : ComponentActivity() {
         // [trace] por hop (touch → click → commit → adapter). No
         // persiste en prefs: es diagnóstico por sesión, no toggle de A/B.
         ElurTrace.enabled = dev && intent.getBooleanExtra("trace", false)
+        // Reloj determinista para la paridad geométrica (docs §3.16) —
+        // extra `now` (`-e now <ms>`); clock() lo lee vía debugNow().
+        ElurTrace.debugNowMs = intent.getLongExtra("now", -1)
         if (dev &&
                         (intent.hasExtra("appAsset") ||
                                 intent.hasExtra("engine") ||
@@ -215,7 +218,7 @@ class MainActivity : ComponentActivity() {
         // esto registra lo que la sesión realmente configuró.
         android.util.Log.i(
                 "ElurBridge",
-                "[elur] toggles nativeList=$nativeList cesm=$cesm benchmark=$benchmark engine=$engine asset=$appAsset"
+                "[elur] toggles nativeList=$nativeList cesm=$cesm benchmark=$benchmark engine=$engine asset=$appAsset dev=$dev trace=${ElurTrace.enabled} now=${ElurTrace.debugNowMs}"
         )
         bridge =
                 when {
@@ -310,6 +313,9 @@ class MainActivity : ComponentActivity() {
         // logging por frame en mediciones). Ej: -e benchmark true
         renderer = ElurRenderer(container, bridge!!.jsBridge, benchmark)
         container.swipeDriver = renderer
+        // Overlay de inspección (docs §3.16): `-e inspect true` dibuja
+        // cajas+ids sobre la app — equivalente a `?__inspect=1` en web.
+        renderer!!.setInspectEnabled(dev && intent.getBooleanExtra("inspect", false))
         // U20/ADR-0074 + ADR-0103: los módulos de paquetes (i18n, kv,
         // location…) los registra el registrant GENERADO — una línea
         // por bindings.android.class de los elur.plugin.json del
@@ -511,10 +517,19 @@ class MainActivity : ComponentActivity() {
         // asset/engine/toggles sean idénticos.
         val newDevSeq = intent?.getStringExtra("devSeq")
         val devReload = devMode && newDevSeq != null && newDevSeq != currentDevSeq
+        // Los extras de diagnóstico (trace/inspect/now) solo se leen en
+        // onCreate — pedirlos sobre una sesión viva exige el recreate
+        // para que apliquen.
+        val diagFlip =
+                devMode &&
+                        (intent?.hasExtra("trace") == true ||
+                                intent?.hasExtra("inspect") == true ||
+                                intent?.hasExtra("now") == true)
         if ((newAsset != null && newAsset != currentAsset) ||
                         (newEngine != null && newEngine != currentEngine) ||
                         toggleFlip ||
-                        devReload
+                        devReload ||
+                        diagFlip
         ) {
             // Mismo app (mismo asset o asset ausente) → preservar el
             // snapshot vivo: finish()+start no entrega savedInstanceState,
