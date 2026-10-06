@@ -2437,30 +2437,19 @@ class ElurRenderer(
                     // R4.7: sp declarado — fontScale re-aplica (ElurFontScale).
                     if (view is TextView) ElurFontScale.set(view, size)
                 }
+                // ADR-0135: las tres props resuelven la misma tripleta
+                // (family stack + weight + italic) guardada en la vista —
+                // ninguna pisotea a las otras.
                 "fontWeight" -> {
-                    val bold =
-                            value.toString() == "bold" ||
-                                    (value as? Number)?.toInt()?.let { it >= 600 } == true
-                    (view as? TextView)?.setTypeface(
-                            view.typeface,
-                            if (bold) android.graphics.Typeface.BOLD
-                            else android.graphics.Typeface.NORMAL
-                    )
+                    (view as? TextView)?.let { ElurFontRegistry.applyFontWeight(it, value) }
                 }
                 "fontStyle" -> {
-                    val italic = value.toString() == "italic"
-                    (view as? TextView)?.setTypeface(
-                            view.typeface,
-                            if (italic) android.graphics.Typeface.ITALIC
-                            else android.graphics.Typeface.NORMAL
-                    )
+                    (view as? TextView)?.let { ElurFontRegistry.applyFontStyle(it, value) }
                 }
                 "fontFamily" -> {
-                    (view as? TextView)?.typeface =
-                            android.graphics.Typeface.create(
-                                    value.toString(),
-                                    view.typeface?.style ?: android.graphics.Typeface.NORMAL
-                            )
+                    (view as? TextView)?.let {
+                        ElurFontRegistry.applyFontFamily(it, value.toString())
+                    }
                 }
                 "textAlign" -> {
                     val g =

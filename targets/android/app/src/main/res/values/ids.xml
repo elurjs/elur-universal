@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- ADR-0135: tag key del spec tipográfico de una vista
+         (family stack + weight + italic) para que fontFamily,
+         fontWeight y fontStyle resuelvan la misma tripleta sin
+         pisarse entre sí. -->
+    <item name="elur_font_spec" type="id" />
+</resources>

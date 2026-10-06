@@ -117,7 +117,50 @@ export type ElurAppConfig = {
     versionCode?: number;
     icon?: string;
     signing?: unknown;
+    /** ADR-0135 — registro de fuentes: `src` es relativa al cwd de la
+     *  app (donde vive elur.app.json). El build las copia a assets
+     *  Android (`fonts/`) y las sirve bajo `/_elur/fonts/` en web. */
+    fonts?: AppFontDecl[];
 };
+
+/** Una cara de fuente registrable (ADR-0135). `weight` es numérico CSS
+ *  (100–900; un rango "100 900" describe una variable font). */
+export type AppFontDecl = {
+    family: string;
+    src: string;
+    weight?: number | string;
+    style?: "normal" | "italic";
+};
+
+/** Manifiesto que el renderer Android carga de assets/fonts/fonts.json:
+ *  familia → caras con su archivo en assets/fonts/. */
+export function generateFontsManifest(
+    fonts: AppFontDecl[],
+): string {
+    const map: Record<string, { file: string; weight?: number | string; style?: string }[]> = {};
+    for (const f of fonts) {
+        if (!f.family || !f.src) continue;
+        const file = f.src.split("/").pop()!;
+        (map[f.family] ??= []).push({
+            file, weight: f.weight, style: f.style ?? "normal",
+        });
+    }
+    return JSON.stringify({ fonts: map }, null, 2) + "\n";
+}
+
+/** `@font-face` por cara registrada — `font-display:swap` para que el
+ *  SSR pinte con la fallback mientras carga. `hrefBase` es la URL pública
+ *  (`/_elur/fonts` por convención del handler y del build). */
+export function generateFontFaceCss(
+    fonts: AppFontDecl[], hrefBase = "/_elur/fonts",
+): string {
+    return fonts.filter((f) => f.family && f.src).map((f) => {
+        const file = f.src.split("/").pop()!;
+        const w = f.weight ?? "normal";
+        const style = f.style ?? "normal";
+        return `@font-face{font-family:'${f.family}';src:url('${hrefBase}/${file}');font-weight:${w};font-style:${style};font-display:swap}`;
+    }).join("");
+}
 
 /** Reemplaza un `key = value` dentro de un bloque `{ … }` localizado
  *  por un marcador. Solo toca la primera ocurrencia dentro del bloque —

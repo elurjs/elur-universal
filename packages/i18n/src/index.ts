@@ -42,12 +42,15 @@ import type { NumberOpts, DateOpts } from "./format";
 import { formatMessage } from "./messages";
 import type { ModuleEntry, ModuleHandle } from "../../../src/native/module";
 import { declareModule, resolveModule } from "../../../src/native/module";
+import { signal } from "@elurjs/core/signals";
 import { I18N_FALLBACK, I18N_MODULE, i18nModuleDef, queryHostInfo } from "./host";
 
 export { LOCALE_DATA, I18N_PROFILE_VERSION, matchLocale, langDir };
 export { formatNumber, formatDate, selectPlural } from "./format";
 export { formatMessage, parseMessage } from "./messages";
 export { I18N_MODULE, I18N_FALLBACK, i18nModuleDef, queryHostInfo } from "./host";
+export { ZONES, ZONE_RULES_VERSION, zoneOffsetMinutes } from "./zones";
+export type { ZoneRule } from "./zones";
 export type { LocaleData, NumberOpts, DateOpts };
 export type { PluralRule } from "./data";
 
@@ -68,6 +71,9 @@ export type MessageTable = Record<string, Record<string, string>>;
 export interface I18n {
     /** Locale resuelto dentro del perfil. */
     locale(): string;
+    /** Signal del locale — leerlo (o llamar a `t`/`date`/`number`) dentro
+     *  de un computed/`${() => …}` hace la lectura reactiva. */
+    readonly localeSignal: { readonly value: string };
     /** Cambia el locale activo (ej. tras renegociar con el host). */
     setLocale(tag: string): void;
     /**
@@ -139,36 +145,47 @@ export function createI18nSync(opts: {
 }): I18n {
     const messages = opts.messages ?? {};
     const fallback = opts.fallbackLocale ?? "en-US";
-    let locale = matchLocale(opts.requested ?? [], fallback);
-    let tz = opts.tzOffsetMinutes ?? 0;
+    // Locale y zona como signals: `${() => i18n.t(…)}` en ui`` (ADR-0130)
+    // y todo computed que lea los formatos re-renderiza al cambiar.
+    const localeS = signal(matchLocale(opts.requested ?? [], fallback));
+    const tzS = signal(opts.tzOffsetMinutes ?? 0);
 
-    const ld = (): LocaleData => LOCALE_DATA[locale] ?? LOCALE_DATA[fallback];
+    const ld = (): LocaleData => LOCALE_DATA[localeS.value] ?? LOCALE_DATA[fallback];
     const fmt = {
         number: (v: number, style?: string) =>
             formatNumber(v, ld(), { style: style as NumberOpts["style"] }),
         date: (v: number, style?: string) =>
-            formatDate(v, ld(), { dateStyle: style as DateOpts["dateStyle"], tzOffsetMinutes: tz }),
+            formatDate(v, ld(), { dateStyle: style as DateOpts["dateStyle"], tzOffsetMinutes: tzS.value }),
         plural: (n: number) => selectPlural(n, ld()),
     };
 
     return {
-        locale: () => locale,
+        locale: () => localeS.value,
+        localeSignal: localeS,
         setLocale(tag: string) {
-            const hit = matchLocale([tag], locale);
-            if (LOCALE_DATA[hit]) locale = hit;
+            const hit = matchLocale([tag], localeS.value);
+            if (LOCALE_DATA[hit]) localeS.value = hit;
         },
         setHostInfo(info: I18nHostInfo) {
-            locale = matchLocale(info.locales, fallback);
-            tz = info.tzOffsetMinutes;
+            localeS.value = matchLocale(info.locales, fallback);
+            tzS.value = info.tzOffsetMinutes;
         },
         t(id, params = {}) {
-            const table = messages[locale] ?? messages[LANG_ALIAS[locale.split("-")[0]] ?? ""] ?? messages[fallback];
+            const l = localeS.value;
+            const table = messages[l] ?? messages[LANG_ALIAS[l.split("-")[0]] ?? ""] ?? messages[fallback];
             const pat = table?.[id];
             return pat === undefined ? id : formatMessage(pat, params, fmt, ld());
         },
         number: (v, o) => formatNumber(v, ld(), o),
-        date: (ms, o) => formatDate(ms, ld(), { tzOffsetMinutes: tz, ...o }),
+        // `zone` por llamada también es override: gana al tz de la
+        // instancia salvo que la llamada fije tzOffsetMinutes explícito.
+        date: (ms, o) => formatDate(ms, ld(), {
+            tzOffsetMinutes: tzS.value,
+            ...o,
+            ...(o?.zone !== undefined && o?.tzOffsetMinutes === undefined
+                ? { tzOffsetMinutes: undefined } : {}),
+        }),
         plural: (n) => selectPlural(n, ld()),
-        dir: () => langDir(locale),
+        dir: () => langDir(localeS.value),
     };
 }

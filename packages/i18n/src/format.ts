@@ -15,6 +15,7 @@
 // valor×100 lo es).
 
 import type { LocaleData } from "./data";
+import { zoneOffsetMinutes } from "./zones";
 import { CURRENCY_SYMBOLS } from "./data";
 
 // ── número ──────────────────────────────────────────────────────────
@@ -118,6 +119,10 @@ export interface DateOpts {
     timeStyle?: "short";
     /** Minutos a sumar a UTC para la hora civil local (UTC+2 → +120). */
     tzOffsetMinutes?: number;
+    /** Zona IANA de la tabla acotada (ADR §3.12) — el desfase se
+     *  resuelve por instante con sus reglas DST. Ignorada si se da
+     *  `tzOffsetMinutes` explícito (el número gana al nombre). */
+    zone?: string;
 }
 
 /** Campos de un patrón CLDR: letra → run count; resto → literal. */
@@ -149,7 +154,10 @@ const WEEKDAYS_SUNDAY0 = (d: Date) => d.getUTCDay();
 
 export function formatDate(ms: number, ld: LocaleData, opts?: DateOpts): string {
     const o = opts ?? {};
-    const shift = (o.tzOffsetMinutes ?? 0) * 60000;
+    const off = o.tzOffsetMinutes
+        ?? (o.zone !== undefined ? zoneOffsetMinutes(o.zone, ms) : undefined)
+        ?? 0;
+    const shift = off * 60000;
     const d = new Date(ms + shift);
     const pat = o.dateStyle ? ld.date[o.dateStyle] : o.timeStyle ? ld.time : ld.date.short;
     if (!pat) return "";

@@ -15,6 +15,7 @@
 
 import {
     existsSync, readdirSync, readFileSync, writeFileSync, realpathSync,
+    mkdirSync, copyFileSync, rmSync,
 } from "node:fs";
 import { resolve, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +24,7 @@ import {
     applyAppConfigManifestScheme,
     applyAppConfigStrings,
     generateAndroidModuleRegistrar,
+    generateFontsManifest,
     generateProguardKeepRules,
     mergeAndroidManifestPermissions,
     mergeGradleModuleSources,
@@ -196,6 +198,36 @@ if (existsSync(cfgPath)) {
     console.log(
         `[host-integration] elur.app.json (${cfgPath}) aplicada` +
         (cfgChanged ? ` — ${cfgChanged} artefacto(s)` : " — sin cambios"));
+
+    // 5b. Fuentes (ADR-0135): elur.app.json + elur.plugin.json de los
+    //     paquetes → assets/fonts/ + fonts.json (manifiesto familia→caras
+    //     que ElurFontRegistry carga en runtime). `src` es relativa a la
+    //     raíz de quien la declara (app o paquete).
+    const fonts = Array.isArray(cfg.fonts) ? cfg.fonts.map(f => ({ ...f, __dir: dirname(cfgPath) })) : [];
+    for (const m of manifests) {
+        for (const f of m.fonts ?? []) fonts.push({ ...f, __dir: m.__dir });
+    }
+    const fontsDir = join(root, "targets/android/app/src/main/assets/fonts");
+    if (fonts.length) {
+        mkdirSync(fontsDir, { recursive: true });
+        let copied = 0;
+        for (const f of fonts) {
+            if (!f.family || !f.src) continue;
+            const srcAbs = resolve(f.__dir, f.src);
+            const file = f.src.split("/").pop();
+            if (!existsSync(srcAbs)) {
+                console.warn(`[host-integration] font ${f.family}: ${f.src} no existe — omitida`);
+                continue;
+            }
+            copyFileSync(srcAbs, join(fontsDir, file));
+            copied++;
+        }
+        writeFileSync(join(fontsDir, "fonts.json"), generateFontsManifest(fonts));
+        console.log(`[host-integration] fonts: ${copied} archivo(s) → assets/fonts/ + fonts.json`);
+    } else if (existsSync(fontsDir)) {
+        // La app ya no declara fuentes — el registro residual confundiría.
+        rmSync(fontsDir, { recursive: true, force: true });
+    }
 } else {
     console.log("[host-integration] sin elur.app.json — identidad del template");
 }

@@ -37,8 +37,12 @@ import {
 } from "../ssr/render-page";
 import { escapeJsonForScript, sanitizeRedirectUrl, serializeNavPayload } from "./ssr-resolver";
 import type { SSRNavPayload } from "./ssr-resolver";
+import { readFile } from "node:fs/promises";
+import { join, resolve as resolvePath } from "node:path";
 import type { ShellDef } from "../router/types";
 import { BASE_STYLE_TAG } from "../backends/web/base-css";
+import { generateFontFaceCss } from "../native/hostArtifacts";
+import type { AppFontDecl } from "../native/hostArtifacts";
 
 export type UniversalSsrOptions = {
     /** Directorio file-based de páginas (src/app). */
@@ -69,6 +73,12 @@ export type UniversalSsrOptions = {
     /** ADR-0127 — antepone la hoja base del framework a `headLinks`.
      *  Default true; `false` solo si la app sirve su propio reset. */
     baseStyles?: boolean;
+    /** ADR-0135 — fuentes de la app: emite `@font-face` en el head y
+     *  sirve los archivos bajo `/_elur/fonts/<file>`. `src` se resuelve
+     *  contra `fontsDir` (raíz de la app por defecto). */
+    fonts?: AppFontDecl[];
+    /** Directorio base de los `src` de `fonts` — default dirname(appDir). */
+    fontsDir?: string;
 };
 
 const STREAM_HEADERS = {
@@ -161,9 +171,11 @@ export async function createUniversalSsrHandler(
             title: opts.title ?? "Loading...",
             lang: opts.lang,
             htmlAttributes: opts.htmlAttributes,
-            headLinks: opts.baseStyles === false
-                ? opts.headLinks
-                : [BASE_STYLE_TAG, ...(opts.headLinks ?? [])],
+            headLinks: [
+                ...(opts.baseStyles === false ? [] : [BASE_STYLE_TAG]),
+                ...(fontFaceTag ? [fontFaceTag] : []),
+                ...(opts.headLinks ?? []),
+            ],
             headScripts: opts.headScripts,
             body: `<div id="${boundaryId}">${loadingHtml}</div>`,
             data: { __elur_js_streaming: true, page: url.pathname },
@@ -268,8 +280,41 @@ export async function createUniversalSsrHandler(
         });
     }
 
+    const fonts = opts.fonts ?? [];
+    const fontsDir = opts.fontsDir ?? resolvePath(opts.appDir, "..");
+    const fontByFile = new Map(
+        fonts.filter((f) => f.family && f.src)
+            .map((f) => [f.src.split("/").pop()!, f] as const));
+    const FONT_MIME: Record<string, string> = {
+        ttf: "font/ttf", otf: "font/otf",
+        woff: "font/woff", woff2: "font/woff2",
+    };
+    const fontFaceTag = fonts.length
+        ? `<style data-elur-fonts>${generateFontFaceCss(fonts)}</style>`
+        : null;
+
     return async (request: Request): Promise<Response> => {
         const url = new URL(request.url);
+
+        // ADR-0135: fuentes registradas servidas bajo /_elur/fonts/<file>.
+        // Solo archivos declarados en fonts[] — basename, sin traversal.
+        if (url.pathname.startsWith("/_elur/fonts/") && request.method === "GET") {
+            const file = url.pathname.slice("/_elur/fonts/".length);
+            const decl = fontByFile.get(file);
+            if (!decl) return new Response("Not Found", { status: 404 });
+            const ext = file.split(".").pop()?.toLowerCase() ?? "";
+            try {
+                const bytes = await readFile(join(fontsDir, decl.src));
+                return new Response(bytes, {
+                    headers: {
+                        "Content-Type": FONT_MIME[ext] ?? "application/octet-stream",
+                        "Cache-Control": "public, max-age=31536000, immutable",
+                    },
+                });
+            } catch {
+                return new Response("Not Found", { status: 404 });
+            }
+        }
 
         // Server actions — mismo endpoint y protocolo que kit.
         if (url.pathname === "/__elur-js/actions" && request.method === "POST") {
@@ -411,8 +456,10 @@ export async function createUniversalSsrHandler(
 
         // ADR-0131: las reglas stateStyle van en <head> — una pantalla
         // servida "seleccionada" ya debe pintarse así antes de hidratar.
-        const headLinks = [...(opts.baseStyles === false ? [] : [BASE_STYLE_TAG]),
-        ...(opts.headLinks ?? [])];
+        const headLinks = [
+            ...(opts.baseStyles === false ? [] : [BASE_STYLE_TAG]),
+            ...(fontFaceTag ? [fontFaceTag] : []),
+            ...(opts.headLinks ?? [])];
         if (r.stateCss) {
             headLinks.push(`<style data-elur-states>${r.stateCss}</style>`);
         }
