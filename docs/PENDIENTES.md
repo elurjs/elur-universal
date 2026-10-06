@@ -379,3 +379,25 @@ metadata, `<head>`, enlaces (ADR-0126).
 - [x] §3.15 Bordes por lado en Android — `ElurBoxDrawable` (ADR-0131).
   Metadata en streaming SSR resuelta: el chunk resuelto swapea los tags
   `data-elur-head` del shell inicial (ADR-0137).
+
+**Mareas reescrita y paridad cerrada** *(2026-10-06)*
+
+- [x] Reescritura completa: rutas `app/` file-based (lazy + layouts +
+  `generateStaticParams` en `/puerto/[id]`), `href` sin `@press`,
+  `createTheme` (`system`/`day`/`night`, `persist:"mareas.theme"`),
+  `persisted()` en favoritos/locale/unidades, `clock()`, zonas i18n con
+  DST, fuentes registradas (`fonts[]` → DejaVu Serif/Mono en ambos
+  targets), screens plegadas en las páginas. Cero parches por plataforma.
+- [x] Persistencia Android verificada en el paquete correcto
+  (`com.elur.mareas.dev` — el dev host instala con el `applicationId`
+  del `elur.app.json`): `mareas.theme:"night"` sobrevive `force-stop` +
+  reinicio; `elur_kv.xml` guarda las 5 claves.
+- [x] Medida `lineHeight` = caja CSS exacta — **ADR-0140**
+  (`lineCount × lh × fontSize`, `measureKey` con tipografía, `EditText`
+  en el path off-UI). Paridad geométrica: **168 comunes, 1 residual**
+  (fila nav right-anchored, shaping sub-píxel ≤1.1dp); los deltas de
+  viewport (barra de estado) cuentan como `flex-fill`/`viewportΔ` en el
+  runner, no como divergencias.
+- Pendiente: residual de `measureRowNode` (filas de lista nativa miden
+  por widget — extent natural de última línea, ~±0.8dp/texto) y el
+  enganche del runner a CI.

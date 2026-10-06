@@ -5,10 +5,12 @@
 //   bun cli/elur.mjs inspect --target web --url http://localhost:3418/
 //       → imprime la URL con ?__inspect=1 (con --open la abre en Chrome)
 //   bun cli/elur.mjs inspect --target android [--serial id] \
-//       [--package com.elur.universal.dev] [--asset elurApp.js]
+//       [--config examples/mareas/elur.app.json | --package <id.dev>] \
+//       [--asset elurApp.js]
 //       → relanza la activity con `-e inspect true -e trace true`
 
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
 const opt = (n, d) => { const i = args.indexOf(`--${n}`); return i >= 0 && i + 1 < args.length ? args[i + 1] : d; };
@@ -17,7 +19,17 @@ const flag = (n) => args.includes(`--${n}`);
 const target = opt("target", "web");
 const url = opt("url", "http://localhost:3418/");
 const serial = opt("serial", null);
-const pkg = opt("package", "com.elur.universal.dev");
+// Mismo convenio que visual-parity: el dev host instala con
+// <applicationId>.dev — --config evita lanzar el paquete de otra app.
+const cfgPath = opt("config", null);
+const cfgPkg = (() => {
+    if (!cfgPath) return null;
+    try {
+        const id = JSON.parse(readFileSync(cfgPath, "utf8")).applicationId;
+        return id ? `${id}.dev` : null;
+    } catch { return null; }
+})();
+const pkg = opt("package", cfgPkg ?? "com.elur.universal.dev");
 const activity = opt("activity", "com.elur.universal.MainActivity");
 const asset = opt("asset", "elurApp.js");
 

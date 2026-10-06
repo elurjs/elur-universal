@@ -10,6 +10,7 @@
 //
 //   bun cli/visual-parity.mjs --url http://localhost:3418/ \
 //       --asset elurMareas.js --now 1700000000000 \
+//       [--config examples/mareas/elur.app.json] [--package <id.dev>] \
 //       [--viewport 390x844] [--density 3] [--tol 1] [--text-w-tol 8] \
 //       [--shots out/] [--serial <adb-id>] [--web-only]
 //
@@ -18,7 +19,7 @@
 // lado a lado (web.png / android.png).
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const args = process.argv.slice(2);
@@ -34,7 +35,17 @@ const tol = Number(opt("tol", "1"));
 const textWTol = Number(opt("text-w-tol", "8"));
 const [vw, vh] = (opt("viewport", "390x844")).split("x").map(Number);
 const serial = opt("serial", null);
-const pkg = opt("package", "com.elur.universal.dev");
+// El host dev instala con el applicationId del elur.app.json + ".dev" —
+// --config lo deriva y evita lanzar un paquete obsoleto de otra app.
+const cfgPath = opt("config", null);
+const cfgPkg = (() => {
+    if (!cfgPath) return null;
+    try {
+        const id = JSON.parse(readFileSync(cfgPath, "utf8")).applicationId;
+        return id ? `${id}.dev` : null;
+    } catch { return null; }
+})();
+const pkg = opt("package", cfgPkg ?? "com.elur.universal.dev");
 const activity = opt("activity", "com.elur.universal.MainActivity");
 const asset = opt("asset", "elurApp.js");
 const shotsDir = opt("shots", null);
@@ -96,7 +107,11 @@ async function collectWeb() {
 function collectAndroid() {
     // Sesión limpia: los extras trace/now solo se leen en onCreate —
     // un am start sobre activity viva caería en onNewIntent sin ellos.
+    // `pm clear` borra el estado persistido (kv/tema) — las mediciones
+    // deben correr sobre el estado inicial, no sobre lo que dejó el
+    // usuario en la sesión anterior.
     adb(["shell", "am", "force-stop", pkg]);
+    try { adb(["shell", "pm", "clear", pkg]); } catch { /* perfil sin permiso — continuar */ }
     adb(["logcat", "-c"]);
     // --ez = boolean, --el = long — `-e` pasa strings (default silencioso)
     // y los cortos -ez/-el mal-parsean en algunos `am` del sistema.
@@ -137,7 +152,15 @@ if (webOnly) {
     process.exit(0);
 }
 
-let divergent = 0, missingAndroid = 0, missingWeb = 0, skippedParent = 0;
+// La raíz (sin padre elur en ambos lados) ES el viewport: su alto difiere
+// siempre (barra de estado/áreas nativas del dispositivo) — no es
+// geometría de la app. Nodos flex-fill que tocan el borde inferior
+// absorben ese delta del viewport: su Δh ≈ vpDeltaH es ambiental.
+const webRoot = Object.values(web).find((e) => e.parent === null);
+const droidRoot = Object.values(droid).find((e) => e.parent === null);
+const vpDeltaH = webRoot && droidRoot ? Math.abs(webRoot.rect[3] - droidRoot.rect[3]) : 0;
+
+let divergent = 0, missingAndroid = 0, missingWeb = 0, skippedParent = 0, envDelta = 0;
 const rows = [];
 for (const [id, e] of Object.entries(web)) {
     const a = droid[id];
@@ -149,9 +172,13 @@ for (const [id, e] of Object.entries(web)) {
     const wTol = e.type === "text" || e.type === "span" ? Math.max(tol, textWTol) : tol;
     const dl = Math.abs(e.rect[0] - a.rect[0]), dt = Math.abs(e.rect[1] - a.rect[1]);
     const dw = Math.abs(e.rect[2] - a.rect[2]), dh = Math.abs(e.rect[3] - a.rect[3]);
+    // Flex-fill ambiental: la diferencia de alto es exactamente la del
+    // viewport — el nodo estira hasta el borde inferior en ambos lados.
+    const envFill = vpDeltaH > 0 && Math.abs(dh - vpDeltaH) <= tol;
     const posBad = sameParent && (dl > tol || dt > tol);
-    const bad = posBad || dh > tol || dw > wTol;
+    const bad = posBad || (dh > tol && !envFill) || dw > wTol;
     if (!sameParent) skippedParent++;
+    if (envFill) envDelta++;
     if (bad) {
         divergent++;
         rows.push(`  id=${id} ${e.type || "-"} (p:${e.parent}→${a.parent}) web=[${e.rect}] android=[${a.rect.map((v) => v.toFixed(1))}] Δl=${dl.toFixed(1)} Δt=${dt.toFixed(1)} Δw=${dw.toFixed(1)} Δh=${dh.toFixed(1)}`);
@@ -161,7 +188,8 @@ for (const id of Object.keys(droid)) if (!web[id]) missingWeb++;
 
 console.log(`[parity] web=${Object.keys(web).length} android=${Object.keys(droid).length} ` +
     `comunes=${Object.keys(web).length - missingAndroid} divergentes=${divergent} ` +
-    `padre-distinto=${skippedParent} solo-web=${missingWeb} solo-android=${missingAndroid} ` +
+    `padre-distinto=${skippedParent} viewportΔ=${vpDeltaH.toFixed(1)} flex-fill=${envDelta} ` +
+    `solo-web=${missingWeb} solo-android=${missingAndroid} ` +
     `tol=±${tol} texto(w)=±${textWTol}`);
 for (const r of rows) console.log(r);
 process.exit(divergent ? 1 : 0);

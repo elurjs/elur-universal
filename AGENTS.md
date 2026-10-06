@@ -109,9 +109,12 @@ google-chrome --headless=new --window-size=390,844 --virtual-time-budget=4000 \
 # Playwright con el Chrome del sistema: executablePath "/usr/bin/google-chrome"
 bun cli/gen-bundle.mjs examples/mareas/entry.ts generated/elurMareas.js --platform android
 adb push generated/elurMareas.js /data/local/tmp/
-adb shell am start -n com.elur.universal.dev/com.elur.universal.MainActivity -e appAsset elurMareas.js
+# el host dev instala con <applicationId de elur.app.json>.dev — p.ej.
+# Mareas → com.elur.mareas.dev (comprueba `adb shell pm list packages | grep elur`)
+adb shell am start -n com.elur.mareas.dev/com.elur.universal.MainActivity --es appAsset elurMareas.js
 adb exec-out screencap -p > /ruta/captura.png                 # captura Android
 # --ez trace true en el am start → rects de Yoga por id en logcat (ElurTrace)
+# --el now <ms> → reloj determinista (clock()) para capturas/paridad
 ```
 
 Emulador: `emulator -avd Pixel_7` usa KVM salvo que haya una VM de

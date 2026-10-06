@@ -620,7 +620,13 @@ class ElurRenderer(
     private fun measureKey(view: View, w: Float, wMode: Int, h: Float, hMode: Int) =
             "$w|$wMode|$h|$hMode|${measureContentKey(view)}|" +
                     "${view.resources.configuration.fontScale}|" +
-                    "${view.resources.displayMetrics.density}"
+                    "${view.resources.displayMetrics.density}|" +
+                    // line-height declarado cambia la medida con la misma
+                    // textSize — forma parte de la clave como el resto de
+                    // la tipografía (R4.5).
+                    "${(view as? TextView)?.lineSpacingExtra}|" +
+                    "${(view as? TextView)?.lineSpacingMultiplier}|" +
+                    "${(view as? TextView)?.includeFontPadding}"
 
     private fun spec(v: Float, m: Int): Int =
             when (m) {
@@ -706,15 +712,21 @@ class ElurRenderer(
                                 desiredW = kotlin.math.max(desiredW, layout.getLineMax(i))
                             }
                             val measuredW =
-                                    resolveMeasureSize(
-                                                    kotlin.math.ceil(desiredW).toInt() + padW,
-                                                    w,
-                                                    wMode
-                                            )
+                                    resolveMeasureSize(Math.round(desiredW) + padW, w, wMode)
                                             .coerceAtLeast(view.minimumWidth)
+                            // line-height unitless (ADR-0140): la caja CSS
+                            // es exactamente lineCount × lh × fontSize — la
+                            // última línea en StaticLayout conserva el extent
+                            // natural de la fuente (ascent→descent o
+                            // top→bottom según includePad) y nunca iguala el
+                            // line-height declarado.
+                            val lhTag = view.getTag(R.id.elur_line_height) as? Float
+                            val contentH =
+                                    if (lhTag != null) layout.lineCount * lhTag * view.textSize
+                                    else layout.height.toFloat()
                             val measuredH =
                                     resolveMeasureSize(
-                                                    layout.height +
+                                                    Math.round(contentH) +
                                                             view.extendedPaddingTop +
                                                             view.extendedPaddingBottom,
                                                     h,
@@ -845,7 +857,11 @@ class ElurRenderer(
             ElurMetrics.recordMeasureHit()
             return it
         }
-        if (view is TextView && view !is EditText) {
+        // EditText incluido: la medida off-UI solo lee el contenido
+        // actual — misma matemática que el TextView (ADR-0140 hace que
+        // el line-height CSS cuadre en inputs también). Si la plataforma
+        // falla (Editable raro, IME en curso) cae al path de latch.
+        if (view is TextView) {
             tryMeasureTextOffUi(view, id, cacheKey, w, wMode, h, hMode)?.let {
                 return it
             }
@@ -2581,7 +2597,10 @@ class ElurRenderer(
                         is Button -> view.textSize = size
                     }
                     // R4.7: sp declarado — fontScale re-aplica (ElurFontScale).
-                    if (view is TextView) ElurFontScale.set(view, size)
+                    if (view is TextView) {
+                        ElurFontScale.set(view, size)
+                        applyLineHeight(view)
+                    }
                 }
                 // ADR-0135: las tres props resuelven la misma tripleta
                 // (family stack + weight + italic) guardada en la vista —
@@ -2623,8 +2642,14 @@ class ElurRenderer(
                     }
                 }
                 "lineHeight" -> {
-                    // unitless → multiplicador (misma semántica que CSS)
-                    (view as? TextView)?.setLineSpacing(0f, (value as? Number)?.toFloat() ?: 1f)
+                    // unitless CSS → alto de línea EXACTO = N × fontSize
+                    // (setLineSpacing(add,0) con add en px), no el
+                    // multiplicador sobre métricas de la fuente.
+                    (view as? TextView)?.let {
+                        val lh = (value as? Number)?.toFloat()
+                        it.setTag(R.id.elur_line_height, lh)
+                        applyLineHeight(it)
+                    }
                 }
                 "textTransform" -> {
                     textTransforms[transformKey] = value.toString()
@@ -2899,6 +2924,24 @@ class ElurRenderer(
                     "hovered" to intArrayOf(android.R.attr.state_hovered),
                     "selected" to intArrayOf(android.R.attr.state_selected),
             )
+
+    /**
+     * ADR-0140 — CSS `line-height` unitless → alto de línea exacto `N × textSize`
+     * (`setLineSpacing(add, 0)`). Sin declaración: métricas naturales de la fuente (`add=0, mult=1`
+     * + fontPadding). `includeFontPadding=false` con altura explícita — el padding extra de la
+     * fuente no existe en el modelo CSS. La medida off-UI lee `lineSpacingExtra/Multiplier` e
+     * `includeFontPadding` de la vista, así que mide igual que se pinta.
+     */
+    private fun applyLineHeight(view: TextView) {
+        val lh = view.getTag(R.id.elur_line_height) as? Float
+        if (lh == null) {
+            view.setLineSpacing(0f, 1f)
+            view.includeFontPadding = true
+            return
+        }
+        view.includeFontPadding = false
+        view.setLineSpacing(lh * view.textSize, 0f)
+    }
 
     private fun applyStateStyle(id: Int, view: View, spec: org.json.JSONObject?) {
         if (spec == null) stateStyles.remove(id) else stateStyles[id] = spec
@@ -4137,7 +4180,15 @@ internal object ElurFontScale {
     fun reapplyAll(root: View) {
         if (sp.isEmpty()) return
         fun walk(v: View) {
-            if (v is TextView) sp[v]?.let { v.textSize = it }
+            if (v is TextView)
+                    sp[v]?.let { ts ->
+                        v.textSize = ts
+                        // lineSpacingExtra guarda px resueltos (lh × textSize):
+                        // con textSize nuevo el add guardado queda obsoleto.
+                        (v.getTag(R.id.elur_line_height) as? Float)?.let { lh ->
+                            v.setLineSpacing(lh * v.textSize, 0f)
+                        }
+                    }
             if (v is ViewGroup) {
                 for (i in 0 until v.childCount) walk(v.getChildAt(i))
             }
