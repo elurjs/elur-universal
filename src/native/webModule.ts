@@ -26,10 +26,14 @@ import {
     NATIVE_ABI_VERSION,
     PERMISSION_REQUEST,
     createModuleRuntime,
+    mergeDeclaredModules,
+    moduleError,
 } from "./module";
 import type {
     CommandBridge,
+    ModuleEntry,
     ModuleRuntime,
+    NativeModuleDef,
 } from "./module";
 
 /** Reply del canal web — espejo de `ModuleReply` (ModuleRegistry.kt).
@@ -249,4 +253,29 @@ export function createWebModuleRuntime(): ModuleRuntime {
     };
     rt = createModuleRuntime(bridge);
     return rt;
+}
+
+/**
+ * ADR-0076/0100/0134 — negociación web única (SPA y SSR hidratado):
+ * defs explícitos + auto-declarados por import. `required` sin variante
+ * web aborta con `module_not_found`; `optional` entrega el sentinel
+ * `unavailable`. Publica el registro ambient (resolveModule/whenModule).
+ */
+export async function negotiateWebModules(declared?: {
+    required?: NativeModuleDef[];
+    optional?: NativeModuleDef[];
+}): Promise<{ modules: Record<string, ModuleEntry>; runtime: ModuleRuntime | null }> {
+    const modules: Record<string, ModuleEntry> = {};
+    const defs = mergeDeclaredModules(declared);
+    if (!defs) return { modules, runtime: null };
+    const runtime = createWebModuleRuntime();
+    const neg = await runtime.negotiate(defs);
+    for (const k in neg.handles) modules[k] = neg.handles[k];
+    if (!neg.ok) {
+        runtime.reset();
+        throw moduleError(
+            "module_not_found",
+            "[native] módulos requeridos sin variante web: " + neg.missing.join(","));
+    }
+    return { modules, runtime };
 }

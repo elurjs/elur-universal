@@ -75,6 +75,7 @@ export function mountEmbeddedApp(
             handlers,
             nativeList,
             skia,
+            openUrl: host.openUrl,
             loadData: services.loadData,
             importer: services.importer,
             onError: services.onError,

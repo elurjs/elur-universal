@@ -35,7 +35,9 @@ import type {
     ModuleHandle,
     NativeModuleDef,
 } from "../../../src/native/module";
-import { declareModule, NATIVE_ABI_VERSION, resolveModule } from "../../../src/native/module";
+import { declareModule, NATIVE_ABI_VERSION, resolveModule, whenModule } from "../../../src/native/module";
+import { effect } from "@elurjs/core/signals";
+import type { Signal } from "@elurjs/core/signals";
 
 export const KV_MODULE = "kv";
 
@@ -139,4 +141,39 @@ export async function createKvStore(
         onChanged: (cb) => h.on("changed", (d) => cb(d as KvChangedEvent)),
         release: () => h.release(),
     };
+}
+
+let sharedStore: Promise<KvStore | null> | undefined;
+
+/**
+ * ADR-0134 — signal persistido en el kv local (SharedPreferences en
+ * Android, localStorage en web). Arranca solo: espera la negociación del
+ * mount vigente (`whenModule`), aplica el valor guardado si `accept` lo
+ * acepta y escribe en cada cambio (JSON). En SSR es inerte; en la
+ * hidratación el valor llega tras el replay, nunca durante la adopción.
+ *
+ *   export const favorites = persisted(signal<string[]>([]), "app.favorites",
+ *       (v) => Array.isArray(v) ? v as string[] : undefined);
+ */
+export function persisted<T>(
+    sig: Signal<T>,
+    key: string,
+    accept: (stored: unknown) => T | undefined = (v) => v as T,
+): Signal<T> {
+    void whenModule(KV_MODULE).then(async (entry) => {
+        sharedStore = sharedStore ?? createKvStore(entry);
+        const store = await sharedStore;
+        if (!store) return;
+        try {
+            const raw = await store.get(key);
+            const v = raw === null ? undefined : accept(JSON.parse(raw));
+            if (v !== undefined) sig.value = v;
+        } catch {
+            // Valor corrupto: se sobrescribe con el actual.
+        }
+        effect(() => {
+            void store.set(key, JSON.stringify(sig.value)).catch(() => { });
+        });
+    });
+    return sig;
 }

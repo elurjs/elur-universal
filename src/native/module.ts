@@ -476,6 +476,27 @@ export function resolveModule(
         : { status: "unavailable", reason: "capability", name };
 }
 
+type ModuleWaiter = (entry: ModuleEntry) => void;
+
+function moduleWaiters(): Record<string, ModuleWaiter[]> {
+    const g = globalThis as { __elur_module_waiters?: Record<string, ModuleWaiter[]> };
+    return g.__elur_module_waiters || (g.__elur_module_waiters = {});
+}
+
+/** ADR-0134 — handle del módulo en cuanto el mount vigente lo negocie
+ *  (o su sentinel `unavailable`). Para servicios que arrancan solos
+ *  (persistencia, ubicación) sin que la app coordine el orden: en SPA,
+ *  hidratación y host embebido resuelve tras la negociación; en SSR
+ *  (no hay negociación) no resuelve nunca — el servicio queda inerte. */
+export function whenModule(name: string): Promise<ModuleEntry> {
+    const slot = ambientRegistry()[name];
+    if (slot) return Promise.resolve(slot.entry);
+    return new Promise((resolve) => {
+        const w = moduleWaiters();
+        (w[name] || (w[name] = [])).push(resolve);
+    });
+}
+
 /** Cola de defs auto-declarados por import (ADR-0100): el paquete
  *  ejecuta `declareModule(def)` a nivel de módulo — el import ES la
  *  declaración (equivalente al autolinking de RN). El mount la consume
@@ -896,8 +917,14 @@ export function createModuleRuntime(bridge: CommandBridge): ModuleRuntime {
             // handles vivos Y sentinels (la facade ve la misma
             // disponibilidad que mount.modules).
             const reg = ambientRegistry();
+            const waiters = moduleWaiters();
             for (const k in handles) {
                 reg[k] = { token: sessionToken, entry: handles[k] };
+                const w = waiters[k];
+                if (w) {
+                    delete waiters[k];
+                    for (const fn of w) fn(handles[k]);
+                }
             }
             return { ok: missing.length === 0, missing, handles, hello: h };
         });

@@ -31,6 +31,13 @@ if (cmd === "gen-ssr-client") {
     process.exit(0);
 }
 
+if (cmd === "gen-routes") {
+    // ADR-0133 — tabla RouteRecord[] desde app/ (fuente única).
+    // --app <dir> --out <file> (default <app>/../routes.gen.ts)
+    run("bun", "cli/gen-routes.mjs", ...args.slice(1));
+    process.exit(0);
+}
+
 if (cmd === "plugin") {
     // ADR-0077 — elur.plugin.json: gen | check | sync
     run("bun", "cli/plugin-manifest.mjs", ...args.slice(1));
@@ -73,7 +80,7 @@ if (cmd === "engines") {
 }
 
 if (cmd !== "build") {
-    console.error(`uso: elur build --target web|android [--app entry.ts] [--apk|--aab] [--release] [--engine quickjs|hermes] [--splits] [--minify] [--require-hbc] [--config elur.app.json] | elur dev … | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file] | elur plugin manifest|check|sync|codegen|create|add …`);
+    console.error(`uso: elur build --target web|android [--app entry.ts] [--apk|--aab] [--release] [--engine quickjs|hermes] [--splits] [--minify] [--require-hbc] [--config elur.app.json] | elur dev … | elur gen-routes [--app dir] [--out file] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file] | elur plugin manifest|check|sync|codegen|create|add …`);
     process.exit(1);
 }
 

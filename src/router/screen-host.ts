@@ -14,6 +14,7 @@ import type { DisplayOp, IdMap } from "../transport/format";
 import { createIdMap, toId } from "../transport/format";
 import { createReconciler } from "../reconciler/reconciler";
 import type { UIResult } from "../ir/ui";
+import { setLinkNavigator } from "../ir/ui";
 
 type Emit = (op: DisplayOp) => void;
 
@@ -135,8 +136,17 @@ export function createScreenHost(opts: {
     nativeList?: boolean;
     /** ADR-0123 — cap "skia", propagada a cada reconciler de pantalla. */
     skia?: boolean;
+    /** ADR-0133 — apertura de `href` externos (Android: app del sistema).
+     *  Ausente en web: el navegador navega el `<a>` por sí mismo. */
+    openUrl?: (url: string) => void;
 }) {
     const { router, routes, emit, handlers } = opts;
+    // ADR-0133: `href` sin `@press` → URL interna al router, externa al
+    // sistema. Una app tiene un ScreenHost: el último instalado gana.
+    setLinkNavigator((href) => {
+        if (/^\/(?!\/)/.test(href) || href.charAt(0) === "?") void router.push(href);
+        else opts.openUrl?.(href);
+    });
     const shellKey = opts.shellId ?? "main";
     const idMap: IdMap = createIdMap();
     const shellId = toId(idMap, `shell-${shellKey}`);   // id=1: container/shell
@@ -324,6 +334,7 @@ export function createScreenHost(opts: {
                 factories: uiResult.factories,
                 nativeList: opts.nativeList,
                 skia: opts.skia,
+                screenRoot: true,
             });
         } catch (e) {
             // Rollback del merge de handlers (el reconciler ya revirtió

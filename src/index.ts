@@ -80,5 +80,9 @@ export type { PlatformName } from "./platform";
 // (la superficie web DOM-bound vive en ./web — ver src/web.ts)
 export * from "./app";
 
+// ADR-0132 — tema declarativo y esquema del SO (DOM-free)
+export { createTheme, systemColorScheme, setSystemColorScheme } from "./style/theme";
+export type { Theme, ThemeSpec, ColorScheme } from "./style/theme";
+
 // i18n es paquete propio desde ADR-0078 — import { createI18n } from
 // "@elurjs/i18n". El framework solo transporta el canal de módulos.

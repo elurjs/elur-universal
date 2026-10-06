@@ -39,6 +39,11 @@ export type ShellDef = {
     id: string;
     kind: ShellKind;
     tabs?: ShellTab[];
+    /** ADR-0133 — quién dibuja la barra del shell. `"native"` (default):
+     *  BottomNavigationView en Android, `<nav>` en web. `"none"`: la app
+     *  la dibuja con `router.activeTab`/`router.setTab` — la semántica de
+     *  tabs (stacks por tab preservados) se mantiene. */
+    chrome?: "native" | "none";
 };
 
 // Estado de navegación (signals)

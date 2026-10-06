@@ -10,10 +10,10 @@ import {
 import { createWebHistoryAdapter } from "../adapters/web-history";
 import { createScreenHost } from "../router/screen-host";
 import { effect } from "@elurjs/core/signals";
-import { mergeDeclaredModules, moduleError } from "../native/module";
 import type { ModuleEntry, ModuleRuntime } from "../native/module";
 import {
     createWebModuleRuntime,
+    negotiateWebModules,
     registeredWebModules,
     registerWebModule,
 } from "../native/webModule";
@@ -53,23 +53,9 @@ export async function mountWebApp(
     // registrada (o excluido por `platforms`) aborta con
     // module_not_found; optional entrega el sentinel `unavailable`,
     // nunca null implícito.
-    const modules: Record<string, ModuleEntry> = {};
-    let moduleRuntime: ModuleRuntime | null = null;
-    // ADR-0100: defs explícitos + auto-declarados por import
-    // (declareModule) como optional — importar el paquete ya declara.
-    const declaredModules = mergeDeclaredModules(services.modules);
-    if (declaredModules) {
-        moduleRuntime = createWebModuleRuntime();
-        const neg = await moduleRuntime.negotiate(declaredModules);
-        for (const k in neg.handles) modules[k] = neg.handles[k];
-        if (!neg.ok) {
-            moduleRuntime.reset();
-            throw moduleError(
-                "module_not_found",
-                "[native] módulos requeridos sin variante web: " +
-                neg.missing.join(","));
-        }
-    }
+    const negotiated = await negotiateWebModules(services.modules);
+    const modules: Record<string, ModuleEntry> = negotiated.modules;
+    let moduleRuntime: ModuleRuntime | null = negotiated.runtime;
 
     if ("router" in app) {
         // ADR-0111: el módulo "state" web (sessionStorage) alimenta el
