@@ -95,6 +95,30 @@ elige con el extra `engine` del intent: `am start -e engine hermes`
 `elurSignals.hbc`/`elurApp.hbc` (HBC 99) a assets — Hermes los evalúa
 directo (fallback a source JS si no existen).
 
+### App de referencia y verificación visual
+
+`examples/mareas` es la app de referencia (SSR web + Android, mismas
+pantallas `ui```). Todo cambio de backend que afecte a lo que se pinta se
+comprueba en **ambos** targets con capturas — los tests unitarios no ven
+la paridad visual (ADR-0125, `docs/propuestas/dx-y-paridad.md`).
+
+```bash
+bun examples/mareas/serve.ts                       # SSR en http://localhost:3418
+google-chrome --headless=new --window-size=390,844 --virtual-time-budget=4000 \
+  --screenshot=/ruta/captura.png http://localhost:3418/   # captura web
+# Playwright con el Chrome del sistema: executablePath "/usr/bin/google-chrome"
+bun cli/gen-bundle.mjs examples/mareas/entry.ts generated/elurMareas.js --platform android
+adb push generated/elurMareas.js /data/local/tmp/
+adb shell am start -n com.elur.universal.dev/com.elur.universal.MainActivity -e appAsset elurMareas.js
+adb exec-out screencap -p > /ruta/captura.png                 # captura Android
+# --ez trace true en el am start → rects de Yoga por id en logcat (ElurTrace)
+```
+
+Emulador: `emulator -avd Pixel_7` usa KVM salvo que haya una VM de
+VirtualBox corriendo (entonces solo TCG, ~10 min de boot). Simular tablet:
+`adb shell wm size 2560x1600 && adb shell wm density 320` (revertir con
+`wm size reset`, `wm density reset`).
+
 ## Reglas de trabajo (obligatorias)
 
 1. **Documentar todo.** Cada contrato lleva su spec en comentarios en el

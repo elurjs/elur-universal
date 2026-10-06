@@ -9,6 +9,20 @@ también el documento afectado en el mismo commit.
 
 ## 1. Contradicciones documentales a corregir
 
+**Detectadas 2026-10-06** (construcción de `examples/mareas` —
+`propuestas/dx-y-paridad.md` §7):
+
+- [ ] Documento maestro v5.0 §13.1 y `IMPLEMENTACION-NATIVA-v5.md` D03:
+  declaran SSG implementado — no existe para páginas `ui``` (solo el
+  `build()` de kit para `html```). Corregir al cerrar §8 (SSG) o
+  rebajar a "pendiente".
+- [ ] Documento maestro v5.0 §13.3: streaming SSR como "futuro" — ya
+  existe (`loading.ts` + boundary en `adapters/kit-ssr.ts`).
+- [ ] ADR-0107: `flex` en el vocabulario L1 certificado — ausente de
+  `StyleKey` (strict lo elimina).
+- [ ] ADR-0107 presenta la divergencia L1/CSS como propiedad del motor;
+  el backend web no aplica L1 (ver §8 fase A).
+
 **Resueltas 2026-10-01** — todos los documentos sincronizados:
 
 - [x] `docs/propuestas/modulos-nativos.md` §16.1 (~línea 839): dice que
@@ -284,3 +298,64 @@ reporte nuevo:
   con la decisión o anotar que el registro formal empieza en 0013. →
   nota añadida en `docs/adr/README.md` aclarando que el registro formal
   con archivo comienza en ADR-0013.
+
+## 8. DX y paridad web/Android — lecciones de Mareas (2026-10-06)
+
+Análisis completo, alternativas y encaje con la arquitectura en
+`propuestas/dx-y-paridad.md`. Cada ítem aceptado se abre con su ADR
+antes de implementar. Criterio de cierre de cada fase: reescribir
+`examples/mareas` sin el parche correspondiente y pasar el runner
+geométrico web↔Android.
+
+**Ya corregido**: paridad visual Android (ADR-0125) y documento web —
+metadata, `<head>`, enlaces (ADR-0126).
+
+**Fase A — base de paridad**
+
+- [ ] §3.1 Backend web aplica el perfil L1 (`flex-shrink:0;
+  min-width/height:0` por defecto) + shorthand `flex` expandido en el
+  reconciler + avisos strict; corpus del oráculo también en Chromium.
+- [ ] §3.2 Hoja base del documento web (`ELUR_BASE_CSS`) aplicada por
+  SSR, montaje SPA e hidratación: reset UA, `border: 0 solid`,
+  `hN` solo semántica, placeholder y foco.
+- [ ] §3.3 Shell que llena el viewport y recorta (`overflow:hidden`) —
+  **bug del router web**: barra de scroll horizontal y salto durante
+  `nav-push`/`nav-pop` —; defaults de raíz de pantalla y de
+  `scroll-view` (`flexShrink:1`, `minHeight:0`, `YGOverflowScroll`).
+- [ ] §3.15 `content-visibility` solo en filas de `list`; `canvas`
+  Android en unidades lógicas (densidad).
+- [ ] §3.16 Runner de paridad geométrica por `data-elur-id`
+  (`cli/visual-parity.mjs`) con Mareas como primer fixture.
+
+**Fase B — autoría**
+
+- [ ] §3.4 `${() => expr}` en `ui``` (texto, props, estilos, regiones
+  dinámicas `() => cond ? ui`…` : null`).
+- [ ] §3.5 Fragmentos y `list` no virtuales con `display: contents`;
+  `repeat` acepta `ReadonlySignal`.
+- [ ] §3.6 Herencia de estilos de texto resuelta en el reconciler
+  (`IR_VERSION` 9 → 10).
+- [ ] §3.8 `stateStyle` (pressed/hovered/focused/disabled/selected).
+
+**Fase C — estructura de app**
+
+- [ ] §3.10 `app/` como fuente única de rutas (`elur gen-routes` →
+  `routes.gen.ts` para SSR, hidratación y `mountApp`); `href` navega sin
+  `@press`; `kind:"tabs", chrome:"none"`; `elur dev/build --target web
+  --ssr`.
+- [ ] §3.11 Hidratación con negociación de módulos + `onReady`; timers en
+  el host embebido (`setTimer`/`__elur_timer`, R3.4); `clock()`;
+  `persisted()`.
+- [ ] §3.7 `createTheme` + `platform.colorScheme` + SSR sin destello por
+  cookie.
+
+**Fase D — capacidades**
+
+- [ ] §3.9 Registro de fuentes (`elur.app.json` → assets Android +
+  `@font-face` web) y stacks CSS en `fontFamily` Android.
+- [ ] §3.12 i18n: zonas con horario de verano (`zone`), locale reactivo
+  y patrón síncrono para SSR/hidratación.
+- [ ] §3.13 Lista nativa con plantillas `ui``` (`RowRef`/`FieldRef`).
+- [ ] §3.14 SSG universal (`buildUniversalStatic`, `generateStaticParams`,
+  `elur build --target web --ssg`).
+- [ ] §3.15 Bordes por lado en Android; metadata en streaming SSR.

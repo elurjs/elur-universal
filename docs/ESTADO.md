@@ -4,7 +4,11 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-04 (verificación en dispositivo físico
+Última actualización: 2026-10-06 (app de referencia `examples/mareas`:
+SSR web + Android con un solo código; paridad visual Android ADR-0125;
+documento web con metadata, `<head>` y enlaces ADR-0126; lecciones de DX y
+plan por fases en `propuestas/dx-y-paridad.md` → `PENDIENTES.md §8`).
+Anterior: 2026-10-04 (verificación en dispositivo físico
 Xiaomi charoite 25100RA69G API 36 — instrumentación 6/6: ATF,
 UIAutomator, update-semantics end-to-end, composition IME con
 InputConnection real; TCK 28/28 + módulos 16/16 on-device; Macrobenchmark
@@ -197,6 +201,15 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
 
 ## Pendientes estructurales abiertos
 
+- **DX y paridad web/Android** (`propuestas/dx-y-paridad.md`,
+  `PENDIENTES.md §8`): el backend web no aplica el perfil L1 (ADR-0107);
+  falta hoja base del documento web; pantallas/scroll con receta manual y
+  transiciones web sin recorte; `ui``` sin `${() => expr}` ni regiones
+  dinámicas; sin herencia de estilos de texto, tema, estados visuales ni
+  registro de fuentes; dos fuentes de rutas; hidratación sin negociación
+  de módulos; host embebido sin timers; lista nativa no escribible con
+  `ui```; sin SSG universal; `canvas` Android sin densidad.
+
 - **Módulos nativos** (detalle en
   `propuestas/modulos-nativos.md` §17/§19): el bloque ABI v5 quedó
   implementado — `SharedRegionDecl`→type-strings (ADR-0092),
@@ -251,6 +264,22 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
 - Heap JS en métricas: sin API de engine (ausencia aceptada).
 
 ## Cierres recientes
+
+- **App de referencia Mareas** (2026-10-05) — `examples/mareas`: tablas de
+  marea de 11 puertos con SSR web (páginas file-based en `app/`,
+  metadata por página, `<a href>` + hidratación) y Android (`entry.ts` +
+  `app.ts`) sobre las mismas pantallas `ui```, diseñada con la skill
+  `frontend-design` (sistema "carta náutica", modos día/noche,
+  responsive por flex: 1 columna en móvil, 3 en escritorio/tablet).
+  Verificado: Playwright con Chrome del sistema (búsqueda, navegación sin
+  recarga, favoritos, días, back, idioma, tema, persistencia kv web,
+  0 errores) y emulador Pixel 7 API 35 (recorrido con uiautomator,
+  permiso de ubicación real, persistencia tras reinicio, simulación
+  tablet). Destapó 6 divergencias de render Android (ADR-0125) y 3 huecos
+  del documento web (ADR-0126); el resto de parches de la app está
+  analizado en `propuestas/dx-y-paridad.md` con plan por fases
+  (`PENDIENTES.md §8`). Bug abierto: salto con scroll horizontal en las
+  transiciones del router web (§8 fase A, §3.3).
 
 - **§5.13b tooling de tests: adoptado** (2026-10-03) —
   **fast-check**: property tests del wire en
