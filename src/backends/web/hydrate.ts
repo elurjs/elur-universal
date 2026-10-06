@@ -20,6 +20,9 @@ import { NAV_STATE_VERSION } from "../../router/types";
 import { createWebHistoryAdapter } from "../../adapters/web-history";
 import type { SSRNavPayload } from "../../adapters/ssr-resolver";
 import type { RouteRecord, ShellDef } from "../../router/types";
+import { injectBaseCss } from "./base-css";
+import { negotiateWebModules } from "../../native/webModule";
+import type { NativeModuleDef } from "../../native/module";
 
 export type HydrateOptions = {
     container: HTMLElement;
@@ -32,6 +35,12 @@ export type HydrateOptions = {
      * mismas rutas que el servidor (en bundles: mapa path→import()).
      */
     importer?: (path: string) => Promise<unknown>;
+    /** ADR-0134 — módulos explícitos; los auto-declarados por import se
+     *  negocian igual que en `mountWebApp`, siempre TRAS el replay (los
+     *  servicios que reaccionan a la negociación no alteran la adopción). */
+    modules?: { required?: NativeModuleDef[]; optional?: NativeModuleDef[] };
+    /** Tras hidratar y negociar módulos (`app/client.ts` → `onReady`). */
+    onReady?: () => void;
 };
 
 
@@ -47,6 +56,8 @@ export type HydrateOptions = {
 export async function hydrateUniversal(opts: HydrateOptions): Promise<void> {
     const { container, routes, shells = [] } = opts;
     const handlers = opts.handlers ?? {};
+    injectBaseCss(document);
+    container.setAttribute("data-elur-root", "");
 
     const navEl = document.getElementById("elur-nav-state");
     const dataEl = document.getElementById("elur-data");
@@ -150,6 +161,8 @@ export async function hydrateUniversal(opts: HydrateOptions): Promise<void> {
         batcher.flushSync();
         hydrated = true;
         wireSwipeBack();
+        await negotiateWebModules(opts.modules);
+        opts.onReady?.();
         return;
     }
 
@@ -178,4 +191,6 @@ export async function hydrateUniversal(opts: HydrateOptions): Promise<void> {
     batcher.flushSync();
     hydrated = true;
     wireSwipeBack();
+    await negotiateWebModules(opts.modules);
+    opts.onReady?.();
 }

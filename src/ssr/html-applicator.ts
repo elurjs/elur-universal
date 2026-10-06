@@ -20,6 +20,8 @@
 import type { DisplayOp } from "../transport/format";
 import { liveRegionValue } from "../ir/semantics";
 import { composeTransformCss, TRANSFORM_STYLE_KEYS } from "../ir/schema";
+import type { StateStyleSpec } from "../ir/schema";
+import { stateStyleRules } from "../backends/web/base-css";
 import type { Style } from "../ir/schema";
 
 type VNode = {
@@ -65,6 +67,9 @@ export function createHtmlApplicator() {
     // documento servido (la pantalla top cuelga del shell, id=1).
     const parents = new Map<number, number>();
     const detached = new Set<number>();    // remove-child = detach (conserva)
+    // ADR-0131: specs stateStyle por nodo → una hoja gestionada con el
+    // MISMO serializador que el runtime web (`stateStyleRules`).
+    const stateSpecs = new Map<number, StateStyleSpec>();
 
     function getNode(id: number): VNode | undefined {
         return nodes.get(id);
@@ -89,12 +94,6 @@ export function createHtmlApplicator() {
                 if (op.type === "column" || op.type === "row") {
                     n.style["display"] = "flex";
                     n.style["flex-direction"] = op.type === "row" ? "row" : "column";
-                }
-                // Espejo del backend web: virtualización nativa en rows
-                // (content-visibility) para listas largas.
-                if (op.type === "row") {
-                    n.style["content-visibility"] = "auto";
-                    n.style["contain-intrinsic-size"] = "auto 168px";
                 }
                 if (op.type === "switch") {
                     n.attrs["type"] = "checkbox";
@@ -230,6 +229,10 @@ export function createHtmlApplicator() {
                         n.attrs["enterkeyhint"] = String(v);
                     } else if (k === "maxlength") {
                         n.attrs["maxlength"] = String(v);
+                    } else if (k === "stateStyle") {
+                        // ADR-0131: no es atributo — se emite como hoja.
+                        if (v == null) stateSpecs.delete(n.id);
+                        else stateSpecs.set(n.id, v as StateStyleSpec);
                     } else if (k === "label") {
                         // §1.4 accesibilidad: img→alt, resto→aria-label
                         if (n.type === "image") n.attrs["alt"] = String(v);
@@ -267,6 +270,11 @@ export function createHtmlApplicator() {
                 const i = Math.min(op.index, parent.children.length);
                 if (!parent.children.includes(child)) {
                     parent.children.splice(i, 0, child);
+                }
+                // Espejo del backend web (ADR-0129): solo filas de lista.
+                if (parent.type === "list") {
+                    child.style["content-visibility"] = "auto";
+                    child.style["contain-intrinsic-size"] = "auto 168px";
                 }
                 parents.set(op.childId, op.parentId);
                 break;
@@ -343,9 +351,9 @@ export function createHtmlApplicator() {
     function shellNav(n: VNode): string {
         const raw = n.attrs["data-elur-shell"];
         if (!raw) return "";
-        let def: { kind?: string; tabs?: Array<{ id: string; label: string }> };
+        let def: { kind?: string; chrome?: string; tabs?: Array<{ id: string; label: string }> };
         try { def = JSON.parse(raw); } catch { return ""; }
-        if (def.kind !== "tabs" || !def.tabs) return "";
+        if (def.kind !== "tabs" || !def.tabs || def.chrome === "none") return "";
         const btns = def.tabs.map((t) =>
             `<button data-elur-tab="${escapeHtml(t.id)}">${escapeHtml(t.label)}</button>`
         ).join("");
@@ -397,5 +405,13 @@ export function createHtmlApplicator() {
         return serializeNode(root);
     }
 
-    return { apply, serialize, nodes };
+    /** ADR-0131: reglas stateStyle acumuladas — texto CSS para la hoja
+     *  `style[data-elur-states]` servida en <head> por el caller. */
+    function stateCss(): string {
+        let css = "";
+        for (const [id, spec] of stateSpecs) css += stateStyleRules(id, spec);
+        return css;
+    }
+
+    return { apply, serialize, nodes, stateCss };
 }

@@ -51,6 +51,9 @@ export type RenderUniversalBodyResult =
     | {
         kind: "ok"; body: string; nav: SSRNavPayload; data: unknown;
         metadata?: PageMetadata;
+        /** ADR-0131: reglas stateStyle — el caller las sirve en
+         *  `<style data-elur-states>` dentro de <head>. */
+        stateCss?: string;
     }
     | { kind: "kit" }
     | { kind: "redirect"; url: string; status: number }
@@ -230,6 +233,7 @@ export async function renderUniversalBody(opts: {
                 handlers,
                 keyFns: result.keyFns,
                 factories: result.factories,
+                screenRoot: true,
             });
             try {
                 const rootId = reconciler.rootId;
@@ -248,7 +252,10 @@ export async function renderUniversalBody(opts: {
         }
 
         for (const op of ops) app.apply(op);
-        return { kind: "ok", body: app.serialize(shellId), nav, data, metadata };
+        return {
+            kind: "ok", body: app.serialize(shellId), nav, data, metadata,
+            stateCss: app.stateCss() || undefined,
+        };
     } finally {
         // R3.6: dispose incondicional — un throw de factory/loader/importer
         // ya no fuga el router (suscripciones y effects de la request).

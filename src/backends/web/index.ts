@@ -19,6 +19,8 @@ import type { IRDocument, ListItemFactory, Style } from "../../ir/schema";
 import { type DisplayOp, type IdMap, type TransitionSpec } from "../../transport/format";
 import { makeEnvelope, type EventDataMap, type EventName } from "../../events";
 import { createDisplayListBatcher } from "./batcher";
+import { applyStateStyles, injectBaseCss } from "./base-css";
+import { setSystemColorScheme } from "../../style/theme";
 import { createReconciler } from "../../reconciler/reconciler";
 
 // Tipos públicos
@@ -123,6 +125,12 @@ export function renderIR(options: RenderOptions) {
                 }
             }
             container.innerHTML = "";
+            // ADR-0131: dispose no emite delete-node — las reglas de la
+            // hoja de estados se retiran aquí por id, o quedarían
+            // huérfanas entre mounts del mismo documento.
+            for (const id of elementMap.keys()) {
+                applyStateStyles(container.ownerDocument, id, null);
+            }
             listeners.clear();
             elementMap.clear();
         },
@@ -144,6 +152,16 @@ export function createWebApplier(
 ) {
     const elementMap = new Map<number, HTMLElement>();
     const listeners: ListenerRegistry = new Map();
+    injectBaseCss(container.ownerDocument);
+    container.setAttribute("data-elur-root", "");
+    // ADR-0132: esquema del SO → signal compartido (createTheme "system").
+    const mq = container.ownerDocument?.defaultView
+        ?.matchMedia?.("(prefers-color-scheme: dark)");
+    if (mq) {
+        setSystemColorScheme(mq.matches ? "dark" : "light");
+        mq.addEventListener?.("change", (e: MediaQueryListEvent) =>
+            setSystemColorScheme(e.matches ? "dark" : "light"));
+    }
     const ctx: DomApplyCtx = { elementMap, handlers: handlers as Record<string, (e?: unknown) => void>, container, listeners };
     const batcher = createDisplayListBatcher((op) => applyDomOp(op, ctx));
     return {
@@ -373,12 +391,22 @@ export function applyNavTransition(
     const canParallax = outgoing && outgoing.parentNode === null && outgoing !== screen;
 
     if (op.op === "nav-push") {
-        screen.animate(
+        // La entrante va ENCIMA (lectura iOS del push): sin position ni
+        // zIndex el overlay absoluto del saliente la taparía aunque
+        // venga antes en DOM — ese era el "salto" de la transición.
+        screen.style.position = "relative";
+        screen.style.zIndex = "2";
+        const anim = screen.animate(
             [{ transform: "translateX(100%)", opacity: 0.98 }, { transform: "translateX(0)", opacity: 1 }],
             { duration: dur, easing },
         );
+        Promise.resolve(anim?.finished).catch(() => { }).then(() => {
+            anim?.cancel();
+            screen.style.position = "";
+            screen.style.zIndex = "";
+        });
         if (canParallax) {
-            slideOutgoing(shellEl, outgoing, "-30%", dur, easing);
+            slideOutgoing(shellEl, outgoing, "-30%", dur, easing, "0");
         }
     } else if (op.op === "nav-pop") {
         // La entrante (debajo) se revela desde la izquierda; la saliente
@@ -388,7 +416,7 @@ export function applyNavTransition(
             { duration: dur, easing },
         );
         if (canParallax) {
-            slideOutgoing(shellEl, outgoing, "100%", dur, easing);
+            slideOutgoing(shellEl, outgoing, "100%", dur, easing, "2");
         }
     } else {
         screen.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180 });
@@ -404,11 +432,12 @@ function slideOutgoing(
     to: string,
     dur: number,
     easing: string,
+    z: string,
 ): void {
     shellEl.appendChild(outgoing);
     outgoing.style.position = "absolute";
     outgoing.style.inset = "0";
-    outgoing.style.zIndex = "2";
+    outgoing.style.zIndex = z;
     outgoing.style.pointerEvents = "none";
     // Sin fill:forwards — el fill persistiría sobre el elemento incluso
     // tras limpiar style.transform, y al re-attachar esta pantalla
@@ -523,10 +552,10 @@ function pickEventData(
  *  duplicar), si no lo crea; en ambos casos enlaza los handlers. */
 function materializeShell(
     el: HTMLElement,
-    def: { kind?: string; tabs?: Array<{ id: string; label: string }> },
+    def: { kind?: string; chrome?: string; tabs?: Array<{ id: string; label: string }> },
     handlers: Record<string, (e?: unknown) => void>,
 ) {
-    if (def.kind !== "tabs" || !def.tabs) return;
+    if (def.kind !== "tabs" || !def.tabs || def.chrome === "none") return;
     el.style.display = "flex";
     el.style.flexDirection = "column";
     el.style.minHeight = "100vh";   // margin-top:auto empuja el nav al fondo
@@ -822,13 +851,6 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                     el.style.display = "flex";
                     el.style.flexDirection = op.type === "row" ? "row" : "column";
                 }
-                // Virtual scrolling (0.7.4): rows de listas con
-                // content-visibility:auto — virtualización nativa del
-                // browser sin IntersectionObserver manual.
-                if (op.type === "row") {
-                    (el.style as any).contentVisibility = "auto";
-                    (el.style as any).containIntrinsicSize = "auto 168px";
-                }
                 // Scroll restoration: scroll-views llevan marcador para
                 // que web-history capture/restaure su posición por entry.
                 if (op.type === "scroll-view") {
@@ -1022,7 +1044,12 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                             }
                         }
                     } else if (key === "shell") {
-                        materializeShell(el, value as { kind?: string; tabs?: Array<{ id: string; label: string }> }, handlers);
+                        materializeShell(el, value as { kind?: string; chrome?: string; tabs?: Array<{ id: string; label: string }> }, handlers);
+                    } else if (key === "stateStyle") {
+                        // ADR-0131: variantes por estado → hoja gestionada
+                        // (selectores [data-elur-id]:active/[aria-*]…).
+                        applyStateStyles(el.ownerDocument, op.id,
+                            value as import("../../ir/schema").StateStyleSpec | null);
                     } else if (key === "layoutParams") {
                         // ADR-0122: sin delegados de layout en web —
                         // capability `approx`: recibida e ignorada, no expando.
@@ -1104,6 +1131,13 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
             // Adoptado (V09): el SSR ya posicionó el hijo en su padre —
             // insertarlo de nuevo sería no-op que invalida layout.
             if (ctx.adopt && child.parentElement === parent) break;
+            // ADR-0129: virtualización nativa del browser solo para filas
+            // de lista — en cabeceras o tarjetas sueltas pintaba en blanco
+            // fuera de pantalla y hacía saltar el scroll.
+            if (parent.getAttribute("data-elur-type") === "list") {
+                (child.style as any).contentVisibility = "auto";
+                (child.style as any).containIntrinsicSize = "auto 168px";
+            }
             parent.insertBefore(child, parent.children[op.index] ?? null);
             // ADR-0117: foco declarado pendiente — se materializa al
             // conectar (update-semantics llegó antes del attach).
@@ -1124,6 +1158,7 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                 }
             }
             listeners?.delete(op.id);
+            applyStateStyles(el?.ownerDocument ?? container.ownerDocument, op.id, null);
             if (el) {
                 // ADR-0023: exit animation — el nodo ya está muerto en el
                 // IR (no llegarán más ops para él); el DOM se difiere:
@@ -1234,15 +1269,16 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                         ? JSON.parse(op.payload) as Record<string, unknown>
                         : undefined;
                     const fn = (e?: unknown) => {
-                        // Enlace real (<a href>): un clic plano lo resuelve el
-                        // router por @press — sin esto el navegador recargaría
-                        // el documento. Ctrl/Meta/Shift/Alt o target externo
-                        // conservan el comportamiento nativo (nueva pestaña).
+                        // Enlace real (<a href>) del mismo origen: un clic plano
+                        // lo resuelve el router — sin esto el navegador recargaría
+                        // el documento. Ctrl/Meta/Shift/Alt, target externo u
+                        // otro origen conservan la navegación nativa (ADR-0133).
                         const me = e as MouseEvent | undefined;
                         if (op.event === "press" && el instanceof HTMLAnchorElement &&
                             el.hasAttribute("href") && me && me.button === 0 &&
                             !me.metaKey && !me.ctrlKey && !me.shiftKey && !me.altKey &&
-                            (!el.target || el.target === "_self")) {
+                            (!el.target || el.target === "_self") &&
+                            (typeof location === "undefined" || el.origin === location.origin)) {
                             me.preventDefault();
                         }
                         handler(makeEnvelope(

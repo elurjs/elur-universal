@@ -38,6 +38,7 @@ import {
 import { escapeJsonForScript, sanitizeRedirectUrl, serializeNavPayload } from "./ssr-resolver";
 import type { SSRNavPayload } from "./ssr-resolver";
 import type { ShellDef } from "../router/types";
+import { BASE_STYLE_TAG } from "../backends/web/base-css";
 
 export type UniversalSsrOptions = {
     /** Directorio file-based de páginas (src/app). */
@@ -65,6 +66,9 @@ export type UniversalSsrOptions = {
     headScripts?: string[];
     /** Atributos extra de `<html>` (p.ej. `data-theme`). */
     htmlAttributes?: Record<string, string>;
+    /** ADR-0127 — antepone la hoja base del framework a `headLinks`.
+     *  Default true; `false` solo si la app sirve su propio reset. */
+    baseStyles?: boolean;
 };
 
 const STREAM_HEADERS = {
@@ -157,7 +161,9 @@ export async function createUniversalSsrHandler(
             title: opts.title ?? "Loading...",
             lang: opts.lang,
             htmlAttributes: opts.htmlAttributes,
-            headLinks: opts.headLinks,
+            headLinks: opts.baseStyles === false
+                ? opts.headLinks
+                : [BASE_STYLE_TAG, ...(opts.headLinks ?? [])],
             headScripts: opts.headScripts,
             body: `<div id="${boundaryId}">${loadingHtml}</div>`,
             data: { __elur_js_streaming: true, page: url.pathname },
@@ -403,12 +409,19 @@ export async function createUniversalSsrHandler(
             return new Response("Not Found", { status: 404 });
         }
 
+        // ADR-0131: las reglas stateStyle van en <head> — una pantalla
+        // servida "seleccionada" ya debe pintarse así antes de hidratar.
+        const headLinks = [...(opts.baseStyles === false ? [] : [BASE_STYLE_TAG]),
+        ...(opts.headLinks ?? [])];
+        if (r.stateCss) {
+            headLinks.push(`<style data-elur-states>${r.stateCss}</style>`);
+        }
         const html = documentShell({
             title: r.metadata?.title ?? opts.title ?? "Elur Universal",
             metadata: r.metadata,
             lang: opts.lang,
             htmlAttributes: opts.htmlAttributes,
-            headLinks: opts.headLinks,
+            headLinks,
             headScripts: opts.headScripts,
             body: r.body + serializeNavPayload(r.nav),
             data: r.data,
