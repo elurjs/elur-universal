@@ -1,5 +1,5 @@
 {
-  "$schema": "Divergencias conocidas Yoga ↔ CSS certificadas por cli/layout-oracle-web.mjs. Los `expect` del corpus codifican semántica Yoga (oráculo nativo); estas entradas documentan dónde Chromium difiere legítimamente. Un fail NO listado aquí rompe el runner (exit 1); una entrada que converge se reporta como 'converged'.",
+  "_doc": "Divergencias conocidas Yoga ↔ CSS certificadas por cli/layout-oracle-web.mjs. Los `expect` del corpus codifican semántica Yoga (oráculo nativo); estas entradas documentan dónde Chromium difiere legítimamente. Un fail NO listado aquí rompe el runner (exit 1); una entrada que converge se reporta como 'converged'.",
   "flex-advanced.json::wrap-row-two-lines": "CSS align-content:stretch reparte el cross-axis sobrante entre líneas (b baja a y=100); Yoga apila líneas por contenido y estira los ítems dentro de cada línea (b queda en y=40).",
   "flex-advanced.json::aspect-ratio-from-width": "Yoga aplica aspectRatio como función determinista de tamaño (h=w/ar=50); CSS aspect-ratio es preferred-ratio que cede ante stretch/flex — el ítem vacío queda con h=0.",
   "flex-advanced.json::aspect-ratio-from-height": "Idem al revés: Yoga deriva w=h*ar=20; CSS respeta height=40 pero la ratio no fija el ancho ante la flex column (w=100 stretch).",
