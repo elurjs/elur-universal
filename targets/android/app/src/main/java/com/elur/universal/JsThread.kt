@@ -47,6 +47,19 @@ object JsThread {
         if (d > queueDepthMax) queueDepthMax = d
     }
 
+    /** ADR-0134 — bloque diferido en el looper JS, cancelable por token;
+     *  descartado si la sesión cambió de generación entretanto. */
+    fun postDelayed(token: Any, delayMs: Long, block: () -> Unit) {
+        val gen = generation
+        handler.postAtTime(
+            { if (gen == generation) block() },
+            token,
+            android.os.SystemClock.uptimeMillis() + delayMs
+        )
+    }
+
+    fun cancel(token: Any) = handler.removeCallbacksAndMessages(token)
+
     fun post(block: () -> Unit) {
         trackEnqueue()
         handler.post {

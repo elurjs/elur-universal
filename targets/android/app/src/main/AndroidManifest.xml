@@ -50,7 +50,7 @@
             android:name="com.elur.universal.MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|fontScale|keyboard|keyboardHidden|navigation"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|fontScale|keyboard|keyboardHidden|navigation|uiMode"
             android:windowSoftInputMode="adjustResize"
         >
             <intent-filter>

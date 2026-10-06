@@ -7,7 +7,7 @@
 // Wire (Kotlin → JNI): pools planos para no pagar JNI por elemento.
 //   cmds  int[]   — por comando: [opcode][nInts][nFloats][nStrs]
 //   ints  int[]   — flags has* + colores ARGB ya parseados
-//   floats float[]— geometría en px (density ya aplicada)
+//   floats float[]— geometría en unidades lógicas (replay escala por density)
 //   strs  String[]— path data (SVG d), text, align
 // opcodes: 0 clear · 1 rect · 2 circle · 3 line · 4 path · 5 text
 //          6 save · 7 restore · 8 translate · 9 rotate · 10 scale
@@ -53,6 +53,8 @@ struct Pools {
 
 void replay(SkCanvas &canvas, Pools &p, const jint *cmds, jsize nCmds,
             float density) {
+  // ADR-0129: unidades lógicas como el layout (ADR-0120).
+  canvas.scale(density, density);
   SkPaint paint;
   paint.setAntiAlias(true);
   // Roboto del sistema vía FontMgr de directorio — MakeDefault no existe
@@ -178,7 +180,7 @@ void replay(SkCanvas &canvas, Pools &p, const jint *cmds, jsize nCmds,
       jstring jtext = p.takeS();
       jstring jalign = p.takeS();
       paint.setColor(color);
-      SkFont font(face, size * density);
+      SkFont font(face, size);
       font.setEdging(SkFont::Edging::kAntiAlias);
       if (jtext) {
         const char *t = p.env->GetStringUTFChars(jtext, nullptr);

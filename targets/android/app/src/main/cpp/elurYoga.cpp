@@ -404,6 +404,10 @@ void yogaCreateNode(int id, const std::string &type) {
     YGNodeStyleSetFlexDirection(node, YGFlexDirectionColumn);
   else if (type == "row")
     YGNodeStyleSetFlexDirection(node, YGFlexDirectionRow);
+  else if (type == "scroll-view")
+    // ADR-0128: contenedor de scroll — los hijos se miden sin límite en
+    // el eje principal (mismo efecto que el bloque con overflow:auto web).
+    YGNodeStyleSetOverflow(node, YGOverflowScroll);
   if (isLeafType(type)) {
     YGNodeSetMeasureFunc(node, measureLeaf);
     YGNodeSetBaselineFunc(node, baselineLeaf);

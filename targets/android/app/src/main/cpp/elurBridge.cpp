@@ -319,6 +319,93 @@ static JSValue js_elur_request_frame(JSContext *ctx, JSValueConst this_val,
   return JS_UNDEFINED;
 }
 
+// ElurBridge.setTimer(id, ms) / clearTimer(id) / openUrl(url) —
+// ADR-0134/0133: timers del host (Kotlin postea en el looper del
+// JsThread y vuelve vía __elurCallHandlerWithString("__elur_timer", id))
+// y apertura de URLs externas por el sistema.
+static void call_renderer(const char *name, const char *sig, jint a, jint b,
+                          bool two) {
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, name, sig);
+  if (mid) {
+    if (two)
+      env->CallVoidMethod(g_renderer, mid, a, b);
+    else
+      env->CallVoidMethod(g_renderer, mid, a);
+  }
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+}
+
+static JSValue js_elur_set_timer(JSContext *ctx, JSValueConst this_val,
+                                 int argc, JSValueConst *argv) {
+  int32_t id = 0, ms = 0;
+  if (argc < 2 || JS_ToInt32(ctx, &id, argv[0]) ||
+      JS_ToInt32(ctx, &ms, argv[1]))
+    return JS_UNDEFINED;
+  call_renderer("setTimer", "(II)V", id, ms, true);
+  return JS_UNDEFINED;
+}
+
+static JSValue js_elur_clear_timer(JSContext *ctx, JSValueConst this_val,
+                                   int argc, JSValueConst *argv) {
+  int32_t id = 0;
+  if (argc < 1 || JS_ToInt32(ctx, &id, argv[0]))
+    return JS_UNDEFINED;
+  call_renderer("clearTimer", "(I)V", id, 0, false);
+  return JS_UNDEFINED;
+}
+
+// ElurBridge.colorScheme() → "light"|"dark" (ADR-0132) — lectura
+// síncrona de Configuration.uiMode en el renderer.
+static JSValue js_elur_color_scheme(JSContext *ctx, JSValueConst this_val,
+                                    int argc, JSValueConst *argv) {
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "colorScheme", "()Ljava/lang/String;");
+  JSValue out = JS_UNDEFINED;
+  if (mid) {
+    jstring s = (jstring)env->CallObjectMethod(g_renderer, mid);
+    if (s) {
+      const char *c = env->GetStringUTFChars(s, nullptr);
+      out = JS_NewString(ctx, c ? c : "light");
+      env->ReleaseStringUTFChars(s, c);
+      env->DeleteLocalRef(s);
+    }
+  }
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return out;
+}
+
+static JSValue js_elur_open_url(JSContext *ctx, JSValueConst this_val, int argc,
+                                JSValueConst *argv) {
+  if (argc < 1)
+    return JS_UNDEFINED;
+  const char *url = JS_ToCString(ctx, argv[0]);
+  if (!url)
+    return JS_UNDEFINED;
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "openUrl", "(Ljava/lang/String;)V");
+  if (mid) {
+    jstring jurl = env->NewStringUTF(url);
+    env->CallVoidMethod(g_renderer, mid, jurl);
+    env->DeleteLocalRef(jurl);
+  }
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  JS_FreeCString(ctx, url);
+  return JS_UNDEFINED;
+}
+
 // ElurBridge.supportsNativeList() — ADR-0054: el host declara la cap
 // "native-list" (ElurListView/RecyclerView posee ventana+recycle+bind).
 // Lo decide Kotlin — sin el método en el renderer la cap es false.
@@ -596,6 +683,16 @@ Java_com_elur_universal_ElurBridge_nativeInit(JNIEnv *env, jobject thiz,
   JS_SetPropertyStr(
       g_ctx, elurBridge, "requestFrame",
       JS_NewCFunction(g_ctx, js_elur_request_frame, "requestFrame", 0));
+  JS_SetPropertyStr(g_ctx, elurBridge, "setTimer",
+                    JS_NewCFunction(g_ctx, js_elur_set_timer, "setTimer", 2));
+  JS_SetPropertyStr(
+      g_ctx, elurBridge, "clearTimer",
+      JS_NewCFunction(g_ctx, js_elur_clear_timer, "clearTimer", 1));
+  JS_SetPropertyStr(g_ctx, elurBridge, "openUrl",
+                    JS_NewCFunction(g_ctx, js_elur_open_url, "openUrl", 1));
+  JS_SetPropertyStr(
+      g_ctx, elurBridge, "colorScheme",
+      JS_NewCFunction(g_ctx, js_elur_color_scheme, "colorScheme", 0));
   JS_SetPropertyStr(
       g_ctx, elurBridge, "callCommand",
       JS_NewCFunction(g_ctx, js_elur_call_command, "callCommand", 4));

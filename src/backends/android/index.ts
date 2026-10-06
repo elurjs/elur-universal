@@ -9,15 +9,21 @@
 //                 ElurBridge.flushBinary(bytes) — Display List binario (ABI v3)
 //                 ElurBridge.flushOps(f, ops)   — P1-ENC: encode nativo + apply
 //                 ElurBridge.requestFrame()     — frame source (Choreographer)
+//                 ElurBridge.setTimer(id, ms) / clearTimer(id) — ADR-0134
+//                 ElurBridge.openUrl(url)       — href externo (ADR-0133)
+//                 ElurBridge.colorScheme()      — esquema del SO (ADR-0132)
 //   nativo → JS:  __elurCallHandler(name)          — evento discreto
 //                 __elurCallHandlerWithString(n,v) — evento con payload (input)
 //                 __elurFlush()                    — pide flush pendiente
 //                 __elur_commit_ack (payload=frame) — ack de commit aplicado
 //                 __elur_frame                     — callback de frame
+//                 __elur_timer (payload=id)        — disparo de timer
+//                 __elur_scheme (payload=light|dark) — cambio de uiMode
 //   CONTRATO R3.4: el bundle embebido solo puede consultar estos nombres —
 //   el resto del host object no es API. Fuera de ElurBridge: Promise,
-//   Date.now, JSON, parseInt, console.* (warn/error), setTimeout opcional
-//   (guards declaran timeout ausente si falta). Nada de DOM/URL/fetch.
+//   Date.now, JSON, parseInt, console.* (warn/error). setTimeout/
+//   setInterval los instala este backend sobre setTimer (ADR-0134).
+//   Nada de DOM/URL/fetch.
 //                 → tick del WorkletRunner (ADR-0025 MainThreadRunner).
 //
 // R2.3/R2.4/R2.5 — outbound lane:
@@ -39,6 +45,7 @@ import { createMainThreadRunner, setWorkletRunner } from "../../animations/runne
 import { createUiThreadRunner, type UiWorkletBridge } from "../../animations/uiRunner";
 import { createModuleRuntime, moduleError } from "../../native/module";
 import type { ModuleRuntime } from "../../native/module";
+import { setSystemColorScheme } from "../../style/theme";
 import {
     disposeSharedRegions,
     resolveSharedMarker,
@@ -52,6 +59,13 @@ interface NativeBridge {
     flushOps?(frame: number, ops: DisplayOp[]): void;
     /** ADR-0025: postea un frame callback nativo → __elur_frame. */
     requestFrame?(): void;
+    /** ADR-0134: arma (o re-arma) el timer `id` → `__elur_timer` tras `ms`. */
+    setTimer?(id: number, ms: number): void;
+    clearTimer?(id: number): void;
+    /** ADR-0133: abre una URL externa con la app del sistema. */
+    openUrl?(url: string): void;
+    /** ADR-0132: esquema del SO "light"|"dark" (Configuration.uiMode). */
+    colorScheme?(): string;
     /**
      * ADR-0054: el host declara la cap "native-list" — entiende las ops
      * set-list-template / set-list-items / list-splice / list-update /
@@ -154,6 +168,8 @@ export type SessionState =
 export interface EmbeddedHost {
     emit: (op: DisplayOp) => void;
     flush: () => void;
+    /** ADR-0133 — URL externa → app del sistema (no-op sin la cap). */
+    openUrl: (url: string) => void;
     dispatchEvent: (handlerName: string, payload?: string) => void;
     /** Estado de sesión (V13) — ver SessionState. */
     state: () => SessionState;
@@ -315,6 +331,48 @@ export function createEmbeddedHost(
     // ADR-0087: runner UI instalado si el host declara la cap — el
     // handler "__elur_uiwk" entrega sus resultados; close() lo dispone.
     let uiRunner: ReturnType<typeof createUiThreadRunner> | undefined;
+
+    // ADR-0134 — timers sobre el host: setTimeout/setInterval globales
+    // armados con ElurBridge.setTimer. En `suspended` los disparos se
+    // aparcan y salen una vez en resume(); close() los cancela todos.
+    const timers = new Map<number, { fn: () => void; every: number }>();
+    const parkedTimers: number[] = [];
+    let timerSeq = 1;
+    const nativeTimers = typeof ElurBridge !== "undefined" && !!ElurBridge.setTimer;
+    const fireTimer = (id: number) => {
+        const t = timers.get(id);
+        if (!t) return;
+        if (t.every >= 0) ElurBridge.setTimer!(id, t.every);
+        else timers.delete(id);
+        try { t.fn(); } catch (e) { console.error("[elur] timer:", e); }
+    };
+    if (nativeTimers) {
+        const g = globalThis as Record<string, unknown>;
+        const add = (fn: unknown, ms: unknown, every: boolean, args: unknown[]) => {
+            const id = timerSeq++;
+            const delay = Math.max(every ? 1 : 0, Number(ms) | 0);
+            timers.set(id, {
+                fn: () => { if (typeof fn === "function") fn(...args); },
+                every: every ? delay : -1,
+            });
+            ElurBridge.setTimer!(id, delay);
+            return id;
+        };
+        const clear = (id: unknown) => {
+            if (timers.delete(Number(id))) ElurBridge.clearTimer?.(Number(id));
+        };
+        g.setTimeout = (fn: unknown, ms?: unknown, ...args: unknown[]) => add(fn, ms, false, args);
+        g.setInterval = (fn: unknown, ms?: unknown, ...args: unknown[]) => add(fn, ms, true, args);
+        g.clearTimeout = clear;
+        g.clearInterval = clear;
+    }
+
+    // ADR-0132: esquema inicial del SO — los cambios llegan por el
+    // evento "__elur_scheme" (MainActivity.onConfigurationChanged, uiMode).
+    try {
+        const cs = typeof ElurBridge !== "undefined" && ElurBridge.colorScheme?.();
+        if (cs === "dark" || cs === "light") setSystemColorScheme(cs);
+    } catch { /* bridge sin la cap — queda el default */ }
 
     // R2.4/R2.5 — estado del lane outbound
     const pendingKeys = new Map<string, number>(); // mergeableKey → índice
@@ -592,6 +650,19 @@ export function createEmbeddedHost(
                 } catch { /* payload corrupto — ignorado */ }
                 return;
             }
+            if (handlerName === "__elur_scheme") {
+                // ADR-0132: cambio de uiMode — la app reacciona vía
+                // systemColorScheme/createTheme, sin recrear la sesión.
+                if (payload === "dark" || payload === "light") setSystemColorScheme(payload);
+                return;
+            }
+            if (handlerName === "__elur_timer") {
+                const id = Number(payload);
+                if (sessionState === "suspended") { parkedTimers.push(id); return; }
+                fireTimer(id);
+                if (pending.length > 0) host.flush();
+                return;
+            }
             if (handlerName === "__elur_frame") {
                 flushScheduled = false;
                 // U11 — suspend real: el frame se consume pero no ejecuta
@@ -632,6 +703,9 @@ export function createEmbeddedHost(
             }
         },
         state: () => sessionState,
+        openUrl: (url: string) => {
+            if (typeof ElurBridge !== "undefined") ElurBridge.openUrl?.(url);
+        },
         suspend() {
             if (sessionState === "active") {
                 sessionState = "suspended";
@@ -642,6 +716,7 @@ export function createEmbeddedHost(
             if (sessionState !== "suspended") return;
             sessionState = "active";
             pushEvent("resume");
+            for (const id of parkedTimers.splice(0)) fireTimer(id);
             // U11: re-arma el frame source — los cbs aparcados y las ops
             // acumuladas en suspensión salen por la frontera de frame
             // normal (misma admisión, no un bypass).
@@ -659,6 +734,9 @@ export function createEmbeddedHost(
             barrier = 0;
             flushScheduled = false;
             frameCbs = [];
+            for (const id of timers.keys()) ElurBridge.clearTimer?.(id);
+            timers.clear();
+            parkedTimers.length = 0;
             // ADR-0087: el contexto UI de worklets es de ESTA sesión —
             // reset nativo + rechazo de pending (ninguna promesa queda
             // colgada; un "done" tardío se descarta por el guard).

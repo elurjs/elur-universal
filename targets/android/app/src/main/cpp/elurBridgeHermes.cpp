@@ -243,6 +243,86 @@ static jsi::Value js_elur_request_frame(jsi::Runtime &rt,
   return jsi::Value::undefined();
 }
 
+// ElurBridge.setTimer/clearTimer/openUrl — ADR-0134/0133 (ver elurBridge.cpp).
+static void call_renderer_ints(const char *name, const char *sig, jint a,
+                               jint b, bool two) {
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, name, sig);
+  if (mid) {
+    if (two)
+      env->CallVoidMethod(g_renderer, mid, a, b);
+    else
+      env->CallVoidMethod(g_renderer, mid, a);
+  }
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+}
+
+static jsi::Value js_elur_set_timer(jsi::Runtime &rt, const jsi::Value &thisVal,
+                                    const jsi::Value *args, size_t count) {
+  if (count < 2 || !args[0].isNumber() || !args[1].isNumber())
+    return jsi::Value::undefined();
+  call_renderer_ints("setTimer", "(II)V", (jint)args[0].asNumber(),
+                     (jint)args[1].asNumber(), true);
+  return jsi::Value::undefined();
+}
+
+static jsi::Value js_elur_clear_timer(jsi::Runtime &rt,
+                                      const jsi::Value &thisVal,
+                                      const jsi::Value *args, size_t count) {
+  if (count < 1 || !args[0].isNumber())
+    return jsi::Value::undefined();
+  call_renderer_ints("clearTimer", "(I)V", (jint)args[0].asNumber(), 0, false);
+  return jsi::Value::undefined();
+}
+
+static jsi::Value js_elur_open_url(jsi::Runtime &rt, const jsi::Value &thisVal,
+                                   const jsi::Value *args, size_t count) {
+  if (count < 1 || !args[0].isString())
+    return jsi::Value::undefined();
+  std::string url = args[0].asString(rt).utf8(rt);
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "openUrl", "(Ljava/lang/String;)V");
+  if (mid) {
+    jstring jurl = env->NewStringUTF(url.c_str());
+    env->CallVoidMethod(g_renderer, mid, jurl);
+    env->DeleteLocalRef(jurl);
+  }
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return jsi::Value::undefined();
+}
+
+// ElurBridge.colorScheme() → "light"|"dark" (ADR-0132).
+static jsi::Value js_elur_color_scheme(jsi::Runtime &rt,
+                                       const jsi::Value &thisVal,
+                                       const jsi::Value *args, size_t count) {
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "colorScheme", "()Ljava/lang/String;");
+  jsi::Value out = jsi::Value::undefined();
+  if (mid) {
+    jstring s = (jstring)env->CallObjectMethod(g_renderer, mid);
+    if (s) {
+      const char *c = env->GetStringUTFChars(s, nullptr);
+      out = jsi::String::createFromAscii(rt, c ? c : "light");
+      env->ReleaseStringUTFChars(s, c);
+      env->DeleteLocalRef(s);
+    }
+  }
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return out;
+}
+
 // ElurBridge.supportsNativeList() — ADR-0054: cap "native-list" (ElurListView/
 // RecyclerView a nivel item). Lo decide Kotlin — sin el método, false.
 static jsi::Value js_supports_native_list(jsi::Runtime &rt,
@@ -528,6 +608,22 @@ static void register_host_objects(jsi::Runtime &rt) {
                          jsi::Function::createFromHostFunction(
                              rt, jsi::PropNameID::forAscii(rt, "requestFrame"),
                              0, js_elur_request_frame));
+  elurBridge.setProperty(
+      rt, "setTimer",
+      jsi::Function::createFromHostFunction(
+          rt, jsi::PropNameID::forAscii(rt, "setTimer"), 2, js_elur_set_timer));
+  elurBridge.setProperty(rt, "clearTimer",
+                         jsi::Function::createFromHostFunction(
+                             rt, jsi::PropNameID::forAscii(rt, "clearTimer"), 1,
+                             js_elur_clear_timer));
+  elurBridge.setProperty(
+      rt, "openUrl",
+      jsi::Function::createFromHostFunction(
+          rt, jsi::PropNameID::forAscii(rt, "openUrl"), 1, js_elur_open_url));
+  elurBridge.setProperty(rt, "colorScheme",
+                         jsi::Function::createFromHostFunction(
+                             rt, jsi::PropNameID::forAscii(rt, "colorScheme"),
+                             0, js_elur_color_scheme));
   elurBridge.setProperty(rt, "callCommand",
                          jsi::Function::createFromHostFunction(
                              rt, jsi::PropNameID::forAscii(rt, "callCommand"),

@@ -545,6 +545,12 @@ class MainActivity : ComponentActivity() {
                     dm.heightPixels.toFloat(),
                     dm.density
             )
+            // ADR-0132: uiMode llega por configChanges (sin recrear la
+            // Activity) → el cambio de tema del SO llega a createTheme.
+            val night =
+                    newConfig.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+                            android.content.res.Configuration.UI_MODE_NIGHT_YES
+            bridge?.jsBridge?.callHandlerWithString("__elur_scheme", if (night) "dark" else "light")
         }
         if (::renderer.isInitialized) renderer.onConfigurationChanged()
     }

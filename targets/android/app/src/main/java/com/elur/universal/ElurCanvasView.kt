@@ -72,6 +72,19 @@ private class ViewsCanvasImpl(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val cmds = commands ?: return
+        // ADR-0129: el draw-list está en unidades lógicas (como el layout,
+        // ADR-0120) — se escala el lienzo una vez, no cada magnitud.
+        val density = resources.displayMetrics.density
+        canvas.save()
+        canvas.scale(density, density)
+        try {
+            drawCommands(canvas, cmds)
+        } finally {
+            canvas.restore()
+        }
+    }
+
+    private fun drawCommands(canvas: Canvas, cmds: JSONArray) {
         for (i in 0 until cmds.length()) {
             val c = cmds.optJSONObject(i) ?: continue
             when (c.optString("op")) {
@@ -157,8 +170,7 @@ private class ViewsCanvasImpl(context: Context) : View(context) {
                 }
                 "text" -> {
                     paint.color = parseElurColor(c.optString("color", "#000000"), Color.BLACK)
-                    paint.textSize =
-                            c.optDouble("size", 14.0).toFloat() * resources.displayMetrics.density
+                    paint.textSize = c.optDouble("size", 14.0).toFloat()
                     paint.textAlign =
                             when (c.optString("align", "left")) {
                                 "center" -> Paint.Align.CENTER

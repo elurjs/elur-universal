@@ -6,7 +6,6 @@ package com.elur.universal
 
 import android.app.Activity
 import android.graphics.Rect
-import android.graphics.drawable.GradientDrawable
 import android.util.Log
 import android.view.Choreographer
 import android.view.MotionEvent
@@ -998,6 +997,63 @@ class ElurRenderer(
         Choreographer.getInstance().postFrameCallback(frameCallback)
     }
 
+    // ADR-0134: timers del host embebido. Llamado desde el hilo JS; el
+    // disparo corre en el mismo looper y re-entra por "__elur_timer".
+    private val timerTokens = HashMap<Int, Any>()
+
+    @Keep
+    fun setTimer(id: Int, ms: Int) {
+        val token = Any()
+        synchronized(timerTokens) { timerTokens.put(id, token)?.let { JsThread.cancel(it) } }
+        JsThread.postDelayed(token, ms.coerceAtLeast(0).toLong()) {
+            val live =
+                    synchronized(timerTokens) {
+                        if (timerTokens[id] === token) {
+                            timerTokens.remove(id)
+                            true
+                        } else false
+                    }
+            if (live && !destroyed) {
+                bridge.callHandlerWithString("__elur_timer", id.toString())
+                bridge.flushPending()
+            }
+        }
+    }
+
+    @Keep
+    fun clearTimer(id: Int) {
+        synchronized(timerTokens) { timerTokens.remove(id) }?.let { JsThread.cancel(it) }
+    }
+
+    // ADR-0132: esquema del SO para createTheme "system" — lectura
+    // síncrona desde JS (ElurBridge.colorScheme). Los cambios llegan por
+    // "__elur_scheme" desde MainActivity.onConfigurationChanged.
+    @Keep
+    fun colorScheme(): String {
+        val mode =
+                container.resources.configuration.uiMode and
+                        android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        return if (mode == android.content.res.Configuration.UI_MODE_NIGHT_YES) "dark" else "light"
+    }
+
+    // ADR-0133: `href` externo (http:, mailto:, tel:…) → app del sistema.
+    @Keep
+    fun openUrl(url: String) {
+        container.post {
+            try {
+                container.context.startActivity(
+                        android.content.Intent(
+                                        android.content.Intent.ACTION_VIEW,
+                                        android.net.Uri.parse(url)
+                                )
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (e: Exception) {
+                Log.w("ElurRenderer", "[openUrl] sin app para $url", e)
+            }
+        }
+    }
+
     // ADR-0025: worklet frame source. ElurBridge.requestFrame() pide UN
     // vsync; el callback re-entra a JS con "__elur_frame" (el runner hace
     // tick y re-pide si quedan animaciones) y flushea las ops resultantes
@@ -1803,7 +1859,8 @@ class ElurRenderer(
 
     private fun materializeShell(value: Any) {
         val def = value as? JSONObject ?: return
-        if (def.optString("kind") != "tabs") return
+        // ADR-0133: chrome "none" — la app dibuja su barra; sin BNV.
+        if (def.optString("kind") != "tabs" || def.optString("chrome") == "none") return
         val tabs = def.optJSONArray("tabs") ?: return
 
         val bnv =
@@ -2211,6 +2268,11 @@ class ElurRenderer(
                 "animate-exit" ->
                         // ADR-0023: spec guardada — corre en deleteNode.
                         (value as? org.json.JSONObject)?.let { exitSpecs[id] = it }
+                "stateStyle" ->
+                        // ADR-0131: variantes por estado → StateListDrawable/
+                        // ColorStateList/StateListAnimator — el cambio de
+                        // estado no cruza el puente JS.
+                        applyStateStyle(id, view, value as? org.json.JSONObject)
                 // ADR-0122: params del delegado de layout (el flag
                 // `layout` viaja por update-style — el árbol C++ es
                 // JsThread-confined y las props aplican en main).
@@ -2348,7 +2410,7 @@ class ElurRenderer(
                     }
                 }
                 "backgroundColor" -> {
-                    applyBackground(view, merged)
+                    applyBackground(view, merged, transformKey)
                 }
                 "color" -> {
                     val color = parseElurColor(value, 0xFF000000.toInt())
@@ -2436,9 +2498,20 @@ class ElurRenderer(
                         it.text = applyTransform(it.text.toString(), value.toString())
                     }
                 }
-                "borderRadius", "borderWidth", "borderColor" -> {
-                    // Se aplican juntos con backgroundColor via GradientDrawable
-                    applyBackground(view, merged)
+                "borderRadius",
+                "borderWidth",
+                "borderColor",
+                // ADR-0131: bordes por lado (Yoga ya reservó el espacio).
+                "borderTopWidth",
+                "borderRightWidth",
+                "borderBottomWidth",
+                "borderLeftWidth",
+                "borderInlineStartWidth",
+                "borderInlineEndWidth",
+                "borderBlockStartWidth",
+                "borderBlockEndWidth" -> {
+                    // Se aplican juntos con backgroundColor via ElurBoxDrawable
+                    applyBackground(view, merged, transformKey)
                 }
                 "opacity" -> {
                     val opacity =
@@ -2515,7 +2588,18 @@ class ElurRenderer(
         if (view is TextView && style.keys.any { it in LEAF_PADDING_KEYS }) {
             applyLeafPadding(view, merged, density)
         }
+        // ADR-0131: el estilo base llega/después del stateStyle — rebuild
+        // de color/animador con la nueva base cuando hay spec viva.
+        stateStyles[transformKey]?.let { spec ->
+            if (style.keys.any { it == "color" || it in STATE_ANIMATOR_KEYS }) {
+                applyStateTextColor(view, spec)
+                applyStateAnimator(view, spec)
+            }
+        }
     }
+
+    private val STATE_ANIMATOR_KEYS =
+            setOf("opacity", "scaleX", "scaleY", "translateX", "translateY", "rotate")
 
     /**
      * Padding en vistas hoja (text, text-input, button): Yoga ya reserva el espacio en la caja,
@@ -2590,19 +2674,179 @@ class ElurRenderer(
         }
     }
 
-    private fun applyBackground(view: View, style: Map<String, Any>) {
+    /**
+     * Fondo + bordes por lado (ADR-0131): un lado explícito gana sobre su clave lógica y esta sobre
+     * `borderWidth` uniforme. Con `stateStyle` registrado construye el StateListDrawable completo.
+     */
+    private fun applyBackground(view: View, style: Map<String, Any>, transformKey: Int) {
         val density = container.context.resources.displayMetrics.density
-        val bgColor = parseElurColor(style["backgroundColor"], 0)
-        val radius = (style["borderRadius"] as? Number)?.toFloat() ?: 0f
-        val bWidth = (style["borderWidth"] as? Number)?.toFloat() ?: 0f
-        val bColor = parseElurColor(style["borderColor"], 0)
-        val drawable = GradientDrawable()
-        drawable.setColor(bgColor)
-        drawable.cornerRadius = radius * density
-        if (bWidth > 0f) drawable.setStroke((bWidth * density).toInt(), bColor)
+        val spec = stateStyles[transformKey]
+        val drawable =
+                if (spec != null) {
+                    val sld = android.graphics.drawable.StateListDrawable()
+                    for ((name, attrs) in ANDROID_STATE_ORDER) {
+                        val st = spec.optJSONObject(name) ?: continue
+                        sld.addState(attrs, boxDrawable(mergeStyleJson(style, st), density, view))
+                    }
+                    sld.addState(intArrayOf(), boxDrawable(style, density, view))
+                    sld
+                } else {
+                    boxDrawable(style, density, view)
+                }
         view.background = drawable
+        val bgColor = parseElurColor(style["backgroundColor"], 0)
         backgroundByView[view] = bgColor
         (view.parent as? ElurShellView)?.let { syncSystemBars(it) }
+    }
+
+    /** JSONObject de estado → mapa de estilo que pisa el base. */
+    private fun mergeStyleJson(base: Map<String, Any>, st: org.json.JSONObject): Map<String, Any> {
+        val out = HashMap<String, Any>(base)
+        for (k in st.keys()) out[k] = st.get(k)
+        return out
+    }
+
+    private fun borderSideWidth(style: Map<String, Any>, side: String): Float {
+        (style["border${side}Width"] as? Number)?.let {
+            return it.toFloat()
+        }
+        val logical =
+                when (side) {
+                    "Top" -> "borderBlockStartWidth"
+                    "Bottom" -> "borderBlockEndWidth"
+                    else -> null
+                }
+        if (logical != null) {
+            (style[logical] as? Number)?.let {
+                return it.toFloat()
+            }
+        }
+        return (style["borderWidth"] as? Number)?.toFloat() ?: 0f
+    }
+
+    private fun boxDrawable(style: Map<String, Any>, density: Float, view: View): ElurBoxDrawable {
+        val rtl = view.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val inlineStart = (style["borderInlineStartWidth"] as? Number)?.toFloat()
+        val inlineEnd = (style["borderInlineEndWidth"] as? Number)?.toFloat()
+        val left =
+                (style["borderLeftWidth"] as? Number)?.toFloat()
+                        ?: if (rtl) inlineEnd else inlineStart
+        val right =
+                (style["borderRightWidth"] as? Number)?.toFloat()
+                        ?: if (rtl) inlineStart else inlineEnd
+        val bColor = parseElurColor(style["borderColor"], 0)
+        return ElurBoxDrawable(
+                fill = parseElurColor(style["backgroundColor"], 0),
+                radiusPx = ((style["borderRadius"] as? Number)?.toFloat() ?: 0f) * density,
+                borderW =
+                        floatArrayOf(
+                                borderSideWidth(style, "Top") * density,
+                                (right ?: borderSideWidth(style, "Right")) * density,
+                                borderSideWidth(style, "Bottom") * density,
+                                (left ?: borderSideWidth(style, "Left")) * density,
+                        ),
+                borderC = intArrayOf(bColor, bColor, bColor, bColor),
+        )
+    }
+
+    // ADR-0131 — `stateStyle`: variantes visuales por estado de vista.
+    // El cambio de estado corre entero en el host (StateListDrawable /
+    // ColorStateList / StateListAnimator) — no cruza el puente JS.
+    // Orden: el primer match del StateList gana → prioridad
+    // disabled > pressed > focused > hovered > selected.
+    private val stateStyles = mutableMapOf<Int, org.json.JSONObject>()
+
+    private val ANDROID_STATE_ORDER =
+            listOf(
+                    "disabled" to intArrayOf(-android.R.attr.state_enabled),
+                    "pressed" to intArrayOf(android.R.attr.state_pressed),
+                    "focused" to intArrayOf(android.R.attr.state_focused),
+                    "hovered" to intArrayOf(android.R.attr.state_hovered),
+                    "selected" to intArrayOf(android.R.attr.state_selected),
+            )
+
+    private fun applyStateStyle(id: Int, view: View, spec: org.json.JSONObject?) {
+        if (spec == null) stateStyles.remove(id) else stateStyles[id] = spec
+        applyBackground(view, styleStates[id] ?: emptyMap(), id)
+        applyStateTextColor(view, spec)
+        applyStateAnimator(view, spec)
+    }
+
+    /** `color` por estado → ColorStateList (TextView/Button). */
+    private fun applyStateTextColor(view: View, spec: org.json.JSONObject?) {
+        val tv = view as? android.widget.TextView ?: return
+        if (spec == null) {
+            // Restaurar color plano del estilo base.
+            tv.setTextColor(tv.textColors.defaultColor)
+            return
+        }
+        val base = tv.textColors.defaultColor
+        val states = ArrayList<IntArray>()
+        val colors = ArrayList<Int>()
+        for ((name, attrs) in ANDROID_STATE_ORDER) {
+            val st = spec.optJSONObject(name) ?: continue
+            if (!st.has("color")) continue
+            states.add(attrs)
+            colors.add(parseElurColor(st.get("color"), base))
+        }
+        states.add(intArrayOf())
+        colors.add(base)
+        tv.setTextColor(
+                android.content.res.ColorStateList(states.toTypedArray(), colors.toIntArray())
+        )
+    }
+
+    /** opacity/transform por estado → StateListAnimator (API 21+). */
+    private fun applyStateAnimator(view: View, spec: org.json.JSONObject?) {
+        if (spec == null) {
+            view.stateListAnimator = null
+            return
+        }
+        val density = container.context.resources.displayMetrics.density
+        var any = false
+        val sla = android.animation.StateListAnimator()
+        fun animatorsFor(st: org.json.JSONObject?, base: Boolean): android.animation.Animator? {
+            val set = android.animation.AnimatorSet()
+            val list = ArrayList<android.animation.Animator>()
+            fun num(k: String, baseV: Float): Float? =
+                    if (base) baseV
+                    else st?.takeIf { it.has(k) }?.get(k)?.toString()?.toFloatOrNull()
+            num("opacity", view.alpha)?.let {
+                list.add(android.animation.ObjectAnimator.ofFloat(view, "alpha", it))
+            }
+            num("scaleX", view.scaleX)?.let {
+                list.add(android.animation.ObjectAnimator.ofFloat(view, "scaleX", it))
+            }
+            num("scaleY", view.scaleY)?.let {
+                list.add(android.animation.ObjectAnimator.ofFloat(view, "scaleY", it))
+            }
+            num("translateX", view.translationX / density)?.let {
+                list.add(
+                        android.animation.ObjectAnimator.ofFloat(view, "translationX", it * density)
+                )
+            }
+            num("translateY", view.translationY / density)?.let {
+                list.add(
+                        android.animation.ObjectAnimator.ofFloat(view, "translationY", it * density)
+                )
+            }
+            num("rotate", view.rotation)?.let {
+                list.add(android.animation.ObjectAnimator.ofFloat(view, "rotation", it))
+            }
+            if (list.isEmpty()) return null
+            set.playTogether(list)
+            set.duration = 120
+            return set
+        }
+        for ((name, attrs) in ANDROID_STATE_ORDER) {
+            val st = spec.optJSONObject(name) ?: continue
+            val anim = animatorsFor(st, false) ?: continue
+            sla.addState(attrs, anim)
+            any = true
+        }
+        // Estado default: restaura los valores base al soltar el estado.
+        animatorsFor(null, true)?.let { sla.addState(intArrayOf(), it) }
+        view.stateListAnimator = if (any) sla else null
     }
 
     private fun insertChild(parentId: Int, childId: Int, index: Int) {
@@ -3417,6 +3661,7 @@ class ElurRenderer(
         scrollSettle.remove(id)?.let { mainHandler.removeCallbacks(it) }
         textTransforms.remove(id)
         styleStates.remove(id)
+        stateStyles.remove(id)
         // ADR-0122: estado del delegado de layout del nodo muerto.
         customLayoutNodes.remove(id)
         customLayoutParams.remove(id)
