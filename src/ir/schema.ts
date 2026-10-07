@@ -682,7 +682,7 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     value: { web: "exact", android: "exact" },
     // ADR-0117: `checked` viaja por update-semantics — materializa
     // widget (input.checked / CompoundButton.isChecked) y estado a11y.
-    checked: { web: "exact", android: "exact", note: "op update-semantics (SEMANTICS_VERSION 2)" },
+    checked: { web: "exact", android: "exact", note: "op update-semantics (SEMANTICS_VERSION 3); \"mixed\" es aprox en android (stateDescription — nodeInfo sin tristate, ADR-0152)" },
     min: {
         web: "approx", android: "exact",
         note: "web: propiedad DOM genérica (input range)",
@@ -724,6 +724,35 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     hint: { web: "exact", android: "exact" },
     focused: { web: "exact", android: "exact" },
     focusable: { web: "exact", android: "exact" },
+    // ADR-0152 (SEMANTICS_VERSION 3): estados de formulario real.
+    // Android sin flag de expanded <API36 → ACTION_EXPAND/COLLAPSE +
+    // invocación al evento `action`/`press` es el mecanismo nativo.
+    expanded: { web: "exact", android: "exact" },
+    invalid: { web: "exact", android: "exact" },
+    required: {
+        web: "exact", android: "approx",
+        note: "android: sin flag nativo → stateDescription localizada; web: aria-required + attr required",
+        divergence: { class: "aproximacion", adr: "ADR-0152" },
+    },
+    // Rango para widgets custom — los nativos (SeekBar/input range)
+    // ya lo exponen. Android materializa RangeInfo solo con las 3
+    // partes presentes.
+    valueMin: { web: "exact", android: "exact" },
+    valueMax: { web: "exact", android: "exact" },
+    valueNow: { web: "exact", android: "exact" },
+    valueText: {
+        web: "exact", android: "approx",
+        note: "android: stateDescription (sin campo de value-text nativo)",
+        divergence: { class: "aproximacion", adr: "ADR-0152" },
+    },
+    // Acciones a11y personalizadas — DOM no expone acciones invocables
+    // por lector de pantalla; web enlaza el evento `action` vía
+    // CustomEvent `elur:action` pero nada las anuncia ni las invoca.
+    actions: {
+        web: "no", android: "exact",
+        note: "web: sin API DOM de acciones SR — CustomEvent programático sí despacha",
+        divergence: { class: "normativa", adr: "ADR-0152" },
+    },
     dir: { web: "exact", android: "exact" },
     href: {
         web: "exact", android: "approx",
@@ -842,6 +871,10 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         note: "web: evento DOM real pero sin form-semantics del IR",
         divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.1" },
     },
+    // ADR-0152: invocación de acción a11y — Android la dispara desde
+    // performAccessibilityAction; web despacha el CustomEvent
+    // `elur:action` (invocación programática, sin SR nativo).
+    action: { web: "exact", android: "exact" },
 };
 
 /**

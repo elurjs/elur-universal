@@ -110,7 +110,7 @@ check("sesión vieja queda muerta", host.state() === "closed");
 // op dedicada update-semantics (opcode 24) con entradas tipadas.
 // Certifica: cobertura de la tabla (cada clave declara mapeo en ambos
 // backends), el tag bool del wire y el encode del ABI vigente.
-check("T4 vocabulario normativo v2", SEMANTICS_VERSION === 2);
+check("T4 vocabulario normativo v3", SEMANTICS_VERSION === 3);
 let semOk = SEMANTIC_PROPS.label.web.length > 0 &&
     SEMANTIC_PROPS.label.android.length > 0 &&
     SEMANTIC_PROPS.accessible.web.length > 0 &&
@@ -123,12 +123,29 @@ let semOk = SEMANTIC_PROPS.label.web.length > 0 &&
     SEMANTIC_PROPS.focused.web.length > 0 &&
     SEMANTIC_PROPS.focusable.android.length > 0;
 check("T4 tabla completa web+android", semOk);
+// ADR-0152: cobertura v3 — cada clave nueva declara materialización en
+// ambos backends ("no" también es declaración válida, p.ej. actions web).
+let semOk3 = SEMANTIC_PROPS.expanded.web.length > 0 &&
+    SEMANTIC_PROPS.expanded.android.length > 0 &&
+    SEMANTIC_PROPS.invalid.web.length > 0 &&
+    SEMANTIC_PROPS.invalid.android.length > 0 &&
+    SEMANTIC_PROPS.required.web.length > 0 &&
+    SEMANTIC_PROPS.valueMin.android.length > 0 &&
+    SEMANTIC_PROPS.valueMax.web.length > 0 &&
+    SEMANTIC_PROPS.valueNow.android.length > 0 &&
+    SEMANTIC_PROPS.valueText.web.length > 0 &&
+    SEMANTIC_PROPS.actions.android.length > 0;
+check("T4 tabla v3 (formularios/rango/acciones)", semOk3);
 check("T4 isSemanticProp cubre el set",
     isSemanticProp("label") && isSemanticProp("accessible") &&
     isSemanticProp("role") && isSemanticProp("live") &&
     isSemanticProp("checked") && isSemanticProp("selected") &&
     isSemanticProp("disabled") && isSemanticProp("hint") &&
     isSemanticProp("focused") && isSemanticProp("focusable") &&
+    isSemanticProp("expanded") && isSemanticProp("invalid") &&
+    isSemanticProp("required") && isSemanticProp("valueMin") &&
+    isSemanticProp("valueMax") && isSemanticProp("valueNow") &&
+    isSemanticProp("valueText") && isSemanticProp("actions") &&
     !isSemanticProp("placeholder"));
 check("T4 liveRegionValue", liveRegionValue("polite") === 1 &&
     liveRegionValue("assertive") === 2 && liveRegionValue("x") === 0);

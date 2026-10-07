@@ -4,7 +4,13 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-07 (tabla de zonas generada desde tzdata
+Última actualización: 2026-10-07 (vocabulario semántico v3 — ADR-0152:
+`expanded`/`invalid`/`required`/rango `valueMin-Max-Now-Text`/`actions`
++ `checked:"mixed"` por `update-semantics`; evento universal `action`
+nuevo — EVENT_CONTRACT_VERSION 3 — despachado desde
+`performAccessibilityAction` en Android y CustomEvent `elur:action` en
+web; tope aproximacion 21→23).
+Anterior: 2026-10-07 (tabla de zonas generada desde tzdata
 IANA — `cli/gen-zones.mjs` parsea TZif v2 + footer POSIX →
 `zones.gen.ts` con transiciones reales 1970→2100; `zoneOffsetMinutes`
 es búsqueda binaria, correcta también en historia pre-regla;
@@ -65,8 +71,8 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
 | Módulos nativos | 7 | `src/native/manifest.ts` | ADR-0113 (CAS/wait/struct CESM) |
 | NavState | 1 | `src/router/types.ts` | ADR-0075 |
 | State snapshot | 1 | `src/app/state.ts` | ADR-0075 |
-| Event envelope | 2 | `src/events.ts` | ADR-0109 |
-| Semántica (a11y) | 2 | `src/ir/semantics.ts` | ADR-0117 |
+| Event envelope | 3 | `src/events.ts` | ADR-0152 |
+| Semántica (a11y) | 3 | `src/ir/semantics.ts` | ADR-0152 |
 | Hermes bytecode | HBC 99 | `cli/gen-hbc.mjs` | ADR-0016/0072 |
 
 ## Políticas vigentes (las que mandan)

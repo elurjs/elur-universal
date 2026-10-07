@@ -2,8 +2,8 @@
 // ADR-0149 — gestión de foco: memoria por entry (tracker __elur_foc),
 // restore tras remount (update-semantics focused) y tras pop-back
 // (reconciler.restoreFocus). `focus` en NavStackSnapshot es aditivo —
-// STATE_SNAPSHOT_VERSION y SEMANTICS_VERSION no bumpan (el vocabulario
-// focused/focusable ya existía, ADR-0117).
+// STATE_SNAPSHOT_VERSION no bumpó; SEMANTICS_VERSION tampoco entonces
+// (focused/focusable ya existían, ADR-0117) — v3 llegó con ADR-0152.
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { ui } from "../../src/ir/ui";
 import { SEMANTIC_PROPS, SEMANTICS_VERSION } from "../../src/ir/semantics";
@@ -181,8 +181,9 @@ describe("ADR-0149 — backend web (jsdom)", () => {
 });
 
 describe("ADR-0149 — contrato", () => {
-    it("vocabulario sin cambios: SEMANTICS_VERSION sigue y focused/focusable ya estaban", () => {
-        expect(SEMANTICS_VERSION).toBe(2);
+    it("vocabulario v3: SEMANTICS_VERSION y focused/focusable ya estaban", () => {
+        // ADR-0149 no bumpó (claves ya existían); ADR-0152 sí: v3.
+        expect(SEMANTICS_VERSION).toBe(3);
         expect("focused" in SEMANTIC_PROPS).toBe(true);
         expect("focusable" in SEMANTIC_PROPS).toBe(true);
     });

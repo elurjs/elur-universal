@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="elur_a11y_required">Obligatorio</string>
+    <string name="elur_a11y_partial">Parcialmente marcado</string>
+</resources>

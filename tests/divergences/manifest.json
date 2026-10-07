@@ -2,7 +2,7 @@
   "_doc": "Presupuesto global de divergencias web↔nativo (ADR-0146, PENDIENTES §9). cli/check-divergences.mjs cuenta tres fuentes: (1) tests/layout/corpus/web-divergences.json (geométricas, oráculo Chromium), (2) entradas divergentes de PROPS_CAPABILITY/EVENTS_CAPABILITY en src/ir/schema.ts (approx/no), (3) `structural` aquí — divergencias sin caso de corpus ni prop. Clases: normativa (decisión deliberada, sin tope), aproximacion (congelada — solo puede bajar), bug-aceptado (exige motivo fuerte). Subir un presupuesto exige editar este archivo en el PR + ADR. Revisión: `check-divergences --report` corre en el job nightly de android-parity.",
   "budget": {
     "normativa": null,
-    "aproximacion": 21,
+    "aproximacion": 23,
     "bug-aceptado": 0
   },
   "structural": [

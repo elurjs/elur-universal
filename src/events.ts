@@ -9,7 +9,7 @@
 // DOM-free: este módulo es puro — corre en QuickJS/Hermes.
 
 /** Versión del contrato de eventos — bump si cambia la forma. */
-export const EVENT_CONTRACT_VERSION = 2; // ADR-0109: evento `composition`
+export const EVENT_CONTRACT_VERSION = 3; // ADR-0152: evento `action` (a11y custom)
 
 /** Origen declarado del evento (V14): gesto/IME real vs. aplicación
  *  programática. Los backends lo rellenan honestamente — un setText
@@ -44,6 +44,11 @@ export interface EventDataMap {
     select: { start: number; end: number };
     focus: Record<string, never>;
     blur: Record<string, never>;
+    /** ADR-0152 — acción a11y personalizada invocada por el lector de
+     *  pantalla (TalkBack `performAccessibilityAction`) o por un
+     *  `elur:action` CustomEvent en web. `action` es el id declarado en
+     *  la clave semántica `actions` ("expand", "share", …). */
+    action: { action: string };
 }
 
 export type EventName = keyof EventDataMap;

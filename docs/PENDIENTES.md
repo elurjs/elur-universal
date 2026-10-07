@@ -567,10 +567,19 @@ sigue abierto:
   la matriz de pruebas (charoite es gama media-alta); arranque en frío
   ~960 ms con solo ~12 ms de init JS — el costo está fuera del motor:
   traza de Perfetto + Baseline Profile antes de optimizar más JS.
-- [ ] **Vocabulario semántico insuficiente para formularios reales**:
-  faltan `value`/`range`, `expanded`, `invalid`/`required` y acciones
-  personalizadas — bump de SEMANTICS_VERSION cuando un consumidor lo
-  pida.
+- [x] **Vocabulario semántico para formularios reales** → ADR-0152
+  (2026-10-07): `SEMANTICS_VERSION` 2→3 con `expanded`, `invalid`,
+  `required`, rango `valueMin/valueMax/valueNow`/`valueText`, acciones
+  custom `actions` (CSV `id|Label`) y `checked:"mixed"`; evento
+  universal `action` nuevo (EVENT_CONTRACT_VERSION 3) despachado desde
+  `performAccessibilityAction` en Android (con caída a `press`) y
+  CustomEvent `elur:action` en web. Android materializa por nodeInfo
+  (`isContentInvalid`, `RangeInfoCompat`, `ACTION_EXPAND/COLLAPSE`,
+  `addAction` + strings `elur_a11y_*` para stateDescription). Web y SSR
+  emiten los aria-* equivalentes. Tope `aproximacion` 21→23
+  (required/valueText) + `actions` web:no (normativa — sin API DOM de
+  acciones SR). Tests: +6 unit, parity `semantics.js` 15 asserts,
+  TCK T4 actualizado.
 - [ ] **Métrica de % compartido más honesta**: 90.7 % es de una app
   simple y mide solo archivos Elur — la cifra que importa es cuánto
   Kotlin/Swift escribe el desarrollador cuando la app deja de ser

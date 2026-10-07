@@ -19,14 +19,21 @@
 //     `hint` = descripción auxiliar; `focused`/`focusable` = gestión de
 //     foco programático.
 //
+//   - v3 (ADR-0152): vocabulario de formularios reales — `expanded`,
+//     `invalid`, `required`, rango (`valueMin`/`valueMax`/`valueNow`/
+//     `valueText`), acciones a11y personalizadas (`actions`, invocadas
+//     vía evento universal `action`) y `checked:"mixed"` (tristate).
+//
 // Cambios al vocabulario = ADR + bump SEMANTICS_VERSION; cambios al wire
 // de la op = ADR + bump DL_ABI_VERSION.
 
-export const SEMANTICS_VERSION = 2;
+export const SEMANTICS_VERSION = 3;
 
 export type SemanticKey =
     | "label" | "accessible" | "role" | "live"
-    | "checked" | "selected" | "disabled" | "hint" | "focused" | "focusable";
+    | "checked" | "selected" | "disabled" | "hint" | "focused" | "focusable"
+    | "expanded" | "invalid" | "required"
+    | "valueMin" | "valueMax" | "valueNow" | "valueText" | "actions";
 
 /** Materialización contractual por clave y plataforma (fuente normativa —
  *  los appliers web/android implementan estas filas; el TCK T4 las
@@ -61,9 +68,12 @@ export const SEMANTIC_PROPS: Readonly<Record<SemanticKey, {
     },
     // Estado marcado — materializa widget Y a11y (ADR-0117): un
     // CompoundButton marcado se anuncia "checked" sin trabajo extra.
+    // "mixed" (ADR-0152) = tristate: web input.indeterminate /
+    // aria-checked="mixed"; android sin tristate en nodeInfo →
+    // checkable+unchecked + stateDescription "partially checked".
     checked: {
-        web: "input → .checked (a11y nativa); resto → aria-checked",
-        android: "CompoundButton.isChecked + nodeInfo.checkable/checked",
+        web: "input → .checked (a11y nativa; \"mixed\" → indeterminate); resto → aria-checked",
+        android: "CompoundButton.isChecked + nodeInfo.checkable/checked; \"mixed\" → stateDescription",
     },
     selected: {
         web: "aria-selected",
@@ -89,6 +99,60 @@ export const SEMANTIC_PROPS: Readonly<Record<SemanticKey, {
     focusable: {
         web: "tabindex=0 | -1; null retira",
         android: "View.isFocusable",
+    },
+    // ADR-0152 — estado expandido/colapsado (acordeón, disclosure).
+    // Android no tiene flag de expanded en nodeInfo <API36: el
+    // mecanismo nativo es anunciar ACTION_EXPAND/COLLAPSE — TalkBack
+    // anuncia "double-tap to expand" y su invocación despacha el evento
+    // `action` ("expand"/"collapse"; cae a `press` si no hay handler).
+    expanded: {
+        web: "aria-expanded",
+        android: "nodeInfo.addAction(ACTION_EXPAND|ACTION_COLLAPSE) → evento `action`",
+    },
+    // Estado de validación. Android materializa el flag nativo
+    // (TalkBack anuncia "invalid"); el texto del error es contenido
+    // propio de la app (text + live) — no viaja en la clave.
+    invalid: {
+        web: "aria-invalid",
+        android: "nodeInfo.setContentInvalid(on)",
+    },
+    // Campo obligatorio. Android no tiene flag → aproximación por
+    // stateDescription localizada (elur_a11y_required).
+    required: {
+        web: "aria-required + atributo required en input/textarea/select",
+        android: "nodeInfo.stateDescription (aprox — sin flag nativo)",
+    },
+    // Rango accesible para widgets CUSTOM (slider de estrellas, etc.) —
+    // los nativos (SeekBar/input range) ya lo exponen solos. Android
+    // necesita las tres partes para construir RangeInfo; con una o dos
+    // no se materializa nada (no hay rango parcial válido).
+    valueMin: {
+        web: "aria-valuemin",
+        android: "nodeInfo.rangeInfo.min (RangeInfoCompat — requiere min+max+now)",
+    },
+    valueMax: {
+        web: "aria-valuemax",
+        android: "nodeInfo.rangeInfo.max (RangeInfoCompat — requiere min+max+now)",
+    },
+    valueNow: {
+        web: "aria-valuenow",
+        android: "nodeInfo.rangeInfo.current (RangeInfoCompat — requiere min+max+now)",
+    },
+    // Texto del valor ("3 de 5 estrellas") — para rangos cuyo número
+    // crudo no se explica solo. Android lo compone en stateDescription.
+    valueText: {
+        web: "aria-valuetext",
+        android: "nodeInfo.stateDescription (aprox — TalkBack lo lee como estado)",
+    },
+    // Acciones a11y personalizadas: CSV "id|Etiqueta" (label opcional —
+    // sin `|` la etiqueta es el id). La app enlaza el handler con el
+    // evento universal `action` (@action); TalkBack invoca la acción y
+    // el host despacha {action:"id"}. Web no tiene API DOM de acciones
+    // invocables por lector de pantalla — la declaración es no-op ahí
+    // (el evento `action` sí despacha vía CustomEvent `elur:action`).
+    actions: {
+        web: "sin equivalente DOM (evento `elur:action` sí enlaza)",
+        android: "nodeInfo.addAction(AccessibilityActionCompat) → performAccessibilityAction → `action`",
     },
 };
 

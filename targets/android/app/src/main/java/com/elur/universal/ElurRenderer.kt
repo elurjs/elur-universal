@@ -2196,8 +2196,35 @@ class ElurRenderer(
         var hint: CharSequence? = null
         var checkable = false
         var checked = false
+        // ADR-0152 — vocabulario v3 de formularios/rangos/acciones.
+        var expanded: Boolean? = null
+        var invalid = false
+        var required = false
+        var checkedMixed = false
+        var valueMin: Float? = null
+        var valueMax: Float? = null
+        var valueNow: Float? = null
+        var valueText: CharSequence? = null
+        /** id de acción custom → (nombre declarativo, etiqueta para TalkBack). */
+        val customActions = LinkedHashMap<Int, Pair<String, String>>()
+        /** Handler del evento `action` (attach-event) — null si no hay. */
+        var actionHandler: String? = null
+        var actionNodeId = -1
     }
     private val a11yMeta = HashMap<View, A11yMeta>()
+
+    /**
+     * Descripción de estado compuesta (v3): valueText + required + tristate — un solo campo, las
+     * partes en orden fijo.
+     */
+    private fun composeStateDescription(view: View, m: A11yMeta): CharSequence? {
+        val parts = ArrayList<String>(3)
+        m.valueText?.let { parts.add(it.toString()) }
+        if (m.checkedMixed) parts.add(view.context.getString(R.string.elur_a11y_partial))
+        if (m.required) parts.add(view.context.getString(R.string.elur_a11y_required))
+        if (parts.isEmpty()) return null
+        return parts.joinToString(", ")
+    }
 
     private fun a11y(view: View): A11yMeta {
         val existing = a11yMeta[view]
@@ -2219,6 +2246,103 @@ class ElurRenderer(
                             info.isCheckable = true
                             info.isChecked = m.checked
                         }
+                        // ADR-0152 — expanded se anuncia como acción
+                        // disponible (sin flag <API36): el estado actual
+                        // ofrece la acción inversa.
+                        m.expanded?.let { expanded ->
+                            info.addAction(
+                                    if (expanded)
+                                            androidx.core.view.accessibility
+                                                    .AccessibilityNodeInfoCompat.ACTION_COLLAPSE
+                                    else
+                                            androidx.core.view.accessibility
+                                                    .AccessibilityNodeInfoCompat.ACTION_EXPAND
+                            )
+                        }
+                        if (m.invalid) info.isContentInvalid = true
+                        val min = m.valueMin
+                        val max = m.valueMax
+                        val now = m.valueNow
+                        if (min != null && max != null && now != null) {
+                            info.rangeInfo =
+                                    androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+                                            .RangeInfoCompat.obtain(
+                                            androidx.core.view.accessibility
+                                                    .AccessibilityNodeInfoCompat.RangeInfoCompat
+                                                    .RANGE_TYPE_FLOAT,
+                                            min,
+                                            max,
+                                            now
+                                    )
+                        }
+                        composeStateDescription(host, m)?.let { info.stateDescription = it }
+                        for ((actionId, def) in m.customActions) {
+                            info.addAction(
+                                    androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+                                            .AccessibilityActionCompat(actionId, def.second)
+                            )
+                        }
+                    }
+
+                    /**
+                     * ADR-0152 — TalkBack invoca una acción declarada (`expanded` derive
+                     * ACTION_EXPAND/COLLAPSE; customs de `actions`): despacha el evento `action` si
+                     * hay handler, o `press` como activación canónica.
+                     */
+                    override fun performAccessibilityAction(
+                            host: View,
+                            action: Int,
+                            args: android.os.Bundle?
+                    ): Boolean {
+                        val m =
+                                a11yMeta[host]
+                                        ?: return super.performAccessibilityAction(
+                                                host,
+                                                action,
+                                                args
+                                        )
+                        val name =
+                                when (action) {
+                                    androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+                                            .ACTION_EXPAND ->
+                                            if (m.expanded != null) "expand" else null
+                                    androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+                                            .ACTION_COLLAPSE ->
+                                            if (m.expanded != null) "collapse" else null
+                                    else -> m.customActions[action]?.first
+                                }
+                        if (name != null) {
+                            val h = m.actionHandler
+                            if (h != null) {
+                                callEventHandler(
+                                        h,
+                                        "action",
+                                        "user",
+                                        "{\"action\":${JSONObject.quote(name)}}",
+                                        false,
+                                        null,
+                                        "node:${m.actionNodeId}"
+                                )
+                                scheduleFrameCallback()
+                                return true
+                            }
+                            val press = handlers[m.actionNodeId]
+                            if (press != null) {
+                                callEventHandler(
+                                        press,
+                                        "press",
+                                        "user",
+                                        "{}",
+                                        false,
+                                        null,
+                                        "node:${m.actionNodeId}"
+                                )
+                                scheduleFrameCallback()
+                                return true
+                            }
+                            return false
+                        }
+                        return super.performAccessibilityAction(host, action, args)
                     }
                 }
         )
@@ -2263,10 +2387,14 @@ class ElurRenderer(
                 }
                 "checked" -> {
                     // ADR-0117: estado del widget Y del node info.
-                    (view as? android.widget.CompoundButton)?.isChecked = on
+                    // "mixed" (ADR-0152): nodeInfo sin tristate →
+                    // unchecked + stateDescription "partially checked".
+                    val mixed = !null_ && value.toString() == "mixed"
+                    (view as? android.widget.CompoundButton)?.isChecked = on && !mixed
                     val m = a11y(view)
                     m.checkable = !null_
-                    m.checked = on
+                    m.checked = on && !mixed
+                    m.checkedMixed = mixed
                 }
                 "selected" -> view.isSelected = on
                 "disabled" -> view.isEnabled = !on
@@ -2292,6 +2420,34 @@ class ElurRenderer(
                     }
                 }
                 "focusable" -> view.isFocusable = on
+                "expanded" -> a11y(view).expanded = if (null_) null else on
+                "invalid" -> a11y(view).invalid = on
+                "required" -> a11y(view).required = on
+                "valueMin" ->
+                        a11y(view).valueMin = if (null_) null else (value as? Number)?.toFloat()
+                "valueMax" ->
+                        a11y(view).valueMax = if (null_) null else (value as? Number)?.toFloat()
+                "valueNow" ->
+                        a11y(view).valueNow = if (null_) null else (value as? Number)?.toFloat()
+                "valueText" -> a11y(view).valueText = if (null_) null else value.toString()
+                "actions" -> {
+                    // ADR-0152: CSV "id|Etiqueta" — ids internos se
+                    // asignan por orden de declaración desde
+                    // A11Y_ACTION_BASE. null/"" limpia el set.
+                    val m = a11y(view)
+                    m.customActions.clear()
+                    if (!null_) {
+                        var nextId = A11Y_ACTION_BASE
+                        for (entry in value.toString().split(",")) {
+                            val trimmed = entry.trim()
+                            if (trimmed.isEmpty()) continue
+                            val sep = trimmed.indexOf('|')
+                            val name = if (sep >= 0) trimmed.substring(0, sep) else trimmed
+                            val label = if (sep >= 0) trimmed.substring(sep + 1) else trimmed
+                            m.customActions[nextId++] = Pair(name, label)
+                        }
+                    }
+                }
             }
             if (ElurTrace.enabled &&
                             (key == "checked" ||
@@ -3515,7 +3671,7 @@ class ElurRenderer(
                     if (base.endsWith("{")) "$base$inner}" else "$base,$inner}"
                 } else dataJson
         val env =
-                "{\"v\":2,\"event\":\"$event\",\"origin\":\"$origin\"," +
+                "{\"v\":$EVENT_CONTRACT_VERSION_HOST,\"event\":\"$event\",\"origin\":\"$origin\"," +
                         "\"ts\":${android.os.SystemClock.uptimeMillis()},\"data\":$data}"
         // Traza DoD (ElurTrace): hop click→JS. Solo eventos discretos —
         // los continuous inundarían logcat por frame.
@@ -3559,6 +3715,17 @@ class ElurRenderer(
                     // cada op layout sobre el nodo lo recalcula.
                     touchTargets[id] = view
                     view.post { if (!destroyed) ensureMinTouchTarget(view) }
+                }
+            }
+            "action" -> {
+                // ADR-0152: handler de acciones a11y — TalkBack invoca
+                // la acción declarada (`actions`/`expanded`) y el
+                // delegate la despacha aquí con {action:"id"}.
+                val view = views[id]
+                if (view != null) {
+                    val m = a11y(view)
+                    m.actionHandler = handler
+                    m.actionNodeId = id
                 }
             }
             "composition" -> {
@@ -4405,6 +4572,17 @@ private const val MAX_IMAGE_BYTES = ElurImageService.MAX_IMAGE_BYTES
  * aplican (no son respuesta a ningún request).
  */
 private const val HOST_LAYOUT_SEQ_BASE = 1_000_000
+/**
+ * ADR-0152: base de ids de acciones a11y custom (`actions`) — por encima de los ACTION_* de
+ * sistema, estable por nodo y reasignable.
+ */
+private const val A11Y_ACTION_BASE = 0x0E000000
+
+/**
+ * Espejo host de `EVENT_CONTRACT_VERSION` (src/events.ts) — mismo bump (ADR-0152: +`action`). Si
+ * difiere del lado JS, parseEnvelope descarta el evento host→JS en silencio.
+ */
+private const val EVENT_CONTRACT_VERSION_HOST = 3
 
 /**
  * R4.7/§1.4 — target táctil mínimo 48dp (guía Android/WCAG). Compartido por el renderer (nodos con

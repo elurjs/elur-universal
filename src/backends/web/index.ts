@@ -493,6 +493,9 @@ function mapEvent(event: string): string {
         contextMenu: "contextmenu",
         select: "select",
         pan: "pointerdown", // simplificado para la PoC
+        // ADR-0152: acción a11y — sin evento DOM nativo; CustomEvent
+        // `elur:action` (detail.action = id) es el canal programático.
+        action: "elur:action",
     };
     return map[event] ?? event;
 }
@@ -563,6 +566,12 @@ function pickEventData(
             return {
                 start: input.selectionStart ?? 0,
                 end: input.selectionEnd ?? 0,
+            };
+        case "action":
+            // ADR-0152: CustomEvent `elur:action` — detail.action = id
+            // declarado en la clave semántica `actions`.
+            return {
+                action: String((e as CustomEvent | undefined)?.detail?.action ?? ""),
             };
         default:
             return {};
@@ -1025,13 +1034,16 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                     } else if (key === "checked") {
                         // ADR-0117: input real → propiedad checked (a11y
                         // nativa); resto → aria-checked como estado.
+                        // "mixed" (ADR-0152): indeterminate en input.
+                        const mixed = value === "mixed";
                         const on = value === true || value === "true";
                         if (el instanceof HTMLInputElement) {
-                            el.checked = value == null ? false : on;
+                            el.checked = value == null ? false : on && !mixed;
+                            el.indeterminate = mixed;
                         } else if (value == null) {
                             el.removeAttribute("aria-checked");
                         } else {
-                            el.setAttribute("aria-checked", String(on));
+                            el.setAttribute("aria-checked", mixed ? "mixed" : String(on));
                         }
                     } else if (key === "selected") {
                         if (value == null) el.removeAttribute("aria-selected");
@@ -1054,6 +1066,46 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                         } else {
                             el.setAttribute("aria-description", String(value));
                         }
+                    } else if (key === "expanded") {
+                        // ADR-0152
+                        if (value == null) el.removeAttribute("aria-expanded");
+                        else el.setAttribute("aria-expanded", String(value === true || value === "true"));
+                    } else if (key === "invalid") {
+                        // bool según contrato; tokens ARIA (grammar/
+                        // spelling) pasan directos — falsy-safe.
+                        if (value == null || value === false || value === "false") {
+                            el.removeAttribute("aria-invalid");
+                        } else if (value === "grammar" || value === "spelling") {
+                            el.setAttribute("aria-invalid", String(value));
+                        } else {
+                            el.setAttribute("aria-invalid", "true");
+                        }
+                    } else if (key === "required") {
+                        const on = value === true || value === "true";
+                        const formEl = el instanceof HTMLInputElement ||
+                            el instanceof HTMLTextAreaElement ||
+                            el instanceof HTMLSelectElement;
+                        if (value == null || !on) {
+                            el.removeAttribute("aria-required");
+                            if (formEl) el.removeAttribute("required");
+                        } else {
+                            el.setAttribute("aria-required", "true");
+                            if (formEl) el.setAttribute("required", "");
+                        }
+                    } else if (key === "valueMin" || key === "valueMax" || key === "valueNow") {
+                        const attr = key === "valueMin" ? "aria-valuemin"
+                            : key === "valueMax" ? "aria-valuemax" : "aria-valuenow";
+                        if (value == null) el.removeAttribute(attr);
+                        else el.setAttribute(attr, String(value));
+                    } else if (key === "valueText") {
+                        if (value == null) el.removeAttribute("aria-valuetext");
+                        else el.setAttribute("aria-valuetext", String(value));
+                    } else if (key === "actions") {
+                        // Sin API DOM de acciones SR — la declaración es
+                        // informativa; el evento `action` despacha el
+                        // CustomEvent `elur:action` (attach-event).
+                        if (value == null) el.removeAttribute("data-elur-actions");
+                        else el.setAttribute("data-elur-actions", String(value));
                     } else if (key === "focused") {
                         if (value != null) focusIntent = value === true || value === "true";
                     } else if (key === "focusable") {

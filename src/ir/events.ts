@@ -1,4 +1,5 @@
-// Vocabulario universal de eventos — §3.3 · CONTRATO CONGELADO v1
+// Vocabulario universal de eventos — §3.3 · CONTRATO CONGELADO v2
+// (v2, ADR-0152: +`action` — invocación de acciones a11y del host).
 // Nombres de intención, no de plataforma; cada backend mapea al nativo.
 // Añadir un evento requiere ADR (afecta a todos los backends).
 
@@ -15,7 +16,8 @@ export type UniversalEvent =
     | "input"          // texto por keystroke (IME composition-safe, ADR-0007)
     | "change"         // valor confirmado (blur/enter/toggle)
     | "select"         // selección de texto cambió — payload "start,end" (ADR-0021)
-    | "submit";        // submit de formulario / acción principal
+    | "submit"         // submit de formulario / acción principal
+    | "action";        // acción a11y personalizada invocada (ADR-0152) — payload {action:id}
 
 /** Clase por defecto si EventBinding.class no se declara. */
 export const EVENT_DEFAULT_CLASS: Record<UniversalEvent, "discrete" | "continuous"> = {
@@ -32,4 +34,5 @@ export const EVENT_DEFAULT_CLASS: Record<UniversalEvent, "discrete" | "continuou
     change: "discrete",
     select: "discrete",
     submit: "discrete",
+    action: "discrete",
 };

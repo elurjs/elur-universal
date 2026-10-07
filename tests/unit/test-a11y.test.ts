@@ -192,3 +192,99 @@ describe("accesibilidad v2 — state estructurado + hint + foco (ADR-0117)", () 
         expect(html).toContain('aria-placeholder="pon texto"');
     });
 });
+
+describe("accesibilidad v3 — formularios, rango y acciones (ADR-0152)", () => {
+    it("claves v3 viajan por update-semantics, no update-props", () => {
+        const ops: DisplayOp[] = [];
+        const app = ui`<row expanded=${false} required=${true} valueNow=${3}><text>x</text></row>`;
+        const rec = createReconciler({
+            ir: app.document, signals: app.signals,
+            emit: (op) => ops.push(op), idMap: createIdMap(), idPrefix: "t:", handlers: {},
+        });
+        const sem = ops.find(o => o.op === "update-semantics") as any;
+        expect(sem.semantics.expanded).toBe(false);
+        expect(sem.semantics.required).toBe(true);
+        expect(sem.semantics.valueNow).toBe(3);
+        rec.dispose();
+    });
+
+    it("expanded → aria-expanded; required → aria-required + attr en input", () => {
+        const c = document.createElement("div");
+        document.body.appendChild(c);
+        const app = ui`
+            <column>
+                <row expanded=${true}><text>sec</text></row>
+                <text-input required=${true} invalid=${true}/>
+            </column>`;
+        renderIR({ container: c, ir: app.document, signals: app.signals, handlers: {} });
+        expect(c.querySelector("[aria-expanded]")!.getAttribute("aria-expanded")).toBe("true");
+        const input = c.querySelector("input")!;
+        expect(input.getAttribute("aria-required")).toBe("true");
+        expect(input.hasAttribute("required")).toBe(true);
+        expect(input.getAttribute("aria-invalid")).toBe("true");
+        c.remove();
+    });
+
+    it("rango → aria-value*; valueText → aria-valuetext", () => {
+        const c = document.createElement("div");
+        document.body.appendChild(c);
+        const app = ui`<row role="slider" valueMin=${0} valueMax=${5} valueNow=${3} valueText="3 de 5"><text>★★★</text></row>`;
+        renderIR({ container: c, ir: app.document, signals: app.signals, handlers: {} });
+        const el = c.firstElementChild as HTMLElement;
+        expect(el.getAttribute("aria-valuemin")).toBe("0");
+        expect(el.getAttribute("aria-valuemax")).toBe("5");
+        expect(el.getAttribute("aria-valuenow")).toBe("3");
+        expect(el.getAttribute("aria-valuetext")).toBe("3 de 5");
+        c.remove();
+    });
+
+    it("checked='mixed' → aria-checked=mixed / indeterminate en input", () => {
+        const c = document.createElement("div");
+        document.body.appendChild(c);
+        const app = ui`
+            <column>
+                <row checked="mixed" role="checkbox"><text>parcial</text></row>
+                <text-input checked="mixed"/>
+            </column>`;
+        renderIR({ container: c, ir: app.document, signals: app.signals, handlers: {} });
+        expect(c.querySelector("[aria-checked]")!.getAttribute("aria-checked")).toBe("mixed");
+        const input = c.querySelector("input")!;
+        expect(input.indeterminate).toBe(true);
+        expect(input.checked).toBe(false);
+        c.remove();
+    });
+
+    it("actions declara data-elur-actions; elur:action despacha el handler", () => {
+        const c = document.createElement("div");
+        document.body.appendChild(c);
+        let got: string | null = null;
+        const app = ui`<row actions="expand|Expandir,share|Compartir" @action=${(e: any) => { got = e.data.action; }}><text>n</text></row>`;
+        renderIR({
+            container: c, ir: app.document, signals: app.signals,
+            handlers: app.handlers,
+        });
+        const el = c.firstElementChild as HTMLElement;
+        expect(el.getAttribute("data-elur-actions")).toBe("expand|Expandir,share|Compartir");
+        el.dispatchEvent(new CustomEvent("elur:action", { detail: { action: "share" } }));
+        expect(got).toBe("share");
+        c.remove();
+    });
+
+    it("SSR serializa v3 (aria-expanded/required/invalid/value*)", () => {
+        const html = ssrHtml(ui`
+            <column>
+                <row expanded=${false}><text>s</text></row>
+                <text-input required=${true} invalid=${true}/>
+                <row valueMin=${0} valueMax=${10} valueNow=${4} valueText="4 de 10"><text>r</text></row>
+                <row checked="mixed"><text>m</text></row>
+            </column>`);
+        expect(html).toContain('aria-expanded="false"');
+        expect(html).toContain('aria-required="true"');
+        expect(html).toMatch(/<input[^>]*\srequired[\s>]/);
+        expect(html).toContain('aria-invalid="true"');
+        expect(html).toContain('aria-valuemin="0"');
+        expect(html).toContain('aria-valuenow="4"');
+        expect(html).toContain('aria-valuetext="4 de 10"');
+        expect(html).toContain('aria-checked="mixed"');
+    });
+});

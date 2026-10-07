@@ -177,7 +177,9 @@ export function createHtmlApplicator() {
                     } else if (k === "checked") {
                         // ADR-0117: SSR no puede fijar propiedad DOM —
                         // aria-checked es la representación declarativa.
+                        // "mixed" (ADR-0152) es atributo directo.
                         if (v == null) delete n.attrs["aria-checked"];
+                        else if (v === "mixed") n.attrs["aria-checked"] = "mixed";
                         else n.attrs["aria-checked"] = String(v === true || v === "true");
                     } else if (k === "selected") {
                         if (v == null) delete n.attrs["aria-selected"];
@@ -197,12 +199,45 @@ export function createHtmlApplicator() {
                         } else {
                             n.attrs["aria-description"] = String(v);
                         }
+                    } else if (k === "expanded") {
+                        // ADR-0152
+                        if (v == null) delete n.attrs["aria-expanded"];
+                        else n.attrs["aria-expanded"] = String(v === true || v === "true");
+                    } else if (k === "invalid") {
+                        if (v == null || v === false || v === "false") {
+                            delete n.attrs["aria-invalid"];
+                        } else if (v === "grammar" || v === "spelling") {
+                            n.attrs["aria-invalid"] = String(v);
+                        } else {
+                            n.attrs["aria-invalid"] = "true";
+                        }
+                    } else if (k === "required") {
+                        const on = v === true || v === "true";
+                        if (v == null || !on) {
+                            delete n.attrs["aria-required"]; delete n.attrs["required"];
+                        } else {
+                            n.attrs["aria-required"] = "true";
+                            if (n.type === "text-input") n.attrs["required"] = "";
+                        }
+                    } else if (k === "valueMin") {
+                        if (v == null) delete n.attrs["aria-valuemin"];
+                        else n.attrs["aria-valuemin"] = String(v);
+                    } else if (k === "valueMax") {
+                        if (v == null) delete n.attrs["aria-valuemax"];
+                        else n.attrs["aria-valuemax"] = String(v);
+                    } else if (k === "valueNow") {
+                        if (v == null) delete n.attrs["aria-valuenow"];
+                        else n.attrs["aria-valuenow"] = String(v);
+                    } else if (k === "valueText") {
+                        if (v == null) delete n.attrs["aria-valuetext"];
+                        else n.attrs["aria-valuetext"] = String(v);
                     } else if (k === "focusable") {
                         const on = v === true || v === "true";
                         if (v == null) delete n.attrs["tabindex"];
                         else n.attrs["tabindex"] = on ? "0" : "-1";
                     }
                     // focused: acción runtime — sin representación SSR.
+                    // actions: contrato de interacción — sin markup SSR.
                 }
                 break;
             }
