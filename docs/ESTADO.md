@@ -4,14 +4,20 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-07 (Grupo A: scroll restoration tras
+Última actualización: 2026-10-07 (política de migración de snapshots —
+ADR-0151: ventana `[MIN, CURRENT]` en `loadRestoreSnapshot` +
+`NAV_STATE_MIN_VERSION` en hydrate/parseNavPayload, descarte fuera de
+ventana con log por `console.log`, regla de bumps codificada — aditivo
+no bumpa, ruptura sube `MIN`; payload de la app migra en
+`state.restore()`/`accept()`).
+Anterior: 2026-10-07 (Grupo A: scroll restoration tras
 remount — `scroll` aditivo en NavStackSnapshot + tracker `__elur_sct` +
 prop `scrollTop` web/Android (ADR-0148); gestión de foco — `focus`
 aditivo + tracker `__elur_foc` + restore por `update-semantics focused`
 en remount y pop-back + foco a11y `TYPE_VIEW_ACCESSIBILITY_FOCUSED` en
 Android (ADR-0149); métrica % compartido — `cli/measure-shared.mjs`:
 Mareas **90.7 % líneas / 91.4 % código** compartido, 0 archivos
-exclusivos Android).
+exclusivos Android). Sticky post-layout (ADR-0150).
 Anterior: 2026-10-07 (cierre de los menores de §8 + doc
 v5.1: flag `--ssr` en build/dev (ADR-0141), tema SSR por
 cookie/`Sec-CH-Prefers-Color-Scheme` + `data-elur-scheme` (ADR-0142),

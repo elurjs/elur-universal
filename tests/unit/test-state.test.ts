@@ -160,6 +160,38 @@ describe("U21 — snapshot/restore de NavState", () => {
         expect(urls).toEqual(["/"]);
     });
 
+    it("ADR-0151 — snapshot fuera de ventana se descarta CON log (caso OTA)", async () => {
+        const bridge = makeBridge();
+        const logs: string[] = [];
+        const orig = console.log;
+        console.log = (...a: unknown[]) => { logs.push(a.join(" ")); };
+        try {
+            for (const snap of [
+                { v: 99, nav: { stack: [{ url: "/detail/1" }] } },
+                { v: 0, nav: { stack: [{ url: "/" }] } },
+                { v: 1 },
+            ]) {
+                const app = routedApp();
+                const { host, ready } = mountEmbeddedApp(defineApp(app));
+                await tick();
+                const answered = new Set<number>();
+                flushModuleReplies(host, bridge.calls, answered, (c) =>
+                    c.command === "getRestore" ? { snapshot: snap } : {});
+                await ready;
+                host.close();
+                const urls = app.router.stack.value.map((e) => e.match.url);
+                expect(urls).toEqual(["/"]);
+            }
+        } finally {
+            console.log = orig;
+        }
+        const drops = logs.filter((l) => l.includes("snapshot de restore descartado"));
+        expect(drops.length).toBe(3);
+        expect(drops[0]).toContain("build más nueva");
+        expect(drops[1]).toContain("bajo el piso");
+        expect(drops[2]).toContain("nav.stack");
+    });
+
     it("sin callCommand (host sin módulo) → boot normal, save no rompe", async () => {
         const self = {
             flushed: [] as DisplayOp[][],

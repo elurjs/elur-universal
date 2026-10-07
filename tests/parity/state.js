@@ -114,6 +114,29 @@ routerA.push("/").then(function () {
     return p2;
 }).then(function (snap2) {
     assertEq(snap2, null, "getRestore: versión desconocida → null");
+    // ADR-0151 — ventana [MIN, CURRENT]: bajo el piso y malformado
+    // también caen a null (el log sale por console.log, no assertable
+    // en el harness — el unit test lo cubre).
+    var runtimeB = createModuleRuntime({
+        callCommand: function (callId, module, command, argsJson) {
+            calls.push({ callId: callId, module: module, command: command, args: {} });
+        },
+    });
+    var pB = loadRestoreSnapshot(runtimeB);
+    runtimeB.dispatchResult(calls[2].callId, true, { snapshot: { v: 0, nav: { stack: [] } } });
+    return pB;
+}).then(function (snapB) {
+    assertEq(snapB, null, "getRestore: v bajo el piso restaurable → null");
+    var runtimeC = createModuleRuntime({
+        callCommand: function (callId, module, command, argsJson) {
+            calls.push({ callId: callId, module: module, command: command, args: {} });
+        },
+    });
+    var pC = loadRestoreSnapshot(runtimeC);
+    runtimeC.dispatchResult(calls[3].callId, true, { snapshot: { v: 1 } });
+    return pC;
+}).then(function (snapC) {
+    assertEq(snapC, null, "getRestore: nav.stack ausente → null");
     // save fire-and-forget: persiste sin await; host ausente → sin crash.
     var runtime3 = createModuleRuntime({
         callCommand: function (callId, module, command, argsJson) {

@@ -522,13 +522,18 @@ sigue abierto:
   puentes JNI) medir QJS-bytecode vs Hermes en tamaño de APK, RSS,
   arranque y el stress de 40K nodos. Si Hermes gana, queda justificado
   con datos; si no, se elimina una familia de riesgos.
-- [ ] **Política de migración de snapshots** (gap real, no solo doc):
-  `isSnapshot()` exige `v === STATE_SNAPSHOT_VERSION` → mismatch →
-  `null` → pérdida silenciosa de estado+nav. Es exactamente el caso OTA:
-  la actualización mata el proceso y el restore descarta el snapshot de
-  la versión anterior. Opciones: reader tolerante a campos aditivos,
-  `minRestorableVersion`, o política documentada "drop on upgrade" con
-  log. Igual para `NAV_STATE_VERSION` y `persisted()`. ADR pendiente.
+- [x] **Política de migración de snapshots** — RESUELTO (ADR-0151,
+  2026-10-07): ventana `[STATE_SNAPSHOT_MIN_VERSION, CURRENT]` en el
+  reader; fuera de ella (v más nueva = downgrade, v < piso = formato
+  ilegible, payload malformado) el snapshot se descarta CON LOG por
+  `console.log` — nunca más en silencio. Regla codificada: campos
+  aditivos no bumpan `v`; el bump marca ruptura y sube `MIN` a la
+  última versión ilegible + 1. Misma ventana para `NAV_STATE_VERSION`
+  (hydrate + `parseNavPayload`). Payload de la app: `state.restore()`/
+  `accept()` de `persisted()` son el punto de migración; lo no
+  perible vive en kv (durable entre upgrades, distinto del snapshot
+  que es "último estado del proceso"). Unit (6 asserts) + paridad
+  (26 asserts en `state.js` — qjs/Hermes loguean la razón).
 - [ ] **Gate de permisos en plugin add** (CI): `gen-host-integration`
   mergea `<uses-permission>` al AndroidManifest de la app sin revisión
   — un `bun add` puede añadir permisos silenciosamente. Falta: diff de

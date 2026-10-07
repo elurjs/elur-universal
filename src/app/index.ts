@@ -11,6 +11,7 @@ export { mountEmbeddedApp } from "./embedded";
 export type { EmbeddedMountHandle } from "./embedded";
 export {
     STATE_SNAPSHOT_VERSION,
+    STATE_SNAPSHOT_MIN_VERSION,
     stateModuleDef,
     snapshotNavStack,
     snapshotState,

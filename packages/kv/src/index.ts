@@ -152,6 +152,12 @@ let sharedStore: Promise<KvStore | null> | undefined;
  * acepta y escribe en cada cambio (JSON). En SSR es inerte; en la
  * hidratación el valor llega tras el replay, nunca durante la adopción.
  *
+ * ADR-0151 — el kv sobrevive upgrades de app y de envelope de snapshot:
+ * es el store durable entre versiones. `accept` ES el punto de
+ * migración por clave — validar forma/versión interna del valor y
+ * devolver `undefined` para rechazar (el default queda y la próxima
+ * escritura lo sobrescribe).
+ *
  *   export const favorites = persisted(signal<string[]>([]), "app.favorites",
  *       (v) => Array.isArray(v) ? v as string[] : undefined);
  */

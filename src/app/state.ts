@@ -18,7 +18,15 @@
 // — app: valor libre de services.state.save() — la app lo declara; el
 //   mount lo devuelve a services.state.restore() al restaurar.
 // — Todo el payload DEBE ser JSON-serializable (cruza callCommand como
-//   argsJson). Versionado: v distinta → snapshot ignorado (boot fresco).
+//   argsJson). Versionado (ADR-0151): el reader acepta la ventana
+//   [STATE_SNAPSHOT_MIN_VERSION, STATE_SNAPSHOT_VERSION]; fuera de ella
+//   el snapshot se descarta CON LOG y se hace cold boot — nunca en
+//   silencio. Regla de bumps: campos aditivos NO bumpan v (precedente
+//   scroll/focus); un bump marca ruptura y MIN sube a la última versión
+//   ilegible + 1. v > CURRENT = snapshot de build más nueva
+//   (downgrade) → descarte. El payload `app`/`state` lo versiona la app
+//   dentro de su propio envelope — `state.restore()` decide; lo que no
+//   se puede perder vive en persisted() (kv sobrevive upgrades).
 // — Alcance v1: stack lineal del shell activo. Stacks detached de tabs
 //   no se serializan — restaurar cae al tab activo (ver ADR-0075).
 
@@ -27,6 +35,14 @@ import type { Router } from "../router/router";
 import type { AppStateContract } from "./types";
 
 export const STATE_SNAPSHOT_VERSION = 1;
+
+/**
+ * ADR-0151 — piso de la ventana restaurable: la v más vieja que este
+ * runtime aún interpreta. Hoy 1 (= CURRENT): solo se han emitido
+ * snapshots v1. Al bump breaking de STATE_SNAPSHOT_VERSION, subir MIN
+ * a la última versión cuyo formato ya no se puede leer + 1.
+ */
+export const STATE_SNAPSHOT_MIN_VERSION = 1;
 
 export type NavStackSnapshot = {
     stack: Array<{
@@ -132,16 +148,35 @@ function isSnapshot(v: unknown): v is StateSnapshot {
     const s = v as StateSnapshot | null;
     return (
         !!s &&
-        s.v === STATE_SNAPSHOT_VERSION &&
+        typeof s.v === "number" &&
+        s.v >= STATE_SNAPSHOT_MIN_VERSION &&
+        s.v <= STATE_SNAPSHOT_VERSION &&
         !!s.nav &&
         Array.isArray(s.nav.stack)
     );
 }
 
+/** Razón legible del descarte — solo se llama cuando !isSnapshot. */
+function snapshotDropReason(snap: unknown): string {
+    const sv = (snap as { v?: unknown }).v;
+    if (typeof sv !== "number") return "payload sin versión";
+    if (sv > STATE_SNAPSHOT_VERSION) {
+        return `v${sv} emitida por build más nueva (runtime v${STATE_SNAPSHOT_VERSION})`;
+    }
+    if (sv < STATE_SNAPSHOT_MIN_VERSION) {
+        return `v${sv} bajo el piso restaurable v${STATE_SNAPSHOT_MIN_VERSION}`;
+    }
+    return "nav.stack ausente o malformado";
+}
+
 /**
  * Consulta al host el snapshot previo (sobrevivió a savedInstanceState).
- * Módulo ausente / versión distinta → null: boot normal, sin carrera —
- * el mount espera esta negociación dentro de `ready`.
+ * Módulo ausente / sin snapshot → null silencioso (boot normal); snapshot
+ * presente pero fuera de ventana o malformado → null CON LOG (ADR-0151 —
+ * el caso OTA: actualizar la app entre la muerte del proceso y el
+ * restore no debe degradar sin rastro). El mount espera esta negociación
+ * dentro de `ready`. console.log, no warn: el embed QuickJS no expone
+ * console.warn (convención [metrics-js]).
  */
 export async function loadRestoreSnapshot(
     modules: Pick<ModuleRuntime, "register" | "module">,
@@ -149,7 +184,17 @@ export async function loadRestoreSnapshot(
     try {
         const handle = modules.register(stateModuleDef);
         const r = (await handle.invoke("getRestore")) as { snapshot?: unknown };
-        return isSnapshot(r ? r.snapshot : null) ? (r!.snapshot as StateSnapshot) : null;
+        const snap = r ? r.snapshot : null;
+        if (snap === null || snap === undefined) return null;
+        if (!isSnapshot(snap)) {
+            if (typeof console !== "undefined" && console.log) {
+                console.log(
+                    `[elur] snapshot de restore descartado (${snapshotDropReason(snap)}) — cold boot`,
+                );
+            }
+            return null;
+        }
+        return snap;
     } catch {
         return null;
     }

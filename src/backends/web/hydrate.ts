@@ -16,7 +16,7 @@ import { applyDomOp, attachSwipeBack } from "./index";
 import type { DomApplyCtx } from "./index";
 import { createScreenHost } from "../../router/screen-host";
 import { createRouter, defineRoutes, resetEntryCounter } from "../../router";
-import { NAV_STATE_VERSION } from "../../router/types";
+import { NAV_STATE_MIN_VERSION, NAV_STATE_VERSION } from "../../router/types";
 import { createWebHistoryAdapter } from "../../adapters/web-history";
 import type { SSRNavPayload } from "../../adapters/ssr-resolver";
 import type { RouteRecord, ShellDef } from "../../router/types";
@@ -78,10 +78,10 @@ export async function hydrateUniversal(opts: HydrateOptions): Promise<void> {
     let nav: SSRNavPayload | null = navEl?.textContent
         ? JSON.parse(navEl.textContent)
         : null;
-    // V10 — nav-state canónico versionado: un payload de otra build (u
-    // otro NAV_STATE_VERSION) no puede re-sembrar el stack — degrada a
-    // mount fresco igual que la ausencia de payload.
-    if (nav && nav.v !== NAV_STATE_VERSION) {
+    // V10/ADR-0151 — nav-state canónico versionado: un payload fuera de
+    // la ventana [NAV_STATE_MIN_VERSION, NAV_STATE_VERSION] no puede
+    // re-sembrar el stack — degrada a mount fresco con log.
+    if (nav && (typeof nav.v !== "number" || nav.v < NAV_STATE_MIN_VERSION || nav.v > NAV_STATE_VERSION)) {
         console.warn(
             `[elur] nav-state v${nav.v} != runtime v${NAV_STATE_VERSION} — cold mount`,
         );

@@ -4,7 +4,7 @@
 // 3. Retorna el payload de navegacion para hidratacion
 
 import { createRouter, defineRoutes } from "../router";
-import { NAV_STATE_VERSION } from "../router/types";
+import { NAV_STATE_MIN_VERSION, NAV_STATE_VERSION } from "../router/types";
 import type { RouteRecord, ShellDef } from "../router/types";
 
 export type SSrResolveResult =
@@ -160,9 +160,16 @@ export function parseNavPayload(html: string): SSRNavPayload | null {
     if (!match) return null;
     try {
         const payload = JSON.parse(match[1]) as SSRNavPayload;
-        // V10 — contrato canónico versionado: un payload sin `v` o de
-        // otra versión no es válido para re-sembrar el stack.
-        if (payload.v !== NAV_STATE_VERSION) return null;
+        // V10/ADR-0151 — contrato canónico versionado: un payload sin
+        // `v` o fuera de la ventana [MIN, CURRENT] no es válido para
+        // re-sembrar el stack.
+        if (
+            typeof payload.v !== "number" ||
+            payload.v < NAV_STATE_MIN_VERSION ||
+            payload.v > NAV_STATE_VERSION
+        ) {
+            return null;
+        }
         return payload;
     } catch {
         return null;

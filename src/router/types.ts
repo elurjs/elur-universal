@@ -80,8 +80,17 @@ export type RouteEntry = {
 
 export const NAV_STATE_VERSION = 1;
 
+/**
+ * ADR-0151 — piso de la ventana aceptable: readers aceptan
+ * [NAV_STATE_MIN_VERSION, NAV_STATE_VERSION]; fuera de ella el payload
+ * degrada a mount frío (un HTML cacheado con nav-state de otra build no
+ * puede re-sembrar el stack). Campos aditivos no bumpan v; el bump es
+ * ruptura y MIN sube a la última versión ilegible + 1.
+ */
+export const NAV_STATE_MIN_VERSION = 1;
+
 export type NavStatePayload = {
-    v: number;                                      // == NAV_STATE_VERSION
+    v: number;                                      // ventana [MIN..NAV_STATE_VERSION]
     url: string;                                    // URL resuelta post-redirects
     stack: Array<{
         entryId: string;
