@@ -1,0 +1,60 @@
+{
+  "generated": "2026-10-07",
+  "note": "generado por cli/gen-doc-data.mjs — fuente de los bloques docgen del documento maestro (check-doc-sync.mjs). No editar a mano.",
+  "versions": {
+    "IR_VERSION": 10,
+    "DL_ABI_VERSION": 10,
+    "NATIVE_ABI_VERSION": 7,
+    "NAV_STATE_VERSION": 1,
+    "NAV_STATE_MIN_VERSION": 1,
+    "STATE_SNAPSHOT_VERSION": 1,
+    "STATE_SNAPSHOT_MIN_VERSION": 1,
+    "EVENT_CONTRACT_VERSION": 3,
+    "SEMANTICS_VERSION": 3,
+    "HBC": 99,
+    "hermesPin": "260318099.0.2"
+  },
+  "android": {
+    "compileSdk": 36,
+    "minSdk": 24,
+    "targetSdk": 36,
+    "apiGuards": [
+      23,
+      29
+    ]
+  },
+  "counts": {
+    "wireOps": 24,
+    "semanticKeys": 18,
+    "propsCapability": 43,
+    "eventsCapability": 15,
+    "universalEvents": 14,
+    "unitFiles": 93,
+    "unitTests": 904,
+    "parityLanes": 39,
+    "stressLanes": 1,
+    "wireCorpusCases": 12,
+    "layoutCorpusCases": 31,
+    "layoutCorpusWebCases": 4,
+    "adrs": {
+      "min": 13,
+      "max": 154,
+      "count": 142
+    }
+  },
+  "divergences": {
+    "total": 28,
+    "geo": 6,
+    "capability": 18,
+    "structural": 4,
+    "normativa": 6,
+    "aproximacion": 22,
+    "bug-aceptado": 0,
+    "budget": {
+      "normativa": null,
+      "aproximacion": 23,
+      "bug-aceptado": 0
+    }
+  },
+  "unitTestsMeasured": "2026-10-07"
+}

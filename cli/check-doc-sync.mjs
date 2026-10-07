@@ -1,0 +1,146 @@
+#!/usr/bin/env bun
+// cli/check-doc-sync.mjs — gate doc↔código (ADR-0153): los números del
+// documento maestro y de docs/*.md dejan de copiarse a mano. Dos
+// mecanismos:
+//
+//   1. Bloques docgen — `<!-- docgen:NOMBRE -->` … `<!-- /docgen:NOMBRE -->`
+//      en los .md; su contenido se REGENERA desde docs/doc-data.json
+//      (cli/gen-doc-data.mjs). `--check` falla si difieren; `--write`
+//      los reinyecta.
+//   2. Guard inline — `<CONST> <n>` en prosa (SEMANTICS_VERSION 3, HBC
+//      99, DL_ABI_VERSION 10…) debe igualar el valor vigente. Escape:
+//      `<!-- docgen:skip -->` al final de la línea (referencias
+//      históricas legítimas, p.ej. "NATIVE_ABI 6 (ADR-0105)").
+//
+// Fichas por contrato (etiqueta/decisión) viven en CONTRACT_META abajo —
+// un contrato nuevo sin ficha rompe el gate y fuerza documentarlo.
+//
+// Uso: bun cli/check-doc-sync.mjs [--check|--write] [--doc-dir <v5-src>]
+
+import { readdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { join, dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const args = process.argv.slice(2);
+const WRITE = args.includes("--write");
+const docDir = resolve(root, args.includes("--doc-dir")
+    ? args[args.indexOf("--doc-dir") + 1] : "../v5-src");
+const data = JSON.parse(
+    readFileSync(join(root, "docs/doc-data.json"), "utf8"));
+
+const V = data.versions;
+const C = data.counts;
+const D = data.divergences;
+
+// Ficha editorial por contrato: el número lo pone el gate, la decisión
+// es curada (un contrato nuevo sin ficha aquí = drift → fail).
+const CONTRACT_META = [
+    ["IR", "IR_VERSION", "src/ir/schema.ts", "ADR-0127 (herencia de estilos de texto en el reconciler)"],
+    ["Display List ABI", "DL_ABI_VERSION", "src/transport/format.ts", "ADR-0120 (pipeline en unidades lógicas + PointScaleFactor)"],
+    ["Módulos nativos ABI", "NATIVE_ABI_VERSION", "src/native/manifest.ts", "ADR-0113 (CESM `cas`/`wait`/`notify`/`buffer`/struct)"],
+    ["Estado de navegación", "NAV_STATE_VERSION", "src/router/types.ts", "ADR-0012"],
+    ["Snapshot de estado app", "STATE_SNAPSHOT_VERSION", "src/app/state.ts", "Restauración de proceso"],
+    ["Envelope de eventos", "EVENT_CONTRACT_VERSION", "src/events.ts", "ADR-0152 (evento `action` a11y)"],
+    ["Vocabulario semántico", "SEMANTICS_VERSION", "src/ir/semantics.ts", "ADR-0152 (expanded/invalid/required/valueMin-Max-Now-Text/actions/mixed)"],
+    ["Bytecode Hermes", "HBC", "hermesc pin `latest-v1`; runtime `hermes-android@260318099.0.2`", "ADR-0016"],
+];
+
+const A = data.android;
+const BLOCKS = {
+    /** Tabla de contratos 5 columnas (v5-src part1 §3). */
+    contracts: () => CONTRACT_META.map(([label, key, file, adr]) =>
+        `| ${label} | \`${key}\` | ${key === "HBC" ? V.HBC : V[key]} | ${file.startsWith("src/") || file.startsWith("cli/") ? `\`${file}\`` : file} | ${adr} |`).join("\n"),
+    /** Tabla de contratos 4 columnas (docs/ESTADO.md). */
+    "contracts-estado": () => CONTRACT_META.map(([label, key, file, adr]) =>
+        `| ${label} | ${key === "HBC" ? `HBC ${V.HBC}` : V[key]} | \`${key === "HBC" ? "cli/gen-hbc.mjs" : file}\` | ${adr} |`).join("\n"),
+    /** Línea de divergencias con desglose por clase. */
+    divergences: () =>
+        `${D.total} divergencias: ${D.normativa} normativas, ${D.aproximacion} aproximaciones, ${D["bug-aceptado"]} bugs aceptados (fuentes: ${D.geo} geométricas + ${D.capability} capability + ${D.structural} structural)`,
+    /** Celda de conteo unit (tests/unit) — formato "N archivos, M tests". */
+    "test-counts": () =>
+        `**${C.unitFiles} archivos${C.unitTests ? `, ${C.unitTests} tests` : ""}**`,
+    /** Rango de ADRs formales para el apéndice C. */
+    "adr-range": () =>
+        `los textos formales van de ${String(C.adrs.min).padStart(4, "0")} a ${String(C.adrs.max).padStart(4, "0")} (${C.adrs.count} ADRs)`,
+    /** Matriz de API Android — deriva de build.gradle.kts + guards. */
+    "api-matrix": () =>
+        `| compileSdk | ${A.compileSdk} |\n| targetSdk | ${A.targetSdk} |\n| minSdk | ${A.minSdk} |\n| Guards de API en renderer | ${A.apiGuards.map((g) => `API ${g}+`).join(", ") || "—"} |`,
+    /** Claves del vocabulario semántico vigente. */
+    "semantic-keys": () =>
+        `v${V.SEMANTICS_VERSION} · ${C.semanticKeys} claves en \`SEMANTIC_PROPS\``,
+    /** Vocabulario de eventos vigente. */
+    "events-vocab": () =>
+        `v${V.EVENT_CONTRACT_VERSION} · ${C.universalEvents} eventos universales`,
+};
+
+// ── escaneo de bloques ────────────────────────────────────────────────
+// El separador tras el marcador puede ser `\n` (bloque suelto) o nada
+// (bloque inline dentro de una celda de tabla — markdown exige una
+// línea). --write preserva el estilo original.
+const BLOCK_RE = /<!--\s*docgen:([\w-]+)\s*-->(\n?)([\s\S]*?)<!--\s*\/docgen:\1\s*-->/g;
+const targets = [
+    ...(existsSync(docDir)
+        ? readdirSync(docDir).filter((f) => f.endsWith(".md")).map((f) => join(docDir, f))
+        : []),
+    join(root, "docs/ESTADO.md"),
+    join(root, "docs/IMPLEMENTACION-NATIVA-v5.md"),
+    join(root, "docs/PENDIENTES.md"),
+].filter(existsSync);
+
+const errors = [];
+for (const file of targets) {
+    let src = readFileSync(file, "utf8");
+    let touched = false;
+    src = src.replace(BLOCK_RE, (all, name, nl, body) => {
+        const gen = BLOCKS[name];
+        if (!gen) {
+            errors.push(`${file}: bloque docgen desconocido '${name}'`);
+            return all;
+        }
+        const want = gen().trim();
+        if (body.trim() === want) return all;
+        if (!WRITE) {
+            errors.push(`${file}: bloque '${name}' desincronizado — \`bun cli/check-doc-sync.mjs --write\``);
+            return all;
+        }
+        touched = true;
+        return nl === "\n"
+            ? `<!-- docgen:${name} -->\n${want}\n<!-- /docgen:${name} -->`
+            : `<!-- docgen:${name} -->${want}<!-- /docgen:${name} -->`;
+    });
+    if (touched) writeFileSync(file, src);
+}
+
+// ── guard inline de versiones ─────────────────────────────────────────
+// `<CONST> <n>` o `<CONST>=<n>` con n ≠ vigente, fuera de bloques
+// docgen, sin flecha de transición (2→3) y sin <!-- docgen:skip -->.
+const GUARD = ["IR_VERSION", "DL_ABI_VERSION", "NATIVE_ABI_VERSION",
+    "NAV_STATE_VERSION", "STATE_SNAPSHOT_VERSION",
+    "EVENT_CONTRACT_VERSION", "SEMANTICS_VERSION"];
+for (const file of targets) {
+    const lines = readFileSync(file, "utf8").split("\n");
+    let inBlock = false;
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (/<!--\s*docgen:[\w-]+/.test(line)) inBlock = true;
+        if (/<!--\s*\/docgen:/.test(line)) { inBlock = false; continue; }
+        if (inBlock || line.includes("docgen:skip")) continue;
+        for (const k of GUARD) {
+            const re = new RegExp(`\\b${k}\\s*=?\\s*(\\d+)`);
+            const m = line.match(re);
+            if (m && Number(m[1]) !== V[k] && !/[→>]|era |antes|de v?\d|bump|\d+→/.test(line)) {
+                errors.push(`${file}:${i + 1}: '${k} ${m[1]}' ≠ vigente ${V[k]} ` +
+                    `(histórico → añade \`<!-- docgen:skip -->\` a la línea)`);
+            }
+        }
+    }
+}
+
+if (errors.length) {
+    for (const e of errors) console.error(`  ✗ ${e}`);
+    console.error(`[doc-sync] ${errors.length} drift(s)`);
+    process.exit(1);
+}
+console.log(`[doc-sync] ${WRITE ? "bloques reinyectados" : "OK"} — ` +
+    `${targets.length} archivos, ${Object.keys(BLOCKS).length} tipos de bloque`);
