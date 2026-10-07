@@ -26,6 +26,7 @@ import { createDisplayListBatcher } from "./batcher";
 import { applyStateStyles, injectBaseCss } from "./base-css";
 import {
     setSystemColorScheme,
+    systemColorScheme,
     setThemeCookieSink,
     setThemeCookieSource,
 } from "../../style/theme";
@@ -154,6 +155,45 @@ export function renderIR(options: RenderOptions) {
  * router) y las aplica al DOM via batcher. `handlers` es un registry
  * compartido — el host puede mergear handlers de nuevas pantallas después.
  */
+/**
+ * Ambiente web del tema (ADR-0132/0141): matchMedia → signal de esquema
+ * del SO + sink/source de cookie para createTheme({cookie}). Lo llama
+ * tanto `createWebApplier` como la hidratación — el path SSR+hydrate no
+ * pasa por createWebApplier y sin esta llamada el esquema del SO jamás
+ * se leía (carril `dark` de la matriz de paridad lo expuso).
+ */
+export function installWebThemeEnvironment(doc: Document): void {
+    // data-elur-scheme = esquema RESUELTO (lo escribe el SSR para el CSS
+    // anti-flash). Con elección explícita (cookie no nula) el override
+    // manda; con "system" sigue al SO. Sin esta escritura el attr queda
+    // congelado en lo que el SSR pintó.
+    let override: "light" | "dark" | null = null;
+    const syncAttr = () => doc.documentElement.setAttribute(
+        "data-elur-scheme", override ?? systemColorScheme.value);
+    const mq = doc.defaultView
+        ?.matchMedia?.("(prefers-color-scheme: dark)");
+    if (mq) {
+        setSystemColorScheme(mq.matches ? "dark" : "light");
+        syncAttr();
+        mq.addEventListener?.("change", (e: MediaQueryListEvent) => {
+            setSystemColorScheme(e.matches ? "dark" : "light");
+            syncAttr();
+        });
+    }
+    setThemeCookieSink((name, schemeV) => {
+        override = schemeV;
+        syncAttr();
+        doc.cookie = schemeV === null
+            ? `${name}=; Path=/; Max-Age=0; SameSite=Lax`
+            : `${name}=${schemeV}; Path=/; Max-Age=31536000; SameSite=Lax`;
+    });
+    setThemeCookieSource((name) => {
+        const m = doc.cookie.match(
+            new RegExp(`(?:^|;\\s*)${name}=(light|dark)(?:;|$)`));
+        return m ? (m[1] as "light" | "dark") : null;
+    });
+}
+
 export function createWebApplier(
     container: HTMLElement,
     handlers: Record<string, (e?: unknown) => void>,
@@ -162,30 +202,7 @@ export function createWebApplier(
     const listeners: ListenerRegistry = new Map();
     injectBaseCss(container.ownerDocument);
     container.setAttribute("data-elur-root", "");
-    // ADR-0132: esquema del SO → signal compartido (createTheme "system").
-    const mq = container.ownerDocument?.defaultView
-        ?.matchMedia?.("(prefers-color-scheme: dark)");
-    if (mq) {
-        setSystemColorScheme(mq.matches ? "dark" : "light");
-        mq.addEventListener?.("change", (e: MediaQueryListEvent) =>
-            setSystemColorScheme(e.matches ? "dark" : "light"));
-    }
-    // ADR-0141: sink+source de cookie para createTheme({cookie}) — el
-    // esquema resuelto viaja al SSR de la siguiente navegación y siembra
-    // el initial de la hidratación (misma pintada, sin flash).
-    {
-        const doc = container.ownerDocument;
-        setThemeCookieSink((name, schemeV) => {
-            doc.cookie = schemeV === null
-                ? `${name}=; Path=/; Max-Age=0; SameSite=Lax`
-                : `${name}=${schemeV}; Path=/; Max-Age=31536000; SameSite=Lax`;
-        });
-        setThemeCookieSource((name) => {
-            const m = doc.cookie.match(
-                new RegExp(`(?:^|;\\s*)${name}=(light|dark)(?:;|$)`));
-            return m ? (m[1] as "light" | "dark") : null;
-        });
-    }
+    installWebThemeEnvironment(container.ownerDocument);
     const ctx: DomApplyCtx = { elementMap, handlers: handlers as Record<string, (e?: unknown) => void>, container, listeners };
     const batcher = createDisplayListBatcher((op) => applyDomOp(op, ctx));
     return {

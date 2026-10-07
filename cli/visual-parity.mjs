@@ -15,15 +15,33 @@
 //       [--shots out/] [--serial <adb-id>] [--web-only] \
 //       [--golden file.json | --write-golden file.json]
 //
+//   bun cli/visual-parity.mjs --url … --matrix [--golden-dir tests/golden] \
+//       [--perceptual] [--serial <adb-id>]
+//
 // Salida: tabla de divergencias + ids ausentes en cada lado; exit 1 si
 // alguna diferencia supera la tolerancia. Con --shots guarda capturas
 // lado a lado (web.png / android.png). --web-only + --golden compara los
 // rects web contra una baseline commiteada (CI por PR); --write-golden
 // la regenera tras un cambio visual intencional.
+//
+// --matrix (ADR-0154): la paridad deja de ser un punto — corre la misma
+// comparación sobre los ejes ambientales del MATRIX de abajo (viewports
+// 320/390/768, dark, RTL, fontScale). Cada eje se aplica en ambos lados
+// cuando existe equivalente (web: viewport/colorScheme/dir; Android:
+// wm density / uimode night / force_rtl / system font_scale). Los ejes
+// sin equivalente web (fontScale — CSS no tiene) corren Android-only y
+// se validan como respuesta del host, no como paridad: el gate es que
+// el layout REACCIONE (una app que ignora fontScale es un bug a11y).
+// --golden-dir emite/verifica golden-<lane>.json por carril (CI).
+// --perceptual añade diff de píxeles web.png↔android.png normalizado a
+// tamaño lógico (métrica informativa — el gate sigue siendo geométrico).
+// --screens /,/ruta/… repite cada carril en varias pantallas: web navega
+// a `new URL(screen, --url)`; Android arranca por deeplink VIEW
+// `elur://app<screen>` (los extras appAsset/trace/now viajan igual).
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => {
@@ -56,6 +74,36 @@ const webOnly = flag("web-only");
 const goldenPath = opt("golden", null);
 const writeGolden = opt("write-golden", null);
 const settleMs = Number(opt("settle", "2500"));
+const matrix = flag("matrix");
+const goldenDir = opt("golden-dir", null);
+const perceptual = flag("perceptual");
+// Pantallas extra: rutas de la app — web las resuelve sobre --url,
+// Android las abre por deeplink `elur://app<ruta>` (VIEW intent, los
+// extras appAsset/trace/now se leen en onCreate igual). Sin --screens
+// corre la pantalla inicial sola.
+const screens = (opt("screens", "") || "").split(",").map((s) => s.trim()).filter(Boolean);
+const screenTag = (s) => {
+    if (!s) return "home";
+    const t = s.replace(/\W+/g, "-").replace(/^-|-$/g, "");
+    return t || "home";
+};
+// Presupuesto de diff perceptual (% de píxeles que difieren >umbral).
+// Off por defecto (métrica informativa); --perceptual-tol la convierte
+// en gate.
+const perceptualTol = opt("perceptual-tol", null);
+
+// Carriles de la matriz (ADR-0154). `axes:"android"` = eje sin
+// equivalente web — el carril verifica la respuesta del host contra su
+// propia baseline, no la paridad web↔android.
+const MATRIX = [
+    { name: "vp-320x640", viewport: [320, 640] },
+    { name: "vp-390x844", viewport: [390, 844] },
+    { name: "vp-768x1024", viewport: [768, 1024] },
+    { name: "dark", dark: true },
+    { name: "rtl", rtl: true },
+    { name: "font-1.3", fontScale: 1.3, axes: "android" },
+    { name: "font-2.0", fontScale: 2.0, axes: "android" },
+];
 
 if (!url) {
     console.error("uso: visual-parity.mjs --url <http://…> [--asset elurApp.js] [--now ms] [--tol 1] [--shots dir]");
@@ -64,22 +112,44 @@ if (!url) {
 
 const adb = (a) => {
     const cmd = ["adb", ...(serial ? ["-s", serial] : []), ...a];
-    const r = spawnSync(cmd[0], cmd.slice(1), { encoding: "utf8", maxBuffer: 64 << 20 });
+    // timeout: `adb logcat`/`am` ESPERAN dispositivo cuando no hay —
+    // sin timeout el runner cuelga en vez de reportar el carril.
+    const r = spawnSync(cmd[0], cmd.slice(1), {
+        encoding: "utf8", maxBuffer: 64 << 20, timeout: 30_000,
+    });
     if (r.error) throw r.error;
     return r.stdout ?? "";
 };
 
+/** ¿Hay un dispositivo adb conectado? (rápido — sin esperar al server) */
+function hasDevice() {
+    const r = spawnSync("adb", [...(serial ? ["-s", serial] : []), "get-state"], {
+        encoding: "utf8", timeout: 10_000,
+    });
+    return (r.stdout ?? "").trim() === "device";
+}
+
 /** Rects web por data-elur-id: [l,t,w,h] CSS-px = unidades lógicas. */
-async function collectWeb() {
+async function collectWeb(lane = {}, screen = null) {
     const { chromium } = await import("@playwright/test");
     const exe = existsSync("/usr/bin/google-chrome") ? "/usr/bin/google-chrome" : undefined;
     const browser = await chromium.launch({ executablePath: exe });
     try {
-        const page = await browser.newPage({ viewport: { width: vw, height: vh } });
-        const u = now !== null
-            ? url + (url.includes("?") ? "&" : "?") + `__now=${now}`
-            : url;
+        const [lw, lh] = lane.viewport ?? [vw, vh];
+        const page = await browser.newPage({
+            viewport: { width: lw, height: lh },
+            ...(lane.dark ? { colorScheme: "dark" } : {}),
+        });
+        let u = screen ? new URL(screen, url).href : url;
+        if (now !== null) u += (u.includes("?") ? "&" : "?") + `__now=${now}`;
         await page.goto(u, { waitUntil: "networkidle" });
+        if (lane.rtl) {
+            // dir=rtl en <html> — los nodos sin prop `direction`
+            // explícita heredan la dirección ambiente, igual que
+            // force_rtl en Android. Post-goto: en addInitScript el
+            // documentElement todavía no existe y queda en no-op.
+            await page.evaluate(() => { document.documentElement.dir = "rtl"; });
+        }
         await page.waitForTimeout(settleMs);
         const rects = await page.evaluate(() => {
             const out = {};
@@ -101,77 +171,101 @@ async function collectWeb() {
             }
             return out;
         });
-        if (shotsDir) await page.screenshot({ path: resolve(shotsDir, "web.png") });
+        if (shotsDir) await page.screenshot({ path: resolve(shotsDir, `web${lane.name ? "-" + lane.name : ""}${screen ? "-" + screenTag(screen) : ""}.png`) });
         return rects;
     } finally {
         await browser.close();
     }
 }
 
+/**
+ * Aplica el ambiente del carril al dispositivo. Devuelve el restore a
+ * ejecutar al terminar el carril. Sin dispositivo lanza — el caller lo
+ * convierte en skip del carril Android.
+ */
+function applyAndroidLane(lane) {
+    const restore = [];
+    if (lane.viewport) {
+        // logicalW = physW · 160 / dpi → dpi para el ancho lógico del
+        // carril conservando el tamaño físico del panel.
+        const size = adb(["shell", "wm", "size"]).match(/(\d+)x(\d+)/);
+        if (!size) throw new Error("wm size no respondió — ¿adb device?");
+        const dpi = Math.round((Number(size[1]) * 160) / lane.viewport[0]);
+        adb(["shell", "wm", "density", String(dpi)]);
+        restore.push(["shell", "wm", "density", "reset"]);
+    }
+    if (lane.dark) {
+        adb(["shell", "cmd", "uimode", "night", "yes"]);
+        restore.push(["shell", "cmd", "uimode", "night", "no"]);
+    }
+    if (lane.rtl) {
+        adb(["shell", "settings", "put", "global", "force_rtl", "1"]);
+        restore.push(["shell", "settings", "put", "global", "force_rtl", "0"]);
+    }
+    if (lane.fontScale) {
+        adb(["shell", "settings", "put", "system", "font_scale", String(lane.fontScale)]);
+        restore.push(["shell", "settings", "put", "system", "font_scale", "1.0"]);
+    }
+    return () => { for (const r of restore) try { adb(r); } catch { } };
+}
+
 /** Rects Android: último bloque `[rect] begin…end` del logcat ElurTrace. */
-function collectAndroid() {
-    // Sesión limpia: los extras trace/now solo se leen en onCreate —
-    // un am start sobre activity viva caería en onNewIntent sin ellos.
-    // `pm clear` borra el estado persistido (kv/tema) — las mediciones
-    // deben correr sobre el estado inicial, no sobre lo que dejó el
-    // usuario en la sesión anterior.
-    adb(["shell", "am", "force-stop", pkg]);
-    try { adb(["shell", "pm", "clear", pkg]); } catch { /* perfil sin permiso — continuar */ }
-    adb(["logcat", "-c"]);
-    // --ez = boolean, --el = long — `-e` pasa strings (default silencioso)
-    // y los cortos -ez/-el mal-parsean en algunos `am` del sistema.
-    const extras = ["--es", "appAsset", asset, "--ez", "trace", "true"];
-    if (now !== null) extras.push("--el", "now", String(now));
-    adb(["shell", "am", "start", "-n", `${pkg}/${activity}`, ...extras]);
-    spawnSync("sleep", [String(Math.max(2, settleMs / 1000))]);
-    const log = adb(["logcat", "-d", "-s", "ElurTrace:I"]);
-    const blocks = [];
-    let cur = null;
-    for (const line of log.split("\n")) {
-        if (line.includes("[rect] begin")) cur = {};
-        else if (cur && line.includes("[rect] end")) { blocks.push(cur); cur = null; }
-        else if (cur) {
-            const m = line.match(/\[rect\] id=(\d+) p=(-?\d+) ([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)/);
-            if (m) cur[m[1]] = {
-                rect: [Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])],
-                parent: m[2] === "-1" ? null : m[2],
-            };
+function collectAndroid(lane = {}, screen = null) {
+    if (!hasDevice()) throw new Error("sin dispositivo adb conectado");
+    const undo = applyAndroidLane(lane);
+    try {
+        // Sesión limpia: los extras trace/now solo se leen en onCreate —
+        // un am start sobre activity viva caería en onNewIntent sin ellos.
+        // `pm clear` borra el estado persistido (kv/tema) — las mediciones
+        // deben correr sobre el estado inicial, no sobre lo que dejó el
+        // usuario en la sesión anterior.
+        adb(["shell", "am", "force-stop", pkg]);
+        try { adb(["shell", "pm", "clear", pkg]); } catch { /* perfil sin permiso — continuar */ }
+        adb(["logcat", "-c"]);
+        // --ez = boolean, --el = long — `-e` pasa strings (default silencioso)
+        // y los cortos -ez/-el mal-parsean en algunos `am` del sistema.
+        const extras = ["--es", "appAsset", asset, "--ez", "trace", "true"];
+        if (now !== null) extras.push("--el", "now", String(now));
+        // Pantalla distinta de la inicial: deeplink VIEW `elur://app<ruta>`
+        // — el host despacha __elur_deeplink → router.push (ADR-0013) y
+        // los extras appAsset/trace/now se leen en onCreate igual que en
+        // el arranque simple.
+        const startArgs = screen
+            ? ["shell", "am", "start", "-a", "android.intent.action.VIEW",
+                "-d", `elur://app${screen}`, "-n", `${pkg}/${activity}`, ...extras]
+            : ["shell", "am", "start", "-n", `${pkg}/${activity}`, ...extras];
+        adb(startArgs);
+        spawnSync("sleep", [String(Math.max(2, settleMs / 1000))]);
+        const log = adb(["logcat", "-d", "-s", "ElurTrace:I"]);
+        const blocks = [];
+        let cur = null;
+        for (const line of log.split("\n")) {
+            if (line.includes("[rect] begin")) cur = {};
+            else if (cur && line.includes("[rect] end")) { blocks.push(cur); cur = null; }
+            else if (cur) {
+                const m = line.match(/\[rect\] id=(\d+) p=(-?\d+) ([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)/);
+                if (m) cur[m[1]] = {
+                    rect: [Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])],
+                    parent: m[2] === "-1" ? null : m[2],
+                };
+            }
         }
+        if (shotsDir) {
+            const png = spawnSync("adb", [...(serial ? ["-s", serial] : []), "exec-out", "screencap", "-p"]);
+            if (png.stdout?.length) writeFileSync(resolve(shotsDir, `android${lane.name ? "-" + lane.name : ""}${screen ? "-" + screenTag(screen) : ""}.png`), png.stdout);
+        }
+        if (!blocks.length) throw new Error("[rect] no apareció en logcat — ¿app arrancada con -e trace true?");
+        return blocks[blocks.length - 1];
+    } finally {
+        undo();
     }
-    if (shotsDir) {
-        const png = spawnSync("adb", [...(serial ? ["-s", serial] : []), "exec-out", "screencap", "-p"]);
-        if (png.stdout?.length) writeFileSync(resolve(shotsDir, "android.png"), png.stdout);
-    }
-    if (!blocks.length) throw new Error("[rect] no apareció en logcat — ¿app arrancada con -e trace true?");
-    return blocks[blocks.length - 1];
 }
 
 if (shotsDir) mkdirSync(shotsDir, { recursive: true });
 
-const web = await collectWeb();
-const droid = webOnly ? null : collectAndroid();
-
-if (writeGolden) {
-    // Baseline web para CI: id → rect+type+parent. Solo tiene sentido con
-    // --now fijado — contenido dinámico rompe la comparación.
-    const flat = {};
-    for (const [id, e] of Object.entries(web)) flat[id] = e;
-    writeFileSync(resolve(writeGolden), JSON.stringify(flat, null, 1) + "\n");
-    console.log(`[parity] golden web → ${writeGolden} (${Object.keys(flat).length} nodos)`);
-    if (webOnly) process.exit(0);
-}
-
-if (webOnly && !goldenPath) {
-    console.log(`[parity] web: ${Object.keys(web).length} rects`);
-    for (const [id, e] of Object.entries(web)) console.log(`  ${id} ${e.type || "-"} ${e.rect}`);
-    process.exit(0);
-}
-
-if (webOnly && goldenPath) {
-    // CI web: misma comparación pero contra la baseline — sin tolerancia
-    // de shaping (mismo Chromium, misma fuente: la geometría debe ser
-    // estable a ±0.5px de redondeo).
-    const golden = JSON.parse(readFileSync(resolve(goldenPath), "utf8"));
+/** Compara rects web contra golden commiteado (modo CI --web-only). */
+function compareGolden(web, goldenFile) {
+    const golden = JSON.parse(readFileSync(resolve(goldenFile), "utf8"));
     const GTOL = Math.min(tol, 0.5);
     let diff = 0, added = 0, gone = 0;
     const rows = [];
@@ -185,65 +279,238 @@ if (webOnly && goldenPath) {
         }
     }
     for (const id of Object.keys(golden)) if (!web[id]) gone++;
-    console.log(`[parity] web↔golden: nodos=${Object.keys(web).length} divergentes=${diff} nuevos=${added} quitados=${gone} tol=±${GTOL}`);
-    for (const r of rows.slice(0, 40)) console.log(r);
-    process.exit(diff || added || gone ? 1 : 0);
+    return { diff, added, gone, rows, nodes: Object.keys(web).length, gtol: GTOL };
 }
 
-// La raíz (sin padre elur en ambos lados) ES el viewport: su alto difiere
-// siempre (barra de estado/áreas nativas del dispositivo) — no es
-// geometría de la app. Nodos flex-fill que tocan el borde inferior
-// absorben ese delta del viewport: su Δh ≈ vpDeltaH es ambiental.
-const webRoot = Object.values(web).find((e) => e.parent === null);
-const droidRoot = Object.values(droid).find((e) => e.parent === null);
-const vpDeltaH = webRoot && droidRoot ? Math.abs(webRoot.rect[3] - droidRoot.rect[3]) : 0;
+/**
+ * Comparación geométrica web↔android de un carril. Devuelve el veredicto
+ * y las filas de divergencia — el caller decide imprimir/gatear.
+ */
+function compareRects(web, droid) {
+    // La raíz (sin padre elur en ambos lados) ES el viewport: su alto
+    // difiere siempre (barra de estado/áreas nativas del dispositivo) —
+    // no es geometría de la app. Nodos flex-fill que tocan el borde
+    // inferior absorben ese delta del viewport: su Δh ≈ vpDeltaH es
+    // ambiental.
+    const webRoot = Object.values(web).find((e) => e.parent === null);
+    const droidRoot = Object.values(droid).find((e) => e.parent === null);
+    const vpDeltaH = webRoot && droidRoot ? Math.abs(webRoot.rect[3] - droidRoot.rect[3]) : 0;
 
-// Hijas por nodo — una fila/compuesto hecha solo de textos hereda el
-// ruido de shaping de sus glifos: el Δw propio se traslada al borde
-// anclado (Δl≈Δw) y a la altura.
-const childrenOf = {};
-for (const [id, e] of Object.entries(web)) {
-    if (e.parent) (childrenOf[e.parent] ??= []).push(e);
+    // Hijas por nodo — una fila/compuesto hecha solo de textos hereda el
+    // ruido de shaping de sus glifos: el Δw propio se traslada al borde
+    // anclado (Δl≈Δw) y a la altura.
+    const childrenOf = {};
+    for (const [id, e] of Object.entries(web)) {
+        if (e.parent) (childrenOf[e.parent] ??= []).push(e);
+    }
+    const TEXTISH = new Set(["text", "span", "button"]);
+    const textOnly = (id) =>
+        (childrenOf[id]?.length ?? 0) > 0 &&
+        childrenOf[id].every((c) => TEXTISH.has(c.type));
+
+    let divergent = 0, missingAndroid = 0, missingWeb = 0, skippedParent = 0, envDelta = 0;
+    const rows = [];
+    for (const [id, e] of Object.entries(web)) {
+        const a = droid[id];
+        if (!a) { missingAndroid++; continue; }
+        // Solo comparo posición si ambos lados cuelgan del MISMO padre elur —
+        // si la jerarquía difiere (wrappers sintéticos en un lado), el delta
+        // sería ruido estructural, no geometría.
+        const sameParent = e.parent === (a.parent === null ? null : String(a.parent));
+        const textish = e.type === "text" || e.type === "span" || textOnly(id);
+        const wTol = textish ? Math.max(tol, textWTol) : tol;
+        const dl = Math.abs(e.rect[0] - a.rect[0]), dt = Math.abs(e.rect[1] - a.rect[1]);
+        const dw = Math.abs(e.rect[2] - a.rect[2]), dh = Math.abs(e.rect[3] - a.rect[3]);
+        // Ancla derecha/centrado: el Δw se traslada al borde — la parte de
+        // Δl ya explicada por Δw es shaping heredado, no error de posición.
+        const dlEff = textish ? Math.max(0, dl - dw) : dl;
+        // Flex-fill ambiental: la diferencia de alto es exactamente la del
+        // viewport — el nodo estira hasta el borde inferior en ambos lados.
+        const envFill = vpDeltaH > 0 && Math.abs(dh - vpDeltaH) <= tol;
+        const posBad = sameParent && (dlEff > tol || dt > tol);
+        const bad = posBad || (dh > tol && !envFill) || dw > wTol;
+        if (!sameParent) skippedParent++;
+        if (envFill) envDelta++;
+        if (bad) {
+            divergent++;
+            rows.push(`  id=${id} ${e.type || "-"} (p:${e.parent}→${a.parent}) web=[${e.rect}] android=[${a.rect.map((v) => v.toFixed(1))}] Δl=${dl.toFixed(1)} Δt=${dt.toFixed(1)} Δw=${dw.toFixed(1)} Δh=${dh.toFixed(1)}`);
+        }
+    }
+    for (const id of Object.keys(droid)) if (!web[id]) missingWeb++;
+    return {
+        divergent, missingAndroid, missingWeb, skippedParent, envDelta,
+        vpDeltaH, rows,
+        web: Object.keys(web).length, android: Object.keys(droid).length,
+    };
 }
-const TEXTISH = new Set(["text", "span", "button"]);
-const textOnly = (id) =>
-    (childrenOf[id]?.length ?? 0) > 0 &&
-    childrenOf[id].every((c) => TEXTISH.has(c.type));
 
-let divergent = 0, missingAndroid = 0, missingWeb = 0, skippedParent = 0, envDelta = 0;
-const rows = [];
-for (const [id, e] of Object.entries(web)) {
-    const a = droid[id];
-    if (!a) { missingAndroid++; continue; }
-    // Solo comparo posición si ambos lados cuelgan del MISMO padre elur —
-    // si la jerarquía difiere (wrappers sintéticos en un lado), el delta
-    // sería ruido estructural, no geometría.
-    const sameParent = e.parent === (a.parent === null ? null : String(a.parent));
-    const textish = e.type === "text" || e.type === "span" || textOnly(id);
-    const wTol = textish ? Math.max(tol, textWTol) : tol;
-    const dl = Math.abs(e.rect[0] - a.rect[0]), dt = Math.abs(e.rect[1] - a.rect[1]);
-    const dw = Math.abs(e.rect[2] - a.rect[2]), dh = Math.abs(e.rect[3] - a.rect[3]);
-    // Ancla derecha/centrado: el Δw se traslada al borde — la parte de Δl
-    // ya explicada por Δw es shaping heredado, no error de posición.
-    const dlEff = textish ? Math.max(0, dl - dw) : dl;
-    // Flex-fill ambiental: la diferencia de alto es exactamente la del
-    // viewport — el nodo estira hasta el borde inferior en ambos lados.
-    const envFill = vpDeltaH > 0 && Math.abs(dh - vpDeltaH) <= tol;
-    const posBad = sameParent && (dlEff > tol || dt > tol);
-    const bad = posBad || (dh > tol && !envFill) || dw > wTol;
-    if (!sameParent) skippedParent++;
-    if (envFill) envDelta++;
-    if (bad) {
-        divergent++;
-        rows.push(`  id=${id} ${e.type || "-"} (p:${e.parent}→${a.parent}) web=[${e.rect}] android=[${a.rect.map((v) => v.toFixed(1))}] Δl=${dl.toFixed(1)} Δt=${dt.toFixed(1)} Δw=${dw.toFixed(1)} Δh=${dh.toFixed(1)}`);
+/**
+ * Diff perceptual web↔android: normaliza la captura física de Android al
+ * tamaño lógico del carril y cuenta píxeles que difieren >40/255 por
+ * canal. Corre dentro de una página Playwright (canvas + ImageData) —
+ * sin deps de PNG en Node. Devuelve {pct, diffPx, total} o null si no
+ * hay ambas capturas.
+ */
+async function perceptualDiff(webPng, androidPng, w, h) {
+    const { chromium } = await import("@playwright/test");
+    const exe = existsSync("/usr/bin/google-chrome") ? "/usr/bin/google-chrome" : undefined;
+    const browser = await chromium.launch({ executablePath: exe });
+    try {
+        const page = await browser.newPage();
+        return await page.evaluate(async ([w64, a64, W, H]) => {
+            const load = (b64) => new Promise((res, rej) => {
+                const img = new Image();
+                img.onload = () => res(img);
+                img.onerror = rej;
+                img.src = "data:image/png;base64," + b64;
+            });
+            const [wi, ai] = await Promise.all([load(w64), load(a64)]);
+            const draw = (img) => {
+                const cv = document.createElement("canvas");
+                cv.width = W; cv.height = H;
+                const cx = cv.getContext("2d");
+                cx.drawImage(img, 0, 0, W, H);
+                return cx.getImageData(0, 0, W, H).data;
+            };
+            const A = draw(wi), B = draw(ai);
+            let diffPx = 0;
+            for (let i = 0; i < A.length; i += 4) {
+                const d = Math.max(
+                    Math.abs(A[i] - B[i]), Math.abs(A[i + 1] - B[i + 1]),
+                    Math.abs(A[i + 2] - B[i + 2]), Math.abs(A[i + 3] - B[i + 3]));
+                if (d > 40) diffPx++;
+            }
+            const total = W * H;
+            return { diffPx, total, pct: (100 * diffPx) / total };
+        }, [webPng.toString("base64"), androidPng.toString("base64"), w, h]);
+    } finally {
+        await browser.close();
     }
 }
-for (const id of Object.keys(droid)) if (!web[id]) missingWeb++;
 
-console.log(`[parity] web=${Object.keys(web).length} android=${Object.keys(droid).length} ` +
-    `comunes=${Object.keys(web).length - missingAndroid} divergentes=${divergent} ` +
-    `padre-distinto=${skippedParent} viewportΔ=${vpDeltaH.toFixed(1)} flex-fill=${envDelta} ` +
-    `solo-web=${missingWeb} solo-android=${missingAndroid} ` +
-    `tol=±${tol} texto(w)=±${textWTol}`);
-for (const r of rows) console.log(r);
-process.exit(divergent ? 1 : 0);
+/** Un carril de la matriz: aplica ambiente, recoge, compara, reporta. */
+async function runLane(lane, screen = null) {
+    const tag = (lane.name ?? "base") + (screen ? `@${screenTag(screen)}` : "");
+    const golden = goldenDir ? join(goldenDir, `golden-${tag}.json`) : null;
+    if (lane.axes === "android") {
+        // Eje sin equivalente web (fontScale): verifica que el host
+        // REACCIONA — baseline = la MISMA app relanzada sin el eje, no
+        // otro carril de la matriz (comparar contra vp-320 daría diffs
+        // de viewport espurios y el gate pasaría en falso).
+        const base = collectAndroid({}, screen);
+        const droid = collectAndroid(lane, screen);
+        let changed = 0;
+        for (const [id, a] of Object.entries(droid)) {
+            const b = base[id];
+            if (b && b.rect.some((v, i) => Math.abs(v - a.rect[i]) > tol)) changed++;
+        }
+        const total = Object.keys(droid).length;
+        console.log(`[parity:${tag}] respuesta host: ${changed}/${total} nodos cambiaron de rect (vs baseline sin eje)`);
+        if (changed === 0) {
+            console.log(`[parity:${tag}] FAIL — el host ignoró el eje (a11y)`);
+            return { lane: tag, fail: 1 };
+        }
+        return { lane: tag, fail: 0 };
+    }
+    const web = await collectWeb(lane, screen);
+    if (webOnly || lane.webOnly) {
+        if (golden && existsSync(golden)) {
+            const g = compareGolden(web, golden);
+            console.log(`[parity:${tag}] web↔golden: nodos=${g.nodes} divergentes=${g.diff} nuevos=${g.added} quitados=${g.gone} tol=±${g.gtol}`);
+            for (const r of g.rows.slice(0, 40)) console.log(r);
+            return { lane: tag, fail: g.diff + g.added + g.gone };
+        }
+        if (golden) {
+            writeFileSync(golden, JSON.stringify(web, null, 1) + "\n");
+            console.log(`[parity:${tag}] golden web → ${golden} (${Object.keys(web).length} nodos)`);
+        } else {
+            console.log(`[parity:${tag}] web: ${Object.keys(web).length} rects`);
+        }
+        return { lane: tag, fail: 0 };
+    }
+    const droid = collectAndroid(lane, screen);
+    const r = compareRects(web, droid);
+    console.log(`[parity:${tag}] web=${r.web} android=${r.android} ` +
+        `comunes=${r.web - r.missingAndroid} divergentes=${r.divergent} ` +
+        `padre-distinto=${r.skippedParent} viewportΔ=${r.vpDeltaH.toFixed(1)} ` +
+        `flex-fill=${r.envDelta} solo-web=${r.missingWeb} ` +
+        `solo-android=${r.missingAndroid} tol=±${tol} texto(w)=±${textWTol}`);
+    for (const row of r.rows) console.log(row);
+    if (perceptual && shotsDir) {
+        const shotTag = (lane.name ? `-${lane.name}` : "") + (screen ? `-${screenTag(screen)}` : "");
+        const wp = resolve(shotsDir, `web${shotTag}.png`);
+        const ap = resolve(shotsDir, `android${shotTag}.png`);
+        if (existsSync(wp) && existsSync(ap) && lane.viewport) {
+            const d = await perceptualDiff(readFileSync(wp), readFileSync(ap), ...lane.viewport);
+            const over = perceptualTol !== null && d.pct > Number(perceptualTol);
+            console.log(`[parity:${tag}] perceptual: ${d.pct.toFixed(2)}% píxeles difieren (>40/255)` +
+                (perceptualTol !== null ? ` tol=${perceptualTol}%${over ? " — SOBRE" : ""}` : ""));
+            if (over) r.divergent++;
+        }
+    }
+    return { lane: tag, fail: r.divergent, droid };
+}
+
+if (matrix) {
+    if (goldenDir) mkdirSync(goldenDir, { recursive: true });
+    if (perceptual && !shotsDir)
+        console.log("[matrix] --perceptual sin --shots: no hay capturas que comparar — ignorado");
+    let fails = 0, skipped = 0, runs = 0;
+    const screenList = screens.length ? screens : [null];
+    for (const lane of MATRIX) {
+        for (const screen of screenList) {
+            try {
+                const r = await runLane(lane, screen);
+                fails += r.fail ?? 0;
+                runs++;
+            } catch (e) {
+                console.log(`[parity:${lane.name}${screen ? `@${screenTag(screen)}` : ""}] SKIP android — ${String(e.message ?? e).split("\n")[0]}`);
+                skipped++;
+            }
+        }
+    }
+    console.log(`[matrix] ${MATRIX.length} carriles × ${screenList.length} pantalla(s) — fails=${fails} skips=${skipped}`);
+    process.exit(fails ? 1 : 0);
+}
+
+const screenList = screens.length ? screens : [null];
+let totalFail = 0;
+for (const screen of screenList) {
+    const web = await collectWeb({}, screen);
+    const droid = webOnly ? null : collectAndroid({}, screen);
+    const stag = screen ? ` pantalla=${screen}` : "";
+
+    if (writeGolden && screenList.length === 1) {
+        // Baseline web para CI: id → rect+type+parent. Solo tiene sentido
+        // con --now fijado — contenido dinámico rompe la comparación.
+        writeFileSync(resolve(writeGolden), JSON.stringify(web, null, 1) + "\n");
+        console.log(`[parity] golden web → ${writeGolden} (${Object.keys(web).length} nodos)`);
+        if (webOnly) process.exit(0);
+    }
+
+    if (webOnly && !goldenPath) {
+        console.log(`[parity]${stag} web: ${Object.keys(web).length} rects`);
+        for (const [id, e] of Object.entries(web)) console.log(`  ${id} ${e.type || "-"} ${e.rect}`);
+        continue;
+    }
+
+    if (webOnly && goldenPath) {
+        // CI web: misma comparación pero contra la baseline — sin
+        // tolerancia de shaping (mismo Chromium, misma fuente).
+        const g = compareGolden(web, goldenPath);
+        console.log(`[parity]${stag} web↔golden: nodos=${g.nodes} divergentes=${g.diff} nuevos=${g.added} quitados=${g.gone} tol=±${g.gtol}`);
+        for (const r of g.rows.slice(0, 40)) console.log(r);
+        totalFail += g.diff + g.added + g.gone;
+        continue;
+    }
+
+    const r = compareRects(web, droid);
+    console.log(`[parity]${stag} web=${r.web} android=${r.android} ` +
+        `comunes=${r.web - r.missingAndroid} divergentes=${r.divergent} ` +
+        `padre-distinto=${r.skippedParent} viewportΔ=${r.vpDeltaH.toFixed(1)} ` +
+        `flex-fill=${r.envDelta} solo-web=${r.missingWeb} ` +
+        `solo-android=${r.missingAndroid} tol=±${tol} texto(w)=±${textWTol}`);
+    for (const row of r.rows) console.log(row);
+    totalFail += r.divergent;
+}
+process.exit(totalFail ? 1 : 0);

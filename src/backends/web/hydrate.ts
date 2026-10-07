@@ -12,7 +12,7 @@
 
 import type { Signal } from "@elurjs/core/signals";
 import { createDisplayListBatcher } from "./batcher";
-import { applyDomOp, attachSwipeBack } from "./index";
+import { applyDomOp, attachSwipeBack, installWebThemeEnvironment } from "./index";
 import type { DomApplyCtx } from "./index";
 import { createScreenHost } from "../../router/screen-host";
 import { createRouter, defineRoutes, resetEntryCounter } from "../../router";
@@ -72,6 +72,10 @@ export async function hydrateUniversal(opts: HydrateOptions): Promise<void> {
     }
     injectBaseCss(document);
     container.setAttribute("data-elur-root", "");
+    // ADR-0132/0141: el path de hidratación no pasa por createWebApplier —
+    // sin esta llamada prefers-color-scheme y la cookie de tema jamás se
+    // leían en páginas SSR (el carril `dark` de la matriz lo expuso).
+    installWebThemeEnvironment(document);
 
     const navEl = document.getElementById("elur-nav-state");
     const dataEl = document.getElementById("elur-data");
