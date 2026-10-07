@@ -515,13 +515,20 @@ sigue abierto:
   contra TextView. No hace falta hardware propio: Mac mini alquilado o
   runner macOS de CI basta para T1–T5 y la paridad geométrica en
   simulador. D1/Tauri es DOM — valida poco.
-- [ ] **Re-medición Hermes vs QuickJS-ng con bytecode**: el ledger
-  compara HBC 99 contra *source* de QuickJS (init 12.09 vs 17.80 ms,
-  eval 60–100×) — qjsc también precompila. Antes de seguir pagando el
-  impuesto (ES5 permanente, TDZ silenciada, pin hermesc/runtime, dos
-  puentes JNI) medir QJS-bytecode vs Hermes en tamaño de APK, RSS,
-  arranque y el stress de 40K nodos. Si Hermes gana, queda justificado
-  con datos; si no, se elimina una familia de riesgos.
+- [x] **Re-medición Hermes vs QuickJS-ng con bytecode** — RESUELTO en
+  host (`cli/measure-engines.mjs`, 2026-10-07, linux-x64, qjs 0.16.2,
+  clone hermes consistente ADR-0072). Resultado mixto, no de eliminación:
+  Hermes sigue ganando en **eval** (init payload 2.6 ms vs 6.6 ms del
+  ejecutable qjsc; stress native-list 37 vs 46 ms ≈ 24 %), pero qjsc
+  gana en **tamaño** (app .qjsc 195 KB vs .hbc 273 KB; módulos 468 vs
+  610 KB ≈ −25 %) y **RSS de proceso** (5.6 MB vs 14.5 MB — caveat:
+  baseline de proceso distinto). Lo que sí quedó medido: el impuesto de
+  parse de QuickJS es real (~80 ms → ~7 ms con bytecode, −91 %) y la
+  fuente ES5 parsea más rápido que la moderna en qjs (53 vs 80 ms).
+  **Decisión pendiente**: adoptar `.qjsc` en el host Android (JS_ReadObject
+  + JS_EvalFunction en el JNI) — medición on-device de APK/RSS/cold-start
+  queda pendiente; si se adopta, la lane qjs podría además soltar el
+  lowering ES5 (qjsc compila ES2020+ directo). Datos en ledger §18.1.
 - [x] **Política de migración de snapshots** — RESUELTO (ADR-0151,
   2026-10-07): ventana `[STATE_SNAPSHOT_MIN_VERSION, CURRENT]` en el
   reader; fuera de ella (v más nueva = downgrade, v < piso = formato

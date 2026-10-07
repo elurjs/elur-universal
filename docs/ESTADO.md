@@ -4,7 +4,12 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-07 (política de migración de snapshots —
+Última actualización: 2026-10-07 (re-medición Hermes vs QuickJS-ng con
+bytecode — `cli/measure-engines.mjs`: el gap de init era parse, no
+engine — bytecode qjsc lo reduce 80→7 ms; Hermes sigue ~2.5× en eval
+payload y ~24 % en stress, qjsc gana tamaño (−25 %) y RSS; adopción de
+`.qjsc` en host Android queda como decisión pendiente).
+Anterior: 2026-10-07 (política de migración de snapshots —
 ADR-0151: ventana `[MIN, CURRENT]` en `loadRestoreSnapshot` +
 `NAV_STATE_MIN_VERSION` en hydrate/parseNavPayload, descarte fuera de
 ventana con log por `console.log`, regla de bumps codificada — aditivo
