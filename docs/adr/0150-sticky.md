@@ -1,6 +1,6 @@
 # ADR-0150 — `sticky`: pin de hijos de scroll-view al borde superior
 
-Estado: implementado — 2026-10-08. Sin cambio de Display List ABI
+Estado: implementado — 2026-10-07. Sin cambio de Display List ABI
 (viaja por `update-props`, precedente `scrollTop`/ADR-0148) ni del
 vocabulario de Yoga — sticky no es una posición de layout: es un
 ajuste visual post-layout, como `transform` (ADR-0038).

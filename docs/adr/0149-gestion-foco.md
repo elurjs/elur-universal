@@ -1,6 +1,6 @@
 # ADR-0149 — Gestión de foco: memoria por entry, restore y foco de accesibilidad
 
-Estado: implementado — 2026-10-08. Sin cambio de Display List ABI ni de
+Estado: implementado — 2026-10-07. Sin cambio de Display List ABI ni de
 `SEMANTICS_VERSION` — `focused`/`focusable` ya viajaban por
 `update-semantics` (ADR-0117); lo nuevo es **gestión** (memoria +
 restore), no vocabulario. `focus` en `NavStackSnapshot` es aditivo

@@ -1,6 +1,6 @@
 # ADR-0148 — Restauración de scroll tras remount (muerte de proceso)
 
-Estado: implementado — 2026-10-08. Sin cambio de Display List ABI
+Estado: implementado — 2026-10-07. Sin cambio de Display List ABI
 (viaja por `update-props`) ni de `STATE_SNAPSHOT_VERSION` — el campo
 `scroll` por entry es aditivo: un snapshot antiguo carece de él (los
 scrolleables montan a 0) y un reader antiguo ignora el campo. Mismo

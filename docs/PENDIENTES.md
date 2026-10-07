@@ -459,7 +459,7 @@ acción, no solo documentación.
   el host actúa estructuralmente; configuración por nodo va por
   `update-props`.
 
-## 10. Grupo A — corrección y completitud (2026-10-08)
+## 10. Grupo A — corrección y completitud (2026-10-07)
 
 Tres ítems de deuda atacados en bloque (prioridad por corrección visible
 → completitud de contrato → medición). Todos cerrados.
@@ -494,3 +494,86 @@ Tres ítems de deuda atacados en bloque (prioridad por corrección visible
   `serve.ts`, `head.ts`, `services.web.ts`), **0 archivos exclusivos
   Android**. Supera el claim 70–80 %: la única superficie no compartida
   es la que no existe en nativo por diseño (HTML head + servidor SSR).
+
+## 11. Deuda de la revisión externa del documento v5.4 (2026-10-07)
+
+Revisión externa del Documento Maestro: veredicto favorable sobre la
+disciplina (contratos que fallan en voz alta, TCK, corpus byte-exacto,
+ledger fechado); la preocupación central: *la evidencia es más estrecha
+que las afirmaciones* y el alcance es enorme para un solo autor. Los
+fixes de documento ya aplicados (focus restoration stale en §4.3/§8.4,
+§4.7 duplicado, "cuatro contratos" en §7.5, claim de react-native-web
+en §20, calificador del 168/168 en §1.4, justificación de la regla de
+traslaciones visuales, numeración de
+listas + ancho de columnas + fecha de creación en `md2docx.py`). Lo que
+sigue abierto:
+
+- [ ] **Spike iOS (mayor valor de la hoja, > Desktop D1)**: una sola
+  implementación nativa no valida la abstracción — las ops 18–23 son
+  forma de RecyclerView, `stateStyle` sigue el orden de
+  `StateListDrawable`, `layoutParams` y `lineHeight` están calibrados
+  contra TextView. No hace falta hardware propio: Mac mini alquilado o
+  runner macOS de CI basta para T1–T5 y la paridad geométrica en
+  simulador. D1/Tauri es DOM — valida poco.
+- [ ] **Re-medición Hermes vs QuickJS-ng con bytecode**: el ledger
+  compara HBC 99 contra *source* de QuickJS (init 12.09 vs 17.80 ms,
+  eval 60–100×) — qjsc también precompila. Antes de seguir pagando el
+  impuesto (ES5 permanente, TDZ silenciada, pin hermesc/runtime, dos
+  puentes JNI) medir QJS-bytecode vs Hermes en tamaño de APK, RSS,
+  arranque y el stress de 40K nodos. Si Hermes gana, queda justificado
+  con datos; si no, se elimina una familia de riesgos.
+- [ ] **Política de migración de snapshots** (gap real, no solo doc):
+  `isSnapshot()` exige `v === STATE_SNAPSHOT_VERSION` → mismatch →
+  `null` → pérdida silenciosa de estado+nav. Es exactamente el caso OTA:
+  la actualización mata el proceso y el restore descarta el snapshot de
+  la versión anterior. Opciones: reader tolerante a campos aditivos,
+  `minRestorableVersion`, o política documentada "drop on upgrade" con
+  log. Igual para `NAV_STATE_VERSION` y `persisted()`. ADR pendiente.
+- [ ] **Gate de permisos en plugin add** (CI): `gen-host-integration`
+  mergea `<uses-permission>` al AndroidManifest de la app sin revisión
+  — un `bun add` puede añadir permisos silenciosamente. Falta: diff de
+  permisos como check obligatorio o archivo `permissions.lock` que el
+  PR deba actualizar explícitamente.
+- [ ] **Matriz de paridad, no punto**: hoy 168/168 = una app, un
+  viewport (390 dp), reloj fijo, tolerancias por clase. Extender:
+  viewports 320/390/768, fontScale 1.3 y 2.0, RTL, modo oscuro y diff
+  perceptual (no solo rects) en 2–3 pantallas.
+- [ ] **`zones.ts` con tabla DST propia envejece mal** (las reglas de
+  zona cambian por ley; ya hubo bug de `lastSundayMs`): generar la tabla
+  desde tzdata en build o delegar la zona en el host.
+- [ ] **Huecos de producción a documentar/cubrir**: matriz de API
+  Android soportada en el documento (minSdk 24 existe en build.gradle
+  pero no está declarado); source maps/símbolos para stacks sobre HBC +
+  debugger JS; reporte de crashes/ANR/errores de bridge en producción
+  (`overflowFailed`, sesión → `closing`); dispositivo de gama baja en
+  la matriz de pruebas (charoite es gama media-alta); arranque en frío
+  ~960 ms con solo ~12 ms de init JS — el costo está fuera del motor:
+  traza de Perfetto + Baseline Profile antes de optimizar más JS.
+- [ ] **Vocabulario semántico insuficiente para formularios reales**:
+  faltan `value`/`range`, `expanded`, `invalid`/`required` y acciones
+  personalizadas — bump de SEMANTICS_VERSION cuando un consumidor lo
+  pida.
+- [ ] **Métrica de % compartido más honesta**: 90.7 % es de una app
+  simple y mide solo archivos Elur — la cifra que importa es cuánto
+  Kotlin/Swift escribe el desarrollador cuando la app deja de ser
+  trivial (contar también el código host por feature).
+- [ ] **Tensión SDUI ↔ rechazo estricto de contratos**: §7.5 rechaza
+  cualquier mismatch — correcto para bundles dentro del APK, pero la
+  Capa 8 (servidor emitiendo IR a clientes de distintas versiones)
+  necesita evolución aditiva + negociación por capabilities. Decisión:
+  política documentada o degradar SDUI/A2UI de "posicionamiento" a
+  "idea". Nota: definir el protocolo sin consumidor contradice la
+  propia regla de congelar especulación — registrar como riesgo, no
+  diseñar aún.
+- [ ] **Gate doc↔código** (el diagnóstico correcto del revisor): hoy
+  los números se copian a mano y hay 4 fuentes de verdad (ESTADO.md,
+  PENDIENTES.md, IMPLEMENTACION-NATIVA, el PDF — el sticky obsoleto lo
+  evidenció). Script que genere las tablas del documento desde el código
+  (contratos, `WIRE_OPS`, `PROPS_CAPABILITY`/`EVENTS_CAPABILITY`,
+  conteos) + check en CI; separar lo normativo (cambia por ADR) del
+  ledger (cambia a diario) — hoy conviven en el mismo PDF y fuerzan un
+  bump v5.x por cada medición.
+- [ ] **Corpus/oráculo para `sticky`** (ADR-0150): tiene unit + paridad
+  pero falta caso en el corpus wire y en el oráculo Chromium, más línea
+  de ledger con fecha/entorno — la prop es dinámica (scroll-driven), el
+  oráculo geométrico puede necesitar un paso de scroll fijado.

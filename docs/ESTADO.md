@@ -4,7 +4,7 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-08 (Grupo A: scroll restoration tras
+Última actualización: 2026-10-07 (Grupo A: scroll restoration tras
 remount — `scroll` aditivo en NavStackSnapshot + tracker `__elur_sct` +
 prop `scrollTop` web/Android (ADR-0148); gestión de foco — `focus`
 aditivo + tracker `__elur_foc` + restore por `update-semantics focused`
