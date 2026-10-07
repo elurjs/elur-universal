@@ -36,9 +36,10 @@ void yogaMarkLeafDirty(int id);
 void yogaSetStyle(int id, const std::string &key, double num,
                   const std::string &str, bool isNum);
 
-// Viewport reportado por Kotlin (px reales). Marca dirty y, si hay
-// cambios pendientes, calcula y emite layout ops directo al renderer.
-void yogaSetViewport(float w, float h, float density);
+// Viewport reportado por Kotlin (px reales) + dirección ambiente
+// (layoutDirection RTL — force_rtl, locale árabe/hebreo). Marca dirty
+// y, si hay cambios pendientes, calcula y emite layout ops directo.
+void yogaSetViewport(float w, float h, float density, bool rtl);
 
 // Si el árbol está dirty y hay viewport: calculateLayout y append de
 // ops `layout` al buffer. Devuelve cuántos ops emitió.

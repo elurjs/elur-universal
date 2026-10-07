@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
     private var currentNativeList = true
     private var currentCesm = true
     private var devMode = false
+    private var forceRtl = false
     private var currentDevSeq: String? = null
     // Token de la sesión que esta activity inició — destroy solo cierra
     // el runtime si sigue siendo la sesión viva (restart fuera de orden:
@@ -191,6 +192,10 @@ class MainActivity : ComponentActivity() {
         // Reloj determinista para la paridad geométrica (docs §3.16) —
         // extra `now` (`-e now <ms>`); clock() lo lee vía debugNow().
         ElurTrace.debugNowMs = intent.getLongExtra("now", -1)
+        // Carril RTL de la matriz de paridad (ADR-0154): extra `rtl`
+        // fuerza layoutDirection en el container — mismo camino que un
+        // locale RTL real (configuration.layoutDirection → Yoga).
+        forceRtl = intent.getBooleanExtra("rtl", false)
         if (dev &&
                         (intent.hasExtra("appAsset") ||
                                 intent.hasExtra("engine") ||
@@ -274,6 +279,7 @@ class MainActivity : ComponentActivity() {
         // — intercepta drag desde el borde izquierdo y lo conduce via
         // renderer (translationX directo, sin JS por move).
         container = ElurShellView(this)
+        if (forceRtl) container.layoutDirection = android.view.View.LAYOUT_DIRECTION_RTL
         setContentView(container)
 
         // androidx.window: viewport inicial eager — computeCurrentWindowMetrics
@@ -284,7 +290,9 @@ class MainActivity : ComponentActivity() {
         bridge!!.jsBridge.setViewport(
                 wm.width().toFloat(),
                 wm.height().toFloat(),
-                resources.displayMetrics.density
+                resources.displayMetrics.density,
+                resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL ||
+                        forceRtl
         )
 
         // Platform views: "web:webview" → WebView real
@@ -449,7 +457,9 @@ class MainActivity : ComponentActivity() {
         bridge!!.jsBridge.setViewport(
                 dm.widthPixels.toFloat(),
                 dm.heightPixels.toFloat(),
-                dm.density
+                dm.density,
+                resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL ||
+                        forceRtl
         )
         // U11: ready/failed real — un eval fallido no queda como "ready"
         // silencioso: se reporta en logcat y la sesión queda degradada
@@ -558,7 +568,10 @@ class MainActivity : ComponentActivity() {
             bridge?.jsBridge?.setViewport(
                     dm.widthPixels.toFloat(),
                     dm.heightPixels.toFloat(),
-                    dm.density
+                    dm.density,
+                    // newConfig ya lleva el layoutDirection nuevo — RTL
+                    // puede llegar aquí por force_rtl sin recreate.
+                    newConfig.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
             )
             // ADR-0132: uiMode llega por configChanges (sin recrear la
             // Activity) → el cambio de tema del SO llega a createTheme.

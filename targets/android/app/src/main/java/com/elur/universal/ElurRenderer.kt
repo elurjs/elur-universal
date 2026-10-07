@@ -485,7 +485,8 @@ class ElurRenderer(
                 bridge.setViewport(
                         w.toFloat(),
                         h.toFloat(),
-                        container.resources.displayMetrics.density
+                        container.resources.displayMetrics.density,
+                        container.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
                 )
             }
         }
@@ -739,6 +740,15 @@ class ElurRenderer(
             h: Float,
             hMode: Int
     ): Long? {
+        // Texto vacío: CSS no genera line-box → 0×0. StaticLayout con ""
+        // produce una línea entera (ascent+descent) — divergencia de
+        // paridad medida por la matriz (ADR-0154). Solo textos puros:
+        // un EditText vacío sí tiene caja real (hint/cursor/línea).
+        if (view !is ElurEditText && view.text.isNullOrBlank()) {
+            val packed0 = packMeasuredSize(0, 0)
+            lastMeasures[id] = packed0
+            return packed0
+        }
         val packed =
                 runCatching {
                             val layout =

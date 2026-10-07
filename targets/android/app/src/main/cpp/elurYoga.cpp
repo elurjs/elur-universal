@@ -45,6 +45,10 @@ jmethodID g_drainMid = nullptr;
 jmethodID g_customMeasureMid = nullptr;
 jmethodID g_customLayoutMid = nullptr;
 float g_vpW = 0, g_vpH = 0, g_density = 1;
+// Dirección ambiente del layout (force_rtl / locale RTL). Los nodos con
+// direction:Inherit la heredan desde el root — ADR-0118, mismo rol que
+// dir=rtl en <html> en web.
+YGDirection g_direction = YGDirectionLTR;
 bool g_dirty = false;
 bool g_hasViewport = false;
 // Hijos text absorbidos por un button (caso label): su nodo queda
@@ -545,8 +549,7 @@ bool yogaMeasureChild(int id, float wPx, float hPx, float out[2]) {
     return false;
   YGNodeRef n = it->second.node;
   YGNodeCalculateLayout(n, wPx / g_density,
-                        hPx >= 0 ? hPx / g_density : YGUndefined,
-                        YGDirectionLTR);
+                        hPx >= 0 ? hPx / g_density : YGUndefined, g_direction);
   out[0] = YGNodeLayoutGetWidth(n) * g_density;
   out[1] = YGNodeLayoutGetHeight(n) * g_density;
   return true;
@@ -926,7 +929,7 @@ jintArray yogaRowLayout(JNIEnv *env, int treeId, float wPx) {
     return nullptr;
   const float wLogical = wPx / g_density;
   YGNodeStyleSetWidth(t->second.root, wLogical);
-  YGNodeCalculateLayout(t->second.root, wLogical, YGUndefined, YGDirectionLTR);
+  YGNodeCalculateLayout(t->second.root, wLogical, YGUndefined, g_direction);
   // [key, l, t, w, h] en px — mismo rounding que applyLayout (ADR-0120).
   jintArray out = env->NewIntArray(t->second.nodes.size() * 5);
   std::vector<jint> buf;
@@ -957,13 +960,16 @@ void yogaRowFree(int treeId) {
   g_rowTrees.erase(t);
 }
 
-void yogaSetViewport(float w, float h, float density) {
+void yogaSetViewport(float w, float h, float density, bool rtl) {
   // ADR-0120: el viewport entra en px físicos; el árbol corre en
   // unidades lógicas (px/density) y PointScaleFactor redondea el
   // resultado al grid de px en el borde absoluto de cada nodo.
   g_density = density > 0 ? density : 1;
   g_vpW = w / g_density;
   g_vpH = h / g_density;
+  // RTL ambiente: el parámetro direction de CalculateLayout resuelve los
+  // nodos con direction:Inherit — el equivalente de dir=rtl en <html>.
+  g_direction = rtl ? YGDirectionRTL : YGDirectionLTR;
   if (g_config)
     YGConfigSetPointScaleFactor(g_config, g_density);
   g_hasViewport = true;
@@ -992,7 +998,7 @@ int yogaLayoutIfDirty(DLBuf &out) {
   if (env && g_deferMid && g_drainMid) {
     for (int round = 0; round < 3; round++) {
       env->CallVoidMethod(g_renderer, g_deferMid, JNI_TRUE);
-      YGNodeCalculateLayout(g_root, g_vpW, g_vpH, YGDirectionLTR);
+      YGNodeCalculateLayout(g_root, g_vpW, g_vpH, g_direction);
       jobject idsObj = env->CallObjectMethod(g_renderer, g_drainMid);
       env->CallVoidMethod(g_renderer, g_deferMid, JNI_FALSE);
       if (env->ExceptionCheck()) {
@@ -1024,9 +1030,9 @@ int yogaLayoutIfDirty(DLBuf &out) {
         needFinal = true;
     }
     if (needFinal)
-      YGNodeCalculateLayout(g_root, g_vpW, g_vpH, YGDirectionLTR);
+      YGNodeCalculateLayout(g_root, g_vpW, g_vpH, g_direction);
   } else {
-    YGNodeCalculateLayout(g_root, g_vpW, g_vpH, YGDirectionLTR);
+    YGNodeCalculateLayout(g_root, g_vpW, g_vpH, g_direction);
   }
   if (attached)
     g_jvm->DetachCurrentThread();
@@ -1089,7 +1095,7 @@ int yogaLayoutIfDirty(DLBuf &out) {
         }
       }
       if (dimsChanged)
-        YGNodeCalculateLayout(g_root, g_vpW, g_vpH, YGDirectionLTR);
+        YGNodeCalculateLayout(g_root, g_vpW, g_vpH, g_direction);
       // Fase B — rects de hijos directos por delegado.
       for (int id : customIds) {
         auto it = g_nodes.find(id);

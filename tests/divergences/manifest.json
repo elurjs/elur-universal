@@ -29,6 +29,18 @@
       "class": "normativa",
       "adr": "ADR-0019",
       "note": "El pipeline renderUniversalBody→createHtmlApplicator→hydrateUniversal produce HTML solo en web; nativo renderiza por Display List→Views (sin WebView en producción, por diseño). El contrato compartido es el de datos (data/dataUrl/loadData), no el markup."
+    },
+    {
+      "id": "button-label-plegado-android",
+      "class": "normativa",
+      "adr": "ADR-0154",
+      "note": "Android mapea button→android.widget.Button y dibuja el label dentro del widget: los hijos text del DL no materializan View ni emiten rect ElurTrace (8 nodos en /ajustes). Web conserva el span hijo con data-elur-id. Divergencia estructural de superficie, no de geometría — el botón y su área coinciden. Medido en la matriz v5.5 (emulador API 35, 2026-10-07)."
+    },
+    {
+      "id": "lista-no-virtual-caja-host",
+      "class": "normativa",
+      "adr": "ADR-0128",
+      "note": "list sin virtual: web emite display:contents (marcador 0×0, filas en flujo del padre — ADR-0128); Android con cap native-list monta ElurListView (owner:auto→host): caja real con hijos viewport-relativos. Misma UI, distinto modelo de coordenadas de la traza — medido /puerto en la matriz v5.5 (emulador API 35)."
     }
   ]
 }

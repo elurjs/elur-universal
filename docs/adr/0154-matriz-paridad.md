@@ -1,7 +1,13 @@
 # ADR-0154 — Matriz de paridad multi-eje (visual-parity --matrix)
 
-Estado: implementado en tooling + carriles web (2026-10-07); carriles
-Android pendientes de dispositivo conectado.
+Estado: implementado y verificado — carriles web (goldens) + carriles
+Android corridos en emulador (2026-10-07, emulator-5554, API 35,
+sdk_gphone64_x86_64, 1080×2400@420dpi). Hallazgos de la primera corrida
+real: dirección ambiente RTL no llegaba a Yoga (→ ADR-0155), texto
+vacío medía línea entera en Android (fix en `tryMeasureTextOffUi`),
+label de `button` plegado en el widget nativo y caja de `list`
+no-virtual (display:contents vs ElurListView) — fichadas en
+`tests/divergences/manifest.json`.
 
 ## Contexto
 
@@ -19,7 +25,7 @@ oscuro y diff perceptual en varias pantallas.
 | --- | --- | --- |
 | `vp-320/390/768` | `viewport` | `wm density` derivado del ancho lógico |
 | `dark` | `emulateMedia(colorScheme)` | `cmd uimode night` |
-| `rtl` | `document.documentElement.dir="rtl"` post-goto* | `settings put global force_rtl` |
+| `rtl` | `document.documentElement.dir="rtl"` post-goto* | `force_rtl_direction` + extra `rtl` (ADR-0155) |
 | `font-1.3/2.0` | **sin equivalente CSS** — carril `axes:"android"` | `settings put system font_scale` |
 
 \* en `addInitScript` el `documentElement` aún no existe — bug real que
@@ -39,7 +45,8 @@ captura física del device al tamaño lógico. Métrica informativa —
 
 **Pantallas** (`--screens /,/ruta`): cada carril corre en varias
 pantallas — web navega a `new URL(screen, --url)`; Android arranca por
-deeplink VIEW `elur://app<screen>` (los extras appAsset/trace/now se
+deeplink VIEW `<scheme>://app<screen>` — el scheme se lee de
+`elur.app.json` (`--config`), no hardcodeado (los extras appAsset/trace/now se
 leen en onCreate igual). Golden por carril×pantalla
 (`golden-<lane>@<screen>.json`).
 
@@ -56,8 +63,13 @@ dispositivo.
   nodos con prop `direction` explícita no heredan — igual que Android.
 - Dark mode verifica estabilidad geométrica (tema = tokens, no rects);
   la diferencia visible la cubre el diff perceptual con device.
-- La verificación web↔android por eje queda pendiente de hardware — el
-  tooling está listo y los goldens web ya son gate.
+- La verificación web↔android por eje corre en emulador/dispositivo —
+  los goldens web siguen siendo el gate de CI sin hardware; los carriles
+  Android son medición con manifiesto de divergencias fichado.
+- La densidad se normaliza en **todos** los carriles al ancho lógico del
+  carril web (el `wm density reset` restauraba a la física, no al
+  override previo — los carriles dark/rtl medían 411dp vs 390px de web,
+  divergencia ambiental espuria).
 - Hallazgo real al activar la matriz: el carril `dark` era no-op — el
   path SSR+hydrate construía su `DomApplyCtx` a mano y nunca cableaba
   `matchMedia`→`systemColorScheme` ni los sink/source de cookie de tema.

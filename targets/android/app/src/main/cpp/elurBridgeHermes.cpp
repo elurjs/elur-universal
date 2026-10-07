@@ -921,8 +921,9 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_elur_universal_ElurBridgeHermes_nativeSetViewport(JNIEnv *env,
                                                            jobject thiz,
                                                            jfloat w, jfloat h,
-                                                           jfloat density) {
-  elur::yogaSetViewport(w, h, density);
+                                                           jfloat density,
+                                                           jboolean rtl) {
+  elur::yogaSetViewport(w, h, density, rtl == JNI_TRUE);
 }
 
 // Re-medida post-apply — ver ElurBridge_nativeMarkLeavesDirty.

@@ -37,7 +37,8 @@
 // tamaño lógico (métrica informativa — el gate sigue siendo geométrico).
 // --screens /,/ruta/… repite cada carril en varias pantallas: web navega
 // a `new URL(screen, --url)`; Android arranca por deeplink VIEW
-// `elur://app<screen>` (los extras appAsset/trace/now viajan igual).
+// `<scheme>://app<screen>` — el scheme se lee de `elur.app.json`
+// (--config) o se fuerza con --scheme.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -59,13 +60,14 @@ const serial = opt("serial", null);
 // El host dev instala con el applicationId del elur.app.json + ".dev" —
 // --config lo deriva y evita lanzar un paquete obsoleto de otra app.
 const cfgPath = opt("config", null);
-const cfgPkg = (() => {
+const cfgJson = (() => {
     if (!cfgPath) return null;
-    try {
-        const id = JSON.parse(readFileSync(cfgPath, "utf8")).applicationId;
-        return id ? `${id}.dev` : null;
-    } catch { return null; }
+    try { return JSON.parse(readFileSync(cfgPath, "utf8")); } catch { return null; }
 })();
+const cfgPkg = cfgJson?.applicationId ? `${cfgJson.applicationId}.dev` : null;
+// Scheme de deeplinks del manifiesto (elur.app.json `scheme`) — el host
+// despacha <scheme>://app/<ruta> → __elur_deeplink → router.push.
+const deepScheme = opt("scheme", cfgJson?.scheme ?? "elur");
 const pkg = opt("package", cfgPkg ?? "com.elur.universal.dev");
 const activity = opt("activity", "com.elur.universal.MainActivity");
 const asset = opt("asset", "elurApp.js");
@@ -185,26 +187,40 @@ async function collectWeb(lane = {}, screen = null) {
  */
 function applyAndroidLane(lane) {
     const restore = [];
-    if (lane.viewport) {
-        // logicalW = physW · 160 / dpi → dpi para el ancho lógico del
-        // carril conservando el tamaño físico del panel.
-        const size = adb(["shell", "wm", "size"]).match(/(\d+)x(\d+)/);
-        if (!size) throw new Error("wm size no respondió — ¿adb device?");
-        const dpi = Math.round((Number(size[1]) * 160) / lane.viewport[0]);
-        adb(["shell", "wm", "density", String(dpi)]);
-        restore.push(["shell", "wm", "density", "reset"]);
-    }
+    // Todos los carriles normalizan densidad al ancho lógico del carril
+    // web (lane.viewport ?? default) — sin esto la comparación mezcla
+    // geometrías: el panel corre a su dpi nativo y la web a vw CSS-px.
+    // Restore: el Override density previo si existía, no `wm density
+    // reset` (que cae a la física y borra un ajuste del usuario).
+    const den = adb(["shell", "wm", "density"]);
+    const prev = den.match(/Override density:\s*(\d+)/) ?? den.match(/Physical density:\s*(\d+)/);
+    const hadOverride = /Override density/.test(den);
+    const size = adb(["shell", "wm", "size"]).match(/(\d+)x(\d+)/);
+    if (!size || !prev) throw new Error("wm size/density no respondió — ¿adb device?");
+    const laneW = (lane.viewport ?? [vw])[0];
+    const dpi = Math.round((Number(size[1]) * 160) / laneW);
+    adb(["shell", "wm", "density", String(dpi)]);
+    restore.push(hadOverride
+        ? ["shell", "wm", "density", String(prev[1])]
+        : ["shell", "wm", "density", "reset"]);
     if (lane.dark) {
+        const was = adb(["shell", "cmd", "uimode", "night"]).trim();
         adb(["shell", "cmd", "uimode", "night", "yes"]);
-        restore.push(["shell", "cmd", "uimode", "night", "no"]);
+        restore.push(["shell", "cmd", "uimode", "night", /yes/.test(was) ? "yes" : "no"]);
     }
     if (lane.rtl) {
-        adb(["shell", "settings", "put", "global", "force_rtl", "1"]);
-        restore.push(["shell", "settings", "put", "global", "force_rtl", "0"]);
+        // force_rtl_direction = dev option real ("Force RTL layout"); en
+        // emuladores ≥35 no propaga a todas las apps — el extra `rtl` del
+        // intent fija container.layoutDirection y ejerce el mismo
+        // camino (layoutDirection → direction Yoga) que un locale RTL.
+        const was = adb(["shell", "settings", "get", "global", "force_rtl_direction"]).trim();
+        adb(["shell", "settings", "put", "global", "force_rtl_direction", "1"]);
+        restore.push(["shell", "settings", "put", "global", "force_rtl_direction", was === "1" ? "1" : "0"]);
     }
     if (lane.fontScale) {
+        const was = adb(["shell", "settings", "get", "system", "font_scale"]).trim();
         adb(["shell", "settings", "put", "system", "font_scale", String(lane.fontScale)]);
-        restore.push(["shell", "settings", "put", "system", "font_scale", "1.0"]);
+        restore.push(["shell", "settings", "put", "system", "font_scale", /^\d/.test(was) ? was : "1.0"]);
     }
     return () => { for (const r of restore) try { adb(r); } catch { } };
 }
@@ -226,29 +242,42 @@ function collectAndroid(lane = {}, screen = null) {
         // y los cortos -ez/-el mal-parsean en algunos `am` del sistema.
         const extras = ["--es", "appAsset", asset, "--ez", "trace", "true"];
         if (now !== null) extras.push("--el", "now", String(now));
-        // Pantalla distinta de la inicial: deeplink VIEW `elur://app<ruta>`
+        if (lane.rtl) extras.push("--ez", "rtl", "true");
+        // Pantalla distinta de la inicial: deeplink VIEW `<scheme>://app<ruta>`
         // — el host despacha __elur_deeplink → router.push (ADR-0013) y
         // los extras appAsset/trace/now se leen en onCreate igual que en
         // el arranque simple.
         const startArgs = screen
             ? ["shell", "am", "start", "-a", "android.intent.action.VIEW",
-                "-d", `elur://app${screen}`, "-n", `${pkg}/${activity}`, ...extras]
+                "-d", `${deepScheme}://app${screen}`, "-n", `${pkg}/${activity}`, ...extras]
             : ["shell", "am", "start", "-n", `${pkg}/${activity}`, ...extras];
         adb(startArgs);
         spawnSync("sleep", [String(Math.max(2, settleMs / 1000))]);
-        const log = adb(["logcat", "-d", "-s", "ElurTrace:I"]);
-        const blocks = [];
-        let cur = null;
-        for (const line of log.split("\n")) {
-            if (line.includes("[rect] begin")) cur = {};
-            else if (cur && line.includes("[rect] end")) { blocks.push(cur); cur = null; }
-            else if (cur) {
-                const m = line.match(/\[rect\] id=(\d+) p=(-?\d+) ([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)/);
-                if (m) cur[m[1]] = {
-                    rect: [Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])],
-                    parent: m[2] === "-1" ? null : m[2],
-                };
+        const dump = () => {
+            const log = adb(["logcat", "-d", "-s", "ElurTrace:I"]);
+            const blocks = [];
+            let cur = null;
+            for (const line of log.split("\n")) {
+                if (line.includes("[rect] begin")) cur = {};
+                else if (cur && line.includes("[rect] end")) { blocks.push(cur); cur = null; }
+                else if (cur) {
+                    const m = line.match(/\[rect\] id=(\d+) p=(-?\d+) ([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)/);
+                    if (m) cur[m[1]] = {
+                        rect: [Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])],
+                        parent: m[2] === "-1" ? null : m[2],
+                    };
+                }
             }
+            return blocks;
+        };
+        // El último bloque puede ser un frame parcial (shell sin hijos)
+        // si el montaje JS llegó tras el cambio de densidad/config — se
+        // relee el logcat acumulado hasta ver un bloque "lleno" o agotar
+        // los reintentos. Umbral: una app real emite ≥10 nodos.
+        let blocks = dump();
+        for (let t = 0; t < 3 && (blocks.length === 0 || Object.keys(blocks[blocks.length - 1]).length < 10); t++) {
+            spawnSync("sleep", ["2"]);
+            blocks = dump();
         }
         if (shotsDir) {
             const png = spawnSync("adb", [...(serial ? ["-s", serial] : []), "exec-out", "screencap", "-p"]);
@@ -433,8 +462,8 @@ async function runLane(lane, screen = null) {
     console.log(`[parity:${tag}] web=${r.web} android=${r.android} ` +
         `comunes=${r.web - r.missingAndroid} divergentes=${r.divergent} ` +
         `padre-distinto=${r.skippedParent} viewportΔ=${r.vpDeltaH.toFixed(1)} ` +
-        `flex-fill=${r.envDelta} solo-web=${r.missingWeb} ` +
-        `solo-android=${r.missingAndroid} tol=±${tol} texto(w)=±${textWTol}`);
+        `flex-fill=${r.envDelta} solo-web=${r.missingAndroid} ` +
+        `solo-android=${r.missingWeb} tol=±${tol} texto(w)=±${textWTol}`);
     for (const row of r.rows) console.log(row);
     if (perceptual && shotsDir) {
         const shotTag = (lane.name ? `-${lane.name}` : "") + (screen ? `-${screenTag(screen)}` : "");
@@ -508,8 +537,8 @@ for (const screen of screenList) {
     console.log(`[parity]${stag} web=${r.web} android=${r.android} ` +
         `comunes=${r.web - r.missingAndroid} divergentes=${r.divergent} ` +
         `padre-distinto=${r.skippedParent} viewportΔ=${r.vpDeltaH.toFixed(1)} ` +
-        `flex-fill=${r.envDelta} solo-web=${r.missingWeb} ` +
-        `solo-android=${r.missingAndroid} tol=±${tol} texto(w)=±${textWTol}`);
+        `flex-fill=${r.envDelta} solo-web=${r.missingAndroid} ` +
+        `solo-android=${r.missingWeb} tol=±${tol} texto(w)=±${textWTol}`);
     for (const row of r.rows) console.log(row);
     totalFail += r.divergent;
 }

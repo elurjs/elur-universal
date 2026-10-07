@@ -12,7 +12,7 @@ interface JsBridge {
     fun callHandlerWithStringCoalesced(name: String, value: String, coalesceKey: String = name)
     fun flushPending()
     /** P1-TREE: viewport del container en px reales + density (árbol Yoga en C++). */
-    fun setViewport(w: Float, h: Float, density: Float)
+    fun setViewport(w: Float, h: Float, density: Float, rtl: Boolean)
     /**
      * Re-medida post-apply: el contenido de update-text/update-props aterriza en la View después
      * del layout del batch; sin este aviso la hoja conserva la medida vacía cacheada. Corre en el

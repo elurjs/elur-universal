@@ -894,8 +894,9 @@ Java_com_elur_universal_ElurBridge_nativeFlush(JNIEnv *env, jobject thiz) {
 extern "C" JNIEXPORT void JNICALL
 Java_com_elur_universal_ElurBridge_nativeSetViewport(JNIEnv *env, jobject thiz,
                                                      jfloat w, jfloat h,
-                                                     jfloat density) {
-  elur::yogaSetViewport(w, h, density);
+                                                     jfloat density,
+                                                     jboolean rtl) {
+  elur::yogaSetViewport(w, h, density, rtl == JNI_TRUE);
 }
 
 // Re-medida post-apply: Kotlin aplicó update-text/update-props — las

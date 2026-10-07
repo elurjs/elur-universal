@@ -17,7 +17,7 @@ object ElurBridge : JsBridge {
         private external fun nativeFlushPending()
         private external fun nativeFlush()
         private external fun nativeSetGcEnabled(enabled: Boolean)
-        private external fun nativeSetViewport(w: Float, h: Float, density: Float)
+        private external fun nativeSetViewport(w: Float, h: Float, density: Float, rtl: Boolean)
         private external fun nativeMarkLeavesDirty(ids: IntArray, reqSeq: Int)
         private external fun nativeYogaNodeCount(): Int
         private external fun nativeJsHeapBytes(): Long
@@ -144,8 +144,8 @@ object ElurBridge : JsBridge {
         // del container no basta: un app event-driven no re-emite tras el
         // relayout. Una activity zombie no reporta — sus posts de lifecycle
         // están gated por sessionAlive en MainActivity.
-        override fun setViewport(w: Float, h: Float, density: Float) =
-                JsThread.post { nativeSetViewport(w, h, density) }
+        override fun setViewport(w: Float, h: Float, density: Float, rtl: Boolean) =
+                JsThread.post { nativeSetViewport(w, h, density, rtl) }
 
         override fun requestLeafRemeasure(ids: IntArray, reqSeq: Int) =
                 JsThread.postStamped { gen ->
