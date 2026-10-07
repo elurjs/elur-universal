@@ -212,7 +212,7 @@ reporte nuevo:
   - **inline**: excluido del modelo de cajas — requiere motor de
     texto con line-breaking (Skia/Paragraph o TextLayout), no es
     extensión de Yoga.
-- [x] a11y (ADR-0117, SEMANTICS_VERSION 2): `checked`/`selected`/
+- [x] a11y (ADR-0117, SEMANTICS_VERSION 2) <!-- docgen:skip -->: `checked`/`selected`/
   `disabled`/`hint`/`focused`/`focusable` viajan por update-semantics y
   materializan widget+nodeInfo; foco tolerante al orden de ops. 14/14
   tests jsdom; TCK on-device 28/28 con trazas de materialización.
@@ -546,10 +546,19 @@ sigue abierto:
   — un `bun add` puede añadir permisos silenciosamente. Falta: diff de
   permisos como check obligatorio o archivo `permissions.lock` que el
   PR deba actualizar explícitamente.
-- [ ] **Matriz de paridad, no punto**: hoy 168/168 = una app, un
-  viewport (390 dp), reloj fijo, tolerancias por clase. Extender:
-  viewports 320/390/768, fontScale 1.3 y 2.0, RTL, modo oscuro y diff
-  perceptual (no solo rects) en 2–3 pantallas.
+- [~] **Matriz de paridad, no punto** → ADR-0154 (2026-10-07):
+  `visual-parity.mjs --matrix` corre carriles por eje — viewports
+  320/390/768, `dark` (emulateMedia / `cmd uimode night`), `rtl`
+  (`dir` post-goto en web / `force_rtl` en adb — verificado real: 90
+  nodos espejados), `font-1.3/2.0` como carriles **android-only**
+  (sin equivalente CSS; el gate ahí es respuesta del host, no
+  paridad). Diff perceptual con `--perceptual` (canvas+ImageData
+  dentro de Chromium, sin deps PNG) informativo o gate con
+  `--perceptual-tol`. Goldens por carril en
+  `tests/e2e/golden/matrix/` (web verificado ±0.5px entre corridas).
+  **Pendiente de hardware**: sin device, los carriles Android hacen
+  SKIP explícito (`adb get-state` previo + timeout 30 s) — falta la
+  corrida real web↔android por eje.
 - [x] **`zones.ts` con tabla DST propia envejece mal** — RESUELTO
   (2026-10-07): `cli/gen-zones.mjs` parsea la TZif v2 de
   `/usr/share/zoneinfo` (transiciones reales, no reglas) y extiende con
@@ -559,9 +568,12 @@ sigue abierto:
   reales — la historia pre-regla-actual también es correcta (test:
   NY nov-2006 en estándar, Madrid 1940). `ZONE_RULES_VERSION` bump a 2.
   `bun run gen:zones` regenera; `--check` detecta drift.
-- [ ] **Huecos de producción a documentar/cubrir**: matriz de API
-  Android soportada en el documento (minSdk 24 existe en build.gradle
-  pero no está declarado); source maps/símbolos para stacks sobre HBC +
+- [~] **Huecos de producción a documentar/cubrir**: ~~matriz de API
+  Android soportada en el documento~~ RESUELTO (2026-10-07) — tabla
+  `docgen` en §15.3 generada de `build.gradle.kts` (compileSdk 36 /
+  minSdk 24 / targetSdk 36) con guards detectados en el código
+  (API 23+ breakStrategy, API 29+ PrecomputedText). Queda: source
+  maps/símbolos para stacks sobre HBC +
   debugger JS; reporte de crashes/ANR/errores de bridge en producción
   (`overflowFailed`, sesión → `closing`); dispositivo de gama baja en
   la matriz de pruebas (charoite es gama media-alta); arranque en frío
@@ -580,10 +592,16 @@ sigue abierto:
   (required/valueText) + `actions` web:no (normativa — sin API DOM de
   acciones SR). Tests: +6 unit, parity `semantics.js` 15 asserts,
   TCK T4 actualizado.
-- [ ] **Métrica de % compartido más honesta**: 90.7 % es de una app
-  simple y mide solo archivos Elur — la cifra que importa es cuánto
-  Kotlin/Swift escribe el desarrollador cuando la app deja de ser
-  trivial (contar también el código host por feature).
+- [x] **Métrica de % compartido más honesta** — RESUELTO
+  (2026-10-07): `cli/measure-shared.mjs` ahora cuenta el **host code
+  escrito por el dev** (`*.kt`/`*.java`/`*.swift` propios del example —
+  lo generado por `elur build`/`gen-host-integration` aterriza en
+  `build/`, ya excluido) y desglosa por feature. Resultado honesto de
+  Mareas: 90.7 % de líneas compartidas y
+  **0 líneas de Kotlin/Swift propias** — el framework cubrió el 100 %
+  del host de una app con navegación+i18n+kv; la cifra cambiará cuando
+  una app escriba su primer módulo nativo custom (ese es el uso
+  documentado, no una afirmación universal).
 - [ ] **Tensión SDUI ↔ rechazo estricto de contratos**: §7.5 rechaza
   cualquier mismatch — correcto para bundles dentro del APK, pero la
   Capa 8 (servidor emitiendo IR a clientes de distintas versiones)
@@ -592,15 +610,25 @@ sigue abierto:
   "idea". Nota: definir el protocolo sin consumidor contradice la
   propia regla de congelar especulación — registrar como riesgo, no
   diseñar aún.
-- [ ] **Gate doc↔código** (el diagnóstico correcto del revisor): hoy
-  los números se copian a mano y hay 4 fuentes de verdad (ESTADO.md,
-  PENDIENTES.md, IMPLEMENTACION-NATIVA, el PDF — el sticky obsoleto lo
-  evidenció). Script que genere las tablas del documento desde el código
-  (contratos, `WIRE_OPS`, `PROPS_CAPABILITY`/`EVENTS_CAPABILITY`,
-  conteos) + check en CI; separar lo normativo (cambia por ADR) del
-  ledger (cambia a diario) — hoy conviven en el mismo PDF y fuerzan un
-  bump v5.x por cada medición.
-- [ ] **Corpus/oráculo para `sticky`** (ADR-0150): tiene unit + paridad
-  pero falta caso en el corpus wire y en el oráculo Chromium, más línea
-  de ledger con fecha/entorno — la prop es dinámica (scroll-driven), el
-  oráculo geométrico puede necesitar un paso de scroll fijado.
+- [x] **Gate doc↔código** → ADR-0153 (2026-10-07): `cli/gen-doc-data.mjs`
+  genera `docs/doc-data.json` desde el código (versiones de contrato
+  importadas de `src/`, `WIRE_OPS`, capabilities, conteos, divergencias
+  por clase, matriz de API Android de `build.gradle.kts`);
+  `cli/check-doc-sync.mjs` reinyecta/verifica bloques `<!-- docgen:* -->`
+  en los .md vivos (8 archivos, 8 tipos de bloque) + guard inline que
+  detecta `SEMANTICS_VERSION 2` stale en prosa (cazó 3 referencias —
+  las históricas legítimas quedan con `<!-- docgen:skip -->` visible).
+  `bun run check:doc-sync` es el gate local; el check en CI queda
+  fuera por scope (listo para enchufar). Lo normativo vs ledger sigue
+  conviviendo en el PDF — separación documentada, no eliminada.
+- [x] **Corpus/oráculo para `sticky`** — RESUELTO (2026-10-07): caso
+  `sticky` en el corpus wire (12 casos, 24/24 exactos) y nuevo directorio
+  `tests/layout/corpus-web/` con 4 casos Chromium de paso de scroll
+  fijado (`scrollY` en el caso; el oráculo hace scroll real antes de
+  medir) — pin-threshold 0/antes/24 + clamp al containing block.
+  El oráculo aprendió a materializar `props` a CSS (`position:sticky`,
+  `top`, flexShrink unitless — bug real cazado: `0px` invalidaba la
+  declaración entera). Resultado: 29 ok / 0 fail; `aspect-ratio` quedó
+  realmente aplicado (antes `2px` inválido lo descartaba) →
+  `aspect-ratio-from-width` **convergió** y salió del manifiesto
+  (28 divergencias: 6 normativas, 22 aproximación).

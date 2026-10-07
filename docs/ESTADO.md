@@ -4,7 +4,17 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-07 (vocabulario semántico v3 — ADR-0152:
+Última actualización: 2026-10-07 (cierre del lote §11 resoluble sin
+hardware: matriz de paridad multi-eje `visual-parity --matrix`
+— ADR-0154, carriles vp320/390/768+dark+rtl+fontScale-android-only,
+diff perceptual `--perceptual`, goldens por carril verificados en web;
+corpus/oráculo `sticky` — caso wire nº 12 + `tests/layout/corpus-web/`
+con `scrollY` fijado, 29 ok / 0 fail, `aspect-ratio` convergió;
+gate doc↔código — ADR-0153, `gen-doc-data` + `check-doc-sync` con
+bloques `docgen` y guard inline de versiones; métrica % compartido
+honesta — host-code dev explícito, Mareas: 0 líneas Kotlin propias;
+matriz de API Android generada en §15.3).
+Anterior: 2026-10-07 (vocabulario semántico v3 — ADR-0152:
 `expanded`/`invalid`/`required`/rango `valueMin-Max-Now-Text`/`actions`
 + `checked:"mixed"` por `update-semantics`; evento universal `action`
 nuevo — EVENT_CONTRACT_VERSION 3 — despachado desde
@@ -66,14 +76,16 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
 
 | Contrato | Versión | Archivo | ADR más reciente |
 | --- | --- | --- | --- |
-| IR | 10 | `src/ir/schema.ts` | ADR-0127 (estilos de texto heredados) |
-| Display List ABI | 10 | `src/transport/format.ts` | ADR-0120 (unidades lógicas) |
-| Módulos nativos | 7 | `src/native/manifest.ts` | ADR-0113 (CAS/wait/struct CESM) |
-| NavState | 1 | `src/router/types.ts` | ADR-0075 |
-| State snapshot | 1 | `src/app/state.ts` | ADR-0075 |
-| Event envelope | 3 | `src/events.ts` | ADR-0152 |
-| Semántica (a11y) | 3 | `src/ir/semantics.ts` | ADR-0152 |
-| Hermes bytecode | HBC 99 | `cli/gen-hbc.mjs` | ADR-0016/0072 |
+<!-- docgen:contracts-estado -->
+| IR | 10 | `src/ir/schema.ts` | ADR-0127 (herencia de estilos de texto en el reconciler) |
+| Display List ABI | 10 | `src/transport/format.ts` | ADR-0120 (pipeline en unidades lógicas + PointScaleFactor) |
+| Módulos nativos ABI | 7 | `src/native/manifest.ts` | ADR-0113 (CESM `cas`/`wait`/`notify`/`buffer`/struct) |
+| Estado de navegación | 1 | `src/router/types.ts` | ADR-0012 |
+| Snapshot de estado app | 1 | `src/app/state.ts` | Restauración de proceso |
+| Envelope de eventos | 3 | `src/events.ts` | ADR-0152 (evento `action` a11y) |
+| Vocabulario semántico | 3 | `src/ir/semantics.ts` | ADR-0152 (expanded/invalid/required/valueMin-Max-Now-Text/actions/mixed) |
+| Bytecode Hermes | HBC 99 | `cli/gen-hbc.mjs` | ADR-0016 |
+<!-- /docgen:contracts-estado -->
 
 ## Políticas vigentes (las que mandan)
 
