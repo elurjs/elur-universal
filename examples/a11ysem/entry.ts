@@ -19,5 +19,6 @@ mountApp(ui`
         <button disabled=${true} label="Botón deshabilitado"><text>off</text></button>
         <text hint="Texto de ayuda">hinted</text>
         <text accessible=${false}>Decorativo oculto</text>
+        <text-input focusable=${true} focused=${true} label="Campo enfocado" hint="email" />
     </column>
 `);

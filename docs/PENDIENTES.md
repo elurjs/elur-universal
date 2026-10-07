@@ -456,3 +456,39 @@ acción, no solo documentación.
   bump DL_ABI). Regla op-vs-prop documentada: op dedicada solo cuando
   el host actúa estructuralmente; configuración por nodo va por
   `update-props`.
+
+## 10. Grupo A — corrección y completitud (2026-10-08)
+
+Tres ítems de deuda atacados en bloque (prioridad por corrección visible
+→ completitud de contrato → medición). Todos cerrados.
+
+- [x] **Scroll restoration en listas virtualizadas tras restore** →
+  **ADR-0148**. `NavStackSnapshot.stack[i]` gana `scroll` aditivo
+  ({id de autoría → y lógica}); `RouteEntry.scrollPositions` es a la vez
+  mapa vivo y mapa de restore (la pantalla lo escribe al hacer scroll y
+  lo consume al remontar). Tracker `__elur_sct` por scrolleable nombrado
+  (scroll-view + lista js-mode y host-materializada) — posee el attach
+  `scroll` y reenvía al handler de la app; prop `scrollTop` viaja por
+  `update-props` (web: rAF-retry hasta que el elemento exista y mida;
+  Android: `scrollTo` en `ElurScrollView`, `scrollToPositionWithOffset`
+  en `ElurListView`, unidades lógicas). `repeat()` gana `id` para que
+  las listas sean direccionables. Sin cambio de ABI ni de
+  `STATE_SNAPSHOT_VERSION` (campo aditivo).
+- [x] **a11y — vocabulario completo de focus management** →
+  **ADR-0149**. `focused`/`focusable` ya viajaban (SEMANTICS v2,
+  ADR-0117); lo que faltaba era gestión: `NavStackSnapshot.stack[i]`
+  gana `focus` aditivo (id de autoría del último nodo enfocado);
+  tracker `__elur_foc` por nodo enfocable nombrado (interactivos,
+  `focusable`/`focused` declarado, o handlers `focus`/`blur` de la app);
+  restore por `update-semantics {focused:true}` al remount y
+  `restoreFocus()` del ScreenHost al re-attach en pop-back. En Android
+  `focused:true` ahora mueve también el foco de accesibilidad
+  (`TYPE_VIEW_ACCESSIBILITY_FOCUSED`) — TalkBack anuncia el elemento.
+  Sin bump de `SEMANTICS_VERSION` (el vocabulario no cambió).
+- [x] **Métrica % compartido sobre Mareas** → `cli/measure-shared.mjs`
+  (reproducible: `bun cli/measure-shared.mjs [appDir] [--json]`).
+  Resultado 2026-10-07 (bun 24.3.0): **90.7 % de líneas / 91.4 % de
+  código compartido** — 14 archivos shared, 3 web-only (superficie SSR:
+  `serve.ts`, `head.ts`, `services.web.ts`), **0 archivos exclusivos
+  Android**. Supera el claim 70–80 %: la única superficie no compartida
+  es la que no existe en nativo por diseño (HTML head + servidor SSR).

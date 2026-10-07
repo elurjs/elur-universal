@@ -6,7 +6,9 @@ import type { Signal } from "@elurjs/core/signals";
 /** Versión del contrato IR. Bumpear con cada cambio de schema (ADR).
  *  10 (ADR-0127/0129/0131/0133): herencia de estilos de texto, `flex`
  *  shorthand, `stateStyle`, `EventBinding.payload`, `ShellDef.chrome`.
- *  11 (ADR-0147): prop `spans` — texto enriquecido inline en nodos text. */
+ *  ADR-0147 (`spans`) y ADR-0148 (`scrollTop`) son props aditivas que
+ *  viajan por update-props — sin cambio estructural del wire (precedente
+ *  stateStyle/href): no bumpan la versión. */
 export const IR_VERSION = 10;
 
 export type IRDocument = {
@@ -771,6 +773,17 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     "spans": {
         web: "exact", android: "exact",
         note: "ADR-0147: {start,end,style,href} — web <span>/<a> inline, android SpannableStringBuilder",
+    },
+    // ADR-0148: escritura puntual de la posición de scroll (unidades
+    // lógicas) en scroll-view/list — el reconciler la emite al remontar
+    // un scroller con `id` de autoría que tenía posición persistida.
+    // El backend aplica post-layout (web: rAF hasta que el scrollHeight
+    // lo admita; android: ScrollView.scrollTo / RecyclerView por
+    // posición+offset según rowHeight). El app también puede emitirla
+    // programáticamente; no es un binding reactivo.
+    "scrollTop": {
+        web: "exact", android: "exact",
+        note: "ADR-0148: restore/set puntual del offset vertical (lógicas); android list → posición+offset por rowHeight",
     },
 };
 

@@ -6,9 +6,15 @@
 // estado declarado sobreviven a un force-stop en background.
 //
 // CONTRATO v1 (STATE_SNAPSHOT_VERSION):
-//   { v:1, nav: { stack: [{ url, state? }] }, app? }
+//   { v:1, nav: { stack: [{ url, state?, scroll? }] }, app? }
 // — nav.stack: entries del router en orden parent→top; url concreta
 //   (match.url, post-redirects); state = entry.stateSnapshot de la app.
+// — scroll (ADR-0148, aditivo): {idDeAutoría → y lógica} de los
+//   scrolleables nombrados de la pantalla. Ausente en snapshots
+//   antiguos — los readers toleran el campo en ambos sentidos, por eso
+//   no bumpa STATE_SNAPSHOT_VERSION.
+// — focus (ADR-0149, aditivo): id de autoría del último nodo enfocado
+//   de la pantalla — el remount re-aplica `focused` sobre ese nodo.
 // — app: valor libre de services.state.save() — la app lo declara; el
 //   mount lo devuelve a services.state.restore() al restaurar.
 // — Todo el payload DEBE ser JSON-serializable (cruza callCommand como
@@ -23,7 +29,14 @@ import type { AppStateContract } from "./types";
 export const STATE_SNAPSHOT_VERSION = 1;
 
 export type NavStackSnapshot = {
-    stack: Array<{ url: string; state?: unknown }>;
+    stack: Array<{
+        url: string;
+        state?: unknown;
+        /** ADR-0148 — id de autoría del scrolleable → y lógica. */
+        scroll?: Record<string, number>;
+        /** ADR-0149 — id de autoría del último nodo enfocado. */
+        focus?: string;
+    }>;
 };
 
 export type StateSnapshot = {
@@ -48,10 +61,18 @@ export const stateModuleDef: NativeModuleDef = {
 
 /** Serializa el stack activo — orden parent→top, url concreta por entry. */
 export function snapshotNavStack(router: Router): NavStackSnapshot {
-    const stack: Array<{ url: string; state?: unknown }> = [];
+    const stack: NavStackSnapshot["stack"] = [];
     for (const e of router.stack.value) {
-        const entry: { url: string; state?: unknown } = { url: e.match.url };
+        const entry: NavStackSnapshot["stack"][number] = { url: e.match.url };
         if (e.stateSnapshot !== undefined) entry.state = e.stateSnapshot;
+        // ADR-0148: copia — el mapa vivo del entry sigue mutando con el
+        // scroll del usuario; el snapshot debe quedar congelado.
+        if (e.scrollPositions && Object.keys(e.scrollPositions).length > 0) {
+            entry.scroll = { ...e.scrollPositions };
+        }
+        // ADR-0149: el foco recordado viaja como string (el id de
+        // autoría es la única clave que sobrevive al remount).
+        if (e.focusSlot?.nodeId !== undefined) entry.focus = e.focusSlot.nodeId;
         stack.push(entry);
     }
     return { stack };
@@ -84,6 +105,17 @@ export function restoreNavStack(
     for (const saved of nav.stack) {
         p = p.then((ok) => (ok ? router.push(saved.url) : false)).then((ok) => {
             if (ok && saved.state !== undefined) router.saveState(saved.state);
+            // ADR-0148: el mapa restaurado es también el sink vivo — la
+            // pantalla remontada lee su posición y sigue escribiendo.
+            if (ok && saved.scroll !== undefined) {
+                const top = router.stack.value[router.stack.value.length - 1];
+                if (top) top.scrollPositions = { ...saved.scroll };
+            }
+            // ADR-0149: misma mecánica para el foco recordado.
+            if (ok && saved.focus !== undefined) {
+                const top = router.stack.value[router.stack.value.length - 1];
+                if (top) top.focusSlot = { nodeId: saved.focus };
+            }
             return ok;
         });
     }

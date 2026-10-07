@@ -56,6 +56,8 @@ type ScreenInst = {
             handlers: number;
             effects: number;
         };
+        /** ADR-0149 — re-enfoque tras re-attach (pop-back). */
+        restoreFocus(): void;
     };
     rootId: number;
     /** Nombres de handler que la pantalla aportó al registry compartido —
@@ -323,6 +325,14 @@ export function createScreenHost(opts: {
         // repiten entre pantallas y no pueden colisionar en el map compartido.
         let reconciler;
         try {
+            // ADR-0148: el mapa vivo de scroll del entry — vacío en
+            // mount fresco, sembrado por restoreNavStack tras muerte de
+            // proceso (los scrolleables con `id` lo consumen al montar
+            // y escriben su posición durante la vida de la pantalla).
+            entry.scrollPositions ??= {};
+            // ADR-0149: misma mecánica para el foco recordado — el slot
+            // sembrado es el restore; el tracker lo reescribe en vida.
+            entry.focusSlot ??= {};
             reconciler = createReconciler({
                 ir: uiResult.document,
                 signals: uiResult.signals,
@@ -335,6 +345,8 @@ export function createScreenHost(opts: {
                 nativeList: opts.nativeList,
                 skia: opts.skia,
                 screenRoot: true,
+                scrollPositions: entry.scrollPositions,
+                focusState: entry.focusSlot,
             });
         } catch (e) {
             // Rollback del merge de handlers (el reconciler ya revirtió
@@ -355,9 +367,14 @@ export function createScreenHost(opts: {
     // reales — no el índice de stack (los detached no ocupan posición).
     const attachedIds = new Set<string>();
 
-    function attach(inst: ScreenInst, index: number) {
+    function attach(inst: ScreenInst, index: number, reattached: boolean) {
         attachedIds.add(inst.entry.id);
         emit({ op: "insert-child", parentId: shellId, childId: inst.rootId, index });
+        // ADR-0149: solo en re-attach (pop-back/tab-switch) — la vista
+        // conservada perdió el foco al desmontarse. En mount fresco el
+        // restore ya lo emitió el reconciler (o no había nada que
+        // enfocar) — re-emitir duplicaría el anuncio de TalkBack.
+        if (reattached) inst.reconciler.restoreFocus();
     }
     function detach(inst: ScreenInst) {
         attachedIds.delete(inst.entry.id);
@@ -416,6 +433,9 @@ export function createScreenHost(opts: {
         }
 
         let inst = instances.get(top.id);
+        // ADR-0149: instancia viva = re-attach (la vista conserva nodos
+        // pero perdió el foco al detach) → el attach re-enfoca.
+        const reattached = inst !== undefined;
         if (!inst) {
             let p = inFlight.get(top.id);
             if (!p) {
@@ -457,7 +477,7 @@ export function createScreenHost(opts: {
 
         const prev = topEntry ? instances.get(topEntry.id) : undefined;
         if (prev) detach(prev);           // detach: conserva vista+estado
-        attach(inst, stack.length - 1);   // nueva top visible
+        attach(inst, stack.length - 1, reattached);   // nueva top visible
 
         // ADR-0013: la transición se toma en el punto de emisión — si la
         // sync termina sin op nav (render fallido/top sin cambios) la

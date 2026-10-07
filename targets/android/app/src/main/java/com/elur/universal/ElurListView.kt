@@ -142,6 +142,30 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
         }
     }
 
+    /**
+     * ADR-0148 — restore de scroll: `y` lógica → posición de fila + offset intra-fila. Antes del
+     * primer layout el LayoutManager lo retiene como scroll pendiente y lo aplica al medir. Fuera
+     * de rango se clampea al borde más cercano del dataset actual.
+     */
+    fun scrollToLogical(y: Float) {
+        val lm = recycler.layoutManager as? LinearLayoutManager ?: return
+        if (rowHeightLogical > 0f) {
+            val count = adapter.itemCount
+            if (count == 0) return
+            val pos =
+                    kotlin.math
+                            .floor((y / rowHeightLogical).toDouble())
+                            .toInt()
+                            .coerceIn(0, count - 1)
+            val offsetPx = -((y - pos * rowHeightLogical) * density).toInt()
+            lm.scrollToPositionWithOffset(pos, offsetPx)
+        } else {
+            // Sin rowHeight (lista no virtual): desplazamiento directo.
+            val targetPx = (y * density).toInt()
+            recycler.scrollBy(0, targetPx - recycler.computeVerticalScrollOffset())
+        }
+    }
+
     fun setTemplate(template: JSONObject, rowHeight: Double) {
         rowHeightPx = (rowHeight * density).toInt()
         rowHeightLogical = rowHeight.toFloat()

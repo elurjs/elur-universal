@@ -1131,6 +1131,24 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                     } else if (key === "dir") {
                         // U17/ADR-0071: dir ltr|rtl — atributo HTML nativo.
                         el.setAttribute("dir", String(value));
+                    } else if (key === "scrollTop") {
+                        // ADR-0148 — restore/set puntual de scroll. La
+                        // op puede llegar antes del primer layout
+                        // (scrollHeight=0 clampearía a 0): reintenta por
+                        // rAF hasta que pegue o se agoten los frames
+                        // (contenido genuinamente más corto que la
+                        // posición guardada queda en su tope natural).
+                        const y = Number(value) || 0;
+                        el.scrollTop = y;
+                        if (el.scrollTop !== y) {
+                            let tries = 0;
+                            const retry = () => {
+                                if (el.scrollTop === y || ++tries > 10) return;
+                                el.scrollTop = y;
+                                requestAnimationFrame(retry);
+                            };
+                            requestAnimationFrame(retry);
+                        }
                     } else if (key === "keyboard" && el instanceof HTMLInputElement) {
                         // ADR-0021: intención → type + inputmode
                         const t = { email: "email", number: "number", decimal: "text", phone: "tel", url: "url", password: "password", default: "text" } as Record<string, string>;

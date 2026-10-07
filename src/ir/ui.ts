@@ -611,6 +611,10 @@ type RepeatMeta = {
 };
 
 export function repeat<T>(opts: {
+    /** ADR-0148 — id de autoría del nodo lista: lo usa el restore de
+     *  scroll (el widget host es el scroller en modo `host`). Sin id la
+     *  lista no restaura posición — no hay clave estable tras remount. */
+    id?: string;
     /** Signal o computed — basta con leer `.value`. */
     items: Signal<T[]> | { readonly value: T[] };
     key: (item: T) => string;
@@ -671,6 +675,7 @@ export function repeat<T>(opts: {
         : opts.template as IRNode | undefined;
     const node: IRNode & { __repeat?: RepeatMeta } = {
         type: "list",
+        ...(opts.id ? { id: opts.id } : {}),
         ...(opts.policy ? { renderPolicy: opts.policy } : {}),
         list: {
             items: { kind: "signal", signal: "" },   // se rellena al insertar

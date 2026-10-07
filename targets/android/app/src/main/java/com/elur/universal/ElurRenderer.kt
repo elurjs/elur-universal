@@ -12,6 +12,7 @@ import android.view.MotionEvent
 import android.view.TouchDelegate
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityEvent
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -2276,7 +2277,16 @@ class ElurRenderer(
                         // ADR-0117: requestFocus sobre una view detached es
                         // no-op — post difiere hasta el attach (View.post
                         // encola pre-attach en Android moderno).
-                        view.post { view.requestFocus() }
+                        // ADR-0149: el foco de entrada no mueve el foco de
+                        // accesibilidad — TYPE_VIEW_ACCESSIBILITY_FOCUSED
+                        // pide a TalkBack anunciar la vista (a11y real tras
+                        // pop-back/restore de foco programático).
+                        view.post {
+                            view.requestFocus()
+                            view.sendAccessibilityEvent(
+                                    AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED
+                            )
+                        }
                     } else if (!null_) {
                         view.clearFocus()
                     }
@@ -2354,6 +2364,25 @@ class ElurRenderer(
                 // sobre el texto renderizado (nodos `text` → TextView).
                 // EditText excluido: spans estáticos sobre contenido IME
                 // romperían la composición (ADR-0109).
+                // ADR-0148: `scrollTop` — escritura puntual de la
+                // posición de scroll en unidades lógicas (restore tras
+                // remount). La lista nativa resuelve posición+offset por
+                // rowHeight; el ScrollView aplica post-layout (un
+                // scrollTo antes de medir el contenido clampearía).
+                "scrollTop" -> {
+                    val yLogical =
+                            (value as? Number)?.toDouble()
+                                    ?: value.toString().toDoubleOrNull() ?: 0.0
+                    val lv = nativeLists[id]
+                    if (lv != null) {
+                        lv.scrollToLogical(yLogical.toFloat())
+                    } else {
+                        (view as? android.widget.ScrollView)?.let { sv ->
+                            val d = sv.context.resources.displayMetrics.density
+                            sv.post { sv.scrollTo(sv.scrollX, (yLogical * d).toInt()) }
+                        }
+                    }
+                }
                 "spans" -> {
                     val tv = view as? TextView
                     if (tv != null && tv !is EditText) {

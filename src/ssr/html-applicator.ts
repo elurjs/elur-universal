@@ -240,6 +240,10 @@ export function createHtmlApplicator() {
                         // DOM-free que el reconciler/runtime.
                         if (v == null) n.spans = undefined;
                         else n.spans = validateTextSpans(v);
+                    } else if (k === "scrollTop") {
+                        // ADR-0148: posición de scroll — no es atributo
+                        // serializable (no existe markup equivalente;
+                        // el restore lo aplica el backend post-mount).
                     } else if (k === "label") {
                         // §1.4 accesibilidad: img→alt, resto→aria-label
                         if (n.type === "image") n.attrs["alt"] = String(v);

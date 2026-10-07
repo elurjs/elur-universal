@@ -80,6 +80,16 @@ export interface ReconcilerOptions {
     /** ADR-0123 — cap "skia": `canvas` con renderPolicy:"custom" pinta
      *  por el backend raster Skia. Sin ella degrada a views con warn. */
     skia?: boolean;
+    /** ADR-0148 — mapa vivo del entry: id de autoría del scrolleable →
+     *  `y` lógica. ScreenHost lo provee (RouteEntry.scrollPositions);
+     *  presente, los scroll-view/list con `id` propio se auto-cablean a
+     *  un tracker interno que persiste su posición, y al montar reciben
+     *  la posición restaurada por update-props `scrollTop`. */
+    scrollPositions?: Record<string, number>;
+    /** ADR-0149 — caja del foco del entry: al crear, el `nodeId`
+     *  sembrado es el restore (el reconciler emite `focused` en ese
+     *  nodo y lo consume); en vida es el sink del tracker. */
+    focusState?: { nodeId?: string };
 }
 
 export interface ReconcilerHandle {
@@ -107,6 +117,10 @@ export interface ReconcilerHandle {
     /** Registra un cleanup en el scope raíz — muere con esta instancia
      *  (ScreenCtx.onCleanup lo cablea para effects/recursos de factory). */
     onDispose: (fn: () => void) => void;
+    /** ADR-0149 — re-aplica `focused` al último nodo enfocado recordado
+     *  en sesión (ScreenHost lo llama tras re-attach en pop-back — la
+     *  vista conservada pierde el foco al desmontarse). No-op sin foco. */
+    restoreFocus: () => void;
     /** Contadores de recursos vivos (R1.6) — nodos, listas, worklets,
      *  entradas de idMap, handlers con listeners adjuntos y effects
      *  aproximados activos. */
@@ -252,6 +266,27 @@ interface ReconcilerContext {
      *  `{"key": "<itemKey>"}` — el host lo mergea en `data` del envelope
      *  para que el handler compartido identifique el item bindeado. */
     rowEventPayload: string | undefined;
+    /** ADR-0148 — sink vivo de posiciones (ver ReconcilerOptions). */
+    scrollPositions: Record<string, number> | undefined;
+    /** ADR-0148 — tracker por scroller: feeds de listas virtuales
+     *  descendientes + handler `scroll` de la app a reenviar. El host
+     *  guarda UN handler por (id, evento) — el tracker es ese attach y
+     *  todos los consumidores cuelgan del bucket. */
+    scrollTrack: Map<number, {
+        nodeId: string;
+        feeds: Array<Signal<{ y: number; vh: number; ty?: number }>>;
+        appFn: ((e?: unknown) => void) | undefined;
+    }>;
+    /** ADR-0149 — caja del foco recordado (ver ReconcilerOptions). */
+    focusState: { nodeId?: string } | undefined;
+    /** ADR-0149 — tracker por nodo enfocable nombrado: reenvío al
+     *  handler `focus` de la app. Mismo motivo que scrollTrack. */
+    focusTrack: Map<number, {
+        nodeId: string;
+        appFn: ((e?: unknown) => void) | undefined;
+    }>;
+    /** ADR-0149 — id numérico del último nodo enfocado (solo sesión). */
+    focusedNum: number | undefined;
 }
 
 // Driver de worklets inyectado por animations/ (ADR-0025) — reconciler
@@ -274,6 +309,129 @@ const isWorkletAnimate = (v: unknown): v is { worklet: unknown; timing?: unknown
 /** Scope del nodo — existe siempre tras renderNode (R1.1). */
 function scopeOf(ctx: ReconcilerContext, nodeId: number): Scope {
     return ctx.nodeScope.get(nodeId) ?? ctx.rootScope;
+}
+
+/**
+ * ADR-0148 — tracker de scroll por scroller nombrado: persiste la `y`
+ * lógica en ctx.scrollPositions[nodeId] (snapshot la serializa por
+ * entry), alimenta las señales `feed` de listas virtuales que cuelgan
+ * de él y reenvía el envelope al handler `scroll` de la app. Un solo
+ * attach por (id,"scroll") — el host retiene un único handler.
+ */
+function installScrollTracker(
+    ctx: ReconcilerContext,
+    id: number,
+    nodeId: string,
+    appScroll: { handler: string } | undefined,
+): void {
+    const handlers = ctx.handlers;
+    const positions = ctx.scrollPositions;
+    if (!handlers || !positions) return;
+    const bucket = {
+        nodeId,
+        feeds: [] as Array<Signal<{ y: number; vh: number; ty?: number }>>,
+        appFn: appScroll ? handlers[appScroll.handler] : undefined,
+    };
+    const hname = `__elur_sct:${id}`;
+    handlers[hname] = (e?: unknown) => {
+        const env = (typeof e === "string" ? JSON.parse(e) : e) as
+            { data?: { y?: number; vh?: number; ty?: number } } | undefined;
+        const p = (env && env.data) ??
+            (env as { y?: number; vh?: number; ty?: number } | undefined);
+        const y = p?.y ?? 0;
+        positions[bucket.nodeId] = y;
+        for (const f of bucket.feeds) {
+            f.value = { y, vh: p?.vh ?? 0, ty: p?.ty };
+        }
+        bucket.appFn?.(env);
+    };
+    ctx.emit({
+        op: "attach-event", id, event: "scroll",
+        handler: hname, class: "continuous",
+    });
+    ctx.scrollTrack.set(id, bucket);
+    addDispose(ctx, id, () => {
+        ctx.emit({ op: "detach-event", id, event: "scroll" });
+        delete handlers[hname];
+        ctx.scrollTrack.delete(id);
+    });
+}
+
+/**
+ * ADR-0148 — restore: si el mapa vivo del entry guarda posición para
+ * este scroller se emite `scrollTop` por update-props y la clave se
+ * consume — un recreate posterior parte de 0 hasta el próximo scroll
+ * real (el tracker la reescribirá desde el primer evento).
+ */
+function emitScrollRestore(
+    ctx: ReconcilerContext, id: number, nodeId: string | undefined,
+): void {
+    const positions = ctx.scrollPositions;
+    if (!positions || nodeId === undefined) return;
+    const y = positions[nodeId];
+    if (y === undefined) return;
+    delete positions[nodeId];
+    if (y !== 0) {
+        ctx.emit({ op: "update-props", id, changedProps: { scrollTop: y } });
+    }
+}
+
+/** ADR-0149 — tipos enfocables por defecto en ambas plataformas: el
+ *  tracker solo se instala donde un `focus` real puede dispararse. */
+const FOCUSABLE_TYPES = new Set(["button", "text-input", "switch", "slider"]);
+
+/**
+ * ADR-0149 — memoria del foco por entry: tracker interno sobre el
+ * evento `focus` de nodos con `id` de autoría que pueden recibirlo.
+ * El host retiene un solo handler por (id,"focus") — slot `first` del
+ * par focus/blur de Android — así que el tracker posee el attach y
+ * reenvía el envelope al handler de la app, igual que el de scroll.
+ * El `id` de autoría viaja al snapshot; `focusedNum` guarda el id
+ * numérico para re-enfocar tras detach/attach (pop-back, ADR-0075).
+ */
+function installFocusTracker(
+    ctx: ReconcilerContext,
+    id: number,
+    nodeId: string,
+    appFocus: { handler: string } | undefined,
+): void {
+    const handlers = ctx.handlers;
+    const state = ctx.focusState;
+    if (!handlers || !state) return;
+    const bucket = {
+        nodeId,
+        appFn: appFocus ? handlers[appFocus.handler] : undefined,
+    };
+    const hname = `__elur_foc:${id}`;
+    handlers[hname] = (e?: unknown) => {
+        const env = typeof e === "string" ? JSON.parse(e) : e;
+        state.nodeId = bucket.nodeId;
+        ctx.focusedNum = id;
+        bucket.appFn?.(env);
+    };
+    ctx.emit({ op: "attach-event", id, event: "focus", handler: hname });
+    ctx.focusTrack.set(id, bucket);
+    addDispose(ctx, id, () => {
+        ctx.emit({ op: "detach-event", id, event: "focus" });
+        delete handlers[hname];
+        ctx.focusTrack.delete(id);
+        if (ctx.focusedNum === id) ctx.focusedNum = undefined;
+    });
+}
+
+/**
+ * ADR-0149 — restore del foco persistido: si el slot del entry guarda
+ * este `id` de autoría se emite `focused:true` por update-semantics
+ * (el host mueve foco de entrada + foco a11y) y la clave se consume.
+ */
+function emitFocusRestore(
+    ctx: ReconcilerContext, id: number, nodeId: string | undefined,
+): void {
+    const state = ctx.focusState;
+    if (!state || nodeId === undefined || state.nodeId !== nodeId) return;
+    state.nodeId = undefined;
+    ctx.focusedNum = id;
+    ctx.emit({ op: "update-semantics", id, semantics: { focused: true } });
 }
 
 /** Registra un dispose en el scope del nodo que lo creó (R1.1). */
@@ -985,26 +1143,38 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
             feedSig = signal({ y: 0, vh: 0 });
             const scrollerId = ctx.scrollerStack[ctx.scrollerStack.length - 1];
             if (scrollerId !== undefined && ctx.handlers) {
-                const hname = `__elur_vscroll:${listId}`;
-                const feed = feedSig;
-                ctx.handlers[hname] = (e?: unknown) => {
-                    // El payload llega como envelope {data:{y,vh,ty?}} en
-                    // el carril nativo (ADR-0047) — se tolera el objeto
-                    // crudo para hosts/tests que lo entregan desenvuelto.
-                    const env = (typeof e === "string" ? JSON.parse(e) : e) as
-                        { data?: { y?: number; vh?: number; ty?: number } } | undefined;
-                    const p = (env && env.data) ??
-                        (env as { y?: number; vh?: number; ty?: number } | undefined);
-                    feed.value = { y: p?.y ?? 0, vh: p?.vh ?? 0, ty: p?.ty };
-                };
-                ctx.emit({
-                    op: "attach-event", id: scrollerId,
-                    event: "scroll", handler: hname, class: "continuous",
-                });
-                addDispose(ctx, listId, () => {
-                    ctx.emit({ op: "detach-event", id: scrollerId, event: "scroll" });
-                    if (ctx.handlers) delete ctx.handlers[hname];
-                });
+                const bucket = ctx.scrollTrack.get(scrollerId);
+                if (bucket) {
+                    // ADR-0148: el tracker del scroller ya posee el attach
+                    // "scroll" — la lista solo suscribe su feed al bucket.
+                    const feed = feedSig;
+                    bucket.feeds.push(feed);
+                    addDispose(ctx, listId, () => {
+                        const i = bucket.feeds.indexOf(feed);
+                        if (i >= 0) bucket.feeds.splice(i, 1);
+                    });
+                } else {
+                    const hname = `__elur_vscroll:${listId}`;
+                    const feed = feedSig;
+                    ctx.handlers[hname] = (e?: unknown) => {
+                        // El payload llega como envelope {data:{y,vh,ty?}} en
+                        // el carril nativo (ADR-0047) — se tolera el objeto
+                        // crudo para hosts/tests que lo entregan desenvuelto.
+                        const env = (typeof e === "string" ? JSON.parse(e) : e) as
+                            { data?: { y?: number; vh?: number; ty?: number } } | undefined;
+                        const p = (env && env.data) ??
+                            (env as { y?: number; vh?: number; ty?: number } | undefined);
+                        feed.value = { y: p?.y ?? 0, vh: p?.vh ?? 0, ty: p?.ty };
+                    };
+                    ctx.emit({
+                        op: "attach-event", id: scrollerId,
+                        event: "scroll", handler: hname, class: "continuous",
+                    });
+                    addDispose(ctx, listId, () => {
+                        ctx.emit({ op: "detach-event", id: scrollerId, event: "scroll" });
+                        if (ctx.handlers) delete ctx.handlers[hname];
+                    });
+                }
             }
         }
     }
@@ -1517,6 +1687,10 @@ function renderListNative(
 ) {
     const rowH = virt ? Math.max(1, virt.rowHeight) : 0;
     ctx.emit({ op: "set-list-template", id: listId, template, rowHeight: rowH });
+    // ADR-0148: el widget nativo ES el scroller — la posición persistida
+    // llega tras la plantilla (el host resuelve posición+offset por
+    // rowHeight; un restore sin template no tiene geometría).
+    emitScrollRestore(ctx, listId, node.id);
 
     // El widget nativo ES el contenedor scrolleable — reporta el mismo
     // payload {y, vh, ty?} que el scroll-view del path JS. `data` llega
@@ -1544,29 +1718,40 @@ function renderListNative(
         const target = ctx.signals[sb.signal] as
             Signal<{ y: number; vh: number; ty?: number }> | undefined;
         if (target) {
-            // El nodo lista ES la scroller en modo nativo: si la app
-            // también ligó `events.scroll` al nodo, el attach interno lo
-            // sobrescribe en el host (un solo handler por id+evento) —
-            // el handler interno reenvía el mismo envelope a la app.
-            const appScroll = node.events?.["scroll"];
-            const appFn = appScroll ? ctx.handlers[appScroll.handler] : undefined;
-            const hname = `__elur_vscroll:${listId}`;
-            ctx.handlers[hname] = (e?: unknown) => {
-                const env = (typeof e === "string" ? JSON.parse(e) : e) as
-                    { data?: { y?: number; vh?: number; ty?: number } } | undefined;
-                const d = (env && env.data) ??
-                    (env as { y?: number; vh?: number; ty?: number } | undefined);
-                target.value = { y: d?.y ?? 0, vh: d?.vh ?? 0, ty: d?.ty };
-                appFn?.(env);
-            };
-            ctx.emit({
-                op: "attach-event", id: listId, event: "scroll",
-                handler: hname, class: "continuous",
-            });
-            addDispose(ctx, listId, () => {
-                ctx.emit({ op: "detach-event", id: listId, event: "scroll" });
-                if (ctx.handlers) delete ctx.handlers[hname];
-            });
+            const bucket = ctx.scrollTrack.get(listId);
+            if (bucket) {
+                // ADR-0148: el tracker del nodo lista ya posee el attach
+                // — la signal se alimenta desde el bucket compartido.
+                bucket.feeds.push(target);
+                addDispose(ctx, listId, () => {
+                    const i = bucket.feeds.indexOf(target);
+                    if (i >= 0) bucket.feeds.splice(i, 1);
+                });
+            } else {
+                // El nodo lista ES la scroller en modo nativo: si la app
+                // también ligó `events.scroll` al nodo, el attach interno lo
+                // sobrescribe en el host (un solo handler por id+evento) —
+                // el handler interno reenvía el mismo envelope a la app.
+                const appScroll = node.events?.["scroll"];
+                const appFn = appScroll ? ctx.handlers[appScroll.handler] : undefined;
+                const hname = `__elur_vscroll:${listId}`;
+                ctx.handlers[hname] = (e?: unknown) => {
+                    const env = (typeof e === "string" ? JSON.parse(e) : e) as
+                        { data?: { y?: number; vh?: number; ty?: number } } | undefined;
+                    const d = (env && env.data) ??
+                        (env as { y?: number; vh?: number; ty?: number } | undefined);
+                    target.value = { y: d?.y ?? 0, vh: d?.vh ?? 0, ty: d?.ty };
+                    appFn?.(env);
+                };
+                ctx.emit({
+                    op: "attach-event", id: listId, event: "scroll",
+                    handler: hname, class: "continuous",
+                });
+                addDispose(ctx, listId, () => {
+                    ctx.emit({ op: "detach-event", id: listId, event: "scroll" });
+                    if (ctx.handlers) delete ctx.handlers[hname];
+                });
+            }
         }
     }
 
@@ -2210,10 +2395,47 @@ function renderNode(
         }
     }
 
+    // ADR-0148 — restore/tracking de scroll: scrolleable nombrado con
+    // sink de posiciones → tracker interno (posee el attach "scroll";
+    // el host guarda un solo handler por evento — el loop de abajo lo
+    // salta y el tracker reenvía el envelope al handler de la app).
+    // En remap (pool de filas) no hay scope nuevo — se omite.
+    const isScrollable = node.type === "scroll-view" || node.type === "list";
+    const trackedScroll = !remap && isScrollable && !!node.id &&
+        !!ctx.scrollPositions && !!ctx.handlers;
+    if (trackedScroll) {
+        installScrollTracker(ctx, id, node.id!, node.events?.["scroll"]);
+    }
+
+    // ADR-0149 — memoria del foco: solo nodos nombrados que pueden
+    // recibirlo (interactivos, focusable/focused declarado, o handler
+    // de la app). El tracker posee el attach "focus" — el loop de
+    // abajo lo salta y el bucket reenvía el envelope.
+    const trackedFocus = !remap && !!node.id && !!ctx.focusState &&
+        !!ctx.handlers && (
+            FOCUSABLE_TYPES.has(node.type) ||
+            node.props?.["focusable"] !== undefined ||
+            node.props?.["focused"] !== undefined ||
+            node.events?.["focus"] !== undefined ||
+            node.events?.["blur"] !== undefined
+        );
+    if (trackedFocus) {
+        installFocusTracker(ctx, id, node.id!, node.events?.["focus"]);
+    }
+
+    // ADR-0149: restore del foco persistido — el nodo ya existe;
+    // update-semantics post-create lo re-enfoca en el host.
+    if (!remap) emitFocusRestore(ctx, id, node.id);
+
     // Eventos — ADR-0034: `class` viaja en la op (discrete/continuous) —
     // el host decide coalescing por clase, no por nombre de evento.
     if (node.events) {
         for (const [eventName, binding] of Object.entries(node.events)) {
+            // ADR-0148: el tracker posee el attach "scroll" del nodo —
+            // emitir también el de la app lo pisaría en el host.
+            if (eventName === "scroll" && ctx.scrollTrack.has(id)) continue;
+            // ADR-0149: mismo motivo para "focus" — el tracker lo posee.
+            if (eventName === "focus" && ctx.focusTrack.has(id)) continue;
             // ADR-0086/R4.6: un attach-event fuera del vocabulario o no
             // soportado en algún backend se descarta con warn — emitirlo
             // registraría un handler que nunca dispara. Platform-views
@@ -2245,6 +2467,9 @@ function renderNode(
     // renderizan sus descendientes — una lista virtual lo consume para
     // auto-cablear su feed de scroll.
     const isScroller = node.type === "scroll-view";
+    // ADR-0148: restore de la posición persistida (scrollTop post-create
+    // — el backend la aplica tras el primer layout).
+    if (isScroller && !remap) emitScrollRestore(ctx, id, node.id);
     if (isScroller) ctx.scrollerStack.push(id);
 
     // Lista keyed (A.6.4) — diff por key, no re-render de todo.
@@ -2314,6 +2539,11 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         nativeList: options.nativeList === true,
         skia: options.skia === true,
         rowEventPayload: undefined,
+        scrollPositions: options.scrollPositions,
+        scrollTrack: new Map(),
+        focusState: options.focusState,
+        focusTrack: new Map(),
+        focusedNum: undefined,
     };
 
     // Render pass: walk del IR. Los effects se registran y emiten,
@@ -2375,6 +2605,17 @@ export function createReconciler(options: ReconcilerOptions): ReconcilerHandle {
         },
 
         onDispose: (fn) => ctx.rootScope.addDispose(fn),
+
+        /** ADR-0149 — re-enfoque tras detach/attach (pop-back): la
+         *  vista conservada pierde el foco al desmontarse; se re-aplica
+         *  `focused` sobre el último nodo enfocado recordado en sesión.
+         *  No-op si nunca hubo foco trackeado. */
+        restoreFocus: () => {
+            const n = ctx.focusedNum;
+            if (n !== undefined) {
+                ctx.emit({ op: "update-semantics", id: n, semantics: { focused: true } });
+            }
+        },
 
         /** Métricas vivas del reconciler (R1.6) — para tests e invariantes. */
         metrics: () => ({

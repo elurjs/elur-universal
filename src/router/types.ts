@@ -61,6 +61,17 @@ export type RouteEntry = {
     // y de las ops nav-*
     match: RouteMatch;
     stateSnapshot?: unknown;                        // estado de pantalla preservado
+    /** ADR-0148 — posiciones de scroll del entry: los scrolleables con
+     *  `id` de autoría (scroll-view / list) escriben aquí su `y` lógica
+     *  mientras la pantalla vive; `snapshotNavStack` lo serializa como
+     *  `scroll` del entry y `restoreNavStack` lo siembra de vuelta — el
+     *  mismo objeto sirve de mapa de restore y de sink vivo. */
+    scrollPositions?: Record<string, number>;
+    /** ADR-0149 — caja del foco recordado del entry: el reconciler
+     *  escribe el `id` de autoría del último nodo enfocado; el snapshot
+     *  lo serializa como `focus` y restore lo resiembra — el mismo
+     *  objeto sirve de mapa de restore y de sink vivo. */
+    focusSlot?: { nodeId?: string };
 };
 
 // Payload de navegación SSR → cliente (elur-nav-state)

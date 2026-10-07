@@ -155,3 +155,5 @@ maestro §A.3.1.
 | ADR-0145 | Regla de admisión del vocabulario de opcodes: metadata `adr`/`scope`/`justification` en `WIRE_OPS`, set cerrado de ops por-componente, enforcement en `gen-wire-codec` + test | Implementado |
 | ADR-0146 | Presupuesto de divergencias semánticas web↔nativo: fichas `{class,adr,note}` en las tres fuentes + `cli/check-divergences.mjs` en CI (`core`) + `--report` en `android-parity` | Implementado |
 | ADR-0147 | `spans`: texto enriquecido inline en nodos `text` (rangos UTF-16, anidación, `href` por `__elur_span_href`) — web `<span>`/`<a>`, SSR mismo árbol, Android `SpannableStringBuilder` | Implementado |
+| ADR-0148 | Restauración de scroll tras remount: `scroll` aditivo en `NavStackSnapshot`, tracker `__elur_sct` por scrolleable nombrado, prop `scrollTop` por `update-props` (web rAF-retry, Android scrollTo/posición+offset) | Implementado |
+| ADR-0149 | Gestión de foco: `focus` aditivo en `NavStackSnapshot`, tracker `__elur_foc` por nodo enfocable nombrado, restore por `update-semantics focused` (remount + pop-back) y foco a11y `TYPE_VIEW_ACCESSIBILITY_FOCUSED` en Android | Implementado |

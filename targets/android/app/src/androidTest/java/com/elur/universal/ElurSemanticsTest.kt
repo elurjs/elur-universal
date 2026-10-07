@@ -94,6 +94,11 @@ class ElurSemanticsTest {
                             }
                     )
                     .check { v, _ -> assert(v != null) }
+            // focused → hasFocus (ADR-0149: requestFocus + evento de
+            // foco de accesibilidad — la vista termina con foco real)
+            onView(withContentDescription("Campo enfocado")).check { v, _ ->
+                assert(v.hasFocus()) { "focused no materializó" }
+            }
         }
     }
 }
