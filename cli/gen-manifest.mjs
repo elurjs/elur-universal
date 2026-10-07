@@ -3,8 +3,8 @@
 //   bun cli/gen-manifest.mjs --dir targets/android/app/src/main/assets
 //
 // Escribe elur-manifest.json en <dir>: versiones del contrato vigente
-// (IR / DL ABI / NavState / HBC) + sha256 y tamaño de cada asset
-// declarado. La "combinación declarada" de un build queda así
+// (IR / DL ABI / NavState / HBC / QJS-BC) + sha256 y tamaño de cada
+// asset declarado. La "combinación declarada" de un build queda así
 // verificable: un checkout limpio debe producir los mismos hashes.
 // Se ejecuta con bun — importa las constantes TS directamente.
 
@@ -27,11 +27,11 @@ if (!existsSync(dir)) {
     process.exit(1);
 }
 
-// Assets declarados: todo elur*.{js,hbc} presente en el dir tras el
-// staging. Lo que no se generó en ESTE build no entra al manifiesto.
+// Assets declarados: todo elur*.{js,hbc,qjsc} presente en el dir tras
+// el staging. Lo que no se generó en ESTE build no entra al manifiesto.
 const files = {};
 for (const f of readdirSync(dir).sort()) {
-    if (!/^elur.*\.(js|hbc)$/.test(f)) continue;
+    if (!/^elur.*\.(js|hbc|qjsc)$/.test(f)) continue;
     const bytes = readFileSync(join(dir, f));
     files[f] = {
         sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -67,6 +67,7 @@ const manifest = {
     dlAbi: DL_ABI_VERSION,
     nav: NAV_STATE_VERSION,
     hbc: 99,
+    qjsBc: 28,
     ...(engine ? { engine } : {}),
     build,
     git,

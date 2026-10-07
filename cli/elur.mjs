@@ -93,7 +93,7 @@ if (cmd === "engines") {
 }
 
 if (cmd !== "build") {
-    console.error(`uso: elur build --target web|android [--app entry.ts] [--apk|--aab] [--release] [--engine quickjs|hermes] [--splits] [--minify] [--require-hbc] [--config elur.app.json] | elur build --target web --ssg|--ssr --app <appDir> [--shells m] [--site url|--scheme-cookie n] [--out dir] | elur dev … | elur gen-routes [--app dir] [--out file] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file] [--static] | elur plugin manifest|check|sync|codegen|create|add …`);
+    console.error(`uso: elur build --target web|android [--app entry.ts] [--apk|--aab] [--release] [--engine quickjs|hermes] [--splits] [--minify] [--require-hbc] [--require-qjsc] [--config elur.app.json] | elur build --target web --ssg|--ssr --app <appDir> [--shells m] [--site url|--scheme-cookie n] [--out dir] | elur dev … | elur gen-routes [--app dir] [--out file] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file] [--static] | elur plugin manifest|check|sync|codegen|create|add …`);
     process.exit(1);
 }
 
@@ -133,6 +133,10 @@ if (isRelease && engineArg !== "quickjs" && engineArg !== "hermes") {
     process.exit(1);
 }
 const requireHbc = args.includes("--require-hbc") || (isRelease && engineArg === "hermes");
+// ADR-0157: .qjsc es el bytecode del lane quickjs — misma política:
+// en release+quickjs el fallo de gen-qjsc aborta el build (mejor que
+// un APK que hard-falla en boot por asset bytecode ausente).
+const requireQjsc = args.includes("--require-qjsc") || (isRelease && engineArg === "quickjs");
 
 // --app puede ser el directorio de rutas (app/) o el entry.ts de la app —
 // con fichero se deriva <dir>/app; así el mismo flag sirve en todos los
@@ -244,16 +248,40 @@ if (target === "web" && args.includes("--ssr")) {
         console.warn(`[elur] gen:hbc omitido (${e.message?.split("\n")[0]}) — Hermes usará source JS`);
     }
 
+    // 3b. QJSC para el engine QuickJS (ADR-0157): el mismo .es5.js que
+    //    alimenta hermesc → bytecode BC 28 vía qjsc -b -C -s -s del clone
+    //    de referencia (mismo árbol que el vendored — ADR-0156). Misma
+    //    política que hbc: fallo con --require-qjsc aborta; sin él,
+    //    warning y purge — el APK nunca mezcla builds.
+    let qjscOk = true;
+    try {
+        for (const b of ["elurSignals", "elurApp"]) {
+            run("bun", "cli/gen-qjsc.mjs", `generated/${b}.es5.js`);
+            copyFileSync(join(root, "generated", `${b}.es5.qjsc`), join(staging, `${b}.qjsc`));
+        }
+    } catch (e) {
+        qjscOk = false;
+        for (const f of readdirSync(staging)) {
+            if (f.endsWith(".qjsc")) rmSync(join(staging, f));
+        }
+        if (requireQjsc) {
+            console.error(`[elur] gen:qjsc FALLÓ con --require-qjsc: ${e.message?.split("\n")[0]}`);
+            rmSync(staging, { recursive: true, force: true });
+            process.exit(1);
+        }
+        console.warn(`[elur] gen:qjsc omitido (${e.message?.split("\n")[0]}) — QuickJS usará source JS`);
+    }
+
     // 4. Swap atómico por archivo + purga de elur* no regenerados.
     const staged = new Set(readdirSync(staging));
     for (const f of readdirSync(assets)) {
-        if (/^elur.*\.(js|hbc)$/.test(f) && !staged.has(f)) rmSync(join(assets, f));
+        if (/^elur.*\.(js|hbc|qjsc)$/.test(f) && !staged.has(f)) rmSync(join(assets, f));
     }
     for (const f of staged) {
         renameSync(join(staging, f), join(assets, f));
     }
     rmSync(staging, { recursive: true, force: true });
-    console.log(`[elur] android → ${assets} (${[...staged].join(", ")}${hbcOk ? " — HBC 99" : ""})`);
+    console.log(`[elur] android → ${assets} (${[...staged].join(", ")}${hbcOk ? " — HBC 99" : ""}${qjscOk ? " — BC 28" : ""})`);
 
     // 5. Manifiesto de la combinación declarada (V16): versiones +
     //    sha256 de cada asset — un checkout limpio debe reproducirlo.

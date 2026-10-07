@@ -112,6 +112,19 @@ class MainActivity : ComponentActivity() {
             override fun destroy(session: Long) = ElurBridgeHermes.destroy(session)
             override fun isLiveSession(session: Long) = ElurBridgeHermes.isLiveSession(session)
         }
+
+        /** Camino .qjsc: evalúa bytecode si los assets existen (ADR-0157) */
+        class QuickJSBc(private val signalsBc: ByteArray, private val appBc: ByteArray) :
+                EngineBridge(ElurBridge) {
+            override fun init(
+                    renderer: Any,
+                    signalsSource: String,
+                    appSource: String,
+                    onReady: (Boolean) -> Unit
+            ) = ElurBridge.initBytecode(renderer, signalsBc, appBc, onReady)
+            override fun destroy(session: Long) = ElurBridge.destroy(session)
+            override fun isLiveSession(session: Long) = ElurBridge.isLiveSession(session)
+        }
     }
 
     /**
@@ -227,7 +240,31 @@ class MainActivity : ComponentActivity() {
         )
         bridge =
                 when {
-                    engine != "hermes" -> EngineBridge.QuickJS
+                    engine != "hermes" ->
+                            // .qjsc solo para el bundle de producción;
+                            // appAsset custom → source (misma regla que .hbc)
+                            if (appAsset != "elurApp.js") EngineBridge.QuickJS
+                            else
+                                    try {
+                                        val signalsBc =
+                                                assets.open("elurSignals.qjsc").use {
+                                                    it.readBytes()
+                                                }
+                                        val appBc =
+                                                assets.open("elurApp.qjsc").use { it.readBytes() }
+                                        EngineBridge.QuickJSBc(signalsBc, appBc)
+                                    } catch (e: Exception) {
+                                        // U13 simétrico: en release el
+                                        // fallback silencioso a source
+                                        // desharía la promesa bytecode.
+                                        if (!dev) {
+                                            android.util.Log.e(
+                                                    "ElurBridge",
+                                                    "[elur] .qjsc assets ilegibles en release — no hay fallback a source"
+                                            )
+                                            null
+                                        } else EngineBridge.QuickJS
+                                    }
                     // .hbc solo para el bundle de producción; appAsset custom → source
                     appAsset != "elurApp.js" -> EngineBridge.Hermes
                     else ->
@@ -268,6 +305,7 @@ class MainActivity : ComponentActivity() {
                 "[elur] bridge=" +
                         when (bridge) {
                             EngineBridge.QuickJS -> "quickjs"
+                            is EngineBridge.QuickJSBc -> "quickjs-qjsc"
                             is EngineBridge.HermesHbc -> "hermes-hbc"
                             EngineBridge.Hermes -> "hermes-source"
                             else -> "none"

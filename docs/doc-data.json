@@ -38,8 +38,8 @@
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 156,
-      "count": 144
+      "max": 157,
+      "count": 145
     }
   },
   "divergences": {

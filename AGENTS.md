@@ -53,6 +53,7 @@ bun run test:parity    # tests/parity + tests/stress en QuickJS-ng real (qjs)
 bun run gen:all        # signals + bundles → ES5 → HBC 99 (generated/)
 bun run gen:es5        # Babel preset-env (ie 11) sobre generated/*.js
 bun run gen:hbc        # hermesc -emit-binary -O sobre generated/*.es5.js
+bun run gen:qjsc       # qjsc -b -C -s -s sobre generated/*.es5.js (BC 28, ADR-0157)
 bun run gen:bundle     # genérico: bun cli/gen-bundle.mjs <entry> <out> --expose a,b
 bun run build:web      # elur build --target web → targets/web/dist/
 bun run build:android  # elur build --target android --apk → assets + APK

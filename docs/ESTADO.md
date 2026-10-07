@@ -4,7 +4,13 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-07 (carriles Android de la matriz de
+Última actualización: 2026-10-07 (bytecode `.qjsc` en el host
+Android — ADR-0157: `gen-qjsc` (`qjsc -b -C -s -s`, gate BC 28) +
+`JS_ReadObject`/`JS_EvalFunction` en `elurBridge.cpp` + selección
+simétrica a `.hbc`; medido on-device API 35: init quickjs 72.5→43.5 ms
+(−40 %), assets −27 % vs hbc. Y bump QuickJS-ng vendored a
+0.17.0@`60984dc` — ADR-0156, BC 27→28, oracle dev == runtime device).
+Anterior: 2026-10-07 (carriles Android de la matriz de
 paridad corridos en emulador API 35 — 21 ejecuciones 7 carriles × 3
 pantallas: home converge 0 divergentes fuera de viewports; hallazgos
 reales corregidos — dirección ambiente a Yoga `g_direction` por

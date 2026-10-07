@@ -11,6 +11,12 @@ object ElurBridge : JsBridge {
                 signalsSource: String,
                 appSource: String
         ): Boolean
+        /** Camino .qjsc (ADR-0157): bytecode BC 28 del vendored. */
+        private external fun nativeInitBytecode(
+                renderer: Any,
+                signalsBc: ByteArray,
+                appBc: ByteArray
+        ): Boolean
         private external fun nativeDestroy()
         private external fun nativeCallHandler(name: String)
         private external fun nativeCallHandlerWithString(name: String, value: String)
@@ -77,6 +83,28 @@ object ElurBridge : JsBridge {
                                 liveSession = session
                                 sessionGen = gen
                                 val ok = nativeInit(renderer, signalsSource, appSource)
+                                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                        onReady(ok)
+                                }
+                        }
+                }
+        }
+
+        /** Camino .qjsc (ADR-0157): mismo ciclo de sesión que init(). */
+        fun initBytecode(
+                renderer: Any,
+                signalsBc: ByteArray,
+                appBc: ByteArray,
+                onReady: (Boolean) -> Unit
+        ): Long {
+                val session = sessionSeq.incrementAndGet()
+                val gen = JsThread.beginSession()
+                return session.also {
+                        JsThread.post {
+                                if (cancelledSessions.remove(session)) return@post
+                                liveSession = session
+                                sessionGen = gen
+                                val ok = nativeInitBytecode(renderer, signalsBc, appBc)
                                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                                         onReady(ok)
                                 }

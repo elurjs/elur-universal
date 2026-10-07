@@ -24,6 +24,7 @@
     "typecheck": "tsc --noEmit",
     "gen:es5": "bun cli/gen-es5.mjs --dir generated/",
     "gen:hbc": "bun cli/gen-hbc.mjs --dir generated/",
+    "gen:qjsc": "bun cli/gen-qjsc.mjs --dir generated/",
     "test:parity": "bun cli/run-parity.mjs",
     "gen:tck": "bun cli/gen-bundle.mjs tests/tck/entry.ts generated/elurTck.js && bun run gen:es5",
     "gen:tck-modules": "bun cli/gen-bundle.mjs tests/tck/modules.ts generated/elurTckModules.js && bun run gen:es5",

@@ -638,14 +638,10 @@ static void teardown_runtime(JNIEnv *env) {
   }
 }
 
-// init(renderer, signalsSource, appSource)
-// El bundle app (elurApp.js) ya incluye reconciler + ui + host + app.
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_elur_universal_ElurBridge_nativeInit(JNIEnv *env, jobject thiz,
-                                              jobject renderer,
-                                              jstring signalsSource,
-                                              jstring appSource) {
-  LOGI("ElurBridge init");
+// setup_runtime: teardown defensivo + runtime/contexto + host objects
+// (console, ElurBridge.*, CESM). Compartido por nativeInit (source JS)
+// y nativeInitBytecode (.qjsc — ADR-0157).
+static bool setup_runtime(JNIEnv *env, jobject renderer) {
   if (g_ctx || g_rt || g_renderer) {
     LOGW("nativeInit con runtime vivo — teardown de la sesión anterior");
     teardown_runtime(env);
@@ -658,7 +654,7 @@ Java_com_elur_universal_ElurBridge_nativeInit(JNIEnv *env, jobject thiz,
   g_rt = JS_NewRuntime();
   if (!g_rt) {
     LOGE("Failed to create JSRuntime");
-    return JNI_FALSE;
+    return false;
   }
   // Techo del heap JS: acotado para detectar fugas desbocadas, pero
   // suficiente para apps reales — 8 MiB (heredado del tracer-bullet)
@@ -673,7 +669,7 @@ Java_com_elur_universal_ElurBridge_nativeInit(JNIEnv *env, jobject thiz,
     LOGE("Failed to create JSContext");
     JS_FreeRuntime(g_rt);
     g_rt = nullptr;
-    return JNI_FALSE;
+    return false;
   }
 
   // Host objects: console.log + ElurBridge.{flush,flushBinary}
@@ -752,6 +748,20 @@ Java_com_elur_universal_ElurBridge_nativeInit(JNIEnv *env, jobject thiz,
                                                        &g_cesm_env);
 
   JS_FreeValue(g_ctx, global_obj);
+  return true;
+}
+
+// init(renderer, signalsSource, appSource)
+// El bundle app (elurApp.js) ya incluye reconciler + ui + host + app.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_elur_universal_ElurBridge_nativeInit(JNIEnv *env, jobject thiz,
+                                              jobject renderer,
+                                              jstring signalsSource,
+                                              jstring appSource) {
+  LOGI("ElurBridge init");
+  if (!setup_runtime(env, renderer)) {
+    return JNI_FALSE;
+  }
 
   // 1. signals (expone signal/effect/batch/computed/… en globalThis)
   // U11: el init devuelve ready/failed real — un eval fallido reporta
@@ -785,6 +795,64 @@ Java_com_elur_universal_ElurBridge_nativeInit(JNIEnv *env, jobject thiz,
     JS_FreeValue(g_ctx, r);
   }
   env->ReleaseStringUTFChars(appSource, app_src);
+
+  drain_jobs();
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+// eval_qjsc: blob .qjsc (qjsc -b -C, BC_VERSION del vendored — match
+// exacto, ADR-0156/0157). QuickJS no sniffa magic como Hermes: bytecode
+// entra por JS_ReadObject + JS_EvalFunction (este último consume
+// fun_obj). Mismatch de BC o blob corrupto = SyntaxError en read — el
+// blob lleva checksum interno, no hay ejecución parcial.
+static bool eval_qjsc(const uint8_t *buf, size_t len, const char *label) {
+  double t0 = now_ms();
+  JSValue f = JS_ReadObject(g_ctx, buf, len, JS_READ_OBJ_BYTECODE);
+  if (JS_IsException(f)) {
+    log_js_exception(g_ctx, f, label);
+    return false;
+  }
+  double read_ms = now_ms() - t0;
+  JSValue r = JS_EvalFunction(g_ctx, f);
+  if (JS_IsException(r)) {
+    log_js_exception(g_ctx, r, label);
+    return false;
+  }
+  JS_FreeValue(g_ctx, r);
+  LOGI("[perf] %s qjsc: %.2f ms (read %.2f ms, %zu B)", label, now_ms() - t0,
+       read_ms, len);
+  return true;
+}
+
+// initBytecode(renderer, signalsBc, appBc) — camino .qjsc (ADR-0157).
+// Simétrico a nativeInitBytecode del bridge Hermes: los assets bytecode
+// se generan con qjsc del mismo árbol que el runtime vendoreado.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_elur_universal_ElurBridge_nativeInitBytecode(JNIEnv *env, jobject thiz,
+                                                      jobject renderer,
+                                                      jbyteArray signalsBc,
+                                                      jbyteArray appBc) {
+  LOGI("ElurBridge init (qjsc)");
+  if (!setup_runtime(env, renderer)) {
+    return JNI_FALSE;
+  }
+
+  bool ok = true;
+  jsize sig_len = env->GetArrayLength(signalsBc);
+  jbyte *sig_buf = env->GetByteArrayElements(signalsBc, nullptr);
+  if (!eval_qjsc(reinterpret_cast<const uint8_t *>(sig_buf),
+                 static_cast<size_t>(sig_len), "elurSignals")) {
+    ok = false;
+  }
+  env->ReleaseByteArrayElements(signalsBc, sig_buf, JNI_ABORT);
+
+  jsize app_len = env->GetArrayLength(appBc);
+  jbyte *app_buf = env->GetByteArrayElements(appBc, nullptr);
+  if (!eval_qjsc(reinterpret_cast<const uint8_t *>(app_buf),
+                 static_cast<size_t>(app_len), "elurApp")) {
+    ok = false;
+  }
+  env->ReleaseByteArrayElements(appBc, app_buf, JNI_ABORT);
 
   drain_jobs();
   return ok ? JNI_TRUE : JNI_FALSE;
