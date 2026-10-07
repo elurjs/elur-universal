@@ -2383,6 +2383,27 @@ class ElurRenderer(
                         }
                     }
                 }
+                // ADR-0150: `sticky` — pin al borde top del scroll-view
+                // ancestro (number|true = umbral lógico, true→0). El
+                // wiring se resuelve aquí y en applyLayout (la prop
+                // puede llegar antes de insert-child).
+                "sticky" -> {
+                    val thrL =
+                            when (value) {
+                                is Number -> value.toFloat()
+                                is Boolean -> if (value) 0f else null
+                                null -> null
+                                else -> value.toString().toFloatOrNull()
+                            }
+                    if (thrL == null) {
+                        stickyThresholdPx.remove(id)
+                        unwireSticky(id)
+                    } else {
+                        val d = view.resources.displayMetrics.density
+                        stickyThresholdPx[id] = thrL * d
+                        wireSticky(id)
+                    }
+                }
                 "spans" -> {
                     val tv = view as? TextView
                     if (tv != null && tv !is EditText) {
@@ -4106,6 +4127,7 @@ class ElurRenderer(
         focusHandlers.remove(id)
         scrollHandlers.remove(id)
         scrollSettle.remove(id)?.let { mainHandler.removeCallbacks(it) }
+        stickyThresholdPx.remove(id)
         textTransforms.remove(id)
         textSpans.remove(id)
         textRaw.remove(id)
@@ -4248,6 +4270,35 @@ class ElurRenderer(
     /** Hijo removido con exit-spec pendiente de delete-node (ver removeChild). */
     private val pendingExitDetach = mutableSetOf<Int>()
 
+    /**
+     * ADR-0150: umbral sticky por nodo en px físicos. La resolución del ElurScrollView ancestro se
+     * hace al aplicar la prop y en cada applyLayout — la prop puede llegar antes de que la vista
+     * esté attachada (ops create/update preceden a insert-child).
+     */
+    private val stickyThresholdPx = mutableMapOf<Int, Float>()
+
+    private fun scrollAncestorOf(view: View): ElurScrollView? {
+        var n = view.parent
+        while (n != null && n !is ElurScrollView) n = (n as? View)?.parent
+        return n as? ElurScrollView
+    }
+
+    private fun wireSticky(id: Int) {
+        val thr = stickyThresholdPx[id] ?: return
+        val v = views[id] ?: return
+        scrollAncestorOf(v)?.let { sv ->
+            sv.stickyViews[v] = thr
+            sv.applySticky()
+        }
+    }
+
+    private fun unwireSticky(id: Int) {
+        val v = views[id] ?: return
+        scrollAncestorOf(v)?.stickyViews?.remove(v)
+        v.translationY = 0f
+        v.translationZ = 0f
+    }
+
     /** Views reparenteadas al ViewOverlay del container para su exit anim. */
     private val exitOverlayViews = mutableSetOf<View>()
 
@@ -4323,6 +4374,9 @@ class ElurRenderer(
         // R4.7: la vista con press puede haber cambiado de bounds — el
         // rect del TouchDelegate se recalcula cuando el layout aterriza.
         touchTargets[id]?.let { t -> t.post { if (!destroyed) ensureMinTouchTarget(t) } }
+        // ADR-0150: el ancestro scroll puede no existir cuando llegó la
+        // prop — cada layout reintenta el wiring (idempotente).
+        if (stickyThresholdPx.containsKey(id)) wireSticky(id)
     }
 }
 

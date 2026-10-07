@@ -205,8 +205,10 @@ reporte nuevo:
     3.2.1 verificada: el main axis explícito es base; el cross deriva
     por ratio y luego se clampea por dim SIN back-propagación al main
     (w=100 h=30 ratio2 minW=70 → h=30, w=70).
-  - **sticky**: diferido — requiere posición de scroll en layout
-    (el árbol Yoga no la conoce hoy; exige canal scroll→layout nuevo).
+  - **sticky**: implementado (ADR-0150) — prop `update-props`, ajuste
+    visual post-layout (web `position:sticky`; Android `translationY`
+    por tick de scroll en ElurScrollView). El canal scroll→layout
+    nunca hizo falta: sticky no mueve siblings.
   - **inline**: excluido del modelo de cajas — requiere motor de
     texto con line-breaking (Skia/Paragraph o TextLayout), no es
     extensión de Yoga.

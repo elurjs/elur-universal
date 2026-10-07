@@ -2,6 +2,7 @@ package com.elur.universal
 
 import android.content.Context
 import android.view.MotionEvent
+import android.view.View
 import android.widget.OverScroller
 import android.widget.ScrollView
 
@@ -29,9 +30,53 @@ class ElurScrollView(context: Context) : ScrollView(context) {
      */
     var onOwnScroll: (() -> Unit)? = null
 
+    /**
+     * ADR-0150: hijos sticky registrados por el renderer — vista → umbral en px físicos.
+     * WeakHashMap: un hijo removido del árbol sale del conjunto sin unregister explícito.
+     */
+    val stickyViews = java.util.WeakHashMap<View, Float>()
+
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
         super.onScrollChanged(l, t, oldl, oldt)
-        if (t != oldt) onOwnScroll?.invoke()
+        if (t != oldt) {
+            onOwnScroll?.invoke()
+            applySticky()
+        }
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        // Re-pin tras relayout: un hijo attachado con scrollY>0 debe
+        // aterrizar pineado, no en su posición natural.
+        if (stickyViews.isNotEmpty()) applySticky()
+    }
+
+    /**
+     * ADR-0150: ajuste visual post-layout de los hijos sticky (igual que transform: no mueve
+     * siblings ni entra a Yoga). El top relativo al contenido se obtiene sumando `top` por la
+     * cadena de padres — los margins ya están dentro de top y translationY no lo altera. El clamp
+     * superior es la caja del padre directo, igual que el containing block de CSS sticky; para un
+     * hijo directo la caja es el rango total del contenido. Pinned sube translationZ para pintar
+     * sobre los siblings que lo cubrirían (sticky crea stacking context en CSS).
+     */
+    internal fun applySticky() {
+        if (stickyViews.isEmpty()) return
+        for ((v, thrPx) in stickyViews) {
+            var top = 0
+            var n: View? = v
+            while (n != null && n !== this) {
+                top += n.top
+                n = n.parent as? View
+            }
+            if (n !== this) continue // removida o re-parentada fuera
+            val p = v.parent as? View ?: continue
+            val parentH = if (p === this) computeVerticalScrollRange() else p.height
+            val maxOff = (parentH - v.top - v.height).coerceAtLeast(0)
+            val off = (scrollY + thrPx.toInt() - top).coerceIn(0, maxOff)
+            if (v.translationY != off.toFloat()) v.translationY = off.toFloat()
+            val z = if (off > 0) 1f else 0f
+            if (v.translationZ != z) v.translationZ = z
+        }
     }
 
     private val probeScroller = OverScroller(context)

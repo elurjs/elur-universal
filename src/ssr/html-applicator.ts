@@ -244,6 +244,18 @@ export function createHtmlApplicator() {
                         // ADR-0148: posición de scroll — no es atributo
                         // serializable (no existe markup equivalente;
                         // el restore lo aplica el backend post-mount).
+                    } else if (k === "sticky") {
+                        // ADR-0150: el equivalente serializable es CSS
+                        // sticky — position+top inline (mismo resultado
+                        // que el backend web con la prop viva).
+                        const thr = v === true ? 0 : Number(v);
+                        if (v === false || v === null || !Number.isFinite(thr)) {
+                            n.style["position"] = "relative";
+                            delete n.style["top"];
+                        } else {
+                            n.style["position"] = "sticky";
+                            n.style["top"] = `${thr}px`;
+                        }
                     } else if (k === "label") {
                         // §1.4 accesibilidad: img→alt, resto→aria-label
                         if (n.type === "image") n.attrs["alt"] = String(v);

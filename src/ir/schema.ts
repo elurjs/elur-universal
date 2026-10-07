@@ -6,9 +6,9 @@ import type { Signal } from "@elurjs/core/signals";
 /** Versión del contrato IR. Bumpear con cada cambio de schema (ADR).
  *  10 (ADR-0127/0129/0131/0133): herencia de estilos de texto, `flex`
  *  shorthand, `stateStyle`, `EventBinding.payload`, `ShellDef.chrome`.
- *  ADR-0147 (`spans`) y ADR-0148 (`scrollTop`) son props aditivas que
- *  viajan por update-props — sin cambio estructural del wire (precedente
- *  stateStyle/href): no bumpan la versión. */
+ *  ADR-0147 (`spans`), ADR-0148 (`scrollTop`) y ADR-0150 (`sticky`) son
+ *  props aditivas que viajan por update-props — sin cambio estructural
+ *  del wire (precedente stateStyle/href): no bumpan la versión. */
 export const IR_VERSION = 10;
 
 export type IRDocument = {
@@ -784,6 +784,16 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     "scrollTop": {
         web: "exact", android: "exact",
         note: "ADR-0148: restore/set puntual del offset vertical (lógicas); android list → posición+offset por rowHeight",
+    },
+    // ADR-0150: pin al borde top del scroll-view ancestro (sticky
+    // header) — ajuste visual post-layout como `transform`: no entra al
+    // vocabulario de Yoga ni mueve siblings. `number` = umbral lógico
+    // desde el top; `true` = 0. Solo dentro de scroll-view (las listas
+    // rematerializan filas — sticky ahí queda diferido). No compone con
+    // `transform.translateY` ni con el style `top` del mismo nodo.
+    "sticky": {
+        web: "exact", android: "exact",
+        note: "ADR-0150: web position:sticky+top; android translationY por tick de scroll en ElurScrollView con clamp al padre (containing block)",
     },
 };
 

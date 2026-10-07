@@ -1149,6 +1149,19 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                             };
                             requestAnimationFrame(retry);
                         }
+                    } else if (key === "sticky") {
+                        // ADR-0150: pin al top del scroll-view ancestro.
+                        // CSS resuelve offset y containing block sola —
+                        // `top` aquí es el umbral, no posición absoluta.
+                        // Al retirarla se restaura el default (relative).
+                        if (value === false || value === null) {
+                            el.style.position = "relative";
+                            el.style.top = "";
+                        } else {
+                            const thr = value === true ? 0 : Number(value);
+                            el.style.position = "sticky";
+                            el.style.top = `${Number.isFinite(thr) ? thr : 0}px`;
+                        }
                     } else if (key === "keyboard" && el instanceof HTMLInputElement) {
                         // ADR-0021: intención → type + inputmode
                         const t = { email: "email", number: "number", decimal: "text", phone: "tel", url: "url", password: "password", default: "text" } as Record<string, string>;

@@ -157,3 +157,4 @@ maestro §A.3.1.
 | ADR-0147 | `spans`: texto enriquecido inline en nodos `text` (rangos UTF-16, anidación, `href` por `__elur_span_href`) — web `<span>`/`<a>`, SSR mismo árbol, Android `SpannableStringBuilder` | Implementado |
 | ADR-0148 | Restauración de scroll tras remount: `scroll` aditivo en `NavStackSnapshot`, tracker `__elur_sct` por scrolleable nombrado, prop `scrollTop` por `update-props` (web rAF-retry, Android scrollTo/posición+offset) | Implementado |
 | ADR-0149 | Gestión de foco: `focus` aditivo en `NavStackSnapshot`, tracker `__elur_foc` por nodo enfocable nombrado, restore por `update-semantics focused` (remount + pop-back) y foco a11y `TYPE_VIEW_ACCESSIBILITY_FOCUSED` en Android | Implementado |
+| ADR-0150 | `sticky`: prop `update-props` (no style — Yoga no la conoce) que pinea hijos de scroll-view al top; web `position:sticky`, Android `translationY` por tick de scroll con clamp al containing block | Implementado |

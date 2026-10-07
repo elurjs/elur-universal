@@ -356,8 +356,9 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   ×321px, filas a máx de hijas (y=173), 4/4 JVM. `aspectRatio`×
   min/max certificado en corpus 31/31 (main explícito manda; cross
   deriva por ratio y clampa por dim sin back-prop). **sticky**
-  diferido — exige posición de scroll en layout; **inline**
-  excluido — motor de texto, no modelo de cajas.
+  implementado (ADR-0150) — ajuste visual post-layout, no canal
+  scroll→layout; **inline** excluido — motor de texto, no modelo de
+  cajas.
 - **R7.7 energía: cerrado** — medida real unplugged 2026-09-28
   (fuel gauge, adb WiFi, Xiaomi charoite, 2 sesiones × réplicas):
   ventana 180s estable — workload fling sostenido 7.3µAh/min
