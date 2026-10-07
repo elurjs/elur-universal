@@ -38,16 +38,16 @@
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 154,
-      "count": 142
+      "max": 155,
+      "count": 143
     }
   },
   "divergences": {
-    "total": 28,
+    "total": 30,
     "geo": 6,
     "capability": 18,
-    "structural": 4,
-    "normativa": 6,
+    "structural": 6,
+    "normativa": 8,
     "aproximacion": 22,
     "bug-aceptado": 0,
     "budget": {
@@ -55,6 +55,5 @@
       "aproximacion": 23,
       "bug-aceptado": 0
     }
-  },
-  "unitTestsMeasured": "2026-10-07"
+  }
 }

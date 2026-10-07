@@ -546,19 +546,28 @@ sigue abierto:
   — un `bun add` puede añadir permisos silenciosamente. Falta: diff de
   permisos como check obligatorio o archivo `permissions.lock` que el
   PR deba actualizar explícitamente.
-- [~] **Matriz de paridad, no punto** → ADR-0154 (2026-10-07):
+- [x] **Matriz de paridad, no punto** → ADR-0154/0155 (2026-10-07):
   `visual-parity.mjs --matrix` corre carriles por eje — viewports
   320/390/768, `dark` (emulateMedia / `cmd uimode night`), `rtl`
-  (`dir` post-goto en web / `force_rtl` en adb — verificado real: 90
-  nodos espejados), `font-1.3/2.0` como carriles **android-only**
-  (sin equivalente CSS; el gate ahí es respuesta del host, no
-  paridad). Diff perceptual con `--perceptual` (canvas+ImageData
-  dentro de Chromium, sin deps PNG) informativo o gate con
-  `--perceptual-tol`. Goldens por carril en
+  (`dir` post-goto en web / extra `rtl` del intent + `force_rtl_direction`
+  en adb — el flag del dev no propaga a la config en API 35),
+  `font-1.3/2.0` como carriles **android-only** (sin equivalente CSS;
+  el gate ahí es respuesta del host, no paridad). Diff perceptual con
+  `--perceptual` (canvas+ImageData dentro de Chromium, sin deps PNG)
+  informativo o gate con `--perceptual-tol`. Goldens por carril en
   `tests/e2e/golden/matrix/` (web verificado ±0.5px entre corridas).
-  **Pendiente de hardware**: sin device, los carriles Android hacen
-  SKIP explícito (`adb get-state` previo + timeout 30 s) — falta la
-  corrida real web↔android por eje.
+  **Verificado en emulador** (emulator-5554, API 35, 21 corridas):
+  home converge 0 divergentes en todos los carriles no-viewport;
+  ajustes ~10 (8 labels de `button` plegados en el widget nativo —
+  normativa); puerto ~20 (`list` no-virtual `display:contents` web vs
+  `ElurListView` — ADR-0128); fontScale reacciona 118/168·36/39·66/98
+  nodos. Tres hallazgos reales corregidos: hidratación SSR sin
+  `matchMedia`/cookies de tema (`installWebThemeEnvironment`),
+  dirección ambiente nunca llegaba a Yoga (`YGDirectionLTR` fijo →
+  `g_direction` por `setViewport(…,rtl)` — ADR-0155), y `wm density
+  reset` restauraba densidad física contaminando carriles (ahora
+  restaura el override previo). Sin device los carriles Android hacen
+  SKIP explícito (`adb get-state` + timeout 30 s).
 - [x] **`zones.ts` con tabla DST propia envejece mal** — RESUELTO
   (2026-10-07): `cli/gen-zones.mjs` parsea la TZif v2 de
   `/usr/share/zoneinfo` (transiciones reales, no reglas) y extiende con

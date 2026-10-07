@@ -4,7 +4,15 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-07 (cierre del lote §11 resoluble sin
+Última actualización: 2026-10-07 (carriles Android de la matriz de
+paridad corridos en emulador API 35 — 21 ejecuciones 7 carriles × 3
+pantallas: home converge 0 divergentes fuera de viewports; hallazgos
+reales corregidos — dirección ambiente a Yoga `g_direction` por
+`setViewport(…,rtl)` (ADR-0155), texto vacío puro mide 0×0 como CSS,
+restore de densidad preserva override previo, runner lee `scheme` de
+`elur.app.json`; divergencias restantes fichadas: labels de `button`
+plegados en widget nativo + `list` display:contents — doc v5.5).
+Anterior: 2026-10-07 (cierre del lote §11 resoluble sin
 hardware: matriz de paridad multi-eje `visual-parity --matrix`
 — ADR-0154, carriles vp320/390/768+dark+rtl+fontScale-android-only,
 diff perceptual `--perceptual`, goldens por carril verificados en web;
