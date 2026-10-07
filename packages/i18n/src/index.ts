@@ -49,8 +49,10 @@ export { LOCALE_DATA, I18N_PROFILE_VERSION, matchLocale, langDir };
 export { formatNumber, formatDate, selectPlural } from "./format";
 export { formatMessage, parseMessage } from "./messages";
 export { I18N_MODULE, I18N_FALLBACK, i18nModuleDef, queryHostInfo } from "./host";
-export { ZONES, ZONE_RULES_VERSION, zoneOffsetMinutes } from "./zones";
-export type { ZoneRule } from "./zones";
+export {
+    ZONES, ZONE_RULES_VERSION, ZONE_TZDATA_VERSION, zoneOffsetMinutes,
+} from "./zones";
+export type { ZoneData } from "./zones";
 export type { LocaleData, NumberOpts, DateOpts };
 export type { PluralRule } from "./data";
 

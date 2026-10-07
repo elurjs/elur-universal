@@ -550,9 +550,15 @@ sigue abierto:
   viewport (390 dp), reloj fijo, tolerancias por clase. Extender:
   viewports 320/390/768, fontScale 1.3 y 2.0, RTL, modo oscuro y diff
   perceptual (no solo rects) en 2–3 pantallas.
-- [ ] **`zones.ts` con tabla DST propia envejece mal** (las reglas de
-  zona cambian por ley; ya hubo bug de `lastSundayMs`): generar la tabla
-  desde tzdata en build o delegar la zona en el host.
+- [x] **`zones.ts` con tabla DST propia envejece mal** — RESUELTO
+  (2026-10-07): `cli/gen-zones.mjs` parsea la TZif v2 de
+  `/usr/share/zoneinfo` (transiciones reales, no reglas) y extiende con
+  el footer POSIX hasta 2100 → `zones.gen.ts` con 2544 transiciones de
+  tzdata 2026c, `ZONE_TZDATA_VERSION` expone la versión de la base.
+  `zoneOffsetMinutes` es ahora búsqueda binaria sobre transiciones
+  reales — la historia pre-regla-actual también es correcta (test:
+  NY nov-2006 en estándar, Madrid 1940). `ZONE_RULES_VERSION` bump a 2.
+  `bun run gen:zones` regenera; `--check` detecta drift.
 - [ ] **Huecos de producción a documentar/cubrir**: matriz de API
   Android soportada en el documento (minSdk 24 existe en build.gradle
   pero no está declarado); source maps/símbolos para stacks sobre HBC +

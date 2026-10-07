@@ -4,7 +4,12 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-07 (re-medición Hermes vs QuickJS-ng con
+Última actualización: 2026-10-07 (tabla de zonas generada desde tzdata
+IANA — `cli/gen-zones.mjs` parsea TZif v2 + footer POSIX →
+`zones.gen.ts` con transiciones reales 1970→2100; `zoneOffsetMinutes`
+es búsqueda binaria, correcta también en historia pre-regla;
+`ZONE_RULES_VERSION` 2).
+Anterior: 2026-10-07 (re-medición Hermes vs QuickJS-ng con
 bytecode — `cli/measure-engines.mjs`: el gap de init era parse, no
 engine — bytecode qjsc lo reduce 80→7 ms; Hermes sigue ~2.5× en eval
 payload y ~24 % en stress, qjsc gana tamaño (−25 %) y RSS; adopción de

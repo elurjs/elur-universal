@@ -1,75 +1,45 @@
-// Zonas horarias nombradas con reglas de horario de verano — perfil
-// mínimo y versionado (propuesta dx-y-paridad §3.12). No es la tzdb:
-// cubre las reglas UE y EE. UU. continentales con datos acotados, igual
-// que LOCALE_DATA acota los locales. DOM-free: corre en QuickJS/Hermes.
+// Zonas horarias nombradas — perfil mínimo y versionado (propuesta
+// dx-y-paridad §3.12). La tabla de transiciones es GENERADA desde la
+// base IANA del host de build (`bun run gen:zones` → zones.gen.ts):
+// las reglas de zona cambian por ley y la tabla manual envejeció mal.
+// DOM-free: corre en QuickJS/Hermes.
 //
 //   zoneOffsetMinutes("Europe/Madrid", ms) → 60 | 120 según el instante
 //   i18n.date(ms, { zone: "Atlantic/Canary" }) → hora civil de Canarias
 //
-// Las apps pueden usar zoneOffsetMinutes para derivar medianoches
-// locales (ver examples/mareas).
+// Cobertura: transiciones reales TZif desde 1970 + extensión por la
+// regla POSIX del footer hasta 2100; antes de la primera transición
+// aplica `std`, tras la última se clamp al último offset. Las apps
+// pueden usar zoneOffsetMinutes para derivar medianoches locales
+// (ver examples/mareas).
 
-const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
+import { ZONES, type ZoneData } from "./zones.gen";
 
-export const ZONE_RULES_VERSION = 1;
+export { ZONES, ZONE_TZDATA_VERSION } from "./zones.gen";
+export type { ZoneData } from "./zones.gen";
 
-export type ZoneRule = {
-    /** Desfase estándar respecto a UTC en minutos. */
-    std: number;
-    /** Desfase durante el horario de verano en minutos. */
-    dst: number;
-    /** Conjunto de reglas de transición. */
-    rules: "eu" | "us" | "none";
-};
+/** Versión del contrato de la tabla: v2 = transiciones generadas
+ *  (antes: reglas eu/us evaluadas a mano). */
+export const ZONE_RULES_VERSION = 2;
 
-/** Último domingo del mes (0-based) a las 00:00 UTC, en ms. */
-function lastSundayMs(year: number, month: number): number {
-    const d = new Date(Date.UTC(year, month + 1, 0));
-    return d.getTime() - d.getUTCDay() * DAY;
-}
-
-/** N-ésimo domingo del mes (0-based) a las 00:00 UTC, en ms. */
-function nthSundayMs(year: number, month: number, n: number): number {
-    const first = new Date(Date.UTC(year, month, 1));
-    return first.getTime() + ((7 - first.getUTCDay()) % 7) * DAY + (n - 1) * 7 * DAY;
-}
-
-/** UE: DST del último domingo de marzo 01:00 UTC al último de octubre
- *  01:00 UTC. Canarias incluida (WET/WEST). */
-function inEuDst(ms: number): boolean {
-    const y = new Date(ms).getUTCFullYear();
-    return ms >= lastSundayMs(y, 2) + HOUR && ms < lastSundayMs(y, 9) + HOUR;
-}
-
-/** EE. UU. continental: DST del 2º domingo de marzo (02:00 local
- *  estándar ≡ 07:00 UTC) al 1º de noviembre (02:00 local verano ≡
- *  06:00 UTC). Arizona (sin DST) no está en la tabla. */
-function inUsDst(ms: number): boolean {
-    const y = new Date(ms).getUTCFullYear();
-    return ms >= nthSundayMs(y, 2, 2) + 7 * HOUR && ms < nthSundayMs(y, 10, 1) + 6 * HOUR;
-}
-
-export const ZONES: Record<string, ZoneRule> = {
-    "UTC": { std: 0, dst: 0, rules: "none" },
-    "Europe/London": { std: 0, dst: 60, rules: "eu" },
-    "Europe/Madrid": { std: 60, dst: 120, rules: "eu" },
-    "Europe/Paris": { std: 60, dst: 120, rules: "eu" },
-    "Europe/Berlin": { std: 60, dst: 120, rules: "eu" },
-    "Europe/Lisbon": { std: 0, dst: 60, rules: "eu" },
-    "Atlantic/Canary": { std: 0, dst: 60, rules: "eu" },
-    "America/New_York": { std: -300, dst: -240, rules: "us" },
-    "America/Chicago": { std: -360, dst: -300, rules: "us" },
-    "America/Denver": { std: -420, dst: -360, rules: "us" },
-    "America/Los_Angeles": { std: -480, dst: -420, rules: "us" },
-};
-
-/** Desfase UTC de la zona en el instante `ms` (con DST aplicado).
- *  Zona desconocida → undefined (el llamador decide el fallback). */
+/** Desfase UTC de la zona en el instante `ms` — búsqueda binaria sobre
+ *  la última transición ≤ ms; antes de la primera devuelve `std`, tras
+ *  la última el último offset (clamp). Zona desconocida → undefined
+ *  (el llamador decide el fallback). */
 export function zoneOffsetMinutes(zone: string, ms: number): number | undefined {
     const z = ZONES[zone];
     if (!z) return undefined;
-    if (z.rules === "eu") return inEuDst(ms) ? z.dst : z.std;
-    if (z.rules === "us") return inUsDst(ms) ? z.dst : z.std;
-    return z.std;
+    return offsetAt(z, Math.floor(ms / 1000));
+}
+
+function offsetAt(z: ZoneData, sec: number): number {
+    const t = z.trans;
+    if (t.length === 0 || sec < t[0][0]) return z.std;
+    let lo = 0;
+    let hi = t.length - 1;
+    while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (t[mid][0] <= sec) lo = mid; else hi = mid - 1;
+    }
+    return t[lo][1];
 }

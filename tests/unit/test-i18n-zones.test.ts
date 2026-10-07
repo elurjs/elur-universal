@@ -27,10 +27,19 @@ describe("zoneOffsetMinutes — reglas DST", () => {
         expect(zoneOffsetMinutes("America/New_York", JAN)).toBe(-300);
         expect(zoneOffsetMinutes("America/New_York", JUL)).toBe(-240);
     });
+    it("historia real: transiciones antes de la regla actual (EE.UU. pre-2007)", () => {
+        // El 2006-11-01 Nueva York YA estaba en estándar: la regla
+        // anterior terminaba el último domingo de octubre (oct 29),
+        // no el primero de noviembre como la plantilla fija creería.
+        expect(zoneOffsetMinutes("America/New_York", Date.UTC(2006, 10, 1))).toBe(-300);
+        expect(zoneOffsetMinutes("America/New_York", Date.UTC(2006, 9, 28))).toBe(-240);
+        // España sin DST actual hasta 1949: enero 1940 → +60 a secas.
+        expect(zoneOffsetMinutes("Europe/Madrid", Date.UTC(1940, 0, 15))).toBe(60);
+    });
     it("UTC fijo y zona desconocida → undefined", () => {
         expect(zoneOffsetMinutes("UTC", JUL)).toBe(0);
         expect(zoneOffsetMinutes("Mars/Olympus", JUL)).toBeUndefined();
-        expect(ZONE_RULES_VERSION).toBe(1);
+        expect(ZONE_RULES_VERSION).toBe(2);
         expect(Object.keys(ZONES).length).toBeGreaterThan(5);
     });
 });
