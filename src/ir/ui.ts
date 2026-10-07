@@ -354,6 +354,14 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
     // ADR-0133: `href` implica enlace — `<a>` en web y, sin `@press`
     // explícito, un press que delega en el navegador de enlaces.
     const finalizeNode = (n: IRNode) => {
+        // ADR-0147: `spans` puede llevar href inline — un handler interno
+        // compartido despacha por url (web: click delegado del <a>;
+        // android: ClickableSpan → callHandlerWithString). Se registra
+        // aunque los spans sean binding: el payload viaja por evento.
+        if (n.props?.spans !== undefined &&
+            handlers["__elur_span_href"] === undefined) {
+            handlers["__elur_span_href"] = (e) => linkNavigator?.(String(e));
+        }
         const href = n.props?.href;
         if (href === undefined) return;
         if (n.props!.as === undefined) n.props!.as = "a";

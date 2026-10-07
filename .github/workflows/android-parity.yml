@@ -25,6 +25,11 @@ jobs:
       - name: Install deps
         run: bun install --frozen-lockfile
 
+      # ADR-0146: revisión periódica del presupuesto de divergencias —
+      # informe sin gate (visibilidad en el lane nightly).
+      - name: Informe de divergencias (ADR-0146)
+        run: bun cli/check-divergences.mjs --report
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

@@ -20,7 +20,8 @@
 import type { DisplayOp } from "../transport/format";
 import { liveRegionValue } from "../ir/semantics";
 import { composeTransformCss, TRANSFORM_STYLE_KEYS } from "../ir/schema";
-import type { StateStyleSpec } from "../ir/schema";
+import { spanTree, validateTextSpans } from "../ir/schema";
+import type { StateStyleSpec, TextSpan, TextSpanNode } from "../ir/schema";
 import { stateStyleRules } from "../backends/web/base-css";
 import type { Style } from "../ir/schema";
 
@@ -31,6 +32,7 @@ type VNode = {
     style: Record<string, string>;       // kebab-case CSS text
     children: VNode[];
     text?: string;
+    spans?: readonly TextSpan[];         // ADR-0147: rangos inline
     as?: string;                         // prop `as` (text → h1/p/…)
     events: Record<string, string>;      // event → handler name (data-elur-on-*)
     pvProps?: Record<string, unknown>;   // platform-view props
@@ -233,6 +235,11 @@ export function createHtmlApplicator() {
                         // ADR-0131: no es atributo — se emite como hoja.
                         if (v == null) stateSpecs.delete(n.id);
                         else stateSpecs.set(n.id, v as StateStyleSpec);
+                    } else if (k === "spans") {
+                        // ADR-0147: rangos inline — misma normalización
+                        // DOM-free que el reconciler/runtime.
+                        if (v == null) n.spans = undefined;
+                        else n.spans = validateTextSpans(v);
                     } else if (k === "label") {
                         // §1.4 accesibilidad: img→alt, resto→aria-label
                         if (n.type === "image") n.attrs["alt"] = String(v);
@@ -334,6 +341,44 @@ export function createHtmlApplicator() {
         }
     }
 
+    /**
+     * ADR-0147 — inner HTML de un `text` con spans: el árbol compartido
+     * (spanTree) se serializa a <span style>/<a href> anidados — misma
+     * estructura que materializa el backend DOM, así la primera pintura
+     * hidratada coincide con la servida.
+     */
+    function spanStyleAttr(style: TextSpan["style"]): string {
+        if (!style) return "";
+        const decls = Object.entries(style)
+            .map(([k, v]) => `${kebab(k)}:${cssValue(k, v as number | string)}`)
+            .join(";");
+        return decls ? ` style="${decls}"` : "";
+    }
+
+    function spanHtml(n: VNode): string {
+        const text = n.text ?? "";
+        const emitNode = (node: TextSpanNode): string => {
+            let out = "";
+            let cur = node.start;
+            for (const c of node.children) {
+                if (c.start > cur) out += escapeHtml(text.slice(cur, c.start));
+                out += emitNode(c);
+                cur = c.end;
+            }
+            if (node.end > cur) out += escapeHtml(text.slice(cur, node.end));
+            if (node.start === 0 && node.end === text.length &&
+                node.style === undefined && node.href === undefined) {
+                return out;   // raíz virtual — sin envoltorio
+            }
+            if (node.href) {
+                return `<a href="${escapeHtml(node.href)}"` +
+                    ` data-elur-href=""${spanStyleAttr(node.style)}>${out}</a>`;
+            }
+            return `<span${spanStyleAttr(node.style)}>${out}</span>`;
+        };
+        return emitNode(spanTree(text, n.spans ?? []));
+    }
+
     /** Tag semántico: `as` (accesibilidad/SEO) tiene prioridad; si no, tipo. */
     function tagOf(n: VNode): string {
         if (n.as) return n.as;
@@ -392,7 +437,9 @@ export function createHtmlApplicator() {
 
         if (VOID_TAGS.has(tag)) return `<${tag}${attrStr}>`;
 
-        let inner = n.text !== undefined ? escapeHtml(n.text) : "";
+        let inner = n.text !== undefined
+            ? (n.spans?.length ? spanHtml(n) : escapeHtml(n.text))
+            : "";
         inner += n.children.map(serializeNode).join("");
         inner += shellNav(n);
         return `<${tag}${attrStr}>${inner}</${tag}>`;

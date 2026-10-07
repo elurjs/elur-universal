@@ -128,9 +128,13 @@ try {
                 changed = true;
             }
             const key = `${f}::${c.name}`;
-            if (caseFail && knownDivergences[key]) {
+            const known_ = knownDivergences[key];
+            if (caseFail && known_) {
                 known++;
-                console.log(`[web-oracle] KNOWN ${key} — ${knownDivergences[key]}`);
+                // ADR-0146: las fichas son {class, adr, note}; se tolera el
+                // formato legado (string) para no romper mid-rebase.
+                const note = typeof known_ === "string" ? known_ : `[${known_.class}/${known_.adr}] ${known_.note}`;
+                console.log(`[web-oracle] KNOWN ${key} — ${note}`);
             } else if (caseFail) {
                 fail++;
                 console.log(`[web-oracle] FAIL ${key}`);

@@ -12,7 +12,11 @@
 // vive en el reconciler.
 
 import { type Signal } from "@elurjs/core/signals";
-import { composeTransformCss, TRANSFORM_STYLE_KEYS } from "../../ir/schema";
+import {
+    composeTransformCss, TRANSFORM_STYLE_KEYS,
+    spanTree, validateTextSpans,
+    type TextSpan, type TextSpanNode,
+} from "../../ir/schema";
 import { liveRegionValue } from "../../ir/semantics";
 import { createTextInputProtocol, type TextInputProtocol } from "../textInputProtocol";
 import type { IRDocument, ListItemFactory, Style } from "../../ir/schema";
@@ -788,6 +792,87 @@ function applyStyle(el: HTMLElement, style: Style): void {
     }
 }
 
+/**
+ * ADR-0147 — `spans`: texto enriquecido inline. El elemento guarda el
+ * texto fuente (`__elurText`, set por update-text) y los rangos
+ * (`__elurSpans`, prop); cualquier cambio de uno re-materializa el
+ * contenido — update-text con spans activos no puede usar el guard de
+ * igualdad de textContent (los elementos internos hay que rehacerlos).
+ * El click delegado resuelve `href` interno por `__elur_span_href`
+ * (registrado por ui`` finalizeNode → linkNavigator); los externos
+ * navegan nativos por el <a> (mismo split que el href de nodo).
+ */
+type SpanCarrier = HTMLElement & {
+    __elurText?: string;
+    __elurSpans?: unknown;
+    __elurSpanNav?: boolean;
+};
+
+function spanFrag(doc: Document, text: string, node: TextSpanNode): DocumentFragment {
+    const frag = doc.createDocumentFragment();
+    let cur = node.start;
+    for (const c of node.children) {
+        if (c.start > cur) {
+            frag.appendChild(doc.createTextNode(text.slice(cur, c.start)));
+        }
+        const se = c.href ? doc.createElement("a") : doc.createElement("span");
+        if (c.href) {
+            se.setAttribute("href", c.href);
+            se.setAttribute("data-elur-href", "");
+        }
+        if (c.style) applyStyle(se as HTMLElement, c.style as Style);
+        se.appendChild(spanFrag(doc, text, c));
+        frag.appendChild(se);
+        cur = c.end;
+    }
+    if (node.end > cur) {
+        frag.appendChild(doc.createTextNode(text.slice(cur, node.end)));
+    }
+    return frag;
+}
+
+function treeHasHref(node: TextSpanNode): boolean {
+    return node.href !== undefined || node.children.some(treeHasHref);
+}
+
+function renderSpans(
+    el: HTMLElement,
+    handlers: Record<string, (e?: unknown) => void>,
+): void {
+    const host = el as SpanCarrier;
+    if (el.getAttribute("data-elur-type") !== "text") {
+        host.__elurSpans = null;
+        return;
+    }
+    const text = host.__elurText ?? el.textContent ?? "";
+    const spans = validateTextSpans(host.__elurSpans);
+    if (!spans || !spans.length) {
+        host.__elurSpans = null;
+        if (el.textContent !== text) el.textContent = text;
+        return;
+    }
+    host.__elurSpans = spans;
+    const root = spanTree(text, spans);
+    el.replaceChildren(spanFrag(el.ownerDocument, text, root));
+    if (treeHasHref(root) && !host.__elurSpanNav) {
+        host.__elurSpanNav = true;
+        el.addEventListener("click", (e) => {
+            const me = e as MouseEvent;
+            const target = me.target as Element | null;
+            const a = target?.closest?.("a[data-elur-href]") ??
+                target?.parentElement?.closest?.("a[data-elur-href]");
+            if (!a || !el.contains(a)) return;
+            const href = a.getAttribute("href") ?? "";
+            const internal = /^\/(?!\/)/.test(href) || href.charAt(0) === "?";
+            if (internal && me.button === 0 && !me.metaKey && !me.ctrlKey &&
+                !me.shiftKey && !me.altKey) {
+                me.preventDefault();
+                handlers["__elur_span_href"]?.(href);
+            }
+        });
+    }
+}
+
 // Aplicador de ops — la única lógica específica del backend web
 
 /** Registro real de listeners por (nodo, evento universal) — R2.2/F13:
@@ -890,9 +975,17 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
         }
         case "update-text": {
             const el = elementMap.get(op.id);
+            if (!el) break;
+            // ADR-0147: el texto fuente queda para re-materializar spans.
+            (el as SpanCarrier).__elurText = op.value;
             // Guard de igualdad (V09): reemplazar textContent idéntico
             // regenera el Text child — mutation + layout innecesarios.
-            if (el && el.textContent !== op.value) el.textContent = op.value;
+            // Con spans activos el contenido son elementos — re-render.
+            if ((el as SpanCarrier).__elurSpans) {
+                renderSpans(el, handlers);
+            } else if (el.textContent !== op.value) {
+                el.textContent = op.value;
+            }
             break;
         }
         case "update-style": {
@@ -1073,6 +1166,10 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                     } else if (key === "layoutParams") {
                         // ADR-0122: sin delegados de layout en web —
                         // capability `approx`: recibida e ignorada, no expando.
+                    } else if (key === "spans") {
+                        // ADR-0147: rangos inline sobre el texto del nodo.
+                        (el as SpanCarrier).__elurSpans = value;
+                        renderSpans(el, handlers);
                     } else if (key === "renderPolicy") {
                         // ADR-0123: única superficie en web (canvas DOM
                         // acelerado) — capability `approx`: ignorada.

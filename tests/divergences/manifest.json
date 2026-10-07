@@ -1,0 +1,34 @@
+{
+  "_doc": "Presupuesto global de divergencias web↔nativo (ADR-0146, PENDIENTES §9). cli/check-divergences.mjs cuenta tres fuentes: (1) tests/layout/corpus/web-divergences.json (geométricas, oráculo Chromium), (2) entradas divergentes de PROPS_CAPABILITY/EVENTS_CAPABILITY en src/ir/schema.ts (approx/no), (3) `structural` aquí — divergencias sin caso de corpus ni prop. Clases: normativa (decisión deliberada, sin tope), aproximacion (congelada — solo puede bajar), bug-aceptado (exige motivo fuerte). Subir un presupuesto exige editar este archivo en el PR + ADR. Revisión: `check-divergences --report` corre en el job nightly de android-parity.",
+  "budget": {
+    "normativa": null,
+    "aproximacion": 21,
+    "bug-aceptado": 0
+  },
+  "structural": [
+    {
+      "id": "display-contents-bbox",
+      "class": "aproximacion",
+      "adr": "ADR-0118",
+      "note": "Android materializa display:contents como View transparente con bounds = bbox de sus hijas — aproximación documentada del contents real (que no genera caja)."
+    },
+    {
+      "id": "canvas-texto-sin-shaping",
+      "class": "aproximacion",
+      "adr": "ADR-0123",
+      "note": "El raster custom de canvas pinta texto con SkFont.drawSimpleText UTF-8 — sin shaping complejo ni BiDi. Paridad con Paint.drawText de views; no es un motor de texto."
+    },
+    {
+      "id": "ssr-loaders-solo-servidor",
+      "class": "normativa",
+      "adr": "ADR-0036",
+      "note": "page.data.ts es código de servidor (puede tocar DB/fs/secrets) — nunca entra al bundle nativo (gen-routes emite solo meta.hasLoader). En nativo ctx.data=undefined salvo que la app provea services.loadData (p.ej. fetch al endpoint /__elur-js/data del SSR desplegado). Web: loadData default → GET /__elur-js/data."
+    },
+    {
+      "id": "salida-ssr-solo-web",
+      "class": "normativa",
+      "adr": "ADR-0019",
+      "note": "El pipeline renderUniversalBody→createHtmlApplicator→hydrateUniversal produce HTML solo en web; nativo renderiza por Display List→Views (sin WebView en producción, por diseño). El contrato compartido es el de datos (data/dataUrl/loadData), no el markup."
+    }
+  ]
+}

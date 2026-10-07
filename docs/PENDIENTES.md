@@ -414,3 +414,45 @@ metadata, `<head>`, enlaces (ADR-0126).
   text-only del runner (ADR-0143); los deltas de viewport (barra de
   estado) cuentan como `flex-fill`/`viewportΔ`, no como divergencias.
 - [x] Runner enganchado a CI — **ADR-0143** (ver §3.16 arriba).
+
+## 9. Riesgos de auditoría externa — solucionar cuanto antes (2026-10-07)
+
+Revisión externa del documento de arquitectura. Dos afirmaciones del
+revisor estaban desactualizadas (U02 y U09 — ambas cerradas con gate
+permanente, texto v5.2 corregido); estas tres son válidas y requieren
+acción, no solo documentación.
+
+- [x] **Texto inline / rich text excluido del modelo de cajas.** →
+  ADR-0147. Resuelto con prop `spans` serializable en nodos `text`
+  (rangos UTF-16 `{start,end,style,href}`, solapamiento solo por
+  anidación) via `update-props` — sin cambio de ABI ni de IR_VERSION.
+  Web materializa `<span>`/`<a>` inline, SSR serializa el mismo árbol
+  (`spanTree` compartido), Android aplica `SpannableStringBuilder`
+  (StyleSpan/AbsoluteSizeSpan/TypefaceSpan/ClickableSpan→
+  `__elur_span_href`) con medida off-UI inalterada (`measureKey` incluye
+  los spans). `text-input` la ignora por conflicto con composición IME.
+  Validación `validateTextSpans` en el reconciler (descarta formas
+  inválidas con warn). El diagnóstico del pendiente (delegado
+  `layout:"richtext"` + Skia Paragraph) se descartó: un delegado
+  posiciona cajas hijas y un span inline no es una caja.
+  **Diferido (documentado, no implementado)**: contenido mixto inline
+  (chips/imágenes en el flujo) y superficie `custom` con shaping
+  completo — fase 2, ver "Límites" en ADR-0147.
+- [x] **Presupuesto de divergencias semánticas web↔nativo.** →
+  ADR-0146. Las tres fuentes llevan ficha `{class, adr, note}`:
+  `web-divergences.json` (geométricas), `divergence` en
+  `CapabilityEntry` (props/eventos `approx`/`no`) y sección
+  `structural` de `tests/divergences/manifest.json`. Clases:
+  normativa | aproximacion | bug-aceptado. `cli/check-divergences.mjs`
+  cuenta por clase y falla si se supera el presupuesto
+  (`aproximacion: 21`, `bug-aceptado: 0`, normativa sin tope) — corre
+  en el job `core` de CI y como `--report` en android-parity nightly.
+  Conteo actual: 24 (3 normativas, 21 aproximaciones).
+- [x] **Guard-rail de vocabulario de opcodes.** → ADR-0145. `WireOpDef`
+  lleva `adr`/`scope`/`justification`; las 24 ops retrofit: 18 core,
+  6 `component` (18–23, justificadas). `gen-wire-codec` rechaza op sin
+  ADR resoluble, `component` sin justificación y component-ops fuera
+  del set cerrado — metadata del esquema, wire byte-idéntico (sin
+  bump DL_ABI). Regla op-vs-prop documentada: op dedicada solo cuando
+  el host actúa estructuralmente; configuración por nodo va por
+  `update-props`.

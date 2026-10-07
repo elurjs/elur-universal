@@ -24,6 +24,10 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
+      # ADR-0146: presupuesto de divergencias web↔nativo — JS puro, ~ms.
+      - name: Presupuesto de divergencias
+        run: bun cli/check-divergences.mjs
+
       - name: Unit tests (vitest)
         run: bun run test
 

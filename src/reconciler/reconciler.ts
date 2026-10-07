@@ -19,6 +19,7 @@ import {
     isPortableProp,
     isSignal,
     validateStyleValue,
+    validateTextSpans,
     type Binding, type IRDocument, type IRNode, type ListItemFactory,
     type Style,
 } from "../ir/schema";
@@ -2124,6 +2125,22 @@ function renderNode(
                     // handle, nadie más observa la promesa.
                     handle.finished?.catch(() => { });
                     ctx.workletAnims.set(id, handle);
+                }
+            } else if (key === "spans") {
+                // ADR-0147: estructura de rangos validada aquí (orden,
+                // anidación, claves de estilo). Los backends clampean al
+                // texto vigente — puede ser binding más corto que los
+                // rangos. null/[] = retirada explícita de la prop.
+                const clean = validateTextSpans(value);
+                if (clean) {
+                    bucket[key] = clean;
+                } else if (value == null ||
+                    (Array.isArray(value) && value.length === 0)) {
+                    bucket[key] = null;
+                } else if (typeof console !== "undefined" && console.warn) {
+                    console.warn(
+                        `[elur] spans inválidos — prop descartada (nodo ${id})`,
+                    );
                 }
             } else {
                 bucket[key] = value;

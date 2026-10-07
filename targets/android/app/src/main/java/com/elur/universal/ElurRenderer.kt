@@ -613,9 +613,45 @@ class ElurRenderer(
     private fun measureContentKey(view: View): String =
             when (view) {
                 is EditText -> "${view.text}|${view.textSize}|${view.typeface?.hashCode() ?: 0}"
-                is TextView -> "${view.text}|${view.textSize}|${view.typeface?.hashCode() ?: 0}"
+                // ADR-0147: los spans cambian la medida con el mismo
+                // texto — forman parte de la clave con sus parámetros.
+                is TextView ->
+                        "${view.text}|${view.textSize}|${view.typeface?.hashCode() ?: 0}" +
+                                "|${spansKeyOf(view.text)}"
                 else -> ""
             }
+
+    /**
+     * Identidad estructural de los spans aplicados — el mismo texto con otro reparto de estilos no
+     * puede compartir medida cacheada.
+     */
+    private fun spansKeyOf(text: CharSequence): String {
+        if (text !is android.text.Spanned) return ""
+        val spans =
+                text.getSpans(0, text.length, Any::class.java).sortedBy {
+                    "${it.javaClass.name}:${text.getSpanStart(it)}:${text.getSpanEnd(it)}"
+                }
+        val sb = StringBuilder()
+        for (s in spans) {
+            sb.append(s.javaClass.simpleName)
+                    .append('@')
+                    .append(text.getSpanStart(s))
+                    .append('-')
+                    .append(text.getSpanEnd(s))
+            when (s) {
+                is android.text.style.StyleSpan -> sb.append('=').append(s.style)
+                is android.text.style.AbsoluteSizeSpan -> sb.append('=').append(s.size)
+                is android.text.style.ForegroundColorSpan ->
+                        sb.append('=').append(s.foregroundColor)
+                is android.text.style.BackgroundColorSpan ->
+                        sb.append('=').append(s.backgroundColor)
+                is SpanLetterSpacing -> sb.append('=').append(s.ems)
+                is SpanTypeface -> sb.append('=').append(s.tf.hashCode())
+            }
+            sb.append(';')
+        }
+        return sb.toString()
+    }
 
     private fun measureKey(view: View, w: Float, wMode: Int, h: Float, hMode: Int) =
             "$w|$wMode|$h|$hMode|${measureContentKey(view)}|" +
@@ -2131,7 +2167,10 @@ class ElurRenderer(
 
     private fun updateText(id: Int, value: String) {
         val tv = views[id] as? TextView ?: return
-        tv.text = textTransforms[id]?.let { applyTransform(value, it) } ?: value
+        textRaw[id] = value
+        // ADR-0147: transform primero, spans sobre el texto RENDERIZADO.
+        val base = textTransforms[id]?.let { applyTransform(value, it) } ?: value
+        tv.text = applySpans(id, base)
         // Hijo absorbido por un Button: su texto vive en el label del padre
         // — reenviar cada update o el botón muestra el texto viejo.
         absorbedByButton[id]?.let { pid -> (views[pid] as? Button)?.text = tv.text }
@@ -2311,6 +2350,26 @@ class ElurRenderer(
                 // ADR-0123: superficie del canvas — "custom" → Skia raster
                 // (cap `skia`); resto → Platform Views. El wrapper decide.
                 "renderPolicy" -> (view as? ElurCanvasView)?.setRenderPolicy(value.toString())
+                // ADR-0147: `spans` — rangos inline {start,end,style,href}
+                // sobre el texto renderizado (nodos `text` → TextView).
+                // EditText excluido: spans estáticos sobre contenido IME
+                // romperían la composición (ADR-0109).
+                "spans" -> {
+                    val tv = view as? TextView
+                    if (tv != null && tv !is EditText) {
+                        val specs = parseTextSpans(value as? org.json.JSONArray)
+                        if (specs == null) textSpans.remove(id) else textSpans[id] = specs
+                        val raw = textRaw[id] ?: tv.text?.toString() ?: ""
+                        tv.text =
+                                applySpans(
+                                        id,
+                                        textTransforms[id]?.let { applyTransform(raw, it) } ?: raw
+                                )
+                        // retirada: sin spans no hay enlaces que mover
+                        if (specs == null) tv.movementMethod = null
+                        absorbedByButton[id]?.let { pid -> (views[pid] as? Button)?.text = tv.text }
+                    }
+                }
                 "keyboard" ->
                         (view as? EditText)?.inputType =
                                 when (value.toString()) {
@@ -2653,9 +2712,16 @@ class ElurRenderer(
                 }
                 "textTransform" -> {
                     textTransforms[transformKey] = value.toString()
-                    // re-aplicar sobre el texto actual
+                    // re-aplicar sobre el texto actual — re-materializa
+                    // los spans (ADR-0147) si el nodo los tiene.
+                    // transformKey es el id del nodo cuando >0 (pseudo-ids
+                    // de fila no tienen entrada en textSpans → no-op).
                     (view as? TextView)?.let {
-                        it.text = applyTransform(it.text.toString(), value.toString())
+                        it.text =
+                                applySpans(
+                                        transformKey,
+                                        applyTransform(it.text.toString(), value.toString())
+                                )
                     }
                 }
                 "borderRadius",
@@ -2817,6 +2883,175 @@ class ElurRenderer(
     }
 
     private val textTransforms = mutableMapOf<Int, String>()
+
+    // ADR-0147 — `spans`: rangos inline sobre el texto de nodos `text`.
+    // `textRaw` guarda el texto fuente (pre-textTransform): un cambio de
+    // spans o de transform re-materializa desde el origen, no sobre el
+    // ya decorado.
+    private class TextSpanSpec(
+            val start: Int,
+            val end: Int,
+            val style: org.json.JSONObject?,
+            val href: String?,
+    )
+    private val textSpans = mutableMapOf<Int, List<TextSpanSpec>>()
+    private val textRaw = mutableMapOf<Int, String>()
+
+    /**
+     * Typeface por span — CustomTypefaceSpan exige API 26 (minSdk 24); MetricAffectingSpan cubre
+     * draw+measure igual y funciona en toda la gama soportada.
+     */
+    private class SpanTypeface(val tf: android.graphics.Typeface) :
+            android.text.style.MetricAffectingSpan() {
+        override fun updateDrawState(ds: android.text.TextPaint) {
+            ds.typeface = tf
+        }
+
+        override fun updateMeasureState(p: android.text.TextPaint) {
+            p.typeface = tf
+        }
+    }
+
+    /**
+     * Letter-spacing por span en ems — `android.text.style.LetterSpacingSpan` es API 35 (minSdk
+     * 24); `TextPaint.letterSpacing` existe desde API 21 y afecta medida vía Paint igualmente.
+     */
+    private class SpanLetterSpacing(val ems: Float) : android.text.style.MetricAffectingSpan() {
+        override fun updateDrawState(ds: android.text.TextPaint) {
+            ds.letterSpacing = ems
+        }
+
+        override fun updateMeasureState(p: android.text.TextPaint) {
+            p.letterSpacing = ems
+        }
+    }
+
+    private fun parseTextSpans(arr: org.json.JSONArray?): List<TextSpanSpec>? {
+        if (arr == null || arr.length() == 0) return null
+        val out = ArrayList<TextSpanSpec>(arr.length())
+        for (i in 0 until arr.length()) {
+            // Entrada malformada invalida la prop entera (la misma regla
+            // todo-o-nada que validateTextSpans en el reconciler).
+            val o = arr.optJSONObject(i) ?: return null
+            val start = o.optInt("start", -1)
+            val end = o.optInt("end", -1)
+            if (start < 0 || end <= start) return null
+            out.add(
+                    TextSpanSpec(
+                            start,
+                            end,
+                            o.optJSONObject("style"),
+                            o.optString("href").takeIf { it.isNotEmpty() },
+                    )
+            )
+        }
+        return out
+    }
+
+    /**
+     * Materializa los spans declarados (parseTextSpans) sobre el texto ya transformado. Rangos
+     * clamped al largo vigente — el texto puede venir de un binding más corto que los rangos
+     * declarados.
+     */
+    private fun applySpans(id: Int, base: CharSequence): CharSequence {
+        val specs = textSpans[id]
+        val view = views[id] as? TextView
+        if (specs == null || specs.isEmpty() || view == null) return base
+        val ssb = android.text.SpannableStringBuilder(base)
+        var links = false
+        for (s in specs) {
+            val st = s.start.coerceIn(0, ssb.length)
+            val en = s.end.coerceIn(st, ssb.length)
+            if (en <= st) continue
+            applySpanStyle(ssb, s, st, en, view)
+            s.href?.let { url ->
+                links = true
+                // ADR-0133/0147: navegación por handler interno — el
+                // split interna(router)/externa(openUrl) vive en JS,
+                // igual que el href de nodo.
+                ssb.setSpan(
+                        object : android.text.style.ClickableSpan() {
+                            override fun onClick(widget: View) {
+                                try {
+                                    bridge.callHandlerWithString("__elur_span_href", url)
+                                    bridge.flushPending()
+                                } catch (e: Exception) {
+                                    Log.w("ElurRenderer", "[span] href error", e)
+                                }
+                            }
+                        },
+                        st,
+                        en,
+                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+        }
+        // LinkMovementMethod solo con hrefs presentes — un update sin
+        // ellos no puede heredar el movimiento (clicks) del anterior.
+        view.movementMethod =
+                if (links) android.text.method.LinkMovementMethod.getInstance() else null
+        return ssb
+    }
+
+    private fun applySpanStyle(
+            ssb: android.text.SpannableStringBuilder,
+            s: TextSpanSpec,
+            st: Int,
+            en: Int,
+            view: TextView,
+    ) {
+        val style = s.style ?: return
+        val F = android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        val density = view.resources.displayMetrics.density
+        val weight =
+                when (val w = style.opt("fontWeight")) {
+                    is Number -> w.toInt()
+                    "bold" -> 700
+                    else -> 400
+                }
+        val italic = style.optString("fontStyle") == "italic"
+        val family = style.optString("fontFamily").takeIf { it.isNotBlank() }
+        // ADR-0135: misma tripleta (familia+peso+cursiva) que el estilo
+        // de nodo — sin familia, Typeface.create deriva del de la View.
+        val tf =
+                if (family != null) {
+                    ElurFontRegistry.resolve(view.context, family, weight, italic)
+                } else {
+                    android.graphics.Typeface.create(
+                            view.typeface,
+                            when {
+                                weight >= 600 && italic -> android.graphics.Typeface.BOLD_ITALIC
+                                weight >= 600 -> android.graphics.Typeface.BOLD
+                                italic -> android.graphics.Typeface.ITALIC
+                                else -> android.graphics.Typeface.NORMAL
+                            }
+                    )
+                }
+        if (tf != null) ssb.setSpan(SpanTypeface(tf), st, en, F)
+        style.opt("fontSize")?.toString()?.replace("px", "")?.toFloatOrNull()?.let {
+            ssb.setSpan(android.text.style.AbsoluteSizeSpan(it.toInt(), true), st, en, F)
+        }
+        style.opt("color")?.let {
+            ssb.setSpan(android.text.style.ForegroundColorSpan(parseElurColor(it, 0)), st, en, F)
+        }
+        style.opt("backgroundColor")?.let {
+            ssb.setSpan(android.text.style.BackgroundColorSpan(parseElurColor(it, 0)), st, en, F)
+        }
+        when (style.optString("textDecoration")) {
+            "underline" -> ssb.setSpan(android.text.style.UnderlineSpan(), st, en, F)
+            "line-through" -> ssb.setSpan(android.text.style.StrikethroughSpan(), st, en, F)
+        }
+        style.opt("letterSpacing")?.toString()?.replace("px", "")?.toFloatOrNull()?.let { ls ->
+            // LetterSpacingSpan toma ems — el contrato es unidades
+            // lógicas (px CSS): em = spacing / fontSize efectivo.
+            val spanSize =
+                    style.opt("fontSize")?.toString()?.replace("px", "")?.toFloatOrNull()
+                            ?: (view.textSize / density)
+            if (spanSize > 0) {
+                ssb.setSpan(SpanLetterSpacing(ls / spanSize), st, en, F)
+            }
+        }
+    }
 
     /**
      * U12: style acumulado por nodo/pseudo-id — los patches se fusionan aquí; los aplicadores que
@@ -3496,6 +3731,11 @@ class ElurRenderer(
             it.setSelection(0)
         }
         (view as? android.widget.Switch)?.isChecked = false
+        // ADR-0147: spans/texto fuente son estado del item — un holder
+        // reciclado no puede heredar los del item saliente.
+        textSpans.remove(id)
+        textRaw.remove(id)
+        (view as? TextView)?.movementMethod = null
     }
 
     /**
@@ -3838,6 +4078,8 @@ class ElurRenderer(
         scrollHandlers.remove(id)
         scrollSettle.remove(id)?.let { mainHandler.removeCallbacks(it) }
         textTransforms.remove(id)
+        textSpans.remove(id)
+        textRaw.remove(id)
         styleStates.remove(id)
         stateStyles.remove(id)
         // ADR-0122: estado del delegado de layout del nodo muerto.

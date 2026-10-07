@@ -167,6 +167,11 @@ VirtualBox corriendo (entonces solo TCG, ~10 min de boot). Simular tablet:
   depender de que la TDZ falle ni usar literales `n`.
 - Cambios de contrato (IR, Display List, vocabulario de eventos, tabla de
   rutas) requieren ADR en `docs/adr/` y bump de `irVersion`/`abiVersion`.
+- Admisión de opcodes (ADR-0145): ops parametrizables antes que ops
+  por-componente; una op nueva declara `adr` + `scope` en `WIRE_OPS` —
+  `scope:"component"` exige `justification` (canal genérico rechazado) y
+  estar en el set cerrado `COMPONENT_OPS` (gen-wire-codec + test lo
+  exigen).
 - Backends (`src/backends/*`, `targets/*`) son aplicadores puros: reciben ops,
   no toman decisiones de estructura.
 

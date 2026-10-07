@@ -1,10 +1,38 @@
 {
-  "_doc": "Divergencias conocidas Yoga ↔ CSS certificadas por cli/layout-oracle-web.mjs. Los `expect` del corpus codifican semántica Yoga (oráculo nativo); estas entradas documentan dónde Chromium difiere legítimamente. Un fail NO listado aquí rompe el runner (exit 1); una entrada que converge se reporta como 'converged'.",
-  "flex-advanced.json::wrap-row-two-lines": "CSS align-content:stretch reparte el cross-axis sobrante entre líneas (b baja a y=100); Yoga apila líneas por contenido y estira los ítems dentro de cada línea (b queda en y=40).",
-  "flex-advanced.json::aspect-ratio-from-width": "Yoga aplica aspectRatio como función determinista de tamaño (h=w/ar=50); CSS aspect-ratio es preferred-ratio que cede ante stretch/flex — el ítem vacío queda con h=0.",
-  "flex-advanced.json::aspect-ratio-from-height": "Idem al revés: Yoga deriva w=h*ar=20; CSS respeta height=40 pero la ratio no fija el ancho ante la flex column (w=100 stretch).",
-  "flex-advanced.json::aspect-ratio-clamped-by-max": "Yoga calcula por ratio y luego clampa (20×20); CSS resuelve max-height primero y la ratio no regenera el ancho.",
-  "flex-advanced.json::aspect-ratio-clamped-by-min-width": "CSS respeta min-width=100 y la ratio no rederiva height; Yoga combina ratio+clamp (70×30).",
-  "flex-advanced.json::deep-nest-column": "Acumulado de padding anidado con flex:1 — Chromium suma root.padding+mid.padding (x=30); Yoga reporta x=20.",
-  "flex.json::no-shrink-by-default-overflow": "CSS web defaults: flex-shrink=1 encoge a a 100. Yoga/L1 no activa shrink implícito — el ítem desborda a 150 (semántica Elur intencional)."
+  "_doc": "Divergencias conocidas Yoga ↔ CSS certificadas por cli/layout-oracle-web.mjs. Los `expect` del corpus codifican semántica Yoga (oráculo nativo); estas entradas documentan dónde Chromium difiere legítimamente. Un fail NO listado aquí rompe el runner (exit 1); una entrada que converge se reporta como 'converged'. ADR-0146: cada entrada es una ficha {class, adr, note} — class ∈ normativa|aproximacion|bug-aceptado; adr resuelve a docs/adr/NNNN-*.md (≤12 = índice) o 'doc:<referencia>'; el conteo global lo vigila cli/check-divergences.mjs contra el presupuesto de tests/divergences/manifest.json.",
+  "flex-advanced.json::wrap-row-two-lines": {
+    "class": "aproximacion",
+    "adr": "ADR-0144",
+    "note": "CSS align-content:stretch reparte el cross-axis sobrante entre líneas (b baja a y=100); Yoga apila líneas por contenido y estira los ítems dentro de cada línea (b queda en y=40)."
+  },
+  "flex-advanced.json::aspect-ratio-from-width": {
+    "class": "aproximacion",
+    "adr": "ADR-0144",
+    "note": "Yoga aplica aspectRatio como función determinista de tamaño (h=w/ar=50); CSS aspect-ratio es preferred-ratio que cede ante stretch/flex — el ítem vacío queda con h=0."
+  },
+  "flex-advanced.json::aspect-ratio-from-height": {
+    "class": "aproximacion",
+    "adr": "ADR-0144",
+    "note": "Idem al revés: Yoga deriva w=h*ar=20; CSS respeta height=40 pero la ratio no fija el ancho ante la flex column (w=100 stretch)."
+  },
+  "flex-advanced.json::aspect-ratio-clamped-by-max": {
+    "class": "aproximacion",
+    "adr": "ADR-0144",
+    "note": "Yoga calcula por ratio y luego clampa (20×20); CSS resuelve max-height primero y la ratio no regenera el ancho."
+  },
+  "flex-advanced.json::aspect-ratio-clamped-by-min-width": {
+    "class": "aproximacion",
+    "adr": "ADR-0144",
+    "note": "CSS respeta min-width=100 y la ratio no rederiva height; Yoga combina ratio+clamp (70×30)."
+  },
+  "flex-advanced.json::deep-nest-column": {
+    "class": "aproximacion",
+    "adr": "ADR-0144",
+    "note": "Acumulado de padding anidado con flex:1 — Chromium suma root.padding+mid.padding (x=30); Yoga reporta x=20."
+  },
+  "flex.json::no-shrink-by-default-overflow": {
+    "class": "normativa",
+    "adr": "ADR-0107",
+    "note": "CSS web defaults: flex-shrink=1 encoge a a 100. Yoga/L1 no activa shrink implícito — el ítem desborda a 150 (semántica Elur intencional)."
+  }
 }

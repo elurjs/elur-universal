@@ -212,11 +212,12 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
 - **DX y paridad web/Android** (`propuestas/dx-y-paridad.md`,
   `PENDIENTES.md §8`): el backend web no aplica el perfil L1 (ADR-0107);
   falta hoja base del documento web; pantallas/scroll con receta manual y
-  transiciones web sin recorte; `ui``` sin `${() => expr}` ni regiones
-  dinámicas; sin herencia de estilos de texto, tema, estados visuales ni
-  registro de fuentes; dos fuentes de rutas; hidratación sin negociación
-  de módulos; host embebido sin timers; lista nativa no escribible con
-  `ui```; sin SSG universal; `canvas` Android sin densidad.
+  transiciones web sin recorte; ```ui`` ``` sin `${() => expr}` ni
+  regiones dinámicas; sin herencia de estilos de texto, tema, estados
+  visuales ni registro de fuentes; dos fuentes de rutas; hidratación sin
+  negociación de módulos; host embebido sin timers; lista nativa no
+  escribible con ```ui`` ```; sin SSG universal; `canvas` Android sin
+  densidad.
 
 - **Módulos nativos** (detalle en
   `propuestas/modulos-nativos.md` §17/§19): el bloque ABI v5 quedó
@@ -240,8 +241,8 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   `propuestas/toolchain-y-distribucion.md`. Además, toolchain de
   release implementado (ADR-0104): `elur.app.json` consumido por el
   build (applicationId/version/scheme/engine), `signingConfigs.release`
-  por `keystore/release.properties` o env + `--aab`, `--splits` por ABI
-  + keep-rules R8 generadas del grafo de plugins, linker flag 16 KB en
+  por `keystore/release.properties` o env + `--aab`, `--splits` por ABI +
+  keep-rules R8 generadas del grafo de plugins, linker flag 16 KB en
   los `.so` del repo + verificación ELF en `elur doctor`, motor Hermes
   publicable como AAR local (`:engines:hermesvm` → `elur engines` →
   `dist/maven`), `elur dev` (watch → rebuild → assets al canal dev
@@ -249,8 +250,8 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   instalación en consumidor). Cerrado además el grupo pendiente:
   CESM `mode:"ring"` byte-SPSC implementado end-to-end con ABI 6
   (ADR-0105; el ADR-0096 fijó la semántica que se mantuvo),
-  observabilidad completa — `ElurTrace` runtime acotada + `elur debug`
-  + codec binario opt-in `elur.binary-codec` sobre rings CESM +
+  observabilidad completa — `ElurTrace` runtime acotada + `elur debug` +
+  codec binario opt-in `elur.binary-codec` sobre rings CESM +
   `elur dev --json` NDJSON (ADR-0106), y el carril del v5 §9.2: perfil
   L1 de layout + oráculo Yoga host-side contra el engine vendored
   (19/19, ADR-0107; vendored bumped a 3.2.1 por ADR-0110 — corpus
@@ -276,7 +277,7 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
 - **App de referencia Mareas** (2026-10-05) — `examples/mareas`: tablas de
   marea de 11 puertos con SSR web (páginas file-based en `app/`,
   metadata por página, `<a href>` + hidratación) y Android (`entry.ts` +
-  `app.ts`) sobre las mismas pantallas `ui```, diseñada con la skill
+  `app.ts`) sobre las mismas pantallas ```ui`` ```, diseñada con la skill
   `frontend-design` (sistema "carta náutica", modos día/noche,
   responsive por flex: 1 columna en móvil, 3 en escritorio/tablet).
   Verificado: Playwright con Chrome del sistema (búsqueda, navegación sin
@@ -286,8 +287,9 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   tablet). Destapó 6 divergencias de render Android (ADR-0125) y 3 huecos
   del documento web (ADR-0126); el resto de parches de la app está
   analizado en `propuestas/dx-y-paridad.md` con plan por fases
-  (`PENDIENTES.md §8`). Bug abierto: salto con scroll horizontal en las
-  transiciones del router web (§8 fase A, §3.3).
+  (`PENDIENTES.md §8`). El bug de salto/scroll horizontal en las
+  transiciones del router web quedó resuelto por ADR-0128
+  (`PENDIENTES.md §3.3`).
 
 - **§5.13b tooling de tests: adoptado** (2026-10-03) —
   **fast-check**: property tests del wire en

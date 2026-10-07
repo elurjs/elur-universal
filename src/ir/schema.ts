@@ -5,7 +5,8 @@ import type { Signal } from "@elurjs/core/signals";
 
 /** Versión del contrato IR. Bumpear con cada cambio de schema (ADR).
  *  10 (ADR-0127/0129/0131/0133): herencia de estilos de texto, `flex`
- *  shorthand, `stateStyle`, `EventBinding.payload`, `ShellDef.chrome`. */
+ *  shorthand, `stateStyle`, `EventBinding.payload`, `ShellDef.chrome`.
+ *  11 (ADR-0147): prop `spans` — texto enriquecido inline en nodos text. */
 export const IR_VERSION = 10;
 
 export type IRDocument = {
@@ -395,6 +396,125 @@ export const STATE_STYLE_ORDER: readonly StateStyleName[] = [
     "selected", "hovered", "focused", "pressed", "disabled",
 ];
 
+/**
+ * ADR-0147 — `spans`: texto enriquecido inline sobre nodos `text`,
+ * prop serializable (precedente `stateStyle`, ADR-0131 — JSON en
+ * update-props, sin cambio de ABI). Un span es un RUN dentro del
+ * párrafo, no una caja: puede partirse entre líneas, por eso no se
+ * modela como hijo ni delegado de layout.
+ *
+ *   spans=[{ start: 0, end: 12, style: { fontWeight: "bold" } },
+ *          { start: 21, end: 26, style: { color: "#06c" }, href: "/x" }]
+ *
+ * CONTRATO:
+ *  - `start`/`end` son offsets UTF-16 sobre el texto RENDERIZADO
+ *    (post-textTransform); el backend clampea — el texto puede venir de
+ *    un binding reactivo más corto que los rangos declarados.
+ *  - Solapamiento SOLO por anidación (un span contiene entero a otro):
+ *    el DOM/HTML no puede expresar rangos parcialmente solapados y el
+ *    contrato debe poder materializarse en ambos backends.
+ *  - `style` es un subset tipográfico (TEXT_SPAN_STYLE_KEYS); el resto
+ *    es rechazado por validateTextSpans.
+ *  - `href` reusa la navegación de ADR-0133: el reconciler registra el
+ *    handler interno `__elur_span_href` (payload = url); web despacha
+ *    same-origin por él y deja la externa al <a> nativo, Android la
+ *    invoca via ClickableSpan → callHandlerWithString.
+ *  - Aplica a nodos `text` (TextView). text-input/EditText la ignora —
+ *    spans estáticos sobre contenido IME romperían la composición.
+ */
+export type TextSpanStyleKey =
+    | "color" | "backgroundColor" | "fontSize" | "fontWeight"
+    | "fontFamily" | "fontStyle" | "textDecoration" | "letterSpacing";
+
+export interface TextSpan {
+    start: number;
+    end: number;
+    style?: { [K in TextSpanStyleKey]?: number | string };
+    href?: string;
+}
+
+export const TEXT_SPAN_STYLE_KEYS: ReadonlySet<string> = new Set<string>([
+    "color", "backgroundColor", "fontSize", "fontWeight",
+    "fontFamily", "fontStyle", "textDecoration", "letterSpacing",
+]);
+
+/**
+ * Valida y normaliza la prop `spans` (ADR-0147): ordena por
+ * (start asc, end desc), exige enteros 0 ≤ start < end, estilo dentro
+ * de TEXT_SPAN_STYLE_KEYS y solapamiento solo por anidación. Devuelve
+ * undefined si la forma es inválida o el array está vacío. DOM-free —
+ * corre en el reconciler (QuickJS/Hermes).
+ */
+export function validateTextSpans(v: unknown): readonly TextSpan[] | undefined {
+    if (!Array.isArray(v)) return undefined;
+    const norm: TextSpan[] = [];
+    for (const raw of v) {
+        if (!raw || typeof raw !== "object") return undefined;
+        const s = raw as Record<string, unknown>;
+        const start = s.start, end = s.end;
+        if (!Number.isInteger(start) || !Number.isInteger(end) ||
+            (start as number) < 0 || (end as number) <= (start as number)) {
+            return undefined;
+        }
+        if (s.style !== undefined) {
+            if (typeof s.style !== "object" || s.style === null) return undefined;
+            for (const k of Object.keys(s.style as object)) {
+                if (!TEXT_SPAN_STYLE_KEYS.has(k)) return undefined;
+            }
+        }
+        if (s.href !== undefined && typeof s.href !== "string") return undefined;
+        const span: TextSpan = {
+            start: start as number, end: end as number,
+        };
+        if (s.style) span.style = s.style as TextSpan["style"];
+        if (s.href) span.href = s.href as string;
+        norm.push(span);
+    }
+    if (norm.length === 0) return undefined;
+    norm.sort((a, b) => a.start - b.start || b.end - a.end);
+    const stack: TextSpan[] = [];
+    for (const s of norm) {
+        while (stack.length > 0 && stack[stack.length - 1].end <= s.start) stack.pop();
+        const top = stack[stack.length - 1];
+        // top cubre s.start → s debe caber entero (anidación); si no,
+        // el solape es parcial y la forma es inválida.
+        if (top && s.end > top.end) return undefined;
+        stack.push(s);
+    }
+    return norm;
+}
+
+/** Árbol de spans anidados — raíz virtual [0, text.length]. */
+export interface TextSpanNode extends TextSpan {
+    children: TextSpanNode[];
+}
+
+/**
+ * Materialización del contrato `spans` compartida por el backend web
+ * (DOM) y el aplicador SSR (HTML): devuelve el árbol de rangos anidados
+ * clampeado a `text`. Ambos recorren `children` emitiendo el texto
+ * intercalado — la paridad web/SSR sale de la misma estructura.
+ * DOM-free.
+ */
+export function spanTree(text: string, spans: readonly TextSpan[]): TextSpanNode {
+    const root: TextSpanNode = { start: 0, end: text.length, children: [] };
+    const stack: TextSpanNode[] = [root];
+    for (const s of spans) {
+        if (s.start >= text.length) continue;
+        const node: TextSpanNode = {
+            start: s.start, end: Math.min(s.end, text.length),
+            style: s.style, href: s.href, children: [],
+        };
+        if (node.end <= node.start) continue;
+        while (stack.length > 1 && stack[stack.length - 1].end <= node.start) {
+            stack.pop();
+        }
+        stack[stack.length - 1].children.push(node);
+        stack.push(node);
+    }
+    return root;
+}
+
 // V14 — validación de VALORES en modo estricto (no solo claves). La
 // tabla acota al contrato portátil: lo que Yoga (elurYoga.cpp) y el
 // applyStyle de Kotlin interpretan de verdad — un valor fuera de la
@@ -534,6 +654,18 @@ export interface CapabilityEntry {
     android: CapabilityLevel;
     /** Por qué el nivel no es exact — la aproximación o el hueco real. */
     note?: string;
+    /**
+     * ADR-0146: ficha de divergencia — OBLIGATORIA cuando los niveles
+     * difieren entre backends o alguno no es `exact` (excepto `no`/`no`,
+     * que es vocabulario declarado sin implementar, no divergencia).
+     * `adr` resuelve a docs/adr/NNNN-*.md (≤12 = índice) o
+     * `doc:<referencia>`; el conteo global lo vigila
+     * cli/check-divergences.mjs contra tests/divergences/manifest.json.
+     */
+    divergence?: {
+        class: "normativa" | "aproximacion" | "bug-aceptado";
+        adr: string;
+    };
 }
 
 /**
@@ -549,12 +681,21 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // ADR-0117: `checked` viaja por update-semantics — materializa
     // widget (input.checked / CompoundButton.isChecked) y estado a11y.
     checked: { web: "exact", android: "exact", note: "op update-semantics (SEMANTICS_VERSION 2)" },
-    min: { web: "approx", android: "exact", note: "web: propiedad DOM genérica (input range)" },
-    max: { web: "approx", android: "exact", note: "web: propiedad DOM genérica (input range)" },
+    min: {
+        web: "approx", android: "exact",
+        note: "web: propiedad DOM genérica (input range)",
+        divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.2" },
+    },
+    max: {
+        web: "approx", android: "exact",
+        note: "web: propiedad DOM genérica (input range)",
+        divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.2" },
+    },
     src: { web: "exact", android: "exact" },
     url: {
         web: "no", android: "exact",
         note: "web: `el.url = v` no navega un iframe — falta mapeo a src",
+        divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.2" },
     },
     draw: { web: "exact", android: "exact" },
     // ADR-0123: superficie del nodo `canvas` — "custom" elige el backend
@@ -563,6 +704,7 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     renderPolicy: {
         web: "approx", android: "exact",
         note: "solo `canvas`; web: única superficie (la ignora)",
+        divergence: { class: "normativa", adr: "ADR-0123" },
     },
     keyboard: { web: "exact", android: "exact" },
     autocomplete: { web: "exact", android: "exact" },
@@ -583,25 +725,30 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     dir: { web: "exact", android: "exact" },
     href: {
         web: "exact", android: "approx",
-        note: "enlace real con as=\"a\"; android: ignorada — la navegación va por @press",
+        note: "ADR-0133: interna → router.push (sin @press), externa → ElurBridge.openUrl; web: enlace real con as=\"a\"",
+        divergence: { class: "aproximacion", adr: "ADR-0133" },
     },
     as: {
         web: "exact", android: "approx",
         note: "android: solo h1..h6 → heading de accesibilidad",
+        divergence: { class: "aproximacion", adr: "ADR-0049" },
     },
     shell: { web: "exact", android: "exact" },
     animate: {
         web: "exact", android: "approx",
         note: "android: solo first→last keyframe; sin iterations ni fill",
+        divergence: { class: "aproximacion", adr: "ADR-0023" },
     },
     "animate-exit": {
         web: "approx", android: "approx",
         note: "spec guardada y corrida al delete-node — subset WAAPI en ambos",
+        divergence: { class: "aproximacion", adr: "ADR-0023" },
     },
     // ADR-0131: variantes visuales por estado (ver StateStyleSpec).
     stateStyle: {
         web: "exact", android: "approx",
         note: "android: hovered solo con puntero; corners de borde por lado no mitrados",
+        divergence: { class: "aproximacion", adr: "ADR-0131" },
     },
     // Prop de nodo shell (ADR-0075): screen-host la emite al cambiar el
     // tab activo — restore/deeplink pueden aterrizar en un tab no-default
@@ -609,12 +756,21 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     "activeTab": {
         web: "approx", android: "exact",
         note: "shell tabs: android selecciona el item del BNV; web marca aria-current",
+        divergence: { class: "aproximacion", adr: "ADR-0133" },
     },
     // ADR-0122: parámetros del delegado de layout (`layout:` style) —
     // passthrough opaco al backend; cada target decide el objeto.
     "layoutParams": {
         web: "approx", android: "exact",
         note: "web: recibida e ignorada explícitamente (sin delegados aún); android: objeto al delegado (masonry: columns/gap)",
+        divergence: { class: "aproximacion", adr: "ADR-0122" },
+    },
+    // ADR-0147: tramos inline con estilo/enlace sobre nodos `text`
+    // (rangos UTF-16, solapamiento solo por anidación). Otras hojas la
+    // ignoran (text-input: conflicto con composición IME).
+    "spans": {
+        web: "exact", android: "exact",
+        note: "ADR-0147: {start,end,style,href} — web <span>/<a> inline, android SpannableStringBuilder",
     },
 };
 
@@ -629,12 +785,17 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         web: "no", android: "no",
         note: "vocabulario declarado; ningún backend lo despacha aún",
     },
-    hover: { web: "exact", android: "no", note: "android: sin puntero" },
+    hover: {
+        web: "exact", android: "no",
+        note: "android: sin puntero",
+        divergence: { class: "normativa", adr: "doc:v4.1 §6.2.2" },
+    },
     focus: { web: "exact", android: "exact" },
     blur: { web: "exact", android: "exact" },
     contextMenu: {
         web: "exact", android: "no",
         note: "android: sin equivalente declarativo — long-press contextual pendiente",
+        divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.1" },
     },
     shortcut: {
         web: "no", android: "no",
@@ -643,6 +804,7 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     pan: {
         web: "approx", android: "no",
         note: "web: pointerdown simplificado (sin tracking del gesto)",
+        divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.1" },
     },
     scroll: { web: "exact", android: "exact" },
     input: { web: "exact", android: "exact" },
@@ -655,6 +817,7 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     submit: {
         web: "approx", android: "no",
         note: "web: evento DOM real pero sin form-semantics del IR",
+        divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.1" },
     },
 };
 
