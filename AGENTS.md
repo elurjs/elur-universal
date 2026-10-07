@@ -82,8 +82,9 @@ regresiones. Corre el archivo que tocaste
 re-córrelo aislado antes de darlo por roto.
 
 `QJS_BIN` env apunta al binario qjs; por defecto busca `../quickjs-ng/build/qjs`
-(el clone de referencia upstream v0.16.2, compilar con `cmake -B build &&
-cmake --build build`). `hermesc` viene de `hermes-compiler` npm — pin
+(el clone de referencia upstream 0.17.0+@60984dc, compilar con
+`cmake -B build && cmake --build build --target qjs_exe` — `qjs` es la lib).
+`hermesc` viene de `hermes-compiler` npm — pin
 `latest-v1` = Hermes 1.0.0, **HBC 99**. El runtime exige match exacto de
 versión (BCProvider.cpp) — `libhermesvm.so` de `targets/android` es
 `hermes-android@260318099.0.2` (ADR-0016). Bump de la dep = cambio de

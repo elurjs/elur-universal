@@ -1,12 +1,14 @@
 cmake_minimum_required(VERSION 3.22)
 project(elur-bridge)
 
-# QuickJS-ng v0.16.2 (upstream) via FetchContent — la misma fuente que el
-# clone de referencia en la raíz del workspace. Sin vendoring.
+# QuickJS-ng @60984dc (post-v0.17.0) via FetchContent — pineado al mismo
+# commit que el clone de referencia en la raíz del workspace, para que el
+# oracle de paridad dev (QJS_BIN) y el runtime de device no diverjan.
+# BC_VERSION 28 (bump respecto al tag 0.16.2) — ADR-0156.
 include(FetchContent)
 FetchContent_Declare(
     quickjs
-    URL https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.16.2.tar.gz
+    URL https://github.com/quickjs-ng/quickjs/archive/60984dc07cbb6b7885303b9542944b114203e918.tar.gz
 )
 FetchContent_MakeAvailable(quickjs)
 

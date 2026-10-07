@@ -526,9 +526,14 @@ sigue abierto:
   parse de QuickJS es real (~80 ms → ~7 ms con bytecode, −91 %) y la
   fuente ES5 parsea más rápido que la moderna en qjs (53 vs 80 ms).
   **Decisión pendiente**: adoptar `.qjsc` en el host Android (JS_ReadObject
-  + JS_EvalFunction en el JNI) — medición on-device de APK/RSS/cold-start
-  queda pendiente; si se adopta, la lane qjs podría además soltar el
-  lowering ES5 (qjsc compila ES2020+ directo). Datos en ledger §18.1.
+  + JS_EvalFunction en el JNI, con fallback a source como `.hbc`). La
+  compatibilidad de versión quedó resuelta con ADR-0156 — el runtime
+  vendoreado (BC 28) lee lo que el `qjsc` del clone emite (verificado:
+  `JS_ReadObject` acepta; `qjsc -b -C` para script clásico — como módulo
+  los errores de top-level no propagan `JS_EXCEPTION`). Medición on-device
+  de APK/RSS/cold-start queda pendiente; si se adopta, la lane qjs podría
+  además soltar el lowering ES5 (qjsc compila ES2020+ directo). Datos en
+  ledger §18.1.
 - [x] **Política de migración de snapshots** — RESUELTO (ADR-0151,
   2026-10-07): ventana `[STATE_SNAPSHOT_MIN_VERSION, CURRENT]` en el
   reader; fuera de ella (v más nueva = downgrade, v < piso = formato
