@@ -270,6 +270,22 @@ const CASES = [
             { op: "batch-update", ops: [{ op: "batch-update", ops: [] }] },
         ],
     },
+    {
+        name: "sticky",
+        frame: 17,
+        // ADR-0150: `sticky` viaja por update-props (bool = umbral 0,
+        // number = umbral lógico, null = retira). Es visual post-layout —
+        // el corpus wire solo certifica el transporte, la geometría la
+        // cubre el oráculo web (tests/layout/corpus-web/sticky.json).
+        ops: [
+            { op: "create-node", id: 40, type: "scroll-view" },
+            { op: "create-node", id: 41, type: "row" },
+            { op: "insert-child", parentId: 40, childId: 41, index: 0 },
+            { op: "update-props", id: 41, changedProps: { sticky: true } },
+            { op: "update-props", id: 41, changedProps: { sticky: 24 } },
+            { op: "update-props", id: 41, changedProps: { sticky: null } },
+        ],
+    },
 ];
 
 const cases = CASES.map((c) => {

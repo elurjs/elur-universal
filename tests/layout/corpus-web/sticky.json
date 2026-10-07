@@ -1,0 +1,251 @@
+{
+    "_doc": "Casos con scroll fijado — solo el oráculo web (Chromium) los ejecuta: sticky es ajuste visual post-layout (ADR-0150), no geometría Yoga, por eso NO viven en corpus/ (el oráculo nativo no puede hacer scroll). `scrollY` se aplica al nodo con \"scroll\":true antes de medir; `props` llevan los props del IR (sticky → position:sticky+top). expect = rect [l,t,w,h] relativo al root tras el scroll.",
+    "cases": [
+        {
+            "name": "pin-umbral-0",
+            "root": {
+                "w": 300,
+                "h": 200
+            },
+            "scrollY": 150,
+            "nodes": [
+                {
+                    "id": "root",
+                    "style": {
+                        "overflow": "auto"
+                    },
+                    "scroll": true
+                },
+                {
+                    "id": "s0",
+                    "parent": "root",
+                    "style": {
+                        "height": 100,
+                        "flexShrink": 0
+                    }
+                },
+                {
+                    "id": "hdr",
+                    "parent": "root",
+                    "style": {
+                        "height": 40,
+                        "flexShrink": 0
+                    },
+                    "props": {
+                        "sticky": true
+                    }
+                },
+                {
+                    "id": "s1",
+                    "parent": "root",
+                    "style": {
+                        "height": 400,
+                        "flexShrink": 0
+                    }
+                }
+            ],
+            "expect": {
+                "root": [
+                    0,
+                    0,
+                    300,
+                    200
+                ],
+                "s0": [
+                    0,
+                    -150,
+                    300,
+                    100
+                ],
+                "hdr": [
+                    0,
+                    0,
+                    300,
+                    40
+                ],
+                "s1": [
+                    0,
+                    -10,
+                    300,
+                    400
+                ]
+            }
+        },
+        {
+            "name": "antes-del-umbral",
+            "root": {
+                "w": 300,
+                "h": 200
+            },
+            "scrollY": 50,
+            "nodes": [
+                {
+                    "id": "root",
+                    "style": {
+                        "overflow": "auto"
+                    },
+                    "scroll": true
+                },
+                {
+                    "id": "s0",
+                    "parent": "root",
+                    "style": {
+                        "height": 100,
+                        "flexShrink": 0
+                    }
+                },
+                {
+                    "id": "hdr",
+                    "parent": "root",
+                    "style": {
+                        "height": 40,
+                        "flexShrink": 0
+                    },
+                    "props": {
+                        "sticky": true
+                    }
+                },
+                {
+                    "id": "s1",
+                    "parent": "root",
+                    "style": {
+                        "height": 400,
+                        "flexShrink": 0
+                    }
+                }
+            ],
+            "expect": {
+                "hdr": [
+                    0,
+                    50,
+                    300,
+                    40
+                ],
+                "s1": [
+                    0,
+                    90,
+                    300,
+                    400
+                ]
+            }
+        },
+        {
+            "name": "umbral-24",
+            "root": {
+                "w": 300,
+                "h": 200
+            },
+            "scrollY": 150,
+            "nodes": [
+                {
+                    "id": "root",
+                    "style": {
+                        "overflow": "auto"
+                    },
+                    "scroll": true
+                },
+                {
+                    "id": "s0",
+                    "parent": "root",
+                    "style": {
+                        "height": 100,
+                        "flexShrink": 0
+                    }
+                },
+                {
+                    "id": "hdr",
+                    "parent": "root",
+                    "style": {
+                        "height": 40,
+                        "flexShrink": 0
+                    },
+                    "props": {
+                        "sticky": 24
+                    }
+                },
+                {
+                    "id": "s1",
+                    "parent": "root",
+                    "style": {
+                        "height": 400,
+                        "flexShrink": 0
+                    }
+                }
+            ],
+            "expect": {
+                "hdr": [
+                    0,
+                    24,
+                    300,
+                    40
+                ]
+            }
+        },
+        {
+            "name": "clamp-containing-block",
+            "root": {
+                "w": 300,
+                "h": 200
+            },
+            "scrollY": 250,
+            "nodes": [
+                {
+                    "id": "root",
+                    "style": {
+                        "overflow": "auto"
+                    },
+                    "scroll": true
+                },
+                {
+                    "id": "s0",
+                    "parent": "root",
+                    "style": {
+                        "height": 100,
+                        "flexShrink": 0
+                    }
+                },
+                {
+                    "id": "wrap",
+                    "parent": "root",
+                    "style": {
+                        "height": 140,
+                        "flexShrink": 0
+                    }
+                },
+                {
+                    "id": "hdr",
+                    "parent": "wrap",
+                    "style": {
+                        "height": 40,
+                        "flexShrink": 0
+                    },
+                    "props": {
+                        "sticky": true
+                    }
+                },
+                {
+                    "id": "s1",
+                    "parent": "root",
+                    "style": {
+                        "height": 400,
+                        "flexShrink": 0
+                    }
+                }
+            ],
+            "expect": {
+                "wrap": [
+                    0,
+                    -150,
+                    300,
+                    140
+                ],
+                "hdr": [
+                    0,
+                    -50,
+                    300,
+                    40
+                ]
+            }
+        }
+    ]
+}

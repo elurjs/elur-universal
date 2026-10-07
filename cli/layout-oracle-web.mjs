@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
 const corpusDir = join(root, "tests/layout/corpus");
+const webCorpusDir = join(root, "tests/layout/corpus-web");
 const divergencesPath = join(corpusDir, "web-divergences.json");
 const knownDivergences = existsSync(divergencesPath)
     ? JSON.parse(readFileSync(divergencesPath, "utf8"))
@@ -47,6 +48,13 @@ const LOGICAL = {
     end: "inset-inline-end",
 };
 
+// Props CSS sin unidad — `flex-shrink:0px` es inválido y el navegador
+// descarta la declaración entera (sticky.json lo evidenció).
+const UNITLESS = new Set([
+    "flexGrow", "flexShrink", "opacity", "zIndex", "fontWeight",
+    "lineHeight", "aspectRatio",
+]);
+
 function styleToCss(style) {
     const out = [];
     for (const [k, v] of Object.entries(style ?? {})) {
@@ -56,7 +64,22 @@ function styleToCss(style) {
             out.push(`flex-grow:${v}`, "flex-shrink:1", "flex-basis:0px");
             continue;
         }
-        out.push(`${css}:${typeof v === "number" ? v + "px" : v}`);
+        out.push(`${css}:${typeof v === "number" && !UNITLESS.has(k) ? v + "px" : v}`);
+    }
+    return out.join(";");
+}
+
+// Props del IR → CSS equivalente en los casos corpus-web (ADR-0150:
+// sticky es `position:sticky` + `top` = umbral; CSS resuelve el
+// containing block sola).
+function propsToCss(props) {
+    const out = [];
+    for (const [k, v] of Object.entries(props ?? {})) {
+        if (k === "sticky") {
+            if (v === false || v === null) continue;
+            const thr = v === true ? 0 : Number(v);
+            out.push(`position:sticky`, `top:${Number.isFinite(thr) ? thr : 0}px`);
+        }
     }
     return out.join(";");
 }
@@ -71,8 +94,9 @@ function caseToHtml(c) {
         // El root no lleva size en `style` — viene de `c.root` (viewport del caso)
         const size = n === rootNode ? `width:${c.root.w}px;height:${c.root.h}px;` : "";
         // Yoga default flexDirection=column (CSS default es row) — L1 hereda Yoga
-        const st = `display:flex;box-sizing:border-box;position:relative;flex-direction:column;${size}${styleToCss(n.style)}`;
-        html.set(n.id, `<div data-nid="${n.id}" style="${st}">${inner}</div>`);
+        const st = `display:flex;box-sizing:border-box;position:relative;flex-direction:column;${size}${styleToCss(n.style)};${propsToCss(n.props)}`;
+        const scroll = n.scroll ? ` data-scroll="1"` : "";
+        html.set(n.id, `<div data-nid="${n.id}"${scroll} style="${st}">${inner}</div>`);
         return html.get(n.id);
     };
     return `<!doctype html><body style="margin:0"><div style="position:absolute;left:0;top:0">${emit(rootNode)}</div></body>`;
@@ -84,13 +108,35 @@ const browser = await chromium.launch({ executablePath: exe });
 
 let pass = 0, fail = 0, known = 0, converged = 0;
 const drift = {};
+// corpus/ = casos Yoga (compartidos con el oráculo nativo);
+// corpus-web/ = casos solo-Chromium — post-layout visual con scroll
+// fijado (sticky ADR-0150); el oráculo nativo no puede ejecutarlos.
+const corpusFiles = [
+    ...readdirSync(corpusDir)
+        .filter((x) => x.endsWith(".json") && !x.startsWith("web-"))
+        .sort().map((f) => [corpusDir, f]),
+    ...(existsSync(webCorpusDir)
+        ? readdirSync(webCorpusDir)
+            .filter((x) => x.endsWith(".json")).sort()
+            .map((f) => [webCorpusDir, f])
+        : []),
+];
 try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 960 } });
-    for (const f of readdirSync(corpusDir).filter((x) => x.endsWith(".json") && !x.startsWith("web-")).sort()) {
-        const doc = JSON.parse(readFileSync(join(corpusDir, f), "utf8"));
+    for (const [dir, f] of corpusFiles) {
+        const doc = JSON.parse(readFileSync(join(dir, f), "utf8"));
         let changed = false;
         for (const c of doc.cases) {
             await page.setContent(caseToHtml(c));
+            if (c.scrollY) {
+                await page.evaluate((y) => {
+                    document.querySelector("[data-scroll]").scrollTop = y;
+                }, c.scrollY);
+                // Sticky se resuelve en el commit del scroll — un frame
+                // basta para que Chromium aplique la posición fijada.
+                await page.evaluate(() => new Promise((r) =>
+                    requestAnimationFrame(() => requestAnimationFrame(r))));
+            }
             const got = await page.evaluate(() => {
                 const box = document.querySelector("[data-nid]").parentElement
                     .getBoundingClientRect();
@@ -150,7 +196,7 @@ try {
             }
         }
         if (write && changed) {
-            writeFileSync(join(corpusDir, f), JSON.stringify(doc, null, 2) + "\n");
+            writeFileSync(join(dir, f), JSON.stringify(doc, null, 2) + "\n");
             console.log(`[web-oracle] ${f} — expect regenerados`);
         }
     }
