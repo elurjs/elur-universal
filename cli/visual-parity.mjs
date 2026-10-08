@@ -71,6 +71,12 @@ const deepScheme = opt("scheme", cfgJson?.scheme ?? "elur");
 const pkg = opt("package", cfgPkg ?? "com.elur.universal.dev");
 const activity = opt("activity", "com.elur.universal.MainActivity");
 const asset = opt("asset", "elurApp.js");
+// Lane Linux (targets/linux): el host GTK corre en la máquina (o bajo
+// xvfb en CI) y vuelca rects [rect] por stderr con --trace — mismo
+// formato que ElurTrace de logcat.
+const useLinux = flag("linux");
+const linuxBin = opt("linux-bin", "targets/linux/build/elur-linux");
+const linuxDir = opt("linux-dir", "generated");
 const shotsDir = opt("shots", null);
 const webOnly = flag("web-only");
 const goldenPath = opt("golden", null);
@@ -292,6 +298,50 @@ function collectAndroid(lane = {}, screen = null) {
 
 if (shotsDir) mkdirSync(shotsDir, { recursive: true });
 
+/**
+ * Rects Linux: lanza el host GTK con --trace y recoge el último bloque
+ * [rect] begin…end de stderr. El host necesita un display (X real o
+// xvfb-run). Screens por deeplink: pendiente (sin --screens).
+ */
+function collectLinux(lane = {}, screen = null) {
+    if (screen) throw new Error("linux: --screens pendiente (deeplink host)");
+    if (lane.dark) throw new Error("linux: carril dark pendiente (scheme host)");
+    if (lane.fontScale) throw new Error("linux: carril fontScale pendiente");
+    if (!existsSync(linuxBin)) throw new Error(`linux: binario no existe — ${linuxBin}`);
+    const [w, h] = lane.viewport ?? [390, 844];
+    const args = ["--dir", linuxDir, "--app", asset,
+        "--width", String(w), "--height", String(h), "--trace"];
+    if (now) args.push("--now", String(now));
+    if (lane.rtl) args.push("--rtl");
+    const settleSec = Math.ceil(settleMs / 1000) + 1;
+    // `timeout` cierra el host tras el settle — el último bloque [rect]
+    // ya está en stderr al salir.
+    const r = spawnSync("timeout", ["--signal=TERM", String(settleSec), linuxBin, ...args], {
+        encoding: "utf8", timeout: (settleSec + 15) * 1000,
+        env: process.env,
+    });
+    const err = r.stderr ?? "";
+    // stdout lleva el runtime line; stderr los [rect] y warns GLib.
+    const blocks = [];
+    let cur = null;
+    for (const line of (err + "\n" + (r.stdout ?? "")).split("\n")) {
+        if (line.includes("[rect] begin")) cur = {};
+        else if (cur && line.includes("[rect] end")) { blocks.push(cur); cur = null; }
+        else if (cur) {
+            const m = line.match(/\[rect\] id=(\d+) p=(-?\d+) ([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)/);
+            if (m) cur[m[1]] = {
+                rect: [Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])],
+                parent: m[2] === "-1" ? null : m[2],
+            };
+        }
+    }
+    if (!blocks.length) {
+        throw new Error("linux: [rect] no apareció — ¿host arrancó? " +
+            err.split("\n").filter((l) => l.trim()).slice(-4).join(" | "));
+    }
+    return blocks[blocks.length - 1];
+}
+
 /** Compara rects web contra golden commiteado (modo CI --web-only). */
 function compareGolden(web, goldenFile) {
     const golden = JSON.parse(readFileSync(resolve(goldenFile), "utf8"));
@@ -506,7 +556,9 @@ const screenList = screens.length ? screens : [null];
 let totalFail = 0;
 for (const screen of screenList) {
     const web = await collectWeb({}, screen);
-    const droid = webOnly ? null : collectAndroid({}, screen);
+    const droid = webOnly ? null
+        : useLinux ? collectLinux({}, screen) : collectAndroid({}, screen);
+    const otherName = useLinux ? "linux" : "android";
     const stag = screen ? ` pantalla=${screen}` : "";
 
     if (writeGolden && screenList.length === 1) {
@@ -534,11 +586,11 @@ for (const screen of screenList) {
     }
 
     const r = compareRects(web, droid);
-    console.log(`[parity]${stag} web=${r.web} android=${r.android} ` +
+    console.log(`[parity]${stag} web=${r.web} ${otherName}=${r.android} ` +
         `comunes=${r.web - r.missingAndroid} divergentes=${r.divergent} ` +
         `padre-distinto=${r.skippedParent} viewportΔ=${r.vpDeltaH.toFixed(1)} ` +
         `flex-fill=${r.envDelta} solo-web=${r.missingAndroid} ` +
-        `solo-android=${r.missingWeb} tol=±${tol} texto(w)=±${textWTol}`);
+        `solo-${otherName}=${r.missingWeb} tol=±${tol} texto(w)=±${textWTol}`);
     for (const row of r.rows) console.log(row);
     totalFail += r.divergent;
 }

@@ -154,7 +154,10 @@ int main(int argc, char **argv) {
   }
 
   GtkApplication *app =
-      gtk_application_new("com.elur.linux", G_APPLICATION_DEFAULT_FLAGS);
+      // NON_UNIQUE: instancias paralelas (paridad multi-carril, apps
+      // distintas del mismo runtime) — la unicidad es responsabilidad
+      // del .desktop del empaquetado, no del motor.
+      gtk_application_new("com.elur.linux", G_APPLICATION_NON_UNIQUE);
   g_signal_connect(app, "activate", G_CALLBACK(onActivate), nullptr);
   // Flags propias ya consumidas arriba — argv vacío para que GOption
   // no rechace --dir/--app.
