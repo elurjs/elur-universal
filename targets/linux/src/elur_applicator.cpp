@@ -12,6 +12,7 @@
 #include "elur_applicator.h"
 #include "elur_yoga.h"
 #include <cinttypes>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -565,6 +566,17 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
 
 // ── Estilo visual → GTK CSS ────────────────────────────────────────
 
+// Números a CSS con punto decimal — en locale es_* snprintf emite
+// "1,5" que el parser CSS de GTK descarta (la propiedad entera muere:
+// p.ej. `border: 1,5px solid …` → sin borde). Mismo fix que el trace.
+static char *cssNum(double v, char *b) {
+  snprintf(b, 24, "%.4g", v);
+  for (char *p = b; *p; p++)
+    if (*p == ',')
+      *p = '.';
+  return b;
+}
+
 void Applicator::applyStyle(int id, const std::string &key, bool isNum,
                             double num, const std::string &str) {
   auto it = nodes_.find(id);
@@ -575,15 +587,37 @@ void Applicator::applyStyle(int id, const std::string &key, bool isNum,
   // Rama Yoga (geometría) — nodeSetStyle decide si afecta layout.
   yoga::nodeSetStyle(id, key, isNum, num, str);
 
-  // Padding en hoja con measureFunc: Yoga lo salta (host-side) — el
-  // widget lo lleva vía CSS y la medida lo suma (padW/padH Android).
+  // Padding en el widget (port de applyLeafPadding Android): solo hojas
+  // — en contenedores el padding es puro Yoga (la ViewGroup es inerte).
+  // Precedencia: physical > logical (Start/End por rtl) > axis > all.
   if (key.rfind("padding", 0) == 0) {
-    float pl = 0, pt = 0, pr = 0, pb = 0;
-    yoga::padOf(id, pl, pt, pr, pb);
-    char b[96];
-    snprintf(b, sizeof(b), "%.4gpx %.4gpx %.4gpx %.4gpx", pt, pr, pb, pl);
-    n.visual["__pad"] = b;
-    applyVisualCss(n);
+    if (isNum)
+      n.padVals[key] = (float)num;
+    else
+      n.padVals.erase(key);
+    auto pv = [&](const char *k) -> float {
+      auto i = n.padVals.find(k);
+      return i == n.padVals.end() ? NAN : i->second;
+    };
+    auto orf = [](float a, float b) { return a == a ? a : b; };
+    float all = orf(pv("padding"), 0);
+    float inl = orf(pv("paddingInline"), all);
+    float blk = orf(pv("paddingBlock"), all);
+    float start = orf(pv("paddingInlineStart"), inl);
+    float end = orf(pv("paddingInlineEnd"), inl);
+    n.padL = orf(pv("paddingLeft"), rtl_ ? end : start);
+    n.padR = orf(pv("paddingRight"), rtl_ ? start : end);
+    n.padT = orf(pv("paddingTop"), orf(pv("paddingBlockStart"), blk));
+    n.padB = orf(pv("paddingBottom"), orf(pv("paddingBlockEnd"), blk));
+    if (n.type == "text" || n.type == "button" || n.type == "text-input" ||
+        n.type == "switch" || n.type == "slider" || n.type == "image") {
+      char t0[24], t1[24], t2[24], t3[24];
+      char b[96];
+      snprintf(b, sizeof(b), "%spx %spx %spx %spx", cssNum(n.padT, t0),
+               cssNum(n.padR, t1), cssNum(n.padB, t2), cssNum(n.padL, t3));
+      n.visual["__pad"] = b;
+      applyVisualCss(n);
+    }
     return;
   }
 
@@ -605,8 +639,7 @@ void Applicator::applyStyle(int id, const std::string &key, bool isNum,
   if (isVisual) {
     if (isNum) {
       char b[40];
-      snprintf(b, sizeof(b), "%.4g", num);
-      n.visual[key] = b;
+      n.visual[key] = cssNum(num, b);
     } else if (!str.empty()) {
       n.visual[key] = str;
     } else {
@@ -702,6 +735,8 @@ void Applicator::applyVisualCss(AppNode &n) {
         gtk_widget_get_display(n.w), GTK_STYLE_PROVIDER(n.css),
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
   }
+  if (getenv("ELUR_DEBUG_CSS"))
+    g_warning("[css] id=%d %s", n.id, sel.c_str());
   gtk_css_provider_load_from_string(n.css, sel.c_str());
 }
 
@@ -979,10 +1014,8 @@ static void measureLabel(AppNode &n, GtkLabel *lbl, float w, int wMode, float h,
   oh = (hMode == 1) ? h : (hMode == 2 && fh > h) ? h : fh;
   // Padding host-side (Yoga lo salta en hojas con measureFunc): la
   // hoja mide contenido + padding, igual que el padW/padH de Android.
-  float padL = 0, padT = 0, padR = 0, padB = 0;
-  yoga::padOf(n.id, padL, padT, padR, padB);
-  ow += padL + padR;
-  oh += padT + padB;
+  ow += n.padL + n.padR;
+  oh += n.padT + n.padB;
 }
 
 // Baseline de hojas (alignItems:baseline): labels → baseline del
@@ -1001,9 +1034,7 @@ static float baselineOf(AppNode &n, float w, float h) {
     return oh;
   int b = pango_layout_get_baseline(n.meas);
   float bl = b >= 0 ? b / (float)PANGO_SCALE : oh;
-  float padL = 0, padT = 0, padR = 0, padB = 0;
-  yoga::padOf(n.id, padL, padT, padR, padB);
-  return bl + padT;
+  return bl + n.padT;
 }
 
 void Applicator::init(GtkWidget *rootFixed, HostCallbacks cb) {

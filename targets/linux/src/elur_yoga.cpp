@@ -69,15 +69,21 @@ YGEdge edgeOf(const std::string &s) {
     return YGEdgeRight;
   if (s == "Bottom" || s == "bottom")
     return YGEdgeBottom;
-  if (s == "Start" || s == "start" || s == "InlineStart")
+  if (s == "Start" || s == "start" || s == "InlineStart" || s == "inlineStart")
     return YGEdgeStart;
-  if (s == "End" || s == "end" || s == "InlineEnd")
+  if (s == "End" || s == "end" || s == "InlineEnd" || s == "inlineEnd")
     return YGEdgeEnd;
-  if (s == "Horizontal" || s == "horizontal")
+  // Block edges: Yoga no tiene ejes de escritura — horizontal-tb fijo
+  // (BlockStart→Top, BlockEnd→Bottom); writing-mode vertical es §5.4.
+  if (s == "BlockStart" || s == "blockStart")
+    return YGEdgeTop;
+  if (s == "BlockEnd" || s == "blockEnd")
+    return YGEdgeBottom;
+  if (s == "Horizontal" || s == "horizontal" || s == "Inline" || s == "inline")
     return YGEdgeHorizontal;
-  if (s == "Vertical" || s == "vertical")
+  if (s == "Vertical" || s == "vertical" || s == "Block" || s == "block")
     return YGEdgeVertical;
-  return YGEdgeAll;
+  return YGEdgeLeft;
 }
 
 bool pctOf(const std::string &s, float &out) {

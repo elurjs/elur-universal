@@ -43,6 +43,11 @@ struct AppNode {
   PangoLayout *meas = nullptr; // layout de medida propio (text/button)
   float lineHeight = 0;        // multiplicador unitless ADR-0140 (0 = ausente)
   float fontSizePx = 0;        // para lineHeight × fontSize
+  // Padding del widget (port de applyLeafPadding Android): la hoja lo
+  // inseta en su contenido y la medida lo suma — Yoga nunca lo duplica
+  // (clearPadding en absorción / salto en hojas con measureFunc).
+  std::unordered_map<std::string, float> padVals;
+  float padL = 0, padT = 0, padR = 0, padB = 0;
 };
 
 // Callbacks que el host registra (call into JS).

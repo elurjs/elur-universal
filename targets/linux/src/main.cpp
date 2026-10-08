@@ -116,6 +116,11 @@ void onActivate(GtkApplication *app, gpointer) {
 } // namespace
 
 int main(int argc, char **argv) {
+  // LC_NUMERIC=C: gtk_init fija LC_ALL al locale del usuario — en es_*
+  // printf emite "1,5" y corrompe CSS (`border: 1,5px` → propiedad
+  // descartada) y JSON de eventos (`{"x":1,5}` → parse error). La
+  // representación i18n vive en JS; el host solo formatea wire.
+  setlocale(LC_NUMERIC, "C");
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     auto next = [&](std::string &out) {
