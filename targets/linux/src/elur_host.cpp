@@ -66,6 +66,8 @@ void callHandler0(const char *name) {
 void callHandlerStr(const char *name, const char *value) {
   JSValue fn = globalFn("__elurCallHandlerWithString");
   if (JS_IsFunction(g_ctx, fn)) {
+    if (getenv("ELUR_DEBUG"))
+      g_warning("[dispatch] %s <- %.120s", name, value ? value : "");
     JSValue args[2] = {JS_NewString(g_ctx, name),
                        JS_NewString(g_ctx, value ? value : "")};
     JSValue ret = JS_Call(g_ctx, fn, JS_UNDEFINED, 2, args);
@@ -74,6 +76,8 @@ void callHandlerStr(const char *name, const char *value) {
     JS_FreeValue(g_ctx, ret);
     JS_FreeValue(g_ctx, args[0]);
     JS_FreeValue(g_ctx, args[1]);
+  } else if (getenv("ELUR_DEBUG")) {
+    g_warning("[dispatch] %s sin __elurCallHandlerWithString", name);
   }
   JS_FreeValue(g_ctx, fn);
   drainJobs();

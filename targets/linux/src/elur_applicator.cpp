@@ -135,6 +135,10 @@ void Applicator::createNode(int id, const std::string &type) {
   n.id = id;
   n.type = type;
   n.w = makeWidget(type, n);
+  // ref_sink: el nodo posee el widget mientras viva en nodes_ — unparent
+  // (remove-child / teardown de pantalla) no lo destruye, igual que el
+  // map de Views del renderer Android. Se libera en delete-node.
+  g_object_ref_sink(n.w);
   g_object_set_data(G_OBJECT(n.w), "elur-id", GINT_TO_POINTER(id));
   nodes_[id] = n;
   yoga::nodeCreate(id, type);
@@ -159,8 +163,13 @@ static void firePress(int id) {
   if (it == g_app.nodes_.end())
     return;
   auto eb = it->second.events.find("press");
-  if (eb == it->second.events.end())
+  if (eb == it->second.events.end()) {
+    if (getenv("ELUR_DEBUG"))
+      g_warning("[press] id=%d sin binding", id);
     return;
+  }
+  if (getenv("ELUR_DEBUG"))
+    g_warning("[press] id=%d -> handler %s", id, eb->second.handler.c_str());
   g_app.emitEvent(it->second, "press", "user", "{}", eb->second);
 }
 
@@ -356,6 +365,9 @@ void Applicator::attachEvent(int id, const std::string &event,
     return;
   AppNode &n = it->second;
   n.events[event] = EventBind{handler, continuous, payload};
+  if (getenv("ELUR_DEBUG"))
+    g_warning("[attach] id=%d type=%s event=%s handler=%s", id, n.type.c_str(),
+              event.c_str(), handler.c_str());
 
   if (event == "press") {
     gtk_widget_set_cursor_from_name(n.w, "pointer");
@@ -878,6 +890,7 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
           g_object_unref(it->second.css);
         if (it->second.meas)
           g_object_unref(it->second.meas);
+        g_object_unref(it->second.w);
         nodes_.erase(it);
       }
       yoga::nodeDelete(id);
@@ -1049,6 +1062,10 @@ void Applicator::shutdown() {
       g_object_unref(kv.second.css);
     if (kv.second.meas)
       g_object_unref(kv.second.meas);
+    GtkWidget *par = gtk_widget_get_parent(kv.second.w);
+    if (par)
+      gtk_widget_unparent(kv.second.w);
+    g_object_unref(kv.second.w);
   }
   nodes_.clear();
   yoga::shutdown();
