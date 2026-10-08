@@ -120,7 +120,7 @@ describe("defToPluginManifest", () => {
     it("i18nModuleDef genera manifest válido y en sync", () => {
         const m = defToPluginManifest(i18nModuleDef, { name: "@elurjs/i18n" });
         expect(m.moduleName).toBe("i18n");
-        expect(m.platforms).toEqual(["android", "web"]);
+        expect(m.platforms).toEqual(["android", "linux", "web"]);
         expect(m.fallback).toEqual({ web: "./src/web.ts" });
         expect(m.exports.commands).toEqual(["info"]);
         expect(verifyPluginManifest(m, i18nModuleDef)).toEqual([]);

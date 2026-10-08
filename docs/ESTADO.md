@@ -4,7 +4,17 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-08 (host Linux GTK4 — fase 1 en
+Última actualización: 2026-10-08 (host Linux GTK4 — módulos ABI v7
+vivos: `callCommand`/`cancelCommand` en el bridge, registry con ctl
+reservado (handshake/epoch/subscribe/release-all) y
+`permission.request` estándar (sin runtime-prompt — granted
+declarado); bindings `state` builtin + `kv`/`location`/`i18n` por
+paquete vía `bindings.linux` del plugin.json → registrar y
+`module_sources.cmake` generados; kv persiste en
+`~/.local/share/elur/<appId>/kv.json`, location=GeoClue2 async,
+i18n=locales GLib+tm_gmtoff; plataforma `linux` añadida a los defs
+TS y manifests de los tres paquetes).
+Anterior: 2026-10-08 (host Linux GTK4 — fase 1 en
 curso: runtime QuickJS-ng + ElurBridge (flush JSON, `flushOps`
 in-process, timers GLib, `--trace` formato ElurTrace, `--rtl`,
 `--now`), aplicador DisplayOp→widgets sobre `GtkFixed`, medida Pango

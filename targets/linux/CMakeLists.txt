@@ -60,11 +60,31 @@ set_target_properties(elur-yogacore PROPERTIES
     CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
 
 # ── Host ───────────────────────────────────────────────────────────
+# Módulos de paquetes (bindings.linux, ADR-0076/0103): el toolchain
+# emite generated/module_sources.cmake con las rutas de los .cpp de
+# cada packages/*/linux + generated/elur_module_registrar.cpp con las
+# llamadas register*. Sin bindings el archivo no existe — el weak
+# symbol de elur_modules.cpp deja el registry vacío.
+set(ELUR_MODULE_SOURCES "")
+set(ELUR_MODULE_REGISTRAR "")
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/generated/module_sources.cmake)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/generated/module_sources.cmake)
+    set(ELUR_MODULE_REGISTRAR
+        ${CMAKE_CURRENT_SOURCE_DIR}/generated/elur_module_registrar.cpp)
+endif()
+
 add_executable(elur-linux
     src/main.cpp
     src/elur_host.cpp
     src/elur_applicator.cpp
     src/elur_yoga.cpp
+    src/elur_modules.cpp
+    src/elur_state_module.cpp
+    ${ELUR_MODULE_REGISTRAR}
+    ${ELUR_MODULE_SOURCES}
 )
+target_include_directories(elur-linux PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 target_link_libraries(elur-linux PRIVATE
     elur-quickjs elur-yogacore PkgConfig::GTK4 m dl pthread)

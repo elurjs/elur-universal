@@ -5,7 +5,8 @@
     "version": "1.0.0",
     "platforms": [
         "android",
-        "web"
+        "web",
+        "linux"
     ],
     "capabilities": [
         "local-kv"
@@ -25,6 +26,12 @@
     "bindings": {
         "android": {
             "class": "com.elurjs.kv.ElurKvModule"
+        },
+        "linux": {
+            "register": "elurjs_kv_register",
+            "sources": [
+                "linux/elur_kv_module.cpp"
+            ]
         }
     }
 }

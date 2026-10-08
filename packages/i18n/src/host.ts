@@ -8,7 +8,7 @@
 // [i18nModuleDef]` y pasa la entrada negociada (`handle.modules.i18n`)
 // a createI18n — el paquete es dueño de la negociación, el framework
 // solo transporta el canal. `elur.plugin.json` verifica el binding
-// host (android/ en este paquete) contra este def — ADR-0077.
+// host (android//linux/ en el paquete) contra este def — ADR-0077.
 //
 // El formateo NO viaja por el módulo: es JS puro (createI18n) — una
 // invocación async por string rompería el render síncrono y abriría
@@ -30,10 +30,10 @@ export const i18nModuleDef: NativeModuleDef = {
     abiVersion: NATIVE_ABI_VERSION,
     version: "1.0.0",
     capabilities: ["i18n-host-info"],
-    // Android vía binding nativo (android/ en este paquete); web vía
+    // Android/Linux vía binding nativo (android//linux/ en el paquete); web vía
     // la variante JS src/web.ts (ADR-0082) — auto-registrada al
     // importar "@elurjs/i18n/web".
-    platforms: ["android", "web"],
+    platforms: ["android", "web", "linux"],
     fallback: { web: "./src/web.ts" },
     commands: {
         info: {

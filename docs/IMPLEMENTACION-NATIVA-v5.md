@@ -279,7 +279,20 @@ Android): `targets/linux/` — QuickJS-ng embebido en el hilo GTK
 (modelo single-thread ADR-0158), aplicador DisplayOp→widgets GTK4,
 árbol Yoga espejo de `native/yoga`, medida Pango con wrap (port de
 `StaticLayout`), EVENT_CONTRACT 4 con pointer/contextmenu/key/hover
-(ADR-0159). Build/run y superficie completa: `targets/linux/README.md`.
+(ADR-0159), módulos ABI v7 con `callCommand`/`cancelCommand` (port de
+`ModuleRegistry.kt`: ctl reservado con epoch/sessionId, suscripciones
+gated, `permission.request` estándar — en Linux aproximación
+declarada sin runtime-prompt, granted a ids declarados). Bindings
+vivos: `state` builtin (snapshot NavState en memoria), `kv`
+(JSON atómico en `~/.local/share/elur/<appId>/kv.json` — persiste
+entre procesos), `location` (GeoClue2 por D-Bus de sistema, cadena
+async GetClient→DesktopId→Start→Location, accuracy CITY por permiso
+coarse, timeout→`unavailable`, `AccessDenied`→`permission_denied`),
+`i18n` (`g_get_language_names` → BCP 47 + `tm_gmtoff`). Los paquetes
+declaran `bindings.linux {register,sources}` en `elur.plugin.json` —
+`gen-host-integration` emite `elur_module_registrar.cpp` +
+`module_sources.cmake` (símbolo débil sin grafo). Build/run y
+superficie completa: `targets/linux/README.md`.
 
 **Hallazgos de port resueltos** (clases de divergencia que cualquier
 host nuevo encontrará — cada una con su porqué en el README del
@@ -311,4 +324,5 @@ colapsar de la comparación).
 **Pendiente declarado**: `composition` IME (preedit no observable en
 widgets stock — exige GtkIMMulticontext propio), AT-SPI, spans→Pango
 markup, overflow:hidden real, nav-* transiciones, imágenes remotas,
-platform views, módulos ABI, uiWorklet, save/restore, flushBinary.
+platform views, save/restore persistente de NavState, uiWorklet,
+flushBinary, módulos con platformViews/sharedMemory/hostObjects.

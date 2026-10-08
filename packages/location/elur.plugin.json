@@ -5,7 +5,8 @@
     "version": "1.0.0",
     "platforms": [
         "android",
-        "web"
+        "web",
+        "linux"
     ],
     "capabilities": [
         "geo"
@@ -24,6 +25,7 @@
             "id": "coarse-location",
             "required": true,
             "android": "android.permission.ACCESS_COARSE_LOCATION",
+            "linux": "geoclue",
             "web": "geolocation"
         }
     ],
@@ -33,6 +35,12 @@
     "bindings": {
         "android": {
             "class": "com.elurjs.location.ElurLocationModule"
+        },
+        "linux": {
+            "register": "elurjs_location_register",
+            "sources": [
+                "linux/elur_location_module.cpp"
+            ]
         }
     }
 }

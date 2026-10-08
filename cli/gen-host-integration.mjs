@@ -25,6 +25,7 @@ import {
     applyAppConfigStrings,
     generateAndroidModuleRegistrar,
     generateFontsManifest,
+    generateLinuxModuleArtifacts,
     generateProguardKeepRules,
     mergeAndroidManifestPermissions,
     mergeGradleModuleSources,
@@ -32,6 +33,9 @@ import {
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
+const target = args.includes("--target")
+    ? args[args.indexOf("--target") + 1]
+    : "android";
 const root = args.includes("--root")
     ? resolve(args[args.indexOf("--root") + 1])
     : resolve(__dirname, "..");
@@ -86,6 +90,43 @@ const manifests = [];
         m.__dir = dirname(realpathSync(f));
         manifests.push(m);
     }
+}
+
+// ── Linux: bindings.linux → registrar.cpp + module_sources.cmake ───
+// (ADR-0103 port — el merge de permisos/manifests es solo Android).
+if (target === "linux") {
+    const genDir = join(root, "targets/linux/generated");
+    const bindings = [];
+    for (const m of manifests) {
+        const b = m.bindings?.linux;
+        if (!b?.register || !m.platforms?.includes("linux")) continue;
+        const sources = (b.sources ?? []).map((s) =>
+            relative(root, join(m.__dir, s)).replaceAll("\\", "/"));
+        for (const s of sources) {
+            if (!existsSync(join(root, s))) {
+                console.warn(
+                    `[host-integration] ${m.name}: fuente ${s} no existe — omitida`);
+            }
+        }
+        bindings.push({
+            register: b.register,
+            sources: sources.filter((s) => existsSync(join(root, s))),
+        });
+    }
+    const art = generateLinuxModuleArtifacts(bindings);
+    mkdirSync(genDir, { recursive: true });
+    for (const [file, content] of [
+        ["elur_module_registrar.cpp", art.registrar],
+        ["module_sources.cmake", art.sources],
+    ]) {
+        const p = join(genDir, file);
+        const prev = existsSync(p) ? readFileSync(p, "utf8") : null;
+        if (prev !== content) writeFileSync(p, content);
+    }
+    console.log(
+        `[host-integration] linux: ${bindings.length} binding(s) ` +
+        `(${bindings.map((b) => b.register).join(", ") || "—"})`);
+    process.exit(0);
 }
 
 // 1. Permisos → AndroidManifest (ADR-0102)

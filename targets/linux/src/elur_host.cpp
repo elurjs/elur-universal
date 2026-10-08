@@ -5,9 +5,14 @@
 
 #include "elur_host.h"
 #include "elur_applicator.h"
+#include "elur_modules.h"
 #include <cstdio>
 #include <cstring>
 #include <unordered_map>
+
+// Módulo builtin del host (paridad con MainActivity): state
+// (ADR-0075) — definido en elur_state_module.cpp.
+void elurRegisterStateModule();
 
 namespace elur {
 namespace {
@@ -206,6 +211,38 @@ JSValue jsDebugNow(JSContext *ctx, JSValueConst, int, JSValueConst *) {
   return JS_NewFloat64(ctx, g_opts.debugNow);
 }
 
+// callCommand(callId, module, command, argsJson) — ADR-0076 §11:
+// dispatch al registry; la respuesta vuelve por
+// __elur_module_result (async, nunca bloquea).
+JSValue jsCallCommand(JSContext *ctx, JSValueConst, int argc,
+                      JSValueConst *argv) {
+  if (argc < 4)
+    return JS_UNDEFINED;
+  int32_t callId = 0;
+  if (JS_ToInt32(ctx, &callId, argv[0]))
+    return JS_UNDEFINED;
+  const char *mod = JS_ToCString(ctx, argv[1]);
+  const char *cmd = JS_ToCString(ctx, argv[2]);
+  const char *args = JS_ToCString(ctx, argv[3]);
+  if (mod && cmd)
+    modules::registry().dispatch(callId, mod, cmd, args ? args : "{}");
+  if (mod)
+    JS_FreeCString(ctx, mod);
+  if (cmd)
+    JS_FreeCString(ctx, cmd);
+  if (args)
+    JS_FreeCString(ctx, args);
+  return JS_UNDEFINED;
+}
+
+JSValue jsCancelCommand(JSContext *ctx, JSValueConst, int argc,
+                        JSValueConst *argv) {
+  int32_t callId = 0;
+  if (argc >= 1 && JS_ToInt32(ctx, &callId, argv[0]) == 0)
+    modules::registry().cancel(callId);
+  return JS_UNDEFINED;
+}
+
 // console.* — quickjs no define console; el bundle lo usa
 // ([elur] runtime: … y logs de app).
 JSValue jsConsole(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
@@ -246,6 +283,11 @@ void installGlobals() {
                     JS_NewCFunction(g_ctx, jsColorScheme, "colorScheme", 0));
   JS_SetPropertyStr(g_ctx, bridge, "debugNow",
                     JS_NewCFunction(g_ctx, jsDebugNow, "debugNow", 0));
+  JS_SetPropertyStr(g_ctx, bridge, "callCommand",
+                    JS_NewCFunction(g_ctx, jsCallCommand, "callCommand", 4));
+  JS_SetPropertyStr(
+      g_ctx, bridge, "cancelCommand",
+      JS_NewCFunction(g_ctx, jsCancelCommand, "cancelCommand", 1));
   // ADR-0041/0158: el host declara motor y plataforma — el runtime
   // no los infiere.
   JS_SetPropertyStr(g_ctx, bridge, "engine", JS_NewString(g_ctx, "quickjs-ng"));
@@ -313,6 +355,22 @@ bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
     callHandlerStr(n, v);
   };
   g_app.init(rootFixed, cbs);
+  // Registry de módulos (ADR-0076): postFn hacia __elur_module_*
+  // + registrar generado (bindings.linux del grafo).
+  modules::initRegistry(
+      [](const char *n, const char *v) { callHandlerStr(n, v); });
+  {
+    std::string id = opts.app;
+    auto slash = id.rfind('/');
+    if (slash != std::string::npos)
+      id = id.substr(slash + 1);
+    auto dot = id.rfind('.');
+    if (dot != std::string::npos)
+      id = id.substr(0, dot);
+    if (!id.empty())
+      modules::registry().setAppId(id);
+  }
+  elurRegisterStateModule();
   g_app.trace = opts.trace;
   if (opts.rtl)
     g_app.setRtl(true);

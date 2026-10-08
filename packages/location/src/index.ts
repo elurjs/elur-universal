@@ -35,13 +35,14 @@ export const locationModuleDef: NativeModuleDef = {
     abiVersion: NATIVE_ABI_VERSION,
     version: "1.0.0",
     capabilities: ["geo"],
-    platforms: ["android", "web"],
+    platforms: ["android", "web", "linux"],
     fallback: { web: "./src/web.ts" },
     permissions: [
         {
             id: "coarse-location",
             required: true,
             android: "android.permission.ACCESS_COARSE_LOCATION",
+            linux: "geoclue",
             web: "geolocation",
         },
     ],

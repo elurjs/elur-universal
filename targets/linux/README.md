@@ -9,15 +9,46 @@ de Yoga compartido (`native/yoga`), medida por el propio widget
 
 Implementado: runtime qjs + `ElurBridge` (flush JSON, flushOps —
 carril preferido sin serialización, requestFrame por tick callback,
-timers GLib, openUrl, colorScheme, debugNow, `engine`, `platform`),
-árbol Yoga espejo completo (port de `applyStyleProp` de Android),
-widgets view/text/button(scroll absorb)/scroll/text-input/image/
+timers GLib, openUrl, colorScheme, debugNow, `engine`, `platform`,
+`callCommand`/`cancelCommand` ABI de módulos), árbol Yoga espejo
+completo (port de `applyStyleProp` de Android), widgets
+view/text/button(scroll absorb)/scroll/text-input/image/
 switch/slider, estilos visuales → GTK CSS por nodo, eventos
 press/input/change/scroll/focus/blur/pointer/contextmenu/key/hover
 con envelope `EVENT_CONTRACT 4` (ADR-0159), `__elur_commit_ack`,
 `onDensity`/`onViewportResize`, Alt+← → back, `--rtl` dirección RTL,
 `--trace` → `[rect] begin/end` por stderr (formato ElurTrace de
 Android — lo parsea `cli/visual-parity.mjs`).
+
+Módulos ABI (ADR-0076, port de `ModuleRegistry.kt`): registry en
+`src/elur_modules.{h,cpp}` — canal ctl reservado
+`__elur_module_ctl` (handshake con sessionId/epoch, subscribe/
+unsubscribe gated, release-all, session_reset), `permission.request`
+estándar atendido contra `module.permissions`, reply
+exactamente-una-vez por callId (síncrono o desde callback GLib),
+`cancelCommand` → `onCancel`. Bindings por paquete vía
+`bindings.linux` del `elur.plugin.json` → `gen-host-integration`
+emite `generated/elur_module_registrar.cpp` + `module_sources.cmake`
+(símbolo débil si no hay grafo). Módulos vivos:
+
+- `state` (builtin, `elur_state_module.cpp`) — snapshot NavState
+  save/restore en memoria (persistir a disco pendiente declarado).
+- `kv` (`packages/kv/linux/`) — `store/create|get|set|del|keys` +
+  evento `changed`; JSON atómico en
+  `~/.local/share/elur/<appId>/kv.json` (verificado: settings de
+  Mareas sobreviven reinicios).
+- `location` (`packages/location/linux/`) — `locate` async por
+  GeoClue2 D-Bus de sistema (GetClient→DesktopId→Start→
+  PropertiesChanged→Location); `RequestedAccuracyLevel=CITY` (el
+  permiso declarado es coarse); sin fix en 20 s → `unavailable`,
+  `AccessDenied` → `permission_denied`, cancelable.
+- `i18n` (`packages/i18n/linux/`) — `info` → locales BCP 47 de
+  `g_get_language_names()` + `tzOffsetMinutes` (`tm_gmtoff`).
+
+`permission.request` en Linux es aproximación declarada: no hay
+runtime-prompt por app — el registry responde `{granted:true}` a ids
+declarados y la autorización real queda en el servicio (agente
+GeoClue).
 
 Pendiente declarado (warn-once en runtime, nunca silencio): evento
 `composition` — GTK4 no expone el preedit de los widgets de texto
@@ -26,7 +57,8 @@ visualmente) y reportar phases exige widget propio con
 GtkIMMulticontext, select/action a11y, semantics→AT-SPI, spans (Pango
 markup), transforms, stateStyle, animate, delegado `layout`, imágenes
 remotas, platform views, nav-* (switch instantáneo), overflow:hidden
-real, flushBinary, módulos ABI (callCommand), uiWorklet, save/restore.
+real, flushBinary, uiWorklet, save/restore persistente de NavState,
+módulos con platform views / shared memory / hostObjects.
 
 ## Hallazgos de port (lo que se arregló y por qué)
 

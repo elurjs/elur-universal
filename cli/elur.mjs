@@ -305,11 +305,13 @@ if (target === "web" && args.includes("--ssr")) {
             { cwd: join(root, "targets/android"), stdio: "inherit" });
     }
 } else if (target === "linux" || target === "ios" || target === "windows") {
-    // Targets nativos pendientes (propuesta targets-nativos-nuevos):
-    // fase 0 = el bundle compartido ya resuelve por PLATFORM_FILE_ORDER
-    // (.<plat>. → .native. → base) y produce el mismo artefacto
-    // arch-independiente que el host consumirá — source + qjsc BC 28.
-    // Sin targets/<p>/ aún: el empaquetado llega con el host.
+    // Targets nativos (propuesta targets-nativos-nuevos): el bundle
+    // compartido resuelve por PLATFORM_FILE_ORDER (.<plat>. → .native.
+    // → base). Linux además integra bindings.linux de los paquetes
+    // (ADR-0103 port) → targets/linux/generated/{registrar,sources}.
+    if (target === "linux") {
+        run("bun", "cli/gen-host-integration.mjs", "--target", "linux");
+    }
     run("bun", "cli/gen-signals.mjs");
     run("bun", "cli/gen-bundle.mjs",
         appEntry ?? "examples/entry.ts", "generated/elurApp.js",

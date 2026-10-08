@@ -47,9 +47,9 @@ export const kvModuleDef: NativeModuleDef = {
     abiVersion: NATIVE_ABI_VERSION,
     version: "1.0.0",
     capabilities: ["local-kv"],
-    // Android vía binding nativo (android/ en este paquete); web vía
+    // Android/Linux vía binding nativo (android//linux/ en el paquete); web vía
     // src/web.ts sobre localStorage (ADR-0082).
-    platforms: ["android", "web"],
+    platforms: ["android", "web", "linux"],
     fallback: { web: "./src/web.ts" },
     hostObjects: {
         store: {
