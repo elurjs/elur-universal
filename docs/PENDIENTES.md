@@ -514,7 +514,8 @@ sigue abierto:
   máquina es Linux, sin VM ni emulador, y CI ubuntu+`xvfb` no paga
   minutos ×10. Produce además los dos prerequisitos que iOS necesita:
   el lift de Yoga a `native/` y la spec del host object como ABI.
-  (Doc v5.6 §19.4 especifica la receta completa.)
+  Spec completa: `docs/propuestas/targets-nativos-nuevos.md`
+  (inventario del host pieza por pieza + gaps + riesgos).
 
   **Plan acordado (2026-10-07, se ejecuta antes que iOS):**
 
@@ -587,6 +588,39 @@ sigue abierto:
     es la conformidad), plist merge (T-3), `elur create --template
     ios`, pinning xcframework (T-5). Simulador valida corrección y
     geometría — el ledger de perf exige device real.
+
+  **Faltantes detectados al especificar el programa (2026-10-08,
+  detalle en `docs/propuestas/targets-nativos-nuevos.md` §3.2):**
+  `UITextInput` es más pesado que `InputConnection` — usar
+  `UITextField`/`UITextView` reales que lo traen gratis (escribirlo a
+  mano sobre un `UIView` es el pozo a evitar); safe-area → padding del
+  root host-side (mismo patrón Android, cero contrato); Dynamic Type →
+  mapear al mecanismo fontScale→re-medida; ATS → image service
+  declara https-only (opt-out exige justificación en App Review);
+  universal links exigen entitlement + AASA server-side (fase 1: solo
+  URL scheme); **veto JIT** — iOS prohíbe JIT de terceros, qjs/Hermes
+  interpretados OK pero el tier WASM de §20 queda vetado si depende
+  de JIT; lifecycle single-scene declarado; LaunchScreen obligatorio;
+  keyboard notifications → mismo path de insets que `ime.bottom`.
+- [ ] **Gaps del contrato que exponen los targets desktop** — tabla
+  completa con recomendaciones en la propuesta §4: el vocabulario de
+  eventos es táctil (faltan `pointer`/`hover`, `contextmenu`, `key` —
+  **un solo ADR + bump EVENT_CONTRACT 3→4** y una pasada por web/
+  Android que emiten lo que el SO ya da); Tab/focus sin orden definido
+  (propuesta: orden de documento, ring = cromo host); `elur.app.json`
+  sin sección `window {width,height,min*,resizable,title}`;
+  scrollbars/cursor/selección/suspend-resume/back-sin-origen =
+  política o exclusión declarada; multi-ventana = exclusión v1.
+  Ninguno bloquea Linux fase 0; sí conviene decidir #1–#3 antes del
+  primer target desktop.
+- [ ] **Target Windows nativo (`targets/windows/`, futuro)** — cuarto
+  host, el más caro de iteración: WinUI 3 = C++/WinRT + Windows App
+  SDK, **no cross-compila con mingw** (Windows real o runner
+  `windows-*`); MSIX-first declarado; TSF evitado con `TextBox`/
+  `RichEditBox` reales; PerMonitorV2 + `DpiChanged`; qjs compila con
+  MSVC (Hermes-windows después); CESM vía `CreateFileMapping`; firma
+  Authenticode+SmartScreen post-spike; deep links por protocol
+  activation del manifest. Detalle en la propuesta §3.3.
 - [x] **Re-medición Hermes vs QuickJS-ng con bytecode** — RESUELTO en
   host (`cli/measure-engines.mjs`, 2026-10-07, linux-x64, qjs 0.16.2,
   clone hermes consistente ADR-0072). Resultado mixto, no de eliminación:
