@@ -139,6 +139,7 @@ lanza el host con `--trace` y compara `[rect]` contra web:
 (baseline pre-fuentes: ≈100/102)
 
 Cadena de fixes medidos:
+
 1. **Fuentes declarativas** (Δw textos 16–52px → ≤4.4px).
 2. **`display:none` fuera del `--trace`** — el colector web filtra
    `cs.display==="none"`; `dumpRects` ahora salta nodos

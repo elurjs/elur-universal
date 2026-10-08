@@ -195,3 +195,59 @@ jobs:
           test -f targets/android/app/src/main/assets/elurApp.hbc
           test -f targets/android/app/src/main/assets/elurSignals.hbc
           test -f targets/android/app/src/main/assets/elur-manifest.json
+
+  linux:
+    name: host linux (GTK4) — build + smoke xvfb
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install deps
+        run: bun install --frozen-lockfile
+
+      # GTK4 4.14.x del repo ubuntu — mismo pin que el prefijo local
+      # (ver targets/linux/README.md). xvfb para el smoke headless;
+      # fonts-dejavu porque las fuentes declarativas de Mareas son
+      # DejaVu y el smoke verifica su registro.
+      - name: Deps nativos (GTK4, fontconfig, xvfb)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libfontconfig-dev xvfb fonts-dejavu
+
+      # Artefactos del host: bindings.linux (registrar + sources) +
+      # fonts[] de elur.app.json → generated/ + bundle linux.
+      - name: Artefactos linux (modules + fonts + bundle Mareas)
+        run: |
+          bun cli/gen-host-integration.mjs --target linux \
+            --config examples/mareas/elur.app.json
+          bun cli/gen-bundle.mjs examples/mareas/entry.ts \
+            generated/elurMareas.js --platform linux
+
+      - name: Build host (QuickJS FetchContent + Yoga + GTK4)
+        run: |
+          cmake -B targets/linux/build -S targets/linux \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build targets/linux/build -j"$(nproc)"
+
+      # Smoke: el host corre bajo X virtual, monta Mareas y vuelca
+      # [rect] — certifica el carril entero (runtime + módulos +
+      # fuentes + Yoga + widgets) sin display real. timeout mata el
+      # proceso tras el settle: el último bloque [rect] ya está fuera.
+      - name: Smoke bajo xvfb — [rect] + fonts + cero crash
+        run: |
+          set +e
+          timeout --signal=TERM 15 xvfb-run -a \
+            targets/linux/build/elur-linux --dir generated \
+            --app elurMareas.js --title Mareas --width 390 --height 844 \
+            --trace > /tmp/linux-smoke.out 2>&1
+          set -e
+          grep -c "\[rect\] begin" /tmp/linux-smoke.out
+          grep -c "\[rect\] end" /tmp/linux-smoke.out
+          grep -q "cara(s) registradas" /tmp/linux-smoke.out
+          ! grep -qE "double free|SIGSEGV|SIGABRT|Gtk-CRITICAL" \
+            /tmp/linux-smoke.out
+          nodes=$(grep -cE "^\[rect\] id=" /tmp/linux-smoke.out)
+          echo "rects emitidos: $nodes"
+          test "$nodes" -ge 100
