@@ -59,12 +59,13 @@ Implementado por ADR-0099/0100/0101/0102/0103/0104:
 
 | Contrato | Versión | Bump exige |
 | --- | --- | --- |
-| `NATIVE_ABI_VERSION` | **6** | ADR-0105 (ring) — host lo reporta en `hello.moduleAbi`; mismatch → `abi_mismatch` fail-loud |
-| `DL_ABI_VERSION` | **9** | ADR-0108 (update-semantics op 24) — decoder rechaza header != ABI |
-| `IR_VERSION` | 9 | esquema IR |
-| `EVENT_CONTRACT_VERSION` | **2** | ADR-0109 (evento `composition`) |
-| `SEMANTICS_VERSION` | 1 | vocabulario `SEMANTIC_PROPS` |
-| `NAV_STATE_VERSION` / `STATE_SNAPSHOT_VERSION` | 1 / 1 | ADR-0075 |
+| `NATIVE_ABI_VERSION` | **7** | ADR-0113 (CESM `cas`/`wait`/`notify`/`buffer`/struct) — host lo reporta en `hello.moduleAbi`; mismatch → `abi_mismatch` fail-loud |
+| `DL_ABI_VERSION` | **10** | ADR-0120 (pipeline en unidades lógicas + PointScaleFactor) — decoder rechaza header != ABI |
+| `IR_VERSION` | 10 | ADR-0127 (herencia de estilos de texto en el reconciler) |
+| `EVENT_CONTRACT_VERSION` | **4** | ADR-0159 (`pointer`/`key`/`contextMenu`/`hover` desktop) |
+| `SEMANTICS_VERSION` | 3 | ADR-0152 (vocabulario `SEMANTIC_PROPS` formularios + `action`) |
+| `NAV_STATE_VERSION` / `STATE_SNAPSHOT_VERSION` | 1 / 1 | ADR-0012 / restauración de proceso |
+| `BRIDGE_ABI_VERSION` | 1 | ADR-0158 (ABI de host explícita + contrato de hilos) |
 | Hermes runtime | `260318099.0.2` (HBC 99) | ADR-0016/0072 — par hermesc+hermes fijado |
 
 ## 4. CESM — memoria compartida engine↔host
@@ -209,7 +210,7 @@ cobertura; "diferida" = decisión tomada con criterio de reactivación.
 | D03 SPA/SSG/SSR/híbrido | **Implementada** — `createHtmlApplicator` SSR + modo por ruta vía `gen-ssr-client`; islands/streaming evaluadas (Kit). | ✔ |
 | D04 Integración con Core | **Implementada** — protocolo signals de Core directo (sin wrapper). | ✔ |
 | D05 Sesión/scopes | **Implementada** — EmbeddedHost con sessionId, suspend/resume/close, counters `droppedAfterClose`, reinit limpio (TCK sesión). | ✔ |
-| D06 Fronteras host/backend/capacidades | **Implementada** — `services.modules.required|optional` + `hello.capabilities` negociadas; backends son aplicadores puros. | ✔ |
+| D06 Fronteras host/backend/capacidades | **Implementada** — `services.modules.required\|optional` + `hello.capabilities` negociadas; backends son aplicadores puros. | ✔ |
 | D07 Blueprint/ABI de commits | **Implementada** — DL binario versionado (ABI 9) con corpus byte-exacto JS↔JVM↔QJS↔JSI. | ✔ |
 | D08 Router/nav-state/loaders | **Implementada** — NavState autoritativo post-commit por ops nav-* (ADR-0032) + snapshot/restore (ADR-0075). | ✔ |
 | D09 Scheduling/commits | **Implementada** — commit-por-frame con acks diferidos (ADR-0028), coalescing por origen, métricas `recentCommits`. | ✔ |
