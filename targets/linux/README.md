@@ -157,6 +157,17 @@ más altos que el padre en strips mono (ids 45-49/175, Δh≈1.6);
 `text-input` mide altura natural de `GtkEntry` (Δh≈3); el resto es
 acumulación en columnas (Δh≤2.8).
 
+**`--screens`**: `--screens /,/ajustes,/puerto/a-coruna` recoge cada
+ruta por deeplink (`--deeplink <scheme>://app<ruta>` — el scheme se lee
+de `--config elur.app.json` o `--scheme`). En pantallas deeplink los
+ids web y nativos NO coinciden (el SSR renumera desde 1; el host
+continúa la secuencia del mount previo): el runner realinea por
+estructura DFS (`cli/parity-align.mjs`, ADR-0161) y descuenta los
+hijos de `button` que el host absorbe como label (salen como
+`absorbidos=N`). Medido: `/ajustes` web=39 linux=39 comunes=39
+absorbidos=8 divergentes=13; `/puerto/a-coruna` comunes=98
+divergentes=20 — mismas clases residuales que home.
+
 ## Debug
 
 - `ELUR_DEBUG=1` — ops, estilos, attach/dispatch de eventos,
@@ -201,7 +212,14 @@ bun cli/elur.mjs build --target linux --app examples/mareas/entry.ts \
 Flags: `--now MS` reloj determinista (paridad), `--rtl` dirección RTL
 (Yoga `YGDirectionRTL`), `--trace` dump `[rect] id=N p=P x,y,w,h` por
 stderr tras cada pasada de layout — mismo formato que `ElurTrace` en
-logcat de Android.
+logcat de Android, `--deeplink <uri>` navegación inicial diferida.
+
+`--deeplink` implementa el mismo contrato que `dispatchDeepLink` de
+Android (ADR-0013): extrae `path?query` del URI (`elur://app/ajustes`
+→ `/ajustes`; el host/scheme se ignoran), espera a que el bundle haya
+evaluado y drenado sus jobs (handler `__elur_deeplink` registrado) y lo
+despacha — el host no interpreta la ruta. Equivale a `am start -a VIEW
+-d <scheme>://app<ruta>` en Android.
 
 ## Arquitectura
 

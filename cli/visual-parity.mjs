@@ -37,12 +37,17 @@
 // tamaño lógico (métrica informativa — el gate sigue siendo geométrico).
 // --screens /,/ruta/… repite cada carril en varias pantallas: web navega
 // a `new URL(screen, --url)`; Android arranca por deeplink VIEW
-// `<scheme>://app<screen>` — el scheme se lee de `elur.app.json`
-// (--config) o se fuerza con --scheme.
+// `<scheme>://app<screen>` y Linux por `--deeplink` — el scheme se lee
+// de `elur.app.json` (--config) o se fuerza con --scheme. En pantallas
+// deeplink los ids nativos≠web (SSR renumera, el host continúa la
+// secuencia del stack): el runner realinea por estructura DFS
+// (parity-align.mjs, ADR-0161) y descuenta hijos absorbidos por
+// `button` nativos (`absorbidos=N`).
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { alignNativeToWeb } from "./parity-align.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => {
@@ -301,11 +306,9 @@ if (shotsDir) mkdirSync(shotsDir, { recursive: true });
 /**
  * Rects Linux: lanza el host GTK con --trace y recoge el último bloque
  * [rect] begin…end de stderr. El host necesita un display (X real o
-// xvfb-run). Screens por deeplink: pendiente (sin --screens).
+ * xvfb-run). Screens por `--deeplink <scheme>://app<ruta>` (ADR-0161).
  */
 function collectLinux(lane = {}, screen = null) {
-    if (screen) throw new Error("linux: --screens pendiente (deeplink host)");
-    if (lane.dark) throw new Error("linux: carril dark pendiente (scheme host)");
     if (lane.fontScale) throw new Error("linux: carril fontScale pendiente");
     if (!existsSync(linuxBin)) throw new Error(`linux: binario no existe — ${linuxBin}`);
     const [w, h] = lane.viewport ?? [390, 844];
@@ -313,12 +316,20 @@ function collectLinux(lane = {}, screen = null) {
         "--width", String(w), "--height", String(h), "--trace"];
     if (now) args.push("--now", String(now));
     if (lane.rtl) args.push("--rtl");
+    // Pantalla distinta de la inicial: --deeplink <scheme>://app<ruta>
+    // — el host despacha __elur_deeplink tras eval (mismo corte que
+    // dispatchDeepLink de Android: path+query, host ignorado).
+    if (screen) args.push("--deeplink", `${deepScheme}://app${screen}`);
+    // Carril dark: colorScheme() lee ELUR_SCHEME (portal/libadwaita
+    // queda declarado — env es el override documentado del host).
+    const env = { ...process.env };
+    if (lane.dark) env.ELUR_SCHEME = "dark";
     const settleSec = Math.ceil(settleMs / 1000) + 1;
     // `timeout` cierra el host tras el settle — el último bloque [rect]
     // ya está en stderr al salir.
     const r = spawnSync("timeout", ["--signal=TERM", String(settleSec), linuxBin, ...args], {
         encoding: "utf8", timeout: (settleSec + 15) * 1000,
-        env: process.env,
+        env,
     });
     const err = r.stderr ?? "";
     // stdout lleva el runtime line; stderr los [rect] y warns GLib.
@@ -511,12 +522,15 @@ async function runLane(lane, screen = null) {
         return { lane: tag, fail: 0 };
     }
     const droid = collectAndroid(lane, screen);
-    const r = compareRects(web, droid);
+    const al = screen ? alignNativeToWeb(web, droid) : { web, native: droid, absorbed: 0 };
+    const r = compareRects(al.web, al.native);
     console.log(`[parity:${tag}] web=${r.web} android=${r.android} ` +
         `comunes=${r.web - r.missingAndroid} divergentes=${r.divergent} ` +
         `padre-distinto=${r.skippedParent} viewportΔ=${r.vpDeltaH.toFixed(1)} ` +
         `flex-fill=${r.envDelta} solo-web=${r.missingAndroid} ` +
-        `solo-android=${r.missingWeb} tol=±${tol} texto(w)=±${textWTol}`);
+        `solo-android=${r.missingWeb}` +
+        (al.absorbed ? ` absorbidos=${al.absorbed}` : "") +
+        ` tol=±${tol} texto(w)=±${textWTol}`);
     for (const row of r.rows) console.log(row);
     if (perceptual && shotsDir) {
         const shotTag = (lane.name ? `-${lane.name}` : "") + (screen ? `-${screenTag(screen)}` : "");
@@ -588,12 +602,15 @@ for (const screen of screenList) {
         continue;
     }
 
-    const r = compareRects(web, droid);
+    const al = screen ? alignNativeToWeb(web, droid) : { web, native: droid, absorbed: 0 };
+    const r = compareRects(al.web, al.native);
     console.log(`[parity]${stag} web=${r.web} ${otherName}=${r.android} ` +
         `comunes=${r.web - r.missingAndroid} divergentes=${r.divergent} ` +
         `padre-distinto=${r.skippedParent} viewportΔ=${r.vpDeltaH.toFixed(1)} ` +
         `flex-fill=${r.envDelta} solo-web=${r.missingAndroid} ` +
-        `solo-${otherName}=${r.missingWeb} tol=±${tol} texto(w)=±${textWTol}`);
+        `solo-${otherName}=${r.missingWeb}` +
+        (al.absorbed ? ` absorbidos=${al.absorbed}` : "") +
+        ` tol=±${tol} texto(w)=±${textWTol}`);
     if (r.missingWebIds.length)
         console.log(`  [solo-${otherName}] ids: ${r.missingWebIds.join(",")}`);
     for (const row of r.rows) console.log(row);

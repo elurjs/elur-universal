@@ -335,6 +335,18 @@ mismo default 1.0 que Android — hijos más altos que el padre en
 strips, Δh≈1.6) + medida natural de `GtkEntry` (Δh≈3) + acumulación
 en columnas.
 
+**`--deeplink` + carril `--screens`** (ADR-0161): el host acepta
+`--deeplink <uri>` — extrae `path?query` (`elur://app/ajustes` →
+`/ajustes`, scheme/host ignorados) y lo despacha a `__elur_deeplink`
+tras evaluar el bundle y drenar jobs (handler ya registrado — mismo
+corte que `dispatchDeepLink` de Android). `visual-parity --linux
+--screens /,/ajustes,…` recoge cada ruta por deeplink; como el SSR web
+renumera ids y el host continúa la secuencia del stack, el runner
+realinea por estructura DFS (`cli/parity-align.mjs`) y descuenta los
+hijos de `button` absorbidos como label (`absorbidos=N`). Medido:
+/ajustes comunes=39 divergentes=13; /puerto/a-coruna comunes=98
+divergentes=20 — mismas clases residuales que home.
+
 **Pendiente declarado**: `composition` IME (preedit no observable en
 widgets stock — exige GtkIMMulticontext propio), AT-SPI, spans→Pango
 markup, overflow:hidden real, nav-* transiciones, imágenes remotas,

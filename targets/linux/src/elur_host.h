@@ -6,11 +6,12 @@
 // __elurCallHandler / __elurCallHandlerWithString / __elurFlush.
 //
 // Métodos del bridge implementados (fase 1):
-//   flush(json), requestFrame(), setTimer(id,ms), clearTimer(id),
-//   openUrl(url), colorScheme(), debugNow(), engine, platform.
+//   flush(json), flushOps(ops), requestFrame(), setTimer(id,ms),
+//   clearTimer(id), openUrl(url), colorScheme(), debugNow(),
+//   callCommand(callId,mod,cmd,argsJson), cancelCommand(callId),
+//   engine, platform.
 // No declarados (cap ausente → el backend degrada): flushBinary,
-// flushOps, supportsNativeList, supportsSkia, callCommand/
-// cancelCommand (ABI de módulos), uiWorklet* (segundo contexto).
+// supportsNativeList, supportsSkia, uiWorklet* (segundo contexto).
 #pragma once
 
 #include <gtk/gtk.h>
@@ -29,6 +30,7 @@ struct HostOptions {
   double debugNow = -1; // reloj determinista (--now), ≤0 = real
   bool trace = false;   // ElurTrace rects por id (--trace)
   bool rtl = false;     // dirección ambiente RTL (--rtl)
+  std::string deeplink; // url inicial (--deeplink) → __elur_deeplink
 };
 
 // Inicializa runtime + ElurBridge + evalúa signals/app.

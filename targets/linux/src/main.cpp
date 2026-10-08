@@ -3,7 +3,7 @@
 // Uso:
 //   elur-linux --dir generated [--app elurApp.js] [--signals elurSignals.js]
 //              [--title T] [--width W] [--height H] [--now MS] [--trace]
-//              [--rtl]
+//              [--rtl] [--deeplink scheme://app/path]
 //
 // Modelo single-thread: el hilo GTK main ES el hilo JS (ADR-0158) —
 // la serialización de eventos la da el main loop; no hay cross-hilo
@@ -152,6 +152,8 @@ int main(int argc, char **argv) {
       g_opts.trace = true;
     else if (a == "--rtl")
       g_opts.rtl = true;
+    else if (a == "--deeplink")
+      next(g_opts.deeplink);
     else if (a == "--help" || a == "-h") {
       g_print("elur-linux — host Elur GTK4\n"
               "  --dir DIR        directorio de bundles (default generated)\n"
@@ -160,6 +162,8 @@ int main(int argc, char **argv) {
               "  --title T        título de ventana\n"
               "  --width W --height H  tamaño inicial\n"
               "  --now MS         reloj determinista (debugNow)\n"
+              "  --rtl            dirección ambiente RTL\n"
+              "  --deeplink URL   deeplink inicial (scheme://app/path)\n"
               "  --trace          rects por id (ElurTrace)\n");
       return 0;
     }

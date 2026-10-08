@@ -400,6 +400,24 @@ bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
         return G_SOURCE_REMOVE;
       },
       nullptr);
+
+  // Deeplink inicial (--deeplink, ADR-0022): path+query, el host se
+  // ignora (mismo corte que dispatchDeepLink de Android). Tras el
+  // eval handlers["__elur_deeplink"] ya existe — el restoreGate JS
+  // ordena el push frente al restore.
+  if (!opts.deeplink.empty()) {
+    std::string url = opts.deeplink;
+    auto p = url.find("://");
+    std::string path = "/";
+    if (p != std::string::npos) {
+      auto slash = url.find('/', p + 3);
+      if (slash != std::string::npos)
+        path = url.substr(slash);
+    } else if (!url.empty() && url.front() == '/')
+      path = url;
+    callHandlerStr("__elur_deeplink", path.c_str());
+    drainJobs();
+  }
   return ok;
 }
 

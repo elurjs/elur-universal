@@ -4,7 +4,14 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-08 (host Linux GTK4 — fuentes
+Última actualización: 2026-10-08 (host Linux GTK4 — carril
+`--screens`: `--deeplink <uri>` despacha `path?query` a
+`__elur_deeplink` tras eval+drain (contrato Android ADR-0013) y el
+runner realinea ids nativos→web por estructura DFS con descuento de
+hijos absorbidos por `button` (ADR-0161): /ajustes comunes=39
+divergentes=13, /puerto/a-coruna comunes=98 divergentes=20; smoke de
+deeplink en CI bajo xvfb).
+Anterior: 2026-10-08 (host Linux GTK4 — fuentes
 declarativas: `fonts[]` de app+paquetes → `generated/fonts/` +
 `fonts.json` → `FcConfigAppFontAddFile` + mapa declarada→real en el
 host (fontconfig ignora alias runtime — probado); fix de parseo

@@ -251,3 +251,21 @@ jobs:
           nodes=$(grep -cE "^\[rect\] id=" /tmp/linux-smoke.out)
           echo "rects emitidos: $nodes"
           test "$nodes" -ge 100
+      # Deeplink → __elur_deeplink → router.push (path+query, mismo
+      # contrato que Android): la pantalla /ajustes debe montar un árbol
+      # poblado distinto del home (~40 rects vs ~169).
+      - name: Smoke deeplink — /ajustes monta vía __elur_deeplink
+        run: |
+          set +e
+          timeout --signal=TERM 15 xvfb-run -a \
+            targets/linux/build/elur-linux --dir generated \
+            --app elurMareas.js --title Mareas --width 390 --height 844 \
+            --deeplink elur://app/ajustes --trace > /tmp/linux-dl.out 2>&1
+          set -e
+          ! grep -qE "double free|SIGSEGV|SIGABRT|Gtk-CRITICAL" /tmp/linux-dl.out
+          # Último bloque = estado tras el push (el deeplink llega antes
+          # del primer layout — home nunca emite bloque).
+          nodes=$(awk '/\[rect\] begin/{n=0} /^\[rect\] id=/{n++} END{print n}' /tmp/linux-dl.out)
+          echo "rects /ajustes: $nodes"
+          test "$nodes" -ge 20
+          test "$nodes" -lt 100
