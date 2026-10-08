@@ -31,7 +31,7 @@ matriz de API Android generada en §15.3).
 Anterior: 2026-10-07 (vocabulario semántico v3 — ADR-0152:
 `expanded`/`invalid`/`required`/rango `valueMin-Max-Now-Text`/`actions`
 + `checked:"mixed"` por `update-semantics`; evento universal `action`
-nuevo — EVENT_CONTRACT_VERSION 3 — despachado desde
+nuevo — EVENT_CONTRACT_VERSION 3 <!-- docgen:skip --> — despachado desde
 `performAccessibilityAction` en Android y CustomEvent `elur:action` en
 web; tope aproximacion 21→23).
 Anterior: 2026-10-07 (tabla de zonas generada desde tzdata
@@ -96,7 +96,7 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
 | Módulos nativos ABI | 7 | `src/native/manifest.ts` | ADR-0113 (CESM `cas`/`wait`/`notify`/`buffer`/struct) |
 | Estado de navegación | 1 | `src/router/types.ts` | ADR-0012 |
 | Snapshot de estado app | 1 | `src/app/state.ts` | Restauración de proceso |
-| Envelope de eventos | 3 | `src/events.ts` | ADR-0159 (`pointer`/`key` desktop) |
+| Envelope de eventos | 4 | `src/events.ts` | ADR-0159 (`pointer`/`key` desktop) |
 | Vocabulario semántico | 3 | `src/ir/semantics.ts` | ADR-0152 (expanded/invalid/required/valueMin-Max-Now-Text/actions/mixed) |
 | Bytecode Hermes | HBC 99 | `cli/gen-hbc.mjs` | ADR-0016 |
 | Bridge host ABI | 1 | `src/backends/native/index.ts` | ADR-0158 |

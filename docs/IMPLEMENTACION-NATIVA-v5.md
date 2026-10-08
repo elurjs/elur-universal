@@ -105,8 +105,8 @@ libera al cerrar la sesión. Verificado en device con `@elurjs/kv`
 ## 7. Eventos y épocas de sesión
 
 Envelope uniforme `EventEnvelope` (`v`/`event`/`origin`/`ts`/`data`)
-— origin `"user"|"program"` honesto (V14). EVENT_CONTRACT_VERSION 3
-(ADR-0152: evento `action` a11y). Sesiones con `sessionId` por handshake; respuestas tardías
+— origin `"user"|"program"` honesto (V14). EVENT_CONTRACT_VERSION 4
+(ADR-0159: `pointer`/`contextMenu`/`key`/`hover` desktop + payload de `contextMenu`). Sesiones con `sessionId` por handshake; respuestas tardías
 post-close se descartan (counters `droppedAfterClose`); lifecycle del
 host embebido: init→active→suspended→closed + reinit limpio (TCK
 sesión lo certifica — 27 checks).

@@ -10,7 +10,7 @@
     "NAV_STATE_MIN_VERSION": 1,
     "STATE_SNAPSHOT_VERSION": 1,
     "STATE_SNAPSHOT_MIN_VERSION": 1,
-    "EVENT_CONTRACT_VERSION": 3,
+    "EVENT_CONTRACT_VERSION": 4,
     "SEMANTICS_VERSION": 3,
     "HBC": 99,
     "hermesPin": "260318099.0.2"
@@ -28,8 +28,8 @@
     "wireOps": 24,
     "semanticKeys": 18,
     "propsCapability": 43,
-    "eventsCapability": 15,
-    "universalEvents": 14,
+    "eventsCapability": 17,
+    "universalEvents": 16,
     "unitFiles": 93,
     "unitTests": 904,
     "parityLanes": 39,
@@ -44,11 +44,11 @@
     }
   },
   "divergences": {
-    "total": 30,
+    "total": 32,
     "geo": 6,
-    "capability": 18,
+    "capability": 20,
     "structural": 6,
-    "normativa": 8,
+    "normativa": 10,
     "aproximacion": 22,
     "bug-aceptado": 0,
     "budget": {
