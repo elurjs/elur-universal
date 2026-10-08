@@ -779,6 +779,8 @@ gboolean navTick(GtkWidget *, GdkFrameClock *clock, gpointer d) {
 
 void navAnimFree(gpointer d) {
   NavAnim *a = static_cast<NavAnim *>(d);
+  g_app.navAnimating_.erase(a->incoming);
+  g_app.navAnimating_.erase(a->outgoing);
   if (a->outgoing) {
     if (gtk_widget_get_parent(a->outgoing))
       gtk_widget_unparent(a->outgoing);
@@ -883,6 +885,9 @@ void Applicator::navTransition(const std::string &op, JSContext *ctx,
   }
   if (!a->fade)
     gtk_fixed_move(GTK_FIXED(surface), incoming, a->inFromX, baseY);
+  navAnimating_.insert(incoming);
+  if (a->outgoing)
+    navAnimating_.insert(a->outgoing);
   gtk_widget_add_tick_callback(incoming, navTick, a, navAnimFree);
   clearDetached();
 }
@@ -986,7 +991,11 @@ void Applicator::relayout() {
         if (getenv("ELUR_DEBUG"))
           g_warning("[layout] id=%d type=%s -> %.0f,%.0f %.0fx%.0f", id,
                     n.type.c_str(), x, y, w, h);
-        gtk_fixed_move(GTK_FIXED(parent), n.w, x, y);
+        // Durante una nav-* el tick posee la posición: un relayout del
+        // mismo batch re-emitiría la caja Yoga final y cancelaría el
+        // slide (flash + salto). El tamaño sí puede re-aplicarse.
+        if (!navAnimating_.count(n.w))
+          gtk_fixed_move(GTK_FIXED(parent), n.w, x, y);
         gtk_widget_set_size_request(n.w, w > 0 ? (int)(w + 0.5f) : -1,
                                     h > 0 ? (int)(h + 0.5f) : -1);
       });

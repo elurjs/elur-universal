@@ -85,3 +85,23 @@ La regla general: **un widget off-canvas de transición puede existir
 dentro del viewport del shell, pero nunca puede contribuir a la medida
 natural que ve la ventana** — eso exige que el contenedor que lo aloja
 (ElurClip) tenga su caja alimentada.
+
+## Corrección 2 — flash/stall al inicio del push
+
+Síntoma reportado: en el push la pantalla "se queda" ~0.1s y después
+avanza. Causa: la op `nav-push` posiciona la entrante a `+W` durante el
+batch, pero `relayout()` corre al final del mismo flush y re-emite la
+caja Yoga de cada nodo → `gtk_fixed_move` devolvía la entrante a su
+posición final visible; el primer tick (~60ms después, cuando el bucle
+principal queda libre tras las ~90 medidas/posiciones del batch) la
+volvía a `+W` y animaba. Resultado: flash de la pantalla final + salto
+al inicio del slide.
+
+**Fix**: `navAnimating_` (conjunto de widgets en transición) — el sink
+de relayout omite `gtk_fixed_move` para los widgets animados (el
+`size_request` sí se aplica); `navAnimFree` los retira al terminar el
+tick, cuando ya están en su posición final. Latencia residual de ~60ms
+hasta el primer tick = coste de montaje del batch (medidas Pango +
+posiciones) — equivalente al montaje DOM previo a WAAPI en web; la
+animación en sí corre a 60fps sin saltos (verificado: curva monotónica
+390→0 por tick instrumentado).

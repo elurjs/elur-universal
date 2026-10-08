@@ -17,6 +17,7 @@
 #include <quickjs.h>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace elur {
 
@@ -81,6 +82,10 @@ public:
   // ELUR_FONT_SCALE > GSettings text-scaling-factor > 1.0.
   double fontScale_ = 1.0;
   void applyFontScale(double s);
+  // Widgets con animación nav-* en vuelo: relayout no puede re-ponerles
+  // la posición Yoga (rompería el slide — flash + salto). navAnimFree
+  // los libera al terminar el tick; ya quedan en su posición final.
+  std::unordered_set<GtkWidget *> navAnimating_;
 
 private:
   GtkWidget *rootFixed_ = nullptr;
