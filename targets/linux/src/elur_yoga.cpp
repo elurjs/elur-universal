@@ -344,11 +344,11 @@ void init() {
 }
 
 void shutdown() {
+  // g_root es también entrada de g_nodes (se asigna en nodeCreate) —
+  // un solo free por nodo: el loop los libera todos.
   for (auto &kv : g_nodes)
     YGNodeFree(kv.second.node);
   g_nodes.clear();
-  if (g_root)
-    YGNodeFree(g_root);
   g_root = nullptr;
   if (g_config)
     YGConfigFree(g_config);
