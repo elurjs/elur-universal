@@ -846,8 +846,8 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     blur: { web: "exact", android: "exact" },
     contextMenu: {
         web: "exact", android: "no",
-        note: "android: sin equivalente declarativo — long-press contextual pendiente",
-        divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.1" },
+        note: "ADR-0159: payload {x,y}; android: long-press contextual pendiente",
+        divergence: { class: "aproximacion", adr: "ADR-0159" },
     },
     shortcut: {
         web: "no", android: "no",
@@ -875,6 +875,18 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // performAccessibilityAction; web despacha el CustomEvent
     // `elur:action` (invocación programática, sin SR nativo).
     action: { web: "exact", android: "exact" },
+    // ADR-0159 — entrada desktop. Android: se emitirán si el SO los
+    // entrega (mouse en tablets/chromebooks) — sin dispatch aún.
+    pointer: {
+        web: "exact", android: "no",
+        note: "web: pointerenter/leave/move → {phase,x,y}",
+        divergence: { class: "normativa", adr: "ADR-0159" },
+    },
+    key: {
+        web: "exact", android: "no",
+        note: "web: keydown → {key,ctrl,alt,shift,meta}; android: hw keyboard pendiente",
+        divergence: { class: "normativa", adr: "ADR-0159" },
+    },
 };
 
 /**

@@ -1,5 +1,6 @@
-// Vocabulario universal de eventos — §3.3 · CONTRATO CONGELADO v2
-// (v2, ADR-0152: +`action` — invocación de acciones a11y del host).
+// Vocabulario universal de eventos — §3.3 · CONTRATO CONGELADO v3
+// (v3, ADR-0159: +`pointer` + `key` — entrada desktop; `contextMenu`
+// gana payload {x,y}).
 // Nombres de intención, no de plataforma; cada backend mapea al nativo.
 // Añadir un evento requiere ADR (afecta a todos los backends).
 
@@ -17,7 +18,9 @@ export type UniversalEvent =
     | "change"         // valor confirmado (blur/enter/toggle)
     | "select"         // selección de texto cambió — payload "start,end" (ADR-0021)
     | "submit"         // submit de formulario / acción principal
-    | "action";        // acción a11y personalizada invocada (ADR-0152) — payload {action:id}
+    | "action"         // acción a11y personalizada invocada (ADR-0152) — payload {action:id}
+    | "pointer"        // puntero desktop enter/leave/move (ADR-0159) — {phase,x,y}
+    | "key";           // tecla física (ADR-0159) — {key,ctrl?,alt?,shift?,meta?}
 
 /** Clase por defecto si EventBinding.class no se declara. */
 export const EVENT_DEFAULT_CLASS: Record<UniversalEvent, "discrete" | "continuous"> = {
@@ -35,4 +38,6 @@ export const EVENT_DEFAULT_CLASS: Record<UniversalEvent, "discrete" | "continuou
     select: "discrete",
     submit: "discrete",
     action: "discrete",
+    pointer: "continuous",
+    key: "discrete",
 };

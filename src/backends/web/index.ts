@@ -510,6 +510,8 @@ function mapEvent(event: string): string {
         contextMenu: "contextmenu",
         select: "select",
         pan: "pointerdown", // simplificado para la PoC
+        key: "keydown",     // ADR-0159 — tecla física
+        contextmenu: "contextmenu", // alias en minúsculas (ADR-0159)
         // ADR-0152: acción a11y — sin evento DOM nativo; CustomEvent
         // `elur:action` (detail.action = id) es el canal programático.
         action: "elur:action",
@@ -584,6 +586,30 @@ function pickEventData(
                 start: input.selectionStart ?? 0,
                 end: input.selectionEnd ?? 0,
             };
+        case "pointer": {
+            // ADR-0159 — fase por tipo DOM; offsetX/Y = relativas al
+            // nodo (padding edge — misma referencia que las coords del
+            // gestor en hosts nativos).
+            const pe = e as PointerEvent | undefined;
+            const phase =
+                pe?.type === "pointerenter" ? "enter" :
+                pe?.type === "pointerleave" ? "leave" : "move";
+            return { phase, x: pe?.offsetX ?? 0, y: pe?.offsetY ?? 0 };
+        }
+        case "contextMenu":
+        case "contextmenu": {
+            const me = e as MouseEvent | undefined;
+            return { x: me?.offsetX ?? 0, y: me?.offsetY ?? 0 };
+        }
+        case "key": {
+            const ke = e as KeyboardEvent | undefined;
+            const d: Record<string, unknown> = { key: ke?.key ?? "" };
+            if (ke?.ctrlKey) d.ctrl = true;
+            if (ke?.altKey) d.alt = true;
+            if (ke?.shiftKey) d.shift = true;
+            if (ke?.metaKey) d.meta = true;
+            return d;
+        }
         case "action":
             // ADR-0152: CustomEvent `elur:action` — detail.action = id
             // declarado en la clave semántica `actions`.
@@ -1465,6 +1491,36 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                         perNode.set(op.event, { domEvent: "composition", fn: () => { comp.handler = undefined; } });
                         break;
                     }
+                    // ADR-0159: `pointer` = tres listeners DOM que
+                    // comparten el emit (phase llega por e.type) —
+                    // mismo patrón que composition.
+                    if (op.event === "pointer") {
+                        const emit = (e?: unknown) => {
+                            handler(makeEnvelope(
+                                "pointer" as EventName,
+                                "user",
+                                pickEventData("pointer", el, e as Event | undefined) as
+                                    EventDataMap[EventName],
+                                Date.now(),
+                            ));
+                        };
+                        const prev = listeners?.get(op.id)?.get(op.event);
+                        if (prev) {
+                            el.removeEventListener("pointerenter", prev.fn);
+                            el.removeEventListener("pointerleave", prev.fn);
+                            el.removeEventListener("pointermove", prev.fn);
+                        }
+                        el.addEventListener("pointerenter", emit);
+                        el.addEventListener("pointerleave", emit);
+                        el.addEventListener("pointermove", emit);
+                        let perNode = listeners?.get(op.id);
+                        if (!perNode) {
+                            perNode = new Map();
+                            listeners?.set(op.id, perNode);
+                        }
+                        perNode.set(op.event, { domEvent: "pointer", fn: emit });
+                        break;
+                    }
                     const domEvent = mapEvent(op.event);
                     // Idempotente: re-attach del mismo (nodo,evento)
                     // reemplaza el listener anterior, nunca acumula.
@@ -1532,6 +1588,11 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                     // ADR-0109: marker — desregistra el handler de app;
                     // los hooks composition* quedan (guardan el deferral).
                     entry.fn();
+                } else if (entry.domEvent === "pointer") {
+                    // ADR-0159: marker compartido — quita las tres fases.
+                    el.removeEventListener("pointerenter", entry.fn);
+                    el.removeEventListener("pointerleave", entry.fn);
+                    el.removeEventListener("pointermove", entry.fn);
                 } else {
                     el.removeEventListener(entry.domEvent, entry.fn);
                 }
@@ -1554,7 +1615,13 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
             const perNode = listeners?.get(op.id);
             if (perNode) {
                 for (const [ev, entry] of perNode) {
-                    el.removeEventListener(entry.domEvent, entry.fn);
+                    if (entry.domEvent === "pointer") {
+                        el.removeEventListener("pointerenter", entry.fn);
+                        el.removeEventListener("pointerleave", entry.fn);
+                        el.removeEventListener("pointermove", entry.fn);
+                    } else if (entry.domEvent !== "composition") {
+                        el.removeEventListener(entry.domEvent, entry.fn);
+                    }
                     el.removeAttribute(`data-elur-event-${ev}`);
                     el.removeAttribute(`data-elur-on-${ev}`);
                 }

@@ -4609,10 +4609,11 @@ private const val HOST_LAYOUT_SEQ_BASE = 1_000_000
 private const val A11Y_ACTION_BASE = 0x0E000000
 
 /**
- * Espejo host de `EVENT_CONTRACT_VERSION` (src/events.ts) — mismo bump (ADR-0152: +`action`). Si
- * difiere del lado JS, parseEnvelope descarta el evento host→JS en silencio.
+ * Espejo host de `EVENT_CONTRACT_VERSION` (src/events.ts) — mismo bump (ADR-0159: `pointer`/`key`
+ * desktop + payload {x,y} de contextMenu). Si difiere del lado JS, parseEnvelope descarta el evento
+ * host→JS en silencio.
  */
-private const val EVENT_CONTRACT_VERSION_HOST = 3
+private const val EVENT_CONTRACT_VERSION_HOST = 4
 
 /**
  * R4.7/§1.4 — target táctil mínimo 48dp (guía Android/WCAG). Compartido por el renderer (nodos con

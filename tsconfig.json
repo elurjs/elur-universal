@@ -25,5 +25,8 @@
     "examples",
     "targets",
     "packages"
+  ],
+  "exclude": [
+    "targets/**/build"
   ]
 }

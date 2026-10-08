@@ -163,6 +163,8 @@ export interface RuntimeDescriptor {
     ir: number;
     dlAbi: number;
     nav: number;
+    /** ADR-0158 — versión de la ABI de host ElurBridge. */
+    bridgeAbi: number;
     engine: string;
     caps: HostCapabilities;
 }

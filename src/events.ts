@@ -9,7 +9,7 @@
 // DOM-free: este módulo es puro — corre en QuickJS/Hermes.
 
 /** Versión del contrato de eventos — bump si cambia la forma. */
-export const EVENT_CONTRACT_VERSION = 3; // ADR-0152: evento `action` (a11y custom)
+export const EVENT_CONTRACT_VERSION = 4; // ADR-0159: `pointer`/`key` + payload de `contextMenu`
 
 /** Origen declarado del evento (V14): gesto/IME real vs. aplicación
  *  programática. Los backends lo rellenan honestamente — un setText
@@ -49,6 +49,16 @@ export interface EventDataMap {
      *  `elur:action` CustomEvent en web. `action` es el id declarado en
      *  la clave semántica `actions` ("expand", "share", …). */
     action: { action: string };
+    /** ADR-0159 — entrada de puntero en desktop (mouse/trackpad/lápiz).
+     *  `x/y` en unidades lógicas relativas al nodo. Las fases `down`/`up`
+     *  no existen: la activación sigue siendo `press`. */
+    pointer: { phase: "enter" | "leave" | "move"; x: number; y: number };
+    /** ADR-0159 — activación de menú contextual (right-click desktop;
+     *  el host móvil puede mapear long-press). `x/y` relativas al nodo. */
+    contextMenu: { x: number; y: number };
+    /** ADR-0159 — tecla física, vocabulario DOM `KeyboardEvent.key`
+     *  ("Enter", "Escape", "a", "F5") — el host traduce su keycode. */
+    key: { key: string; ctrl?: boolean; alt?: boolean; shift?: boolean; meta?: boolean };
 }
 
 export type EventName = keyof EventDataMap;

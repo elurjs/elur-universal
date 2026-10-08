@@ -21,7 +21,7 @@ Applicator g_app;
 
 namespace {
 
-constexpr int EVENT_CONTRACT_V = 3; // src/events.ts EVENT_CONTRACT_VERSION
+constexpr int EVENT_CONTRACT_V = 4; // src/events.ts EVENT_CONTRACT_VERSION (ADR-0159)
 
 gint64 nowMs() { return g_get_monotonic_time() / 1000; }
 
@@ -245,6 +245,85 @@ static void onFocusOut(GtkEventControllerFocus *, gpointer userData) {
   fireFocus(GPOINTER_TO_INT(userData), "blur");
 }
 
+// ADR-0159 — pointer {phase,x,y} vía GtkEventControllerMotion;
+// contextmenu {x,y} vía click secundario; key {key,mods} vía
+// EventControllerKey; `hover` = solo fase enter.
+static void emitPointer(int id, const char *phase, double x, double y) {
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end())
+    return;
+  auto eb = it->second.events.find("pointer");
+  if (eb == it->second.events.end())
+    return;
+  char buf[160];
+  snprintf(buf, sizeof(buf), "{\"phase\":\"%s\",\"x\":%.4f,\"y\":%.4f}",
+           phase, x, y);
+  g_app.emitEvent(it->second, "pointer", "user", buf, eb->second);
+}
+
+static void onPointerEnter(GtkEventControllerMotion *, gdouble x, gdouble y,
+                           gpointer userData) {
+  int id = GPOINTER_TO_INT(userData);
+  emitPointer(id, "enter", x, y);
+  // `hover` (vocabulario previo) = solo la fase enter.
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end())
+    return;
+  auto eb = it->second.events.find("hover");
+  if (eb != it->second.events.end())
+    g_app.emitEvent(it->second, "hover", "user", "{}", eb->second);
+}
+static void onPointerMotion(GtkEventControllerMotion *, gdouble x, gdouble y,
+                            gpointer userData) {
+  emitPointer(GPOINTER_TO_INT(userData), "move", x, y);
+}
+static void onPointerLeave(GtkEventControllerMotion *, gpointer userData) {
+  emitPointer(GPOINTER_TO_INT(userData), "leave", 0, 0);
+}
+
+static void onSecondaryPressed(GtkGestureClick *, gint, gdouble x, gdouble y,
+                               gpointer userData) {
+  int id = GPOINTER_TO_INT(userData);
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end())
+    return;
+  auto eb = it->second.events.find("contextmenu");
+  if (eb == it->second.events.end())
+    eb = it->second.events.find("contextMenu");
+  if (eb == it->second.events.end())
+    return;
+  char buf[128];
+  snprintf(buf, sizeof(buf), "{\"x\":%.4f,\"y\":%.4f}", x, y);
+  g_app.emitEvent(it->second, "contextmenu", "user", buf, eb->second);
+}
+
+static gboolean onKeyPressedCb(GtkEventControllerKey *, guint keyval, guint,
+                               GdkModifierType state, gpointer userData) {
+  int id = GPOINTER_TO_INT(userData);
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end())
+    return FALSE;
+  auto eb = it->second.events.find("key");
+  if (eb == it->second.events.end())
+    return FALSE;
+  std::string d = "{\"key\":\"";
+  const char *kn = gdk_keyval_name(keyval);
+  if (kn)
+    d += kn;
+  d += "\"";
+  if (state & GDK_CONTROL_MASK)
+    d += ",\"ctrl\":true";
+  if (state & GDK_ALT_MASK)
+    d += ",\"alt\":true";
+  if (state & GDK_SHIFT_MASK)
+    d += ",\"shift\":true";
+  if (state & GDK_SUPER_MASK)
+    d += ",\"meta\":true";
+  d += "}";
+  g_app.emitEvent(it->second, "key", "user", d, eb->second);
+  return TRUE;
+}
+
 void Applicator::emitEvent(AppNode &n, const char *event, const char *origin,
                            const std::string &dataJson, const EventBind &bind) {
   (void)n;
@@ -311,9 +390,39 @@ void Applicator::attachEvent(int id, const std::string &event,
     g_signal_connect(fc, "enter", G_CALLBACK(onFocusIn), GINT_TO_POINTER(id));
     g_signal_connect(fc, "leave", G_CALLBACK(onFocusOut), GINT_TO_POINTER(id));
     gtk_widget_add_controller(n.w, fc);
+  } else if (event == "pointer" || event == "hover") {
+    // Un solo controller por nodo: ambos comparten enter; el attach de
+    // `hover` solo usa la fase enter (emitPointer la filtra).
+    if (!n.motionCtl) {
+      GtkEventController *mc = gtk_event_controller_motion_new();
+      g_signal_connect(mc, "enter", G_CALLBACK(onPointerEnter),
+                       GINT_TO_POINTER(id));
+      g_signal_connect(mc, "motion", G_CALLBACK(onPointerMotion),
+                       GINT_TO_POINTER(id));
+      g_signal_connect(mc, "leave", G_CALLBACK(onPointerLeave),
+                       GINT_TO_POINTER(id));
+      gtk_widget_add_controller(n.w, mc);
+      n.motionCtl = true;
+    }
+  } else if (event == "contextmenu" || event == "contextMenu") {
+    if (!n.ctxMenuGesture) {
+      GtkGesture *g = gtk_gesture_click_new();
+      gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(g),
+                                    GDK_BUTTON_SECONDARY);
+      g_signal_connect(g, "pressed", G_CALLBACK(onSecondaryPressed),
+                       GINT_TO_POINTER(id));
+      gtk_widget_add_controller(n.w, GTK_EVENT_CONTROLLER(g));
+      n.ctxMenuGesture = true;
+    }
+  } else if (event == "key") {
+    // El evento llega con el foco — el nodo lo reclama.
+    gtk_widget_set_focusable(n.w, TRUE);
+    GtkEventController *kc = gtk_event_controller_key_new();
+    g_signal_connect(kc, "key-pressed", G_CALLBACK(onKeyPressedCb),
+                     GINT_TO_POINTER(id));
+    gtk_widget_add_controller(n.w, kc);
   } else {
-    // composition/select/action/pointer/contextmenu/key — pendiente
-    // (ADR-0159 + GtkIMContext en fase 1 posterior).
+    // composition/select/action — pendiente (GtkIMContext + AT-SPI).
     warnOnce(unknownProps_, "event-pendiente", event);
   }
 }

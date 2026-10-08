@@ -101,7 +101,7 @@ var encoded = encodeDisplayList({
 assert(encoded.byteLength > 12, "wire: encode acepta claves v3");
 
 // --- contrato de eventos: `action` en el envelope tipado ---
-assert(EVENT_CONTRACT_VERSION === 3, "EVENT_CONTRACT_VERSION 3 (action)");
+assert(EVENT_CONTRACT_VERSION === 4, "EVENT_CONTRACT_VERSION 4 (pointer/key ADR-0159)");
 
 console.log("[parity:semantics] " + passed + " OK, " + failed + " FAIL");
 print("PARITY-END semantics passed=" + passed + " failed=" + failed);

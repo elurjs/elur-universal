@@ -38,6 +38,8 @@ struct AppNode {
   std::string text;
   int absorbedBy = 0;          // absorbido por un button (widget como label)
   bool suppressSignal = false; // set programático de value (sin evento user)
+  bool motionCtl = false;      // GtkEventControllerMotion ya instalado
+  bool ctxMenuGesture = false; // gesture click secundario ya instalado
   PangoLayout *meas = nullptr; // layout de medida propio (text/button)
   float lineHeight = 0;        // multiplicador unitless ADR-0140 (0 = ausente)
   float fontSizePx = 0;        // para lineHeight × fontSize
