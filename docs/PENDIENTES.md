@@ -512,9 +512,39 @@ sigue abierto:
   implementación nativa no valida la abstracción — las ops 18–23 son
   forma de RecyclerView, `stateStyle` sigue el orden de
   `StateListDrawable`, `layoutParams` y `lineHeight` están calibrados
-  contra TextView. No hace falta hardware propio: Mac mini alquilado o
-  runner macOS de CI basta para T1–T5 y la paridad geométrica en
-  simulador. D1/Tauri es DOM — valida poco.
+  contra TextView. No hace falta hardware propio: runner macOS de CI
+  (GitHub `macos-*` — Apple Silicon con Xcode+Simulator) basta para
+  T1–T5 y la paridad geométrica en simulador; caveat: repo privado
+  paga minutos ×10 y el ciclo push→CI es lento. D1/Tauri es DOM —
+  valida poco.
+
+  **Plan acordado (2026-10-07, se ejecuta después):**
+
+  - *Fase 0 — sin Mac, verificable en Linux*: ADR-0010 completo
+    (ObjC++ thin bridge + aplicador Swift, SPM binaryTarget, UIKit,
+    iOS 16+); **motor del spike: QuickJS-ng** — C puro vendoreado
+    compila a iOS arm64 sin binarios externos y los `.qjsc` son
+    arch-independientes (Hermes llega después vía `hermes-ios`
+    xcframework con la misma selección simétrica); backend JS
+    `src/backends/ios/` reutiliza la superficie `ElurBridge` — los
+    ~15 métodos del host object se documentan como ABI a implementar;
+    lift de Yoga a `native/` (hoy dentro del cmake de Android) —
+    en iOS es C++ directo vía ObjC++; el Swift que no toca UIKit
+    (codec, registry, JSON) compila/testea en Linux — solo el
+    aplicador queda tras el gate de CI.
+  - *Fase 1 — CI macOS*: workflow `ios.yml` (`macos-15`,
+    `xcodebuild` simulator); `targets/ios/`: Xcode project +
+    `Package.swift` + `ElurCore`. Lo que el spike viene a falsar
+    (puede devolver ajuste de abstracción, no solo de aplicador):
+    ops 18–23 → `UICollectionView`; `stateStyle` → `UIControlState`;
+    `lineHeight`/`layoutParams` → `UILabel`/TextKit; medida síncrona
+    JS→host = `dispatch_sync` a main con timeout+drain (mismo patrón
+    que Android); frame source `CADisplayLink`. Paridad por el
+    harness de rects `ElurTrace` ya existente.
+  - *Fase 2 — endurecer*: módulos nativos Swift (el TCK de 23 checks
+    es la conformidad), plist merge (T-3), `elur create --template
+    ios`, pinning xcframework (T-5). Simulador valida corrección y
+    geometría — el ledger de perf exige device real.
 - [x] **Re-medición Hermes vs QuickJS-ng con bytecode** — RESUELTO en
   host (`cli/measure-engines.mjs`, 2026-10-07, linux-x64, qjs 0.16.2,
   clone hermes consistente ADR-0072). Resultado mixto, no de eliminación:
