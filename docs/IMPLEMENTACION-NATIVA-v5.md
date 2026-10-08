@@ -347,6 +347,15 @@ hijos de `button` absorbidos como label (`absorbidos=N`). Medido:
 /ajustes comunes=39 divergentes=13; /puerto/a-coruna comunes=98
 divergentes=20 — mismas clases residuales que home.
 
+**fontScale + `--matrix`** (ADR-0162): semántica sp de Android —
+`fontSize` declarado × factor al resolver CSS y en `lines×lh×fs`;
+fuente `ELUR_FONT_SCALE` > `text-scaling-factor` de GNOME (watch =
+`onConfigurationChanged` + reapply: re-emite CSS, `markAllLeavesDirty`,
+relayout) > 1.0. `--linux --matrix` corre los 7 carriles: vp-320/390/768
+→ 13/13/7 divergentes, dark → 13, rtl → 13 (factor normalizado a 1.0
+por el runner — web sin equivalente), font-1.3 → 119/168 nodos
+cambiaron, font-2.0 → 146/168 (gate de respuesta del host).
+
 **Pendiente declarado**: `composition` IME (preedit no observable en
 widgets stock — exige GtkIMMulticontext propio), AT-SPI, spans→Pango
 markup, overflow:hidden real, nav-* transiciones, imágenes remotas,

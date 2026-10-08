@@ -269,3 +269,21 @@ jobs:
           echo "rects /ajustes: $nodes"
           test "$nodes" -ge 20
           test "$nodes" -lt 100
+      # fontScale (eje a11y — el host debe reaccionar, espejo del gate
+      # android): un run con factor 2.0 debe medir texto más grande
+      # que el baseline 1.0 (normalizado por el runner; GNOME no corre
+      # en el runner de CI → el env es la única fuente aquí).
+      - name: Smoke fontScale — respuesta del host al eje
+        run: |
+          set +e
+          ELUR_FONT_SCALE=2 timeout --signal=TERM 15 xvfb-run -a \
+            targets/linux/build/elur-linux --dir generated \
+            --app elurMareas.js --title Mareas --width 390 --height 844 \
+            --trace > /tmp/linux-fs.out 2>&1
+          set -e
+          ! grep -qE "double free|SIGSEGV|SIGABRT|Gtk-CRITICAL" /tmp/linux-fs.out
+          # nodo texto conocido del home (id=4): w/h debe crecer vs 1.0.
+          base=$(grep -E "^\[rect\] id=4 " /tmp/linux-smoke.out | tail -1)
+          big=$(grep -E "^\[rect\] id=4 " /tmp/linux-fs.out | tail -1)
+          echo "base: $base | scale2: $big"
+          test "$base" != "$big"

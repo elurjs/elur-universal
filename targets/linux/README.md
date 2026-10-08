@@ -168,6 +168,12 @@ hijos de `button` que el host absorbe como label (salen como
 absorbidos=8 divergentes=13; `/puerto/a-coruna` comunes=98
 divergentes=20 — mismas clases residuales que home.
 
+**`--matrix`**: `--linux --matrix` corre los 7 carriles sobre el host
+(medido): vp-320/390/768 → 13/13/7 divergentes, dark → 13, rtl → 13
+(mismos residuos que home — fontScale normalizado a 1.0 por el
+runner), font-1.3 → 119/168 nodos cambiaron, font-2.0 → 146/168
+(ejes `axes:` = gate de respuesta del host, a11y).
+
 ## Debug
 
 - `ELUR_DEBUG=1` — ops, estilos, attach/dispatch de eventos,
@@ -220,6 +226,20 @@ Android (ADR-0013): extrae `path?query` del URI (`elur://app/ajustes`
 evaluado y drenado sus jobs (handler `__elur_deeplink` registrado) y lo
 despacha — el host no interpreta la ruta. Equivale a `am start -a VIEW
 -d <scheme>://app<ruta>` en Android.
+
+Env de ambiente (mismo rol que los extras del intent en Android):
+
+- `ELUR_SCHEME=dark` — `colorScheme()` del bridge (override del
+  portal/libadwaita, que queda declarado pendiente).
+- `ELUR_FONT_SCALE=<n>` — factor de escala de texto (semántica sp de
+  Android §1.4): el `fontSize` declarado se multiplica al resolver CSS
+  y en la fórmula de medida `lines×lh×fs`. Sin override la fuente real
+  es `org.gnome.desktop.interface text-scaling-factor` con watch en
+  vivo (equivalente a `onConfigurationChanged` +
+  `ElurFontScale.reapplyAll` de Android: re-emite CSS, re-mide hojas,
+  relayout). En escritorios sin el schema GNOME → 1.0. El runner de
+  paridad fija siempre el env (1.0 en carriles de paridad — web no
+  tiene equivalente — y el valor del eje en `font-*`).
 
 ## Arquitectura
 

@@ -71,6 +71,10 @@ public:
   void emitEvent(AppNode &n, const char *event, const char *origin,
                  const std::string &dataJson, const EventBind &bind);
   bool trace = false; // --trace: rects por id en stderr (ElurTrace)
+  // Multiplicador de tamaño de texto declarado (sp-semántica Android):
+  // ELUR_FONT_SCALE > GSettings text-scaling-factor > 1.0.
+  double fontScale_ = 1.0;
+  void applyFontScale(double s);
 
 private:
   GtkWidget *rootFixed_ = nullptr;
@@ -98,8 +102,10 @@ private:
   void updateText(AppNode &n, const std::string &value);
 
   void relayout();
+  void initFontScale();
   void warnOnce(std::unordered_map<std::string, int> &m, const char *kind,
                 const std::string &what);
+  GSettings *fontScaleSettings_ = nullptr;
 };
 
 extern Applicator g_app;

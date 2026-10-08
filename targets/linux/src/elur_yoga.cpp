@@ -368,6 +368,13 @@ void setViewport(float w, float h, bool rtl) {
 
 bool hasViewport() { return g_hasViewport; }
 void markDirty() { g_dirty = true; }
+
+void markAllLeavesDirty() {
+  for (auto &kv : g_nodes)
+    if (YGNodeHasMeasureFunc(kv.second.node))
+      YGNodeMarkDirty(kv.second.node);
+  g_dirty = true;
+}
 void setMeasureHook(MeasureHook hook) { g_measure = std::move(hook); }
 void setBaselineHook(BaselineHook hook) { g_baseline = std::move(hook); }
 

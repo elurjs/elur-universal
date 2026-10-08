@@ -716,7 +716,10 @@ void Applicator::applyVisualCss(AppNode &n) {
     put("border", bw + "px " + (bs.empty() ? "solid" : bs) + " " +
                       (bc.empty() ? "black" : bc));
   }
-  if (std::string v = find("fontSize"); !v.empty())
+  if (n.fontSizePx > 0) {
+    char b[24];
+    put("font-size", std::string(cssNum(n.fontSizePx * fontScale_, b)) + "px");
+  } else if (std::string v = find("fontSize"); !v.empty())
     put("font-size", v + "px");
   if (std::string v = find("fontWeight"); !v.empty())
     put("font-weight", v == "bold" ? "700" : v == "normal" ? "400" : v);
@@ -1024,7 +1027,7 @@ static void measureLabel(AppNode &n, GtkLabel *lbl, float w, int wMode, float h,
   float fh = (float)ph;
   if (n.lineHeight > 0 && n.fontSizePx > 0) {
     int lines = pango_layout_get_line_count(pl);
-    fh = lines * n.lineHeight * n.fontSizePx;
+    fh = lines * n.lineHeight * n.fontSizePx * g_app.fontScale_;
   }
   oh = (hMode == 1) ? h : (hMode == 2 && fh > h) ? h : fh;
   // Padding host-side (Yoga lo salta en hojas con measureFunc): la
@@ -1052,9 +1055,63 @@ static float baselineOf(AppNode &n, float w, float h) {
   return bl + n.padT;
 }
 
+// ELUR_FONT_SCALE: override dev/paridad — gana sobre el setting del
+// escritorio. Devuelve ≤0 si no hay override válido.
+static double envFontScale() {
+  const char *e = getenv("ELUR_FONT_SCALE");
+  if (!e || !*e)
+    return -1;
+  char *end = nullptr;
+  double v = g_ascii_strtod(e, &end);
+  return end != e && v > 0 ? v : -1;
+}
+
+// fontScale (§1.4 — espejo del contrato sp de Android): el fontSize
+// declarado se multiplica por el factor vigente en cada resolución.
+// Sin override la fuente es text-scaling-factor de GNOME, con watch =
+// equivalente a onConfigurationChanged + ElurFontScale.reapplyAll.
+void Applicator::initFontScale() {
+  double s = envFontScale();
+  if (s <= 0) {
+    GSettingsSchemaSource *src = g_settings_schema_source_get_default();
+    GSettingsSchema *sc = src ? g_settings_schema_source_lookup(
+                                    src, "org.gnome.desktop.interface", TRUE)
+                              : nullptr;
+    if (sc) {
+      fontScaleSettings_ = g_settings_new("org.gnome.desktop.interface");
+      g_settings_schema_unref(sc);
+      s = g_settings_get_double(fontScaleSettings_, "text-scaling-factor");
+      g_signal_connect(fontScaleSettings_, "changed::text-scaling-factor",
+                       G_CALLBACK(+[](GSettings *gs, const char *, gpointer) {
+                         double v =
+                             g_settings_get_double(gs, "text-scaling-factor");
+                         if (v > 0)
+                           g_app.applyFontScale(v);
+                       }),
+                       nullptr);
+    }
+  }
+  fontScale_ = s > 0 ? s : 1.0;
+}
+
+// Re-aplica un factor nuevo: re-emite el CSS de los nodos con fontSize
+// declarado, re-mide todas las hojas y relayout — el camino de
+// ElurFontScale.reapplyAll + markAllMeasuredDirty de Android.
+void Applicator::applyFontScale(double s) {
+  if (s <= 0 || s == fontScale_)
+    return;
+  fontScale_ = s;
+  for (auto &kv : nodes_)
+    if (kv.second.fontSizePx > 0)
+      applyVisualCss(kv.second);
+  yoga::markAllLeavesDirty();
+  relayout();
+}
+
 void Applicator::init(GtkWidget *rootFixed, HostCallbacks cb) {
   rootFixed_ = rootFixed;
   cb_ = std::move(cb);
+  initFontScale();
   yoga::init();
   yoga::setMeasureHook([](int id, float w, int wMode, float h, int hMode,
                           float &ow, float &oh) {
@@ -1103,6 +1160,8 @@ void Applicator::init(GtkWidget *rootFixed, HostCallbacks cb) {
 }
 
 void Applicator::shutdown() {
+  if (fontScaleSettings_)
+    g_object_unref(fontScaleSettings_);
   for (auto &kv : nodes_) {
     if (kv.second.css)
       g_object_unref(kv.second.css);

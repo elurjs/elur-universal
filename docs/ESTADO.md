@@ -4,7 +4,13 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-08 (host Linux GTK4 — carril
+Última actualización: 2026-10-08 (host Linux GTK4 — fontScale +
+`--matrix`: semántica sp de Android con fuente `ELUR_FONT_SCALE` >
+GSettings `text-scaling-factor` (watch = `onConfigurationChanged`,
+reapply de declarado + re-medida de hojas) — ADR-0162; `--linux
+--matrix` corre los 7 carriles, font-1.3/2.0 responden 119/146 nodos;
+CI gana smoke de respuesta fontScale).
+Anterior: 2026-10-08 (host Linux GTK4 — carril
 `--screens`: `--deeplink <uri>` despacha `path?query` a
 `__elur_deeplink` tras eval+drain (contrato Android ADR-0013) y el
 runner realinea ids nativos→web por estructura DFS con descuento de

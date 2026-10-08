@@ -309,7 +309,6 @@ if (shotsDir) mkdirSync(shotsDir, { recursive: true });
  * xvfb-run). Screens por `--deeplink <scheme>://app<ruta>` (ADR-0161).
  */
 function collectLinux(lane = {}, screen = null) {
-    if (lane.fontScale) throw new Error("linux: carril fontScale pendiente");
     if (!existsSync(linuxBin)) throw new Error(`linux: binario no existe — ${linuxBin}`);
     const [w, h] = lane.viewport ?? [390, 844];
     const args = ["--dir", linuxDir, "--app", asset,
@@ -324,6 +323,11 @@ function collectLinux(lane = {}, screen = null) {
     // queda declarado — env es el override documentado del host).
     const env = { ...process.env };
     if (lane.dark) env.ELUR_SCHEME = "dark";
+    // fontScale: el host lee text-scaling-factor de GNOME (a11y real);
+    // el runner lo fija siempre para que el carril sea determinista —
+    // 1.0 en carriles de paridad (web no tiene equivalente), el valor
+    // del eje en los carriles font-*. Misma lógica que la densidad.
+    env.ELUR_FONT_SCALE = lane.fontScale ? String(lane.fontScale) : "1";
     const settleSec = Math.ceil(settleMs / 1000) + 1;
     // `timeout` cierra el host tras el settle — el último bloque [rect]
     // ya está en stderr al salir.
@@ -485,13 +489,15 @@ async function perceptualDiff(webPng, androidPng, w, h) {
 async function runLane(lane, screen = null) {
     const tag = (lane.name ?? "base") + (screen ? `@${screenTag(screen)}` : "");
     const golden = goldenDir ? join(goldenDir, `golden-${tag}.json`) : null;
+    const collectNative = useLinux ? collectLinux : collectAndroid;
+    const nativeName = useLinux ? "linux" : "android";
     if (lane.axes === "android") {
         // Eje sin equivalente web (fontScale): verifica que el host
         // REACCIONA — baseline = la MISMA app relanzada sin el eje, no
         // otro carril de la matriz (comparar contra vp-320 daría diffs
         // de viewport espurios y el gate pasaría en falso).
-        const base = collectAndroid({}, screen);
-        const droid = collectAndroid(lane, screen);
+        const base = collectNative({}, screen);
+        const droid = collectNative(lane, screen);
         let changed = 0;
         for (const [id, a] of Object.entries(droid)) {
             const b = base[id];
@@ -521,14 +527,14 @@ async function runLane(lane, screen = null) {
         }
         return { lane: tag, fail: 0 };
     }
-    const droid = collectAndroid(lane, screen);
+    const droid = collectNative(lane, screen);
     const al = screen ? alignNativeToWeb(web, droid) : { web, native: droid, absorbed: 0 };
     const r = compareRects(al.web, al.native);
-    console.log(`[parity:${tag}] web=${r.web} android=${r.android} ` +
+    console.log(`[parity:${tag}] web=${r.web} ${nativeName}=${r.android} ` +
         `comunes=${r.web - r.missingAndroid} divergentes=${r.divergent} ` +
         `padre-distinto=${r.skippedParent} viewportΔ=${r.vpDeltaH.toFixed(1)} ` +
         `flex-fill=${r.envDelta} solo-web=${r.missingAndroid} ` +
-        `solo-android=${r.missingWeb}` +
+        `solo-${nativeName}=${r.missingWeb}` +
         (al.absorbed ? ` absorbidos=${al.absorbed}` : "") +
         ` tol=±${tol} texto(w)=±${textWTol}`);
     for (const row of r.rows) console.log(row);
@@ -560,7 +566,7 @@ if (matrix) {
                 fails += r.fail ?? 0;
                 runs++;
             } catch (e) {
-                console.log(`[parity:${lane.name}${screen ? `@${screenTag(screen)}` : ""}] SKIP android — ${String(e.message ?? e).split("\n")[0]}`);
+                console.log(`[parity:${lane.name}${screen ? `@${screenTag(screen)}` : ""}] SKIP ${useLinux ? "linux" : "android"} — ${String(e.message ?? e).split("\n")[0]}`);
                 skipped++;
             }
         }

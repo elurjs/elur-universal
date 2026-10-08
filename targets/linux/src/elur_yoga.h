@@ -60,6 +60,9 @@ void absorbIntoButton(int textId, int buttonId);
 
 // Dirty explícito desde fuera (p.ej. props que afectan medida).
 void markDirty();
+
+/** Re-mide todas las hojas (measureFunc) — cambio de fontScale. */
+void markAllLeavesDirty();
 bool hasViewport();
 
 // Recalcula si dirty y emite rects a sink (solo deltas). Devuelve
