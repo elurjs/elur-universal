@@ -20,22 +20,22 @@
 namespace elur {
 
 struct HostOptions {
-    std::string bundleDir = "generated";
-    std::string signals = "elurSignals.js";
-    std::string app = "elurApp.js";
-    int width = 390;
-    int height = 844;
-    std::string title = "Elur";
-    double debugNow = -1; // reloj determinista (--now), ≤0 = real
-    bool trace = false;   // ElurTrace rects por id (--trace)
+  std::string bundleDir = "generated";
+  std::string signals = "elurSignals.js";
+  std::string app = "elurApp.js";
+  int width = 390;
+  int height = 844;
+  std::string title = "Elur";
+  double debugNow = -1; // reloj determinista (--now), ≤0 = real
+  bool trace = false;   // ElurTrace rects por id (--trace)
+  bool rtl = false;     // dirección ambiente RTL (--rtl)
 };
 
 // Inicializa runtime + ElurBridge + evalúa signals/app.
 // `rootFixed`/`window` deben existir (la app arranca con la ventana
 // ya presentada — tick callbacks y medida necesitan widget real).
 // Devuelve false si el eval falló (excepción logueada).
-bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
-              const HostOptions &opts);
+bool hostInit(GtkWidget *window, GtkWidget *rootFixed, const HostOptions &opts);
 void hostShutdown();
 
 // Entry points JS ← host (usan los globals __elur_* que el backend

@@ -39,114 +39,127 @@ entry.elur-node { border: none; box-shadow: none; }
 
 // Resize del surface → viewport Yoga + relayout + onViewportResize.
 void onSizeChanged(GtkWidget *w, gpointer) {
-    if (!g_booted) return;
-    // default-width/height: tamaño real de la ventana (lo actualiza GTK
-    // tanto al set_default_size como al resize del usuario). El ancho
-    // asignado del widget sigue en 0 hasta el primer layout — no usar.
-    int width = 0, height = 0;
-    gtk_window_get_default_size(GTK_WINDOW(w), &width, &height);
-    if (width > 0 && height > 0) elur::g_app.setViewport(width, height);
+  if (!g_booted)
+    return;
+  // default-width/height: tamaño real de la ventana (lo actualiza GTK
+  // tanto al set_default_size como al resize del usuario). El ancho
+  // asignado del widget sigue en 0 hasta el primer layout — no usar.
+  int width = 0, height = 0;
+  gtk_window_get_default_size(GTK_WINDOW(w), &width, &height);
+  if (width > 0 && height > 0)
+    elur::g_app.setViewport(width, height);
 }
 
 // Alt+Left → __elur_back (ADR-0159 — desktop back mapping).
 gboolean onKeyPressed(GtkEventControllerKey *, guint keyval, guint,
                       GdkModifierType state, gpointer) {
-    if ((state & GDK_ALT_MASK) &&
-        (keyval == GDK_KEY_Left || keyval == GDK_KEY_KP_Left)) {
-        elur::hostCallHandler("__elur_back");
-        return TRUE;
-    }
-    return FALSE;
+  if ((state & GDK_ALT_MASK) &&
+      (keyval == GDK_KEY_Left || keyval == GDK_KEY_KP_Left)) {
+    elur::hostCallHandler("__elur_back");
+    return TRUE;
+  }
+  return FALSE;
 }
 
 gboolean onCloseRequest(GtkWindow *, gpointer) {
-    elur::hostCallHandler("__elur_close");
-    // El runtime decide si cierra (guardado); el host cierra la
-    // ventana igualmente en fase 1 — declarado.
-    return FALSE;
+  elur::hostCallHandler("__elur_close");
+  // El runtime decide si cierra (guardado); el host cierra la
+  // ventana igualmente en fase 1 — declarado.
+  return FALSE;
 }
 
 void bootJs() {
-    if (g_booted) return;
-    g_booted = true;
-    elur::hostInit(g_window, g_rootFixed, g_opts);
-    elur::hostFlushPending();
+  if (g_booted)
+    return;
+  g_booted = true;
+  elur::hostInit(g_window, g_rootFixed, g_opts);
+  elur::hostFlushPending();
 }
 
 void onActivate(GtkApplication *app, gpointer) {
-    // CSS neutralizador a nivel display.
-    GtkCssProvider *base = gtk_css_provider_new();
-    gtk_css_provider_load_from_string(base, BASE_CSS);
-    gtk_style_context_add_provider_for_display(
-        gdk_display_get_default(), GTK_STYLE_PROVIDER(base),
-        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  // CSS neutralizador a nivel display.
+  GtkCssProvider *base = gtk_css_provider_new();
+  gtk_css_provider_load_from_string(base, BASE_CSS);
+  gtk_style_context_add_provider_for_display(
+      gdk_display_get_default(), GTK_STYLE_PROVIDER(base),
+      GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 
-    g_window = gtk_application_window_new(app);
-    gtk_window_set_title(GTK_WINDOW(g_window), g_opts.title.c_str());
-    gtk_window_set_default_size(GTK_WINDOW(g_window), g_opts.width,
-                                g_opts.height);
+  g_window = gtk_application_window_new(app);
+  gtk_window_set_title(GTK_WINDOW(g_window), g_opts.title.c_str());
+  gtk_window_set_default_size(GTK_WINDOW(g_window), g_opts.width,
+                              g_opts.height);
 
-    g_rootFixed = gtk_fixed_new();
-    gtk_window_set_child(GTK_WINDOW(g_window), g_rootFixed);
+  g_rootFixed = gtk_fixed_new();
+  gtk_window_set_child(GTK_WINDOW(g_window), g_rootFixed);
 
-    g_signal_connect(g_window, "notify::default-width",
-                     G_CALLBACK(onSizeChanged), nullptr);
-    g_signal_connect(g_window, "notify::default-height",
-                     G_CALLBACK(onSizeChanged), nullptr);
-    GtkEventController *keys = gtk_event_controller_key_new();
-    g_signal_connect(keys, "key-pressed", G_CALLBACK(onKeyPressed), nullptr);
-    gtk_widget_add_controller(g_window, keys);
-    g_signal_connect(g_window, "close-request", G_CALLBACK(onCloseRequest),
-                     nullptr);
+  g_signal_connect(g_window, "notify::default-width", G_CALLBACK(onSizeChanged),
+                   nullptr);
+  g_signal_connect(g_window, "notify::default-height",
+                   G_CALLBACK(onSizeChanged), nullptr);
+  GtkEventController *keys = gtk_event_controller_key_new();
+  g_signal_connect(keys, "key-pressed", G_CALLBACK(onKeyPressed), nullptr);
+  gtk_widget_add_controller(g_window, keys);
+  g_signal_connect(g_window, "close-request", G_CALLBACK(onCloseRequest),
+                   nullptr);
 
-    gtk_window_present(GTK_WINDOW(g_window));
+  gtk_window_present(GTK_WINDOW(g_window));
 
-    // Boot del JS tras presentar: medida y tick necesitan widget real.
-    g_idle_add(
-        [](gpointer) -> gboolean {
-            bootJs();
-            return G_SOURCE_REMOVE;
-        },
-        nullptr);
+  // Boot del JS tras presentar: medida y tick necesitan widget real.
+  g_idle_add(
+      [](gpointer) -> gboolean {
+        bootJs();
+        return G_SOURCE_REMOVE;
+      },
+      nullptr);
 }
 
 } // namespace
 
 int main(int argc, char **argv) {
-    for (int i = 1; i < argc; i++) {
-        std::string a = argv[i];
-        auto next = [&](std::string &out) {
-            if (i + 1 < argc) out = argv[++i];
-        };
-        if (a == "--dir") next(g_opts.bundleDir);
-        else if (a == "--app") next(g_opts.app);
-        else if (a == "--signals") next(g_opts.signals);
-        else if (a == "--title") next(g_opts.title);
-        else if (a == "--width") g_opts.width = atoi(argv[++i]);
-        else if (a == "--height") g_opts.height = atoi(argv[++i]);
-        else if (a == "--now") g_opts.debugNow = atof(argv[++i]);
-        else if (a == "--trace") g_opts.trace = true;
-        else if (a == "--rtl") { /* setRtl tras init */ }
-        else if (a == "--help" || a == "-h") {
-            g_print("elur-linux — host Elur GTK4\n"
-                    "  --dir DIR        directorio de bundles (default generated)\n"
-                    "  --app FILE       bundle app (default elurApp.js)\n"
-                    "  --signals FILE   bundle signals (default elurSignals.js)\n"
-                    "  --title T        título de ventana\n"
-                    "  --width W --height H  tamaño inicial\n"
-                    "  --now MS         reloj determinista (debugNow)\n"
-                    "  --trace          rects por id (ElurTrace)\n");
-            return 0;
-        }
+  for (int i = 1; i < argc; i++) {
+    std::string a = argv[i];
+    auto next = [&](std::string &out) {
+      if (i + 1 < argc)
+        out = argv[++i];
+    };
+    if (a == "--dir")
+      next(g_opts.bundleDir);
+    else if (a == "--app")
+      next(g_opts.app);
+    else if (a == "--signals")
+      next(g_opts.signals);
+    else if (a == "--title")
+      next(g_opts.title);
+    else if (a == "--width")
+      g_opts.width = atoi(argv[++i]);
+    else if (a == "--height")
+      g_opts.height = atoi(argv[++i]);
+    else if (a == "--now")
+      g_opts.debugNow = atof(argv[++i]);
+    else if (a == "--trace")
+      g_opts.trace = true;
+    else if (a == "--rtl")
+      g_opts.rtl = true;
+    else if (a == "--help" || a == "-h") {
+      g_print("elur-linux — host Elur GTK4\n"
+              "  --dir DIR        directorio de bundles (default generated)\n"
+              "  --app FILE       bundle app (default elurApp.js)\n"
+              "  --signals FILE   bundle signals (default elurSignals.js)\n"
+              "  --title T        título de ventana\n"
+              "  --width W --height H  tamaño inicial\n"
+              "  --now MS         reloj determinista (debugNow)\n"
+              "  --trace          rects por id (ElurTrace)\n");
+      return 0;
     }
+  }
 
-    GtkApplication *app = gtk_application_new("com.elur.linux",
-                                            G_APPLICATION_DEFAULT_FLAGS);
-    g_signal_connect(app, "activate", G_CALLBACK(onActivate), nullptr);
-    // Flags propias ya consumidas arriba — argv vacío para que GOption
-    // no rechace --dir/--app.
-    int status = g_application_run(G_APPLICATION(app), 0, nullptr);
-    elur::hostShutdown();
-    g_object_unref(app);
-    return status;
+  GtkApplication *app =
+      gtk_application_new("com.elur.linux", G_APPLICATION_DEFAULT_FLAGS);
+  g_signal_connect(app, "activate", G_CALLBACK(onActivate), nullptr);
+  // Flags propias ya consumidas arriba — argv vacío para que GOption
+  // no rechace --dir/--app.
+  int status = g_application_run(G_APPLICATION(app), 0, nullptr);
+  elur::hostShutdown();
+  g_object_unref(app);
+  return status;
 }

@@ -7,21 +7,26 @@ de Yoga compartido (`native/yoga`), medida por el propio widget
 
 ## Estado (fase 1 en curso)
 
-Implementado: runtime qjs + `ElurBridge` (flush JSON, requestFrame por
-tick callback, timers GLib, openUrl, colorScheme, debugNow, `engine`,
-`platform`), árbol Yoga espejo completo (port de `applyStyleProp` de
-Android), widgets view/text/button(scroll absorb)/scroll/text-input/
-image/switch/slider, estilos visuales → GTK CSS por nodo, eventos
-press/input/change/scroll/focus/blur con envelope `EVENT_CONTRACT 3`,
-`__elur_commit_ack`, `onDensity`/`onViewportResize`, Alt+← → back.
+Implementado: runtime qjs + `ElurBridge` (flush JSON, flushOps —
+carril preferido sin serialización, requestFrame por tick callback,
+timers GLib, openUrl, colorScheme, debugNow, `engine`, `platform`),
+árbol Yoga espejo completo (port de `applyStyleProp` de Android),
+widgets view/text/button(scroll absorb)/scroll/text-input/image/
+switch/slider, estilos visuales → GTK CSS por nodo, eventos
+press/input/change/scroll/focus/blur/pointer/contextmenu/key/hover
+con envelope `EVENT_CONTRACT 4` (ADR-0159), `__elur_commit_ack`,
+`onDensity`/`onViewportResize`, Alt+← → back, `--rtl` dirección RTL,
+`--trace` → `[rect] begin/end` por stderr (formato ElurTrace de
+Android — lo parsea `cli/visual-parity.mjs`).
 
-Pendiente declarado (warn-once en runtime, nunca silencio): IME/
-composition (GtkIMContext), select/action a11y, pointer/contextmenu/
-key (ADR-0159 — el bump a EVENT_CONTRACT 4 aterriza con sus emisores),
-semantics→AT-SPI, spans (Pango markup), transforms, stateStyle,
-animate, delegado `layout`, imágenes remotas, platform views, nav-*
-(switch instantáneo), overflow:hidden real, `flushOps`/binario, módulos
-ABI (callCommand), uiWorklet, save/restore.
+Pendiente declarado (warn-once en runtime, nunca silencio): evento
+`composition` — GTK4 no expone el preedit de los widgets de texto
+stock (IMContext interno del entry; dead-keys/IBus sí funcionan
+visualmente) y reportar phases exige widget propio con
+GtkIMMulticontext, select/action a11y, semantics→AT-SPI, spans (Pango
+markup), transforms, stateStyle, animate, delegado `layout`, imágenes
+remotas, platform views, nav-* (switch instantáneo), overflow:hidden
+real, flushBinary, módulos ABI (callCommand), uiWorklet, save/restore.
 
 ## Build
 
@@ -53,8 +58,10 @@ bun cli/elur.mjs build --target linux --app examples/mareas/entry.ts \
     --title Mareas --width 390 --height 844
 ```
 
-Flags: `--now MS` reloj determinista (paridad), `--rtl` dirección RTL,
-`--trace` rects por id (ElurTrace, pendiente cablear al stderr).
+Flags: `--now MS` reloj determinista (paridad), `--rtl` dirección RTL
+(Yoga `YGDirectionRTL`), `--trace` dump `[rect] id=N p=P x,y,w,h` por
+stderr tras cada pasada de layout — mismo formato que `ElurTrace` en
+logcat de Android.
 
 ## Arquitectura
 

@@ -21,7 +21,8 @@ Applicator g_app;
 
 namespace {
 
-constexpr int EVENT_CONTRACT_V = 4; // src/events.ts EVENT_CONTRACT_VERSION (ADR-0159)
+constexpr int EVENT_CONTRACT_V =
+    4; // src/events.ts EVENT_CONTRACT_VERSION (ADR-0159)
 
 gint64 nowMs() { return g_get_monotonic_time() / 1000; }
 
@@ -116,9 +117,10 @@ GtkWidget *Applicator::makeWidget(const std::string &type, AppNode &n) {
     w = gtk_fixed_new();
     // view/row/column/list/shell — contenedores estructurales (shell =
     // nodo nav ADR-0011; list sin cap nativa emite hijos por path JS).
-    if (type != "view" && type != "row" && type != "column" &&
-        type != "list" && type != "shell")
-      warnOnce(unknownTypes_, "type", type);(unknownTypes_, "type", type);
+    if (type != "view" && type != "row" && type != "column" && type != "list" &&
+        type != "shell")
+      warnOnce(unknownTypes_, "type", type);
+    (unknownTypes_, "type", type);
   }
   // Cromo de tema neutralizado por widget (ADR-0125 — la lección del
   // Material button): la clase .elur-node pone padding/min a 0; el
@@ -256,8 +258,8 @@ static void emitPointer(int id, const char *phase, double x, double y) {
   if (eb == it->second.events.end())
     return;
   char buf[160];
-  snprintf(buf, sizeof(buf), "{\"phase\":\"%s\",\"x\":%.4f,\"y\":%.4f}",
-           phase, x, y);
+  snprintf(buf, sizeof(buf), "{\"phase\":\"%s\",\"x\":%.4f,\"y\":%.4f}", phase,
+           x, y);
   g_app.emitEvent(it->second, "pointer", "user", buf, eb->second);
 }
 
@@ -421,8 +423,16 @@ void Applicator::attachEvent(int id, const std::string &event,
     g_signal_connect(kc, "key-pressed", G_CALLBACK(onKeyPressedCb),
                      GINT_TO_POINTER(id));
     gtk_widget_add_controller(n.w, kc);
+  } else if (event == "composition") {
+    // ADR-0109: GTK4 no expone el preedit de los widgets de texto
+    // stock — la composición la gestiona el IMContext interno del
+    // entry (dead-keys/IBus funcionan visualmente) pero sin señales
+    // observables. Reportar phases exige widget propio con
+    // GtkIMMulticontext — pieza mayor, pendiente declarado.
+    warnOnce(unknownProps_, "event-pendiente",
+             "composition (preedit no observable en GTK4 stock)");
   } else {
-    // composition/select/action — pendiente (GtkIMContext + AT-SPI).
+    // select/action — pendiente (AT-SPI).
     warnOnce(unknownProps_, "event-pendiente", event);
   }
 }
@@ -487,7 +497,8 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
     else
       gtk_picture_set_filename(GTK_PICTURE(n.w), s.c_str());
     yoga::nodeSetText(id);
-  } else if (key == "scrollTop" && (n.type == "scroll-view" || n.type == "scroll")) {
+  } else if (key == "scrollTop" &&
+             (n.type == "scroll-view" || n.type == "scroll")) {
     double d = 0;
     JS_ToFloat64(ctx, &d, v);
     n.suppressSignal = true;
@@ -685,22 +696,26 @@ void Applicator::applyVisualCss(AppNode &n) {
 // ── Layout ─────────────────────────────────────────────────────────
 
 void Applicator::relayout() {
-  yoga::layoutIfDirty([this](int id, float x, float y, float w, float h) {
-    auto it = nodes_.find(id);
-    if (it == nodes_.end())
-      return;
-    AppNode &n = it->second;
-    if (n.absorbedBy)
-      return;
-    GtkWidget *parent = gtk_widget_get_parent(n.w);
-    if (parent && GTK_IS_FIXED(parent))
-      if (getenv("ELUR_DEBUG"))
-      g_warning("[layout] id=%d type=%s -> %.0f,%.0f %.0fx%.0f", id,
-                n.type.c_str(), x, y, w, h);
-    gtk_fixed_move(GTK_FIXED(parent), n.w, x, y);
-    gtk_widget_set_size_request(n.w, w > 0 ? (int)(w + 0.5f) : -1,
-                                h > 0 ? (int)(h + 0.5f) : -1);
-  });
+  int n =
+      yoga::layoutIfDirty([this](int id, float x, float y, float w, float h) {
+        auto it = nodes_.find(id);
+        if (it == nodes_.end())
+          return;
+        AppNode &n = it->second;
+        if (n.absorbedBy)
+          return;
+        GtkWidget *parent = gtk_widget_get_parent(n.w);
+        if (!parent || !GTK_IS_FIXED(parent))
+          return;
+        if (getenv("ELUR_DEBUG"))
+          g_warning("[layout] id=%d type=%s -> %.0f,%.0f %.0fx%.0f", id,
+                    n.type.c_str(), x, y, w, h);
+        gtk_fixed_move(GTK_FIXED(parent), n.w, x, y);
+        gtk_widget_set_size_request(n.w, w > 0 ? (int)(w + 0.5f) : -1,
+                                    h > 0 ? (int)(h + 0.5f) : -1);
+      });
+  if (trace && n > 0)
+    yoga::dumpRects(stderr);
 }
 
 void Applicator::setViewport(int w, int h) {
@@ -878,7 +893,8 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
       // vino por ops de nodos (switch instantáneo, declarado).
     } else if (name == "reset-node") {
       auto it = nodes_.find(id);
-      if (it != nodes_.end() && (it->second.type == "scroll-view" || it->second.type == "scroll")) {
+      if (it != nodes_.end() &&
+          (it->second.type == "scroll-view" || it->second.type == "scroll")) {
         it->second.suppressSignal = true;
         gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(
                                      GTK_SCROLLED_WINDOW(it->second.w)),
@@ -907,8 +923,8 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
 // layout propio con font/attrs resueltos del label real, wrap a availW;
 // desiredW = ancho de la línea más larga ya envuelta; height-for-width.
 // lineHeight unitless (ADR-0140): lineCount × lh × fontSize.
-static void measureLabel(AppNode &n, GtkLabel *lbl, float w, int wMode,
-                         float h, int hMode, float &ow, float &oh) {
+static void measureLabel(AppNode &n, GtkLabel *lbl, float w, int wMode, float h,
+                         int hMode, float &ow, float &oh) {
   if (n.type == "text" && gtk_label_get_text(lbl)[0] == '\0') {
     // Texto vacío: CSS no genera line-box → 0x0 (ADR-0154).
     ow = oh = 0;
@@ -918,8 +934,8 @@ static void measureLabel(AppNode &n, GtkLabel *lbl, float w, int wMode,
   if (!real) {
     // Fuerza creación del layout interno del label.
     int m = 0, nt = 0;
-    gtk_widget_measure(GTK_WIDGET(lbl), GTK_ORIENTATION_HORIZONTAL, -1, &m,
-                       &nt, nullptr, nullptr);
+    gtk_widget_measure(GTK_WIDGET(lbl), GTK_ORIENTATION_HORIZONTAL, -1, &m, &nt,
+                       nullptr, nullptr);
     real = gtk_label_get_layout(lbl);
   }
   if (!real) {
@@ -981,44 +997,44 @@ void Applicator::init(GtkWidget *rootFixed, HostCallbacks cb) {
   rootFixed_ = rootFixed;
   cb_ = std::move(cb);
   yoga::init();
-  yoga::setMeasureHook(
-      [](int id, float w, int wMode, float h, int hMode, float &ow, float &oh) {
-        auto it = g_app.nodes_.find(id);
-        if (it == g_app.nodes_.end()) {
-          ow = oh = 0;
-          return;
-        }
-        AppNode &n = it->second;
-        GtkWidget *wgt = n.w;
-        GtkLabel *lbl = n.type == "text"   ? GTK_LABEL(wgt)
-                        : n.type == "button"
-                            ? GTK_LABEL(gtk_button_get_child(GTK_BUTTON(wgt)))
-                            : nullptr;
-        if (getenv("ELUR_DEBUG"))
-          g_warning("[measure-in] id=%d type=%s w=%.0f wMode=%d h=%.0f hMode=%d",
-                    id, n.type.c_str(), w, wMode, h, hMode);
-        if (lbl) {
-          measureLabel(n, lbl, w, wMode, h, hMode, ow, oh);
-        } else {
-          int min = 0, nat = 0;
-          if (wMode == 1) {
-            ow = w;
-          } else {
-            gtk_widget_measure(wgt, GTK_ORIENTATION_HORIZONTAL, -1, &min, &nat,
-                               nullptr, nullptr);
-            ow = (wMode == 2 && nat > w) ? w : (float)nat;
-          }
-          if (hMode == 1) {
-            oh = h;
-          } else {
-            gtk_widget_measure(wgt, GTK_ORIENTATION_VERTICAL, (int)(ow + 0.5f),
-                               &min, &nat, nullptr, nullptr);
-            oh = (hMode == 2 && nat > h) ? h : (float)nat;
-          }
-        }
-        if (getenv("ELUR_DEBUG"))
-          g_warning("[measure-out] id=%d -> %.0fx%.0f", id, ow, oh);
-      });
+  yoga::setMeasureHook([](int id, float w, int wMode, float h, int hMode,
+                          float &ow, float &oh) {
+    auto it = g_app.nodes_.find(id);
+    if (it == g_app.nodes_.end()) {
+      ow = oh = 0;
+      return;
+    }
+    AppNode &n = it->second;
+    GtkWidget *wgt = n.w;
+    GtkLabel *lbl = n.type == "text" ? GTK_LABEL(wgt)
+                    : n.type == "button"
+                        ? GTK_LABEL(gtk_button_get_child(GTK_BUTTON(wgt)))
+                        : nullptr;
+    if (getenv("ELUR_DEBUG"))
+      g_warning("[measure-in] id=%d type=%s w=%.0f wMode=%d h=%.0f hMode=%d",
+                id, n.type.c_str(), w, wMode, h, hMode);
+    if (lbl) {
+      measureLabel(n, lbl, w, wMode, h, hMode, ow, oh);
+    } else {
+      int min = 0, nat = 0;
+      if (wMode == 1) {
+        ow = w;
+      } else {
+        gtk_widget_measure(wgt, GTK_ORIENTATION_HORIZONTAL, -1, &min, &nat,
+                           nullptr, nullptr);
+        ow = (wMode == 2 && nat > w) ? w : (float)nat;
+      }
+      if (hMode == 1) {
+        oh = h;
+      } else {
+        gtk_widget_measure(wgt, GTK_ORIENTATION_VERTICAL, (int)(ow + 0.5f),
+                           &min, &nat, nullptr, nullptr);
+        oh = (hMode == 2 && nat > h) ? h : (float)nat;
+      }
+    }
+    if (getenv("ELUR_DEBUG"))
+      g_warning("[measure-out] id=%d -> %.0fx%.0f", id, ow, oh);
+  });
   yoga::setBaselineHook([](int id, float w, float h) -> float {
     auto it = g_app.nodes_.find(id);
     if (it == g_app.nodes_.end())

@@ -32,7 +32,8 @@ using MeasureHook = std::function<void(int id, float w, int wMode, float h,
 
 // cb(id, relX, relY, w, h) — relX/relY respecto al padre del árbol
 // (coordenadas de Yoga, lo que GtkFixed espera al anidar).
-using RectSink = std::function<void(int id, float x, float y, float w, float h)>;
+using RectSink =
+    std::function<void(int id, float x, float y, float w, float h)>;
 
 void init();
 void shutdown();
@@ -64,6 +65,10 @@ bool hasViewport();
 // Recalcula si dirty y emite rects a sink (solo deltas). Devuelve
 // cuántos rects se emitieron.
 int layoutIfDirty(const RectSink &sink);
+
+// Dump completo del árbol tras la última pasada — formato [rect] de
+// ElurTrace (Android) para el harness de paridad geométrica.
+void dumpRects(FILE *out);
 
 // Rect de un nodo tras el último layout (para superficies internas,
 // p.ej. contenido de scroll).

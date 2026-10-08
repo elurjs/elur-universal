@@ -65,6 +65,7 @@ public:
   std::unordered_map<int, AppNode> nodes_;
   void emitEvent(AppNode &n, const char *event, const char *origin,
                  const std::string &dataJson, const EventBind &bind);
+  bool trace = false; // --trace: rects por id en stderr (ElurTrace)
 
 private:
   GtkWidget *rootFixed_ = nullptr;

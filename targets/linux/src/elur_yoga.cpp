@@ -7,6 +7,8 @@
 // 1 posterior) y baseline hook (default h).
 
 #include "elur_yoga.h"
+#include <cstdio>
+#include <functional>
 #include <unordered_map>
 #include <vector>
 
@@ -489,8 +491,8 @@ void nodeSetStyle(int id, const std::string &key, bool isNum, double num,
     float pv = static_cast<float>(num);
     switch (edgeOf(key.substr(7))) {
     case YGEdgeAll:
-      it->second.padL = it->second.padR = it->second.padT =
-          it->second.padB = pv;
+      it->second.padL = it->second.padR = it->second.padT = it->second.padB =
+          pv;
       break;
     case YGEdgeHorizontal:
       it->second.padL = it->second.padR = pv;
@@ -550,6 +552,50 @@ int layoutIfDirty(const RectSink &sink) {
   int count = 0;
   emitDfs(g_root, 0, sink, count);
   return count;
+}
+
+void dumpRects(FILE *out) {
+  if (!g_root)
+    return;
+  auto num = [](float v, char *b) {
+    snprintf(b, 24, "%.4g", v);
+    for (char *p = b; *p; p++)
+      if (*p == ',')
+        *p = '.';
+    return b;
+  };
+  fprintf(out, "[rect] begin\n");
+  int rid =
+      static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(g_root)));
+  if (rid) {
+    char x[24], y[24], w[24], h[24];
+    fprintf(out, "[rect] id=%d p=-1 %s,%s,%s,%s\n", rid,
+            num(YGNodeLayoutGetLeft(g_root), x),
+            num(YGNodeLayoutGetTop(g_root), y),
+            num(YGNodeLayoutGetWidth(g_root), w),
+            num(YGNodeLayoutGetHeight(g_root), h));
+  }
+  std::function<void(YGNodeRef)> dfs = [&](YGNodeRef yg) {
+    int pid =
+        static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(yg)));
+    uint32_t n = YGNodeGetChildCount(yg);
+    for (uint32_t i = 0; i < n; i++) {
+      YGNodeRef child = YGNodeGetChild(yg, i);
+      int id =
+          static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(child)));
+      if (id) {
+        char x[24], y[24], w[24], h[24];
+        fprintf(out, "[rect] id=%d p=%d %s,%s,%s,%s\n", id, pid,
+                num(YGNodeLayoutGetLeft(child), x),
+                num(YGNodeLayoutGetTop(child), y),
+                num(YGNodeLayoutGetWidth(child), w),
+                num(YGNodeLayoutGetHeight(child), h));
+      }
+      dfs(child);
+    }
+  };
+  dfs(g_root);
+  fprintf(out, "[rect] end\n");
 }
 
 void padOf(int id, float &l, float &t, float &r, float &b) {
