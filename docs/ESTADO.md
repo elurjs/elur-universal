@@ -30,7 +30,7 @@ honesta — host-code dev explícito, Mareas: 0 líneas Kotlin propias;
 matriz de API Android generada en §15.3).
 Anterior: 2026-10-07 (vocabulario semántico v3 — ADR-0152:
 `expanded`/`invalid`/`required`/rango `valueMin-Max-Now-Text`/`actions`
-+ `checked:"mixed"` por `update-semantics`; evento universal `action`
+y `checked:"mixed"` por `update-semantics`; evento universal `action`
 nuevo — EVENT_CONTRACT_VERSION 3 <!-- docgen:skip --> — despachado desde
 `performAccessibilityAction` en Android y CustomEvent `elur:action` en
 web; tope aproximacion 21→23).
