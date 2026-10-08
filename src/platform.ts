@@ -17,7 +17,7 @@
 declare const __ELUR_PLATFORM__: PlatformName | undefined;
 
 export type PlatformName =
-    "android" | "ios" | "web" | "desktop" | "node";
+    "android" | "ios" | "linux" | "windows" | "web" | "desktop" | "node";
 
 /** Orden de sufijos de archivo por plataforma — espejo de
  *  cli/platform-plugin.ts (la fuente ejecutable es la del plugin;
@@ -25,6 +25,8 @@ export type PlatformName =
 export const PLATFORM_FILE_ORDER: Record<string, string[]> = {
     android: ["android", "native"],
     ios: ["ios", "native"],
+    linux: ["linux", "native"],
+    windows: ["windows", "native"],
     desktop: ["desktop", "native"],
     web: ["web"],
     node: ["node"],
@@ -33,8 +35,15 @@ export const PLATFORM_FILE_ORDER: Record<string, string[]> = {
 function detectPlatform(): PlatformName {
     if (typeof __ELUR_PLATFORM__ !== "undefined") return __ELUR_PLATFORM__;
     const g = globalThis as Record<string, unknown>;
-    if (typeof g.ElurBridge !== "undefined" ||
-        typeof g.ElurBridgeHermes !== "undefined") return "android";
+    const bridge = g.ElurBridge as { platform?: string } | undefined;
+    if (typeof bridge !== "undefined" ||
+        typeof g.ElurBridgeHermes !== "undefined") {
+        // El host puede declarar su plataforma (patrón `engine`,
+        // ADR-0041); ausente, el fallback legacy es android.
+        const p = bridge?.platform;
+        return (p === "ios" || p === "linux" || p === "windows" ||
+            p === "desktop" ? p : "android") as PlatformName;
+    }
     if (typeof document !== "undefined") return "web";
     return "node";
 }
@@ -42,14 +51,17 @@ function detectPlatform(): PlatformName {
 export const Platform = {
     OS: detectPlatform(),
 
-    /** `native` = target embebido (android/ios/desktop) — nunca web ni
-     *  node. Útil para "código que solo corre bajo bridge". */
+    /** `native` = target embebido (android/ios/linux/windows/desktop) —
+     *  nunca web ni node. Útil para "código que solo corre bajo bridge". */
     get isNative(): boolean {
         return Platform.OS === "android" || Platform.OS === "ios" ||
+            Platform.OS === "linux" || Platform.OS === "windows" ||
             Platform.OS === "desktop";
     },
     get isAndroid(): boolean { return Platform.OS === "android"; },
     get isIOS(): boolean { return Platform.OS === "ios"; },
+    get isLinux(): boolean { return Platform.OS === "linux"; },
+    get isWindows(): boolean { return Platform.OS === "windows"; },
     get isWeb(): boolean { return Platform.OS === "web"; },
     get isDesktop(): boolean { return Platform.OS === "desktop"; },
 
@@ -58,15 +70,16 @@ export const Platform = {
      *  select no es assert. En bundle, con el define activo, la rama
      *  ajena ni viaja en el artefacto. */
     select<T>(spec: {
-        android?: T; ios?: T; web?: T; desktop?: T;
+        android?: T; ios?: T; linux?: T; windows?: T; web?: T;
+        desktop?: T;
         /** Plataformas embebidas cualquiera — menor precedencia que la
          *  clave específica, mayor que `default`. */
         native?: T;
         default?: T;
     }): T | undefined {
         const os = Platform.OS;
-        if (os === "android" || os === "ios" || os === "web" ||
-            os === "desktop") {
+        if (os === "android" || os === "ios" || os === "linux" ||
+            os === "windows" || os === "web" || os === "desktop") {
             const hit = spec[os];
             if (hit !== undefined) return hit;
             if (spec.native !== undefined) return spec.native;

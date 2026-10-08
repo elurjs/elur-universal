@@ -1,10 +1,11 @@
 {
-  "generated": "2026-10-07",
+  "generated": "2026-10-08",
   "note": "generado por cli/gen-doc-data.mjs — fuente de los bloques docgen del documento maestro (check-doc-sync.mjs). No editar a mano.",
   "versions": {
     "IR_VERSION": 10,
     "DL_ABI_VERSION": 10,
     "NATIVE_ABI_VERSION": 7,
+    "BRIDGE_ABI_VERSION": 1,
     "NAV_STATE_VERSION": 1,
     "NAV_STATE_MIN_VERSION": 1,
     "STATE_SNAPSHOT_VERSION": 1,
@@ -38,8 +39,8 @@
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 157,
-      "count": 145
+      "max": 159,
+      "count": 147
     }
   },
   "divergences": {

@@ -23,24 +23,26 @@ import { resolvePlatformFile } from "../../cli/platform-plugin.ts";
 
 describe("Platform (ADR-0101)", () => {
     it("OS resuelve a un nombre conocido del vocabulario", () => {
-        expect(["android", "ios", "web", "desktop", "node"])
-            .toContain(Platform.OS);
+        expect(["android", "ios", "linux", "windows", "web", "desktop",
+            "node"]).toContain(Platform.OS);
     });
 
     it("isX consistente con OS", () => {
         expect(Platform.isWeb).toBe(Platform.OS === "web");
         expect(Platform.isAndroid).toBe(Platform.OS === "android");
         expect(Platform.isNative).toBe(
-            ["android", "ios", "desktop"].includes(Platform.OS));
+            ["android", "ios", "linux", "windows", "desktop"]
+                .includes(Platform.OS));
     });
 
     it("select: clave de plataforma gana sobre native y default", () => {
         const r = Platform.select({
-            android: "A", ios: "I", web: "W",
+            android: "A", ios: "I", linux: "L", windows: "W", web: "W",
             native: "N", default: "D",
         });
         const expectFor: Record<string, string> = {
-            android: "A", ios: "I", web: "W", desktop: "N", node: "D",
+            android: "A", ios: "I", linux: "L", windows: "W", web: "W",
+            desktop: "N", node: "D",
         };
         expect(r).toBe(expectFor[Platform.OS]);
     });
@@ -76,6 +78,15 @@ describe("resolvePlatformFile (ADR-0101)", () => {
             .toBe(join(dir, "sub", "mod.native.ts"));
         expect(resolvePlatformFile("./sub/mod", dir, "ios"))
             .toBe(join(dir, "sub", "mod.native.ts"));
+    });
+
+    it("linux/windows: .native es fallback tras .<plat>", () => {
+        for (const p of ["linux", "windows"]) {
+            expect(resolvePlatformFile("./sub/mod", dir, p))
+                .toBe(join(dir, "sub", "mod.native.ts"));
+            // sin variante <plat> propia ni .native → resolución normal
+            expect(resolvePlatformFile("./mount", dir, p)).toBe(null);
+        }
     });
 
     it("sin variante → null (resolución normal)", () => {

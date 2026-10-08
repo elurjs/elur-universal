@@ -99,6 +99,7 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
 | Envelope de eventos | 3 | `src/events.ts` | ADR-0152 (evento `action` a11y) |
 | Vocabulario semántico | 3 | `src/ir/semantics.ts` | ADR-0152 (expanded/invalid/required/valueMin-Max-Now-Text/actions/mixed) |
 | Bytecode Hermes | HBC 99 | `cli/gen-hbc.mjs` | ADR-0016 |
+| Bridge host ABI | 1 | `src/backends/native/index.ts` | ADR-0158 |
 <!-- /docgen:contracts-estado -->
 
 ## Políticas vigentes (las que mandan)

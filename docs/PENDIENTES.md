@@ -519,13 +519,17 @@ sigue abierto:
 
   **Plan acordado (2026-10-07, se ejecuta antes que iOS):**
 
-  - *Fase 0 — compartido, verificable ya*: lift de Yoga al
-    platform-neutral `native/` (hoy dentro del cmake de Android —
-    Linux e iOS lo llaman en C++ directo, sin JNI); spec de los ~15
-    métodos de `ElurBridge` como ABI documentada; clave `linux` en
-    `PLATFORM_FILE_ORDER` (`.linux. → .native. → base`; `desktop`
-    sigue reservada a Tauri/DOM — no reutilizarla); `elur build
-    --target linux` (bundle compartido, packaging bifurca).
+  - ~~*Fase 0 — compartido*~~ **hecho (2026-10-08)**: Yoga movido a
+    `native/yoga` (el cmake de Android consume `ELUR_NATIVE_DIR`;
+    `layout-oracle` apunta al path nuevo; `assembleDebug` verde);
+    ABI de host explícita — `BRIDGE_ABI_VERSION` reportada en el
+    handshake + contrato de hilos normativo + `platform` declarada
+    por el host (ADR-0158, spec en la propuesta §2/§2.4); eventos
+    desktop decididos — `pointer`/`contextmenu`/`key` → EVENT_CONTRACT
+    4 con bump+emitters aterrizando con el aplicador (ADR-0159);
+    claves `linux`/`windows` en `PLATFORM_FILE_ORDER`
+    (`.<plat>. → .native.`); `elur build --target linux|ios|windows`
+    (bundle + es5 + qjsc). Checklist granular: propuesta §7.
   - *Fase 1 — `targets/linux/` (C/GTK4)*: QuickJS-ng embebido
     in-process vía C API (más simple que Android — `flush` recibe el
     string sin marshalling JNI); aplicador GTK4 con rects de Yoga
@@ -602,17 +606,15 @@ sigue abierto:
   interpretados OK pero el tier WASM de §20 queda vetado si depende
   de JIT; lifecycle single-scene declarado; LaunchScreen obligatorio;
   keyboard notifications → mismo path de insets que `ime.bottom`.
-- [ ] **Gaps del contrato que exponen los targets desktop** — tabla
-  completa con recomendaciones en la propuesta §4: el vocabulario de
-  eventos es táctil (faltan `pointer`/`hover`, `contextmenu`, `key` —
-  **un solo ADR + bump EVENT_CONTRACT 3→4** y una pasada por web/
-  Android que emiten lo que el SO ya da); Tab/focus sin orden definido
-  (propuesta: orden de documento, ring = cromo host); `elur.app.json`
-  sin sección `window {width,height,min*,resizable,title}`;
-  scrollbars/cursor/selección/suspend-resume/back-sin-origen =
-  política o exclusión declarada; multi-ventana = exclusión v1.
-  Ninguno bloquea Linux fase 0; sí conviene decidir #1–#3 antes del
-  primer target desktop.
+- [x] **Gaps del contrato que exponen los targets desktop** —
+  RESUELTO como decisión (2026-10-08, ADR-0159): `pointer`/
+  `contextmenu`/`key` entran al vocabulario con bump EVENT_CONTRACT
+  3→4 + emitters web en el mismo commit que el aplicador Linux (bump
+  prematuro rompería el parse fail-closed); políticas declaradas —
+  scrollbars=cromo host, cursor=heurística, `text` no seleccionable,
+  `Alt+←`=`__elur_back`, suspend/resume n/a desktop, multi-ventana=
+  exclusión v1, Tab=orden de documento, `window{}` aditiva en
+  `elur.app.json`. Tabla completa: propuesta §4.
 - [ ] **Target Windows nativo (`targets/windows/`, futuro)** — cuarto
   host, el más caro de iteración: WinUI 3 = C++/WinRT + Windows App
   SDK, **no cross-compila con mingw** (Windows real o runner

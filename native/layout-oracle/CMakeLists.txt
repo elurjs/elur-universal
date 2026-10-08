@@ -8,7 +8,7 @@ project(elur_layout_oracle CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-set(YOGA_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../targets/android/app/src/main/cpp/yoga)
+set(YOGA_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../yoga)
 # 3.x: fuentes repartidas en subdirs (algorithm/, node/, style/…) — glob
 # recursivo, sin tests ni mains propios en el árbol vendored.
 file(GLOB_RECURSE YOGA_SOURCES ${YOGA_DIR}/*.cpp)

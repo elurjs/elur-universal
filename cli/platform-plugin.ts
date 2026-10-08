@@ -7,7 +7,9 @@
 // src/platform.ts):
 //   android → .android. → .native. → (resolución normal)
 //   ios     → .ios.     → .native. → …
-//   desktop → .desktop. → .native. → …
+//   linux   → .linux.   → .native. → …
+//   windows → .windows. → .native. → …
+//   desktop → .desktop. → .native. → …   (Tauri/DOM — no nativo)
 //   web     → .web.     → …
 //   node    → .node.    → …
 //
@@ -26,6 +28,8 @@ const RESOLVABLE_EXTS = [".ts", ".tsx", ".js", ".mjs", ".jsx"];
 export const PLATFORM_FILE_ORDER: Record<string, string[]> = {
     android: ["android", "native"],
     ios: ["ios", "native"],
+    linux: ["linux", "native"],
+    windows: ["windows", "native"],
     desktop: ["desktop", "native"],
     web: ["web"],
     node: ["node"],

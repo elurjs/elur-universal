@@ -44,6 +44,7 @@ const CONTRACT_META = [
     ["Envelope de eventos", "EVENT_CONTRACT_VERSION", "src/events.ts", "ADR-0152 (evento `action` a11y)"],
     ["Vocabulario semántico", "SEMANTICS_VERSION", "src/ir/semantics.ts", "ADR-0152 (expanded/invalid/required/valueMin-Max-Now-Text/actions/mixed)"],
     ["Bytecode Hermes", "HBC", "hermesc pin `latest-v1`; runtime `hermes-android@260318099.0.2`", "ADR-0016"],
+    ["Bridge host ABI", "BRIDGE_ABI_VERSION", "src/backends/native/index.ts", "ADR-0158"],
 ];
 
 const A = data.android;

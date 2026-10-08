@@ -117,9 +117,24 @@ interface NativeBridge {
      * "quickjs" bajo cualquier engine sin el global — p.ej. Bun/JSC).
      */
     engine?: string;
+    /**
+     * Plataforma DECLARADA por el host (mismo patrón que `engine`):
+     * "android" | "ios" | "linux" | "windows" | "desktop". Alimenta el
+     * fallback de `Platform.OS` sin define (tests/dev) — en bundle el
+     * define gana siempre. Ausente, el fallback legacy es "android".
+     */
+    platform?: string;
 }
 
 declare const ElurBridge: NativeBridge;
+
+/** Versión de la superficie del host object `ElurBridge` (ADR-0158):
+ *  el conjunto de métodos + firmas + semántica de hilos. Distinta de
+ *  los contratos de datos que viajan sobre ella (IR, DL ABI, eventos):
+ *  el host la declara y el JS la reporta en el handshake — un host que
+ *  implementa la superficie de otra versión falla en voz alta, no en
+ *  el primer flush. */
+export const BRIDGE_ABI_VERSION = 1;
 
 /**
  * Capacidades del host object declaradas por presencia de método —
@@ -803,6 +818,7 @@ export function createEmbeddedHost(
                 // "unknown" es una respuesta honesta cuando el host
                 // no declara (heurística ausente ≠ quickjs).
                 engine: opts?.engine ?? b?.engine ?? "unknown",
+                bridgeAbi: BRIDGE_ABI_VERSION,
                 caps: {
                     flushJson: typeof b?.flush === "function",
                     flushBinary: typeof b?.flushBinary === "function",
@@ -828,7 +844,8 @@ export function createEmbeddedHost(
             .join(",");
         console.log(
             `[elur] runtime: ir=${v.ir} dlAbi=${v.dlAbi} nav=${v.nav} ` +
-            `engine=${v.engine} caps=${caps || "none"}`,
+            `bridgeAbi=${v.bridgeAbi} engine=${v.engine} ` +
+            `caps=${caps || "none"}`,
         );
     }
 

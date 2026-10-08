@@ -35,6 +35,7 @@ const { NAV_STATE_VERSION, NAV_STATE_MIN_VERSION } =
 const { STATE_SNAPSHOT_VERSION, STATE_SNAPSHOT_MIN_VERSION } =
     await import("../src/app/state.ts");
 const { NATIVE_ABI_VERSION } = await import("../src/native/manifest.ts");
+const { BRIDGE_ABI_VERSION } = await import("../src/backends/native/index.ts");
 const { EVENT_DEFAULT_CLASS } = await import("../src/ir/events.ts");
 
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -118,7 +119,7 @@ const data = {
     generated: new Date().toISOString().slice(0, 10),
     note: "generado por cli/gen-doc-data.mjs — fuente de los bloques docgen del documento maestro (check-doc-sync.mjs). No editar a mano.",
     versions: {
-        IR_VERSION, DL_ABI_VERSION, NATIVE_ABI_VERSION,
+        IR_VERSION, DL_ABI_VERSION, NATIVE_ABI_VERSION, BRIDGE_ABI_VERSION,
         NAV_STATE_VERSION, NAV_STATE_MIN_VERSION,
         STATE_SNAPSHOT_VERSION, STATE_SNAPSHOT_MIN_VERSION,
         EVENT_CONTRACT_VERSION, SEMANTICS_VERSION,

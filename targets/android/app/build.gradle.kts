@@ -141,8 +141,8 @@ android {
 dependencies {
     // libfbjni.so + clases Java (HybridData) — DT_NEEDED de libhermesvm.so
     implementation("com.facebook.fbjni:fbjni:0.7.0")
-    // Yoga: yogacore 2.0.1 vendored en cpp/yoga (ADR-0018) — el árbol
-    // vive en C++; la dep com.facebook.yoga (aar Java) ya no se usa.
+    // Yoga: yogacore vendored en framework/native/yoga (ADR-0018) — el
+    // árbol vive en C++; la dep com.facebook.yoga (aar Java) ya no se usa.
     implementation("com.facebook.soloader:soloader:0.10.5")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.annotation:annotation:1.9.1")

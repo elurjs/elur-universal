@@ -4,6 +4,7 @@
 //   bun cli/elur.mjs build --target web      → targets/web/dist/
 //   bun cli/elur.mjs build --target android  → generated/ + assets de targets/android
 //   bun cli/elur.mjs build --target android --apk → + gradle assembleDebug
+//   bun cli/elur.mjs build --target linux    → generated/elurApp.{js,qjsc} (host fase 1)
 
 import { execFileSync, execSync } from "node:child_process";
 import { copyFileSync, mkdirSync, existsSync, readdirSync, readFileSync, rmSync, renameSync, writeFileSync } from "node:fs";
@@ -93,7 +94,7 @@ if (cmd === "engines") {
 }
 
 if (cmd !== "build") {
-    console.error(`uso: elur build --target web|android [--app entry.ts] [--apk|--aab] [--release] [--engine quickjs|hermes] [--splits] [--minify] [--require-hbc] [--require-qjsc] [--config elur.app.json] | elur build --target web --ssg|--ssr --app <appDir> [--shells m] [--site url|--scheme-cookie n] [--out dir] | elur dev … | elur gen-routes [--app dir] [--out file] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file] [--static] | elur plugin manifest|check|sync|codegen|create|add …`);
+    console.error(`uso: elur build --target web|android|linux|ios|windows [--app entry.ts] [--apk|--aab] [--release] [--engine quickjs|hermes] [--splits] [--minify] [--require-hbc] [--require-qjsc] [--config elur.app.json] | elur build --target web --ssg|--ssr --app <appDir> [--shells m] [--site url|--scheme-cookie n] [--out dir] | elur dev … | elur gen-routes [--app dir] [--out file] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file] [--static] | elur plugin manifest|check|sync|codegen|create|add …`);
     process.exit(1);
 }
 
@@ -303,7 +304,22 @@ if (target === "web" && args.includes("--ssr")) {
         execSync(`./gradlew ${props ? props + " " : ""}${task}`,
             { cwd: join(root, "targets/android"), stdio: "inherit" });
     }
+} else if (target === "linux" || target === "ios" || target === "windows") {
+    // Targets nativos pendientes (propuesta targets-nativos-nuevos):
+    // fase 0 = el bundle compartido ya resuelve por PLATFORM_FILE_ORDER
+    // (.<plat>. → .native. → base) y produce el mismo artefacto
+    // arch-independiente que el host consumirá — source + qjsc BC 28.
+    // Sin targets/<p>/ aún: el empaquetado llega con el host.
+    run("bun", "cli/gen-signals.mjs");
+    run("bun", "cli/gen-bundle.mjs",
+        appEntry ?? "examples/entry.ts", "generated/elurApp.js",
+        "--platform", target);
+    run("bun", "cli/gen-es5.mjs",
+        "generated/elurApp.js", "generated/elurApp.es5.js");
+    run("bun", "cli/gen-qjsc.mjs", "generated/elurApp.es5.js");
+    console.log(`[elur] ${target} → generated/elurApp.{js,es5.qjsc} ` +
+        `(host targets/${target} pendiente — fase 1)`);
 } else {
-    console.error(`[elur] target desconocido: ${target} (web|android)`);
+    console.error(`[elur] target desconocido: ${target} (web|android|linux|ios|windows)`);
     process.exit(1);
 }
