@@ -1,0 +1,933 @@
+// elur_applicator.cpp — ver header.
+//
+// Fase 1 — pendiente declarado (warn-once por op/clave, nunca silencio):
+// IME/composition (GtkIMContext), select, action a11y, pointer/
+// contextmenu/key (ADR-0159 — el bump EVENT_CONTRACT 4 aterriza con
+// sus emisores), semantics→AT-SPI, spans (markup Pango), transforms,
+// stateStyle, animate, delegado `layout`, imágenes remotas
+// (ImageService), platform views y transiciones shell (nav-* se
+// ignoran: el cambio de pantalla ya viene por ops de nodos — switch
+// instantáneo sin animación).
+
+#include "elur_applicator.h"
+#include "elur_yoga.h"
+#include <cinttypes>
+#include <cstdio>
+#include <cstring>
+
+namespace elur {
+
+Applicator g_app;
+
+namespace {
+
+constexpr int EVENT_CONTRACT_V = 3; // src/events.ts EVENT_CONTRACT_VERSION
+
+gint64 nowMs() { return g_get_monotonic_time() / 1000; }
+
+std::string jsStr(JSContext *ctx, JSValueConst v) {
+  const char *s = JS_ToCString(ctx, v);
+  std::string out = s ? s : "";
+  if (s)
+    JS_FreeCString(ctx, s);
+  return out;
+}
+
+// get + toString + free — evita el leak del JSValue temporal.
+std::string jsGetStr(JSContext *ctx, JSValueConst o, const char *k) {
+  JSValue v = JS_GetPropertyStr(ctx, o, k);
+  std::string out = jsStr(ctx, v);
+  JS_FreeValue(ctx, v);
+  return out;
+}
+
+JSValue jsGet(JSContext *ctx, JSValueConst o, const char *k) {
+  return JS_GetPropertyStr(ctx, o, k);
+}
+
+int jsInt(JSContext *ctx, JSValueConst o, const char *k, int dflt = 0) {
+  JSValue v = jsGet(ctx, o, k);
+  int32_t out = dflt;
+  JS_ToInt32(ctx, &out, v);
+  JS_FreeValue(ctx, v);
+  return out;
+}
+
+std::string nodeClass(int id) { return "elur-n" + std::to_string(id); }
+
+// JSON-escape mínimo para strings dentro de `data` del envelope —
+// UTF-8 pasa tal cual; solo comillas, backslash y control <0x20.
+std::string jsonEscape(const std::string &s) {
+  std::string d;
+  d.reserve(s.size() + 8);
+  for (unsigned char c : s) {
+    if (c == '"' || c == '\\') {
+      d += '\\';
+      d += (char)c;
+    } else if (c == '\n')
+      d += "\\n";
+    else if (c == '\t')
+      d += "\\t";
+    else if (c == '\r')
+      d += "\\r";
+    else if (c < 0x20) {
+      char b[8];
+      snprintf(b, 8, "\\u%04x", c);
+      d += b;
+    } else
+      d += (char)c;
+  }
+  return d;
+}
+
+} // namespace
+
+// ── Widgets ────────────────────────────────────────────────────────
+
+GtkWidget *Applicator::makeWidget(const std::string &type, AppNode &n) {
+  GtkWidget *w;
+  if (type == "text") {
+    w = gtk_label_new("");
+    gtk_label_set_wrap(GTK_LABEL(w), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(w), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_xalign(GTK_LABEL(w), 0.f);
+    gtk_label_set_yalign(GTK_LABEL(w), 0.f);
+  } else if (type == "button") {
+    w = gtk_button_new();
+  } else if (type == "scroll-view" || type == "scroll") {
+    w = gtk_scrolled_window_new();
+    // Scrollbars = cromo del host (ADR-0159) — policy automatic.
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(w), GTK_POLICY_AUTOMATIC,
+                                   GTK_POLICY_AUTOMATIC);
+    GtkWidget *inner = gtk_fixed_new();
+    gtk_widget_add_css_class(inner, "elur-node");
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(w), inner);
+    n.inner = inner;
+  } else if (type == "text-input") {
+    w = gtk_entry_new();
+  } else if (type == "image") {
+    w = gtk_picture_new();
+    gtk_picture_set_content_fit(GTK_PICTURE(w), GTK_CONTENT_FIT_COVER);
+  } else if (type == "switch") {
+    w = gtk_switch_new();
+  } else if (type == "slider") {
+    w = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 100, 1);
+  } else {
+    w = gtk_fixed_new();
+    // view/row/column/list/shell — contenedores estructurales (shell =
+    // nodo nav ADR-0011; list sin cap nativa emite hijos por path JS).
+    if (type != "view" && type != "row" && type != "column" &&
+        type != "list" && type != "shell")
+      warnOnce(unknownTypes_, "type", type);(unknownTypes_, "type", type);
+  }
+  // Cromo de tema neutralizado por widget (ADR-0125 — la lección del
+  // Material button): la clase .elur-node pone padding/min a 0; el
+  // aspecto sale del estilo Elur, no del tema Adwaita.
+  gtk_widget_add_css_class(w, "elur-node");
+  gtk_widget_add_css_class(w, nodeClass(n.id).c_str());
+  return w;
+}
+
+void Applicator::createNode(int id, const std::string &type) {
+  AppNode n;
+  n.id = id;
+  n.type = type;
+  n.w = makeWidget(type, n);
+  g_object_set_data(G_OBJECT(n.w), "elur-id", GINT_TO_POINTER(id));
+  nodes_[id] = n;
+  yoga::nodeCreate(id, type);
+}
+
+GtkWidget *Applicator::surfaceOf(int parentId) {
+  if (parentId == 0)
+    return rootFixed_;
+  auto it = nodes_.find(parentId);
+  if (it == nodes_.end())
+    return rootFixed_;
+  AppNode &p = it->second;
+  if (p.inner)
+    return p.inner;
+  return p.w;
+}
+
+// ── Eventos (callbacks C de GTK → emitEvent → __elurCallHandler*) ──
+
+static void firePress(int id) {
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end())
+    return;
+  auto eb = it->second.events.find("press");
+  if (eb == it->second.events.end())
+    return;
+  g_app.emitEvent(it->second, "press", "user", "{}", eb->second);
+}
+
+static void onPressReleased(GtkGestureClick *, int, double, double,
+                            gpointer userData) {
+  firePress(GPOINTER_TO_INT(userData));
+}
+
+static void onButtonClicked(GtkButton *, gpointer userData) {
+  firePress(GPOINTER_TO_INT(userData));
+}
+
+static void onEntryChanged(GtkEditable *e, gpointer userData) {
+  int id = GPOINTER_TO_INT(userData);
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end() || it->second.suppressSignal)
+    return;
+  auto eb = it->second.events.find("input");
+  if (eb == it->second.events.end())
+    return;
+  std::string d = "{\"text\":\"" + jsonEscape(gtk_editable_get_text(e)) +
+                  "\",\"composing\":false}";
+  g_app.emitEvent(it->second, "input", "user", d, eb->second);
+}
+
+static void onSwitchActive(GObject *sw, GParamSpec *, gpointer userData) {
+  int id = GPOINTER_TO_INT(userData);
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end() || it->second.suppressSignal)
+    return;
+  auto eb = it->second.events.find("change");
+  if (eb == it->second.events.end())
+    return;
+  std::string d = std::string("{\"checked\":") +
+                  (gtk_switch_get_active(GTK_SWITCH(sw)) ? "true" : "false") +
+                  "}";
+  g_app.emitEvent(it->second, "change", "user", d, eb->second);
+}
+
+static void onScaleChanged(GtkRange *r, gpointer userData) {
+  int id = GPOINTER_TO_INT(userData);
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end() || it->second.suppressSignal)
+    return;
+  auto eb = it->second.events.find("input");
+  if (eb == it->second.events.end())
+    return;
+  double v = gtk_range_get_value(r);
+  char buf[160];
+  snprintf(buf, sizeof(buf),
+           "{\"progress\":%.6g,\"text\":\"%.6g\",\"composing\":false}", v, v);
+  g_app.emitEvent(it->second, "input", "user", buf, eb->second);
+}
+
+static void onScrollChanged(GtkAdjustment *adj, gpointer userData) {
+  int id = GPOINTER_TO_INT(userData);
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end() || it->second.suppressSignal)
+    return;
+  auto eb = it->second.events.find("scroll");
+  if (eb == it->second.events.end())
+    return;
+  char buf[192];
+  snprintf(buf, sizeof(buf), "{\"y\":%.4f,\"vh\":%.4f,\"node\":%d}",
+           gtk_adjustment_get_value(adj), gtk_adjustment_get_page_size(adj),
+           id);
+  g_app.emitEvent(it->second, "scroll", "user", buf, eb->second);
+}
+
+static void fireFocus(int id, const char *ev) {
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end())
+    return;
+  auto eb = it->second.events.find(ev);
+  if (eb == it->second.events.end())
+    return;
+  g_app.emitEvent(it->second, ev, "user", "{}", eb->second);
+}
+
+static void onFocusIn(GtkEventControllerFocus *, gpointer userData) {
+  fireFocus(GPOINTER_TO_INT(userData), "focus");
+}
+static void onFocusOut(GtkEventControllerFocus *, gpointer userData) {
+  fireFocus(GPOINTER_TO_INT(userData), "blur");
+}
+
+void Applicator::emitEvent(AppNode &n, const char *event, const char *origin,
+                           const std::string &dataJson, const EventBind &bind) {
+  (void)n;
+  // Merge del payload del attach ({"key":…} de filas template) en
+  // data — mismo algoritmo que Kotlin callEventHandler.
+  std::string data = dataJson;
+  if (bind.payload.size() > 2 && bind.payload.front() == '{' && !data.empty() &&
+      data.back() == '}') {
+    std::string inner = bind.payload.substr(1, bind.payload.size() - 2);
+    data.pop_back();
+    if (data.back() != '{')
+      data += ',';
+    data += inner + "}";
+  }
+  char ts[32];
+  snprintf(ts, sizeof(ts), "%" PRId64, nowMs());
+  std::string env = "{\"v\":" + std::to_string(EVENT_CONTRACT_V) +
+                    ",\"event\":\"" + event + "\",\"origin\":\"" + origin +
+                    "\",\"ts\":" + ts + ",\"data\":" + data + "}";
+  cb_.callHandlerStr(bind.handler.c_str(), env.c_str());
+}
+
+void Applicator::attachEvent(int id, const std::string &event,
+                             const std::string &handler, bool continuous,
+                             const std::string &payload) {
+  auto it = nodes_.find(id);
+  if (it == nodes_.end())
+    return;
+  AppNode &n = it->second;
+  n.events[event] = EventBind{handler, continuous, payload};
+
+  if (event == "press") {
+    gtk_widget_set_cursor_from_name(n.w, "pointer");
+    if (n.type == "button") {
+      // "clicked" cubre click + Enter + activación AT-SPI.
+      g_signal_connect(n.w, "clicked", G_CALLBACK(onButtonClicked),
+                       GINT_TO_POINTER(id));
+    } else {
+      GtkGesture *g = gtk_gesture_click_new();
+      g_signal_connect(g, "released", G_CALLBACK(onPressReleased),
+                       GINT_TO_POINTER(id));
+      gtk_widget_add_controller(n.w, GTK_EVENT_CONTROLLER(g));
+    }
+  } else if (event == "input") {
+    if (n.type == "text-input")
+      g_signal_connect(n.w, "changed", G_CALLBACK(onEntryChanged),
+                       GINT_TO_POINTER(id));
+    else if (n.type == "slider")
+      g_signal_connect(n.w, "value-changed", G_CALLBACK(onScaleChanged),
+                       GINT_TO_POINTER(id));
+  } else if (event == "change") {
+    if (n.type == "switch")
+      g_signal_connect(n.w, "notify::active", G_CALLBACK(onSwitchActive),
+                       GINT_TO_POINTER(id));
+  } else if (event == "scroll") {
+    if (n.type == "scroll-view" || n.type == "scroll") {
+      GtkAdjustment *adj =
+          gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(n.w));
+      g_signal_connect(adj, "value-changed", G_CALLBACK(onScrollChanged),
+                       GINT_TO_POINTER(id));
+    }
+  } else if (event == "focus" || event == "blur") {
+    GtkEventController *fc = gtk_event_controller_focus_new();
+    g_signal_connect(fc, "enter", G_CALLBACK(onFocusIn), GINT_TO_POINTER(id));
+    g_signal_connect(fc, "leave", G_CALLBACK(onFocusOut), GINT_TO_POINTER(id));
+    gtk_widget_add_controller(n.w, fc);
+  } else {
+    // composition/select/action/pointer/contextmenu/key — pendiente
+    // (ADR-0159 + GtkIMContext en fase 1 posterior).
+    warnOnce(unknownProps_, "event-pendiente", event);
+  }
+}
+
+void Applicator::detachEvent(int id, const std::string &event) {
+  auto it = nodes_.find(id);
+  if (it == nodes_.end())
+    return;
+  it->second.events.erase(event);
+  // Los controllers conectados quedan — cada callback hace
+  // events.find() y retorna si el bind ya no existe (mismo efecto
+  // que desconectar, sin guardar handler ids).
+}
+
+// ── Texto / props ──────────────────────────────────────────────────
+
+void Applicator::updateText(AppNode &n, const std::string &value) {
+  n.text = value;
+  if (n.absorbedBy) {
+    if (GTK_IS_LABEL(n.w))
+      gtk_label_set_text(GTK_LABEL(n.w), value.c_str());
+  } else if (n.type == "text") {
+    gtk_label_set_text(GTK_LABEL(n.w), value.c_str());
+  } else if (n.type == "button") {
+    gtk_button_set_label(GTK_BUTTON(n.w), value.c_str());
+  } else if (n.type == "text-input") {
+    n.suppressSignal = true;
+    gtk_editable_set_text(GTK_EDITABLE(n.w), value.c_str());
+    n.suppressSignal = false;
+  }
+  yoga::nodeSetText(n.id);
+}
+
+void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
+                           JSContext *ctx) {
+  auto it = nodes_.find(id);
+  if (it == nodes_.end())
+    return;
+  AppNode &n = it->second;
+
+  if (key == "value" && n.type == "text-input") {
+    n.suppressSignal = true;
+    gtk_editable_set_text(GTK_EDITABLE(n.w), jsStr(ctx, v).c_str());
+    n.suppressSignal = false;
+    yoga::nodeSetText(id);
+  } else if (key == "placeholder" && n.type == "text-input") {
+    gtk_entry_set_placeholder_text(GTK_ENTRY(n.w), jsStr(ctx, v).c_str());
+  } else if (key == "checked" && n.type == "switch") {
+    n.suppressSignal = true;
+    gtk_switch_set_active(GTK_SWITCH(n.w), JS_ToBool(ctx, v));
+    n.suppressSignal = false;
+  } else if (key == "progress" && n.type == "slider") {
+    double d = 0;
+    JS_ToFloat64(ctx, &d, v);
+    n.suppressSignal = true;
+    gtk_range_set_value(GTK_RANGE(n.w), d);
+    n.suppressSignal = false;
+  } else if (key == "src" && n.type == "image") {
+    std::string s = jsStr(ctx, v);
+    if (s.rfind("http", 0) == 0)
+      warnOnce(unknownProps_, "prop-pendiente", "src remoto (ImageService)");
+    else
+      gtk_picture_set_filename(GTK_PICTURE(n.w), s.c_str());
+    yoga::nodeSetText(id);
+  } else if (key == "scrollTop" && (n.type == "scroll-view" || n.type == "scroll")) {
+    double d = 0;
+    JS_ToFloat64(ctx, &d, v);
+    n.suppressSignal = true;
+    gtk_adjustment_set_value(
+        gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(n.w)), d);
+    n.suppressSignal = false;
+  } else if (key == "min" && n.type == "slider") {
+    double d = 0;
+    JS_ToFloat64(ctx, &d, v);
+    GtkAdjustment *a = gtk_range_get_adjustment(GTK_RANGE(n.w));
+    gtk_range_set_range(GTK_RANGE(n.w), d, gtk_adjustment_get_upper(a));
+  } else if (key == "max" && n.type == "slider") {
+    double d = 0;
+    JS_ToFloat64(ctx, &d, v);
+    GtkAdjustment *a = gtk_range_get_adjustment(GTK_RANGE(n.w));
+    gtk_range_set_range(GTK_RANGE(n.w), gtk_adjustment_get_lower(a), d);
+  } else if (key == "editable" && n.type == "text-input") {
+    gtk_editable_set_editable(GTK_EDITABLE(n.w), JS_ToBool(ctx, v));
+  } else if (key == "enabled" || key == "disabled") {
+    gtk_widget_set_sensitive(n.w, key == "enabled" ? JS_ToBool(ctx, v)
+                                                   : !JS_ToBool(ctx, v));
+  } else if (key == "keyboardType" && n.type == "text-input") {
+    std::string s = jsStr(ctx, v);
+    GtkInputPurpose p = GTK_INPUT_PURPOSE_FREE_FORM;
+    if (s == "number" || s == "numeric" || s == "decimal")
+      p = GTK_INPUT_PURPOSE_NUMBER;
+    else if (s == "email")
+      p = GTK_INPUT_PURPOSE_EMAIL;
+    else if (s == "phone" || s == "tel")
+      p = GTK_INPUT_PURPOSE_PHONE;
+    else if (s == "url")
+      p = GTK_INPUT_PURPOSE_URL;
+    else if (s == "password")
+      p = GTK_INPUT_PURPOSE_PASSWORD;
+    gtk_entry_set_input_purpose(GTK_ENTRY(n.w), p);
+  } else if (key == "href") {
+    // ADR-0133 — el reconciler ya convirtió href→press+as:"a"; el
+    // host aporta cursor pointer vía el attach de press.
+    gtk_widget_set_cursor_from_name(n.w, "pointer");
+  } else if (key == "as" || key == "enterkey" || key == "shell") {
+    // as: rol semántico (AT-SPI pendiente); enterkey: hint IME;
+    // shell: identidad del nodo nav (transiciones pendientes).
+    warnOnce(unknownProps_, "prop-pendiente", key + "@" + n.type);
+  } else if (key == "spans" && n.type == "text") {
+    // ADR-0147 — rich text por rangos → Pango markup, fase 1
+    // posterior; el texto plano ya llega por update-text.
+    warnOnce(unknownProps_, "prop-pendiente", "spans (pango markup)");
+  } else {
+    warnOnce(unknownProps_, "prop", key + "@" + n.type);
+  }
+}
+
+// ── Estilo visual → GTK CSS ────────────────────────────────────────
+
+void Applicator::applyStyle(int id, const std::string &key, bool isNum,
+                            double num, const std::string &str) {
+  auto it = nodes_.find(id);
+  if (it == nodes_.end())
+    return;
+  AppNode &n = it->second;
+
+  // Rama Yoga (geometría) — nodeSetStyle decide si afecta layout.
+  yoga::nodeSetStyle(id, key, isNum, num, str);
+
+  // Padding en hoja con measureFunc: Yoga lo salta (host-side) — el
+  // widget lo lleva vía CSS y la medida lo suma (padW/padH Android).
+  if (key.rfind("padding", 0) == 0) {
+    float pl = 0, pt = 0, pr = 0, pb = 0;
+    yoga::padOf(id, pl, pt, pr, pb);
+    char b[96];
+    snprintf(b, sizeof(b), "%.4gpx %.4gpx %.4gpx %.4gpx", pt, pr, pb, pl);
+    n.visual["__pad"] = b;
+    applyVisualCss(n);
+    return;
+  }
+
+  static const char *VISUAL[] = {
+      "backgroundColor", "color",         "borderRadius",   "borderColor",
+      "borderStyle",     "fontSize",      "fontWeight",     "fontFamily",
+      "fontStyle",       "letterSpacing", "textDecoration",
+  };
+  bool isVisual = false;
+  for (const char *k : VISUAL)
+    if (key == k)
+      isVisual = true;
+  if (key.rfind("border", 0) == 0 && key.size() > 6 &&
+      (key.compare(key.size() - 5, 5, "Color") == 0 ||
+       key.compare(key.size() - 5, 5, "Width") == 0 ||
+       key.compare(key.size() - 5, 5, "Style") == 0))
+    isVisual = true;
+
+  if (isVisual) {
+    if (isNum) {
+      char b[40];
+      snprintf(b, sizeof(b), "%.4g", num);
+      n.visual[key] = b;
+    } else if (!str.empty()) {
+      n.visual[key] = str;
+    } else {
+      n.visual.erase(key);
+    }
+    applyVisualCss(n);
+  } else if (key == "opacity") {
+    gtk_widget_set_opacity(n.w, num);
+  } else if (key == "display") {
+    gtk_widget_set_visible(n.w, str != "none");
+  } else if (key == "textAlign" && n.type == "text") {
+    float xa = 0.f;
+    GtkJustification j = GTK_JUSTIFY_LEFT;
+    if (str == "center") {
+      xa = .5f;
+      j = GTK_JUSTIFY_CENTER;
+    } else if (str == "right" || str == "end") {
+      xa = 1.f;
+      j = GTK_JUSTIFY_RIGHT;
+    }
+    gtk_label_set_xalign(GTK_LABEL(n.w), xa);
+    gtk_label_set_justify(GTK_LABEL(n.w), j);
+  } else if (key == "lineHeight" && isNum) {
+    n.lineHeight = (float)num;
+  } else if (key == "fontSize" && isNum) {
+    n.fontSizePx = (float)num;
+  } else if (key == "overflow" && str == "hidden") {
+    // GtkFixed no clipea — overflow:hidden real (viewport propio)
+    // pendiente; declarado.
+    warnOnce(unknownProps_, "style-pendiente", "overflow:hidden");
+  }
+}
+
+void Applicator::applyVisualCss(AppNode &n) {
+  std::string sel = "." + nodeClass(n.id) + " { ";
+  bool any = false;
+  auto find = [&](const char *k) -> std::string {
+    auto i = n.visual.find(k);
+    return i == n.visual.end() ? std::string() : i->second;
+  };
+  auto put = [&](const char *prop, const std::string &val) {
+    sel += prop;
+    sel += ": ";
+    sel += val;
+    sel += "; ";
+    any = true;
+  };
+  if (std::string v = find("backgroundColor"); !v.empty())
+    put("background-color", v);
+  if (std::string v = find("color"); !v.empty())
+    put("color", v);
+  if (std::string v = find("borderRadius"); !v.empty())
+    put("border-radius", v + "px");
+  // Borde: colapsar edges a shorthand (fase 1 — per-edge después).
+  std::string bw = find("borderWidth");
+  for (auto &kv : n.visual)
+    if (bw.empty() && kv.first.rfind("border", 0) == 0 && kv.first.size() > 6 &&
+        kv.first.compare(kv.first.size() - 5, 5, "Width") == 0)
+      bw = kv.second;
+  if (!bw.empty()) {
+    std::string bs = find("borderStyle");
+    std::string bc = find("borderColor");
+    put("border", bw + "px " + (bs.empty() ? "solid" : bs) + " " +
+                      (bc.empty() ? "black" : bc));
+  }
+  if (std::string v = find("fontSize"); !v.empty())
+    put("font-size", v + "px");
+  if (std::string v = find("fontWeight"); !v.empty())
+    put("font-weight", v == "bold" ? "700" : v == "normal" ? "400" : v);
+  if (std::string v = find("fontFamily"); !v.empty())
+    put("font-family", v);
+  if (std::string v = find("fontStyle"); !v.empty())
+    put("font-style", v);
+  if (std::string v = find("letterSpacing"); !v.empty())
+    put("letter-spacing", v + "px");
+  if (std::string v = find("__pad"); !v.empty())
+    put("padding", v);
+  if (std::string v = find("textDecoration"); !v.empty()) {
+    if (v.find("underline") != std::string::npos)
+      put("text-decoration", "underline");
+    else if (v.find("line-through") != std::string::npos)
+      put("text-decoration", "line-through");
+    else
+      put("text-decoration", "none");
+  }
+  sel += "}";
+  if (!any)
+    return;
+
+  if (!n.css) {
+    n.css = gtk_css_provider_new();
+    gtk_style_context_add_provider_for_display(
+        gtk_widget_get_display(n.w), GTK_STYLE_PROVIDER(n.css),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  }
+  gtk_css_provider_load_from_string(n.css, sel.c_str());
+}
+
+// ── Layout ─────────────────────────────────────────────────────────
+
+void Applicator::relayout() {
+  yoga::layoutIfDirty([this](int id, float x, float y, float w, float h) {
+    auto it = nodes_.find(id);
+    if (it == nodes_.end())
+      return;
+    AppNode &n = it->second;
+    if (n.absorbedBy)
+      return;
+    GtkWidget *parent = gtk_widget_get_parent(n.w);
+    if (parent && GTK_IS_FIXED(parent))
+      if (getenv("ELUR_DEBUG"))
+      g_warning("[layout] id=%d type=%s -> %.0f,%.0f %.0fx%.0f", id,
+                n.type.c_str(), x, y, w, h);
+    gtk_fixed_move(GTK_FIXED(parent), n.w, x, y);
+    gtk_widget_set_size_request(n.w, w > 0 ? (int)(w + 0.5f) : -1,
+                                h > 0 ? (int)(h + 0.5f) : -1);
+  });
+}
+
+void Applicator::setViewport(int w, int h) {
+  vpW_ = w;
+  vpH_ = h;
+  yoga::setViewport((float)w, (float)h, rtl_);
+  relayout();
+  if (!densityReported_) {
+    densityReported_ = true;
+    cb_.callHandlerStr("onDensity", "1");
+  }
+  if (h > 0) {
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%d", h);
+    cb_.callHandlerStr("onViewportResize", buf);
+  }
+}
+
+void Applicator::setRtl(bool rtl) {
+  rtl_ = rtl;
+  yoga::setViewport((float)vpW_, (float)vpH_, rtl);
+}
+
+void Applicator::warnOnce(std::unordered_map<std::string, int> &m,
+                          const char *kind, const std::string &what) {
+  int &c = m[what];
+  c++;
+  if (c == 1)
+    g_warning("[elur-linux] %s sin soporte aún: %s", kind, what.c_str());
+}
+
+// ── Ops ────────────────────────────────────────────────────────────
+
+void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
+  JSValue ops = jsGet(ctx, v, "ops");
+  if (!JS_IsArray(ops)) {
+    JS_FreeValue(ctx, ops);
+    return;
+  }
+  int64_t len = 0;
+  JS_GetLength(ctx, ops, &len);
+
+  for (int64_t i = 0; i < len; i++) {
+    JSValue op = JS_GetPropertyInt64(ctx, ops, i);
+    std::string name = jsGetStr(ctx, op, "op");
+    int id = jsInt(ctx, op, "id");
+    if (getenv("ELUR_DEBUG"))
+      g_warning("[op] %s id=%d p=%d c=%d i=%d", name.c_str(), id,
+                jsInt(ctx, op, "parentId"), jsInt(ctx, op, "childId"),
+                jsInt(ctx, op, "index"));
+
+    if (name == "create-node") {
+      createNode(id, jsGetStr(ctx, op, "type"));
+    } else if (name == "update-text") {
+      auto it = nodes_.find(id);
+      if (it != nodes_.end())
+        updateText(it->second, jsGetStr(ctx, op, "value"));
+    } else if (name == "update-style") {
+      JSValue st = jsGet(ctx, op, "style");
+      JSPropertyEnum *tab = nullptr;
+      uint32_t n = 0;
+      if (JS_GetOwnPropertyNames(ctx, &tab, &n, st,
+                                 JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+        for (uint32_t k = 0; k < n; k++) {
+          JSValue key = JS_AtomToValue(ctx, tab[k].atom);
+          JSValue val = JS_GetProperty(ctx, st, tab[k].atom);
+          std::string ks = jsStr(ctx, key);
+          if (JS_IsNumber(val)) {
+            double d = 0;
+            JS_ToFloat64(ctx, &d, val);
+            if (getenv("ELUR_DEBUG"))
+              g_warning("[style] id=%d %s=%g", id, ks.c_str(), d);
+            applyStyle(id, ks, true, d, "");
+          } else {
+            std::string vs = jsStr(ctx, val);
+            if (getenv("ELUR_DEBUG"))
+              g_warning("[style] id=%d %s=%s", id, ks.c_str(), vs.c_str());
+            applyStyle(id, ks, false, 0, vs);
+          }
+          JS_FreeValue(ctx, val);
+          JS_FreeValue(ctx, key);
+        }
+        JS_FreePropertyEnum(ctx, tab, n);
+      }
+      JS_FreeValue(ctx, st);
+    } else if (name == "update-props") {
+      JSValue pr = jsGet(ctx, op, "changedProps");
+      JSPropertyEnum *tab = nullptr;
+      uint32_t n = 0;
+      if (JS_GetOwnPropertyNames(ctx, &tab, &n, pr,
+                                 JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+        for (uint32_t k = 0; k < n; k++) {
+          JSValue key = JS_AtomToValue(ctx, tab[k].atom);
+          JSValue val = JS_GetProperty(ctx, pr, tab[k].atom);
+          applyProp(id, jsStr(ctx, key), val, ctx);
+          JS_FreeValue(ctx, val);
+          JS_FreeValue(ctx, key);
+        }
+        JS_FreePropertyEnum(ctx, tab, n);
+      }
+      JS_FreeValue(ctx, pr);
+    } else if (name == "update-semantics") {
+      warnOnce(unknownProps_, "semantics", "AT-SPI mapping pendiente");
+    } else if (name == "insert-child") {
+      int parentId = jsInt(ctx, op, "parentId");
+      int childId = jsInt(ctx, op, "childId");
+      int index = jsInt(ctx, op, "index");
+      auto ci = nodes_.find(childId);
+      if (ci != nodes_.end()) {
+        AppNode &child = ci->second;
+        AppNode *parent = nullptr;
+        auto pi = nodes_.find(parentId);
+        if (pi != nodes_.end())
+          parent = &pi->second;
+        // Absorción en button: el hijo text va como child del
+        // botón (su label) — Yoga ya lo marcó absorbido.
+        if (parent && parent->type == "button") {
+          gtk_button_set_child(GTK_BUTTON(parent->w), child.w);
+          child.absorbedBy = parentId;
+        } else {
+          GtkWidget *surf = surfaceOf(parentId);
+          if (GTK_IS_FIXED(surf)) {
+            // GtkFixed no tiene z-index: el orden de
+            // inserción ES el orden de pintado (último
+            // encima) — document order del display tree.
+            gtk_fixed_put(GTK_FIXED(surf), child.w, 0, 0);
+          } else {
+            warnOnce(unknownProps_, "insert",
+                     (parent ? parent->type : "?") + "<-" + child.type);
+          }
+        }
+      }
+      yoga::nodeInsert(parentId, childId, index);
+    } else if (name == "remove-child") {
+      int parentId = jsInt(ctx, op, "parentId");
+      int childId = jsInt(ctx, op, "childId");
+      auto ci = nodes_.find(childId);
+      if (ci != nodes_.end()) {
+        GtkWidget *par = gtk_widget_get_parent(ci->second.w);
+        if (par && GTK_IS_FIXED(par))
+          gtk_fixed_remove(GTK_FIXED(par), ci->second.w);
+        else if (par && GTK_IS_BUTTON(par))
+          gtk_button_set_child(GTK_BUTTON(par), nullptr);
+      }
+      yoga::nodeRemove(parentId, childId);
+    } else if (name == "move-child") {
+      // La posición la reemite el próximo layout; z-order fino
+      // entre hermanos queda aproximado (fase 1).
+      yoga::nodeMove(jsInt(ctx, op, "parentId"), jsInt(ctx, op, "childId"),
+                     jsInt(ctx, op, "index"));
+    } else if (name == "delete-node") {
+      auto it = nodes_.find(id);
+      if (it != nodes_.end()) {
+        GtkWidget *par = gtk_widget_get_parent(it->second.w);
+        if (par && GTK_IS_FIXED(par))
+          gtk_fixed_remove(GTK_FIXED(par), it->second.w);
+        else if (par && GTK_IS_BUTTON(par))
+          gtk_button_set_child(GTK_BUTTON(par), nullptr);
+        if (it->second.css)
+          g_object_unref(it->second.css);
+        if (it->second.meas)
+          g_object_unref(it->second.meas);
+        nodes_.erase(it);
+      }
+      yoga::nodeDelete(id);
+    } else if (name == "attach-event") {
+      attachEvent(id, jsGetStr(ctx, op, "event"), jsGetStr(ctx, op, "handler"),
+                  jsGetStr(ctx, op, "class") == "continuous",
+                  jsGetStr(ctx, op, "payload"));
+    } else if (name == "detach-event") {
+      detachEvent(id, jsGetStr(ctx, op, "event"));
+    } else if (name == "nav-push" || name == "nav-pop" ||
+               name == "nav-replace") {
+      // Transiciones shell pendientes — el cambio de pantalla ya
+      // vino por ops de nodos (switch instantáneo, declarado).
+    } else if (name == "reset-node") {
+      auto it = nodes_.find(id);
+      if (it != nodes_.end() && (it->second.type == "scroll-view" || it->second.type == "scroll")) {
+        it->second.suppressSignal = true;
+        gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(
+                                     GTK_SCROLLED_WINDOW(it->second.w)),
+                                 0);
+        it->second.suppressSignal = false;
+      }
+    } else {
+      // set-list-*/list-*/platform-view/layout/batch-update —
+      // caps ausentes (native-list/Skia/módulos) → no deberían
+      // llegar; warn-once igualmente.
+      warnOnce(unknownOps_, "op", name);
+    }
+    JS_FreeValue(ctx, op);
+  }
+  JS_FreeValue(ctx, ops);
+
+  relayout();
+  // commit_ack — backpressure send→ack del backend embebido.
+  int frame = jsInt(ctx, v, "frame");
+  char fbuf[32];
+  snprintf(fbuf, sizeof(fbuf), "%d", frame);
+  cb_.callHandlerStr("__elur_commit_ack", fbuf);
+}
+
+// Medida de texto por Pango — port de StaticLayout (ElurRenderer.kt):
+// layout propio con font/attrs resueltos del label real, wrap a availW;
+// desiredW = ancho de la línea más larga ya envuelta; height-for-width.
+// lineHeight unitless (ADR-0140): lineCount × lh × fontSize.
+static void measureLabel(AppNode &n, GtkLabel *lbl, float w, int wMode,
+                         float h, int hMode, float &ow, float &oh) {
+  if (n.type == "text" && gtk_label_get_text(lbl)[0] == '\0') {
+    // Texto vacío: CSS no genera line-box → 0x0 (ADR-0154).
+    ow = oh = 0;
+    return;
+  }
+  PangoLayout *real = gtk_label_get_layout(lbl);
+  if (!real) {
+    // Fuerza creación del layout interno del label.
+    int m = 0, nt = 0;
+    gtk_widget_measure(GTK_WIDGET(lbl), GTK_ORIENTATION_HORIZONTAL, -1, &m,
+                       &nt, nullptr, nullptr);
+    real = gtk_label_get_layout(lbl);
+  }
+  if (!real) {
+    ow = oh = 0;
+    return;
+  }
+  if (!n.meas)
+    n.meas = pango_layout_new(pango_layout_get_context(real));
+  PangoLayout *pl = n.meas;
+  pango_layout_set_text(pl, gtk_label_get_text(lbl), -1);
+  pango_layout_set_font_description(pl,
+                                    pango_layout_get_font_description(real));
+  pango_layout_set_attributes(pl, pango_layout_get_attributes(real));
+  pango_layout_set_ellipsize(pl, pango_layout_get_ellipsize(real));
+  pango_layout_set_wrap(pl, PANGO_WRAP_WORD_CHAR);
+  int avail = (wMode == 0) ? -1 : (int)w * PANGO_SCALE;
+  pango_layout_set_width(pl, avail);
+  int pw = 0, ph = 0;
+  pango_layout_get_pixel_size(pl, &pw, &ph);
+  ow = (wMode == 1) ? w : (float)pw;
+  if (wMode == 2 && ow > w)
+    ow = w;
+  float fh = (float)ph;
+  if (n.lineHeight > 0 && n.fontSizePx > 0) {
+    int lines = pango_layout_get_line_count(pl);
+    fh = lines * n.lineHeight * n.fontSizePx;
+  }
+  oh = (hMode == 1) ? h : (hMode == 2 && fh > h) ? h : fh;
+  // Padding host-side (Yoga lo salta en hojas con measureFunc): la
+  // hoja mide contenido + padding, igual que el padW/padH de Android.
+  float padL = 0, padT = 0, padR = 0, padB = 0;
+  yoga::padOf(n.id, padL, padT, padR, padB);
+  ow += padL + padR;
+  oh += padT + padB;
+}
+
+// Baseline de hojas (alignItems:baseline): labels → baseline del
+// primer renglón Pango (port del baseline de TextView Android); el
+// resto → borde inferior.
+static float baselineOf(AppNode &n, float w, float h) {
+  GtkLabel *lbl = n.type == "text" ? GTK_LABEL(n.w)
+                  : n.type == "button"
+                      ? GTK_LABEL(gtk_button_get_child(GTK_BUTTON(n.w)))
+                      : nullptr;
+  if (!lbl)
+    return h;
+  float ow = 0, oh = 0;
+  measureLabel(n, lbl, w, 0, h, 0, ow, oh);
+  if (!n.meas)
+    return oh;
+  int b = pango_layout_get_baseline(n.meas);
+  float bl = b >= 0 ? b / (float)PANGO_SCALE : oh;
+  float padL = 0, padT = 0, padR = 0, padB = 0;
+  yoga::padOf(n.id, padL, padT, padR, padB);
+  return bl + padT;
+}
+
+void Applicator::init(GtkWidget *rootFixed, HostCallbacks cb) {
+  rootFixed_ = rootFixed;
+  cb_ = std::move(cb);
+  yoga::init();
+  yoga::setMeasureHook(
+      [](int id, float w, int wMode, float h, int hMode, float &ow, float &oh) {
+        auto it = g_app.nodes_.find(id);
+        if (it == g_app.nodes_.end()) {
+          ow = oh = 0;
+          return;
+        }
+        AppNode &n = it->second;
+        GtkWidget *wgt = n.w;
+        GtkLabel *lbl = n.type == "text"   ? GTK_LABEL(wgt)
+                        : n.type == "button"
+                            ? GTK_LABEL(gtk_button_get_child(GTK_BUTTON(wgt)))
+                            : nullptr;
+        if (getenv("ELUR_DEBUG"))
+          g_warning("[measure-in] id=%d type=%s w=%.0f wMode=%d h=%.0f hMode=%d",
+                    id, n.type.c_str(), w, wMode, h, hMode);
+        if (lbl) {
+          measureLabel(n, lbl, w, wMode, h, hMode, ow, oh);
+        } else {
+          int min = 0, nat = 0;
+          if (wMode == 1) {
+            ow = w;
+          } else {
+            gtk_widget_measure(wgt, GTK_ORIENTATION_HORIZONTAL, -1, &min, &nat,
+                               nullptr, nullptr);
+            ow = (wMode == 2 && nat > w) ? w : (float)nat;
+          }
+          if (hMode == 1) {
+            oh = h;
+          } else {
+            gtk_widget_measure(wgt, GTK_ORIENTATION_VERTICAL, (int)(ow + 0.5f),
+                               &min, &nat, nullptr, nullptr);
+            oh = (hMode == 2 && nat > h) ? h : (float)nat;
+          }
+        }
+        if (getenv("ELUR_DEBUG"))
+          g_warning("[measure-out] id=%d -> %.0fx%.0f", id, ow, oh);
+      });
+  yoga::setBaselineHook([](int id, float w, float h) -> float {
+    auto it = g_app.nodes_.find(id);
+    if (it == g_app.nodes_.end())
+      return h;
+    return baselineOf(it->second, w, h);
+  });
+}
+
+void Applicator::shutdown() {
+  for (auto &kv : nodes_) {
+    if (kv.second.css)
+      g_object_unref(kv.second.css);
+    if (kv.second.meas)
+      g_object_unref(kv.second.meas);
+  }
+  nodes_.clear();
+  yoga::shutdown();
+  rootFixed_ = nullptr;
+}
+
+} // namespace elur

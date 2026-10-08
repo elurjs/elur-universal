@@ -1,0 +1,53 @@
+// elur_host.h — runtime QuickJS-ng embebido del host Linux.
+//
+// Port de elurBridge.cpp (Android) sin JNI: mismo modelo — JSRuntime
+// en el hilo que lo crea (aquí el hilo GTK main — modelo single-thread
+// del host, ADR-0158), ElurBridge como objeto global, entry points
+// __elurCallHandler / __elurCallHandlerWithString / __elurFlush.
+//
+// Métodos del bridge implementados (fase 1):
+//   flush(json), requestFrame(), setTimer(id,ms), clearTimer(id),
+//   openUrl(url), colorScheme(), debugNow(), engine, platform.
+// No declarados (cap ausente → el backend degrada): flushBinary,
+// flushOps, supportsNativeList, supportsSkia, callCommand/
+// cancelCommand (ABI de módulos), uiWorklet* (segundo contexto).
+#pragma once
+
+#include <gtk/gtk.h>
+#include <quickjs.h>
+#include <string>
+
+namespace elur {
+
+struct HostOptions {
+    std::string bundleDir = "generated";
+    std::string signals = "elurSignals.js";
+    std::string app = "elurApp.js";
+    int width = 390;
+    int height = 844;
+    std::string title = "Elur";
+    double debugNow = -1; // reloj determinista (--now), ≤0 = real
+    bool trace = false;   // ElurTrace rects por id (--trace)
+};
+
+// Inicializa runtime + ElurBridge + evalúa signals/app.
+// `rootFixed`/`window` deben existir (la app arranca con la ventana
+// ya presentada — tick callbacks y medida necesitan widget real).
+// Devuelve false si el eval falló (excepción logueada).
+bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
+              const HostOptions &opts);
+void hostShutdown();
+
+// Entry points JS ← host (usan los globals __elur_* que el backend
+// registra al evaluar el bundle).
+void hostCallHandler(const char *name);
+void hostCallHandlerStr(const char *name, const char *value);
+void hostFlushPending();
+
+// Drena la cola de jobs de quickjs (promises/microtasks) — se llama
+// tras cada entrada a JS y desde un idle source por seguridad.
+void hostDrainJobs();
+
+JSContext *hostCtx();
+
+} // namespace elur

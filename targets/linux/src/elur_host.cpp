@@ -1,0 +1,341 @@
+// elur_host.cpp — ver header. ElurBridge global + entry points
+// __elur_*. Frame source: gtk_widget_add_tick_callback one-shot por
+// requestFrame (vsync del monitor). Timers: g_timeout_add one-shot
+// → __elur_timer con el id (el runtime JS rearma intervalos).
+
+#include "elur_host.h"
+#include "elur_applicator.h"
+#include <cstdio>
+#include <cstring>
+#include <unordered_map>
+
+namespace elur {
+namespace {
+
+JSRuntime *g_rt = nullptr;
+JSContext *g_ctx = nullptr;
+GtkWidget *g_window = nullptr;
+GtkWidget *g_rootFixed = nullptr;
+HostOptions g_opts;
+bool g_frameArmed = false;
+std::unordered_map<int, guint> g_timers;
+
+// ── helpers JS ─────────────────────────────────────────────────────
+
+void logJsException(JSContext *ctx, const char *label) {
+    JSValue exc = JS_GetException(ctx);
+    const char *s = JS_ToCString(ctx, exc);
+    g_warning("[elur] %s: %s", label, s ? s : "unknown");
+    if (s) JS_FreeCString(ctx, s);
+    JS_FreeValue(ctx, exc);
+}
+
+void drainJobs() {
+    JSContext *pctx = nullptr;
+    while (JS_IsJobPending(g_rt)) {
+        int r = JS_ExecutePendingJob(g_rt, &pctx);
+        if (r < 0) {
+            logJsException(pctx ? pctx : g_ctx, "pending job");
+            break;
+        }
+    }
+}
+
+JSValue globalFn(const char *name) {
+    JSValue global = JS_GetGlobalObject(g_ctx);
+    JSValue fn = JS_GetPropertyStr(g_ctx, global, name);
+    JS_FreeValue(g_ctx, global);
+    return fn;
+}
+
+void callHandler0(const char *name) {
+    JSValue fn = globalFn("__elurCallHandler");
+    if (JS_IsFunction(g_ctx, fn)) {
+        JSValue arg = JS_NewString(g_ctx, name);
+        JSValue ret = JS_Call(g_ctx, fn, JS_UNDEFINED, 1, &arg);
+        if (JS_IsException(ret)) logJsException(g_ctx, "handler error");
+        JS_FreeValue(g_ctx, ret);
+        JS_FreeValue(g_ctx, arg);
+    }
+    JS_FreeValue(g_ctx, fn);
+    drainJobs();
+}
+
+void callHandlerStr(const char *name, const char *value) {
+    JSValue fn = globalFn("__elurCallHandlerWithString");
+    if (JS_IsFunction(g_ctx, fn)) {
+        JSValue args[2] = {JS_NewString(g_ctx, name),
+                           JS_NewString(g_ctx, value ? value : "")};
+        JSValue ret = JS_Call(g_ctx, fn, JS_UNDEFINED, 2, args);
+        if (JS_IsException(ret)) logJsException(g_ctx, "handler error");
+        JS_FreeValue(g_ctx, ret);
+        JS_FreeValue(g_ctx, args[0]);
+        JS_FreeValue(g_ctx, args[1]);
+    }
+    JS_FreeValue(g_ctx, fn);
+    drainJobs();
+}
+
+// ── ElurBridge (JS → host) ─────────────────────────────────────────
+
+// flush(json) — Display List JSON por frame (el backend elige este
+// carril al no existir flushOps/flushBinary).
+JSValue jsFlush(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+    if (argc < 1) return JS_UNDEFINED;
+    const char *json = JS_ToCString(ctx, argv[0]);
+    if (!json) return JS_UNDEFINED;
+    JSValue v = JS_ParseJSON(ctx, json, strlen(json), "<flush>");
+    JS_FreeCString(ctx, json);
+    if (JS_IsException(v)) {
+        logJsException(ctx, "flush json parse");
+        return JS_UNDEFINED;
+    }
+    g_app.applyFrame(ctx, v);
+    JS_FreeValue(ctx, v);
+    return JS_UNDEFINED;
+}
+
+// requestFrame() — un tick del monitor por petición → __elur_frame.
+gboolean onTick(GtkWidget *, GdkFrameClock *, gpointer) {
+    g_frameArmed = false;
+    callHandler0("__elur_frame");
+    return G_SOURCE_REMOVE;
+}
+
+JSValue jsRequestFrame(JSContext *, JSValueConst, int, JSValueConst *) {
+    if (!g_frameArmed && g_window) {
+        g_frameArmed = true;
+        gtk_widget_add_tick_callback(g_window, onTick, nullptr, nullptr);
+    }
+    return JS_UNDEFINED;
+}
+
+// setTimer(id,ms)/clearTimer(id) — one-shot (el runtime rearma).
+gboolean onTimer(gpointer data) {
+    int id = GPOINTER_TO_INT(data);
+    g_timers.erase(id);
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%d", id);
+    callHandlerStr("__elur_timer", buf);
+    return G_SOURCE_REMOVE;
+}
+
+JSValue jsSetTimer(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+    int32_t id = 0, ms = 0;
+    if (argc < 2 || JS_ToInt32(ctx, &id, argv[0]) ||
+        JS_ToInt32(ctx, &ms, argv[1]))
+        return JS_UNDEFINED;
+    auto it = g_timers.find(id);
+    if (it != g_timers.end()) g_source_remove(it->second);
+    g_timers[id] = g_timeout_add(ms < 0 ? 0 : (guint)ms, onTimer,
+                                 GINT_TO_POINTER(id));
+    return JS_UNDEFINED;
+}
+
+JSValue jsClearTimer(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+    int32_t id = 0;
+    if (argc < 1 || JS_ToInt32(ctx, &id, argv[0])) return JS_UNDEFINED;
+    auto it = g_timers.find(id);
+    if (it != g_timers.end()) {
+        g_source_remove(it->second);
+        g_timers.erase(it);
+    }
+    return JS_UNDEFINED;
+}
+
+// openUrl(url) — integración SO (GtkUriLauncher GTK4, async).
+void onUriLaunched(GObject *launcher, GAsyncResult *res, gpointer) {
+    GError *err = nullptr;
+    if (!gtk_uri_launcher_launch_finish(GTK_URI_LAUNCHER(launcher), res, &err)) {
+        g_warning("[elur] openUrl falló: %s", err ? err->message : "?");
+        if (err) g_error_free(err);
+    }
+    g_object_unref(launcher);
+}
+
+JSValue jsOpenUrl(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+    if (argc < 1) return JS_UNDEFINED;
+    const char *url = JS_ToCString(ctx, argv[0]);
+    if (url) {
+        GtkUriLauncher *l = gtk_uri_launcher_new(url);
+        gtk_uri_launcher_launch(l, GTK_WINDOW(g_window), nullptr,
+                                onUriLaunched, nullptr);
+        JS_FreeCString(ctx, url);
+    }
+    return JS_UNDEFINED;
+}
+
+// colorScheme() → "light"|"dark" — preferencia del desktop vía
+// GtkSettings (gtk-application-prefer-dark-theme no existe en GTK4;
+// la vía es libadwaita/portal — fase 1: env override + light).
+JSValue jsColorScheme(JSContext *ctx, JSValueConst, int, JSValueConst *) {
+    const char *env = g_getenv("ELUR_SCHEME");
+    return JS_NewString(ctx, (env && strcmp(env, "dark") == 0) ? "dark" : "light");
+}
+
+// debugNow() → ms fijados por --now (reloj determinista) o ≤0.
+JSValue jsDebugNow(JSContext *ctx, JSValueConst, int, JSValueConst *) {
+    return JS_NewFloat64(ctx, g_opts.debugNow);
+}
+
+// console.* — quickjs no define console; el bundle lo usa
+// ([elur] runtime: … y logs de app).
+JSValue jsConsole(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+    for (int i = 0; i < argc; i++) {
+        const char *s = JS_ToCString(ctx, argv[i]);
+        if (s) {
+            g_print("%s%s", i ? " " : "", s);
+            JS_FreeCString(ctx, s);
+        }
+    }
+    g_print("\n");
+    return JS_UNDEFINED;
+}
+
+void installGlobals() {
+    JSValue global = JS_GetGlobalObject(g_ctx);
+
+    JSValue console = JS_NewObject(g_ctx);
+    for (const char *m : {"log", "info", "warn", "error", "debug"})
+        JS_SetPropertyStr(g_ctx, console, m,
+                          JS_NewCFunction(g_ctx, jsConsole, m, 1));
+    JS_SetPropertyStr(g_ctx, global, "console", console);
+
+    JSValue bridge = JS_NewObject(g_ctx);
+    JS_SetPropertyStr(g_ctx, bridge, "flush",
+                      JS_NewCFunction(g_ctx, jsFlush, "flush", 1));
+    JS_SetPropertyStr(g_ctx, bridge, "requestFrame",
+                      JS_NewCFunction(g_ctx, jsRequestFrame, "requestFrame", 0));
+    JS_SetPropertyStr(g_ctx, bridge, "setTimer",
+                      JS_NewCFunction(g_ctx, jsSetTimer, "setTimer", 2));
+    JS_SetPropertyStr(g_ctx, bridge, "clearTimer",
+                      JS_NewCFunction(g_ctx, jsClearTimer, "clearTimer", 1));
+    JS_SetPropertyStr(g_ctx, bridge, "openUrl",
+                      JS_NewCFunction(g_ctx, jsOpenUrl, "openUrl", 1));
+    JS_SetPropertyStr(g_ctx, bridge, "colorScheme",
+                      JS_NewCFunction(g_ctx, jsColorScheme, "colorScheme", 0));
+    JS_SetPropertyStr(g_ctx, bridge, "debugNow",
+                      JS_NewCFunction(g_ctx, jsDebugNow, "debugNow", 0));
+    // ADR-0041/0158: el host declara motor y plataforma — el runtime
+    // no los infiere.
+    JS_SetPropertyStr(g_ctx, bridge, "engine", JS_NewString(g_ctx, "quickjs-ng"));
+    JS_SetPropertyStr(g_ctx, bridge, "platform", JS_NewString(g_ctx, "linux"));
+    JS_SetPropertyStr(g_ctx, global, "ElurBridge", bridge);
+
+    JS_FreeValue(g_ctx, global);
+}
+
+// ── eval de bundles ────────────────────────────────────────────────
+
+bool evalFile(const std::string &path, const char *label) {
+    gchar *buf = nullptr;
+    gsize len = 0;
+    if (!g_file_get_contents(path.c_str(), &buf, &len, nullptr)) {
+        g_warning("[elur] no se pudo leer %s", path.c_str());
+        return false;
+    }
+    bool ok = true;
+    if (g_str_has_suffix(path.c_str(), ".qjsc")) {
+        // BC vendored — match exacto (ADR-0156/0157): JS_ReadObject +
+        // EvalFunction; mismatch de BC = SyntaxError en read.
+        JSValue f = JS_ReadObject(g_ctx, (const uint8_t *)buf, len,
+                                  JS_READ_OBJ_BYTECODE);
+        if (JS_IsException(f)) {
+            logJsException(g_ctx, label);
+            ok = false;
+        } else {
+            JSValue r = JS_EvalFunction(g_ctx, f);
+            if (JS_IsException(r)) {
+                logJsException(g_ctx, label);
+                ok = false;
+            } else {
+                JS_FreeValue(g_ctx, r);
+            }
+        }
+    } else {
+        JSValue r =
+            JS_Eval(g_ctx, buf, len, label, JS_EVAL_TYPE_GLOBAL);
+        if (JS_IsException(r)) {
+            logJsException(g_ctx, label);
+            ok = false;
+        } else {
+            JS_FreeValue(g_ctx, r);
+        }
+    }
+    g_free(buf);
+    return ok;
+}
+
+} // namespace
+
+bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
+              const HostOptions &opts) {
+    g_opts = opts;
+    g_window = window;
+    g_rootFixed = rootFixed;
+
+    g_rt = JS_NewRuntime();
+    g_ctx = JS_NewContext(g_rt);
+    installGlobals();
+
+    HostCallbacks cbs;
+    cbs.callHandler = [](const char *n) { callHandler0(n); };
+    cbs.callHandlerStr = [](const char *n, const char *v) {
+        callHandlerStr(n, v);
+    };
+    g_app.init(rootFixed, cbs);
+    g_app.setViewport(opts.width, opts.height);
+
+    bool ok = true;
+    std::string sig = opts.bundleDir + "/" + opts.signals;
+    std::string app = opts.bundleDir + "/" + opts.app;
+    if (!evalFile(sig, opts.signals.c_str())) ok = false;
+    if (!evalFile(app, opts.app.c_str())) ok = false;
+    drainJobs();
+
+    // Re-emitir viewport/densidad tras el mount — los handlers
+    // (onViewportResize/onDensity) se registran al evaluar el bundle;
+    // la emisión del init quedó antes de que existieran.
+    int vw = 0, vh = 0;
+    gtk_window_get_default_size(GTK_WINDOW(g_window), &vw, &vh);
+    g_app.setViewport(vw > 0 ? vw : opts.width, vh > 0 ? vh : opts.height);
+
+    // Idle pump de jobs (promises resueltas fuera de entry points
+    // síncronos — p.ej. async mount chains).
+    g_idle_add(
+        [](gpointer) -> gboolean {
+            drainJobs();
+            return G_SOURCE_REMOVE;
+        },
+        nullptr);
+    return ok;
+}
+
+void hostShutdown() {
+    for (auto &kv : g_timers) g_source_remove(kv.second);
+    g_timers.clear();
+    g_app.shutdown();
+    if (g_ctx) JS_FreeContext(g_ctx);
+    if (g_rt) JS_FreeRuntime(g_rt);
+    g_ctx = nullptr;
+    g_rt = nullptr;
+}
+
+void hostCallHandler(const char *name) { callHandler0(name); }
+void hostCallHandlerStr(const char *name, const char *value) {
+    callHandlerStr(name, value);
+}
+void hostFlushPending() {
+    JSValue fn = globalFn("__elurFlush");
+    if (JS_IsFunction(g_ctx, fn)) {
+        JSValue ret = JS_Call(g_ctx, fn, JS_UNDEFINED, 0, nullptr);
+        if (JS_IsException(ret)) logJsException(g_ctx, "flush error");
+        JS_FreeValue(g_ctx, ret);
+    }
+    JS_FreeValue(g_ctx, fn);
+    drainJobs();
+}
+void hostDrainJobs() { drainJobs(); }
+JSContext *hostCtx() { return g_ctx; }
+
+} // namespace elur

@@ -25,6 +25,7 @@ native/layout-oracle/build/
 # Android / Gradle
 targets/android/.gradle/
 targets/android/**/build/
+targets/linux/build/
 targets/android/local.properties
 
 *.log

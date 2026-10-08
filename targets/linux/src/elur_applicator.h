@@ -1,0 +1,99 @@
+// elur_applicator.h — aplicador puro del host Linux (ADR-0003):
+// DisplayOp → widgets GTK4 + árbol Yoga espejo + eventos → __elur_*.
+//
+// Modelo de threading: single-thread (hilo GTK = hilo JS, ADR-0158) —
+// las ops se aplican síncronamente en flush(); la medida de hojas es
+// directa (gtk_widget_measure in-process) sin collect→drain cross-hilo.
+//
+// Superficies: GtkFixed anidado por nodo contenedor — Yoga entrega
+// left/top relativos al padre del árbol, gtk_fixed_move espera lo
+// mismo. `scroll` lleva GtkScrolledWindow + GtkFixed interno (los
+// hijos viven en el interno, el scroll es cromo del host — ADR-0159).
+// `button` absorbe sus hijos como label (paridad con Android).
+#pragma once
+
+#include <functional>
+#include <gtk/gtk.h>
+#include <quickjs.h>
+#include <string>
+#include <unordered_map>
+
+namespace elur {
+
+struct EventBind {
+  std::string handler;
+  bool continuous = false;
+  std::string payload; // JSON objeto — se mergea en data del envelope
+};
+
+struct AppNode {
+  int id = 0;
+  std::string type;
+  GtkWidget *w = nullptr;     // widget posicionado en el fixed del padre
+  GtkWidget *inner = nullptr; // superficie para hijos (scroll→fixed interno)
+  GtkCssProvider *css = nullptr;
+  std::unordered_map<std::string, EventBind> events;
+  std::unordered_map<std::string, std::string>
+      visual; // estilo visual acumulado
+  std::string text;
+  int absorbedBy = 0;          // absorbido por un button (widget como label)
+  bool suppressSignal = false; // set programático de value (sin evento user)
+  PangoLayout *meas = nullptr; // layout de medida propio (text/button)
+  float lineHeight = 0;        // multiplicador unitless ADR-0140 (0 = ausente)
+  float fontSizePx = 0;        // para lineHeight × fontSize
+};
+
+// Callbacks que el host registra (call into JS).
+struct HostCallbacks {
+  std::function<void(const char *name)> callHandler;
+  std::function<void(const char *name, const char *value)> callHandlerStr;
+};
+
+class Applicator {
+public:
+  void init(GtkWidget *rootFixed, HostCallbacks cb);
+  void shutdown();
+
+  // Aplica un frame: `v` es el JSValue parseado {frame,ops} (flush JSON).
+  void applyFrame(JSContext *ctx, JSValueConst v);
+  void setViewport(int w, int h);
+  void setRtl(bool rtl);
+
+  // Público para los callbacks C de GTK (usan g_app).
+  std::unordered_map<int, AppNode> nodes_;
+  void emitEvent(AppNode &n, const char *event, const char *origin,
+                 const std::string &dataJson, const EventBind &bind);
+
+private:
+  GtkWidget *rootFixed_ = nullptr;
+  HostCallbacks cb_;
+  std::unordered_map<std::string, int> unknownOps_;
+  std::unordered_map<std::string, int> unknownTypes_;
+  std::unordered_map<std::string, int> unknownProps_;
+  int vpW_ = 0, vpH_ = 0;
+  bool rtl_ = false;
+  bool densityReported_ = false;
+
+  void createNode(int id, const std::string &type);
+  GtkWidget *surfaceOf(int parentId);
+  GtkWidget *makeWidget(const std::string &type, AppNode &n);
+
+  void applyStyle(int id, const std::string &key, bool isNum, double num,
+                  const std::string &str);
+  void applyVisualCss(AppNode &n);
+  void applyProp(int id, const std::string &key, JSValueConst v,
+                 JSContext *ctx);
+
+  void attachEvent(int id, const std::string &event, const std::string &handler,
+                   bool continuous, const std::string &payload);
+  void detachEvent(int id, const std::string &event);
+  void updateText(AppNode &n, const std::string &value);
+
+  void relayout();
+  void warnOnce(std::unordered_map<std::string, int> &m, const char *kind,
+                const std::string &what);
+};
+
+extern Applicator g_app;
+
+} // namespace elur
