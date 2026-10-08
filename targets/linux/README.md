@@ -56,8 +56,9 @@ stock (IMContext interno del entry; dead-keys/IBus sí funcionan
 visualmente) y reportar phases exige widget propio con
 GtkIMMulticontext, select/action a11y, semantics→AT-SPI, spans (Pango
 markup), transforms, stateStyle, animate, delegado `layout`, imágenes
-remotas, platform views, nav-* (switch instantáneo), overflow:hidden
-real, flushBinary, uiWorklet, save/restore persistente de NavState,
+remotas, platform views, nav-* (switch instantáneo), clip a
+border-radius (el clip de `overflow:hidden` es rectangular — ADR-0163),
+flushBinary, uiWorklet, save/restore persistente de NavState,
 módulos con platform views / shared memory / hostObjects.
 
 ## Hallazgos de port (lo que se arregló y por qué)
@@ -129,6 +130,20 @@ módulos con platform views / shared memory / hostObjects.
 - **Viewport inicial 0** — `notify::default-width` llegaba antes del
   realize con ancho 0 → flex comprimido. Se lee `default-size` de la
   ventana, no el allocated del widget.
+- **`GtkFixed` no clipea** — cada hijo recibe su medida natural y
+  dibuja fuera de la alocación del padre (medido: label 170px en un
+  fixed de 50px). `GtkViewport`/`ScrolledWindow` tampoco sirven: su
+  natural es la del hijo → el fixed les asigna grande. `overflow:hidden`
+  usa `ElurClip` (ADR-0163): widget propio que reporta la caja Yoga
+  como medida → el padre le asigna exactamente la caja — y GTK clipea
+  el subárbol vía `GtkWidget:overflow=hidden`. Los hijos viven en un
+  fixed interno (`n.inner`, mismo patrón que scroll-view); el clip es
+  rectangular (border-radius declarado pendiente).
+- **kv contamina la paridad** — el host persiste
+  `XDG_DATA_HOME/elur/<app>/kv.json`; una sesión manual con favoritos
+  hizo divergir todo el marigram (puerto restaurado ≠ default del SSR).
+  El runner fija `XDG_DATA_HOME` a un tmp fresco por ejecución —
+  mismo criterio que `--now` para el reloj.
 
 ## Paridad geométrica (baseline, Mareas 390×844)
 

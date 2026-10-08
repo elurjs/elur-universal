@@ -10,6 +10,7 @@
 // instantáneo sin animación).
 
 #include "elur_applicator.h"
+#include "elur_clip.h"
 #include "elur_fonts.h"
 #include "elur_yoga.h"
 #include <cinttypes>
@@ -677,11 +678,45 @@ void Applicator::applyStyle(int id, const std::string &key, bool isNum,
     n.lineHeight = (float)num;
   } else if (key == "fontSize" && isNum) {
     n.fontSizePx = (float)num;
-  } else if (key == "overflow" && str == "hidden") {
-    // GtkFixed no clipea — overflow:hidden real (viewport propio)
-    // pendiente; declarado.
-    warnOnce(unknownProps_, "style-pendiente", "overflow:hidden");
+  } else if (key == "overflow") {
+    if (str == "hidden" || str == "scroll" || str == "auto") {
+      // scroll/auto sin scroll-view: el clip es la aproximación más
+      // cercana (contenido no dibuja fuera; scrollbars pendientes).
+      if (str != "hidden")
+        warnOnce(unknownProps_, "style-aprox", "overflow:" + str);
+      setOverflowClip(n);
+    }
   }
+}
+
+// overflow:hidden/scroll/auto → ElurClip dentro de w: GtkFixed nunca
+// clipea (hijos reciben su medida natural y dibujan fuera); el clip
+// reporta la caja Yoga como medida → el fixed padre le asigna la caja
+// exacta y GTK la clipea vía GtkWidget:overflow=hidden. Los hijos van
+// al fixed interno (n.inner → surfaceOf los enruta solo).
+void Applicator::setOverflowClip(AppNode &n) {
+  if (n.clip || !GTK_IS_FIXED(n.w))
+    return;
+  GtkWidget *clip = elur_clip_new();
+  gtk_widget_add_css_class(clip, "elur-node");
+  gtk_widget_set_overflow(clip, GTK_OVERFLOW_HIDDEN);
+  GtkWidget *inner = gtk_fixed_new();
+  gtk_widget_add_css_class(inner, "elur-node");
+  elur_clip_set_child(ELUR_CLIP(clip), inner);
+  if (n.layW > 0)
+    elur_clip_set_box(ELUR_CLIP(clip), n.layW, n.layH);
+  gtk_fixed_put(GTK_FIXED(n.w), clip, 0, 0);
+  // Hijo previo: re-emparentar al fixed interno conservando su
+  // coordenada Yoga (relativa al padre — igual bajo inner).
+  for (auto &kv : nodes_) {
+    AppNode &ch = kv.second;
+    if (ch.w && gtk_widget_get_parent(ch.w) == n.w) {
+      gtk_widget_unparent(ch.w);
+      gtk_fixed_put(GTK_FIXED(inner), ch.w, ch.layX, ch.layY);
+    }
+  }
+  n.clip = clip;
+  n.inner = inner;
 }
 
 void Applicator::applyVisualCss(AppNode &n) {
@@ -767,6 +802,12 @@ void Applicator::relayout() {
         if (it == nodes_.end())
           return;
         AppNode &n = it->second;
+        n.layX = x;
+        n.layY = y;
+        n.layW = w;
+        n.layH = h;
+        if (n.clip)
+          elur_clip_set_box(ELUR_CLIP(n.clip), w, h);
         if (n.absorbedBy)
           return;
         GtkWidget *parent = gtk_widget_get_parent(n.w);

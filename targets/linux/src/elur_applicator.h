@@ -48,6 +48,12 @@ struct AppNode {
   // (clearPadding en absorción / salto en hojas con measureFunc).
   std::unordered_map<std::string, float> padVals;
   float padL = 0, padT = 0, padR = 0, padB = 0;
+  // overflow:hidden: ElurClip dentro de w + fixed interno (inner) que
+  // recibe los hijos — el clip lo da GtkWidget:overflow sobre la caja.
+  GtkWidget *clip = nullptr;
+  // Última caja Yoga aplicada (x,y en el padre) — alimenta el clip y
+  // re-emparenta hijos cuando el clip llega tras ellos.
+  float layX = 0, layY = 0, layW = -1, layH = -1;
 };
 
 // Callbacks que el host registra (call into JS).
@@ -103,6 +109,7 @@ private:
 
   void relayout();
   void initFontScale();
+  void setOverflowClip(AppNode &n);
   void warnOnce(std::unordered_map<std::string, int> &m, const char *kind,
                 const std::string &what);
   GSettings *fontScaleSettings_ = nullptr;

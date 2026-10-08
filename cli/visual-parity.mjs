@@ -45,7 +45,8 @@
 // `button` nativos (`absorbidos=N`).
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { alignNativeToWeb } from "./parity-align.mjs";
 
@@ -328,6 +329,11 @@ function collectLinux(lane = {}, screen = null) {
     // 1.0 en carriles de paridad (web no tiene equivalente), el valor
     // del eje en los carriles font-*. Misma lógica que la densidad.
     env.ELUR_FONT_SCALE = lane.fontScale ? String(lane.fontScale) : "1";
+    // kv ambient: el host persiste bajo XDG_DATA_HOME/elur/<app> — una
+    // sesión previa con favoritos/tema haría al host divergir del SSR
+    // web (que arranca limpio). Home aislado por run = estado fresco
+    // determinista, mismo criterio que --now para el reloj.
+    env.XDG_DATA_HOME = mkdtempSync(join(tmpdir(), "elur-parity-"));
     const settleSec = Math.ceil(settleMs / 1000) + 1;
     // `timeout` cierra el host tras el settle — el último bloque [rect]
     // ya está en stderr al salir.

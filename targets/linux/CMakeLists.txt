@@ -81,6 +81,7 @@ add_executable(elur-linux
     src/elur_modules.cpp
     src/elur_state_module.cpp
     src/elur_fonts.cpp
+    src/elur_clip.cpp
     ${ELUR_MODULE_REGISTRAR}
     ${ELUR_MODULE_SOURCES}
 )

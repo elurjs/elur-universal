@@ -357,8 +357,20 @@ relayout) > 1.0. `--linux --matrix` corre los 7 carriles: vp-320/390/768
 por el runner — web sin equivalente), font-1.3 → 119/168 nodos
 cambiaron, font-2.0 → 146/168 (gate de respuesta del host).
 
+`overflow:hidden` real (ADR-0163): `GtkFixed` no clipea (hijo recibe
+medida natural y dibuja fuera) y ni `GtkViewport` ni `ScrolledWindow`
+sirven (su natural = la del hijo → el fixed les asigna grande). El
+host inserta `ElurClip` dentro del `w` del nodo — widget propio cuya
+medida es la caja Yoga almacenada → el padre fixed le asigna la caja
+exacta y `GtkWidget:overflow=hidden` recorta el subárbol del fixed
+interno que recibe los hijos (`n.inner`, mismo patrón scroll-view).
+Rectangular — el clip a `borderRadius` queda pendiente. La misma pasada
+expuso que el `kv` persistido contaminaba la paridad (favorito restaurado
+≠ default SSR → divergencia falsa del marigram): el runner fija
+`XDG_DATA_HOME` a un tmp por ejecución.
+
 **Pendiente declarado**: `composition` IME (preedit no observable en
 widgets stock — exige GtkIMMulticontext propio), AT-SPI, spans→Pango
-markup, overflow:hidden real, nav-* transiciones, imágenes remotas,
+markup, clip a border-radius, nav-* transiciones, imágenes remotas,
 platform views, save/restore persistente de NavState, uiWorklet,
 flushBinary, módulos con platformViews/sharedMemory/hostObjects.
