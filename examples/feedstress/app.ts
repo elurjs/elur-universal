@@ -165,6 +165,11 @@ const statsLine = () =>
             `· items ${items.value.length}`,
     );
 
+// ADR-0125: el button no trae cromo en ningún target (web lo reseta,
+// Android background=null) — el aspecto sale entero del estilo.
+const pillBtn = { height: 48, backgroundColor: "#2b2b33", paddingInline: 14, borderRadius: 8 };
+const pillText = { color: "#e8e8ee" };
+
 // ADR-0054 — fila template: un IRNode con binds por NOMBRE de campo.
 // El mismo IR corre en los tres paths: nativo (RecyclerView la compila
 // una vez y bindea fields), JS (signals por campo enlazados a cada fila)
@@ -223,10 +228,13 @@ const rowTemplate: IRNode = {
         },
         {
             type: "button",
-            style: { height: 40 },
+            // paddingLeft/Right, no paddingInline: en filas nativas el
+            // padding de hoja lo aplica applyRowPadding, que solo entiende
+            // longhands físicas (ElurListView).
+            style: { height: 40, backgroundColor: "#2b2b33", paddingLeft: 12, paddingRight: 12, borderRadius: 8 },
             props: { label: { kind: "signal", signal: "vlabel" } },
             events: { press: { handler: "feedRow" } },
-            children: [{ type: "text", text: "Ver" }],
+            children: [{ type: "text", text: "Ver", style: { ...pillText, fontSize: 13 } }],
         },
     ],
 };
@@ -278,9 +286,9 @@ function feedScreen(ctx: ScreenCtx) {
                 <text style=${{ color: "#7fd", fontSize: 11 }}>${stats}</text>
                 <row style=${{ width: barW, height: 5, backgroundColor: "#4af" }}/>
                 <row style=${{ gap: 8 }}>
-                    <button style=${{ height: 48, backgroundColor: "#2b2b33", paddingInline: 14, borderRadius: 8 }} label="Añadir 500 publicaciones" @press=${add500}><text style=${{ color: "#e8e8ee" }}>+500</text></button>
-                    <button style=${{ height: 48, backgroundColor: "#2b2b33", paddingInline: 14, borderRadius: 8 }} label="Alternar actualizaciones en vivo" @press=${toggleLive}><text style=${{ color: "#e8e8ee" }}>live</text></button>
-                    <button style=${{ height: 48, backgroundColor: "#2b2b33", paddingInline: 14, borderRadius: 8 }} label="Ráfaga de 300 actualizaciones" @press=${burst}><text style=${{ color: "#e8e8ee" }}>burst×300</text></button>
+                    <button style=${pillBtn} label="Añadir 500 publicaciones" @press=${add500}><text style=${pillText}>+500</text></button>
+                    <button style=${pillBtn} label="Alternar actualizaciones en vivo" @press=${toggleLive}><text style=${pillText}>live</text></button>
+                    <button style=${pillBtn} label="Ráfaga de 300 actualizaciones" @press=${burst}><text style=${pillText}>burst×300</text></button>
                 </row>
             </column>
             <scroll-view style=${{ flexGrow: 1, flexShrink: 1 }} @scroll=${onScrollNode}>
@@ -302,8 +310,8 @@ function detailScreen(ctx: ScreenCtx) {
     return ui`
         <column style=${{ padding: 14, gap: 10, backgroundColor: "#fff", position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
             <row style=${{ gap: 10 }}>
-                <button style=${{ height: 100 }} label="Volver al feed" @press=${() => { log(`BACK tap id=${id}`); void ctx.router.back(); }}><text>← atrás</text></button>
-                <button style=${{ height: 100 }} label="Animar barras" @press=${() => { log(`ANIMAR tap id=${id} runner=${getWorkletRunner() ? "on" : "off"}`); fire(); }}><text>animar</text></button>
+                <button style=${pillBtn} label="Volver al feed" @press=${() => { log(`BACK tap id=${id}`); void ctx.router.back(); }}><text style=${pillText}>← atrás</text></button>
+                <button style=${pillBtn} label="Animar barras" @press=${() => { log(`ANIMAR tap id=${id} runner=${getWorkletRunner() ? "on" : "off"}`); fire(); }}><text style=${pillText}>animar</text></button>
             </row>
             <image src=${`https://picsum.photos/seed/e${item ? item.seed : id}/720/360`} style=${{ height: 200, backgroundColor: "#dde" }}/>
             <text style=${{ fontSize: 18 }}>Detalle — ${item ? item.title : `item ${id}`}</text>
