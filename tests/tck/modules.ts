@@ -7,7 +7,7 @@
 // ElurTckModule lo registra MainActivity solo para assets elurTck* —
 // el handshake lo publica y negotiate() lo resuelve como required.
 
-import { createEmbeddedHost } from "../../src/backends/android";
+import { createEmbeddedHost } from "../../src/backends/native";
 import { runModuleTck } from "../../src/native/tck";
 import { setModuleTraceLive } from "../../src/native/module";
 

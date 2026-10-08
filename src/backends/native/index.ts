@@ -1,8 +1,12 @@
-// Backend Android — lado JS del aplicador (Capa 4)
+// Backend nativo compartido — lado JS del aplicador (Capa 4) para todo
+// host embebido (Android hoy; iOS/desktop nativo mañana — ADR-0101).
 // DOM-free: recibe DisplayOps del reconciler y los empuja al host object
-// `ElurBridge` que el runtime nativo (QuickJS-ng/Hermes vía JNI) registra
-// en globalThis. La mitad nativa (aplicación a Platform Views) vive en
-// targets/android — ElurRenderer.kt.
+// `ElurBridge` que el runtime nativo (QuickJS-ng/Hermes) registra en
+// globalThis. La mitad host (aplicación a Views/Widgets) vive en
+// targets/<p> — p.ej. ElurRenderer.kt en Android. El archivo no lleva
+// nada Android-específico: la divergencia por plataforma entra por los
+// métodos opcionales del bridge (supportsNativeList?/supportsSkia?/…)
+// o por archivo `X.<plat>.ts` si el contrato no alcanza.
 //
 // Contrato con el lado nativo (elurBridge.cpp):
 //   JS → nativo:  ElurBridge.flush(json)        — Display List JSON por frame

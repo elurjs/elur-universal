@@ -10,7 +10,7 @@
 // Oracle: logcat/stdout — `[tck] <nombre> PASS|FAIL` + línea TCK-END.
 // DOM-free: solo globals __elur_* que la propia sesión registra.
 
-import { createEmbeddedHost } from "../../src/backends/android";
+import { createEmbeddedHost } from "../../src/backends/native";
 import type { DisplayOp } from "../../src/transport/format";
 import { encodeDisplayList, DL_ABI_VERSION } from "../../src/transport/format";
 import { EVENT_CONTRACT_VERSION } from "../../src/events";

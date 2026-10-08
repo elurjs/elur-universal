@@ -11,9 +11,12 @@ ADR-0078).
   `backends/<plataforma>/`, `adapters/`, `native/`.
 - **`src/backends/<p>/`** = la mitad **JS** del aplicador de cada plataforma:
   - `backends/web/` — DisplayOp → mutaciones DOM (completo en JS).
-  - `backends/android/` — DisplayOp → marshaling al host object `ElurBridge`
-    (batching por frame + dispatch de handlers). La aplicación a Views es
-    Kotlin y vive en `targets/android`.
+  - `backends/native/` — DisplayOp → marshaling al host object `ElurBridge`
+    (batching por frame + dispatch de handlers) para **todo** host embebido;
+    la divergencia por plataforma entra por métodos opcionales del bridge
+    (`supportsNativeList?`, `supportsSkia?`, …) o por archivo `X.<plat>.ts`
+    si el contrato no alcanza. La aplicación a Views/Widgets es código de
+    host y vive en `targets/<p>` (p.ej. ElurRenderer.kt en Android).
   - Toda plataforma nueva = `src/backends/<p>/` (lado JS) + `targets/<p>/`
     (lado host). Nunca backend sin su par, nunca lógica de aplicación en `src/`
     fuera de `backends/`.

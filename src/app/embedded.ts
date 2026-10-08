@@ -6,7 +6,7 @@
 
 import { effect } from "@elurjs/core/signals";
 import { createReconciler } from "../reconciler/reconciler";
-import { createEmbeddedHost, type EmbeddedHost } from "../backends/android";
+import { createEmbeddedHost, type EmbeddedHost } from "../backends/native";
 import { createScreenHost } from "../router/screen-host";
 import { mergeDeclaredModules, moduleError } from "../native/module";
 import type { ModuleEntry } from "../native/module";

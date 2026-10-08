@@ -2,7 +2,7 @@
 // F02: batching por frame — las ops no viajan por microtask; el commit
 // ocurre en la frontera de frame (__elur_frame), un flush por frame.
 import { describe, it, expect, afterEach } from "vitest";
-import { createEmbeddedHost } from "../../src/backends/android";
+import { createEmbeddedHost } from "../../src/backends/native";
 import { signal } from "@elurjs/core/signals";
 import { worklet, animate } from "../../src/animations";
 import type { DisplayOp } from "../../src/transport/format";
@@ -314,7 +314,7 @@ describe("R2.4/R2.5 — outbound: latest-wins continuo + cota + métricas", () =
 
 describe("R3.4 — contrato de APIs del runtime embebido", () => {
     it("el host solo consulta la superficie declarada de ElurBridge", () => {
-        // Inventario (header de backends/android/index.ts): el bundle solo
+        // Inventario (header de backends/native/index.ts): el bundle solo
         // puede leer estos nombres del host object. Un acceso fuera del
         // contrato (typo, API nueva sin declarar) lanza — el runtime no
         // depende de APIs extra del host.
@@ -367,7 +367,7 @@ describe("R3.4 — contrato de APIs del runtime embebido", () => {
 
 describe("R7.3 — superficie de versiones del runtime", () => {
     it("versions() publica ir/dlAbi/nav del contrato vigente", async () => {
-        const { createEmbeddedHost } = await import("../../src/backends/android");
+        const { createEmbeddedHost } = await import("../../src/backends/native");
         const { IR_VERSION } = await import("../../src/ir/schema");
         const { DL_ABI_VERSION } = await import("../../src/transport/format");
         const { NAV_STATE_VERSION } = await import("../../src/router/types");
@@ -379,7 +379,7 @@ describe("R7.3 — superficie de versiones del runtime", () => {
     });
 
     it("V15: engine no se infiere del global — sin declaración es 'unknown'", async () => {
-        const { createEmbeddedHost } = await import("../../src/backends/android");
+        const { createEmbeddedHost } = await import("../../src/backends/native");
         // vitest no expone ElurBridge ni declara engine: la respuesta
         // honesta es "unknown", no "quickjs" (la heurística HermesInternal
         // mentía bajo cualquier engine sin ese global — Bun/JSC/etc.).
@@ -397,7 +397,7 @@ describe("R7.3 — superficie de versiones del runtime", () => {
     });
 
     it("V15: engine declarado por opts tiene prioridad", async () => {
-        const { createEmbeddedHost } = await import("../../src/backends/android");
+        const { createEmbeddedHost } = await import("../../src/backends/native");
         expect(createEmbeddedHost({}, { engine: "hermes" }).versions().engine)
             .toBe("hermes");
         expect(createEmbeddedHost({}, { engine: "quickjs-ng" }).versions().engine)
@@ -405,7 +405,7 @@ describe("R7.3 — superficie de versiones del runtime", () => {
     });
 
     it("V15: engine declarado por el bridge se publica tal cual", async () => {
-        const { createEmbeddedHost } = await import("../../src/backends/android");
+        const { createEmbeddedHost } = await import("../../src/backends/native");
         const g = globalThis as {
             ElurBridge?: {
                 flush(json: string): void;

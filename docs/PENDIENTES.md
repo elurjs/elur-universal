@@ -525,9 +525,14 @@ sigue abierto:
     iOS 16+); **motor del spike: QuickJS-ng** — C puro vendoreado
     compila a iOS arm64 sin binarios externos y los `.qjsc` son
     arch-independientes (Hermes llega después vía `hermes-ios`
-    xcframework con la misma selección simétrica); backend JS
-    `src/backends/ios/` reutiliza la superficie `ElurBridge` — los
-    ~15 métodos del host object se documentan como ABI a implementar;
+    xcframework con la misma selección simétrica); ~~backend JS
+    `src/backends/ios/`~~ **hecho (2026-10-07)**: el backend JS ya es
+    compartido — `src/backends/android/` renombrado a
+    `src/backends/native/` (no tenía nada Android-específico: toda la
+    divergencia entra por métodos opcionales de `ElurBridge` o por
+    archivo `X.<plat>.ts`) y `mount.android.ts` → `mount.native.ts`,
+    que el resolver de ADR-0101 sirve a todo target embebido. Queda
+    documentar los ~15 métodos del host object como ABI a implementar;
     lift de Yoga a `native/` (hoy dentro del cmake de Android) —
     en iOS es C++ directo vía ObjC++; el Swift que no toca UIKit
     (codec, registry, JSON) compila/testea en Linux — solo el

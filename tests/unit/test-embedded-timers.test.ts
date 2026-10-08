@@ -4,7 +4,7 @@
 // __elur_timer; en `suspended` se aparcan y salen una vez en resume;
 // close() cancela todos.
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { createEmbeddedHost } from "../../src/backends/android";
+import { createEmbeddedHost } from "../../src/backends/native";
 
 type TimerBridge = {
     armed: Map<number, number>;

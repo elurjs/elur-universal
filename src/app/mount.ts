@@ -9,7 +9,7 @@
 // contextos sin bundler de plataforma (tsc, vitest, node): detecta el
 // host por globals — ElurBridge* = embebido; en su defecto, web/DOM.
 
-import { mountApp as mountAppAndroid } from "./mount.android";
+import { mountApp as mountAppNative } from "./mount.native";
 import { mountApp as mountAppWeb } from "./mount.web";
 import type { AppDefinition, MountAppOptions, MountedApp } from "./types";
 
@@ -20,7 +20,7 @@ export function mountApp(
     const g = globalThis as Record<string, unknown>;
     if (typeof g.ElurBridge !== "undefined" ||
         typeof g.ElurBridgeHermes !== "undefined") {
-        return mountAppAndroid(app, opts);
+        return mountAppNative(app, opts);
     }
     return mountAppWeb(app, opts);
 }

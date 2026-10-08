@@ -17,7 +17,7 @@ import type {
     ModuleHello,
     NativeModuleDef,
 } from "../../src/native/module";
-import { createEmbeddedHost } from "../../src/backends/android";
+import { createEmbeddedHost } from "../../src/backends/native";
 import { disposeSharedRegions } from "../../src/native/sharedMemory";
 
 const cameraDef: NativeModuleDef = {

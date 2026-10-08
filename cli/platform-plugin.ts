@@ -12,7 +12,7 @@
 //   node    → .node.    → …
 //
 // Casos:
-//   import "./mount"        → si existe mount.android.ts gana ese
+//   import "./mount"        → las variantes resuelven por PLATFORM_FILE_ORDER — ./mount gana mount.<plat>.ts, luego mount.native.ts
 //   import "@scope/pkg/x"   → resuelto por exports; sibling check igual
 //   import "./a.android"    → specifier explícito: resolución directa,
 //                            el plugin no lo re-sufija

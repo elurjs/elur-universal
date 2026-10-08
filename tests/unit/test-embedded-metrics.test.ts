@@ -4,7 +4,7 @@
 // eventos ≤64, push cadenciado cada 1024 commits y al close(), y
 // gauges del reconciler bajo `screen`. Espejo: tests/parity/embedded-metrics.js.
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { createEmbeddedHost } from "../../src/backends/android";
+import { createEmbeddedHost } from "../../src/backends/native";
 import type { DisplayOp } from "../../src/transport/format";
 
 type BridgeMock = {

@@ -42,7 +42,7 @@ const fixtureDir = args.includes("--fixture-dir")
     ? resolve(root, args[args.indexOf("--fixture-dir") + 1])
     : null;
 
-const MODULES = ["elurSignals", "elurRouter", "elurReconciler", "elurUi", "elurTransport", "elurSsr", "elurAnimations", "elurNative", "elurBackendAndroid", "elurMount", "elurI18n", "elurKv", "elurLocation"];
+const MODULES = ["elurSignals", "elurRouter", "elurReconciler", "elurUi", "elurTransport", "elurSsr", "elurAnimations", "elurNative", "elurBackendNative", "elurMount", "elurI18n", "elurKv", "elurLocation"];
 
 const QJS = process.env.QJS_BIN
     ?? ["../quickjs-ng/build/qjs", "./quickjs/build/qjs", "../PoC/quickjs/build/qjs"]

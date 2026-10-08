@@ -9,7 +9,7 @@
  *           ./transport     display list binario / JSON debug
  *   Capa 4  ./backends      aplicadores por plataforma (lado JS):
  *           ./backends/web      → mutaciones DOM
- *           ./backends/android  → marshaling a ElurBridge (host nativo)
+ *           ./backends/native  → marshaling a ElurBridge (host nativo)
  *   Capa 5  ./layout        Yoga (Phase 1)
  *   Capa 6  ./animations    worklets + runners (ADR-0025)
  *   §6.2    ./native        defineNativeModule + plugin manifest
@@ -38,8 +38,8 @@ export { createReconciler } from "./reconciler/reconciler";
 export type { ReconcilerOptions } from "./reconciler/reconciler";
 
 // Capa 4 — backends (lado JS del aplicador por plataforma)
-export { createEmbeddedHost } from "./backends/android";
-export type { EmbeddedHost } from "./backends/android";
+export { createEmbeddedHost } from "./backends/native";
+export type { EmbeddedHost } from "./backends/native";
 
 // Capa 6 — worklets (ADR-0025)
 export * from "./animations";

@@ -13,7 +13,7 @@ import { signal, batch } from "@elurjs/core/signals";
 import { ui, repeat } from "../../src/ir/ui";
 import type { UIResult } from "../../src/ir/ui";
 import { createReconciler } from "../../src/reconciler/reconciler";
-import { createEmbeddedHost } from "../../src/backends/android";
+import { createEmbeddedHost } from "../../src/backends/native";
 import { createRouter, defineRoutes, defineShells } from "../../src/router";
 import { createScreenHost } from "../../src/router/screen-host";
 import type { ScreenCtx } from "../../src/router/screen-host";

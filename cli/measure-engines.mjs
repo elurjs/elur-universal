@@ -45,7 +45,7 @@ const STRESS_REPS = Math.max(3, Math.floor(REPS / 3));
 
 const MODULES = ["elurSignals", "elurRouter", "elurReconciler", "elurUi",
     "elurTransport", "elurSsr", "elurAnimations", "elurNative",
-    "elurBackendAndroid", "elurMount", "elurI18n", "elurKv", "elurLocation"];
+    "elurBackendNative", "elurMount", "elurI18n", "elurKv", "elurLocation"];
 
 const QJS = process.env.QJS_BIN ?? resolve(root, "../quickjs-ng/build/qjs");
 const QJSC = process.env.QJSC_BIN ?? resolve(root, "../quickjs-ng/build/qjsc");
