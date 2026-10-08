@@ -508,7 +508,43 @@ traslaciones visuales, numeración de
 listas + ancho de columnas + fecha de creación en `md2docx.py`). Lo que
 sigue abierto:
 
-- [ ] **Spike iOS (mayor valor de la hoja, > Desktop D1)**: una sola
+- [ ] **Target Linux nativo (GTK4) — antes del spike iOS**: un segundo
+  host nativo falsifica la pregunta central («¿el `ElurBridge` + ops
+  18–23 son Android disfrazado?») con iteración local gratis — esta
+  máquina es Linux, sin VM ni emulador, y CI ubuntu+`xvfb` no paga
+  minutos ×10. Produce además los dos prerequisitos que iOS necesita:
+  el lift de Yoga a `native/` y la spec del host object como ABI.
+  (Doc v5.6 §19.4 especifica la receta completa.)
+
+  **Plan acordado (2026-10-07, se ejecuta antes que iOS):**
+
+  - *Fase 0 — compartido, verificable ya*: lift de Yoga al
+    platform-neutral `native/` (hoy dentro del cmake de Android —
+    Linux e iOS lo llaman en C++ directo, sin JNI); spec de los ~15
+    métodos de `ElurBridge` como ABI documentada; clave `linux` en
+    `PLATFORM_FILE_ORDER` (`.linux. → .native. → base`; `desktop`
+    sigue reservada a Tauri/DOM — no reutilizarla); `elur build
+    --target linux` (bundle compartido, packaging bifurca).
+  - *Fase 1 — `targets/linux/` (C/GTK4)*: QuickJS-ng embebido
+    in-process vía C API (más simple que Android — `flush` recibe el
+    string sin marshalling JNI); aplicador GTK4 con rects de Yoga
+    (`GtkFixed`/layout absoluto — Yoga ya resolvió, el aplicador solo
+    posiciona); medida síncrona con Pango (`pango_layout_get_pixel_size`
+    — in-process, trivial vs el dispatch a main de Android);
+    `gtk_widget_add_tick_callback` como frame source, `g_timeout_add`
+    como timers; `GtkListView` signal-factory para `supportsNativeList`
+    (o cap ausente → path JS). **Sin Skia**: `canvas` con
+    `renderPolicy:"custom"` degrada por cap `supportsSkia` ausente —
+    documentar el fallback como exclusión del target. Advertencia
+    ADR-0125 transferida: GTK trae cromo de tema (Adwaita) — neutralizar
+    por widget desde el día 1 o se repite el bug del Material button.
+    La divergencia real vive en la medida (Pango ≠ Paint Android ≠
+    TextKit) — la cubre el harness `ElurTrace` + el presupuesto §9.2.
+  - *Fase 2 — empaquetado e integración*: binario + `.desktop` →
+    AppImage primero; `.deb`/`.rpm`/Flatpak después; smoke headless
+    con `xvfb` en CI ubuntu; módulos nativos como `.so`/in-process
+    (la misma superficie TCK de 23 checks es la conformidad).
+- [ ] **Spike iOS (tras Linux; > Desktop D1)**: una sola
   implementación nativa no valida la abstracción — las ops 18–23 son
   forma de RecyclerView, `stateStyle` sigue el orden de
   `StateListDrawable`, `layoutParams` y `lineHeight` están calibrados
@@ -516,7 +552,8 @@ sigue abierto:
   (GitHub `macos-*` — Apple Silicon con Xcode+Simulator) basta para
   T1–T5 y la paridad geométrica en simulador; caveat: repo privado
   paga minutos ×10 y el ciclo push→CI es lento. D1/Tauri es DOM —
-  valida poco.
+  valida poco. Linux va primero: llega con `native/Yoga` extraído y
+  el ABI `ElurBridge` ya especificado.
 
   **Plan acordado (2026-10-07, se ejecuta después):**
 
