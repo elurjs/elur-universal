@@ -15,6 +15,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <glib.h>
 
 namespace elur::modules {
 
@@ -114,8 +115,11 @@ struct P {
     case 'n':
       return lit("null");
     default: {
+      // g_ascii_strtod — locale-independiente: bajo es_ES strtod
+      // traga la coma como separador decimal ("700,\n" → consume la
+      // coma, el parser cae). Wire JSON siempre punto.
       char *end = nullptr;
-      j.num = strtod(s, &end);
+      j.num = g_ascii_strtod(s, &end);
       if (end == s)
         return false;
       j.kind = Json::Num;
@@ -131,7 +135,8 @@ struct P {
         char x = *s++;
         if (x == 'u' && e - s >= 4) {
           // \uXXXX — suficiente para claves/args de módulos
-          unsigned cp = (unsigned)strtoul(std::string(s, 4).c_str(), nullptr, 16);
+          unsigned cp =
+              (unsigned)strtoul(std::string(s, 4).c_str(), nullptr, 16);
           s += 4;
           if (cp < 0x80)
             out += (char)cp;
@@ -160,7 +165,11 @@ struct P {
 
 bool jsonParse(const std::string &s, Json &out) {
   P p{s.c_str(), s.c_str() + s.size()};
-  return p.parse(out) && (p.ws() ? p.s == p.e : true);
+  bool ok = p.parse(out) && (p.ws() ? p.s == p.e : true);
+  if (!ok && getenv("ELUR_DEBUG"))
+    g_warning("[jsonParse] fallo en offset %ld de %zu: %.40s",
+              (long)(p.s - s.c_str()), s.size(), p.s);
+  return ok;
 }
 
 std::string jsonEscape(const std::string &s) {
@@ -181,8 +190,7 @@ std::string jsonQuote(const std::string &s) {
 
 // ── replies ────────────────────────────────────────────────────────
 
-void ModuleRegistry::postResult(int callId, bool ok,
-                                const std::string &json) {
+void ModuleRegistry::postResult(int callId, bool ok, const std::string &json) {
   char head[64];
   snprintf(head, sizeof(head), "{\"callId\":%d,\"ok\":%s,", callId,
            ok ? "true" : "false");
@@ -208,12 +216,12 @@ void ModuleRegistry::registerModule(std::unique_ptr<ElurModule> m) {
   // Event source: emisor gated — solo sale si hay suscriptor vivo.
   if (auto *es = dynamic_cast<ElurEventSource *>(m.get())) {
     std::string mod = n;
-    es->attachEmit([this, mod](const std::string &event,
-                             const std::string &dataJson) {
-      if (subscriptions_.count(mod + ":" + event) == 0)
-        return;
-      postEvent(mod, event, dataJson);
-    });
+    es->attachEmit(
+        [this, mod](const std::string &event, const std::string &dataJson) {
+          if (subscriptions_.count(mod + ":" + event) == 0)
+            return;
+          postEvent(mod, event, dataJson);
+        });
   }
   modules_[n] = std::move(m);
 }
@@ -235,8 +243,7 @@ void ModuleRegistry::dispatch(int callId, const std::string &module,
   if (it == modules_.end()) {
     postResult(callId, false,
                "\"error\":{\"code\":\"module_not_found\",\"message\":" +
-                   jsonQuote("módulo '" + module + "' no registrado") +
-                   "}");
+                   jsonQuote("módulo '" + module + "' no registrado") + "}");
     return;
   }
   ElurModule *m = it->second.get();
@@ -250,11 +257,11 @@ void ModuleRegistry::dispatch(int callId, const std::string &module,
         id = v->str;
     auto perms = m->permissions();
     if (id.empty() || perms.find(id) == perms.end()) {
-      postResult(callId, false,
-                 "\"error\":{\"code\":\"unknown_command\",\"message\":" +
-                     jsonQuote("permiso '" + id + "' no declarado en " +
-                               module) +
-                     "}");
+      postResult(
+          callId, false,
+          "\"error\":{\"code\":\"unknown_command\",\"message\":" +
+              jsonQuote("permiso '" + id + "' no declarado en " + module) +
+              "}");
       return;
     }
     // Aproximación declarada: el escritorio autoriza fuera de banda
@@ -331,8 +338,7 @@ void ModuleRegistry::dispatchCtl(int callId, const std::string &command,
       if (it == modules_.end()) {
         postResult(callId, false,
                    "\"error\":{\"code\":\"module_not_found\",\"message\":" +
-                       jsonQuote("suscripción a '" + mod +
-                                 "' no registrado") +
+                       jsonQuote("suscripción a '" + mod + "' no registrado") +
                        "}");
         return;
       }
@@ -367,8 +373,7 @@ void ModuleRegistry::dispatchCtl(int callId, const std::string &command,
 
 // ── wiring ─────────────────────────────────────────────────────────
 
-void initRegistry(
-    std::function<void(const char *, const char *)> postFn) {
+void initRegistry(std::function<void(const char *, const char *)> postFn) {
   if (!g_registry)
     g_registry = new ModuleRegistry(std::move(postFn));
   registerGeneratedModules();

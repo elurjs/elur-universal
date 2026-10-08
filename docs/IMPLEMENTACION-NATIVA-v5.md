@@ -301,9 +301,18 @@ target):
 - **Ownership GTK**: floating ref + unparent destruía widgets en
   nav-pop → `g_object_ref_sink` en `nodes_` (el mapa posee el widget
   como el map de Views de Android).
-- **Locale**: `gtk_init` fija `LC_ALL` — `LC_NUMERIC=C` en `main`;
-  sin esto `border:1,5px` se descartaba y el JSON de eventos era
-  inválido. La i18n vive en JS; el host solo formatea wire.
+- **Locale (formateo y parseo)**: `gtk_init` fija `LC_ALL` —
+  `LC_NUMERIC=C` en `main` + `cssNum`/trace coma→punto; sin esto
+  `border:1,5px` se descartaba y el JSON de eventos era inválido.
+  La contracara en parseo: `strtod` bajo `es_ES` traga comas ajenas
+  (`"700,\n"` consume la `,` → mini-JSON rechazaba `fonts.json`
+  válido) → `g_ascii_strtod`/`g_ascii_dtostr` en todo el wire. La
+  i18n vive en JS; el host solo formatea/parsea wire.
+- **Fuentes declarativas** (ADR-0135): `fonts[]` de app+paquetes →
+  `generated/fonts/` + `fonts.json` (manifiesto compartido) →
+  `FcConfigAppFontAddFile` por cara + mapa declarada→real traducido
+  en el host al emitir `font-family` CSS (fontconfig ignora reglas
+  `<match>`/`<alias>` inyectadas en runtime — medido).
 - **`edgeOf` completo** (Inline/Block/BlockStart/End, fallback Left)
   y **leaf padding widget-side** (port de `applyLeafPadding`:
   `AppNode.padVals`, precedencia physical>logical>axis>all, CSS solo
@@ -314,12 +323,15 @@ target):
 - **`G_APPLICATION_NON_UNIQUE`**: la unicidad D-Bus defería la
   instancia de paridad a la interactiva — la decide el empaquetado.
 
-**Paridad geométrica** (`visual-parity --linux`): baseline Mareas
-web=168 / linux=180 / comunes=168 / divergentes≈100 — dominada por
-métrica Pango≠Chromium acumulada en columnas/wrap (misma clase que
-el punto de partida de Android pre-convergencia, corpus ADR-0154) y
-12 nodos solo-Linux (wrappers internos de ScrolledWindow, pendiente
-colapsar de la comparación).
+**Paridad geométrica** (`visual-parity --linux`): Mareas
+web=168 / linux=180 / comunes=168 / divergentes=72 (baseline
+pre-fuentes ≈100 — las fuentes declarativas bajaron Δw de textos de
+16–52px a ≤4.4px). La clase residual dominante es altura de línea:
+`lineCount × lineHeight × fontSize` (misma fórmula que Android,
+ADR-0140) acumula ~1.2px/línea en columnas largas — residual
+nativo↔web compartido, no específico de Linux. 12 nodos solo-Linux
+(wrappers internos de ScrolledWindow, pendiente colapsar de la
+comparación).
 
 **Pendiente declarado**: `composition` IME (preedit no observable en
 widgets stock — exige GtkIMMulticontext propio), AT-SPI, spans→Pango

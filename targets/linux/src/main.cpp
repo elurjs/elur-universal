@@ -11,6 +11,7 @@
 // engine="quickjs-ng".
 
 #include "elur_applicator.h"
+#include "elur_fonts.h"
 #include "elur_host.h"
 #include <gtk/gtk.h>
 
@@ -92,6 +93,10 @@ void onActivate(GtkApplication *app, gpointer) {
   g_rootFixed = gtk_fixed_new();
   gtk_window_set_child(GTK_WINDOW(g_window), g_rootFixed);
 
+  // Fuentes declarativas del bundle (ADR-0135): antes de medir/pintar
+  // — fontconfig del proceso queda con las caras + alias de familia.
+  elur::fonts::registerBundleFonts(g_opts.bundleDir);
+
   g_signal_connect(g_window, "notify::default-width", G_CALLBACK(onSizeChanged),
                    nullptr);
   g_signal_connect(g_window, "notify::default-height",
@@ -116,10 +121,12 @@ void onActivate(GtkApplication *app, gpointer) {
 } // namespace
 
 int main(int argc, char **argv) {
-  // LC_NUMERIC=C: gtk_init fija LC_ALL al locale del usuario — en es_*
-  // printf emite "1,5" y corrompe CSS (`border: 1,5px` → propiedad
-  // descartada) y JSON de eventos (`{"x":1,5}` → parse error). La
-  // representación i18n vive en JS; el host solo formatea wire.
+  // LC_NUMERIC=C como defensa temprana — gtk_init re-fija LC_ALL al
+  // locale del usuario, por lo que el wire real usa funciones
+  // locale-independientes (g_ascii_strtod/g_ascii_dtostr) y cssNum
+  // coma→punto. Bajo es_*, strtod llega a tragar comas ajenas
+  // ("700,\n" consume la ',') y printf emite "1,5" que corrompe CSS
+  // y JSON de eventos. La representación i18n vive en JS.
   setlocale(LC_NUMERIC, "C");
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];

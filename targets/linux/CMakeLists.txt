@@ -16,7 +16,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4)
+pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4 fontconfig)
 
 set(ELUR_NATIVE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../native)
 
@@ -80,6 +80,7 @@ add_executable(elur-linux
     src/elur_yoga.cpp
     src/elur_modules.cpp
     src/elur_state_module.cpp
+    src/elur_fonts.cpp
     ${ELUR_MODULE_REGISTRAR}
     ${ELUR_MODULE_SOURCES}
 )

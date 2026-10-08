@@ -126,6 +126,43 @@ if (target === "linux") {
     console.log(
         `[host-integration] linux: ${bindings.length} binding(s) ` +
         `(${bindings.map((b) => b.register).join(", ") || "—"})`);
+
+    // Fuentes (ADR-0135, port del lane Android): elur.app.json +
+    // plugin.json de paquetes → generated/fonts/ junto al bundle —
+    // el host las registra en fontconfig al arranque (familia
+    // declarada → familia real del archivo vía alias).
+    const cfgPath = args.includes("--config")
+        ? resolve(args[args.indexOf("--config") + 1])
+        : join(process.cwd(), "elur.app.json");
+    const fonts = [];
+    if (existsSync(cfgPath)) {
+        const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+        for (const f of cfg.fonts ?? [])
+            fonts.push({ ...f, __dir: dirname(cfgPath) });
+    }
+    for (const m of manifests) {
+        for (const f of m.fonts ?? []) fonts.push({ ...f, __dir: m.__dir });
+    }
+    const fontsDir = join(root, "generated/fonts");
+    if (fonts.length) {
+        mkdirSync(fontsDir, { recursive: true });
+        let copied = 0;
+        for (const f of fonts) {
+            if (!f.family || !f.src) continue;
+            const srcAbs = resolve(f.__dir, f.src);
+            const file = f.src.split("/").pop();
+            if (!existsSync(srcAbs)) {
+                console.warn(`[host-integration] font ${f.family}: ${f.src} no existe — omitida`);
+                continue;
+            }
+            copyFileSync(srcAbs, join(fontsDir, file));
+            copied++;
+        }
+        writeFileSync(join(fontsDir, "fonts.json"), generateFontsManifest(fonts));
+        console.log(`[host-integration] linux fonts: ${copied} archivo(s) → generated/fonts/`);
+    } else if (existsSync(fontsDir)) {
+        rmSync(fontsDir, { recursive: true, force: true });
+    }
     process.exit(0);
 }
 

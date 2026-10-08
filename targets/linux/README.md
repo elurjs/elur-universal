@@ -77,6 +77,28 @@ módulos con platform views / shared memory / hostObjects.
   solo formatea wire) + `cssNum`/`dumpRects` con coma→punto como
   defensa. Regla: jamás formatear números para CSS/JSON/trace con el
   locale del usuario.
+- **Locale en PARSEO (`strtod`)** — la contracara: bajo `es_ES`,
+  `strtod` **traga la coma ajena** como separador decimal
+  (`"700,\n…"` consume la `,` → el mini-JSON de `elur_modules`
+  rechazaba `fonts.json` válido en offset 194). Fix: `g_ascii_strtod`
+  (locale-independiente) en el parser y `g_ascii_dtostr` en los
+  envelopes JSON de eventos (`input`, `contextmenu`). El
+  `setlocale(LC_NUMERIC,"C")` es defensa temprana — `gtk_init`
+  re-fija `LC_ALL`, así que la garantía real son las funciones
+  `g_ascii_*`.
+- **Fuentes declarativas (ADR-0135)** — `elur.app.json fonts[]` +
+  `fonts[]` de plugin.json → `generated/fonts/` + `fonts.json` (mismo
+  manifiesto que assets Android, via `generateFontsManifest`). En
+  arranque `elur_fonts` registra cada cara con
+  `FcConfigAppFontAddFile` (la familia real pasa a existir en el
+  proceso) y construye el mapa declarada→real. **El alias NO se
+  resuelve con reglas `<match>`/`<alias>` inyectadas por
+  `FcConfigParseAndLoadFromMemory`** — parsea OK pero fontconfig no
+  las sustituye en runtime (probado con programa mínimo: devuelve la
+  primera familia del stack fallback). La traducción vive en el host:
+  `resolveStack` reescribe solo la primera familia del stack CSS
+  (`"Mareas Serif",…,serif` → `"DejaVu Serif",…,serif`) al emitir
+  `font-family`. Resultado medido: Δw de textos 16–52px → ≤4.4px.
 - **`edgeOf` completo** — faltaban `Inline`/`inline`→Horizontal,
   `Block`/`block`→Vertical, `BlockStart/End`→Top/Bottom,
   `inlineStart/End`; y el fallback era `All` (un `paddingFoo`
@@ -113,14 +135,18 @@ módulos con platform views / shared memory / hostObjects.
 `bun cli/visual-parity.mjs --url … --linux --asset elurMareas.js`
 lanza el host con `--trace` y compara `[rect]` contra web:
 
-`web=168 linux=180 comunes=168 divergentes≈100 solo-linux=12`
+`web=168 linux=180 comunes=168 divergentes=72 solo-linux=12`
+(baseline pre-fuentes: ≈100/102 — las fuentes declarativas bajaron
+Δw de textos de 16–52px a ≤4.4px)
 
-La clase dominante es métrica de fuente Pango≠Chromium (Δw 4–22 px en
-textos) que se acumula en alturas de column y wrap distinto — mismo
-punto de partida que tuvo Android antes de la convergencia de
-métricas (corpus ADR-0154). Los 12 `solo-linux` son wrappers de
-scroll internos (`inner` del ScrolledWindow) que web no emite —
-pendiente colapsarlos del árbol de comparación.
+La clase residual dominante es **altura de línea**: Δh≈1.2px por
+texto (`lineCount × lineHeight × fontSize` — misma fórmula exacta
+que Android, ADR-0140) que se acumula en columnas largas (Δh hasta
+≈28px en el contenido scrolleado, Δt hasta ≈23px al final). Es el
+mismo residual nativo↔web que carga Android — la divergencia no es
+Linux-específica. Los 12 `solo-linux` son wrappers de scroll
+internos (`inner` del ScrolledWindow) que web no emite — pendiente
+colapsarlos del árbol de comparación.
 
 ## Debug
 

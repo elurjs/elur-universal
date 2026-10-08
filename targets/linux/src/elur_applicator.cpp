@@ -10,6 +10,7 @@
 // instantáneo sin animación).
 
 #include "elur_applicator.h"
+#include "elur_fonts.h"
 #include "elur_yoga.h"
 #include <cinttypes>
 #include <cmath>
@@ -219,9 +220,11 @@ static void onScaleChanged(GtkRange *r, gpointer userData) {
   if (eb == it->second.events.end())
     return;
   double v = gtk_range_get_value(r);
+  char b1[24], b2[24];
   char buf[160];
-  snprintf(buf, sizeof(buf),
-           "{\"progress\":%.6g,\"text\":\"%.6g\",\"composing\":false}", v, v);
+  snprintf(
+      buf, sizeof(buf), "{\"progress\":%s,\"text\":\"%s\",\"composing\":false}",
+      g_ascii_dtostr(b1, sizeof(b1), v), g_ascii_dtostr(b2, sizeof(b2), v));
   g_app.emitEvent(it->second, "input", "user", buf, eb->second);
 }
 
@@ -304,8 +307,11 @@ static void onSecondaryPressed(GtkGestureClick *, gint, gdouble x, gdouble y,
     eb = it->second.events.find("contextMenu");
   if (eb == it->second.events.end())
     return;
+  char b1[24], b2[24];
   char buf[128];
-  snprintf(buf, sizeof(buf), "{\"x\":%.4f,\"y\":%.4f}", x, y);
+  snprintf(buf, sizeof(buf), "{\"x\":%s,\"y\":%s}",
+           g_ascii_dtostr(b1, sizeof(b1), x),
+           g_ascii_dtostr(b2, sizeof(b2), y));
   g_app.emitEvent(it->second, "contextmenu", "user", buf, eb->second);
 }
 
@@ -710,7 +716,11 @@ void Applicator::applyVisualCss(AppNode &n) {
   if (std::string v = find("fontWeight"); !v.empty())
     put("font-weight", v == "bold" ? "700" : v == "normal" ? "400" : v);
   if (std::string v = find("fontFamily"); !v.empty())
-    put("font-family", v);
+    // fontFamily llega como stack CSS ("Mareas Serif", Palatino, serif).
+    // Solo se traduce la primera familia declarada→real (ADR-0135:
+    // fontconfig ignora alias inyectados en runtime — la traducción
+    // vive en el host); el resto del stack sigue como fallback.
+    put("font-family", elur::fonts::resolveStack(v));
   if (std::string v = find("fontStyle"); !v.empty())
     put("font-style", v);
   if (std::string v = find("letterSpacing"); !v.empty())
