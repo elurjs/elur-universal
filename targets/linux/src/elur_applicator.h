@@ -110,9 +110,18 @@ private:
   void relayout();
   void initFontScale();
   void setOverflowClip(AppNode &n);
+  void navTransition(const std::string &op, JSContext *ctx, JSValueConst jop);
+  void clearDetached();
   void warnOnce(std::unordered_map<std::string, int> &m, const char *kind,
                 const std::string &what);
   GSettings *fontScaleSettings_ = nullptr;
+  // Último hijo detachado de un shell (remove-child): la op nav-* del
+  // mismo batch lo re-inserta como overlay para el parallax (ADR-0013).
+  // Ref propia hasta que la transición lo consume o la suelta.
+  struct DetachedScreen {
+    GtkWidget *w = nullptr;
+    double x = 0, y = 0, width = 0, height = 0;
+  } detached_;
 };
 
 extern Applicator g_app;

@@ -369,8 +369,16 @@ expuso que el `kv` persistido contaminaba la paridad (favorito restaurado
 ≠ default SSR → divergencia falsa del marigram): el runner fija
 `XDG_DATA_HOME` a un tmp por ejecución.
 
+Transiciones nav-* (ADR-0164): sin WAAPI, la entrante se mueve por
+`gtk_widget_add_tick_callback` + `gtk_fixed_move` con ease-out cúbico
+(≈ bezier web) y la saliente detachada del shell se re-inserta como
+overlay (push debajo →-30%, pop encima →+100%, replace fade 180ms) —
+la lectura iOS del push/pop ya es la misma que web; `custom` sin
+registry JS cae a system. Verificado con capturas mid-slide vía XTest.
+
 **Pendiente declarado**: `composition` IME (preedit no observable en
 widgets stock — exige GtkIMMulticontext propio), AT-SPI, spans→Pango
-markup, clip a border-radius, nav-* transiciones, imágenes remotas,
-platform views, save/restore persistente de NavState, uiWorklet,
-flushBinary, módulos con platformViews/sharedMemory/hostObjects.
+markup, clip a border-radius, swipe-back por gesto (desktop sin gesto),
+imágenes remotas, platform views, save/restore persistente de NavState,
+uiWorklet, flushBinary, módulos con platformViews/sharedMemory/
+hostObjects.

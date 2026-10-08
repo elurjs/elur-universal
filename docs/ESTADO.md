@@ -4,7 +4,11 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-08 (host Linux GTK4 —
+Última actualización: 2026-10-08 (host Linux GTK4 — transiciones
+nav-* (ADR-0164): entrante por tick-callback + saliente detachada como
+overlay parallax (push/pop/fade), verificado con capturas mid-slide;
+`custom` cae a system, swipe-back por gesto pendiente).
+Anterior: 2026-10-08 (host Linux GTK4 —
 `overflow:hidden` real: `ElurClip` (medida = caja Yoga) dentro del
 `w` del nodo + `GtkWidget:overflow=hidden` clipea el fixed interno —
 GtkFixed/Viewport no clipean por medida natural del hijo (ADR-0163);

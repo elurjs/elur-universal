@@ -56,8 +56,11 @@ stock (IMContext interno del entry; dead-keys/IBus sí funcionan
 visualmente) y reportar phases exige widget propio con
 GtkIMMulticontext, select/action a11y, semantics→AT-SPI, spans (Pango
 markup), transforms, stateStyle, animate, delegado `layout`, imágenes
-remotas, platform views, nav-* (switch instantáneo), clip a
-border-radius (el clip de `overflow:hidden` es rectangular — ADR-0163),
+remotas, platform views, clip a border-radius (el clip de
+`overflow:hidden` es rectangular — ADR-0163), easing exacto
+`cubic-bezier(.32,.72,0,1)` (la aproximación cúbica difiere ~5%),
+swipe-back interactivo (edge-drag — web lo tiene, desktop declarado
+sin gesto), `custom` nav transitions (sin registry JS — cae a system),
 flushBinary, uiWorklet, save/restore persistente de NavState,
 módulos con platform views / shared memory / hostObjects.
 
@@ -144,6 +147,14 @@ módulos con platform views / shared memory / hostObjects.
   hizo divergir todo el marigram (puerto restaurado ≠ default del SSR).
   El runner fija `XDG_DATA_HOME` a un tmp fresco por ejecución —
   mismo criterio que `--now` para el reloj.
+- **Transiciones nav-\*** — sin WAAPI: `gtk_widget_add_tick_callback`
+  interpola `gtk_fixed_move` de la entrante (ease-out cúbico ≈ el
+  bezier web). El hijo de un `shell` removido por `remove-child` se
+  guarda en `detached_` (ref propia) y la nav lo re-inserta como
+  overlay: push → debajo, sale a -30%; pop → encima, sale a +100%;
+  replace → fade 180ms. `kind:"none"` no-op; `custom` cae a system
+  (warnOnce — sin registry JS). Verificado con capturas mid-slide.
+  ADR-0164.
 
 ## Paridad geométrica (baseline, Mareas 390×844)
 

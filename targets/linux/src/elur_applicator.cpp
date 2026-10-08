@@ -560,7 +560,8 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
     gtk_widget_set_cursor_from_name(n.w, "pointer");
   } else if (key == "as" || key == "enterkey" || key == "shell") {
     // as: rol semántico (AT-SPI pendiente); enterkey: hint IME;
-    // shell: identidad del nodo nav (transiciones pendientes).
+    // shell: identidad del nodo nav (ADR-0164 — las transiciones
+    // animan sus hijos directos).
     warnOnce(unknownProps_, "prop-pendiente", key + "@" + n.type);
   } else if (key == "spans" && n.type == "text") {
     // ADR-0147 — rich text por rangos → Pango markup, fase 1
@@ -717,6 +718,163 @@ void Applicator::setOverflowClip(AppNode &n) {
   }
   n.clip = clip;
   n.inner = inner;
+}
+
+// ── Transiciones nav-* ──────────────────────────────────────────
+// Port de applyNavTransition (web, ADR-0013 Phase 1.5) sin WAAPI:
+// gtk_widget_add_tick_callback mueve la entrante (y la saliente
+// re-insertada como overlay) frame a frame. El orden de hijos en
+// GtkFixed ES el z-order — push: saliente debajo; pop: encima.
+
+namespace {
+
+struct NavAnim {
+  GtkWidget *surface;
+  GtkWidget *incoming;
+  GtkWidget *outgoing; // nullable
+  double inFromX = 0, inToX = 0, outFromX = 0, outToX = 0, baseY = 0;
+  gint64 startUs = 0;
+  int durMs = 250;
+  bool fade = false;
+};
+
+gboolean navTick(GtkWidget *, GdkFrameClock *clock, gpointer d) {
+  NavAnim *a = static_cast<NavAnim *>(d);
+  gint64 now = gdk_frame_clock_get_frame_time(clock);
+  if (a->startUs == 0)
+    a->startUs = now;
+  double k = (now - a->startUs) / (a->durMs * 1000.0);
+  if (k >= 1)
+    k = 1;
+  // ease-out cúbico ≈ cubic-bezier(.32,.72,0,1) del web (aproximación
+  // declarada — sin WAAPI se interpola a mano).
+  double e = 1 - (1 - k) * (1 - k) * (1 - k);
+  if (a->fade) {
+    gtk_widget_set_opacity(a->incoming, e);
+  } else {
+    gtk_fixed_move(GTK_FIXED(a->surface), a->incoming,
+                   a->inFromX + (a->inToX - a->inFromX) * e, a->baseY);
+    if (a->outgoing)
+      gtk_fixed_move(GTK_FIXED(a->surface), a->outgoing,
+                     a->outFromX + (a->outToX - a->outFromX) * e, a->baseY);
+  }
+  if (k < 1)
+    return G_SOURCE_CONTINUE;
+  if (a->fade)
+    gtk_widget_set_opacity(a->incoming, 1);
+  else
+    gtk_fixed_move(GTK_FIXED(a->surface), a->incoming, a->inToX, a->baseY);
+  return G_SOURCE_REMOVE;
+}
+
+void navAnimFree(gpointer d) {
+  NavAnim *a = static_cast<NavAnim *>(d);
+  if (a->outgoing) {
+    if (gtk_widget_get_parent(a->outgoing))
+      gtk_widget_unparent(a->outgoing);
+    g_object_unref(a->outgoing);
+  }
+  delete a;
+}
+
+} // namespace
+
+void Applicator::clearDetached() {
+  if (detached_.w) {
+    if (gtk_widget_get_parent(detached_.w))
+      gtk_widget_unparent(detached_.w);
+    g_object_unref(detached_.w);
+    detached_.w = nullptr;
+  }
+}
+
+void Applicator::navTransition(const std::string &op, JSContext *ctx,
+                               JSValueConst jop) {
+  std::string kind = "system";
+  int dur = 250;
+  JSValue t = jsGet(ctx, jop, "transition");
+  if (!JS_IsUndefined(t) && !JS_IsNull(t)) {
+    std::string k = jsGetStr(ctx, t, "kind");
+    if (!k.empty())
+      kind = k;
+    dur = jsInt(ctx, t, "duration", 250);
+  }
+  JS_FreeValue(ctx, t);
+  if (kind == "none") {
+    clearDetached();
+    return;
+  }
+  // custom: sin registry JS en el host — cae al comportamiento system
+  // declarado (la app declara su efecto; el host no lo reproduce).
+  if (kind == "custom")
+    warnOnce(unknownOps_, "transition", "custom->system");
+
+  int shellId = -1;
+  for (auto &kv : nodes_)
+    if (kv.second.type == "shell") {
+      shellId = kv.first;
+      break;
+    }
+  GtkWidget *surface = shellId >= 0 ? surfaceOf(shellId) : nullptr;
+  if (!surface || !GTK_IS_FIXED(surface)) {
+    clearDetached();
+    return;
+  }
+  GtkWidget *incoming = gtk_widget_get_last_child(surface);
+  if (!incoming || incoming == detached_.w) {
+    clearDetached();
+    return;
+  }
+  auto inIt = nodes_.find(
+      GPOINTER_TO_INT(g_object_get_data(G_OBJECT(incoming), "elur-id")));
+  double baseY = inIt != nodes_.end() ? inIt->second.layY : 0;
+  double finalX = inIt != nodes_.end() ? inIt->second.layX : 0;
+  double W = nodes_[shellId].layW > 0 ? nodes_[shellId].layW
+                                      : gtk_widget_get_width(surface);
+  if (W <= 0)
+    W = vpW_ > 0 ? vpW_ : 390;
+
+  NavAnim *a = new NavAnim;
+  a->surface = surface;
+  a->incoming = incoming;
+  a->outgoing = nullptr;
+  a->baseY = baseY;
+  a->inToX = finalX;
+  a->durMs = dur > 0 ? dur : 250;
+
+  if (op == "nav-replace") {
+    a->fade = true;
+    a->durMs = 180;
+    gtk_widget_set_opacity(incoming, 0);
+  } else if (op == "nav-push") {
+    // La entrante encima deslizando +W→0; la saliente debajo 0→-30%.
+    a->inFromX = finalX + W;
+    if (detached_.w) {
+      gtk_widget_insert_before(detached_.w, surface, incoming);
+      gtk_widget_set_size_request(detached_.w, (int)detached_.width,
+                                  (int)detached_.height);
+      gtk_fixed_move(GTK_FIXED(surface), detached_.w, detached_.x, detached_.y);
+      a->outgoing = detached_.w;
+      detached_.w = nullptr;
+      a->outFromX = 0;
+      a->outToX = -0.30 * W;
+    }
+  } else { // nav-pop: entrante debajo -30%→0; saliente encima 0→+W.
+    a->inFromX = finalX - 0.30 * W;
+    if (detached_.w) {
+      gtk_fixed_put(GTK_FIXED(surface), detached_.w, detached_.x, detached_.y);
+      gtk_widget_set_size_request(detached_.w, (int)detached_.width,
+                                  (int)detached_.height);
+      a->outgoing = detached_.w;
+      detached_.w = nullptr;
+      a->outFromX = 0;
+      a->outToX = W;
+    }
+  }
+  if (!a->fade)
+    gtk_fixed_move(GTK_FIXED(surface), incoming, a->inFromX, baseY);
+  gtk_widget_add_tick_callback(incoming, navTick, a, navAnimFree);
+  clearDetached();
 }
 
 void Applicator::applyVisualCss(AppNode &n) {
@@ -960,11 +1118,25 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
       int childId = jsInt(ctx, op, "childId");
       auto ci = nodes_.find(childId);
       if (ci != nodes_.end()) {
-        GtkWidget *par = gtk_widget_get_parent(ci->second.w);
+        AppNode &child = ci->second;
+        GtkWidget *par = gtk_widget_get_parent(child.w);
         if (par && GTK_IS_FIXED(par))
-          gtk_fixed_remove(GTK_FIXED(par), ci->second.w);
+          gtk_fixed_remove(GTK_FIXED(par), child.w);
         else if (par && GTK_IS_BUTTON(par))
           gtk_button_set_child(GTK_BUTTON(par), nullptr);
+        // Hijo detachado de un shell: la nav-* del mismo batch lo
+        // re-inserta como overlay parallax (ADR-0013). Ref propia —
+        // su delete-node puede llegar antes de la op nav.
+        auto pi = nodes_.find(parentId);
+        if (pi != nodes_.end() && pi->second.type == "shell") {
+          clearDetached();
+          detached_.w = child.w;
+          g_object_ref(detached_.w);
+          detached_.x = child.layX;
+          detached_.y = child.layY;
+          detached_.width = child.layW;
+          detached_.height = child.layH;
+        }
       }
       yoga::nodeRemove(parentId, childId);
     } else if (name == "move-child") {
@@ -996,8 +1168,7 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
       detachEvent(id, jsGetStr(ctx, op, "event"));
     } else if (name == "nav-push" || name == "nav-pop" ||
                name == "nav-replace") {
-      // Transiciones shell pendientes — el cambio de pantalla ya
-      // vino por ops de nodos (switch instantáneo, declarado).
+      navTransition(name, ctx, op);
     } else if (name == "reset-node") {
       auto it = nodes_.find(id);
       if (it != nodes_.end() &&
@@ -1242,6 +1413,7 @@ void Applicator::init(GtkWidget *rootFixed, HostCallbacks cb) {
 }
 
 void Applicator::shutdown() {
+  clearDetached();
   if (fontScaleSettings_)
     g_object_unref(fontScaleSettings_);
   for (auto &kv : nodes_) {
