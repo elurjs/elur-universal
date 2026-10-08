@@ -31,7 +31,11 @@ Android seis diferencias que ningún test detectaba:
 
 - **Button neutro**: `isAllCaps = false`, `stateListAnimator = null`,
   `minWidth = minimumWidth = 0` (además de las alturas mínimas a 0 que ya
-  tenía). Las mayúsculas solo existen vía `textTransform`.
+  tenía) y `background = null` — el drawable Material pinta una píldora
+  con insets ópticos sin padding de contenido (el label desbordaba la
+  píldora una vez medido a ancho de texto); web declara `appearance:none;
+  background:transparent` y este es el mismo contrato. Las mayúsculas solo
+  existen vía `textTransform`.
 - **Estilo del texto absorbido**: `update-style` sobre un hijo absorbido
   reenvía al `Button` las claves tipográficas (`BUTTON_TEXT_KEYS`: color,
   fontSize, fontWeight, fontFamily, fontStyle, letterSpacing, textDecoration,

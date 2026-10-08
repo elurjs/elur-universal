@@ -614,12 +614,17 @@ class ElurRenderer(
     /** Identidad de contenido que afecta la medida (hoy: texto de hojas). */
     private fun measureContentKey(view: View): String =
             when (view) {
-                is EditText -> "${view.text}|${view.textSize}|${view.typeface?.hashCode() ?: 0}"
+                is EditText ->
+                        "${view.text}|${view.textSize}|${view.typeface?.hashCode() ?: 0}" +
+                                "|${view.paddingLeft},${view.paddingRight}"
                 // ADR-0147: los spans cambian la medida con el mismo
                 // texto — forman parte de la clave con sus parámetros.
+                // El padding de la vista (applyLeafPadding) entra en la
+                // medida vía compoundPadding — forma parte de la clave.
                 is TextView ->
                         "${view.text}|${view.textSize}|${view.typeface?.hashCode() ?: 0}" +
-                                "|${spansKeyOf(view.text)}"
+                                "|${spansKeyOf(view.text)}" +
+                                "|${view.paddingLeft},${view.paddingRight}"
                 else -> ""
             }
 
@@ -892,7 +897,14 @@ class ElurRenderer(
 
     @Keep
     fun measureNode(id: Int, w: Float, wMode: Int, h: Float, hMode: Int): Long {
-        val view = views[id] ?: return 0L
+        val view = views[id]
+        // La vista se crea en main durante el mismo apply que dispara el
+        // layout — en pasada collect se encola para el drain (que corre tras
+        // el apply) en vez de quedarse en 0 hasta el próximo relayout.
+        if (view == null) {
+            if (deferring && !destroyed) pendingMeasures.add(MeasureReq(id, w, wMode, h, hMode))
+            return 0L
+        }
         if (view === container || destroyed) return 0L
         measureCalls++
         ElurMetrics.recordMeasureCall()
@@ -1918,6 +1930,14 @@ class ElurRenderer(
                                 minimumWidth = 0
                                 includeFontPadding = false
                                 setPadding(0, 0, 0, 0)
+                                // ADR-0125: el button no hereda apariencia del
+                                // tema — su aspecto sale entero del estilo.
+                                // El drawable Material pinta una píldora con
+                                // insets ópticos (~4dp) sin padding de
+                                // contenido: el label desbordaba la píldora.
+                                // Web declara `appearance:none;
+                                // background:transparent` — mismo contrato.
+                                background = null
                                 // Paridad con web: el texto se pinta tal cual
                                 // (mayúsculas solo vía textTransform) y sin la
                                 // elevación Material, que el estilo no expresa.

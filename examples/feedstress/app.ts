@@ -278,9 +278,9 @@ function feedScreen(ctx: ScreenCtx) {
                 <text style=${{ color: "#7fd", fontSize: 11 }}>${stats}</text>
                 <row style=${{ width: barW, height: 5, backgroundColor: "#4af" }}/>
                 <row style=${{ gap: 8 }}>
-                    <button style=${{ height: 48 }} label="Añadir 500 publicaciones" @press=${add500}><text>+500</text></button>
-                    <button style=${{ height: 48 }} label="Alternar actualizaciones en vivo" @press=${toggleLive}><text>live</text></button>
-                    <button style=${{ height: 48 }} label="Ráfaga de 300 actualizaciones" @press=${burst}><text>burst×300</text></button>
+                    <button style=${{ height: 48, backgroundColor: "#2b2b33", paddingInline: 14, borderRadius: 8 }} label="Añadir 500 publicaciones" @press=${add500}><text style=${{ color: "#e8e8ee" }}>+500</text></button>
+                    <button style=${{ height: 48, backgroundColor: "#2b2b33", paddingInline: 14, borderRadius: 8 }} label="Alternar actualizaciones en vivo" @press=${toggleLive}><text style=${{ color: "#e8e8ee" }}>live</text></button>
+                    <button style=${{ height: 48, backgroundColor: "#2b2b33", paddingInline: 14, borderRadius: 8 }} label="Ráfaga de 300 actualizaciones" @press=${burst}><text style=${{ color: "#e8e8ee" }}>burst×300</text></button>
                 </row>
             </column>
             <scroll-view style=${{ flexGrow: 1, flexShrink: 1 }} @scroll=${onScrollNode}>
