@@ -229,9 +229,10 @@ cobertura; "diferida" = decisión tomada con criterio de reactivación.
 - **iOS** — target completo (bridge ObjC++ thin + aplicador UIKit +
   bindings Swift + SPM + Info.plist merge): spec lista en
   `toolchain-y-distribucion.md` §T-7 + ADR-0010; requiere Mac/Xcode.
-- **Desktop** — Tauri v2 sobre backend web (WebView2/WKWebView/
-  WebKitGTK): siguiente target confirmado; aceptación = TCK web verde
-  en los tres webviews.
+- **Desktop (completo)** — host Linux GTK4 nativo aterrizado en fase
+  1 (§17); Tauri v2 sobre backend web sigue como opción alternativa
+  declarada (aceptación = TCK web verde en los tres webviews);
+  Windows/macOS nativos pendientes.
 - **Publicación npm pública** de `@elurjs/*` — cuenta/scope/semver
   externo; el modelo local (file:) funciona end-to-end.
 - **SPM/xcframework** — depende del target iOS.
@@ -270,3 +271,44 @@ cobertura; "diferida" = decisión tomada con criterio de reactivación.
 | Wire ABI 9 | corpus regenerado + DlDecoderTest JVM |
 | Android | assembleDebug + compileDebugKotlin + testDebugUnitTest verdes |
 | Release | bundleRelease AAB + 3 splits + 16KB verify + doctor |
+
+## 17. Host Linux GTK4 (fase 1 — 2026-10-08)
+
+Segundo host nativo (primera falsación de `ElurBridge` fuera de
+Android): `targets/linux/` — QuickJS-ng embebido en el hilo GTK
+(modelo single-thread ADR-0158), aplicador DisplayOp→widgets GTK4,
+árbol Yoga espejo de `native/yoga`, medida Pango con wrap (port de
+`StaticLayout`), EVENT_CONTRACT 4 con pointer/contextmenu/key/hover
+(ADR-0159). Build/run y superficie completa: `targets/linux/README.md`.
+
+**Hallazgos de port resueltos** (clases de divergencia que cualquier
+host nuevo encontrará — cada una con su porqué en el README del
+target):
+
+- **Ownership GTK**: floating ref + unparent destruía widgets en
+  nav-pop → `g_object_ref_sink` en `nodes_` (el mapa posee el widget
+  como el map de Views de Android).
+- **Locale**: `gtk_init` fija `LC_ALL` — `LC_NUMERIC=C` en `main`;
+  sin esto `border:1,5px` se descartaba y el JSON de eventos era
+  inválido. La i18n vive en JS; el host solo formatea wire.
+- **`edgeOf` completo** (Inline/Block/BlockStart/End, fallback Left)
+  y **leaf padding widget-side** (port de `applyLeafPadding`:
+  `AppNode.padVals`, precedencia physical>logical>axis>all, CSS solo
+  en hojas, Yoga nunca duplica).
+- **Tipo→layout**: `row`/`column`→flexDirection, `scroll-view`→
+  `YGOverflowScroll`, sin raíz sintética, `ErrataNone`, baseline
+  Pango — el tipo porta la dirección como en Android.
+- **`G_APPLICATION_NON_UNIQUE`**: la unicidad D-Bus defería la
+  instancia de paridad a la interactiva — la decide el empaquetado.
+
+**Paridad geométrica** (`visual-parity --linux`): baseline Mareas
+web=168 / linux=180 / comunes=168 / divergentes≈100 — dominada por
+métrica Pango≠Chromium acumulada en columnas/wrap (misma clase que
+el punto de partida de Android pre-convergencia, corpus ADR-0154) y
+12 nodos solo-Linux (wrappers internos de ScrolledWindow, pendiente
+colapsar de la comparación).
+
+**Pendiente declarado**: `composition` IME (preedit no observable en
+widgets stock — exige GtkIMMulticontext propio), AT-SPI, spans→Pango
+markup, overflow:hidden real, nav-* transiciones, imágenes remotas,
+platform views, módulos ABI, uiWorklet, save/restore, flushBinary.

@@ -28,6 +28,79 @@ markup), transforms, stateStyle, animate, delegado `layout`, imágenes
 remotas, platform views, nav-* (switch instantáneo), overflow:hidden
 real, flushBinary, módulos ABI (callCommand), uiWorklet, save/restore.
 
+## Hallazgos de port (lo que se arregló y por qué)
+
+- **Ownership de widgets (crash al navegar)** — los GtkWidgets nacen
+  con floating ref: `gtk_fixed_put` la hundía y el unparent del
+  teardown de pantalla (nav-pop) soltaba la última ref → widget
+  destruido → `child.w` dangling → `GTK_IS_WIDGET failed` y muerte en
+  el siguiente re-insert. Fix: `g_object_ref_sink` al crear (el mapa
+  `nodes_` posee el widget, como el map de Views de Android) +
+  `g_object_unref` en `delete-node`/`shutdown`. 50 Gtk-CRITICAL → 0.
+- **Locale en formateo (`LC_NUMERIC`)** — `gtk_init` fija `LC_ALL` al
+  locale del usuario; en `es_ES` printf emite `1,5` → GTK descarta la
+  propiedad CSS entera (`border: 1,5px solid …` → pills sin borde) y
+  el JSON de eventos queda inválido (`{"x":1,5}`). Fix:
+  `setlocale(LC_NUMERIC,"C")` en `main` (la i18n vive en JS; el host
+  solo formatea wire) + `cssNum`/`dumpRects` con coma→punto como
+  defensa. Regla: jamás formatear números para CSS/JSON/trace con el
+  locale del usuario.
+- **`edgeOf` completo** — faltaban `Inline`/`inline`→Horizontal,
+  `Block`/`block`→Vertical, `BlockStart/End`→Top/Bottom,
+  `inlineStart/End`; y el fallback era `All` (un `paddingFoo`
+  desconocido aplicaba a los 4 edges). Alineado con Android (fallback
+  `Left`, comentario sobre writing-mode vertical → §5.4).
+- **Leaf padding widget-side** — `applyLeafPadding` de Kotlin aplica
+  el padding a la View desde el style-map, no desde Yoga (el padding
+  que llega antes de la absorción del hijo iba a Yoga y `clearPadding`
+  lo borraba → pills sin padding). Port: `AppNode.padVals` resuelve
+  con la misma precedencia (physical > logical según rtl > axis > all)
+  → CSS `padding` solo en hojas (en contenedores es puro Yoga);
+  medida y baseline suman `AppNode` pads.
+- **`G_APPLICATION_NON_UNIQUE`** — con flags default la segunda
+  instancia se defería a la primera por D-Bus y moría en silencio
+  (rompía el carril de paridad con la app interactiva abierta). La
+  unicidad la decide el `.desktop` del empaquetado, no el motor.
+- **Tipo→dirección/overflow** — el tipo de nodo porta la dirección
+  (`row`/`column`→flexDirection, `scroll-view`→YGOverflowScroll,
+  shell→viewport directo sin raíz sintética, `ErrataNone`), baseline
+  Pango para alignItems:baseline. Sin esto todo colapsaba a columnas.
+- **Medida Pango con wrap** — `PangoLayout` propio por hoja
+  (text/button) con `set_width(availW)` — port de `StaticLayout`
+  Android; `gtk_widget_measure` sin wrap media el natural y el flex
+  lo comprimía por carácter.
+- **Shorthands de padding** — `paddingInline`/`paddingBlock` expanden
+  a ambos ejes vía `edgeOf`; en hojas el widget los inseta (punto
+  anterior), en contenedores van a Yoga.
+- **Viewport inicial 0** — `notify::default-width` llegaba antes del
+  realize con ancho 0 → flex comprimido. Se lee `default-size` de la
+  ventana, no el allocated del widget.
+
+## Paridad geométrica (baseline, Mareas 390×844)
+
+`bun cli/visual-parity.mjs --url … --linux --asset elurMareas.js`
+lanza el host con `--trace` y compara `[rect]` contra web:
+
+`web=168 linux=180 comunes=168 divergentes≈100 solo-linux=12`
+
+La clase dominante es métrica de fuente Pango≠Chromium (Δw 4–22 px en
+textos) que se acumula en alturas de column y wrap distinto — mismo
+punto de partida que tuvo Android antes de la convergencia de
+métricas (corpus ADR-0154). Los 12 `solo-linux` son wrappers de
+scroll internos (`inner` del ScrolledWindow) que web no emite —
+pendiente colapsarlos del árbol de comparación.
+
+## Debug
+
+- `ELUR_DEBUG=1` — ops, estilos, attach/dispatch de eventos,
+  measure-in/out, árbol Yoga, `[press]`/`[click]`.
+- `ELUR_DEBUG_CSS=1` — CSS generado por nodo (útil para verificar
+  border/radius/padding resueltos).
+- `--trace` — `[rect] begin/end` por pasada de layout.
+- Verificación de input sin herramientas: XTest vía `libXtst`
+  (`XTestFakeMotionEvent`/`ButtonEvent`) — así se probó push/pop/
+  cards end-to-end.
+
 ## Build
 
 ```bash

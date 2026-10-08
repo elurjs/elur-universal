@@ -4,7 +4,21 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-07 (bytecode `.qjsc` en el host
+Última actualización: 2026-10-08 (host Linux GTK4 — fase 1 en
+curso: runtime QuickJS-ng + ElurBridge (flush JSON, `flushOps`
+in-process, timers GLib, `--trace` formato ElurTrace, `--rtl`,
+`--now`), aplicador DisplayOp→widgets sobre `GtkFixed`, medida Pango
+con wrap, árbol Yoga espejo de Android, EVENT_CONTRACT 4 con
+pointer/contextmenu/key/hover (ADR-0159). Hallazgos resueltos:
+crash de navegación por ownership GTK (floating ref → `ref_sink`
+en `nodes_`), locale es_ES corrompiendo CSS/JSON (`LC_NUMERIC=C`),
+`edgeOf` alineado (Inline/Block/fallback Left), leaf padding
+widget-side (port `applyLeafPadding`), `G_APPLICATION_NON_UNIQUE`
+para instancias paralelas. Carril `--linux` en `visual-parity.mjs`:
+baseline Mareas web=168/linux=180/comunes=168/divergentes≈100 —
+métrica Pango≠Chromium, misma clase que el punto de partida de
+Android pre-convergencia. Detalle en `targets/linux/README.md`).
+Anterior: 2026-10-07 (bytecode `.qjsc` en el host
 Android — ADR-0157: `gen-qjsc` (`qjsc -b -C -s -s`, gate BC 28) +
 `JS_ReadObject`/`JS_EvalFunction` en `elurBridge.cpp` + selección
 simétrica a `.hbc`; medido on-device API 35: init quickjs 72.5→43.5 ms
