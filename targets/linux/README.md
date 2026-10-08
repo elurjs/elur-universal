@@ -155,6 +155,14 @@ módulos con platform views / shared memory / hostObjects.
   replace → fade 180ms. `kind:"none"` no-op; `custom` cae a system
   (warnOnce — sin registry JS). Verificado con capturas mid-slide.
   ADR-0164.
+- **La ventana crecía en cada nav** — el shell es `ElurClip` (viewport
+  de pantallas) pero su caja solo se alimenta del sink de
+  `layoutIfDirty`, que emitía *hijos* del root y nunca el propio root:
+  el clip caía al fallback "natural del hijo" (unión ≈ 2·W con la
+  entrante a +W) → GTK agrandaba la ventana y `notify::default-width`
+  realimentaba el viewport (acumulativo). `layoutIfDirty` ahora emite
+  también el nodo raíz — verificado: push/pop ×3 con ventana 390×844
+  constante (ADR-0164 § corrección).
 
 ## Paridad geométrica (baseline, Mareas 390×844)
 

@@ -4,7 +4,12 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-08 (host Linux GTK4 — transiciones
+Última actualización: 2026-10-08 (host Linux GTK4 — fix: la ventana
+crecía en cada nav porque el sink de layoutIfDirty nunca emitía el
+root (shell) → su ElurClip no recibía la caja Yoga y medía por unión
+de hijos (~2·W con la entrante a +W); ahora el root también emite —
+ventana 390×844 estable tras push/pop ×3, ADR-0164 § corrección).
+Anterior: 2026-10-08 (host Linux GTK4 — transiciones
 nav-* (ADR-0164): entrante por tick-callback + saliente detachada como
 overlay parallax (push/pop/fade), verificado con capturas mid-slide;
 `custom` cae a system, swipe-back por gesto pendiente).

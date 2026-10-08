@@ -566,6 +566,32 @@ int layoutIfDirty(const RectSink &sink) {
   YGNodeCalculateLayout(g_root, g_vpW, g_vpH,
                         g_rtl ? YGDirectionRTL : YGDirectionLTR);
   int count = 0;
+  // La raíz (shell) también emite: es el viewport de pantallas y su
+  // widget nativo necesita la caja para recortar transiciones nav-*
+  // (ElurClip — sin box propio reportaría la unión de hijos y la
+  // ventana crecería con el off-canvas).
+  int rid =
+      static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(g_root)));
+  if (rid != 0) {
+    auto it = g_nodes.find(rid);
+    if (it != g_nodes.end()) {
+      Entry &e = it->second;
+      float x = YGNodeLayoutGetLeft(g_root);
+      float y = YGNodeLayoutGetTop(g_root);
+      float w = YGNodeLayoutGetWidth(g_root);
+      float h = YGNodeLayoutGetHeight(g_root);
+      if (!e.emitted || x != e.lastX || y != e.lastY || w != e.lastW ||
+          h != e.lastH) {
+        e.emitted = true;
+        e.lastX = x;
+        e.lastY = y;
+        e.lastW = w;
+        e.lastH = h;
+        sink(rid, x, y, w, h);
+        count++;
+      }
+    }
+  }
   emitDfs(g_root, 0, sink, count);
   return count;
 }

@@ -116,14 +116,24 @@ GtkWidget *Applicator::makeWidget(const std::string &type, AppNode &n) {
     w = gtk_switch_new();
   } else if (type == "slider") {
     w = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 100, 1);
+  } else if (type == "shell") {
+    // shell = viewport de pantallas: ElurClip reporta la caja Yoga al
+    // padre en vez de la unión de hijos — durante una nav-* la entrante
+    // queda a ±W dentro y un GtkFixed inflaría la ventana entera
+    // (natural = unión de hijos → grow). Los hijos viven en su fixed
+    // interno (n.inner); el overflow:hidden recorta el off-canvas.
+    w = elur_clip_new();
+    gtk_widget_set_overflow(w, GTK_OVERFLOW_HIDDEN);
+    GtkWidget *inner = gtk_fixed_new();
+    gtk_widget_add_css_class(inner, "elur-node");
+    elur_clip_set_child(ELUR_CLIP(w), inner);
+    n.inner = inner;
   } else {
     w = gtk_fixed_new();
-    // view/row/column/list/shell — contenedores estructurales (shell =
-    // nodo nav ADR-0011; list sin cap nativa emite hijos por path JS).
-    if (type != "view" && type != "row" && type != "column" && type != "list" &&
-        type != "shell")
+    // view/row/column/list — contenedores estructurales (list sin cap
+    // nativa emite hijos por path JS).
+    if (type != "view" && type != "row" && type != "column" && type != "list")
       warnOnce(unknownTypes_, "type", type);
-    (unknownTypes_, "type", type);
   }
   // Cromo de tema neutralizado por widget (ADR-0125 — la lección del
   // Material button): la clase .elur-node pone padding/min a 0; el
@@ -966,6 +976,8 @@ void Applicator::relayout() {
         n.layH = h;
         if (n.clip)
           elur_clip_set_box(ELUR_CLIP(n.clip), w, h);
+        if (ELUR_IS_CLIP(n.w))
+          elur_clip_set_box(ELUR_CLIP(n.w), w, h);
         if (n.absorbedBy)
           return;
         GtkWidget *parent = gtk_widget_get_parent(n.w);

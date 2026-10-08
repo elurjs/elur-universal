@@ -56,3 +56,32 @@ system (sin registry JS en el host — declarado).
 - El detached vive referenciado hasta que la nav lo consume o se
   limpia en el siguiente detach/shutdown — no se libera nunca a mano
   fuera de esos puntos.
+
+## Corrección — la ventana crecía en cada nav (bug encontrado)
+
+Con la animación activa, cada nav-* agrandaba la ventana y el tamaño se
+acumulaba (390 → 1293 → …). Causa raíz compuesta:
+
+1. Durante la transición la entrante queda a `+W` (push) dentro del
+   fixed interno del shell → la medida natural del `GtkFixed` es la
+   unión de hijos ≈ 2·W.
+2. El shell se hizo `ElurClip` para reportar su caja Yoga en vez de la
+   unión de hijos — pero `elur_clip_set_box` solo se alimenta desde el
+   sink de `layoutIfDirty`, y `emitDfs` emitía solo **hijos** del root:
+   el shell (que *es* el root Yoga) nunca recibía su caja → el clip caía
+   al fallback "medida natural del hijo" → reportaba la unión inflada.
+3. GTK agrandó la ventana para alojar la natural inflada;
+   `notify::default-width` → `setViewport(1293)` → Yoga relayout con el
+   viewport nuevo → el clip tomaba la caja agrandada → el crecimiento
+   se fijaba y se acumulaba.
+
+**Fix**: `layoutIfDirty` emite también el nodo raíz (además de sus
+hijos). El sink alimenta el box del `ElurClip` del shell y lo posiciona
+en el `GtkFixed` raíz — como cualquier otro nodo. Verificado: 3 ciclos
+push+pop con `gtk_widget_measure` instrumentado → `shell nat=390`,
+`rootFixed nat=390`, ventana 390×844 constante.
+
+La regla general: **un widget off-canvas de transición puede existir
+dentro del viewport del shell, pero nunca puede contribuir a la medida
+natural que ve la ventana** — eso exige que el contenedor que lo aloja
+(ElurClip) tenga su caja alimentada.

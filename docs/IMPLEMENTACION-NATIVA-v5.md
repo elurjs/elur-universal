@@ -375,6 +375,12 @@ Transiciones nav-* (ADR-0164): sin WAAPI, la entrante se mueve por
 overlay (push debajo →-30%, pop encima →+100%, replace fade 180ms) —
 la lectura iOS del push/pop ya es la misma que web; `custom` sin
 registry JS cae a system. Verificado con capturas mid-slide vía XTest.
+El shell es `ElurClip` (viewport que reporta su caja Yoga); un bug de
+crecimiento de ventana en cada nav expuso que `layoutIfDirty` emitía
+hijos del root pero nunca el propio root → el clip caía al fallback
+"natural del hijo" (unión inflada con la entrante a +W) → GTK agrandaba
+la ventana y `notify::default-width` realimentaba el viewport. El sink
+ahora emite también el root: ventana 390×844 estable tras push/pop ×3.
 
 **Pendiente declarado**: `composition` IME (preedit no observable en
 widgets stock — exige GtkIMMulticontext propio), AT-SPI, spans→Pango
