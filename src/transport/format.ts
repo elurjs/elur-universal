@@ -181,7 +181,9 @@ export interface NativeListItem {
     fields: Record<string, unknown>;
 }
 
-/** Phase 1: system/none. custom reservado para Capa 6 (ADR-0013, Phase 1.5). */
+/** Phase 1: system/none. custom = registry web hoy; el descriptor
+ * declarativo multiplataforma es ADR-0165 (propuesta pendiente — en
+ * nativo custom cae a system y el carril binario no lleva `name`). */
 export type TransitionSpec =
     | { kind: "system" }
     | { kind: "none" }
