@@ -4,7 +4,11 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-08 (host Linux GTK4 — fontScale +
+Última actualización: 2026-10-08 (host Linux GTK4 — `text-input`
+medido por contenido (off-UI layout + padding, espejo EditText) en
+vez de la caja natural de GtkEntry: home divergentes 13→6; residuo
+= grid px Yoga compartido con Android).
+Anterior: 2026-10-08 (host Linux GTK4 — fontScale +
 `--matrix`: semántica sp de Android con fuente `ELUR_FONT_SCALE` >
 GSettings `text-scaling-factor` (watch = `onConfigurationChanged`,
 reapply de declarado + re-medida de hojas) — ADR-0162; `--linux

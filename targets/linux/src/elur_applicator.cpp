@@ -986,32 +986,17 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
 }
 
 // Medida de texto por Pango — port de StaticLayout (ElurRenderer.kt):
-// layout propio con font/attrs resueltos del label real, wrap a availW;
-// desiredW = ancho de la línea más larga ya envuelta; height-for-width.
-// lineHeight unitless (ADR-0140): lineCount × lh × fontSize.
-static void measureLabel(AppNode &n, GtkLabel *lbl, float w, int wMode, float h,
-                         int hMode, float &ow, float &oh) {
-  if (n.type == "text" && gtk_label_get_text(lbl)[0] == '\0') {
-    // Texto vacío: CSS no genera line-box → 0x0 (ADR-0154).
-    ow = oh = 0;
-    return;
-  }
-  PangoLayout *real = gtk_label_get_layout(lbl);
-  if (!real) {
-    // Fuerza creación del layout interno del label.
-    int m = 0, nt = 0;
-    gtk_widget_measure(GTK_WIDGET(lbl), GTK_ORIENTATION_HORIZONTAL, -1, &m, &nt,
-                       nullptr, nullptr);
-    real = gtk_label_get_layout(lbl);
-  }
-  if (!real) {
-    ow = oh = 0;
-    return;
-  }
+// layout propio con font/attrs resueltos del widget real, wrap a
+// availW; desiredW = ancho de la línea más larga ya envuelta;
+// height-for-width. lineHeight unitless (ADR-0140): lineCount × lh ×
+// fontSize.
+static void measureTextLayout(AppNode &n, PangoLayout *real, const char *txt,
+                              float w, int wMode, float h, int hMode, float &ow,
+                              float &oh) {
   if (!n.meas)
     n.meas = pango_layout_new(pango_layout_get_context(real));
   PangoLayout *pl = n.meas;
-  pango_layout_set_text(pl, gtk_label_get_text(lbl), -1);
+  pango_layout_set_text(pl, txt, -1);
   pango_layout_set_font_description(pl,
                                     pango_layout_get_font_description(real));
   pango_layout_set_attributes(pl, pango_layout_get_attributes(real));
@@ -1032,6 +1017,60 @@ static void measureLabel(AppNode &n, GtkLabel *lbl, float w, int wMode, float h,
   oh = (hMode == 1) ? h : (hMode == 2 && fh > h) ? h : fh;
   // Padding host-side (Yoga lo salta en hojas con measureFunc): la
   // hoja mide contenido + padding, igual que el padW/padH de Android.
+  ow += n.padL + n.padR;
+  oh += n.padT + n.padB;
+}
+
+static void measureLabel(AppNode &n, GtkLabel *lbl, float w, int wMode, float h,
+                         int hMode, float &ow, float &oh) {
+  if (n.type == "text" && gtk_label_get_text(lbl)[0] == '\0') {
+    // Texto vacío: CSS no genera line-box → 0x0 (ADR-0154).
+    ow = oh = 0;
+    return;
+  }
+  PangoLayout *real = gtk_label_get_layout(lbl);
+  if (!real) {
+    // Fuerza creación del layout interno del label.
+    int m = 0, nt = 0;
+    gtk_widget_measure(GTK_WIDGET(lbl), GTK_ORIENTATION_HORIZONTAL, -1, &m, &nt,
+                       nullptr, nullptr);
+    real = gtk_label_get_layout(lbl);
+  }
+  if (!real) {
+    ow = oh = 0;
+    return;
+  }
+  measureTextLayout(n, real, gtk_label_get_text(lbl), w, wMode, h, hMode, ow,
+                    oh);
+}
+
+// text-input: misma medida de contenido que EditText (layout off-UI +
+// padding declarado) — no la caja natural de GtkEntry. Vacío conserva
+// caja de una línea (a diferencia de `text` → 0x0): el hint/cursor
+// tienen altura real. create_pango_layout da el contexto del widget
+// con la fuente ya resuelta por CSS (fontScale incluido); GTK4 no
+// expone gtk_entry_get_layout (era GTK3).
+static void measureEntry(AppNode &n, GtkEntry *e, float w, int wMode, float h,
+                         int hMode, float &ow, float &oh) {
+  const char *txt = gtk_editable_get_text(GTK_EDITABLE(e));
+  PangoLayout *pl =
+      gtk_widget_create_pango_layout(GTK_WIDGET(e), txt[0] ? txt : " ");
+  if (!pl) {
+    ow = oh = 0;
+    return;
+  }
+  pango_layout_set_wrap(pl, PANGO_WRAP_WORD_CHAR);
+  pango_layout_set_width(pl, (wMode == 0) ? -1 : (int)w * PANGO_SCALE);
+  int pw = 0, ph = 0;
+  pango_layout_get_pixel_size(pl, &pw, &ph);
+  g_object_unref(pl);
+  ow = (wMode == 1) ? w : (float)pw;
+  if (wMode == 2 && ow > w)
+    ow = w;
+  float fh = (float)ph;
+  if (n.lineHeight > 0 && n.fontSizePx > 0)
+    fh = n.lineHeight * n.fontSizePx * g_app.fontScale_;
+  oh = (hMode == 1) ? h : (hMode == 2 && fh > h) ? h : fh;
   ow += n.padL + n.padR;
   oh += n.padT + n.padB;
 }
@@ -1131,6 +1170,8 @@ void Applicator::init(GtkWidget *rootFixed, HostCallbacks cb) {
                 id, n.type.c_str(), w, wMode, h, hMode);
     if (lbl) {
       measureLabel(n, lbl, w, wMode, h, hMode, ow, oh);
+    } else if (n.type == "text-input") {
+      measureEntry(n, GTK_ENTRY(wgt), w, wMode, h, hMode, ow, oh);
     } else {
       int min = 0, nat = 0;
       if (wMode == 1) {

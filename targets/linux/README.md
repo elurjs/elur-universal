@@ -135,7 +135,7 @@ módulos con platform views / shared memory / hostObjects.
 `bun cli/visual-parity.mjs --url … --linux --asset elurMareas.js`
 lanza el host con `--trace` y compara `[rect]` contra web:
 
-`web=168 linux=168 comunes=168 divergentes=13 solo-linux=0`
+`web=168 linux=168 comunes=168 divergentes=6 solo-linux=0`
 (baseline pre-fuentes: ≈100/102)
 
 Cadena de fixes medidos:
@@ -149,13 +149,19 @@ Cadena de fixes medidos:
    `lineCount×lineHeight×fontSize` (ADR-0140, idéntica a Android)
    nunca aplicaba y los textos medían altura natural Pango.
    `divergentes 72→13`.
+4. **`text-input` medido por contenido** — GtkEntry reportaba su
+   caja natural; ahora `gtk_widget_create_pango_layout` mide el
+   texto + padding declarado (espejo del off-UI layout de EditText;
+   vacío conserva caja de una línea a diferencia de `text`→0×0).
+   `divergentes 13→6`.
 
-Residuo declarado (~13): grid de px de Yoga — `PointScaleFactor`
+Residuo declarado (6): grid de px de Yoga — `PointScaleFactor`
 default 1.0 (Android igual) ceil-ea medidas de hoja al entero
-(14.4→15/16) mientras contenedores floor-ean (14.4→14) — hijos
-más altos que el padre en strips mono (ids 45-49/175, Δh≈1.6);
-`text-input` mide altura natural de `GtkEntry` (Δh≈3); el resto es
-acumulación en columnas (Δh≤2.8).
+(14.4→15/16) mientras contenedores floor-ean (14.4→14) — textos
+mono en filas (ids 45-49/175, Δh≈1.6-1.8). Cerrarlo exigiría
+apagar el pixel-grid de Yoga (rompería contrato compartido con
+Android) o redondear medidas en el host (doble redondeo) — ambas
+rechazadas; queda como divergencia Yoga↔CSS estructural.
 
 **`--screens`**: `--screens /,/ajustes,/puerto/a-coruna` recoge cada
 ruta por deeplink (`--deeplink <scheme>://app<ruta>` — el scheme se lee

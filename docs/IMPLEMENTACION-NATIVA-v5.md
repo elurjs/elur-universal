@@ -324,16 +324,17 @@ target):
   instancia de paridad a la interactiva — la decide el empaquetado.
 
 **Paridad geométrica** (`visual-parity --linux`): Mareas
-web=168 / linux=168 / comunes=168 / divergentes=13 / solo-linux=0
+web=168 / linux=168 / comunes=168 / divergentes=6 / solo-linux=0
 (baseline pre-fuentes ≈100). Cadena medida: fuentes declarativas
 (Δw 16–52px→≤4.4px) → `display:none` fuera del `--trace` (igualando
 el filtro `cs.display` del colector web; 12 nodos fantasma→0) →
 `fontSizePx` inalcanzable por la rama `VISUAL` (la fórmula
-lineCount×lh×fs ADR-0140 nunca aplicaba → 72→13). Residuo
-declarado: grid de px de Yoga (ceil de medidas de hoja al entero,
-mismo default 1.0 que Android — hijos más altos que el padre en
-strips, Δh≈1.6) + medida natural de `GtkEntry` (Δh≈3) + acumulación
-en columnas.
+lineCount×lh×fs ADR-0140 nunca aplicaba → 72→13) → `text-input`
+medido por contenido (off-UI `gtk_widget_create_pango_layout` +
+padding, espejo EditText — no la caja natural de GtkEntry → 13→6).
+Residuo declarado: grid de px de Yoga (ceil de medidas de hoja al
+entero, mismo `PointScaleFactor=1.0` default que Android — textos
+mono en filas, Δh≈1.6-1.8); estructural Yoga↔CSS, compartido.
 
 **`--deeplink` + carril `--screens`** (ADR-0161): el host acepta
 `--deeplink <uri>` — extrae `path?query` (`elur://app/ajustes` →
