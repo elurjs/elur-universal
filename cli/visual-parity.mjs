@@ -415,10 +415,13 @@ function compareRects(web, droid) {
             rows.push(`  id=${id} ${e.type || "-"} (p:${e.parent}→${a.parent}) web=[${e.rect}] android=[${a.rect.map((v) => v.toFixed(1))}] Δl=${dl.toFixed(1)} Δt=${dt.toFixed(1)} Δw=${dw.toFixed(1)} Δh=${dh.toFixed(1)}`);
         }
     }
-    for (const id of Object.keys(droid)) if (!web[id]) missingWeb++;
+    const missingWebIds = [];
+    for (const id of Object.keys(droid)) {
+        if (!web[id]) { missingWeb++; missingWebIds.push(id); }
+    }
     return {
         divergent, missingAndroid, missingWeb, skippedParent, envDelta,
-        vpDeltaH, rows,
+        vpDeltaH, rows, missingWebIds,
         web: Object.keys(web).length, android: Object.keys(droid).length,
     };
 }
@@ -591,6 +594,8 @@ for (const screen of screenList) {
         `padre-distinto=${r.skippedParent} viewportΔ=${r.vpDeltaH.toFixed(1)} ` +
         `flex-fill=${r.envDelta} solo-web=${r.missingAndroid} ` +
         `solo-${otherName}=${r.missingWeb} tol=±${tol} texto(w)=±${textWTol}`);
+    if (r.missingWebIds.length)
+        console.log(`  [solo-${otherName}] ids: ${r.missingWebIds.join(",")}`);
     for (const row of r.rows) console.log(row);
     totalFail += r.divergent;
 }

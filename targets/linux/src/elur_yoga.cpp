@@ -339,8 +339,11 @@ void init() {
   // Paridad con Android (ADR-0110): errata None explícita — Yoga 3.2 es
   // W3C-conforme por defecto; fijarlo blinda el contrato ante upstream.
   YGConfigSetErrata(g_config, YGErrataNone);
-  // Rects al grid de px (PointScaleFactor=1 equivale a density=1).
-  YGConfigSetPointScaleFactor(g_config, 1.0f);
+  // PointScaleFactor: default 1.0 igual que Android (que tampoco lo
+  // fija — el grid es en unidades lógicas, la density se divide en la
+  // frontera). Yoga ceil-ea medidas de hoja al grid (14.4→15/16
+  // mientras la fila floor-ea a 14) — divergencia Yoga↔CSS compartida
+  // con Android, no específica de Linux.
 }
 
 void shutdown() {
@@ -587,6 +590,11 @@ void dumpRects(FILE *out) {
     uint32_t n = YGNodeGetChildCount(yg);
     for (uint32_t i = 0; i < n; i++) {
       YGNodeRef child = YGNodeGetChild(yg, i);
+      // display:none no genera caja — el colector web filtra los suyos
+      // (cs.display==="none" → skip); misma semántica para que el
+      // árbol de comparación no cuente nodos fantasma.
+      if (YGNodeStyleGetDisplay(child) == YGDisplayNone)
+        continue;
       int id =
           static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(child)));
       if (id) {

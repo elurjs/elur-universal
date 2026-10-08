@@ -135,18 +135,26 @@ módulos con platform views / shared memory / hostObjects.
 `bun cli/visual-parity.mjs --url … --linux --asset elurMareas.js`
 lanza el host con `--trace` y compara `[rect]` contra web:
 
-`web=168 linux=180 comunes=168 divergentes=72 solo-linux=12`
-(baseline pre-fuentes: ≈100/102 — las fuentes declarativas bajaron
-Δw de textos de 16–52px a ≤4.4px)
+`web=168 linux=168 comunes=168 divergentes=13 solo-linux=0`
+(baseline pre-fuentes: ≈100/102)
 
-La clase residual dominante es **altura de línea**: Δh≈1.2px por
-texto (`lineCount × lineHeight × fontSize` — misma fórmula exacta
-que Android, ADR-0140) que se acumula en columnas largas (Δh hasta
-≈28px en el contenido scrolleado, Δt hasta ≈23px al final). Es el
-mismo residual nativo↔web que carga Android — la divergencia no es
-Linux-específica. Los 12 `solo-linux` son wrappers de scroll
-internos (`inner` del ScrolledWindow) que web no emite — pendiente
-colapsarlos del árbol de comparación.
+Cadena de fixes medidos:
+1. **Fuentes declarativas** (Δw textos 16–52px → ≤4.4px).
+2. **`display:none` fuera del `--trace`** — el colector web filtra
+   `cs.display==="none"`; `dumpRects` ahora salta nodos
+   `YGDisplayNone` (12 nodos fantasma → `solo-linux=0`, árbol 1:1).
+3. **`fontSizePx` inalcanzable** — `fontSize` está en `VISUAL` y la
+   rama `else if (key=="fontSize")` nunca se ejecutaba → la fórmula
+   `lineCount×lineHeight×fontSize` (ADR-0140, idéntica a Android)
+   nunca aplicaba y los textos medían altura natural Pango.
+   `divergentes 72→13`.
+
+Residuo declarado (~13): grid de px de Yoga — `PointScaleFactor`
+default 1.0 (Android igual) ceil-ea medidas de hoja al entero
+(14.4→15/16) mientras contenedores floor-ean (14.4→14) — hijos
+más altos que el padre en strips mono (ids 45-49/175, Δh≈1.6);
+`text-input` mide altura natural de `GtkEntry` (Δh≈3); el resto es
+acumulación en columnas (Δh≤2.8).
 
 ## Debug
 

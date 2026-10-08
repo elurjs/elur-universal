@@ -9,9 +9,11 @@ declarativas: `fonts[]` de app+paquetes → `generated/fonts/` +
 `fonts.json` → `FcConfigAppFontAddFile` + mapa declarada→real en el
 host (fontconfig ignora alias runtime — probado); fix de parseo
 `strtod` bajo `es_ES` que tragaba comas ajenas → `g_ascii_strtod`/
-`g_ascii_dtostr` en todo el wire. Paridad web↔linux:
-divergentes ≈100→72, Δw de textos 16–52px→≤4.4px; residual =
-line-height compartido con Android, ADR-0140).
+`g_ascii_dtostr` en todo el wire. Paridad web↔linux Mareas:
+divergentes ≈100→13, solo-linux 12→0 — display:none fuera del
+--trace (filtro cs.display del colector), fontSizePx inalcanzable
+por rama VISUAL (fórmula lh×fs nunca aplicaba), residuo = grid px
+de Yoga compartido con Android).
 Anterior: 2026-10-08 (host Linux GTK4 — módulos ABI v7
 vivos: `callCommand`/`cancelCommand` en el bridge, registry con ctl
 reservado (handshake/epoch/subscribe/release-all) y

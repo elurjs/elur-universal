@@ -646,6 +646,11 @@ void Applicator::applyStyle(int id, const std::string &key, bool isNum,
     if (isNum) {
       char b[40];
       n.visual[key] = cssNum(num, b);
+      // fontSize también alimenta la medida (lineCount×lh×fs,
+      // ADR-0140) — la rama else-if no se alcanza: fontSize está en
+      // VISUAL para el CSS font-size.
+      if (key == "fontSize")
+        n.fontSizePx = (float)num;
     } else if (!str.empty()) {
       n.visual[key] = str;
     } else {

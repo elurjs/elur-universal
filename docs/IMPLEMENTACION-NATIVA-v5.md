@@ -324,14 +324,16 @@ target):
   instancia de paridad a la interactiva — la decide el empaquetado.
 
 **Paridad geométrica** (`visual-parity --linux`): Mareas
-web=168 / linux=180 / comunes=168 / divergentes=72 (baseline
-pre-fuentes ≈100 — las fuentes declarativas bajaron Δw de textos de
-16–52px a ≤4.4px). La clase residual dominante es altura de línea:
-`lineCount × lineHeight × fontSize` (misma fórmula que Android,
-ADR-0140) acumula ~1.2px/línea en columnas largas — residual
-nativo↔web compartido, no específico de Linux. 12 nodos solo-Linux
-(wrappers internos de ScrolledWindow, pendiente colapsar de la
-comparación).
+web=168 / linux=168 / comunes=168 / divergentes=13 / solo-linux=0
+(baseline pre-fuentes ≈100). Cadena medida: fuentes declarativas
+(Δw 16–52px→≤4.4px) → `display:none` fuera del `--trace` (igualando
+el filtro `cs.display` del colector web; 12 nodos fantasma→0) →
+`fontSizePx` inalcanzable por la rama `VISUAL` (la fórmula
+lineCount×lh×fs ADR-0140 nunca aplicaba → 72→13). Residuo
+declarado: grid de px de Yoga (ceil de medidas de hoja al entero,
+mismo default 1.0 que Android — hijos más altos que el padre en
+strips, Δh≈1.6) + medida natural de `GtkEntry` (Δh≈3) + acumulación
+en columnas.
 
 **Pendiente declarado**: `composition` IME (preedit no observable en
 widgets stock — exige GtkIMMulticontext propio), AT-SPI, spans→Pango
