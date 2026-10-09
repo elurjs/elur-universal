@@ -4,11 +4,16 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-08 (host Linux GTK4 — fix: la ventana
-crecía en cada nav porque el sink de layoutIfDirty nunca emitía el
-root (shell) → su ElurClip no recibía la caja Yoga y medía por unión
-de hijos (~2·W con la entrante a +W); ahora el root también emite —
-ventana 390×844 estable tras push/pop ×3, ADR-0164 § corrección).
+Última actualización: 2026-10-08 (host Linux GTK4 — dos fixes nav-*:
+(1) la ventana crecía en cada nav porque el sink de layoutIfDirty nunca
+emitía el root (shell) → su ElurClip no recibía la caja Yoga y medía
+por unión de hijos (~2·W con la entrante a +W); ahora el root también
+emite — ventana 390×844 estable; (2) flash/stall al inicio del push —
+relayout del mismo batch re-ponía la posición Yoga final a la entrante;
+`navAnimating_` la exime del gtk_fixed_move hasta que el tick termina
+— curva monotónica 390→0 verificada. ADR-0164 § correcciones.
+ADR-0165 propone transiciones declarativas multiplataforma
+(descriptor DOM-free por nombre — pendiente).
 Anterior: 2026-10-08 (host Linux GTK4 — transiciones
 nav-* (ADR-0164): entrante por tick-callback + saliente detachada como
 overlay parallax (push/pop/fade), verificado con capturas mid-slide;

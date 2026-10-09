@@ -155,6 +155,14 @@ módulos con platform views / shared memory / hostObjects.
   replace → fade 180ms. `kind:"none"` no-op; `custom` cae a system
   (warnOnce — sin registry JS). Verificado con capturas mid-slide.
   ADR-0164.
+- **Flash/stall al inicio de una nav** — `nav-*` posiciona la entrante
+  a `±W` durante el batch, pero `relayout()` corre al final del mismo
+  flush y re-emitía su caja Yoga final: flash de la pantalla destino
+  ~60ms + salto al inicio del slide. `navAnimating_` marca los widgets
+  en transición y el sink omite su `gtk_fixed_move` (size_request sí);
+  `navAnimFree` los libera al terminar. Latencia residual hasta el
+  primer tick = coste del batch (medidas Pango + posiciones), igual
+  que el montaje DOM previo a WAAPI en web.
 - **La ventana crecía en cada nav** — el shell es `ElurClip` (viewport
   de pantallas) pero su caja solo se alimenta del sink de
   `layoutIfDirty`, que emitía *hijos* del root y nunca el propio root:

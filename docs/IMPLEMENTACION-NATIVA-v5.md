@@ -381,6 +381,12 @@ hijos del root pero nunca el propio root → el clip caía al fallback
 "natural del hijo" (unión inflada con la entrante a +W) → GTK agrandaba
 la ventana y `notify::default-width` realimentaba el viewport. El sink
 ahora emite también el root: ventana 390×844 estable tras push/pop ×3.
+Además la entrante queda eximida del `gtk_fixed_move` del relayout
+mientras dura la animación (`navAnimating_`) — antes el relayout del
+mismo batch le re-ponía la posición Yoga final (flash + salto al
+inicio del slide). Transiciones declarativas por nombre
+(`registerTransition(name, def)` DOM-free) quedan propuestas en
+ADR-0165 — pendiente.
 
 **Pendiente declarado**: `composition` IME (preedit no observable en
 widgets stock — exige GtkIMMulticontext propio), AT-SPI, spans→Pango
