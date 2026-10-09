@@ -12,12 +12,14 @@
 // `button` absorbe sus hijos como label (paridad con Android).
 #pragma once
 
+#include "elur_modules.h"
 #include <functional>
 #include <gtk/gtk.h>
 #include <quickjs.h>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace elur {
 
@@ -67,6 +69,18 @@ struct AppNode {
   bool imEndArmed = false;
   bool imHasPending = false;
   std::string imPending;
+  // ADR-0147 — `spans`: rangos inline {start,end,style,href} ya
+  // parseados (offsets UTF-16 sobre el texto RENDERIZADO). La
+  // materialización corre en updateText y en la prop spans: attrs
+  // Pango por rango + spanLinks para el hit-test de href.
+  struct SpanLink {
+    int bstart = 0, bend = 0; // bytes UTF-8 sobre gtk_label_get_text
+    std::string url;
+  };
+  modules::Json spans; // Json::Arr — vacío/Null = sin spans activos
+  std::vector<SpanLink> spanLinks;
+  bool spanGesture = false; // GtkGestureClick de href ya instalado
+  bool spanMotion = false;  // EventControllerMotion de cursor-link
 };
 
 // Callbacks que el host registra (call into JS).
@@ -98,6 +112,13 @@ public:
   // la posición Yoga (rompería el slide — flash + salto). navAnimFree
   // los libera al terminar el tick; ya quedan en su posición final.
   std::unordered_set<GtkWidget *> navAnimating_;
+
+  // Handler interno por nombre (__elur_span_href y cía) — no es un
+  // evento attachado: el JS-side lo registra en handlers por clave.
+  void callHandlerStr(const char *name, const char *value) {
+    if (cb_.callHandlerStr)
+      cb_.callHandlerStr(name, value);
+  }
 
 private:
   GtkWidget *rootFixed_ = nullptr;

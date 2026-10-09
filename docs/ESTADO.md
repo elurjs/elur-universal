@@ -11,10 +11,14 @@ traga) → evento `composition` con fases reales + `input` con
 preedit-end→commit, `end` diferido por idle para que el commit lo gane
 con el texto real y el pendiente drene tras ambos commits; verificado
 end-to-end XTest con examples/imecomp (dead_acute+e → é + PROG
-diferido). Bug transversal corregido: apps documento (sin router)
-montaban la raíz huérfana — `embedded.ts` ahora emite el
-`insert-child {parentId:0}` del root documental, mismo sentinel que el
-shell routed).
+diferido). `spans` ADR-0147 implementados como PangoAttrList
+(ADR-0167): rangos UTF-16→bytes clampeados, gdk_rgba_parse para
+colores, fontSize/letterSpacing × fontScale_, href por gesture +
+hit-test `pango_layout_xy_to_index` → `__elur_span_href`, y la medida
+hereda los attrs del layout real del label. Bug transversal corregido:
+apps documento (sin router) montaban la raíz huérfana — `embedded.ts`
+ahora emite el `insert-child {parentId:0}` del root documental, mismo
+sentinel que el shell routed).
 Anterior: 2026-10-08 (host Linux GTK4 — dos fixes nav-*:
 (1) la ventana crecía en cada nav porque el sink de layoutIfDirty nunca
 emitía el root (shell) → su ElurClip no recibía la caja Yoga y medía

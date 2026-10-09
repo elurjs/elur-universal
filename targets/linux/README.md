@@ -57,9 +57,18 @@ mismas teclas en capture-phase sin tragarlas — fases reales
 de escrituras `value` durante composición (última gana, aplica post-`end`
 por idle para quedar sobre el commit del IM interno).
 
+Los `spans` (ADR-0147) están implementados como `PangoAttrList` sobre el
+label (ADR-0167): rangos UTF-16→bytes con clamp al texto vigente,
+`color`/`backgroundColor` por `gdk_rgba_parse`, `fontSize`/`letterSpacing`
+× `fontScale_`, y `href` por `GtkGestureClick` + hit-test
+`pango_layout_xy_to_index` → `__elur_span_href` (paridad ClickableSpan de
+Android; cursor pointer solo sobre el rango del link). La medida hereda
+los attrs del layout real del label — un span con fontSize mayor agranda
+la línea igual que en Android.
+
 Pendiente declarado (warn-once en runtime, nunca silencio):
-select/action a11y, semantics→AT-SPI, spans (Pango
-markup), transforms, stateStyle, animate, delegado `layout`, imágenes
+select/action a11y, semantics→AT-SPI, transforms, stateStyle, animate,
+delegado `layout`, imágenes
 remotas, platform views, clip a border-radius (el clip de
 `overflow:hidden` es rectangular — ADR-0163), easing exacto
 `cubic-bezier(.32,.72,0,1)` (la aproximación cúbica difiere ~5%),

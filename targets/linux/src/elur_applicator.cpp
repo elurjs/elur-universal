@@ -665,15 +665,254 @@ void Applicator::detachEvent(int id, const std::string &event) {
   // que desconectar, sin guardar handler ids).
 }
 
+// ── Spans (ADR-0147) — rangos inline sobre nodos `text` ────────────
+// Espejo de applySpans/ClickableSpan de Android: el host guarda los
+// rangos parseados (n.spans) y re-materializa el PangoAttrList en cada
+// update-text/prop — el texto puede venir de un binding más corto que
+// los rangos declarados (clamp igual que spanTree). La medida hereda
+// los attrs vía pango_layout_get_attributes del layout real.
+
+// Offset UTF-16 → byte UTF-8. Los spans llegan en unidades UTF-16
+// (semántica JS del contrato); PangoAttrList indexa bytes.
+static long utf16ToByte(const char *utf8, long u16off) {
+  long u16 = 0;
+  const char *p = utf8;
+  while (*p && u16 < u16off) {
+    gunichar c = g_utf8_get_char(p);
+    u16 += (c > 0xFFFF) ? 2 : 1;
+    p = g_utf8_next_char(p);
+  }
+  return p - utf8;
+}
+
+static void spanColor(PangoAttrList *al, long bs, long be,
+                      const modules::Json &v, bool bg) {
+  if (v.kind != modules::Json::Str)
+    return;
+  GdkRGBA rgba;
+  if (!gdk_rgba_parse(&rgba, v.str.c_str()))
+    return;
+  guint16 r = (guint16)(rgba.red * 65535 + 0.5);
+  guint16 g = (guint16)(rgba.green * 65535 + 0.5);
+  guint16 b = (guint16)(rgba.blue * 65535 + 0.5);
+  PangoAttribute *a = bg ? pango_attr_background_new(r, g, b)
+                         : pango_attr_foreground_new(r, g, b);
+  a->start_index = bs;
+  a->end_index = be;
+  pango_attr_list_insert(al, a);
+  if (rgba.alpha < 1.0) {
+    a = bg ? pango_attr_background_alpha_new((guint16)(rgba.alpha * 65535))
+           : pango_attr_foreground_alpha_new((guint16)(rgba.alpha * 65535));
+    a->start_index = bs;
+    a->end_index = be;
+    pango_attr_list_insert(al, a);
+  }
+}
+
+// px con unidad opcional ("12", "12px", número) → -1 si no parsea.
+static double spanPx(const modules::Json &v) {
+  if (v.kind == modules::Json::Num)
+    return v.num;
+  if (v.kind == modules::Json::Str) {
+    std::string s = v.str;
+    if (s.size() > 2 && s.compare(s.size() - 2, 2, "px") == 0)
+      s.resize(s.size() - 2);
+    char *end = nullptr;
+    double d = strtod(s.c_str(), &end);
+    if (end && *end == 0)
+      return d;
+  }
+  return -1;
+}
+
+static void spanStyleAttrs(PangoAttrList *al, long bs, long be,
+                           const modules::Json &style) {
+  auto put = [&al, bs, be](PangoAttribute *a) {
+    if (!a)
+      return;
+    a->start_index = bs;
+    a->end_index = be;
+    pango_attr_list_insert(al, a);
+  };
+  if (const modules::Json *c = style.get("color"))
+    spanColor(al, bs, be, *c, false);
+  if (const modules::Json *c = style.get("backgroundColor"))
+    spanColor(al, bs, be, *c, true);
+  if (const modules::Json *fs = style.get("fontSize")) {
+    double px = spanPx(*fs);
+    if (px > 0)
+      put(pango_attr_size_new_absolute(
+          (int)(px * g_app.fontScale_ * PANGO_SCALE)));
+  }
+  if (const modules::Json *fw = style.get("fontWeight")) {
+    int w = 0;
+    if (fw->kind == modules::Json::Num)
+      w = (int)fw->num;
+    else if (fw->kind == modules::Json::Str)
+      w = fw->str == "bold" ? 700 : fw->str == "normal" ? 400 : 0;
+    if (w > 0)
+      put(pango_attr_weight_new((PangoWeight)(w < 100    ? 100
+                                              : w > 1000 ? 1000
+                                                         : w)));
+  }
+  if (const modules::Json *ff = style.get("fontFamily")) {
+    if (ff->kind == modules::Json::Str && !ff->str.empty())
+      put(pango_attr_family_new(ff->str.c_str()));
+  }
+  if (const modules::Json *fi = style.get("fontStyle")) {
+    if (fi->kind == modules::Json::Str)
+      put(pango_attr_style_new(fi->str == "italic"    ? PANGO_STYLE_ITALIC
+                               : fi->str == "oblique" ? PANGO_STYLE_OBLIQUE
+                                                      : PANGO_STYLE_NORMAL));
+  }
+  if (const modules::Json *td = style.get("textDecoration")) {
+    if (td->kind == modules::Json::Str) {
+      if (td->str == "underline")
+        put(pango_attr_underline_new(PANGO_UNDERLINE_SINGLE));
+      else if (td->str == "line-through")
+        put(pango_attr_strikethrough_new(TRUE));
+    }
+  }
+  if (const modules::Json *ls = style.get("letterSpacing")) {
+    double px = spanPx(*ls);
+    if (px > 0)
+      put(pango_attr_letter_spacing_new(
+          (int)(px * g_app.fontScale_ * PANGO_SCALE)));
+  }
+}
+
+// Hit-test del click/motion sobre un link span: coords de widget →
+// índice de byte del layout del label → ¿dentro de un spanLink?
+static AppNode::SpanLink *spanLinkAt(AppNode &n, double x, double y) {
+  if (n.spanLinks.empty() || !GTK_IS_LABEL(n.w))
+    return nullptr;
+  GtkLabel *lbl = GTK_LABEL(n.w);
+  PangoLayout *pl = gtk_label_get_layout(lbl);
+  if (!pl)
+    return nullptr;
+  int lx = 0, ly = 0;
+  gtk_label_get_layout_offsets(lbl, &lx, &ly);
+  int index = 0, trailing = 0;
+  if (!pango_layout_xy_to_index(pl, (int)((x - lx) * PANGO_SCALE),
+                                (int)((y - ly) * PANGO_SCALE), &index,
+                                &trailing))
+    return nullptr;
+  index += trailing;
+  for (auto &L : n.spanLinks) {
+    if (index >= L.bstart && index < L.bend)
+      return &L;
+  }
+  return nullptr;
+}
+
+static void onSpanClick(GtkGestureClick *g, int, double x, double y,
+                        gpointer ud) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(ud));
+  if (it == g_app.nodes_.end())
+    return;
+  if (getenv("ELUR_DEBUG"))
+    g_warning("[span-click] id=%d x=%.0f y=%.0f links=%d", it->second.id, x, y,
+              (int)it->second.spanLinks.size());
+  AppNode::SpanLink *L = spanLinkAt(it->second, x, y);
+  if (!L)
+    return;
+  // ADR-0133/0147: navegación por handler interno — el split
+  // interna(router)/externa(openUrl) vive en JS igual que Android.
+  g_app.callHandlerStr("__elur_span_href", L->url.c_str());
+  gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+}
+
+static void onSpanMotion(GtkEventControllerMotion *, double x, double y,
+                         gpointer ud) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(ud));
+  if (it == g_app.nodes_.end())
+    return;
+  bool over = spanLinkAt(it->second, x, y) != nullptr;
+  gtk_widget_set_cursor_from_name(it->second.w, over ? "pointer" : "default");
+}
+
+static void onSpanMotionLeave(GtkEventControllerMotion *, gpointer ud) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(ud));
+  if (it != g_app.nodes_.end())
+    gtk_widget_set_cursor_from_name(it->second.w, "default");
+}
+
+// Re-materializa attrs + links sobre el texto RENDERIZADO actual.
+// Llamar tras gtk_label_set_text y tras cambiar n.spans.
+static void materializeSpans(AppNode &n) {
+  if (!GTK_IS_LABEL(n.w))
+    return;
+  n.spanLinks.clear();
+  if (n.spans.kind != modules::Json::Arr || n.spans.arr.empty()) {
+    gtk_label_set_attributes(GTK_LABEL(n.w), nullptr);
+    return;
+  }
+  const char *txt = gtk_label_get_text(GTK_LABEL(n.w));
+  long u16len = 0;
+  {
+    // largo del texto en unidades UTF-16 para clampear rangos
+    gunichar2 *u = g_utf8_to_utf16(txt, -1, nullptr, &u16len, nullptr);
+    g_free(u);
+  }
+  PangoAttrList *al = pango_attr_list_new();
+  for (const modules::Json &s : n.spans.arr) {
+    const modules::Json *js = s.get("start"), *je = s.get("end");
+    if (s.kind != modules::Json::Obj || !js || !je ||
+        js->kind != modules::Json::Num || je->kind != modules::Json::Num)
+      continue;
+    long st = (long)js->num, en = (long)je->num;
+    st = st < 0 ? 0 : st > u16len ? u16len : st;
+    en = en < st ? st : en > u16len ? u16len : en;
+    if (en <= st)
+      continue;
+    long bs = utf16ToByte(txt, st);
+    long be = utf16ToByte(txt, en);
+    if (const modules::Json *sty = s.get("style"))
+      if (sty->kind == modules::Json::Obj)
+        spanStyleAttrs(al, bs, be, *sty);
+    if (const modules::Json *h = s.get("href"))
+      if (h->kind == modules::Json::Str && !h->str.empty())
+        n.spanLinks.push_back({(int)bs, (int)be, h->str});
+  }
+  gtk_label_set_attributes(GTK_LABEL(n.w), al);
+  pango_attr_list_unref(al);
+  if (!n.spanLinks.empty() && !n.spanGesture) {
+    n.spanGesture = true;
+    GtkGesture *g = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(g), 0);
+    g_signal_connect(g, "released", G_CALLBACK(onSpanClick),
+                     GINT_TO_POINTER(n.id));
+    gtk_widget_add_controller(n.w, GTK_EVENT_CONTROLLER(g));
+  }
+  if (!n.spanLinks.empty() && !n.spanMotion) {
+    n.spanMotion = true;
+    GtkEventController *m = gtk_event_controller_motion_new();
+    g_signal_connect(m, "motion", G_CALLBACK(onSpanMotion),
+                     GINT_TO_POINTER(n.id));
+    g_signal_connect(m, "leave", G_CALLBACK(onSpanMotionLeave),
+                     GINT_TO_POINTER(n.id));
+    gtk_widget_add_controller(n.w, m);
+  }
+}
+
 // ── Texto / props ──────────────────────────────────────────────────
 
 void Applicator::updateText(AppNode &n, const std::string &value) {
   n.text = value;
   if (n.absorbedBy) {
-    if (GTK_IS_LABEL(n.w))
+    if (GTK_IS_LABEL(n.w)) {
       gtk_label_set_text(GTK_LABEL(n.w), value.c_str());
+      // El label absorbido por un button conserva sus spans (paridad
+      // con el <span> interior de web y el TextView de Android).
+      if (n.spans.kind == modules::Json::Arr && !n.spans.arr.empty())
+        materializeSpans(n);
+    }
   } else if (n.type == "text") {
     gtk_label_set_text(GTK_LABEL(n.w), value.c_str());
+    // ADR-0147: con spans activos el texto nuevo exige re-materializar
+    // (clamp de rangos al largo vigente — paridad renderSpans web).
+    if (n.spans.kind == modules::Json::Arr && !n.spans.arr.empty())
+      materializeSpans(n);
   } else if (n.type == "button") {
     gtk_button_set_label(GTK_BUTTON(n.w), value.c_str());
   } else if (n.type == "text-input") {
@@ -774,9 +1013,25 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
     // animan sus hijos directos).
     warnOnce(unknownProps_, "prop-pendiente", key + "@" + n.type);
   } else if (key == "spans" && n.type == "text") {
-    // ADR-0147 — rich text por rangos → Pango markup, fase 1
-    // posterior; el texto plano ya llega por update-text.
-    warnOnce(unknownProps_, "prop-pendiente", "spans (pango markup)");
+    // ADR-0147 — rangos inline ya validados por el reconciler
+    // (validateTextSpans: todo-o-nada). Se serializan a Json propio
+    // para materializar PangoAttrList + links fuera del flush.
+    n.spans = modules::Json();
+    if (!JS_IsNull(v) && !JS_IsUndefined(v)) {
+      JSValue js = JS_JSONStringify(ctx, v, JS_UNDEFINED, JS_UNDEFINED);
+      if (!JS_IsException(js)) {
+        const char *s = JS_ToCString(ctx, js);
+        if (s) {
+          modules::Json parsed;
+          if (modules::jsonParse(s, parsed) &&
+              parsed.kind == modules::Json::Arr)
+            n.spans = std::move(parsed);
+          JS_FreeCString(ctx, s);
+        }
+      }
+      JS_FreeValue(ctx, js);
+    }
+    materializeSpans(n);
   } else {
     warnOnce(unknownProps_, "prop", key + "@" + n.type);
   }

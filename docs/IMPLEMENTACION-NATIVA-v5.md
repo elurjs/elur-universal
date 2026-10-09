@@ -394,9 +394,12 @@ inicio del slide). Transiciones declarativas por nombre
 (`registerTransition(name, def)` DOM-free) quedan propuestas en
 ADR-0165 — pendiente.
 
-**Pendiente declarado**: `composition` IME (preedit no observable en
-widgets stock — exige GtkIMMulticontext propio), AT-SPI, spans→Pango
-markup, clip a border-radius, swipe-back por gesto (desktop sin gesto),
+`composition` IME implementado (ADR-0166 — GtkIMMulticontext
+observador paralelo, capture-phase sin tragar) y `spans` ADR-0147
+implementados como PangoAttrList + hit-test de href (ADR-0167).
+
+**Pendiente declarado**: AT-SPI, clip a border-radius,
+swipe-back por gesto (desktop sin gesto),
 imágenes remotas, platform views, save/restore persistente de NavState,
 uiWorklet, flushBinary, módulos con platformViews/sharedMemory/
 hostObjects.
