@@ -55,6 +55,18 @@ struct AppNode {
   // Última caja Yoga aplicada (x,y en el padre) — alimenta el clip y
   // re-emparenta hijos cuando el clip llega tras ellos.
   float layX = 0, layY = 0, layW = -1, layH = -1;
+  // IME (ADR-0109): GtkIMContext propio alimentado en paralelo al
+  // interno del entry — solo observa (nunca traga la tecla; el preedit
+  // visual lo dibuja el IM interno). imComposing guía el deferral de
+  // escrituras programáticas (imPending = última gana).
+  GtkIMContext *im = nullptr;
+  bool imComposing = false;
+  // preedit-end ya visto pero "end" sin emitir — un commit tardío del
+  // mismo dispatch lo gana con el texto real (orden GTK: preedit-end →
+  // commit); sin commit (cancel) un idle lo emite con el buffer.
+  bool imEndArmed = false;
+  bool imHasPending = false;
+  std::string imPending;
 };
 
 // Callbacks que el host registra (call into JS).

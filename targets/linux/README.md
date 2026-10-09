@@ -50,11 +50,15 @@ runtime-prompt por app — el registry responde `{granted:true}` a ids
 declarados y la autorización real queda en el servicio (agente
 GeoClue).
 
-Pendiente declarado (warn-once en runtime, nunca silencio): evento
-`composition` — GTK4 no expone el preedit de los widgets de texto
-stock (IMContext interno del entry; dead-keys/IBus sí funcionan
-visualmente) y reportar phases exige widget propio con
-GtkIMMulticontext, select/action a11y, semantics→AT-SPI, spans (Pango
+El evento `composition` está implementado (ADR-0166): como el IMContext
+interno del entry es privado, un `GtkIMMulticontext` propio observa las
+mismas teclas en capture-phase sin tragarlas — fases reales
+(`start`/`update`/`end` con texto), `input` con `composing`, y deferral
+de escrituras `value` durante composición (última gana, aplica post-`end`
+por idle para quedar sobre el commit del IM interno).
+
+Pendiente declarado (warn-once en runtime, nunca silencio):
+select/action a11y, semantics→AT-SPI, spans (Pango
 markup), transforms, stateStyle, animate, delegado `layout`, imágenes
 remotas, platform views, clip a border-radius (el clip de
 `overflow:hidden` es rectangular — ADR-0163), easing exacto
@@ -171,6 +175,25 @@ módulos con platform views / shared memory / hostObjects.
   realimentaba el viewport (acumulativo). `layoutIfDirty` ahora emite
   también el nodo raíz — verificado: push/pop ×3 con ventana 390×844
   constante (ADR-0164 § corrección).
+- **Apps documento montaban huérfanas (ventana vacía)** — en modo
+  documento (sin router) el reconciler rinde la raíz con
+  `parentId=undefined` y el insert-child lo emite quien la invoca; en
+  `mountEmbeddedApp` nadie lo hacía → el widget raíz quedaba sin padre
+  GTK (mapped=0). Afectaba a todo target nativo. Fix en `embedded.ts`:
+  emitir `insert-child {parentId:0, childId:rootId}` tras
+  `createReconciler` — mismo sentinel que el shell routed. Detectado
+  con `examples/imecomp` (la app pintaba fondo pero ningún widget);
+  test `documento: la raíz se inserta en el container del host` en
+  test-mount-app lo fija.
+- **IME composition (ADR-0166)** — el IMContext del entry es privado;
+  un `GtkIMMulticontext` paralelo observa las mismas teclas vía key
+  controller en capture-phase sin tragar: el IM interno conserva
+  preedit visual y commit, el nuestro reporta fases. Detalle de orden
+  medido: GTK emite `preedit-end` antes que `commit` — el `end` se
+  arma diferido por idle y el commit lo gana con el texto real; el
+  drain de `value` diferido también corre en idle para quedar por
+  encima del commit interno (y fija el cursor al final). Verificado
+  end-to-end con XTest: dead_acute+e → `é`, `PROG` diferido aplicado.
 
 ## Paridad geométrica (baseline, Mareas 390×844)
 

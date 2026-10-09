@@ -4,7 +4,18 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-08 (host Linux GTK4 — dos fixes nav-*:
+Última actualización: 2026-10-08 (host Linux GTK4 — IME composition
+(ADR-0166): GtkIMMulticontext paralelo observador (capture-phase, nunca
+traga) → evento `composition` con fases reales + `input` con
+`composing` + deferral de `value` durante composición; orden GTK medido
+preedit-end→commit, `end` diferido por idle para que el commit lo gane
+con el texto real y el pendiente drene tras ambos commits; verificado
+end-to-end XTest con examples/imecomp (dead_acute+e → é + PROG
+diferido). Bug transversal corregido: apps documento (sin router)
+montaban la raíz huérfana — `embedded.ts` ahora emite el
+`insert-child {parentId:0}` del root documental, mismo sentinel que el
+shell routed).
+Anterior: 2026-10-08 (host Linux GTK4 — dos fixes nav-*:
 (1) la ventana crecía en cada nav porque el sink de layoutIfDirty nunca
 emitía el root (shell) → su ElurClip no recibía la caja Yoga y medía
 por unión de hijos (~2·W con la entrante a +W); ahora el root también

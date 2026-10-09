@@ -190,7 +190,13 @@ Protocolo formal del IME:
 1. Evento `composition {phase: start|update|end, text}` — web: los
    tres DOM events; Android: transiciones del SPAN_COMPOSING en el
    watcher compartido (un watcher por EditText sirve `input` +
-   `composition` — attach/detach independientes).
+   `composition` — attach/detach independientes). Linux: el IMContext
+   del GtkEntry es privado → `GtkIMMulticontext` observador en paralelo
+   (key controller capture-phase que nunca traga; el IM interno conserva
+   preedit visual y commit). Orden GTK medido: `preedit-end` precede a
+   `commit` en el mismo dispatch — el `end` se arma diferido por idle y
+   el commit lo gana con su texto; el drain del `value` diferido corre
+   igualmente en idle para quedar sobre ambos commits. ADR-0166.
 2. `value`/`selection` programáticos durante composición **difieren**
    — última gana, se aplica al `end`; el eco input→signal→value es
    inofensivo por construcción.

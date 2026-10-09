@@ -203,9 +203,176 @@ static void onEntryChanged(GtkEditable *e, gpointer userData) {
   auto eb = it->second.events.find("input");
   if (eb == it->second.events.end())
     return;
-  std::string d = "{\"text\":\"" + jsonEscape(gtk_editable_get_text(e)) +
-                  "\",\"composing\":false}";
+  std::string d =
+      "{\"text\":\"" + jsonEscape(gtk_editable_get_text(e)) +
+      "\",\"composing\":" + (it->second.imComposing ? "true" : "false") + "}";
   g_app.emitEvent(it->second, "input", "user", d, eb->second);
+}
+
+// ── IME (ADR-0109) — GtkIMContext propio en paralelo al interno del
+// entry: la tecla NUNCA se traga (el IM interno conserva preedit visual
+// y commit); el nuestro solo observa para reportar phases y guiar el
+// deferral de escrituras programáticas.
+
+static void emitComp(AppNode &n, const char *phase, const std::string &text) {
+  auto eb = n.events.find("composition");
+  if (eb == n.events.end())
+    return;
+  std::string d = "{\"phase\":\"";
+  d += phase;
+  d += "\",\"text\":\"" + jsonEscape(text) + "\"}";
+  g_app.emitEvent(n, "composition", "user", d, eb->second);
+}
+
+// Aplica la escritura diferida (última gana). El cursor va al final —
+// paridad con el setText programático estándar.
+static void imDrainNow(AppNode &n) {
+  if (!n.imHasPending || n.type != "text-input")
+    return;
+  n.imHasPending = false;
+  n.suppressSignal = true;
+  gtk_editable_set_text(GTK_EDITABLE(n.w), n.imPending.c_str());
+  n.suppressSignal = false;
+  gtk_editable_set_position(GTK_EDITABLE(n.w), -1);
+  n.text = n.imPending;
+  yoga::nodeSetText(n.id);
+}
+
+// El drain corre en idle: el commit del IM interno del entry puede
+// llegar antes o después del nuestro dentro del mismo dispatch de
+// tecla, y el pendiente debe quedar por encima de ambos.
+static gboolean imDrainPendingIdle(gpointer ud) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(ud));
+  if (it != g_app.nodes_.end())
+    imDrainNow(it->second);
+  return G_SOURCE_REMOVE;
+}
+
+// End diferido del cancel-path: GtkIMContextSimple emite
+// preedit-end ANTES del commit dentro del mismo filter_keypress — si
+// el commit llega, su handler gana y emite "end" con el texto real.
+// Si no llega (cancel), el idle emite "end" con el texto del buffer
+// (paridad Android: post-commit) y drena el pendiente.
+static gboolean imEndIdle(gpointer ud) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(ud));
+  if (it == g_app.nodes_.end() || !it->second.imEndArmed)
+    return G_SOURCE_REMOVE;
+  AppNode &n = it->second;
+  n.imEndArmed = false;
+  const char *t =
+      GTK_IS_EDITABLE(n.w) ? gtk_editable_get_text(GTK_EDITABLE(n.w)) : "";
+  emitComp(n, "end", t);
+  imDrainNow(n);
+  return G_SOURCE_REMOVE;
+}
+
+static void onImPreeditEnd(GtkIMContext *, gpointer ud) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(ud));
+  if (it == g_app.nodes_.end() || !it->second.imComposing)
+    return;
+  it->second.imComposing = false;
+  it->second.imEndArmed = true;
+  g_idle_add(imEndIdle, GINT_TO_POINTER(it->second.id));
+}
+
+static void onImCommit(GtkIMContext *, const char *str, gpointer ud) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(ud));
+  if (it == g_app.nodes_.end())
+    return;
+  AppNode &n = it->second;
+  if (!n.imComposing && !n.imEndArmed)
+    return;
+  n.imComposing = false;
+  n.imEndArmed = false;
+  emitComp(n, "end", str ? str : "");
+  if (n.imHasPending)
+    g_idle_add(imDrainPendingIdle, GINT_TO_POINTER(n.id));
+}
+
+static void onImPreeditStart(GtkIMContext *, gpointer ud) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(ud));
+  if (it == g_app.nodes_.end())
+    return;
+  AppNode &n = it->second;
+  // Una nueva composición puede llegar con un end aún armado (teclas
+  // rápidas — los eventos corren antes que el idle): emitir el end
+  // pendiente primero preserva el orden start…end → start…end.
+  if (n.imEndArmed) {
+    n.imEndArmed = false;
+    const char *t =
+        GTK_IS_EDITABLE(n.w) ? gtk_editable_get_text(GTK_EDITABLE(n.w)) : "";
+    emitComp(n, "end", t);
+    imDrainNow(n);
+  }
+  n.imComposing = true;
+  emitComp(n, "start", "");
+}
+
+static void onImPreeditChanged(GtkIMContext *im, gpointer ud) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(ud));
+  if (it == g_app.nodes_.end())
+    return;
+  char *pre = nullptr;
+  gtk_im_context_get_preedit_string(im, &pre, nullptr, nullptr);
+  emitComp(it->second, "update", pre ? pre : "");
+  // input con composing=true: el buffer del entry no contiene el preedit
+  // (es overlay del IM interno), así que el texto reportado es el buffer
+  // con el preedit insertado en la posición del cursor — paridad con
+  // web/Android donde el span en composición sí vive en el valor.
+  auto eb = it->second.events.find("input");
+  if (eb != it->second.events.end() && GTK_IS_EDITABLE(it->second.w)) {
+    const char *buf = gtk_editable_get_text(GTK_EDITABLE(it->second.w));
+    int pos = gtk_editable_get_position(GTK_EDITABLE(it->second.w));
+    const char *mid = g_utf8_offset_to_pointer(buf, pos);
+    std::string t(buf, mid - buf);
+    t += pre ? pre : "";
+    t += mid;
+    std::string d = "{\"text\":\"" + jsonEscape(t) + "\",\"composing\":true}";
+    g_app.emitEvent(it->second, "input", "user", d, eb->second);
+  }
+  g_free(pre);
+}
+
+static gboolean onImKeyPressed(GtkEventControllerKey *kc, guint, guint,
+                               GdkModifierType, gpointer ud) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(ud));
+  if (it == g_app.nodes_.end() || !it->second.im)
+    return FALSE;
+  GdkEvent *ev =
+      gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(kc));
+  if (ev)
+    gtk_im_context_filter_keypress(it->second.im, ev);
+  return FALSE; // nunca tragar: el IM interno del entry hace el trabajo
+}
+
+// Posición del popup de candidatas (IBus): esquina inferior del entry —
+// aproximación declarada (el offset exacto del cursor exige medir el
+// texto hasta el caret).
+static void imSetCursorLocation(AppNode &n) {
+  int h = gtk_widget_get_height(n.w);
+  GdkRectangle r{0, h > 0 ? h : 1, 1, 1};
+  gtk_im_context_set_cursor_location(n.im, &r);
+}
+
+static void onImFocusEnter(GtkEventControllerFocus *, gpointer ud) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(ud));
+  if (it != g_app.nodes_.end() && it->second.im) {
+    gtk_im_context_focus_in(it->second.im);
+    imSetCursorLocation(it->second);
+  }
+}
+
+static void onImFocusLeave(GtkEventControllerFocus *, gpointer ud) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(ud));
+  if (it != g_app.nodes_.end() && it->second.im) {
+    gtk_im_context_focus_out(it->second.im);
+    gtk_im_context_reset(it->second.im);
+    if (it->second.imComposing) {
+      it->second.imComposing = false;
+      it->second.imEndArmed = true;
+      g_idle_add(imEndIdle, GINT_TO_POINTER(it->second.id));
+    }
+  }
 }
 
 static void onSwitchActive(GObject *sw, GParamSpec *, gpointer userData) {
@@ -454,13 +621,34 @@ void Applicator::attachEvent(int id, const std::string &event,
                      GINT_TO_POINTER(id));
     gtk_widget_add_controller(n.w, kc);
   } else if (event == "composition") {
-    // ADR-0109: GTK4 no expone el preedit de los widgets de texto
-    // stock — la composición la gestiona el IMContext interno del
-    // entry (dead-keys/IBus funcionan visualmente) pero sin señales
-    // observables. Reportar phases exige widget propio con
-    // GtkIMMulticontext — pieza mayor, pendiente declarado.
-    warnOnce(unknownProps_, "event-pendiente",
-             "composition (preedit no observable en GTK4 stock)");
+    // ADR-0109: el IMContext interno del entry no es observable — se
+    // alimenta un GtkIMMulticontext propio en paralelo (capture-phase
+    // key controller que nunca traga): fases reales + deferral de
+    // escrituras programáticas mientras hay composición.
+    if (n.type == "text-input" && !n.im) {
+      n.im = gtk_im_multicontext_new();
+      gtk_im_context_set_client_widget(n.im, n.w);
+      g_signal_connect(n.im, "preedit-start", G_CALLBACK(onImPreeditStart),
+                       GINT_TO_POINTER(id));
+      g_signal_connect(n.im, "preedit-changed", G_CALLBACK(onImPreeditChanged),
+                       GINT_TO_POINTER(id));
+      g_signal_connect(n.im, "preedit-end", G_CALLBACK(onImPreeditEnd),
+                       GINT_TO_POINTER(id));
+      g_signal_connect(n.im, "commit", G_CALLBACK(onImCommit),
+                       GINT_TO_POINTER(id));
+      GtkEventController *kc = gtk_event_controller_key_new();
+      gtk_event_controller_set_propagation_phase(kc, GTK_PHASE_CAPTURE);
+      g_signal_connect(kc, "key-pressed", G_CALLBACK(onImKeyPressed),
+                       GINT_TO_POINTER(id));
+      gtk_widget_add_controller(n.w, kc);
+      GtkEventController *fc = gtk_event_controller_focus_new();
+      g_signal_connect(fc, "enter", G_CALLBACK(onImFocusEnter),
+                       GINT_TO_POINTER(id));
+      g_signal_connect(fc, "leave", G_CALLBACK(onImFocusLeave),
+                       GINT_TO_POINTER(id));
+      gtk_widget_add_controller(n.w, fc);
+      imSetCursorLocation(n);
+    }
   } else {
     // select/action — pendiente (AT-SPI).
     warnOnce(unknownProps_, "event-pendiente", event);
@@ -489,9 +677,16 @@ void Applicator::updateText(AppNode &n, const std::string &value) {
   } else if (n.type == "button") {
     gtk_button_set_label(GTK_BUTTON(n.w), value.c_str());
   } else if (n.type == "text-input") {
-    n.suppressSignal = true;
-    gtk_editable_set_text(GTK_EDITABLE(n.w), value.c_str());
-    n.suppressSignal = false;
+    if (n.imComposing) {
+      // ADR-0109: pisar el value durante composición destruye el
+      // preedit — difiere al end (última gana).
+      n.imPending = value;
+      n.imHasPending = true;
+    } else {
+      n.suppressSignal = true;
+      gtk_editable_set_text(GTK_EDITABLE(n.w), value.c_str());
+      n.suppressSignal = false;
+    }
   }
   yoga::nodeSetText(n.id);
 }
@@ -504,9 +699,14 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
   AppNode &n = it->second;
 
   if (key == "value" && n.type == "text-input") {
-    n.suppressSignal = true;
-    gtk_editable_set_text(GTK_EDITABLE(n.w), jsStr(ctx, v).c_str());
-    n.suppressSignal = false;
+    if (n.imComposing) {
+      n.imPending = jsStr(ctx, v);
+      n.imHasPending = true;
+    } else {
+      n.suppressSignal = true;
+      gtk_editable_set_text(GTK_EDITABLE(n.w), jsStr(ctx, v).c_str());
+      n.suppressSignal = false;
+    }
     yoga::nodeSetText(id);
   } else if (key == "placeholder" && n.type == "text-input") {
     gtk_entry_set_placeholder_text(GTK_ENTRY(n.w), jsStr(ctx, v).c_str());
@@ -1177,6 +1377,8 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
           g_object_unref(it->second.css);
         if (it->second.meas)
           g_object_unref(it->second.meas);
+        if (it->second.im)
+          g_object_unref(it->second.im);
         g_object_unref(it->second.w);
         nodes_.erase(it);
       }
@@ -1442,6 +1644,8 @@ void Applicator::shutdown() {
       g_object_unref(kv.second.css);
     if (kv.second.meas)
       g_object_unref(kv.second.meas);
+    if (kv.second.im)
+      g_object_unref(kv.second.im);
     GtkWidget *par = gtk_widget_get_parent(kv.second.w);
     if (par)
       gtk_widget_unparent(kv.second.w);

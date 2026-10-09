@@ -83,6 +83,25 @@ describe("U16 — mountEmbeddedApp", () => {
         expect(ops.some((o) => o.op === "create-node")).toBe(true);
     });
 
+    it("documento: la raíz se inserta en el container del host", async () => {
+        // ADR-0109-adj: la raíz documental rinde sin parentId — sin el
+        // insert explícito queda huérfana en el host (ventana vacía en
+        // Linux/Android). parentId=0 = sentinel del container, mismo
+        // contrato que el insert del shell routed.
+        const bridge = makeBridge();
+        const { host } = mountEmbeddedApp(defineApp(docApp()));
+        host.flush();
+        await tick();
+        const ops = bridge.flushed.flat();
+        const creates = ops.filter((o) => o.op === "create-node");
+        const rootInsert = ops.find((o) =>
+            o.op === "insert-child" && o.parentId === 0) as
+            { childId: number; index: number } | undefined;
+        expect(rootInsert).toBeTruthy();
+        expect(rootInsert!.childId).toBe(creates[0]!.id);
+        expect(rootInsert!.index).toBe(0);
+    });
+
     it("routed: instala __elur_back/swipe/deeplink y navega al initialUrl", async () => {
         makeBridge();
         const app = routedApp();

@@ -152,6 +152,19 @@ export function mountEmbeddedApp(
         skia,
     });
     liveMetrics = () => rec.metrics();
+    // La raíz documental rinde sin parentId (no emite insert-child
+    // propio — ese attach lo hace quien la invoca). En modo documento
+    // puro (sin router → sin ScreenHost) nadie lo hacía: el root quedaba
+    // huérfano en el host (ventana vacía). parentId=0 = sentinel del
+    // container del host — mismo contrato que el insert del shell.
+    if (rec.rootId >= 0) {
+        host.emit({
+            op: "insert-child",
+            parentId: 0,
+            childId: rec.rootId,
+            index: 0,
+        });
+    }
     return {
         host,
         screenHost: null,
