@@ -1,10 +1,10 @@
 // elur_applicator.cpp — ver header.
 //
 // Pendiente declarado (warn-once por op/clave, nunca silencio):
-// select, action a11y, semantics→AT-SPI, transforms de nodo
-// (stateStyle sí compila transforms de estado — GTK CSS transform),
-// animate, delegado `layout`, imágenes remotas (ImageService),
-// platform views, clip a border-radius.
+// select, action a11y, semantics→AT-SPI, animate, delegado `layout`,
+// imágenes remotas (ImageService), platform views, clip a
+// border-radius, easing exacto cubic-bezier, swipe-back por gesto,
+// custom nav transitions (ADR-0165), flushBinary, uiWorklet.
 
 #include "elur_applicator.h"
 #include "elur_clip.h"
@@ -1065,6 +1065,14 @@ static char *cssNum(double v, char *b) {
   return b;
 }
 
+// TRANSFORM_STYLE_KEYS — update-style llega por clave pero CSS
+// transform es una propiedad única (ADR-0038); las partes se guardan
+// en n.visual y se recomponen en applyVisualCss.
+static bool isTransformKey(const std::string &k) {
+  return k == "translateX" || k == "translateY" || k == "scaleX" ||
+         k == "scaleY" || k == "rotate";
+}
+
 void Applicator::applyStyle(int id, const std::string &key, bool isNum,
                             double num, const std::string &str) {
   auto it = nodes_.find(id);
@@ -1123,6 +1131,18 @@ void Applicator::applyStyle(int id, const std::string &key, bool isNum,
        key.compare(key.size() - 5, 5, "Width") == 0 ||
        key.compare(key.size() - 5, 5, "Style") == 0))
     isVisual = true;
+  // ADR-0038: transform llega por clave pero CSS transform es una
+  // propiedad única — las partes viven en n.transform (dobles crudos:
+  // pasarlas por n.visual las stringificaría y strtod bajo es_ES las
+  // truncaría) y se recomponen en applyVisualCss.
+  if (isTransformKey(key)) {
+    if (isNum)
+      n.transform[key] = num;
+    else
+      n.transform.erase(key);
+    applyVisualCss(n);
+    return;
+  }
 
   if (isVisual) {
     if (isNum) {
@@ -1411,6 +1431,25 @@ static std::string stateCssVal(const std::string &k, const modules::Json &v) {
 // Estilo de estado → declaraciones CSS. Transform se compone como
 // composeTransformCss (translateX/Y px, scale(x,y), rotate deg) —
 // GTK CSS acepta la misma sintaxis de funciones.
+static std::string composeTransform(bool hasTx, double tx, bool hasTy,
+                                    double ty, bool hasS, double sx, double sy,
+                                    bool hasRot, double rot) {
+  std::string tf;
+  char b[32];
+  if (hasTx)
+    tf += " translateX(" + std::string(cssNum(tx, b)) + "px)";
+  if (hasTy)
+    tf += " translateY(" + std::string(cssNum(ty, b)) + "px)";
+  if (hasS) {
+    cssNum(sx, b);
+    std::string s = b;
+    tf += " scale(" + s + "," + cssNum(sy, b) + ")";
+  }
+  if (hasRot)
+    tf += " rotate(" + std::string(cssNum(rot, b)) + "deg)";
+  return tf.empty() ? tf : tf.substr(1);
+}
+
 static std::string stateDecls(const modules::Json &style) {
   std::string out;
   double tx = 0, ty = 0, sx = 1, sy = 1, rot = 0;
@@ -1450,24 +1489,10 @@ static std::string stateDecls(const modules::Json &style) {
     // directas (kebab-case coincide: borderTopWidth→border-top-width).
     out += kebab(k) + ":" + val + ";";
   }
-  std::string tf;
-  char b[32];
-  if (hasTx) {
-    tf += " translateX(" + std::string(cssNum(tx, b)) + "px)";
-  }
-  if (hasTy) {
-    tf += " translateY(" + std::string(cssNum(ty, b)) + "px)";
-  }
-  if (hasS) {
-    cssNum(sx, b);
-    std::string s = b;
-    tf += " scale(" + s + "," + cssNum(sy, b) + ")";
-  }
-  if (hasRot) {
-    tf += " rotate(" + std::string(cssNum(rot, b)) + "deg)";
-  }
+  std::string tf =
+      composeTransform(hasTx, tx, hasTy, ty, hasS, sx, sy, hasRot, rot);
   if (!tf.empty())
-    out += "transform:" + tf.substr(1) + ";";
+    out += "transform:" + tf + ";";
   return out;
 }
 
@@ -1549,6 +1574,24 @@ void Applicator::applyVisualCss(AppNode &n) {
       put("text-decoration", "line-through");
     else
       put("text-decoration", "none");
+  }
+  // ADR-0038: las partes translateX/Y, scaleX/Y, rotate viven en
+  // n.transform (dobles crudos) → transform compuesto (misma regla
+  // que web, CSS nativo).
+  {
+    auto num = [&](const char *k, bool &has) -> double {
+      auto i = n.transform.find(k);
+      has = i != n.transform.end();
+      return has ? i->second : 0;
+    };
+    bool htx, hty, hsx, hsy, hr;
+    double tx = num("translateX", htx), ty = num("translateY", hty);
+    double sx = num("scaleX", hsx), sy = num("scaleY", hsy);
+    double rot = num("rotate", hr);
+    std::string tf = composeTransform(htx, tx, hty, ty, hsx || hsy,
+                                      hsx ? sx : 1, hsy ? sy : 1, hr, rot);
+    if (!tf.empty())
+      put("transform", tf);
   }
   sel += "}";
   if (!any)

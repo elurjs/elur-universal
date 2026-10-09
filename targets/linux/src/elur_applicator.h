@@ -84,6 +84,10 @@ struct AppNode {
   // cambio de estado NO cruza el puente JS (paridad hoja gestionada
   // web / StateListDrawable Android).
   modules::Json stateStyle;
+  // ADR-0038: partes de transform por clave (translateX/Y, scaleX/Y,
+  // rotate) — números crudos, nunca serializados (la cadena perdería
+  // el decimal bajo locale es_ES; mismo motivo que cssNum existe).
+  std::unordered_map<std::string, double> transform;
   std::vector<SpanLink> spanLinks;
   bool spanGesture = false; // GtkGestureClick de href ya instalado
   bool spanMotion = false;  // EventControllerMotion de cursor-link

@@ -70,10 +70,14 @@ la línea igual que en Android.
 nodo (`.elur-n<ID>:hover/:active/:focus-visible/:disabled`) — ADR-0168.
 El cambio de estado lo resuelve GTK en composición sin cruzar el puente
 JS; `selected` es aproximación (`GTK_STATE_FLAG_SELECTED` solo existe en
-vistas con selección propia).
+vistas con selección propia). Los transforms de nodo (ADR-0038:
+translateX/Y, scaleX/Y, rotate) se recomponen por clave a una sola
+declaración CSS `transform` — GTK4 la soporta nativamente (las partes
+viven como `double` crudo en el nodo: pasarlas por string las truncaría
+bajo locale es_ES).
 
 Pendiente declarado (warn-once en runtime, nunca silencio):
-select/action a11y, semantics→AT-SPI, transforms, animate,
+select/action a11y, semantics→AT-SPI, animate,
 delegado `layout`, imágenes
 remotas, platform views, clip a border-radius (el clip de
 `overflow:hidden` es rectangular — ADR-0163), easing exacto

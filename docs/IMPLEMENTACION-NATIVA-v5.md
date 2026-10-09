@@ -399,6 +399,7 @@ observador paralelo, capture-phase sin tragar), `spans` ADR-0147 como
 PangoAttrList + hit-test de href (ADR-0167) y `stateStyle` ADR-0131
 como pseudo-clases GTK en el provider del nodo (ADR-0168) — el cambio
 de estado no cruza el puente JS en ninguna de las tres plataformas.
+Transforms de nodo (ADR-0038) por CSS `transform` nativo.
 
 **Pendiente declarado**: AT-SPI, clip a border-radius,
 swipe-back por gesto (desktop sin gesto),
