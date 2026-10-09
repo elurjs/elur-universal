@@ -78,6 +78,12 @@ struct AppNode {
     std::string url;
   };
   modules::Json spans; // Json::Arr — vacío/Null = sin spans activos
+  // ADR-0131 — `stateStyle`: Json::Obj {pressed|hovered|focused|
+  // selected|disabled → Style}. Se compila a reglas
+  // `.elur-n<ID>:<pseudo>` en el mismo CssProvider del nodo — el
+  // cambio de estado NO cruza el puente JS (paridad hoja gestionada
+  // web / StateListDrawable Android).
+  modules::Json stateStyle;
   std::vector<SpanLink> spanLinks;
   bool spanGesture = false; // GtkGestureClick de href ya instalado
   bool spanMotion = false;  // EventControllerMotion de cursor-link

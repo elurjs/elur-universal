@@ -1,13 +1,10 @@
 // elur_applicator.cpp — ver header.
 //
-// Fase 1 — pendiente declarado (warn-once por op/clave, nunca silencio):
-// IME/composition (GtkIMContext), select, action a11y, pointer/
-// contextmenu/key (ADR-0159 — el bump EVENT_CONTRACT 4 aterriza con
-// sus emisores), semantics→AT-SPI, spans (markup Pango), transforms,
-// stateStyle, animate, delegado `layout`, imágenes remotas
-// (ImageService), platform views y transiciones shell (nav-* se
-// ignoran: el cambio de pantalla ya viene por ops de nodos — switch
-// instantáneo sin animación).
+// Pendiente declarado (warn-once por op/clave, nunca silencio):
+// select, action a11y, semantics→AT-SPI, transforms de nodo
+// (stateStyle sí compila transforms de estado — GTK CSS transform),
+// animate, delegado `layout`, imágenes remotas (ImageService),
+// platform views, clip a border-radius.
 
 #include "elur_applicator.h"
 #include "elur_clip.h"
@@ -930,6 +927,26 @@ void Applicator::updateText(AppNode &n, const std::string &value) {
   yoga::nodeSetText(n.id);
 }
 
+// JSValue → modules::Json (vía JS_JSONStringify + mini-parser) — las
+// props serializables (spans, stateStyle) se guardan como estructura
+// C++ propia, sin retener JSValues fuera del flush.
+static void jsToJson(JSContext *ctx, JSValueConst v, modules::Json &out) {
+  out = modules::Json();
+  if (JS_IsNull(v) || JS_IsUndefined(v))
+    return;
+  JSValue js = JS_JSONStringify(ctx, v, JS_UNDEFINED, JS_UNDEFINED);
+  if (JS_IsException(js))
+    return;
+  const char *s = JS_ToCString(ctx, js);
+  if (s) {
+    modules::Json parsed;
+    if (modules::jsonParse(s, parsed))
+      out = std::move(parsed);
+    JS_FreeCString(ctx, s);
+  }
+  JS_FreeValue(ctx, js);
+}
+
 void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
                            JSContext *ctx) {
   auto it = nodes_.find(id);
@@ -1016,22 +1033,20 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
     // ADR-0147 — rangos inline ya validados por el reconciler
     // (validateTextSpans: todo-o-nada). Se serializan a Json propio
     // para materializar PangoAttrList + links fuera del flush.
-    n.spans = modules::Json();
-    if (!JS_IsNull(v) && !JS_IsUndefined(v)) {
-      JSValue js = JS_JSONStringify(ctx, v, JS_UNDEFINED, JS_UNDEFINED);
-      if (!JS_IsException(js)) {
-        const char *s = JS_ToCString(ctx, js);
-        if (s) {
-          modules::Json parsed;
-          if (modules::jsonParse(s, parsed) &&
-              parsed.kind == modules::Json::Arr)
-            n.spans = std::move(parsed);
-          JS_FreeCString(ctx, s);
-        }
-      }
-      JS_FreeValue(ctx, js);
-    }
+    modules::Json parsed;
+    jsToJson(ctx, v, parsed);
+    n.spans =
+        parsed.kind == modules::Json::Arr ? std::move(parsed) : modules::Json();
     materializeSpans(n);
+  } else if (key == "stateStyle") {
+    // ADR-0131 — variantes por estado → reglas `.elur-n<ID>:<pseudo>`
+    // en el CssProvider del nodo (applyVisualCss). El cambio de estado
+    // lo resuelve GTK en GPU/render — no cruza el puente JS.
+    modules::Json parsed;
+    jsToJson(ctx, v, parsed);
+    n.stateStyle =
+        parsed.kind == modules::Json::Obj ? std::move(parsed) : modules::Json();
+    applyVisualCss(n);
   } else {
     warnOnce(unknownProps_, "prop", key + "@" + n.type);
   }
@@ -1347,6 +1362,135 @@ void Applicator::navTransition(const std::string &op, JSContext *ctx,
   clearDetached();
 }
 
+// ── stateStyle (ADR-0131) → reglas `.elur-n<ID>:<pseudo>` ──────────
+// Web materializa una hoja gestionada con :active/:hover/:focus-visible/
+// aria-selected/aria-disabled + !important. GTK CSS ya tiene los
+// pseudo-estados nativos y .clase:pseudo gana a .clase por
+// especificidad — no hace falta !important. Orden de emisión = orden
+// del contrato (selected<hovered<focused<pressed<disabled): a igual
+// especificidad gana la última regla.
+
+static const std::pair<const char *, const char *> STATE_SEL[] = {
+    {"selected", ":selected"},     {"hovered", ":hover"},
+    {"focused", ":focus-visible"}, {"pressed", ":active"},
+    {"disabled", ":disabled"},
+};
+
+static std::string kebab(const std::string &k) {
+  std::string o;
+  for (char c : k) {
+    if (c >= 'A' && c <= 'Z') {
+      o += '-';
+      o += (char)(c + 32);
+    } else
+      o += c;
+  }
+  return o;
+}
+
+// Sin unidad: como UNITLESS de stateStyleDecls salvo letterSpacing —
+// web lo emite unitless y el navegador lo descarta (length requerido);
+// Android sí lo aplica → GTK recibe px (paridad con quien aplica).
+static bool stateUnitless(const std::string &k) {
+  return k == "opacity" || k == "fontWeight" || k == "scaleX" ||
+         k == "scaleY" || k == "rotate";
+}
+
+static std::string stateCssVal(const std::string &k, const modules::Json &v) {
+  if (v.kind == modules::Json::Num) {
+    char b[32];
+    cssNum(v.num, b); // punto decimal forzado — es_ES daría "0,75"
+    std::string s = b;
+    return stateUnitless(k) ? s : s + "px";
+  }
+  if (v.kind == modules::Json::Str)
+    return v.str;
+  return {};
+}
+
+// Estilo de estado → declaraciones CSS. Transform se compone como
+// composeTransformCss (translateX/Y px, scale(x,y), rotate deg) —
+// GTK CSS acepta la misma sintaxis de funciones.
+static std::string stateDecls(const modules::Json &style) {
+  std::string out;
+  double tx = 0, ty = 0, sx = 1, sy = 1, rot = 0;
+  bool hasTx = false, hasTy = false, hasS = false, hasRot = false;
+  for (const auto &kv : style.obj) {
+    const std::string &k = kv.first;
+    const modules::Json &v = kv.second;
+    if (k == "translateX") {
+      tx = v.kind == modules::Json::Num ? v.num : spanPx(v);
+      hasTx = true;
+      continue;
+    }
+    if (k == "translateY") {
+      ty = v.kind == modules::Json::Num ? v.num : spanPx(v);
+      hasTy = true;
+      continue;
+    }
+    if (k == "scaleX") {
+      if (v.kind == modules::Json::Num)
+        sx = v.num, hasS = true;
+      continue;
+    }
+    if (k == "scaleY") {
+      if (v.kind == modules::Json::Num)
+        sy = v.num, hasS = true;
+      continue;
+    }
+    if (k == "rotate") {
+      rot = v.kind == modules::Json::Num ? v.num : 0;
+      hasRot = true;
+      continue;
+    }
+    std::string val = stateCssVal(k, v);
+    if (val.empty())
+      continue;
+    // El contrato solo admite STATE_STYLE_KEYS — decls visuales
+    // directas (kebab-case coincide: borderTopWidth→border-top-width).
+    out += kebab(k) + ":" + val + ";";
+  }
+  std::string tf;
+  char b[32];
+  if (hasTx) {
+    tf += " translateX(" + std::string(cssNum(tx, b)) + "px)";
+  }
+  if (hasTy) {
+    tf += " translateY(" + std::string(cssNum(ty, b)) + "px)";
+  }
+  if (hasS) {
+    cssNum(sx, b);
+    std::string s = b;
+    tf += " scale(" + s + "," + cssNum(sy, b) + ")";
+  }
+  if (hasRot) {
+    tf += " rotate(" + std::string(cssNum(rot, b)) + "deg)";
+  }
+  if (!tf.empty())
+    out += "transform:" + tf.substr(1) + ";";
+  return out;
+}
+
+// Reglas de estado del nodo — `.clase:pseudo{decls}` por estado
+// presente, en orden de prioridad creciente (a igual especificidad
+// gana la última — como la hoja gestionada web).
+static std::string stateRulesCss(AppNode &n) {
+  if (n.stateStyle.kind != modules::Json::Obj)
+    return {};
+  std::string out;
+  std::string cls = "." + nodeClass(n.id);
+  for (auto &st : STATE_SEL) {
+    const modules::Json *style = n.stateStyle.get(st.first);
+    if (!style || style->kind != modules::Json::Obj)
+      continue;
+    std::string decls = stateDecls(*style);
+    if (decls.empty())
+      continue;
+    out += cls + st.second + "{" + decls + "}";
+  }
+  return out;
+}
+
 void Applicator::applyVisualCss(AppNode &n) {
   std::string sel = "." + nodeClass(n.id) + " { ";
   bool any = false;
@@ -1408,6 +1552,11 @@ void Applicator::applyVisualCss(AppNode &n) {
   }
   sel += "}";
   if (!any)
+    sel.clear();
+  // ADR-0131: reglas `.clase:pseudo` tras la base — mayor
+  // especificidad, el cambio de estado no cruza el puente JS.
+  sel += stateRulesCss(n);
+  if (sel.empty())
     return;
 
   if (!n.css) {

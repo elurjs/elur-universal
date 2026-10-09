@@ -66,8 +66,14 @@ Android; cursor pointer solo sobre el rango del link). La medida hereda
 los attrs del layout real del label — un span con fontSize mayor agranda
 la línea igual que en Android.
 
+`stateStyle` (ADR-0131) compila a pseudo-clases GTK en el provider del
+nodo (`.elur-n<ID>:hover/:active/:focus-visible/:disabled`) — ADR-0168.
+El cambio de estado lo resuelve GTK en composición sin cruzar el puente
+JS; `selected` es aproximación (`GTK_STATE_FLAG_SELECTED` solo existe en
+vistas con selección propia).
+
 Pendiente declarado (warn-once en runtime, nunca silencio):
-select/action a11y, semantics→AT-SPI, transforms, stateStyle, animate,
+select/action a11y, semantics→AT-SPI, transforms, animate,
 delegado `layout`, imágenes
 remotas, platform views, clip a border-radius (el clip de
 `overflow:hidden` es rectangular — ADR-0163), easing exacto

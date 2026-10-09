@@ -395,8 +395,10 @@ inicio del slide). Transiciones declarativas por nombre
 ADR-0165 — pendiente.
 
 `composition` IME implementado (ADR-0166 — GtkIMMulticontext
-observador paralelo, capture-phase sin tragar) y `spans` ADR-0147
-implementados como PangoAttrList + hit-test de href (ADR-0167).
+observador paralelo, capture-phase sin tragar), `spans` ADR-0147 como
+PangoAttrList + hit-test de href (ADR-0167) y `stateStyle` ADR-0131
+como pseudo-clases GTK en el provider del nodo (ADR-0168) — el cambio
+de estado no cruza el puente JS en ninguna de las tres plataformas.
 
 **Pendiente declarado**: AT-SPI, clip a border-radius,
 swipe-back por gesto (desktop sin gesto),
