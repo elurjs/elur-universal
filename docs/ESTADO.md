@@ -210,7 +210,7 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
 | --- | --- | --- | --- |
 <!-- docgen:contracts-estado -->
 | IR | 10 | `src/ir/schema.ts` | ADR-0127 (herencia de estilos de texto en el reconciler) |
-| Display List ABI | 10 | `src/transport/format.ts` | ADR-0120 (pipeline en unidades lógicas + PointScaleFactor) |
+| Display List ABI | 11 | `src/transport/format.ts` | ADR-0165 (`transition` custom lleva `str32` JSON con el descriptor declarativo) |
 | Módulos nativos ABI | 7 | `src/native/manifest.ts` | ADR-0113 (CESM `cas`/`wait`/`notify`/`buffer`/struct) |
 | Estado de navegación | 1 | `src/router/types.ts` | ADR-0012 |
 | Snapshot de estado app | 1 | `src/app/state.ts` | Restauración de proceso |

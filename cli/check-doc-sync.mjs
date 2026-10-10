@@ -37,7 +37,7 @@ const D = data.divergences;
 // es curada (un contrato nuevo sin ficha aquí = drift → fail).
 const CONTRACT_META = [
     ["IR", "IR_VERSION", "src/ir/schema.ts", "ADR-0127 (herencia de estilos de texto en el reconciler)"],
-    ["Display List ABI", "DL_ABI_VERSION", "src/transport/format.ts", "ADR-0120 (pipeline en unidades lógicas + PointScaleFactor)"],
+    ["Display List ABI", "DL_ABI_VERSION", "src/transport/format.ts", "ADR-0165 (`transition` custom lleva `str32` JSON con el descriptor declarativo)"],
     ["Módulos nativos ABI", "NATIVE_ABI_VERSION", "src/native/manifest.ts", "ADR-0113 (CESM `cas`/`wait`/`notify`/`buffer`/struct)"],
     ["Estado de navegación", "NAV_STATE_VERSION", "src/router/types.ts", "ADR-0012"],
     ["Snapshot de estado app", "STATE_SNAPSHOT_VERSION", "src/app/state.ts", "Restauración de proceso"],
