@@ -415,7 +415,54 @@ estados, label/description, live→announce con gate de montaje,
 `semantics.actions` queda como gap declarado.
 
 **Pendiente declarado**: semantics.actions (AT-SPI),
-swipe-back por gesto (desktop sin gesto),
 platform views, save/restore persistente de NavState,
 uiWorklet, flushBinary, módulos con platformViews/sharedMemory/
 hostObjects.
+
+## 18. Host Linux GTK4 — actualización v5.8 (2026-10-10)
+
+Cierre del grupo gestual de ADR-0013 §6 y huecos residuales de
+eventos/orden:
+
+- **Swipe-back interactivo** (ADR-0013 §6): `GtkGestureDrag` en fase
+  **CAPTURE** sobre el fixed interno del shell — la zona edge de 24px
+  gana al scroll hijo; fuera de zona el gesto cede el sequence
+  (`GTK_EVENT_SEQUENCE_DENIED` en `drag-begin`) y el hijo lo reclama.
+  `drag-begin` → `__elur_swipe_begin` → `popPreview` aplica **síncrono**
+  (`callHandler` → `flushOps` → `applyFrame`, sin posteo — a
+  diferencia de Android el veto canPop también se detecta síncrono: si
+  la top sigue parentada tras el commit, settle revert 160ms).
+  `drag-update` conduce ambas capas por `gtk_fixed_move` sin round-trip
+  JS (top `+dx`, previa parallax `-30%→0`), eximidas del relayout por
+  `navAnimating_`. `drag-end` → settle por tick del frame clock, 180ms
+  ease-out → `__elur_swipe_commit`/`_cancel`. Umbrales idénticos a
+  web/Android: progreso ≥33% o flick ≥0.3px/ms — la velocidad se
+  estima por ventana de ~80ms (GtkGestureDrag no la expone). La previa
+  se detecta como nueva `first_child` del fixed (popPreview emite
+  `insert-child` con `index=0` — los attached del modelo son solo
+  pantallas; el fixed puede contener overlays residuales, por eso la
+  comparación por sibling directo a la top es frágil). Verificado con
+  input sintético: attach, deny fuera de zona, begin→preview montado,
+  release corto→cancel→re-detach.
+- **`insert-child` respeta `index`** vía `gtk_widget_insert_before`:
+  GtkFixed no tiene z-index — el orden de inserción ES el orden de
+  pintado (último encima). Antes appendía siempre, lo que rompe la
+  semántica "montar debajo" del preview (y cualquier reorden futuro).
+- **Evento `select`** (ADR-0021): `notify::cursor-position` +
+  `notify::selection-bound` del GtkEditable → payload `{start,end}` en
+  **unidades UTF-16** (posición en caracteres → code units; astral
+  cuenta 2) — paridad con `selectionStart/End` de web y
+  `selStart/selEnd` de Android.
+- **Carril binario v11**: `transition` serializa el `TransitionSpec`
+  completo en `kind:"custom"` (`u8 kind` + `str32` JSON con
+  name/duration/def) — el `def` declarado en ADR-0165 ya no es
+  JSON-only. ABI bump a 11 en `format.ts`, `dlEncoder.h` (qjs+jsi) y
+  `ElurRenderer.kt`; corpus y fixtures congelados regenerados.
+
+**Pendiente declarado** (actualizado): `action` a11y
+(`semantics.actions` — GTK4 no expone acciones AT-SPI custom por
+instancia), delegado `layout`, platform views,
+`save/restore` persistente de NavState, `uiWorklet`, `flushBinary`
+(bajo valor — `flushOps` ya es zero-serialization en este host),
+módulos con platformViews/sharedMemory/hostObjects, scrollbars
+visibles.
