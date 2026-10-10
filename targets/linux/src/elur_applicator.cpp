@@ -1523,15 +1523,41 @@ static double bezierY(double x1, double y1, double x2, double y2, double x) {
   return bz(u, y1, y2);
 }
 
+// Definida en el bloque ADR-0023 más abajo — navTick la usa para el
+// easing del descriptor (nombres + cubic-bezier literal + spring).
+static double animEase(const std::string &e, double k);
+
 struct NavAnim {
   GtkWidget *surface;
   GtkWidget *incoming;
   GtkWidget *outgoing; // nullable
   double inFromX = 0, inToX = 0, outFromX = 0, outToX = 0, baseY = 0;
+  // ADR-0165 (descriptor `def`): endpoints por capa — NaN = no anima
+  // esa prop. Legacy los deja NAN y solo conduce x (o fade→opacity).
+  double inY0 = NAN, inY1 = NAN, outY0 = NAN, outY1 = NAN;
+  double inOp0 = NAN, inOp1 = NAN, outOp0 = NAN, outOp1 = NAN;
+  double inSc0 = NAN, inSc1 = NAN, outSc0 = NAN, outSc1 = NAN;
+  std::string easing; // vacío → cubic-bezier(.32,.72,0,1) del system
   gint64 startUs = 0;
   int durMs = 250;
   bool fade = false;
 };
+
+static double navLerp(double a, double b, double e) { return a + (b - a) * e; }
+
+// Scale del descriptor sobre un widget nav: el nodo suele seguir en
+// nodes_ (push: la previa solo se detacha; pop: la saliente puede ya
+// estar borrada → skip). animTf + repaint reusa la composición
+// transform del nodo (ADR-0038/0023) sin provider ad hoc.
+static void navScaleTick(GtkWidget *w, double s) {
+  int id = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "elur-id"));
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end())
+    return;
+  it->second.animTf["scaleX"] = s;
+  it->second.animTf["scaleY"] = s;
+  g_app.repaint(it->second);
+}
 
 gboolean navTick(GtkWidget *, GdkFrameClock *clock, gpointer d) {
   NavAnim *a = static_cast<NavAnim *>(d);
@@ -1541,23 +1567,45 @@ gboolean navTick(GtkWidget *, GdkFrameClock *clock, gpointer d) {
   double k = (now - a->startUs) / (a->durMs * 1000.0);
   if (k >= 1)
     k = 1;
-  // cubic-bezier(.32,.72,0,1) del web — resuelta exacta (bezierY).
-  double e = bezierY(.32, .72, 0, 1, k);
+  // cubic-bezier(.32,.72,0,1) del web — resuelta exacta (bezierY);
+  // el descriptor puede traer su easing propio (animEase).
+  double e =
+      a->easing.empty() ? bezierY(.32, .72, 0, 1, k) : animEase(a->easing, k);
+  double inY = std::isnan(a->inY0) ? a->baseY : navLerp(a->inY0, a->inY1, e);
   if (a->fade) {
     gtk_widget_set_opacity(a->incoming, e);
   } else {
     gtk_fixed_move(GTK_FIXED(a->surface), a->incoming,
-                   a->inFromX + (a->inToX - a->inFromX) * e, a->baseY);
-    if (a->outgoing)
+                   navLerp(a->inFromX, a->inToX, e), inY);
+    if (!std::isnan(a->inOp0))
+      gtk_widget_set_opacity(
+          a->incoming,
+          navLerp(a->inOp0, std::isnan(a->inOp1) ? 1 : a->inOp1, e));
+    if (!std::isnan(a->inSc0))
+      navScaleTick(a->incoming,
+                   navLerp(a->inSc0, std::isnan(a->inSc1) ? 1 : a->inSc1, e));
+    if (a->outgoing) {
+      double outY =
+          std::isnan(a->outY0) ? a->baseY : navLerp(a->outY0, a->outY1, e);
       gtk_fixed_move(GTK_FIXED(a->surface), a->outgoing,
-                     a->outFromX + (a->outToX - a->outFromX) * e, a->baseY);
+                     navLerp(a->outFromX, a->outToX, e), outY);
+      if (!std::isnan(a->outOp0))
+        gtk_widget_set_opacity(
+            a->outgoing,
+            navLerp(a->outOp0, std::isnan(a->outOp1) ? 1 : a->outOp1, e));
+      if (!std::isnan(a->outSc0))
+        navScaleTick(
+            a->outgoing,
+            navLerp(a->outSc0, std::isnan(a->outSc1) ? 1 : a->outSc1, e));
+    }
   }
   if (k < 1)
     return G_SOURCE_CONTINUE;
   if (a->fade)
     gtk_widget_set_opacity(a->incoming, 1);
   else
-    gtk_fixed_move(GTK_FIXED(a->surface), a->incoming, a->inToX, a->baseY);
+    gtk_fixed_move(GTK_FIXED(a->surface), a->incoming, a->inToX,
+                   std::isnan(a->inY1) ? a->baseY : a->inY1);
   return G_SOURCE_REMOVE;
 }
 
@@ -1565,6 +1613,21 @@ void navAnimFree(gpointer d) {
   NavAnim *a = static_cast<NavAnim *>(d);
   g_app.navAnimating_.erase(a->incoming);
   g_app.navAnimating_.erase(a->outgoing);
+  // Restaura lo que el descriptor animó: opacity a 1 y scale fuera de
+  // animTf (si el nodo sigue vivo — el saliente de pop puede no estar).
+  for (GtkWidget *w : {a->incoming, a->outgoing}) {
+    if (!w)
+      continue;
+    if (!std::isnan(a->inOp0) || !std::isnan(a->outOp0))
+      gtk_widget_set_opacity(w, 1);
+    int id = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "elur-id"));
+    auto it = g_app.nodes_.find(id);
+    if (it != g_app.nodes_.end()) {
+      it->second.animTf.erase("scaleX");
+      it->second.animTf.erase("scaleY");
+      g_app.repaint(it->second);
+    }
+  }
   if (a->outgoing) {
     if (gtk_widget_get_parent(a->outgoing))
       gtk_widget_unparent(a->outgoing);
@@ -1639,6 +1702,10 @@ static double animEase(const std::string &e, double k) {
     return k * k * k;
   if (e == "ease-in-out")
     return k < .5 ? 4 * k * k * k : 1 - pow(-2 * k + 2, 3) / 2;
+  // ADR-0165 "spring" ≈ cubic-bezier(.34,1.56,.64,1) — la MISMA curva
+  // de overshoot que emite el backend web para que converjan.
+  if (e == "spring")
+    return bezierY(.34, 1.56, .64, 1, k);
   // cubic-bezier(a,b,c,d) literal — resuelta exacta (g_ascii_strtod:
   // locale-independiente, mismo pozo es_ES que el resto del parseo).
   if (e.rfind("cubic-bezier(", 0) == 0) {
@@ -1868,25 +1935,84 @@ void Applicator::clearDetached() {
   }
 }
 
+// ADR-0165 — parseo del descriptor declarativo. Valores: num→px;
+// "N%"→fracción del span (x→ancho del shell, y→alto); scale/opacity
+// num directo. NAN = prop ausente (no anima).
+static double navVal(const modules::Json *v, double span) {
+  if (!v)
+    return NAN;
+  if (v->kind == modules::Json::Num)
+    return v->num;
+  if (v->kind == modules::Json::Str) {
+    const std::string &s = v->str;
+    if (!s.empty() && s.back() == '%')
+      return g_ascii_strtod(s.substr(0, s.size() - 1).c_str(), nullptr) /
+             100.0 * span;
+    return g_ascii_strtod(s.c_str(), nullptr);
+  }
+  return NAN;
+}
+
+struct NavSide {
+  double x0 = NAN, x1 = NAN, y0 = NAN, y1 = NAN;
+  double op0 = NAN, op1 = NAN, sc0 = NAN, sc1 = NAN;
+};
+
+static NavSide navSideParse(const modules::Json *side, double W, double H) {
+  NavSide s;
+  if (!side || side->kind != modules::Json::Obj)
+    return s;
+  const modules::Json *f = side->get("from"), *t = side->get("to");
+  if (f && f->kind == modules::Json::Obj) {
+    s.x0 = navVal(f->get("x"), W);
+    s.y0 = navVal(f->get("y"), H);
+    s.sc0 = navVal(f->get("scale"), 1);
+    s.op0 = navVal(f->get("opacity"), 1);
+  }
+  if (t && t->kind == modules::Json::Obj) {
+    s.x1 = navVal(t->get("x"), W);
+    s.y1 = navVal(t->get("y"), H);
+    s.sc1 = navVal(t->get("scale"), 1);
+    s.op1 = navVal(t->get("opacity"), 1);
+  }
+  return s;
+}
+
 void Applicator::navTransition(const std::string &op, JSContext *ctx,
                                JSValueConst jop) {
   std::string kind = "system";
   int dur = 250;
+  bool specHasDur = false;
+  modules::Json def;
   JSValue t = jsGet(ctx, jop, "transition");
   if (!JS_IsUndefined(t) && !JS_IsNull(t)) {
     std::string k = jsGetStr(ctx, t, "kind");
     if (!k.empty())
       kind = k;
-    dur = jsInt(ctx, t, "duration", 250);
+    // El hint por-navegación gana al def.duration (ADR-0165) — hay que
+    // distinguir "ausente" del default.
+    JSValue dv = jsGet(ctx, t, "duration");
+    if (JS_IsNumber(dv)) {
+      JS_ToInt32(ctx, &dur, dv);
+      specHasDur = true;
+    }
+    JS_FreeValue(ctx, dv);
+    if (kind == "custom") {
+      // ADR-0165: el screen-host adjunta `def` (descriptor declarativo
+      // del registry JS). Solo por flush JSON — el carril binario no lo
+      // lleva (declarado: cae a system hasta el bump de DL_ABI).
+      JSValue dj = jsGet(ctx, t, "def");
+      jsToJson(ctx, dj, def);
+      JS_FreeValue(ctx, dj);
+    }
   }
   JS_FreeValue(ctx, t);
   if (kind == "none") {
     clearDetached();
     return;
   }
-  // custom: sin registry JS en el host — cae al comportamiento system
-  // declarado (la app declara su efecto; el host no lo reproduce).
-  if (kind == "custom")
+  bool hasDef = kind == "custom" && def.kind == modules::Json::Obj;
+  if (kind == "custom" && !hasDef)
     warnOnce(unknownOps_, "transition", "custom->system");
 
   int shellId = -1;
@@ -1951,8 +2077,60 @@ void Applicator::navTransition(const std::string &op, JSContext *ctx,
       a->outToX = W;
     }
   }
-  if (!a->fade)
-    gtk_fixed_move(GTK_FIXED(surface), incoming, a->inFromX, baseY);
+  // ADR-0165 — el descriptor pisa la coreografía system donde declara
+  // (capa ausente del def → queda la baseline system; prop ausente en
+  // un keyframe → no anima: los % son del ancho del shell en x y del
+  // alto en y).
+  if (hasDef) {
+    double H = nodes_[shellId].layH > 0 ? nodes_[shellId].layH
+                                        : gtk_widget_get_height(surface);
+    if (H <= 0)
+      H = vpH_ > 0 ? vpH_ : 844;
+    const modules::Json *dd = def.get("duration");
+    if (!specHasDur && dd && dd->kind == modules::Json::Num)
+      a->durMs = (int)dd->num;
+    const modules::Json *ez = def.get("easing");
+    if (ez && ez->kind == modules::Json::Str)
+      a->easing = ez->str;
+    NavSide in = navSideParse(def.get("incoming"), W, H);
+    if (!std::isnan(in.x0))
+      a->inFromX = in.x0;
+    if (!std::isnan(in.x1))
+      a->inToX = in.x1;
+    a->inY0 = in.y0;
+    a->inY1 = std::isnan(in.y1) ? in.y0 : in.y1;
+    a->inOp0 = in.op0;
+    a->inOp1 = in.op1;
+    a->inSc0 = in.sc0;
+    a->inSc1 = std::isnan(in.sc1) ? in.sc0 : in.sc1;
+    if (a->outgoing) {
+      NavSide out = navSideParse(def.get("outgoing"), W, H);
+      if (!std::isnan(out.x0))
+        a->outFromX = out.x0;
+      if (!std::isnan(out.x1))
+        a->outToX = out.x1;
+      a->outY0 = out.y0;
+      a->outY1 = std::isnan(out.y1) ? out.y0 : out.y1;
+      a->outOp0 = out.op0;
+      a->outOp1 = out.op1;
+      a->outSc0 = out.sc0;
+      a->outSc1 = std::isnan(out.sc1) ? out.sc0 : out.sc1;
+    }
+    // replace con def: el fade system cede al camino unificado (si el
+    // def no declara opacity entrante, la inicial se restaura a 1).
+    if (a->fade) {
+      a->fade = false;
+      gtk_widget_set_opacity(incoming, std::isnan(a->inOp0) ? 1 : a->inOp0);
+    }
+  }
+  if (!a->fade) {
+    gtk_fixed_move(GTK_FIXED(surface), incoming, a->inFromX,
+                   std::isnan(a->inY0) ? baseY : a->inY0);
+    if (!std::isnan(a->inOp0))
+      gtk_widget_set_opacity(incoming, a->inOp0);
+    if (!std::isnan(a->inSc0))
+      navScaleTick(incoming, a->inSc0);
+  }
   navAnimating_.insert(incoming);
   if (a->outgoing)
     navAnimating_.insert(a->outgoing);

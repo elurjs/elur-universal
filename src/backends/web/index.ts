@@ -21,6 +21,11 @@ import { liveRegionValue } from "../../ir/semantics";
 import { createTextInputProtocol, type TextInputProtocol } from "../textInputProtocol";
 import type { IRDocument, ListItemFactory, Style } from "../../ir/schema";
 import { type DisplayOp, type IdMap, type TransitionSpec } from "../../transport/format";
+import {
+    registerTransition as coreRegisterTransition,
+    type TransitionDef,
+    type TransitionProps,
+} from "../../router/transitions";
 import { makeEnvelope, type EventDataMap, type EventName } from "../../events";
 import { createDisplayListBatcher } from "./batcher";
 import { applyStateStyles, injectBaseCss } from "./base-css";
@@ -293,12 +298,22 @@ export function trackDetachedScreen(shellEl: HTMLElement, child: HTMLElement): v
     detachedScreens.set(shellEl, child);
 }
 
-/** Registra una transición custom (kind:"custom"; name). */
+/** Registra una transición custom: descriptor declarativo (ADR-0165 —
+ * va al registry compartido DOM-free y viaja a nativo) o función WAAPI
+ * directa (solo web — registry local). */
 export function registerTransition(
     name: string,
     fn: (el: HTMLElement, navOp: string, dur?: number) => void,
+): void;
+export function registerTransition(name: string, def: TransitionDef): void;
+export function registerTransition(
+    name: string,
+    fnOrDef:
+        | TransitionDef
+        | ((el: HTMLElement, navOp: string, dur?: number) => void),
 ): void {
-    customTransitions.set(name, fn);
+    if (typeof fnOrDef === "function") customTransitions.set(name, fnOrDef);
+    else coreRegisterTransition(name, fnOrDef);
 }
 
 /** Swipe-back interactivo (ADR-0013): edge-drag desde el borde izquierdo
@@ -418,6 +433,11 @@ export function applyNavTransition(
     if (op.transition?.kind === "custom") {
         const fn = customTransitions.get(op.transition.name);
         if (fn) { fn(screen, op.op, op.transition.duration); return; }
+        // ADR-0165: descriptor declarativo adjunto por el screen-host.
+        if (op.transition.def) {
+            applyDefTransition(op, screen, shellEl);
+            return;
+        }
     }
     const dur = op.transition?.kind === "custom"
         ? (op.transition.duration ?? 250)
@@ -461,6 +481,88 @@ export function applyNavTransition(
         }
     } else {
         screen.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180 });
+    }
+}
+
+// ADR-0165 — descriptor declarativo → keyframes WAAPI. Props cerradas
+// {x,y,scale,opacity}; x/y numéricos son px, "±N%" pasa literal a CSS
+// (el % de translate es del propio elemento — las pantallas ocupan el
+// shell completo, coincide con el % del shell del contrato).
+function navKf(p: TransitionProps | undefined): Keyframe {
+    const kf: Keyframe = {};
+    const tf: string[] = [];
+    if (p) {
+        if (p.x !== undefined)
+            tf.push(`translateX(${typeof p.x === "number" ? `${p.x}px` : p.x})`);
+        if (p.y !== undefined)
+            tf.push(`translateY(${typeof p.y === "number" ? `${p.y}px` : p.y})`);
+        if (p.scale !== undefined) tf.push(`scale(${p.scale})`);
+        if (p.opacity !== undefined) kf.opacity = String(p.opacity);
+    }
+    if (tf.length) kf.transform = tf.join(" ");
+    return kf;
+}
+
+function navEasingCss(e: string | undefined): string {
+    // spring ≈ sobreimpulso suave — aproximación documentada (ADR-0165);
+    // el resto pasa literal (nombres WAAPI + cubic-bezier(a,b,c,d)).
+    if (e === "spring") return "cubic-bezier(.34,1.56,.64,1)";
+    return e ?? "cubic-bezier(.32,.72,0,1)";
+}
+
+/** Transición declarativa (ADR-0165): incoming se anima sobre `screen`;
+ * outgoing re-inserta como overlay con sus keyframes. Capas ausentes
+ * del def quedan quietas (la saliente se consume pero no se anima). */
+function applyDefTransition(
+    op: { op: string; transition?: TransitionSpec },
+    screen: HTMLElement,
+    shellEl: HTMLElement,
+): void {
+    const def = op.transition?.kind === "custom" ? op.transition.def : undefined;
+    if (!def) return;
+    // spec.duration (hint por-navegación) gana al default del def.
+    const dur = op.transition?.kind === "custom" && op.transition.duration !== undefined
+        ? op.transition.duration
+        : (def.duration ?? 250);
+    const easing = navEasingCss(def.easing);
+    const outgoing = detachedScreens.get(shellEl);
+    detachedScreens.delete(shellEl);
+    const canParallax = !!outgoing && outgoing.parentNode === null && outgoing !== screen;
+    if (def.incoming) {
+        if (op.op !== "nav-pop") {
+            screen.style.position = "relative";
+            screen.style.zIndex = "2";
+        }
+        const anim = screen.animate(
+            [navKf(def.incoming.from), navKf(def.incoming.to)],
+            { duration: dur, easing },
+        );
+        Promise.resolve(anim?.finished).catch(() => { }).then(() => {
+            anim?.cancel();
+            screen.style.position = "";
+            screen.style.zIndex = "";
+        });
+    }
+    if (def.outgoing && canParallax && outgoing) {
+        shellEl.appendChild(outgoing);
+        outgoing.style.position = "absolute";
+        outgoing.style.inset = "0";
+        outgoing.style.zIndex = op.op === "nav-pop" ? "2" : "0";
+        outgoing.style.pointerEvents = "none";
+        const anim = outgoing.animate(
+            [navKf(def.outgoing.from), navKf(def.outgoing.to)],
+            { duration: dur, easing },
+        );
+        anim.finished.catch(() => { }).then(() => {
+            anim.cancel();
+            outgoing.remove();
+            outgoing.style.position = "";
+            outgoing.style.inset = "";
+            outgoing.style.zIndex = "";
+            outgoing.style.pointerEvents = "";
+            outgoing.style.transform = "";
+            outgoing.style.opacity = "";
+        });
     }
 }
 
@@ -593,7 +695,7 @@ function pickEventData(
             const pe = e as PointerEvent | undefined;
             const phase =
                 pe?.type === "pointerenter" ? "enter" :
-                pe?.type === "pointerleave" ? "leave" : "move";
+                    pe?.type === "pointerleave" ? "leave" : "move";
             return { phase, x: pe?.offsetX ?? 0, y: pe?.offsetY ?? 0 };
         }
         case "contextMenu":
@@ -1500,7 +1602,7 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                                 "pointer" as EventName,
                                 "user",
                                 pickEventData("pointer", el, e as Event | undefined) as
-                                    EventDataMap[EventName],
+                                EventDataMap[EventName],
                                 Date.now(),
                             ));
                         };

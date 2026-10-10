@@ -181,6 +181,101 @@ describe("transiciones nav-* en web", () => {
         expect(screen.parentNode?.nodeName).not.toBe("");
     });
 
+    it("custom con def (ADR-0165) → keyframes del descriptor via WAAPI", () => {
+        const { applier, animate } = mountShellWithScreen();
+        applier.emit({
+            op: "nav-push", shellId: "shell-1", entryId: "entry-2",
+            transition: {
+                kind: "custom", name: "zoom",
+                def: {
+                    duration: 280, easing: "ease-out",
+                    incoming: { from: { x: "100%", scale: 0.5, opacity: 0.3 }, to: { x: 0, scale: 1, opacity: 1 } },
+                },
+            },
+            depth: 2, v: 1, stack: ["entry-1", "entry-2"],
+        });
+        applier.flush();
+        expect(animate).toHaveBeenCalledTimes(1);
+        const [frames, timing] = animate.mock.calls[0];
+        expect(frames[0].transform).toBe("translateX(100%) scale(0.5)");
+        expect(frames[0].opacity).toBe("0.3");
+        expect(frames[1].transform).toBe("translateX(0px) scale(1)");
+        expect(timing.duration).toBe(280);
+        expect(timing.easing).toBe("ease-out");
+    });
+
+    it("def: spec.duration explícita gana a def.duration", () => {
+        const { applier, animate } = mountShellWithScreen();
+        applier.emit({
+            op: "nav-push", shellId: "shell-1", entryId: "entry-2",
+            transition: {
+                kind: "custom", name: "zoom", duration: 90,
+                def: { duration: 280, incoming: { from: { opacity: 0 }, to: { opacity: 1 } } },
+            },
+            depth: 2, v: 1, stack: ["entry-1", "entry-2"],
+        });
+        applier.flush();
+        expect(animate.mock.calls[0][1].duration).toBe(90);
+    });
+
+    it("def: easing spring → aproximación cubic-bezier documentada", () => {
+        const { applier, animate } = mountShellWithScreen();
+        applier.emit({
+            op: "nav-push", shellId: "shell-1", entryId: "entry-2",
+            transition: {
+                kind: "custom", name: "pop",
+                def: { easing: "spring", incoming: { from: { opacity: 0 }, to: { opacity: 1 } } },
+            },
+            depth: 2, v: 1, stack: ["entry-1", "entry-2"],
+        });
+        applier.flush();
+        expect(animate.mock.calls[0][1].easing).toBe("cubic-bezier(.34,1.56,.64,1)");
+    });
+
+    it("def: el saliente detachado se anima con sus propios keyframes", () => {
+        const container = document.createElement("div");
+        const applier = createWebApplier(container, {});
+        for (const op of [
+            { op: "create-node", id: 1, type: "shell" },
+            { op: "insert-child", parentId: 0, childId: 1, index: 0 },
+            { op: "create-node", id: 2, type: "column" },
+            { op: "insert-child", parentId: 1, childId: 2, index: 0 },
+            { op: "create-node", id: 3, type: "column" },
+        ] as DisplayOp[]) applier.emit(op);
+        applier.flush();
+        const shell = applier.elementMap.get(1)!;
+        const a = applier.elementMap.get(2)!;
+        const aAnim = vi.fn(() => ({ finished: Promise.resolve(), cancel: vi.fn() }));
+        const bAnim = vi.fn(() => ({ finished: Promise.resolve(), cancel: vi.fn() }));
+        (a as any).animate = aAnim;
+        (applier.elementMap.get(3) as any).animate = bAnim;
+
+        applier.emit({ op: "remove-child", parentId: 1, childId: 2 });
+        applier.emit({ op: "insert-child", parentId: 1, childId: 3, index: 0 });
+        applier.emit({
+            op: "nav-push", shellId: "shell-1", entryId: "entry-2",
+            transition: {
+                kind: "custom", name: "parallax",
+                def: {
+                    incoming: { from: { x: "100%" }, to: { x: 0 } },
+                    outgoing: { from: { x: 0, opacity: 1 }, to: { x: "-60%", opacity: 0.5 } },
+                },
+            },
+            depth: 2, v: 1, stack: ["entry-1", "entry-2"],
+        });
+        applier.flush();
+
+        expect(a.parentNode).toBe(shell);
+        expect(a.style.position).toBe("absolute");
+        const aFrames = (aAnim.mock.calls as unknown as [Array<Record<string, string>>][])[0][0];
+        expect(aFrames[0]?.transform).toBe("translateX(0px)");
+        expect(aFrames[1]?.transform).toBe("translateX(-60%)");
+        expect(aFrames[1]?.opacity).toBe("0.5");
+        const bFrames = (bAnim.mock.calls as unknown as [Array<Record<string, string>>][])[0][0];
+        expect(bFrames[0]?.transform).toBe("translateX(100%)");
+        expect(bFrames[1]?.transform).toBe("translateX(0px)");
+    });
+
     it("sin WAAPI (animate undefined) → no-op silencioso", () => {
         const { applier, screen } = mountShellWithScreen();
         delete (screen as any).animate;

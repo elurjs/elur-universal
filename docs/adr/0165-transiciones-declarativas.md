@@ -1,7 +1,7 @@
-# ADR-0165 — Transiciones nav declarativas (pendiente — propuesta)
+# ADR-0165 — Transiciones nav declarativas
 
-Estado: **propuesta** — no implementada. Documenta el diseño acordado
-para la fase futura de transiciones custom multiplataforma.
+Estado: **implementada** (web + Linux; Android pendiente — su host
+degrada `custom` a `system` hasta que exista el intérprete Kotlin).
 
 ## Contexto
 
@@ -18,13 +18,13 @@ Además, el carril binario (`flushOps`) serializa solo el `u8` del
 `TransitionCode` — el `name` nunca llega al host nativo; solo el flush
 JSON lo lleva. El descriptor declarativo debe viajar en ambos.
 
-## Decisión (propuesta)
+## Decisión
 
 **Descriptor declarativo de transición** — el dev registra datos, no
 código:
 
 ```ts
-// src/transitions/ (DOM-free — compartido por los 3 targets)
+// src/router/transitions.ts (DOM-free — compartido por los 3 targets)
 registerTransition("zoom-push", {
   duration: 280,
   easing: "ease-out",
@@ -58,23 +58,32 @@ type EasingName =
 1. `registerTransition(name, def)` — registry JS compartido
    (DOM-free), sustituye a la firma web actual con una sobrecarga que
    conserva la variante `fn` solo para web.
-2. Commit nav-*: el screen-host resuelve `name` → `def` y emite
-   `transition: {kind:"custom", name, def}` en la op.
+2. Commit nav-*: el screen-host resuelve `name` → `def` con
+   `resolveTransitionSpec` y emite `transition: {kind:"custom", name,
+   duration?, def}` en la op.
    - `name` desconocido → `system` + warnOnce (misma regla en los 3).
+   - Precedencia de duración: `spec.duration` (hint por-navegación)
+     gana a `def.duration`; default 250 ms.
 3. Wire:
    - JSON flush: `def` viaja dentro del op — sin cambio de codec.
    - `flushOps`/binario: tras `u8=Custom` se serializa el def
      (duración f32, easing u8 por tabla, flags u8 de props presentes,
      props f32) — **requiere `DL_ABI_VERSION` bump**; hasta entonces el
-     carril binario cae a `system` (declarado).
-4. Interpretación por host (~50 líneas cada uno — esa es la ganancia):
-   - **web**: `element.animate([from, to], {duration, easing})` sobre
-     entrante y saliente — mismo choreography que `system` hoy.
-   - **Android**: `View.animate().translationX/scaleX/alpha` con el
-     interpolador equivalente.
-   - **Linux**: el tick-callback existente interpola `gtk_fixed_move` +
-     `gtk_widget_set_opacity` (scale pendiente — sin transform en
-     GtkFixed; declarar como limitación o emular con size_request).
+     carril binario cae a `system` (declarado). Linux hoy solo consume
+     flush JSON, así que la limitación no le aplica todavía.
+4. Interpretación por host:
+   - **web** (`src/backends/web/index.ts`): `applyDefTransition` →
+     `element.animate([from,to], {duration,easing})` sobre entrante y
+     saliente (overlay absoluto detachado, misma coreografía que
+     `system`). El registry web conserva la variante `fn` (WAAPI
+     directo) — tiene precedencia si ambas formas existen.
+   - **Linux** (`targets/linux/src/elur_applicator.cpp`): el tick por
+     frame-clock (`NavAnim`) interpola `gtk_fixed_move` (x/y),
+     `gtk_widget_set_opacity` (opacity) y `transform:` CSS por nodo
+     (scale — resuelto, no hizo falta el workaround de size_request).
+   - **Android**: pendiente — el host consume flush JSON así que el
+     `def` llega, pero falta el intérprete `View.animate()`; degrada a
+     `system` como antes.
 
 ## Por qué no ejecutar JS del dev en el host
 
@@ -98,9 +107,25 @@ se interpreta igual en todo host — incluidos los futuros.
 
 ## Limitaciones declaradas
 
-- `scale` en Linux sin transform de GtkFixed — emular via
-  `set_size_request` (aproximación) o omitir con warnOnce.
-- `spring` es la única easing que no es cubic-bezier — cada host usa su
-  curva nativa aproximada (documentar parámetros por host).
+- `spring` es la única easing que no es cubic-bezier — aproximación por
+  host: web usa `cubic-bezier(.34,1.56,.64,1)` (sobreimpulso suave);
+  Linux la misma curva por el solver exacto de `animEase`.
+- Los hosts además admiten el literal `cubic-bezier(a,b,c,d)` en
+  `easing` (resueltos por el solver común en Linux, nativo CSS en web).
+- Carril binario sin `def` (ver §Flujo.3) — cae a `system` hasta el
+  bump de `DL_ABI_VERSION`.
+- Android sin intérprete todavía — `custom` degrada a `system`.
 - Coreografía de dos capas solo (incoming/outgoing) — no hay "héroe
   compartido" entre pantallas (shared-element queda fuera de alcance).
+
+## Verificación (2025, Linux GTK 4.14.5 + qjs 0.17 + vitest/jsdom)
+
+- `tests/unit/test-transitions.test.ts` — resolución del spec (7 casos:
+  def viaja, unknown→system+warnOnce, precedencia de duration).
+- `tests/parity/transitions.js` — el mismo contrato bajo QuickJS-ng
+  vía router+screen-host reales (ops nav-* con def adjunto).
+- `tests/unit/test-web-transitions.test.ts` — def→WAAPI (keyframes,
+  easing, parallax del saliente, spring aprox).
+- Probe `examples/navtrans` en el host GTK real: `zoom-push`
+  (incoming scale 0.5→1 + x 100%→0, outgoing x 0→-30%) interpolado por
+  frame-clock ~600 ms; cleanup posterior sin transform residual.

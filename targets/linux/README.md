@@ -91,7 +91,10 @@ Pendiente declarado (warn-once en runtime, nunca silencio):
 select/action a11y (semantics.actions),
 delegado `layout`, platform views,
 swipe-back interactivo (edge-drag — web lo tiene, desktop declarado
-sin gesto), `custom` nav transitions (sin registry JS — cae a system),
+sin gesto), `custom` nav transitions por carril binario `flushOps`
+(el `def` viaja solo por flush JSON — carril binario cae a system
+hasta el bump de DL_ABI; el intérprete declarativo sí está —
+ADR-0165),
 flushBinary, uiWorklet, save/restore persistente de NavState,
 módulos con platform views / shared memory / hostObjects.
 
@@ -185,9 +188,18 @@ módulos con platform views / shared memory / hostObjects.
   sirve `easing:"cubic-bezier(a,b,c,d)"` en `animate`. El hijo de un `shell` removido por `remove-child` se
   guarda en `detached_` (ref propia) y la nav lo re-inserta como
   overlay: push → debajo, sale a -30%; pop → encima, sale a +100%;
-  replace → fade 180ms. `kind:"none"` no-op; `custom` cae a system
-  (warnOnce — sin registry JS). Verificado con capturas mid-slide.
-  ADR-0164.
+  replace → fade 180ms. `kind:"none"` no-op. ADR-0164.
+- **Transiciones declarativas (ADR-0165)** — `registerTransition(name,
+  def)` en el registry DOM-free de `src/router/transitions.ts`; el
+  screen-host adjunta `def` a la op nav-* y `navTransition` interpola
+  el descriptor (x/y por `gtk_fixed_move`, `opacity` por
+  `set_opacity`, `scale` por `transform:` CSS del nodo — mismo
+  plumbing que `animate`). Easing: nombres cerrados + literal
+  `cubic-bezier(a,b,c,d)` (solver exacto) + `spring` (sobreimpulso
+  aproximado). `custom` sin `def` (carril binario o nombre sin
+  resolver) cae a `system` con warnOnce. `spec.duration` por-navegación
+  gana a `def.duration`; default 250ms. Verificado con probe
+  `examples/navtrans` (zoom-push + fade-pop por frame-clock).
 - **Flash/stall al inicio de una nav** — `nav-*` posiciona la entrante
   a `±W` durante el batch, pero `relayout()` corre al final del mismo
   flush y re-emitía su caja Yoga final: flash de la pantalla destino

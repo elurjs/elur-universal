@@ -24,4 +24,8 @@ export type {
 // Canónicos: ShellKind vive en ir/schema, TransitionSpec en transport/format
 export type { ShellKind } from "../ir/schema";
 export type { TransitionSpec } from "../transport/format";
+export { registerTransition, getTransitionDef, resolveTransitionSpec } from "./transitions";
+export type {
+    TransitionDef, TransitionEasing, TransitionKeyframes, TransitionProps,
+} from "./transitions";
 export { NAV_STATE_MIN_VERSION, NAV_STATE_VERSION } from "./types";

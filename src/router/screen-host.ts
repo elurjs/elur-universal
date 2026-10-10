@@ -15,6 +15,7 @@ import { createIdMap, toId } from "../transport/format";
 import { createReconciler } from "../reconciler/reconciler";
 import type { UIResult } from "../ir/ui";
 import { setLinkNavigator } from "../ir/ui";
+import { resolveTransitionSpec } from "./transitions";
 
 type Emit = (op: DisplayOp) => void;
 
@@ -482,7 +483,10 @@ export function createScreenHost(opts: {
         // ADR-0013: la transición se toma en el punto de emisión — si la
         // sync termina sin op nav (render fallido/top sin cambios) la
         // pendiente se descarta en el próximo commit real.
-        const transition = router.takePendingTransition();
+        // ADR-0165: `custom` se resuelve aquí — el nombre conocido sale
+        // con su `def` adjunto; el desconocido cae a system + warnOnce.
+        const transition = resolveTransitionSpec(
+            router.takePendingTransition());
         // ADR-0032: depth/stack/v autoritativos — el host no infiere la
         // profundidad por deltas (derivaba en tab-switch y deep link frío).
         const navState = {

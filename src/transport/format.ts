@@ -181,13 +181,16 @@ export interface NativeListItem {
     fields: Record<string, unknown>;
 }
 
-/** Phase 1: system/none. custom = registry web hoy; el descriptor
- * declarativo multiplataforma es ADR-0165 (propuesta pendiente — en
- * nativo custom cae a system y el carril binario no lleva `name`). */
+/** Phase 1: system/none. custom = registry web por nombre; con ADR-0165
+ * el screen-host adjunta `def` (descriptor declarativo resuelto por
+ * `registerTransition`) — viaja por flush JSON; el carril binario
+ * (`flushOps`) solo serializa el u8 del kind y cae a system hasta el
+ * bump de DL_ABI declarado. */
+import type { TransitionDef } from "../router/transitions";
 export type TransitionSpec =
     | { kind: "system" }
     | { kind: "none" }
-    | { kind: "custom"; name: string; duration?: number };
+    | { kind: "custom"; name: string; duration?: number; def?: TransitionDef };
 
 export enum TransitionCode { System = 0, None = 1, Custom = 2 }
 
