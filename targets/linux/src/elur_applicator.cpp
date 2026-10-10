@@ -1,7 +1,8 @@
 // elur_applicator.cpp — ver header.
 //
 // Pendiente declarado (warn-once por op/clave, nunca silencio):
-// select, action a11y (semantics.actions), delegado `layout`,
+// action a11y (semantics.actions — GTK4 no expone acciones AT-SPI
+// custom por instancia), delegado `layout`,
 // platform views, flushBinary, uiWorklet.
 
 #include "elur_applicator.h"
@@ -223,6 +224,33 @@ static void onEntryChanged(GtkEditable *e, gpointer userData) {
       "{\"text\":\"" + jsonEscape(gtk_editable_get_text(e)) +
       "\",\"composing\":" + (it->second.imComposing ? "true" : "false") + "}";
   g_app.emitEvent(it->second, "input", "user", d, eb->second);
+}
+
+// Offset en caracteres (GtkEditable) → unidades UTF-16 del contrato
+// (paridad web/Android: selectionStart/End cuentan code units).
+static long charToU16(const char *utf8, long charOff) {
+  const char *end = g_utf8_offset_to_pointer(utf8, charOff);
+  long n = 0;
+  for (const char *p = utf8; p && *p && p < end; p = g_utf8_next_char(p))
+    n += g_utf8_get_char(p) > 0xFFFF ? 2 : 1;
+  return n;
+}
+
+static void onSelChanged(GObject *, GParamSpec *, gpointer userData) {
+  int id = GPOINTER_TO_INT(userData);
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end() || it->second.suppressSignal)
+    return;
+  auto eb = it->second.events.find("select");
+  if (eb == it->second.events.end() || !GTK_IS_EDITABLE(it->second.w))
+    return;
+  const char *txt = gtk_editable_get_text(GTK_EDITABLE(it->second.w));
+  int s = 0, e = 0;
+  gtk_editable_get_selection_bounds(GTK_EDITABLE(it->second.w), &s, &e);
+  char buf[64];
+  snprintf(buf, sizeof(buf), "{\"start\":%ld,\"end\":%ld}", charToU16(txt, s),
+           charToU16(txt, e));
+  g_app.emitEvent(it->second, "select", "user", buf, eb->second);
 }
 
 // ── IME (ADR-0109) — GtkIMContext propio en paralelo al interno del
@@ -665,8 +693,17 @@ void Applicator::attachEvent(int id, const std::string &event,
       gtk_widget_add_controller(n.w, fc);
       imSetCursorLocation(n);
     }
+  } else if (event == "select") {
+    // ADR-0021: GtkEditable notifica cursor/selection por propiedad —
+    // el payload {start,end} sale en unidades UTF-16 (charToU16).
+    if (n.type == "text-input") {
+      g_signal_connect(n.w, "notify::cursor-position", G_CALLBACK(onSelChanged),
+                       GINT_TO_POINTER(id));
+      g_signal_connect(n.w, "notify::selection-bound", G_CALLBACK(onSelChanged),
+                       GINT_TO_POINTER(id));
+    }
   } else {
-    // select/action — pendiente (AT-SPI).
+    // action (AT-SPI no expone acciones custom por instancia).
     warnOnce(unknownProps_, "event-pendiente", event);
   }
 }

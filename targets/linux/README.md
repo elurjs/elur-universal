@@ -92,10 +92,13 @@ en CAPTURE sobre el inner del shell: 24px de borde activan
 `__elur_swipe_begin` (preview síncrono), el drag conduce ambas capas
 por `gtk_fixed_move` (top `+dx`, previa parallax `-30%→0`), y al soltar
 ≥33%/flick → settle frame-clock 180ms + `__elur_swipe_commit`/`_cancel`
-(veto canPop revert síncrono) — ADR-0013 §6.
+(veto canPop revert síncrono) — ADR-0013 §6. El evento `select`
+materializa `notify::cursor-position`/`selection-bound` del GtkEditable
+con payload `{start,end}` en unidades UTF-16 (ADR-0021).
 
 Pendiente declarado (warn-once en runtime, nunca silencio):
-select/action a11y (semantics.actions),
+action a11y (semantics.actions — GTK4 no expone acciones AT-SPI
+custom por instancia),
 delegado `layout`, platform views,
 flushBinary, uiWorklet, save/restore persistente de NavState,
 módulos con platform views / shared memory / hostObjects.
