@@ -1,7 +1,7 @@
 // elur_applicator.cpp — ver header.
 //
 // Pendiente declarado (warn-once por op/clave, nunca silencio):
-// select, action a11y, semantics→AT-SPI, delegado `layout`,
+// select, action a11y (semantics.actions), delegado `layout`,
 // platform views, clip a border-radius, easing exacto cubic-bezier,
 // swipe-back por gesto, custom nav transitions (ADR-0165), flushBinary,
 // uiWorklet.
@@ -145,6 +145,7 @@ void Applicator::createNode(int id, const std::string &type) {
   AppNode n;
   n.id = id;
   n.type = type;
+  n.bornCycle = applyCycle_;
   n.w = makeWidget(type, n);
   // ref_sink: el nodo posee el widget mientras viva en nodes_ — unparent
   // (remove-child / teardown de pantalla) no lo destruye, igual que el
@@ -925,6 +926,16 @@ void Applicator::updateText(AppNode &n, const std::string &value) {
       n.suppressSignal = false;
     }
   }
+  // Región viva semántica (ADR-0108 `live`): el cambio de texto se
+  // anuncia — polite→MEDIUM espera silencio, assertive→HIGH corta.
+  // No en el frame de montaje: paridad ARIA (solo mutaciones tras la
+  // presencia de la región anuncian) y además GTK descarta el announce
+  // si el contexto AT del widget aún no está realizado.
+  if (n.liveLevel && n.type == "text" && n.bornCycle != applyCycle_)
+    gtk_accessible_announce(GTK_ACCESSIBLE(n.w), value.c_str(),
+                            n.liveLevel == 2
+                                ? GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH
+                                : GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
   yoga::nodeSetText(n.id);
 }
 
@@ -1077,6 +1088,234 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
   } else {
     warnOnce(unknownProps_, "prop", key + "@" + n.type);
   }
+}
+
+// ── Semántica → AT-SPI (ADR-0108/0117/0152) ────────────────────────
+// El vocabulario viaja por `update-semantics`; aquí cada clave
+// materializa en el GtkAccessible del widget (el AT context lo exporta
+// al bus a11y de la sesión — Orca/AT-SPI lo lee). null retira la clave
+// (reset_state/property — mismo tag que update-style).
+//
+// `role` por instancia = propiedad `accessible-role` del widget +
+// ROLE_DESCRIPTION con el nombre ARIA original (paridad con el
+// roleDescription de Android). checked soporta tristate nativo
+// (GTK_ACCESSIBLE_TRISTATE_MIXED — exacto, donde Android aproxima).
+
+static bool ariaRole(const std::string &s, GtkAccessibleRole &out) {
+  struct R {
+    const char *aria;
+    GtkAccessibleRole role;
+  };
+  static const R MAP[] = {
+      {"button", GTK_ACCESSIBLE_ROLE_BUTTON},
+      {"link", GTK_ACCESSIBLE_ROLE_LINK},
+      {"img", GTK_ACCESSIBLE_ROLE_IMG},
+      {"image", GTK_ACCESSIBLE_ROLE_IMG},
+      {"checkbox", GTK_ACCESSIBLE_ROLE_CHECKBOX},
+      {"radio", GTK_ACCESSIBLE_ROLE_RADIO},
+      {"switch", GTK_ACCESSIBLE_ROLE_SWITCH},
+      {"slider", GTK_ACCESSIBLE_ROLE_SLIDER},
+      {"progressbar", GTK_ACCESSIBLE_ROLE_PROGRESS_BAR},
+      {"tab", GTK_ACCESSIBLE_ROLE_TAB},
+      {"tablist", GTK_ACCESSIBLE_ROLE_TAB_LIST},
+      {"tabpanel", GTK_ACCESSIBLE_ROLE_TAB_PANEL},
+      {"list", GTK_ACCESSIBLE_ROLE_LIST},
+      {"listitem", GTK_ACCESSIBLE_ROLE_LIST_ITEM},
+      {"menu", GTK_ACCESSIBLE_ROLE_MENU},
+      {"menubar", GTK_ACCESSIBLE_ROLE_MENU_BAR},
+      {"menuitem", GTK_ACCESSIBLE_ROLE_MENU_ITEM},
+      {"menuitemcheckbox", GTK_ACCESSIBLE_ROLE_MENU_ITEM_CHECKBOX},
+      {"menuitemradio", GTK_ACCESSIBLE_ROLE_MENU_ITEM_RADIO},
+      {"textbox", GTK_ACCESSIBLE_ROLE_TEXT_BOX},
+      {"searchbox", GTK_ACCESSIBLE_ROLE_SEARCH_BOX},
+      {"alert", GTK_ACCESSIBLE_ROLE_ALERT},
+      {"alertdialog", GTK_ACCESSIBLE_ROLE_ALERT_DIALOG},
+      {"dialog", GTK_ACCESSIBLE_ROLE_DIALOG},
+      {"document", GTK_ACCESSIBLE_ROLE_DOCUMENT},
+      {"group", GTK_ACCESSIBLE_ROLE_GROUP},
+      {"grid", GTK_ACCESSIBLE_ROLE_GRID},
+      {"gridcell", GTK_ACCESSIBLE_ROLE_GRID_CELL},
+      {"row", GTK_ACCESSIBLE_ROLE_ROW},
+      {"combobox", GTK_ACCESSIBLE_ROLE_COMBO_BOX},
+      {"none", GTK_ACCESSIBLE_ROLE_NONE},
+      {"presentation", GTK_ACCESSIBLE_ROLE_PRESENTATION},
+  };
+  for (const R &r : MAP)
+    if (s == r.aria) {
+      out = r.role;
+      return true;
+    }
+  return false;
+}
+
+void Applicator::applySemantics(int id, JSContext *ctx, JSValueConst op) {
+  auto it = nodes_.find(id);
+  if (it == nodes_.end())
+    return;
+  AppNode &n = it->second;
+  GtkAccessible *acc = GTK_ACCESSIBLE(n.w);
+  JSValue sem = jsGet(ctx, op, "semantics");
+  JSPropertyEnum *tab = nullptr;
+  uint32_t cnt = 0;
+  if (JS_GetOwnPropertyNames(ctx, &tab, &cnt, sem,
+                             JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+    for (uint32_t i = 0; i < cnt; i++) {
+      JSValue kv = JS_GetProperty(ctx, sem, tab[i].atom);
+      JSValue kk = JS_AtomToValue(ctx, tab[i].atom);
+      std::string key = jsStr(ctx, kk);
+      bool isNull = JS_IsNull(kv) || JS_IsUndefined(kv);
+      std::string s = jsStr(ctx, kv);
+      double num = 0;
+      JS_ToFloat64(ctx, &num, kv);
+      bool b = JS_ToBool(ctx, kv);
+
+      if (key == "label") {
+        if (isNull)
+          gtk_accessible_reset_property(acc, GTK_ACCESSIBLE_PROPERTY_LABEL);
+        else
+          gtk_accessible_update_property(acc, GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                         s.c_str(), -1);
+      } else if (key == "accessible") {
+        // false → fuera del árbol AT: accessible-role NONE/PRESENTATION
+        // (STATE_HIDDEN es solo un flag informativo — el bridge sigue
+        // publicando el nodo). Se restaura el rol natural al salir.
+        if (isNull || b) {
+          if (n.a11yHidden) {
+            int r = n.roleDecl >= 0    ? n.roleDecl
+                    : n.savedRole >= 0 ? n.savedRole
+                                       : GTK_ACCESSIBLE_ROLE_WIDGET;
+            g_object_set(n.w, "accessible-role", r, nullptr);
+            n.a11yHidden = false;
+          }
+        } else if (!n.a11yHidden) {
+          n.savedRole = gtk_accessible_get_accessible_role(acc);
+          g_object_set(n.w, "accessible-role", GTK_ACCESSIBLE_ROLE_NONE,
+                       nullptr);
+          n.a11yHidden = true;
+        }
+      } else if (key == "role") {
+        if (isNull) {
+          n.roleDecl = -1;
+          if (!n.a11yHidden)
+            g_object_set(n.w, "accessible-role", GTK_ACCESSIBLE_ROLE_WIDGET,
+                         nullptr);
+          gtk_accessible_reset_property(
+              acc, GTK_ACCESSIBLE_PROPERTY_ROLE_DESCRIPTION);
+        } else {
+          GtkAccessibleRole r;
+          if (ariaRole(s, r)) {
+            n.roleDecl = r;
+            if (!n.a11yHidden)
+              g_object_set(n.w, "accessible-role", r, nullptr);
+          }
+          // Paridad Android (roleDescription): el nombre ARIA siempre
+          // se conserva — lo lee el AT para roles sin equivalente.
+          gtk_accessible_update_property(
+              acc, GTK_ACCESSIBLE_PROPERTY_ROLE_DESCRIPTION, s.c_str(), -1);
+        }
+      } else if (key == "live") {
+        n.liveLevel = isNull ? 0 : s == "assertive" ? 2 : s == "polite" ? 1 : 0;
+      } else if (key == "checked") {
+        // ADR-0117: materializa widget Y a11y — mixed = tristate real.
+        if (n.type == "switch" && !isNull) {
+          n.suppressSignal = true;
+          gtk_switch_set_active(GTK_SWITCH(n.w), s != "mixed" && b);
+          n.suppressSignal = false;
+        }
+        if (isNull)
+          gtk_accessible_reset_state(acc, GTK_ACCESSIBLE_STATE_CHECKED);
+        else
+          gtk_accessible_update_state(acc, GTK_ACCESSIBLE_STATE_CHECKED,
+                                      s == "mixed"
+                                          ? GTK_ACCESSIBLE_TRISTATE_MIXED
+                                      : b ? GTK_ACCESSIBLE_TRISTATE_TRUE
+                                          : GTK_ACCESSIBLE_TRISTATE_FALSE,
+                                      -1);
+      } else if (key == "selected") {
+        if (isNull)
+          gtk_accessible_reset_state(acc, GTK_ACCESSIBLE_STATE_SELECTED);
+        else
+          gtk_accessible_update_state(acc, GTK_ACCESSIBLE_STATE_SELECTED,
+                                      b ? TRUE : FALSE, -1);
+      } else if (key == "disabled") {
+        // Materializa interacción (Android: isEnabled) + estado a11y.
+        if (!isNull)
+          gtk_widget_set_sensitive(n.w, !b);
+        if (isNull)
+          gtk_accessible_reset_state(acc, GTK_ACCESSIBLE_STATE_DISABLED);
+        else
+          gtk_accessible_update_state(acc, GTK_ACCESSIBLE_STATE_DISABLED,
+                                      b ? TRUE : FALSE, -1);
+      } else if (key == "hint") {
+        if (isNull)
+          gtk_accessible_reset_property(acc,
+                                        GTK_ACCESSIBLE_PROPERTY_DESCRIPTION);
+        else
+          gtk_accessible_update_property(
+              acc, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, s.c_str(), -1);
+      } else if (key == "focused") {
+        if (!isNull && b) {
+          gtk_widget_grab_focus(n.w);
+        } else if (!isNull && !b) {
+          GtkRoot *root = gtk_widget_get_root(n.w);
+          if (root && gtk_root_get_focus(root) == n.w)
+            gtk_root_set_focus(root, nullptr);
+        }
+      } else if (key == "focusable") {
+        // null retira → default del widget (form controls sí, resto no).
+        bool def = n.type == "text-input" || n.type == "button" ||
+                   n.type == "switch" || n.type == "slider";
+        gtk_widget_set_focusable(n.w, isNull ? def : b);
+      } else if (key == "expanded") {
+        if (isNull)
+          gtk_accessible_reset_state(acc, GTK_ACCESSIBLE_STATE_EXPANDED);
+        else
+          gtk_accessible_update_state(acc, GTK_ACCESSIBLE_STATE_EXPANDED,
+                                      b ? TRUE : FALSE, -1);
+      } else if (key == "invalid") {
+        GtkAccessibleInvalidState inv =
+            isNull            ? GTK_ACCESSIBLE_INVALID_FALSE
+            : s == "grammar"  ? GTK_ACCESSIBLE_INVALID_GRAMMAR
+            : s == "spelling" ? GTK_ACCESSIBLE_INVALID_SPELLING
+            : b               ? GTK_ACCESSIBLE_INVALID_TRUE
+                              : GTK_ACCESSIBLE_INVALID_FALSE;
+        gtk_accessible_update_state(acc, GTK_ACCESSIBLE_STATE_INVALID, inv, -1);
+      } else if (key == "required") {
+        if (isNull)
+          gtk_accessible_reset_property(acc, GTK_ACCESSIBLE_PROPERTY_REQUIRED);
+        else
+          gtk_accessible_update_property(acc, GTK_ACCESSIBLE_PROPERTY_REQUIRED,
+                                         b ? TRUE : FALSE, -1);
+      } else if (key == "valueMin" || key == "valueMax" || key == "valueNow") {
+        GtkAccessibleProperty p =
+            key == "valueMin"   ? GTK_ACCESSIBLE_PROPERTY_VALUE_MIN
+            : key == "valueMax" ? GTK_ACCESSIBLE_PROPERTY_VALUE_MAX
+                                : GTK_ACCESSIBLE_PROPERTY_VALUE_NOW;
+        if (isNull)
+          gtk_accessible_reset_property(acc, p);
+        else
+          gtk_accessible_update_property(acc, p, num, -1);
+      } else if (key == "valueText") {
+        if (isNull)
+          gtk_accessible_reset_property(acc,
+                                        GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT);
+        else
+          gtk_accessible_update_property(
+              acc, GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT, s.c_str(), -1);
+      } else if (key == "actions") {
+        // ADR-0152: acciones a11y invocables — GtkAccessible no expone
+        // acciones arbitrarias en widgets genéricos (necesitaría un
+        // AtspiObject propio por nodo). Declarado como gap.
+        warnOnce(unknownProps_, "semantics", "actions→AT-SPI");
+      } else {
+        warnOnce(unknownProps_, "semantics", key);
+      }
+      JS_FreeValue(ctx, kv);
+      JS_FreeValue(ctx, kk);
+    }
+    JS_FreePropertyEnum(ctx, tab, cnt);
+  }
+  JS_FreeValue(ctx, sem);
 }
 
 // ── Estilo visual → GTK CSS ────────────────────────────────────────
@@ -1984,6 +2223,7 @@ void Applicator::warnOnce(std::unordered_map<std::string, int> &m,
 // ── Ops ────────────────────────────────────────────────────────────
 
 void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
+  applyCycle_++;
   JSValue ops = jsGet(ctx, v, "ops");
   if (!JS_IsArray(ops)) {
     JS_FreeValue(ctx, ops);
@@ -2052,7 +2292,7 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
       }
       JS_FreeValue(ctx, pr);
     } else if (name == "update-semantics") {
-      warnOnce(unknownProps_, "semantics", "AT-SPI mapping pendiente");
+      applySemantics(id, ctx, op);
     } else if (name == "insert-child") {
       int parentId = jsInt(ctx, op, "parentId");
       int childId = jsInt(ctx, op, "childId");

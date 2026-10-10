@@ -111,6 +111,20 @@ struct AppNode {
   // = bytes RGBA estimados de la textura entregada (presión live).
   std::string imgSrc;
   int imgBytes = 0;
+  // Región viva semántica (ADR-0108 `live`): 0=off 1=polite 2=assertive
+  // — updateText anuncia por gtk_accessible_announce.
+  int liveLevel = 0;
+  // a11y (ADR-0108): accessible=false saca al nodo del árbol AT vía
+  // accessible-role NONE (STATE_HIDDEN es solo un flag, no excluye).
+  // roleDecl = último `role` prop declarado (-1 = ninguno); savedRole
+  // conserva el rol natural para restaurar al salir del ocultamiento.
+  bool a11yHidden = false;
+  int roleDecl = -1;
+  int savedRole = -1;
+  // Frame (applyFrame) en que nació el nodo: una región viva NO anuncia
+  // el texto fijado en su frame de montaje — paridad ARIA, donde solo
+  // las mutaciones posteriores a la región ya presente se anuncian.
+  int bornCycle = -1;
 };
 
 // Callbacks que el host registra (call into JS).
@@ -148,6 +162,8 @@ public:
   // mientras los hermanos refluyen). exitPending=true marca el estado
   // "remove-child visto, delete-node aún no" dentro de nodes_.
   std::unordered_map<int, AppNode> exiting_;
+  // Contador de applyFrame — alimenta AppNode::bornCycle.
+  int applyCycle_ = 0;
 
   // Handler interno por nombre (__elur_span_href y cía) — no es un
   // evento attachado: el JS-side lo registra en handlers por clave.
@@ -200,6 +216,7 @@ private:
   void applyVisualCss(AppNode &n);
   void applyProp(int id, const std::string &key, JSValueConst v,
                  JSContext *ctx);
+  void applySemantics(int id, JSContext *ctx, JSValueConst op);
 
   void attachEvent(int id, const std::string &event, const std::string &handler,
                    bool continuous, const std::string &payload);

@@ -82,9 +82,13 @@ overlay hasta el último frame — ADR-0169. `image src` remoto y `data:`
 por el pipeline ADR-0071 portado a libsoup async (identidad src+bucket,
 waiters dedup, cache LRU 16MB, presión live 64MB,
 `gdk_texture_new_from_bytes` como decode) — ADR-0170.
+`update-semantics` materializa el vocabulario a11y completo por
+instancia GtkAccessible (rol, label/description, estados, rango,
+`accessible=false`→ROLE_NONE, `live`→`gtk_accessible_announce` con
+gate de frame de montaje) — ADR-0171.
 
 Pendiente declarado (warn-once en runtime, nunca silencio):
-select/action a11y, semantics→AT-SPI,
+select/action a11y (semantics.actions),
 delegado `layout`, platform views, clip a border-radius (el clip de
 `overflow:hidden` es rectangular — ADR-0163), easing exacto
 `cubic-bezier(.32,.72,0,1)` (la aproximación cúbica difiere ~5%),

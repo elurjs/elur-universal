@@ -4,7 +4,17 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-08 (host Linux GTK4 — IME composition
+Última actualización: 2026-10-08 (host Linux GTK4 — `update-semantics`
+materializa a11y real (ADR-0171): vocabulario completo por instancia
+GtkAccessible — `accessible-role` + update/reset de estados/props,
+`accessible=false`→ROLE_NONE (STATE_HIDDEN no excluye del árbol AT-SPI),
+tristate `checked` real, `disabled`→sensitive, `live`→
+`gtk_accessible_announce` con gate `bornCycle` (paridad ARIA: el texto
+de montaje no anuncia); verificado con pyatspi sobre examples/a11ysem
+(árbol con roles/names/states correctos) y dbus-monitor del bus a11y
+sobre examples/a11ylive (señal `Announcement` emitida con el mensaje).
+`semantics.actions` queda gap declarado.
+Anterior: 2026-10-08 (host Linux GTK4 — IME composition
 (ADR-0166): GtkIMMulticontext paralelo observador (capture-phase, nunca
 traga) → evento `composition` con fases reales + `input` con
 `composing` + deferral de `value` durante composición; orden GTK medido

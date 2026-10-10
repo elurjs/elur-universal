@@ -405,9 +405,13 @@ por propiedad entre keyframes — más fiel a WAAPI que el first→last de
 Android (ADR-0169); exit = widget retenido como overlay hasta el último
 frame. Imágenes remotas y `data:` por libsoup async con el pipeline
 ADR-0071 (identidad src+bucket, waiters dedup, cache LRU, presión
-live) — ADR-0170.
+live) — ADR-0170. `update-semantics` materializa el vocabulario
+a11y por instancia GtkAccessible → árbol AT-SPI real (rol,
+estados, label/description, live→announce con gate de montaje,
+`accessible=false`→ROLE_NONE — STATE_HIDDEN no excluye) — ADR-0171;
+`semantics.actions` queda como gap declarado.
 
-**Pendiente declarado**: AT-SPI, clip a border-radius,
+**Pendiente declarado**: semantics.actions (AT-SPI), clip a border-radius,
 swipe-back por gesto (desktop sin gesto),
 platform views, save/restore persistente de NavState,
 uiWorklet, flushBinary, módulos con platformViews/sharedMemory/
