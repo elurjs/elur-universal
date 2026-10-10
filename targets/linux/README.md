@@ -89,8 +89,7 @@ gate de frame de montaje) — ADR-0171.
 
 Pendiente declarado (warn-once en runtime, nunca silencio):
 select/action a11y (semantics.actions),
-delegado `layout`, platform views, easing exacto
-`cubic-bezier(.32,.72,0,1)` (la aproximación cúbica difiere ~5%),
+delegado `layout`, platform views,
 swipe-back interactivo (edge-drag — web lo tiene, desktop declarado
 sin gesto), `custom` nav transitions (sin registry JS — cae a system),
 flushBinary, uiWorklet, save/restore persistente de NavState,
@@ -180,8 +179,10 @@ módulos con platform views / shared memory / hostObjects.
   El runner fija `XDG_DATA_HOME` a un tmp fresco por ejecución —
   mismo criterio que `--now` para el reloj.
 - **Transiciones nav-\*** — sin WAAPI: `gtk_widget_add_tick_callback`
-  interpola `gtk_fixed_move` de la entrante (ease-out cúbico ≈ el
-  bezier web). El hijo de un `shell` removido por `remove-child` se
+  interpola `gtk_fixed_move` de la entrante — `cubic-bezier(.32,.72,0,1)`
+  resuelta exacta por bisección sobre la curva (el ease-out cúbico de
+  aproximación divergía +0.20 a mitad de vuelo). La misma resolución
+  sirve `easing:"cubic-bezier(a,b,c,d)"` en `animate`. El hijo de un `shell` removido por `remove-child` se
   guarda en `detached_` (ref propia) y la nav lo re-inserta como
   overlay: push → debajo, sale a -30%; pop → encima, sale a +100%;
   replace → fade 180ms. `kind:"none"` no-op; `custom` cae a system

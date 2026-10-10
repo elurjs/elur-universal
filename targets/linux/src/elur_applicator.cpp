@@ -2,7 +2,7 @@
 //
 // Pendiente declarado (warn-once por op/clave, nunca silencio):
 // select, action a11y (semantics.actions), delegado `layout`,
-// platform views, easing exacto cubic-bezier,
+// platform views,
 // swipe-back por gesto, custom nav transitions (ADR-0165), flushBinary,
 // uiWorklet.
 
@@ -1501,6 +1501,28 @@ void Applicator::setOverflowClip(AppNode &n) {
 
 namespace {
 
+// cubic-bezier(x1,y1,x2,y2) resuelta exacta: x(t) crece monótono con
+// p1x,p2x∈[0,1] → bisección converge siempre; evalúa y(t). Misma
+// curva que WAAPI navegador (sin aproximar a cúbicas canónicas).
+static double bezierY(double x1, double y1, double x2, double y2, double x) {
+  auto bz = [](double u, double p1, double p2) {
+    double w = 1 - u;
+    return 3 * w * w * u * p1 + 3 * w * u * u * p2 + u * u * u;
+  };
+  double lo = 0, hi = 1, u = x;
+  for (int i = 0; i < 20; i++) {
+    double e = bz(u, x1, x2) - x;
+    if (e < 1e-7 && e > -1e-7)
+      break;
+    if (e < 0)
+      lo = u;
+    else
+      hi = u;
+    u = (lo + hi) / 2;
+  }
+  return bz(u, y1, y2);
+}
+
 struct NavAnim {
   GtkWidget *surface;
   GtkWidget *incoming;
@@ -1519,9 +1541,8 @@ gboolean navTick(GtkWidget *, GdkFrameClock *clock, gpointer d) {
   double k = (now - a->startUs) / (a->durMs * 1000.0);
   if (k >= 1)
     k = 1;
-  // ease-out cúbico ≈ cubic-bezier(.32,.72,0,1) del web (aproximación
-  // declarada — sin WAAPI se interpola a mano).
-  double e = 1 - (1 - k) * (1 - k) * (1 - k);
+  // cubic-bezier(.32,.72,0,1) del web — resuelta exacta (bezierY).
+  double e = bezierY(.32, .72, 0, 1, k);
   if (a->fade) {
     gtk_widget_set_opacity(a->incoming, e);
   } else {
@@ -1618,6 +1639,22 @@ static double animEase(const std::string &e, double k) {
     return k * k * k;
   if (e == "ease-in-out")
     return k < .5 ? 4 * k * k * k : 1 - pow(-2 * k + 2, 3) / 2;
+  // cubic-bezier(a,b,c,d) literal — resuelta exacta (g_ascii_strtod:
+  // locale-independiente, mismo pozo es_ES que el resto del parseo).
+  if (e.rfind("cubic-bezier(", 0) == 0) {
+    double p[4] = {0, 0, 0, 0};
+    int i = 0;
+    const char *s = e.c_str() + 13;
+    char *end = nullptr;
+    while (i < 4 && (p[i] = g_ascii_strtod(s, &end), end != s)) {
+      s = end;
+      if (*s == ',' || *s == ' ')
+        s++;
+      i++;
+    }
+    if (i == 4)
+      return bezierY(p[0], p[1], p[2], p[3], k);
+  }
   return 1 - (1 - k) * (1 - k) * (1 - k); // ease/ease-out/desconocido
 }
 
