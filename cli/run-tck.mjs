@@ -37,6 +37,20 @@ if (!existsSync(src)) {
     console.error(`[tck] generated/${bundle}.js no existe — correr \`bun run gen:tck\``);
     process.exit(1);
 }
+// El bundle puede importar signals globales (theme/colorScheme) — el
+// host real evalúa elurSignals primero; el carril CLI lo concatena.
+const signalsJs = join(GEN, "elurSignals.js");
+const withSignals = (target) => {
+    if (!existsSync(signalsJs)) return target;
+    const tmp = join(tmpdir(), `elur-tck-pre-${bundle}-${target.endsWith(".es5.js") ? "es5" : "es"}.js`);
+    const sig = target.endsWith(".es5.js")
+        ? join(GEN, "elurSignals.es5.js")
+        : signalsJs;
+    writeFileSync(tmp,
+        (existsSync(sig) ? readFileSync(sig, "utf8") : "") +
+        "\n" + readFileSync(target, "utf8"));
+    return tmp;
+};
 
 const lanes = [];
 if (engineFlag === "all" || engineFlag === "qjs") {
@@ -44,7 +58,7 @@ if (engineFlag === "all" || engineFlag === "qjs") {
         console.error("[tck] qjs no encontrado (QJS_BIN)");
         process.exit(1);
     }
-    lanes.push({ name: "quickjs", run: () => spawnSync(QJS, ["--std", src], { encoding: "utf8" }) });
+    lanes.push({ name: "quickjs", run: () => spawnSync(QJS, ["--std", withSignals(src)], { encoding: "utf8" }) });
 }
 if (engineFlag === "all" || engineFlag === "hermes") {
     if (!HERMES || !HERMESC) {
@@ -62,7 +76,8 @@ if (engineFlag === "all" || engineFlag === "hermes") {
             name: "hermes",
             run: () => {
                 const hbc = join(tmp, `${bundle}.hbc`);
-                execFileSync(HERMESC, ["-emit-binary", "-O", "-out", hbc, es5],
+                execFileSync(HERMESC, ["-emit-binary", "-O", "-out", hbc,
+                    withSignals(es5)],
                     { encoding: "utf8" });
                 return spawnSync(HERMES, [hbc], { encoding: "utf8" });
             },

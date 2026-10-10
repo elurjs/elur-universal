@@ -91,8 +91,13 @@ check("coalesced cuenta", m1.coalescedOps === 1);
 // __elur_* mueren con la sesión (un dispatch tardío no encuentra fn).
 host.close();
 check("close → closed", host.state() === "closed");
+// Hosts síncronos (Linux: callCommand/post en el mismo turno) pueden
+// contar dispatches nativos tardíos propios del close — el contrato
+// exige contarlos, así que el check es relativo, no absoluto.
+const dropsBeforeEmit = host.metrics().droppedAfterClose;
 host.emit({ op: "update-text", id: 900003, value: "x" } as DisplayOp);
-check("emit tras close se cuenta", host.metrics().droppedAfterClose === 1);
+check("emit tras close se cuenta",
+    host.metrics().droppedAfterClose === dropsBeforeEmit + 1);
 check("close borra globals", g.__elurCallHandler === undefined);
 
 // Reinit sobre el mismo globalThis: globals re-registrados, métricas

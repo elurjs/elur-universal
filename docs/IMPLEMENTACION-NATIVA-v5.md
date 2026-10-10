@@ -458,6 +458,25 @@ eventos/orden:
   name/duration/def) — el `def` declarado en ADR-0165 ya no es
   JSON-only. ABI bump a 11 en `format.ts`, `dlEncoder.h` (qjs+jsi) y
   `ElurRenderer.kt`; corpus y fixtures congelados regenerados.
+- **TCK sobre el bridge real** (`elur-linux --app elurTck*`):
+  sesión **29/29** y módulos **15/15**. El módulo de contrato
+  `elur.tck` va portado a C++ (`elur_tck_module.cpp`) con el mismo gate
+  que Android — solo se registra para assets `elurTck*`. Tres
+  hallazgos del port:
+  - el check `droppedAfterClose` era absoluto (`===1`): un
+    `__elur_module_result` **síncrono** propio del `close()` (mismo
+    contexto, sin posteo como en Android) también cuenta — el contrato
+    exige contarlo, así que el check ahora es relativo;
+  - `run-tck` concatenaba solo el bundle — ahora evalúa `elurSignals`
+    primero (mismo orden que on-device; el bundle importa
+    `style/theme` que exige los globals);
+  - un `std::to_string` emitía coma decimal bajo es_ES en el wire de
+    `emitTick` → `{"v":1,}` — `g_ascii_dtostr` (el pozo de ADR-0160
+    reproducido en código nuevo, exactamente lo que el ADR prevenía).
+  Carril que no aplica: `tck-platform.mjs` es harness-Android
+  (adb/uiautomator/dumpsys); el lifecycle U21 exige
+  force-stop+relaunch interactivo — ambos quedan como carriles
+  Android-only declarados.
 
 **Pendiente declarado** (actualizado): `action` a11y
 (`semantics.actions` — GTK4 no expone acciones AT-SPI custom por

@@ -13,6 +13,7 @@
 // Módulo builtin del host (paridad con MainActivity): state
 // (ADR-0075) — definido en elur_state_module.cpp.
 void elurRegisterStateModule();
+void elurRegisterTckModule();
 
 namespace elur {
 namespace {
@@ -367,8 +368,13 @@ bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
     auto dot = id.rfind('.');
     if (dot != std::string::npos)
       id = id.substr(0, dot);
-    if (!id.empty())
+    if (!id.empty()) {
       modules::registry().setAppId(id);
+      // ADR-0095: el módulo de contrato solo existe para assets TCK —
+      // mismo gate que MainActivity (no forma parte del host real).
+      if (id.rfind("elurTck", 0) == 0)
+        elurRegisterTckModule();
+    }
   }
   elurRegisterStateModule();
   g_app.trace = opts.trace;
