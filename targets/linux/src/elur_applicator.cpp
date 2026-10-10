@@ -2,9 +2,9 @@
 //
 // Pendiente declarado (warn-once por op/clave, nunca silencio):
 // select, action a11y, semantics→AT-SPI, delegado `layout`,
-// imágenes remotas (ImageService), platform views, clip a
-// border-radius, easing exacto cubic-bezier, swipe-back por gesto,
-// custom nav transitions (ADR-0165), flushBinary, uiWorklet.
+// platform views, clip a border-radius, easing exacto cubic-bezier,
+// swipe-back por gesto, custom nav transitions (ADR-0165), flushBinary,
+// uiWorklet.
 
 #include "elur_applicator.h"
 #include "elur_clip.h"
@@ -979,10 +979,21 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
     n.suppressSignal = false;
   } else if (key == "src" && n.type == "image") {
     std::string s = jsStr(ctx, v);
-    if (s.rfind("http", 0) == 0)
-      warnOnce(unknownProps_, "prop-pendiente", "src remoto (ImageService)");
-    else
+    if (s.rfind("http", 0) == 0 || s.rfind("data:", 0) == 0) {
+      // ADR-0071 — pipeline remoto/data: identidad src+bucket,
+      // waiters dedup, cache LRU, presión live (imageLoad).
+      imageLoad(n, s);
+    } else {
+      // Local: sync directo (el service Android también lo hace
+      // async; aquí set_filename ya es async interno de GTK).
+      if (n.imgSrc != s) {
+        imgDropWaiter(n.id);
+        imgLiveBytes_ -= n.imgBytes;
+        n.imgBytes = 0;
+      }
+      n.imgSrc = s;
       gtk_picture_set_filename(GTK_PICTURE(n.w), s.c_str());
+    }
     yoga::nodeSetText(id);
   } else if (key == "scrollTop" &&
              (n.type == "scroll-view" || n.type == "scroll")) {
@@ -1462,6 +1473,10 @@ void Applicator::destroyAppNode(AppNode &n) {
     gtk_widget_remove_tick_callback(n.w, n.animTickId);
     n.animTickId = 0;
   }
+  // ADR-0071: sale de waiters en vuelo y descuenta su presión live.
+  imgDropWaiter(n.id);
+  imgLiveBytes_ -= n.imgBytes;
+  n.imgBytes = 0;
   if (n.css)
     g_object_unref(n.css);
   if (n.meas)
@@ -2326,6 +2341,206 @@ void Applicator::applyFontScale(double s) {
   relayout();
 }
 
+// ── ImageService (ADR-0071) — port del pipeline Android ────────────
+// Identidad de request = (src, bucket destino): dos nodos en el mismo
+// bucket comparten fetch+cache; entre buckets no. Waiters dedup por
+// nodo (rebind actualiza, no acumula), cache LRU por bytes, presión
+// live: si las vistas ya retienen más que el presupuesto, entregar
+// sin cachear. El fetch remoto es libsoup async → el finish corre en
+// el main context (single-thread ADR-0158 intacto); decode =
+// gdk_texture_new_from_bytes (PNG/JPEG/WebP vía loaders de GTK4).
+
+static constexpr int IMG_MAX_BYTES = 16 * 1024 * 1024;
+static constexpr long IMG_MAX_CACHE = 16L * 1024 * 1024;
+static constexpr long IMG_MAX_LIVE = 64L * 1024 * 1024;
+static constexpr int IMG_MAX_WAITERS = 64;
+static constexpr int IMG_MAX_SIDE = 1024;
+
+// Bucket de destino (port de ElurImageService.destBucket): cuantiza el
+// lado mayor a potencias de dos 64..1024 — la identidad del cache.
+static int imgBucket(int px) {
+  if (px <= 0)
+    return IMG_MAX_SIDE;
+  int b = 64;
+  while (b < px && b < IMG_MAX_SIDE)
+    b *= 2;
+  return b < IMG_MAX_SIDE ? b : IMG_MAX_SIDE;
+}
+
+static std::string imgKey(const std::string &src, int bucket) {
+  return std::to_string(bucket) + "|" + src;
+}
+
+// Aplica la textura al nodo con contabilidad live (los bytes que la
+// vista retiene descuentan el presupuesto de cache — ADR-0071).
+void Applicator::imgApplyTex(AppNode &n, GdkTexture *tex, int bytes) {
+  imgLiveBytes_ -= n.imgBytes;
+  n.imgBytes = tex ? bytes : 0;
+  imgLiveBytes_ += n.imgBytes;
+  gtk_picture_set_paintable(GTK_PICTURE(n.w),
+                            tex ? GDK_PAINTABLE(tex) : nullptr);
+}
+
+// Saca al nodo de todas las listas de waiters (rebind a otro src y
+// delete-node). La entrada in-flight se conserva aunque quede vacía:
+// el fetch en curso sigue — borrarla permitiría un fetch duplicado.
+void Applicator::imgDropWaiter(int nodeId) {
+  for (auto &kv : imgInFlight_)
+    kv.second.erase(std::remove(kv.second.begin(), kv.second.end(), nodeId),
+                    kv.second.end());
+}
+
+void Applicator::imgDeliver(const std::string &key, GdkTexture *tex,
+                            int bytes) {
+  auto it = imgInFlight_.find(key);
+  std::vector<int> waiters;
+  if (it != imgInFlight_.end()) {
+    waiters = std::move(it->second);
+    imgInFlight_.erase(it);
+  }
+  // Cache: solo si hay margen de presión live (la entrega no depende
+  // del cache — si las vistas retienen demasiado, se entrega sin más).
+  if (tex && imgLiveBytes_ <= IMG_MAX_LIVE) {
+    auto old = imgCache_.find(key);
+    if (old != imgCache_.end()) {
+      imgCacheBytes_ -= old->second.bytes;
+      imgLru_.erase(old->second.lru);
+      g_object_unref(old->second.tex);
+      imgCache_.erase(old);
+    }
+    ImgEnt e;
+    e.tex = (GdkTexture *)g_object_ref(tex);
+    e.bytes = bytes;
+    imgLru_.push_front(key);
+    e.lru = imgLru_.begin();
+    imgCache_[key] = e;
+    imgCacheBytes_ += bytes;
+    while (imgCacheBytes_ > IMG_MAX_CACHE && !imgLru_.empty()) {
+      const std::string &k = imgLru_.back();
+      auto eit = imgCache_.find(k);
+      if (eit != imgCache_.end()) {
+        imgCacheBytes_ -= eit->second.bytes;
+        g_object_unref(eit->second.tex);
+        imgCache_.erase(eit);
+      }
+      imgLru_.pop_back();
+    }
+  }
+  std::string src = key.substr(key.find('|') + 1);
+  for (int id : waiters) {
+    auto ni = nodes_.find(id);
+    if (ni != nodes_.end() && ni->second.imgSrc == src)
+      imgApplyTex(ni->second, tex, bytes);
+  }
+}
+
+struct ImgFetchCtx {
+  std::string key;
+  SoupMessage *msg;
+};
+
+static void onImgFetched(GObject *, GAsyncResult *res, gpointer d) {
+  ImgFetchCtx *c = static_cast<ImgFetchCtx *>(d);
+  GError *err = nullptr;
+  GBytes *body = soup_session_send_and_read_finish(g_app.soup_, res, &err);
+  GdkTexture *tex = nullptr;
+  int bytes = 0;
+  if (!err && body && g_bytes_get_size(body) <= (gsize)IMG_MAX_BYTES &&
+      soup_message_get_status(c->msg) == SOUP_STATUS_OK) {
+    tex = gdk_texture_new_from_bytes(body, nullptr);
+    if (tex)
+      bytes = gdk_texture_get_width(tex) * gdk_texture_get_height(tex) * 4;
+    else if (getenv("ELUR_DEBUG"))
+      g_warning("[image] decode falló");
+  } else if (getenv("ELUR_DEBUG"))
+    g_warning("[image] fetch falló: %s (status %u)", err ? err->message : "?",
+              soup_message_get_status(c->msg));
+  g_app.imgDeliver(c->key, tex, bytes);
+  if (tex)
+    g_object_unref(tex);
+  if (body)
+    g_bytes_unref(body);
+  if (err)
+    g_error_free(err);
+  g_object_unref(c->msg);
+  delete c;
+}
+
+void Applicator::imageLoad(AppNode &n, const std::string &src) {
+  if (n.imgSrc != src) {
+    // Rebind: supersede — sale de waiters previos y descuenta lo que
+    // la vista retenía del src anterior.
+    imgDropWaiter(n.id);
+    imgLiveBytes_ -= n.imgBytes;
+    n.imgBytes = 0;
+    gtk_picture_set_paintable(GTK_PICTURE(n.w), nullptr);
+  }
+  n.imgSrc = src;
+
+  if (src.rfind("data:", 0) == 0) {
+    // Estimación previa a materializar (3 bytes por 4 chars base64) —
+    // un data: enorme se rechaza sin decodificar un byte (ADR-0071).
+    size_t comma = src.find(',');
+    long est = comma == std::string::npos
+                   ? 0
+                   : (long)((src.size() - comma - 1) * 3 / 4);
+    if (est > 0 && est <= IMG_MAX_BYTES) {
+      gsize outLen = 0;
+      guchar *raw = g_base64_decode(src.c_str() + comma + 1, &outLen);
+      if (raw && outLen <= (gsize)IMG_MAX_BYTES) {
+        GBytes *gb = g_bytes_new_take(raw, outLen);
+        GdkTexture *t = gdk_texture_new_from_bytes(gb, nullptr);
+        g_bytes_unref(gb);
+        if (t) {
+          imgApplyTex(n, t,
+                      gdk_texture_get_width(t) * gdk_texture_get_height(t) * 4);
+          g_object_unref(t);
+          return;
+        }
+        g_warning("[image] data: decode falló");
+      } else {
+        g_free(raw);
+      }
+    } else if (est > IMG_MAX_BYTES && getenv("ELUR_DEBUG"))
+      g_warning("[image] data: over %dB", IMG_MAX_BYTES);
+    imgApplyTex(n, nullptr, 0);
+    return;
+  }
+
+  int bucket = imgBucket((int)std::max(n.layW, n.layH));
+  std::string key = imgKey(src, bucket);
+  auto ci = imgCache_.find(key);
+  if (ci != imgCache_.end()) {
+    imgLru_.splice(imgLru_.begin(), imgLru_, ci->second.lru);
+    imgApplyTex(n, ci->second.tex, ci->second.bytes);
+    return;
+  }
+  auto &waiters = imgInFlight_[key];
+  // Dedup por nodo: rebind mismo src re-apunta (id ya está — update).
+  for (int wid : waiters)
+    if (wid == n.id)
+      return;
+  if ((int)waiters.size() >= IMG_MAX_WAITERS)
+    return; // overflow: el tag queda; el próximo bind reintenta
+  waiters.push_back(n.id);
+  if (waiters.size() > 1)
+    return; // ya había request en vuelo para esta key
+
+  if (!soup_)
+    soup_ = soup_session_new();
+  if (!imgCanc_)
+    imgCanc_ = g_cancellable_new();
+  SoupMessage *msg = soup_message_new("GET", src.c_str());
+  if (!msg) {
+    waiters.pop_back();
+    imgDeliver(key, nullptr, 0);
+    return;
+  }
+  auto *ctx = new ImgFetchCtx{key, msg};
+  soup_session_send_and_read_async(soup_, msg, G_PRIORITY_DEFAULT, imgCanc_,
+                                   onImgFetched, ctx);
+}
+
 void Applicator::init(GtkWidget *rootFixed, HostCallbacks cb) {
   rootFixed_ = rootFixed;
   cb_ = std::move(cb);
@@ -2381,6 +2596,19 @@ void Applicator::init(GtkWidget *rootFixed, HostCallbacks cb) {
 
 void Applicator::shutdown() {
   clearDetached();
+  if (imgCanc_)
+    g_cancellable_cancel(imgCanc_);
+  if (imgCanc_)
+    g_object_unref(imgCanc_);
+  imgCanc_ = nullptr;
+  for (auto &kv : imgCache_)
+    g_object_unref(kv.second.tex);
+  imgCache_.clear();
+  imgLru_.clear();
+  imgInFlight_.clear();
+  if (soup_)
+    g_object_unref(soup_);
+  soup_ = nullptr;
   if (fontScaleSettings_)
     g_object_unref(fontScaleSettings_);
   // Move-erase: el free del tick no reencuentra el nodo y solo suelta

@@ -15,6 +15,8 @@
 #include "elur_modules.h"
 #include <functional>
 #include <gtk/gtk.h>
+#include <libsoup/soup.h>
+#include <list>
 #include <quickjs.h>
 #include <string>
 #include <unordered_map>
@@ -103,6 +105,12 @@ struct AppNode {
   double baseOpacity = 1;   // opacity previa a la animación (fill:none)
   guint animTickId = 0;     // tick en vuelo (0 = ninguno)
   bool exitPending = false; // remove-child visto; falta delete-node
+  // ADR-0071 — image `src`: identidad de request = src+bucket. imgSrc
+  // guarda el src vigente: la entrega async solo aplica si sigue
+  // coincidiendo (rebind supersede, nunca entrega fantasma). imgBytes
+  // = bytes RGBA estimados de la textura entregada (presión live).
+  std::string imgSrc;
+  int imgBytes = 0;
 };
 
 // Callbacks que el host registra (call into JS).
@@ -154,6 +162,24 @@ public:
   // Libera widget + providers + tick de un nodo ya sacado del mapa
   // (delete-node, zombies exit y shutdown).
   void destroyAppNode(AppNode &n);
+  // ADR-0071 — entrega de una request remota terminada a sus waiters
+  // (llamada desde el callback async de libsoup; solo aplica si el
+  // nodo sigue vivo y su imgSrc sigue siendo el del request).
+  void imgDeliver(const std::string &key, GdkTexture *tex, int bytes);
+  // Estado del pipeline de imágenes (público: el callback async de
+  // libsoup es función C fuera de la clase).
+  SoupSession *soup_ = nullptr;
+  GCancellable *imgCanc_ = nullptr;
+  std::unordered_map<std::string, std::vector<int>> imgInFlight_;
+  std::list<std::string> imgLru_; // front = más reciente
+  struct ImgEnt {
+    GdkTexture *tex = nullptr;
+    int bytes = 0;
+    std::list<std::string>::iterator lru;
+  };
+  std::unordered_map<std::string, ImgEnt> imgCache_;
+  long imgCacheBytes_ = 0;
+  long imgLiveBytes_ = 0; // bytes entregados a nodos vivos (presión)
 
 private:
   GtkWidget *rootFixed_ = nullptr;
@@ -192,6 +218,11 @@ private:
   // par nunca llega (detach real, no animación) el barrido post-flush
   // lo ejecuta — mismo rol que el queueMicrotask web.
   void sweepExitPending();
+  // ADR-0071 — pipeline de imágenes: identidad de request src+bucket,
+  // waiters dedup por nodo, cache LRU por bytes, presión live.
+  void imageLoad(AppNode &n, const std::string &src);
+  void imgDropWaiter(int nodeId);
+  void imgApplyTex(AppNode &n, GdkTexture *tex, int bytes);
   void warnOnce(std::unordered_map<std::string, int> &m, const char *kind,
                 const std::string &what);
   GSettings *fontScaleSettings_ = nullptr;

@@ -78,12 +78,14 @@ bajo locale es_ES). `animate`/`animate-exit` (ADR-0023) corren sobre el
 frame clock del widget — curvas por propiedad interpoladas entre
 keyframes (más fiel a WAAPI que el first→last de Android), opacity +
 transform por `animTf`/`set_opacity`, exit con el widget retenido como
-overlay hasta el último frame — ADR-0169.
+overlay hasta el último frame — ADR-0169. `image src` remoto y `data:`
+por el pipeline ADR-0071 portado a libsoup async (identidad src+bucket,
+waiters dedup, cache LRU 16MB, presión live 64MB,
+`gdk_texture_new_from_bytes` como decode) — ADR-0170.
 
 Pendiente declarado (warn-once en runtime, nunca silencio):
 select/action a11y, semantics→AT-SPI,
-delegado `layout`, imágenes
-remotas, platform views, clip a border-radius (el clip de
+delegado `layout`, platform views, clip a border-radius (el clip de
 `overflow:hidden` es rectangular — ADR-0163), easing exacto
 `cubic-bezier(.32,.72,0,1)` (la aproximación cúbica difiere ~5%),
 swipe-back interactivo (edge-drag — web lo tiene, desktop declarado

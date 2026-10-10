@@ -403,10 +403,12 @@ Transforms de nodo (ADR-0038) por CSS `transform` nativo.
 `animate`/`animate-exit` ADR-0023 por tick del frame clock con curvas
 por propiedad entre keyframes — más fiel a WAAPI que el first→last de
 Android (ADR-0169); exit = widget retenido como overlay hasta el último
-frame.
+frame. Imágenes remotas y `data:` por libsoup async con el pipeline
+ADR-0071 (identidad src+bucket, waiters dedup, cache LRU, presión
+live) — ADR-0170.
 
 **Pendiente declarado**: AT-SPI, clip a border-radius,
 swipe-back por gesto (desktop sin gesto),
-imágenes remotas, platform views, save/restore persistente de NavState,
+platform views, save/restore persistente de NavState,
 uiWorklet, flushBinary, módulos con platformViews/sharedMemory/
 hostObjects.

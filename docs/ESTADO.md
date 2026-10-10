@@ -26,7 +26,11 @@ de Android), iterations/delay/direction/fill completos, opacity +
 transform por `animTf`; exit = widget zombie retenido en el GtkFixed
 como overlay destruido por el free del tick — verificado con
 examples/anim (enter slide+fade, pulso infinito alternate, exit
-fade+drop 450ms exactos y remount limpio). Bug transversal corregido:
+fade+drop 450ms exactos y remount limpio). `image src` remoto/data:
+por libsoup async — pipeline ADR-0071 completo (ADR-0170): identidad
+src+bucket, waiters dedup, LRU 16MB, presión live, cota 16MB/fetch;
+verificado con examples/imgtest (http local + base64 + archivo).
+Bug transversal corregido:
 apps documento (sin router) montaban la raíz huérfana — `embedded.ts`
 ahora emite el `insert-child {parentId:0}` del root documental, mismo
 sentinel que el shell routed).
