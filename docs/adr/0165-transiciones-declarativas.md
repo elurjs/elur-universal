@@ -1,7 +1,8 @@
 # ADR-0165 — Transiciones nav declarativas
 
-Estado: **implementada** (web + Linux; Android pendiente — su host
-degrada `custom` a `system` hasta que exista el intérprete Kotlin).
+Estado: **implementada** en los tres targets (web WAAPI + Android
+ViewPropertyAnimator + Linux frame-clock). El carril binario lleva el
+`def` desde **ABI v11**.
 
 ## Contexto
 
@@ -66,11 +67,16 @@ type EasingName =
      gana a `def.duration`; default 250 ms.
 3. Wire:
    - JSON flush: `def` viaja dentro del op — sin cambio de codec.
-   - `flushOps`/binario: tras `u8=Custom` se serializa el def
-     (duración f32, easing u8 por tabla, flags u8 de props presentes,
-     props f32) — **requiere `DL_ABI_VERSION` bump**; hasta entonces el
-     carril binario cae a `system` (declarado). Linux hoy solo consume
-     flush JSON, así que la limitación no le aplica todavía.
+   - `flushOps`/binario (**ABI v11**): tras `u8=Custom` sigue un
+     `str32` con el spec resuelto serializado
+     (`{kind,name,duration?,def?}`). La propuesta original era campos
+     tipados (f32/u8); se eligió str32 JSON porque es autodescriptivo,
+     reutiliza `DlReader.str32` y el descriptor es chico y por-op —
+     el coste de un JSON vs tablas f32 no justifica otro codec
+     ad hoc. `DL_ABI_VERSION` 10→11.
+   - Linux `flushOps` pasa JSValues vivos al applicator (sin codec) —
+     lee el `def` del objeto directo; el wire v11 solo afecta al
+     encoder nativo de Android (qjs + jsi) y al `DlDecoder` Kotlin.
 4. Interpretación por host:
    - **web** (`src/backends/web/index.ts`): `applyDefTransition` →
      `element.animate([from,to], {duration,easing})` sobre entrante y
@@ -81,9 +87,11 @@ type EasingName =
      frame-clock (`NavAnim`) interpola `gtk_fixed_move` (x/y),
      `gtk_widget_set_opacity` (opacity) y `transform:` CSS por nodo
      (scale — resuelto, no hizo falta el workaround de size_request).
-   - **Android**: pendiente — el host consume flush JSON así que el
-     `def` llega, pero falta el intérprete `View.animate()`; degrada a
-     `system` como antes.
+   - **Android** (`ElurRenderer.applyDefNavTransition`): interpolador
+     nativo por easing (`PathInterpolator` para `cubic-bezier(a,b,c,d)`,
+     `OvershootInterpolator` para `spring`) + `View.animate()` con
+     translationX/Y, scaleX/Y y alpha — keyframes implícitos WAAPI
+     (prop ausente en `to` → valor natural del view).
 
 ## Por qué no ejecutar JS del dev en el host
 
@@ -111,14 +119,22 @@ se interpreta igual en todo host — incluidos los futuros.
   host: web usa `cubic-bezier(.34,1.56,.64,1)` (sobreimpulso suave);
   Linux la misma curva por el solver exacto de `animEase`.
 - Los hosts además admiten el literal `cubic-bezier(a,b,c,d)` en
-  `easing` (resueltos por el solver común en Linux, nativo CSS en web).
-- Carril binario sin `def` (ver §Flujo.3) — cae a `system` hasta el
-  bump de `DL_ABI_VERSION`.
-- Android sin intérprete todavía — `custom` degrada a `system`.
+  `easing` (resueltos por el solver común en Linux, nativo CSS en web,
+  `PathInterpolator` en Android).
+- Capa `incoming`/`outgoing` **declarada** especifica todo su
+  movimiento: una prop ausente no anima (posición natural) — no hereda
+  la coreografía system. La capa ausente sí degrada a system.
+  (Divergencia hallada y corregida en Linux durante la verificación:
+  un fade-only deslizaba además por el baseline -30%/push.)
 - Coreografía de dos capas solo (incoming/outgoing) — no hay "héroe
   compartido" entre pantallas (shared-element queda fuera de alcance).
 
 ## Verificación (2025, Linux GTK 4.14.5 + qjs 0.17 + vitest/jsdom)
+
+- `tests/unit/test-wire-property.test.ts` — decoder/proyección del
+  campo transition v11 (roundtrip con spec custom).
+- `tests/wire/corpus.json` — caso nav custom con `def` (bytes golden
+  que el `DlDecoder` Kotlin decodifica en `DlDecoderTest`).
 
 - `tests/unit/test-transitions.test.ts` — resolución del spec (7 casos:
   def viaja, unknown→system+warnOnce, precedencia de duration).

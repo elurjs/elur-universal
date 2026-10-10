@@ -77,7 +77,7 @@
 //   encoder nativo (P1-ENC, ADR-0017: ElurBridge.flushOps/encodeOps) —
 //   byte-exacto con esta implementación, verificado en enc-parity.
 
-export const DL_ABI_VERSION = 10;  // ADR-0120: op layout en unidades lógicas (era px físicos)
+export const DL_ABI_VERSION = 11;  // ADR-0165: campo transition lleva str32 JSON del spec en custom
 export const DL_MAGIC_HI = 0x45;   // 'E'
 export const DL_MAGIC_LO = 0x4c;   // 'L'
 export const DL_HEADER_SIZE = 12;  // magic(2) + abi(1) + flags(1) + i32 frame + i32 count
@@ -395,9 +395,16 @@ function writeField(f: WireField, op: Record<string, unknown>, w: W) {
             w.u8(v !== undefined ? 1 : 0);
             if (v !== undefined) w.str32(v as string);
             break;
-        case "transition":
-            w.u8(transitionCode(op.transition as TransitionSpec));
+        case "transition": {
+            const t = op.transition as TransitionSpec | undefined;
+            w.u8(transitionCode(t));
+            // ABI v11 (ADR-0165): custom serializa el spec resuelto como
+            // str32 JSON ({kind,name,duration?,def?}) — el host solo
+            // necesita `def`+`duration`, pero el spec íntegro es
+            // autodescriptivo y pequeño.
+            if (t?.kind === "custom") w.str32(JSON.stringify(t));
             break;
+        }
         case "navState":
             navState(w, op as { depth: number; v: number; stack: string[] });
             break;

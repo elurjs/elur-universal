@@ -233,7 +233,17 @@ public:
     JS_FreeValue(ctx, p);
   }
   void navState(DLBuf &w) const { navStateQjs(ctx, v, w); }
-  uint8_t transition() const { return elur::transitionCode(ctx, v); }
+  // ABI v11 (ADR-0165): u8 kind; custom(2) → str32 JSON del spec
+  // resuelto (name + duration? + def?).
+  void transition(DLBuf &w) const {
+    uint8_t code = elur::transitionCode(ctx, v);
+    w.u8(code);
+    if (code == 2) {
+      JSValue t = JS_GetPropertyStr(ctx, v, "transition");
+      w.str32(jsonStringify(ctx, t));
+      JS_FreeValue(ctx, t);
+    }
+  }
 };
 
 static void encodeOpsQjs(JSContext *ctx, JSValueConst ops, DLBuf &w) {

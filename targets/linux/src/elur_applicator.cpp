@@ -2092,7 +2092,13 @@ void Applicator::navTransition(const std::string &op, JSContext *ctx,
     const modules::Json *ez = def.get("easing");
     if (ez && ez->kind == modules::Json::Str)
       a->easing = ez->str;
-    NavSide in = navSideParse(def.get("incoming"), W, H);
+    const modules::Json *inDef = def.get("incoming");
+    if (inDef && inDef->kind == modules::Json::Obj)
+      // Capa declarada = especifica todo el movimiento entrante: una
+      // prop ausente no anima (queda en su sitio) — misma regla que
+      // navKf en web; sin esto un fade-only heredaría el slide system.
+      a->inFromX = a->inToX = finalX;
+    NavSide in = navSideParse(inDef, W, H);
     if (!std::isnan(in.x0))
       a->inFromX = in.x0;
     if (!std::isnan(in.x1))
@@ -2104,7 +2110,12 @@ void Applicator::navTransition(const std::string &op, JSContext *ctx,
     a->inSc0 = in.sc0;
     a->inSc1 = std::isnan(in.sc1) ? in.sc0 : in.sc1;
     if (a->outgoing) {
-      NavSide out = navSideParse(def.get("outgoing"), W, H);
+      const modules::Json *outDef = def.get("outgoing");
+      if (outDef && outDef->kind == modules::Json::Obj)
+        // Misma regla en la saliente: capa declarada con x ausente →
+        // queda quieta (overlay en su posición), no el drift system.
+        a->outFromX = a->outToX = 0;
+      NavSide out = navSideParse(outDef, W, H);
       if (!std::isnan(out.x0))
         a->outFromX = out.x0;
       if (!std::isnan(out.x1))

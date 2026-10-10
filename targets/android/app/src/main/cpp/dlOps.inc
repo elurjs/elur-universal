@@ -60,14 +60,14 @@ else if (kind == "nav-push") {
   w.u8(11);
   w.str16(o.s("shellId"));
   w.str16(o.s("entryId"));
-  w.u8(o.transition());
+  o.transition(w);
   o.navState(w);
 }
 else if (kind == "nav-pop") {
   w.u8(12);
   w.str16(o.s("shellId"));
   w.str16(o.s("entryId"));
-  w.u8(o.transition());
+  o.transition(w);
   o.navState(w);
 }
 else if (kind == "nav-replace") {
@@ -75,7 +75,7 @@ else if (kind == "nav-replace") {
   w.str16(o.s("shellId"));
   w.str16(o.s("fromId"));
   w.str16(o.s("toId"));
-  w.u8(o.transition());
+  o.transition(w);
   o.navState(w);
 }
 else if (kind == "create-platform-view") {

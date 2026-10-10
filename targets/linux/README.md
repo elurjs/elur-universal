@@ -91,10 +91,7 @@ Pendiente declarado (warn-once en runtime, nunca silencio):
 select/action a11y (semantics.actions),
 delegado `layout`, platform views,
 swipe-back interactivo (edge-drag — web lo tiene, desktop declarado
-sin gesto), `custom` nav transitions por carril binario `flushOps`
-(el `def` viaja solo por flush JSON — carril binario cae a system
-hasta el bump de DL_ABI; el intérprete declarativo sí está —
-ADR-0165),
+sin gesto),
 flushBinary, uiWorklet, save/restore persistente de NavState,
 módulos con platform views / shared memory / hostObjects.
 
@@ -196,10 +193,13 @@ módulos con platform views / shared memory / hostObjects.
   `set_opacity`, `scale` por `transform:` CSS del nodo — mismo
   plumbing que `animate`). Easing: nombres cerrados + literal
   `cubic-bezier(a,b,c,d)` (solver exacto) + `spring` (sobreimpulso
-  aproximado). `custom` sin `def` (carril binario o nombre sin
-  resolver) cae a `system` con warnOnce. `spec.duration` por-navegación
-  gana a `def.duration`; default 250ms. Verificado con probe
-  `examples/navtrans` (zoom-push + fade-pop por frame-clock).
+  aproximado). El `def` llega por cualquier carril (`flushOps` pasa
+  JSValues vivos — sin codec — y el binario lo lleva desde ABI v11);
+  `custom` sin `def` (nombre sin resolver) cae a `system` con warnOnce.
+  `spec.duration` por-navegación gana a `def.duration`; default 250ms.
+  Una capa `incoming`/`outgoing` declarada es completa: prop ausente =
+  no anima (verificado mid-pop — la entrante funde sin slide heredado).
+  Probe `examples/navtrans` (zoom-push + fade-pop por frame-clock).
 - **Flash/stall al inicio de una nav** — `nav-*` posiciona la entrante
   a `±W` durante el batch, pero `relayout()` corre al final del mismo
   flush y re-emitía su caja Yoga final: flash de la pantalla destino

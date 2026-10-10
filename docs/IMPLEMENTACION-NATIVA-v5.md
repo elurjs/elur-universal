@@ -392,9 +392,10 @@ mientras dura la animación (`navAnimating_`) — antes el relayout del
 mismo batch le re-ponía la posición Yoga final (flash + salto al
 inicio del slide). Transiciones declarativas por nombre
 (`registerTransition(name, def)` DOM-free) implementadas — ADR-0165:
-el screen-host adjunta el `def` resuelto a la op nav-* (flush JSON) y
+el screen-host adjunta el `def` resuelto a la op `nav-*` (flush JSON) y
 el host lo interpreta por frame-clock (`gtk_fixed_move` +
-`set_opacity` + `transform:` CSS para scale). Android pendiente.
+`set_opacity` + `transform:` CSS para scale). Android: intérprete
+`View.animate()` + `def` por el carril binario (ABI v11, str32 JSON).
 
 `composition` IME implementado (ADR-0166 — GtkIMMulticontext
 observador paralelo, capture-phase sin tragar), `spans` ADR-0147 como

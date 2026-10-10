@@ -178,7 +178,16 @@ public:
       encodeStyleJsi(rt, p, w);
   }
   void navState(DLBuf &w) const { navStateJsi(rt, o, w); }
-  uint8_t transition() const { return elur::transitionCode(rt, o); }
+  // ABI v11 (ADR-0165): u8 kind; custom(2) → str32 JSON del spec
+  // resuelto (name + duration? + def?).
+  void transition(DLBuf &w) const {
+    uint8_t code = elur::transitionCode(rt, o);
+    w.u8(code);
+    if (code == 2) {
+      auto t = o.getProperty(rt, "transition");
+      w.str32(jsonStringify(rt, t));
+    }
+  }
 };
 
 static void encodeOpsJsi(jsi::Runtime &rt, const jsi::Array &ops, DLBuf &w) {

@@ -98,7 +98,9 @@ function cppField(f) {
         case "optStr32":
             return `if (o.isStr("${f.n}")) { w.u8(1); w.str32(o.s("${f.n}")); } else { w.u8(0); }`;
         case "transition":
-            return `w.u8(o.transition());`;
+            // ABI v11 (ADR-0165): u8 kind + str32 JSON del spec en custom —
+            // el adaptador Obj escribe el campo entero.
+            return `o.transition(w);`;
         case "navState":
             return `o.navState(w);`;
         default:
@@ -163,7 +165,11 @@ function ktField(f, idx) {
         case "optStr32":
             return r("if (buf.get().toInt() == 1) DlReader.str32(buf) else null");
         case "transition":
-            return r("buf.get().toInt()");
+            // ABI v11: u8 kind · custom(2) → str32 JSON del spec.
+            return {
+                decl: `val ${v} = buf.get().toInt() and 0xFF\n                val ${v}Json = if (${v} == 2) DlReader.str32(buf) else null`,
+                args: [v, `${v}Json`],
+            };
         case "navState":
             return {
                 decl: `val nav${idx} = DlReader.navState(buf)`,

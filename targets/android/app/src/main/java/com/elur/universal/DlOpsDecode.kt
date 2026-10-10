@@ -66,24 +66,27 @@ internal object DlOpsDecode {
         11 -> {
             val v0 = DlReader.str16(buf)
             val v1 = DlReader.str16(buf)
-            val v2 = buf.get().toInt()
+            val v2 = buf.get().toInt() and 0xFF
+                val v2Json = if (v2 == 2) DlReader.str32(buf) else null
             val nav3 = DlReader.navState(buf)
-            WireOp.NavPush(v0, v1, v2, nav3.depth, nav3.navV, nav3.stack)
+            WireOp.NavPush(v0, v1, v2, v2Json, nav3.depth, nav3.navV, nav3.stack)
         }
         12 -> {
             val v0 = DlReader.str16(buf)
             val v1 = DlReader.str16(buf)
-            val v2 = buf.get().toInt()
+            val v2 = buf.get().toInt() and 0xFF
+                val v2Json = if (v2 == 2) DlReader.str32(buf) else null
             val nav3 = DlReader.navState(buf)
-            WireOp.NavPop(v0, v1, v2, nav3.depth, nav3.navV, nav3.stack)
+            WireOp.NavPop(v0, v1, v2, v2Json, nav3.depth, nav3.navV, nav3.stack)
         }
         13 -> {
             val v0 = DlReader.str16(buf)
             val v1 = DlReader.str16(buf)
             val v2 = DlReader.str16(buf)
-            val v3 = buf.get().toInt()
+            val v3 = buf.get().toInt() and 0xFF
+                val v3Json = if (v3 == 2) DlReader.str32(buf) else null
             val nav4 = DlReader.navState(buf)
-            WireOp.NavReplace(v0, v1, v2, v3, nav4.depth, nav4.navV, nav4.stack)
+            WireOp.NavReplace(v0, v1, v2, v3, v3Json, nav4.depth, nav4.navV, nav4.stack)
         }
         14 -> {
             val v0 = buf.getInt()

@@ -51,6 +51,11 @@ sealed class WireOp {
             val shellId: String,
             val entryId: String,
             val transition: Int,
+            /**
+             * ABI v11 (ADR-0165): spec resuelto JSON cuando transition==2 (custom) — `{name,
+             * duration?, def?}`. null en los demás.
+             */
+            val transitionJson: String?,
             val depth: Int,
             val navV: Int,
             val stack: List<String>
@@ -59,6 +64,7 @@ sealed class WireOp {
             val shellId: String,
             val entryId: String,
             val transition: Int,
+            val transitionJson: String?,
             val depth: Int,
             val navV: Int,
             val stack: List<String>
@@ -68,6 +74,7 @@ sealed class WireOp {
             val fromId: String,
             val toId: String,
             val transition: Int,
+            val transitionJson: String?,
             val depth: Int,
             val navV: Int,
             val stack: List<String>

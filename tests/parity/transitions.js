@@ -19,7 +19,7 @@ function navOp(ops) {
     return null;
 }
 
-function s(ctx, label) {
+function mkScreen(label) {
     return function () { return ui`<column><text>${label}</text></column>`; };
 }
 
@@ -31,9 +31,9 @@ var ZOOM = {
 registerTransition("zoom", ZOOM);
 
 var routes = defineRoutes([
-    { path: "/", shell: "main", component: function () { return Promise.resolve({ default: s(null, "A") }); } },
-    { path: "/b", shell: "main", parent: "/", component: function () { return Promise.resolve({ default: s(null, "B") }); } },
-    { path: "/c", shell: "main", parent: "/", component: function () { return Promise.resolve({ default: s(null, "C") }); } },
+    { path: "/", shell: "main", component: function () { return Promise.resolve({ default: mkScreen("A") }); } },
+    { path: "/b", shell: "main", parent: "/", component: function () { return Promise.resolve({ default: mkScreen("B") }); } },
+    { path: "/c", shell: "main", parent: "/", component: function () { return Promise.resolve({ default: mkScreen("C") }); } },
 ]);
 var shells = defineShells([{ id: "main", kind: "stack" }]);
 

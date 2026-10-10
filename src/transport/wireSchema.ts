@@ -37,7 +37,8 @@ export type WireField =
     | { k: "json"; n: string; shape: "obj" | "objOrEmpty" | "arr" | "arrOrEmpty" | "arrDefault" }
     // u8 flag (1 si el prop es string) · str32 payload — attach-event.
     | { k: "optStr32"; n: string }
-    // TransitionSpec.kind → u8 (system=0, none=1, custom=2).
+    // u8 kind (system=0, none=1, custom=2) · ABI v11 (ADR-0165): en
+    // custom sigue str32 JSON del spec resuelto ({name,duration?,def?}).
     | { k: "transition" }
     // ADR-0032: u16 depth · u8 navV · u8 n · str16 stack[n].
     | { k: "navState" };
@@ -81,7 +82,7 @@ const LIST_JUSTIFICATION =
     "granularidad por ítem exigida por el adapter host — " +
     "update-props/platform-view no expresan ops estructurales de ítem";
 
-/** Los 24 opcodes del ABI v10 — espejo de los payloads de format.ts. */
+/** Los 24 opcodes del ABI v11 — espejo de los payloads de format.ts. */
 export const WIRE_OPS: readonly WireOpDef[] = [
     { code: 1, name: "create-node", fields: [ID, str16("type")], adr: "ADR-0002", scope: "core" },
     { code: 2, name: "update-text", fields: [ID, str32("value")], adr: "ADR-0002", scope: "core" },

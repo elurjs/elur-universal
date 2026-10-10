@@ -1474,13 +1474,16 @@ class ElurRenderer(
                 // replace no anima (ADR-0013).
                 is WireOp.NavPush -> {
                     applyNavState(op.shellId, op.depth, op.stack)
-                    if (op.transition != 1) applyNavTransition(true)
+                    applyWireTransition("nav-push", op.transition, op.transitionJson)
                 }
                 is WireOp.NavPop -> {
                     applyNavState(op.shellId, op.depth, op.stack)
-                    if (op.transition != 1) applyNavTransition(false)
+                    applyWireTransition("nav-pop", op.transition, op.transitionJson)
                 }
-                is WireOp.NavReplace -> applyNavState(op.shellId, op.depth, op.stack)
+                is WireOp.NavReplace -> {
+                    applyNavState(op.shellId, op.depth, op.stack)
+                    applyWireTransition("nav-replace", op.transition, op.transitionJson)
+                }
                 is WireOp.Layout -> applyLayout(op.id, op.x, op.y, op.w, op.h)
                 is WireOp.SetListTemplate -> setListTemplate(op.id, op.template, op.rowHeight)
                 is WireOp.SetListItems -> setListItems(op.id, op.items)
@@ -1743,13 +1746,17 @@ class ElurRenderer(
                                         .coerceAtLeast(1)
                         onNavDepthChanged?.invoke(shellDepth.values.maxOrNull() ?: 0)
                     }
-                    if (op.getString("op") != "nav-replace") {
+                    val navTr = op.optJSONObject("transition")
+                    val navKind = navTr?.optString("kind") ?: "system"
+                    if (navKind == "custom" && navTr?.optJSONObject("def") != null) {
+                        // ADR-0165: descriptor declarativo adjunto por el
+                        // screen-host (solo flush JSON — el binario cae a
+                        // system hasta el bump de DL_ABI).
+                        applyDefNavTransition(op.getString("op"), navTr!!)
+                    } else if (navKind != "none" && op.getString("op") != "nav-replace") {
                         // ADR-0013: el stack físico ya se aplicó en este batch;
                         // animar la top revelada salvo transition kind=none.
-                        val kind = op.optJSONObject("transition")?.optString("kind") ?: "system"
-                        if (kind != "none") {
-                            applyNavTransition(op.getString("op") == "nav-push")
-                        }
+                        applyNavTransition(op.getString("op") == "nav-push")
                     }
                 }
             }
@@ -1864,6 +1871,191 @@ class ElurRenderer(
             // Fallback: un endAction perdido no debe dejar el overlay fijo.
             container.postDelayed({ removeOutgoing() }, 500)
         }
+    }
+
+    /**
+     * Easing name → interpolador nativo (ADR-0165): spring usa OvershootInterpolator (sobreimpulso
+     * aproximado, documentado); cubic-bezier(a,b,c,d) literal via PathInterpolator.
+     */
+    private fun navInterpolator(easing: String?): android.animation.TimeInterpolator =
+            when {
+                easing == null || easing == "ease-out" ->
+                        android.view.animation.DecelerateInterpolator()
+                easing == "linear" -> android.view.animation.LinearInterpolator()
+                easing == "ease-in" -> android.view.animation.AccelerateInterpolator()
+                easing == "ease-in-out" -> android.view.animation.AccelerateDecelerateInterpolator()
+                easing == "spring" -> android.view.animation.OvershootInterpolator()
+                easing.startsWith("cubic-bezier(") -> {
+                    val n =
+                            easing.removePrefix("cubic-bezier(")
+                                    .removeSuffix(")")
+                                    .split(",")
+                                    .mapNotNull { it.trim().toFloatOrNull() }
+                    if (n.size == 4) android.view.animation.PathInterpolator(n[0], n[1], n[2], n[3])
+                    else android.view.animation.DecelerateInterpolator()
+                }
+                else -> android.view.animation.DecelerateInterpolator()
+            }
+
+    /**
+     * Valor de prop del descriptor: num→px, "±N%"→fracción del span (x→ancho del shell, y→alto).
+     * null = prop ausente (no anima).
+     */
+    private fun navPropVal(side: JSONObject, key: String, span: Float): Float? {
+        if (!side.has(key)) return null
+        return when (val v = side.opt(key)) {
+            is Number -> v.toFloat()
+            is String -> {
+                val s = v.trim()
+                if (s.endsWith("%")) s.dropLast(1).toFloatOrNull()?.times(span / 100f)
+                else s.toFloatOrNull()
+            }
+            else -> null
+        }
+    }
+
+    /**
+     * Aplica un lado del descriptor (ADR-0165) sobre `v`: los valores `from` se fijan de inmediato;
+     * se animan hacia `to` las props declaradas (o hacia el valor natural cuando solo `from` existe
+     * — semántica de keyframes implícitos de WAAPI). Devuelve el animator ya iniciado, o null si la
+     * capa no declaraba nada que animar.
+     */
+    private fun navAnimSide(
+            v: View,
+            side: JSONObject?,
+            w: Float,
+            h: Float,
+            dur: Long,
+            interp: android.animation.TimeInterpolator,
+    ): android.view.ViewPropertyAnimator? {
+        side ?: return null
+        val from = side.optJSONObject("from")
+        val to = side.optJSONObject("to")
+        // naturales WAAPI: translate 0, scale/alpha 1
+        var ax = 0f
+        var ay = 0f
+        var asc = 1f
+        var aop = 1f
+        val fx = from?.let { navPropVal(it, "x", w) }
+        val fy = from?.let { navPropVal(it, "y", h) }
+        val fsc = from?.let { navPropVal(it, "scale", 1f) }
+        val fop = from?.let { navPropVal(it, "opacity", 1f) }
+        val tx = to?.let { navPropVal(it, "x", w) }
+        val ty = to?.let { navPropVal(it, "y", h) }
+        val tsc = to?.let { navPropVal(it, "scale", 1f) }
+        val top_ = to?.let { navPropVal(it, "opacity", 1f) }
+        if (fx == null &&
+                        fy == null &&
+                        fsc == null &&
+                        fop == null &&
+                        tx == null &&
+                        ty == null &&
+                        tsc == null &&
+                        top_ == null
+        )
+                return null
+        fx?.let { v.translationX = it }
+        fy?.let { v.translationY = it }
+        fsc?.let {
+            v.scaleX = it
+            v.scaleY = it
+        }
+        fop?.let { v.alpha = it }
+        if (tx != null) ax = tx else if (fx == null) ax = v.translationX
+        if (ty != null) ay = ty else if (fy == null) ay = v.translationY
+        if (tsc != null) asc = tsc else if (fsc == null) asc = v.scaleX
+        if (top_ != null) aop = top_ else if (fop == null) aop = v.alpha
+        return v.animate()
+                .translationX(ax)
+                .translationY(ay)
+                .scaleX(asc)
+                .scaleY(asc)
+                .alpha(aop)
+                .setDuration(dur)
+                .setInterpolator(interp)
+    }
+
+    /**
+     * Transición declarativa (ADR-0165): el def especifica capas incoming/outgoing completas — capa
+     * ausente → coreografía system; prop ausente dentro de capa declarada → no anima (paridad web).
+     */
+    private fun applyDefNavTransition(navOp: String, tr: JSONObject) {
+        val top =
+                if (container.childCount > 0) container.getChildAt(container.childCount - 1)
+                else null
+        top ?: return
+        val def = tr.optJSONObject("def") ?: return
+        val w =
+                if (container.width > 0) container.width.toFloat()
+                else container.resources.displayMetrics.widthPixels.toFloat()
+        val h =
+                if (container.height > 0) container.height.toFloat()
+                else container.resources.displayMetrics.heightPixels.toFloat()
+        // spec.duration (hint por-navegación) gana a def.duration.
+        val specDur = if (tr.has("duration")) tr.optLong("duration") else -1L
+        val dur = (if (specDur > 0) specDur else def.optLong("duration", 250)).coerceAtLeast(1)
+        val interp = navInterpolator(def.optString("easing", "").ifEmpty { null })
+
+        transitionOverlay?.let {
+            container.removeView(it)
+            it.translationX = 0f
+            it.translationY = 0f
+            it.alpha = 1f
+            it.scaleX = 1f
+            it.scaleY = 1f
+        }
+        transitionOverlay = null
+
+        val incoming = def.optJSONObject("incoming")
+        val outgoingDef = def.optJSONObject("outgoing")
+        var didIncoming = false
+        if (incoming != null) {
+            val a = navAnimSide(top, incoming, w, h, dur, interp)
+            a?.start()
+            didIncoming = a != null
+        }
+        val outgoing = detachedScreen
+        detachedScreen = null
+        if (outgoingDef != null && outgoing != null && outgoing !== top && outgoing.parent == null
+        ) {
+            container.addView(outgoing)
+            transitionOverlay = outgoing
+            val anim = navAnimSide(outgoing, outgoingDef, w, h, dur, interp)
+            val removeOutgoing = {
+                if (outgoing.parent === container) container.removeView(outgoing)
+                outgoing.translationX = 0f
+                outgoing.translationY = 0f
+                outgoing.alpha = 1f
+                outgoing.scaleX = 1f
+                outgoing.scaleY = 1f
+                if (transitionOverlay === outgoing) transitionOverlay = null
+            }
+            anim?.withEndAction { removeOutgoing() }?.start()
+            if (anim == null) removeOutgoing()
+            // Fallback: un endAction perdido no debe dejar el overlay fijo.
+            container.postDelayed({ removeOutgoing() }, dur + 300)
+        } else if (outgoing != null && outgoing === top) {
+            detachedScreen = null
+        }
+        if (!didIncoming && navOp == "nav-replace") {
+            // replace con def sin incoming: fade mínimo (paridad system).
+            top.alpha = 0f
+            top.animate().alpha(1f).setDuration(dur).setInterpolator(interp).start()
+        }
+    }
+
+    /**
+     * Despacho de transición en el carril binario (ABI v11): `code` 1=none no anima; 2=custom con
+     * spec JSON → descriptor declarativo (ADR-0165); el resto cae a la coreografía system (replace
+     * no anima en Material — ADR-0013).
+     */
+    private fun applyWireTransition(navOp: String, code: Int, specJson: String?) {
+        if (code == 1) return
+        if (code == 2 && specJson != null) {
+            applyDefNavTransition(navOp, JSONObject(specJson))
+            return
+        }
+        if (navOp != "nav-replace") applyNavTransition(navOp == "nav-push")
     }
 
     private fun createNode(id: Int, type: String) {
@@ -4586,7 +4778,7 @@ class ElurRenderer(
  * Display List ABI esperado por el decoder binario (src/transport/format.ts DL_ABI_VERSION).
  * Mismatch → require() falla ruidoso — nunca parseo de un formato distinto (R7.3).
  */
-internal const val DL_ABI_VERSION = 10 // ADR-0120: op layout en unidades lógicas
+internal const val DL_ABI_VERSION = 11 // ADR-0165: transition lleva str32 JSON en custom
 
 /**
  * V11 — presupuestos del pipeline de imágenes: cola de trabajo acotada (rechazo → inFlight

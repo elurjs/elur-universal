@@ -45,7 +45,7 @@ enum class DLOp : uint8_t {
   UpdateSemantics = 24,
 };
 
-constexpr uint8_t DL_ABI_VERSION = 10; // ADR-0120: layout en unidades lógicas
+constexpr uint8_t DL_ABI_VERSION = 11; // ADR-0165: transition lleva str32 JSON en custom
 constexpr uint8_t DL_MAGIC_HI = 0x45;  // 'E'
 constexpr uint8_t DL_MAGIC_LO = 0x4c;  // 'L'
 

@@ -198,7 +198,10 @@ function canonField(f: WireField, op: Record<string, unknown>): unknown {
             return op[f.n] === undefined ? null : op[f.n];
         case "transition": {
             const t = op.transition as { kind?: string } | undefined;
-            return !t || t.kind === "system" ? 0 : t.kind === "none" ? 1 : 2;
+            const code = !t || t.kind === "system" ? 0 : t.kind === "none" ? 1 : 2;
+            // ABI v11 (ADR-0165): custom serializa el spec como str32
+            // JSON — JSON.stringify descarta props undefined.
+            return code === 2 ? [code, JSON.stringify(t)] : code;
         }
         case "navState":
             return {
@@ -293,8 +296,11 @@ function decodeFrame(buf: ArrayBuffer): [number, unknown[]][] {
                         return rd.str32();
                     case "optStr32":
                         return rd.u8() ? rd.str32() : null;
-                    case "transition":
-                        return rd.u8();
+                    case "transition": {
+                        const c = rd.u8();
+                        // ABI v11: custom(2) lleva str32 JSON del spec.
+                        return c === 2 ? [c, rd.str32()] : c;
+                    }
                     case "navState": {
                         const depth = rd.u16();
                         const v = rd.u8();

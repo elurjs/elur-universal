@@ -56,8 +56,8 @@ relayout del mismo batch re-ponía la posición Yoga final a la entrante;
 `navAnimating_` la exime del gtk_fixed_move hasta que el tick termina
 — curva monotónica 390→0 verificada. ADR-0164 § correcciones.
 ADR-0165 transiciones declarativas multiplataforma implementadas en
-web+Linux (registry DOM-free + descriptor `def` por flush JSON;
-Android pendiente — degrada a system).
+los 3 targets (registry DOM-free + `def` por flush JSON y binario —
+ABI v11; web WAAPI, Android ViewPropertyAnimator, Linux frame-clock).
 Anterior: 2026-10-08 (host Linux GTK4 — transiciones
 nav-* (ADR-0164): entrante por tick-callback + saliente detachada como
 overlay parallax (push/pop/fade), verificado con capturas mid-slide;

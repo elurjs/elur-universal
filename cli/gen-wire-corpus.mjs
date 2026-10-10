@@ -185,6 +185,19 @@ const CASES = [
                 depth: 1, v: 1, stack: ["e"],
             },
             {
+                // ADR-0165 / ABI v11: custom con def resuelto → str32 JSON.
+                op: "nav-pop", shellId: "s", entryId: "e",
+                transition: {
+                    kind: "custom", name: "zoom",
+                    def: {
+                        duration: 280, easing: "spring",
+                        incoming: { from: { x: "100%", scale: 0.5 }, to: { x: 0, scale: 1 } },
+                        outgoing: { from: { opacity: 1 }, to: { opacity: 0.2 } },
+                    },
+                },
+                depth: 1, v: 1, stack: ["e"],
+            },
+            {
                 op: "nav-replace", shellId: "main", fromId: "e:7", toId: "e:8",
                 depth: 2, v: 1, stack: ["e:5", "e:8"],
             },
