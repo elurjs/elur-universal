@@ -85,13 +85,18 @@ waiters dedup, cache LRU 16MB, presión live 64MB,
 `update-semantics` materializa el vocabulario a11y completo por
 instancia GtkAccessible (rol, label/description, estados, rango,
 `accessible=false`→ROLE_NONE, `live`→`gtk_accessible_announce` con
-gate de frame de montaje) — ADR-0171.
+gate de frame de montaje) — ADR-0171. `insert-child` respeta `index`
+vía `gtk_widget_insert_before` (orden de pintado = orden de inserción
+en GtkFixed) y el **swipe-back interactivo** corre por `GtkGestureDrag`
+en CAPTURE sobre el inner del shell: 24px de borde activan
+`__elur_swipe_begin` (preview síncrono), el drag conduce ambas capas
+por `gtk_fixed_move` (top `+dx`, previa parallax `-30%→0`), y al soltar
+≥33%/flick → settle frame-clock 180ms + `__elur_swipe_commit`/`_cancel`
+(veto canPop revert síncrono) — ADR-0013 §6.
 
 Pendiente declarado (warn-once en runtime, nunca silencio):
 select/action a11y (semantics.actions),
 delegado `layout`, platform views,
-swipe-back interactivo (edge-drag — web lo tiene, desktop declarado
-sin gesto),
 flushBinary, uiWorklet, save/restore persistente de NavState,
 módulos con platform views / shared memory / hostObjects.
 

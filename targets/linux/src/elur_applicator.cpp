@@ -2,9 +2,7 @@
 //
 // Pendiente declarado (warn-once por op/clave, nunca silencio):
 // select, action a11y (semantics.actions), delegado `layout`,
-// platform views,
-// swipe-back por gesto, custom nav transitions (ADR-0165), flushBinary,
-// uiWorklet.
+// platform views, flushBinary, uiWorklet.
 
 #include "elur_applicator.h"
 #include "elur_clip.h"
@@ -56,6 +54,13 @@ int jsInt(JSContext *ctx, JSValueConst o, const char *k, int dflt = 0) {
 }
 
 std::string nodeClass(int id) { return "elur-n" + std::to_string(id); }
+
+// Swipe-back (ADR-0013 §6) — definidos junto al resto de la maquinaria
+// nav-*; el gesto se engancha en createNode (tipo shell).
+void swipeDragBegin(GtkGestureDrag *, gdouble, gdouble, gpointer);
+void swipeDragUpdate(GtkGestureDrag *, gdouble, gdouble, gpointer);
+void swipeDragEnd(GtkGestureDrag *, gdouble, gdouble, gpointer);
+void swipeDragCancel(GtkGesture *, GdkEventSequence *, gpointer);
 
 // JSON-escape mínimo para strings dentro de `data` del envelope —
 // UTF-8 pasa tal cual; solo comillas, backslash y control <0x20.
@@ -126,6 +131,18 @@ GtkWidget *Applicator::makeWidget(const std::string &type, AppNode &n) {
     gtk_widget_add_css_class(inner, "elur-node");
     elur_clip_set_child(ELUR_CLIP(w), inner);
     n.inner = inner;
+    // Swipe-back por edge-drag (ADR-0013 §6): fase CAPTURE para ganar
+    // al scroll hijo en los primeros 24px; fuera de zona el gesto cede
+    // el sequence (DENIED en drag-begin) y el hijo lo reclama.
+    GtkGesture *swipe = gtk_gesture_drag_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(swipe), 0);
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(swipe),
+                                               GTK_PHASE_CAPTURE);
+    g_signal_connect(swipe, "drag-begin", G_CALLBACK(swipeDragBegin), inner);
+    g_signal_connect(swipe, "drag-update", G_CALLBACK(swipeDragUpdate), inner);
+    g_signal_connect(swipe, "drag-end", G_CALLBACK(swipeDragEnd), inner);
+    g_signal_connect(swipe, "cancel", G_CALLBACK(swipeDragCancel), inner);
+    gtk_widget_add_controller(inner, GTK_EVENT_CONTROLLER(swipe));
   } else {
     w = gtk_fixed_new();
     // view/row/column/list — contenedores estructurales (list sin cap
@@ -1636,6 +1653,224 @@ void navAnimFree(gpointer d) {
   delete a;
 }
 
+// ── Swipe-back interactivo (ADR-0013 §6, paridad web/Android) ──────
+// GtkGestureDrag en CAPTURE sobre el inner del shell: en drag-begin,
+// x>EDGE cede el sequence (DENIED → lo toma el scroll hijo); en zona,
+// __elur_swipe_begin monta el popPreview — síncrono aquí
+// (callHandler → flushOps → applyFrame). El update mueve ambas capas
+// por gtk_fixed_move sin round-trip JS; al soltar, settle ease-out
+// 180ms → __elur_swipe_commit/_cancel. Umbrales web/Android: t≥33%
+// del ancho o flick ≥0.3px/ms. El veto canPop se detecta síncrono:
+// si la top sigue montada tras el commit, se revierte animado.
+
+constexpr double SWIPE_EDGE_PX = 24;
+constexpr double SWIPE_COMMIT_T = 0.33;
+constexpr double SWIPE_FLICK_PX_S = 300;
+
+struct SwipeDrag {
+  GtkWidget *inner = nullptr, *top = nullptr, *prev = nullptr;
+  double topX = 0, topY = 0, prevX = 0, prevY = 0;
+  double dx = 0, winDx = 0;
+  gint64 winUs = 0;
+  bool active = false;
+};
+SwipeDrag g_swipe;
+
+enum class SwipeEnd { Commit, Cancel, Revert };
+struct SwipeSettle {
+  GtkWidget *inner, *top, *prev;
+  double topFrom, topTo, topY, prevFrom, prevTo, prevY;
+  SwipeEnd end;
+  gint64 t0;
+  guint durMs;
+};
+
+gboolean swipeSettleTick(GtkWidget *, GdkFrameClock *clock, gpointer d);
+void swipeSettleFree(gpointer d);
+
+void swipeSettleStart(GtkWidget *inner, GtkWidget *top, GtkWidget *prev,
+                      double topTo, double prevTo, SwipeEnd end, guint durMs) {
+  auto *s = new SwipeSettle;
+  s->inner = inner;
+  s->top = top ? GTK_WIDGET(g_object_ref(top)) : nullptr;
+  s->prev = prev ? GTK_WIDGET(g_object_ref(prev)) : nullptr;
+  s->topFrom = g_swipe.topX + g_swipe.dx;
+  s->topTo = topTo;
+  s->topY = g_swipe.topY;
+  double W = gtk_widget_get_width(inner);
+  if (W < 1)
+    W = 1;
+  s->prevFrom = g_swipe.prevX - 0.3 * W * (1 - MIN(g_swipe.dx / W, 1));
+  s->prevTo = prevTo;
+  s->prevY = g_swipe.prevY;
+  s->end = end;
+  s->durMs = durMs;
+  s->t0 = 0;
+  gtk_widget_add_tick_callback(inner, swipeSettleTick, s, swipeSettleFree);
+}
+
+void swipeDragEndInternal(bool cancelled) {
+  if (!g_swipe.active)
+    return;
+  GtkWidget *inner = g_swipe.inner;
+  GtkWidget *top = g_swipe.top;
+  GtkWidget *prev = g_swipe.prev;
+  g_swipe.active = false;
+  if (!inner || !top)
+    return;
+  double W = gtk_widget_get_width(inner);
+  if (W < 1)
+    W = 1;
+  double d = CLAMP(g_swipe.dx, 0, W);
+  // Flick: velocidad sobre una ventana reciente (~80ms) — el recognizer
+  // GTK no expone velocidad (Android la da gratis).
+  gint64 now = g_get_monotonic_time();
+  double vx = 0;
+  if (now > g_swipe.winUs && g_swipe.winUs > 0)
+    vx = (d - g_swipe.winDx) * 1e6 / (now - g_swipe.winUs);
+  bool commit = !cancelled && prev != nullptr &&
+                (d / W >= SWIPE_COMMIT_T || vx >= SWIPE_FLICK_PX_S);
+  swipeSettleStart(inner, top, prev, commit ? g_swipe.topX + W : g_swipe.topX,
+                   commit ? g_swipe.prevX : g_swipe.prevX - 0.3 * W,
+                   commit ? SwipeEnd::Commit : SwipeEnd::Cancel, 180);
+  if (top)
+    g_object_unref(top);
+  if (prev)
+    g_object_unref(prev);
+}
+
+gboolean swipeSettleTick(GtkWidget *, GdkFrameClock *clock, gpointer d) {
+  auto *s = static_cast<SwipeSettle *>(d);
+  if (s->t0 == 0)
+    s->t0 = gdk_frame_clock_get_frame_time(clock);
+  double k =
+      (gdk_frame_clock_get_frame_time(clock) - s->t0) / (s->durMs * 1000.0);
+  bool done = k >= 1;
+  double e = done ? 1 : animEase("ease-out", CLAMP(k, 0, 1));
+  if (s->top && gtk_widget_get_parent(s->top))
+    gtk_fixed_move(GTK_FIXED(s->inner), s->top,
+                   s->topFrom + (s->topTo - s->topFrom) * e, s->topY);
+  if (s->prev && gtk_widget_get_parent(s->prev))
+    gtk_fixed_move(GTK_FIXED(s->inner), s->prev,
+                   s->prevFrom + (s->prevTo - s->prevFrom) * e, s->prevY);
+  if (!done)
+    return G_SOURCE_CONTINUE;
+  g_app.navAnimating_.erase(s->top);
+  g_app.navAnimating_.erase(s->prev);
+  if (s->end == SwipeEnd::Commit) {
+    g_app.callHandlerStr("__elur_swipe_commit", "");
+    // Veto canPop: back() resolvió false y cancelPopPreview ya retiró
+    // la previa por ops — la top vuelve a 0 animada (160ms, Android).
+    if (s->top && gtk_widget_get_parent(s->top) == s->inner) {
+      g_swipe.dx = s->topTo - g_swipe.topX;
+      g_swipe.topY = s->topY;
+      g_swipe.prevX = g_swipe.prevY = 0;
+      g_swipe.winUs = 0;
+      g_app.navAnimating_.insert(s->top);
+      swipeSettleStart(s->inner, s->top, nullptr, g_swipe.topX, 0,
+                       SwipeEnd::Revert, 160);
+    }
+  } else if (s->end == SwipeEnd::Cancel) {
+    g_app.callHandlerStr("__elur_swipe_cancel", "");
+  }
+  return G_SOURCE_REMOVE;
+}
+
+void swipeSettleFree(gpointer d) {
+  auto *s = static_cast<SwipeSettle *>(d);
+  if (s->top)
+    g_object_unref(s->top);
+  if (s->prev)
+    g_object_unref(s->prev);
+  delete s;
+}
+
+// Geometría base de una pantalla: su caja Yoga (layX/layY) si el nodo
+// sigue en el mapa; la posición real del fixed si no.
+void swipeBase(GtkWidget *w, double &x, double &y) {
+  int id = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "elur-id"));
+  auto it = g_app.nodes_.find(id);
+  if (it != g_app.nodes_.end()) {
+    x = it->second.layX;
+    y = it->second.layY;
+    return;
+  }
+  x = y = 0;
+  GtkWidget *par = gtk_widget_get_parent(w);
+  if (par && GTK_IS_FIXED(par))
+    gtk_fixed_get_child_position(GTK_FIXED(par), w, &x, &y);
+}
+
+void swipeDragBegin(GtkGestureDrag *g, gdouble x, gdouble, gpointer inner_) {
+  GtkWidget *inner = GTK_WIDGET(inner_);
+  if (g_swipe.active || x > SWIPE_EDGE_PX) {
+    // Fuera de zona: ceder el sequence — un scroll hijo lo reclama.
+    gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_DENIED);
+    return;
+  }
+  GtkWidget *top = gtk_widget_get_last_child(inner);
+  if (!top) {
+    gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_DENIED);
+    return;
+  }
+  GtkWidget *firstBefore = gtk_widget_get_first_child(inner);
+  g_swipe = SwipeDrag{};
+  g_swipe.inner = inner;
+  g_swipe.top = top;
+  g_swipe.active = true;
+  swipeBase(top, g_swipe.topX, g_swipe.topY);
+  g_app.callHandlerStr("__elur_swipe_begin", "");
+  // popPreview inserta la previa con index=0 (debajo de todo — los
+  // attached son solo pantallas): la nueva primera hija es la previa.
+  // Si no cambió no había stack para pop (preview null en JS).
+  GtkWidget *after = gtk_widget_get_first_child(inner);
+  if (after && after != firstBefore && after != top) {
+    g_swipe.prev = after;
+    g_object_ref(after);
+    swipeBase(after, g_swipe.prevX, g_swipe.prevY);
+    double W = gtk_widget_get_width(inner);
+    if (W < 1)
+      W = 1;
+    gtk_fixed_move(GTK_FIXED(inner), after, g_swipe.prevX - 0.3 * W,
+                   g_swipe.prevY);
+    g_app.navAnimating_.insert(after);
+  }
+  g_object_ref(top);
+  g_app.navAnimating_.insert(top);
+  g_swipe.winUs = g_get_monotonic_time();
+  g_swipe.winDx = 0;
+}
+
+void swipeDragUpdate(GtkGestureDrag *, gdouble ox, gdouble, gpointer) {
+  if (!g_swipe.active || !g_swipe.inner)
+    return;
+  double W = gtk_widget_get_width(g_swipe.inner);
+  if (W < 1)
+    W = 1;
+  g_swipe.dx = MAX(0, ox);
+  // Ventana reciente para el flick de drag-end.
+  gint64 now = g_get_monotonic_time();
+  if (now - g_swipe.winUs > 80000) {
+    g_swipe.winDx = g_swipe.dx;
+    g_swipe.winUs = now;
+  }
+  double t = MIN(g_swipe.dx / W, 1);
+  if (g_swipe.top)
+    gtk_fixed_move(GTK_FIXED(g_swipe.inner), g_swipe.top,
+                   g_swipe.topX + g_swipe.dx, g_swipe.topY);
+  if (g_swipe.prev)
+    gtk_fixed_move(GTK_FIXED(g_swipe.inner), g_swipe.prev,
+                   g_swipe.prevX - 0.3 * W * (1 - t), g_swipe.prevY);
+}
+
+void swipeDragEnd(GtkGestureDrag *, gdouble, gdouble, gpointer) {
+  swipeDragEndInternal(false);
+}
+
+void swipeDragCancel(GtkGesture *, GdkEventSequence *, gpointer) {
+  swipeDragEndInternal(true);
+}
+
 // ── animate / animate-exit (ADR-0023) ──────────────────────────────
 // GTK4 no expone WAAPI ni ViewPropertyAnimator: el mismo mecanismo de
 // tick del nav anima aquí opacity (gtk_widget_set_opacity) y las
@@ -2556,7 +2791,16 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
             // GtkFixed no tiene z-index: el orden de
             // inserción ES el orden de pintado (último
             // encima) — document order del display tree.
-            gtk_fixed_put(GTK_FIXED(surf), child.w, 0, 0);
+            // `index` < childCount → insert_before (el
+            // popPreview del swipe-back monta la previa
+            // BAJO la top; sin esto caería encima).
+            GtkWidget *nth = gtk_widget_get_first_child(surf);
+            for (int i = 0; nth && i < index; i++)
+              nth = gtk_widget_get_next_sibling(nth);
+            if (nth)
+              gtk_widget_insert_before(child.w, surf, nth);
+            else
+              gtk_fixed_put(GTK_FIXED(surf), child.w, 0, 0);
           } else {
             warnOnce(unknownProps_, "insert",
                      (parent ? parent->type : "?") + "<-" + child.type);

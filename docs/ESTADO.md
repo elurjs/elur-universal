@@ -61,7 +61,9 @@ ABI v11; web WAAPI, Android ViewPropertyAnimator, Linux frame-clock).
 Anterior: 2026-10-08 (host Linux GTK4 — transiciones
 nav-* (ADR-0164): entrante por tick-callback + saliente detachada como
 overlay parallax (push/pop/fade), verificado con capturas mid-slide;
-`custom` cae a system, swipe-back por gesto pendiente).
+`custom` cae a system, swipe-back por gesto pendiente — ahora cubierto:
+GtkGestureDrag en CAPTURE + `__elur_swipe_begin/commit/cancel` con
+preview síncrono y settle frame-clock (ADR-0013 §6).
 Anterior: 2026-10-08 (host Linux GTK4 —
 `overflow:hidden` real: `ElurClip` (medida = caja Yoga) dentro del
 `w` del nodo + `GtkWidget:overflow=hidden` clipea el fixed interno —

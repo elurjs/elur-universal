@@ -124,6 +124,28 @@ screen-host — el router no commiteó nada durante el arrastre:
   "detachado en este batch" — el commit/cancel del swipe emite
   `remove-child` sin op nav-* a continuación, y un resto stale
   animaría la view equivocada en la próxima navegación.
+- **Linux (GTK4)** ✅: `GtkGestureDrag` en fase **CAPTURE** sobre el
+  fixed interno del shell — la zona edge (24px) gana al scroll hijo;
+  fuera de zona el gesto cede el sequence (`GTK_EVENT_SEQUENCE_DENIED`
+  en `drag-begin`) y el hijo lo reclama. `drag-begin` →
+  `__elur_swipe_begin` → `popPreview` aplica **síncrono** (callHandler →
+  flushOps → applyFrame); la previa se detecta como nueva
+  `first_child` del fixed (popPreview emite `insert-child` con
+  `index=0` — los attached del modelo son solo pantallas, y el fixed
+  incluye overlays residuales). `insert-child` con `index` se materializa
+  con `gtk_widget_insert_before` (GtkFixed ordena pintado por orden de
+  inserción — antes solo appendía). `drag-update` mueve ambas capas por
+  `gtk_fixed_move` sin round-trip JS (top `+dx`, prev parallax
+  `-30%→0`); ambas entran en `navAnimating_` para que un relayout del
+  mismo batch no pise la posición del gesto. `drag-end` → settle
+  frame-clock 180ms ease-out → `__elur_swipe_commit`/`_cancel`.
+  Umbrales idénticos (≥33% o flick ≥0.3px/ms — la velocidad se estima
+  por ventana de ~80ms: GtkGestureDrag no la expone). El veto canPop es
+  síncrono (a diferencia del check posteado de Android): si la top
+  sigue parentada tras el commit, settle revert 160ms a 0.
+  Verificado con input sintético xtest: attach, deny fuera de zona,
+  `begin`→preview montado (`insert-child` index=0), release corto→
+  `cancel`→re-detach.
 
 ## Alternativas descartadas
 
