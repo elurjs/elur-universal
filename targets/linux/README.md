@@ -89,8 +89,7 @@ gate de frame de montaje) — ADR-0171.
 
 Pendiente declarado (warn-once en runtime, nunca silencio):
 select/action a11y (semantics.actions),
-delegado `layout`, platform views, clip a border-radius (el clip de
-`overflow:hidden` es rectangular — ADR-0163), easing exacto
+delegado `layout`, platform views, easing exacto
 `cubic-bezier(.32,.72,0,1)` (la aproximación cúbica difiere ~5%),
 swipe-back interactivo (edge-drag — web lo tiene, desktop declarado
 sin gesto), `custom` nav transitions (sin registry JS — cae a system),

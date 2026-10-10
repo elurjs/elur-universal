@@ -2,7 +2,7 @@
 //
 // Pendiente declarado (warn-once por op/clave, nunca silencio):
 // select, action a11y (semantics.actions), delegado `layout`,
-// platform views, clip a border-radius, easing exacto cubic-bezier,
+// platform views, easing exacto cubic-bezier,
 // swipe-back por gesto, custom nav transitions (ADR-0165), flushBinary,
 // uiWorklet.
 
@@ -1452,6 +1452,9 @@ void Applicator::applyStyle(int id, const std::string &key, bool isNum,
       if (str != "hidden")
         warnOnce(unknownProps_, "style-aprox", "overflow:" + str);
       setOverflowClip(n);
+      // borderRadius pudo llegar antes: re-emitir para que la regla
+      // del clip recién creado exista desde este frame.
+      applyVisualCss(n);
     }
   }
 }
@@ -1467,6 +1470,10 @@ void Applicator::setOverflowClip(AppNode &n) {
   GtkWidget *clip = elur_clip_new();
   gtk_widget_add_css_class(clip, "elur-node");
   gtk_widget_set_overflow(clip, GTK_OVERFLOW_HIDDEN);
+  // GTK4 clipea overflow:hidden a la border box *computada* — con
+  // border-radius CSS el recorte sale redondeado (verificado). La
+  // regla `#elur-clip-<id>` la emite applyVisualCss.
+  gtk_widget_set_name(clip, ("elur-clip-" + std::to_string(n.id)).c_str());
   GtkWidget *inner = gtk_fixed_new();
   gtk_widget_add_css_class(inner, "elur-node");
   elur_clip_set_child(ELUR_CLIP(clip), inner);
@@ -2140,6 +2147,14 @@ void Applicator::applyVisualCss(AppNode &n) {
   // ADR-0131: reglas `.clase:pseudo` tras la base — mayor
   // especificidad, el cambio de estado no cruza el puente JS.
   sel += stateRulesCss(n);
+  // border-radius también en el clip overflow:hidden — GTK lo clipea
+  // a la border box redondeada; sin la regla el recorte es rectangular.
+  if (n.clip) {
+    std::string br = find("borderRadius");
+    if (!br.empty())
+      sel += "#elur-clip-" + std::to_string(n.id) + " { border-radius: " + br +
+             "px; }";
+  }
   if (sel.empty())
     return;
 

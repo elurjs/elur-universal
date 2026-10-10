@@ -13,7 +13,10 @@ tristate `checked` real, `disabled`→sensitive, `live`→
 de montaje no anuncia); verificado con pyatspi sobre examples/a11ysem
 (árbol con roles/names/states correctos) y dbus-monitor del bus a11y
 sobre examples/a11ylive (señal `Announcement` emitida con el mensaje).
-`semantics.actions` queda gap declarado.
+`semantics.actions` queda gap declarado. Además el clip
+`overflow:hidden` (ADR-0163) pasa a respetar `borderRadius` — GTK4
+recorta a la border box redondeada con emitir `border-radius` en el
+widget clip; verificado con examples/cliprad.
 Anterior: 2026-10-08 (host Linux GTK4 — IME composition
 (ADR-0166): GtkIMMulticontext paralelo observador (capture-phase, nunca
 traga) → evento `composition` con fases reales + `input` con

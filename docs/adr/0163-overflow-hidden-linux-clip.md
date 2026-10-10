@@ -34,8 +34,13 @@ con warn de aproximación) inserta `w → clip → innerFixed` dentro del
 `w` existente: los hijos previos se re-emparentan conservando su
 coordenada Yoga (`layX/layY` que el layout ya registra) y los nuevos
 entran al inner vía `surfaceOf`/`n.inner` — mismo patrón que
-scroll-view. Es rectangular: el clip a borde redondeado (`borderRadius`)
-queda declarado pendiente (CSS clipea al padding-box redondeado).
+scroll-view.
+
+**Ampliación (post-verificación)**: el clip respeta `borderRadius` —
+GTK4 recorta `overflow:hidden` a la *border box computada*, que ya
+incluye el radio CSS. Basta emitir `border-radius` también en el
+widget clip (`#elur-clip-<id>` desde `applyVisualCss`); verificado con
+examples/cliprad (estadio r=40 y rounded-rect r=8 recortan redondeados).
 
 ## Alternativas descartadas
 
