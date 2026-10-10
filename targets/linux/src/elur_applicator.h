@@ -91,6 +91,18 @@ struct AppNode {
   std::vector<SpanLink> spanLinks;
   bool spanGesture = false; // GtkGestureClick de href ya instalado
   bool spanMotion = false;  // EventControllerMotion de cursor-link
+  // ADR-0023 — `animate`/`animate-exit`: spec serializada (Json). GTK
+  // no tiene WAAPI: un tick propio interpola opacity + partes de
+  // transform (animTf pisa las claves de `transform` al componer el
+  // CSS). exitSpec corre sobre el widget zombie en exiting_ — el
+  // remove-child lo retiene parenteado (overlay), igual que el
+  // ViewOverlay de Android.
+  modules::Json animSpec;
+  modules::Json exitSpec;
+  std::unordered_map<std::string, double> animTf;
+  double baseOpacity = 1;   // opacity previa a la animación (fill:none)
+  guint animTickId = 0;     // tick en vuelo (0 = ninguno)
+  bool exitPending = false; // remove-child visto; falta delete-node
 };
 
 // Callbacks que el host registra (call into JS).
@@ -122,6 +134,12 @@ public:
   // la posición Yoga (rompería el slide — flash + salto). navAnimFree
   // los libera al terminar el tick; ya quedan en su posición final.
   std::unordered_set<GtkWidget *> navAnimating_;
+  // Zombies ADR-0023 v2: nodo IR ya muerto (delete-node) pero el widget
+  // sigue pintando su exit-anim retenido en el fixed del padre — es el
+  // equivalente al ViewOverlay de Android (posición absoluta congelada
+  // mientras los hermanos refluyen). exitPending=true marca el estado
+  // "remove-child visto, delete-node aún no" dentro de nodes_.
+  std::unordered_map<int, AppNode> exiting_;
 
   // Handler interno por nombre (__elur_span_href y cía) — no es un
   // evento attachado: el JS-side lo registra en handlers por clave.
@@ -129,6 +147,13 @@ public:
     if (cb_.callHandlerStr)
       cb_.callHandlerStr(name, value);
   }
+  // Re-emisión del CSS del nodo desde callbacks de tick (animaciones,
+  // ADR-0023) — applyVisualCss es privada; los callbacks son funciones
+  // C fuera de la clase.
+  void repaint(AppNode &n) { applyVisualCss(n); }
+  // Libera widget + providers + tick de un nodo ya sacado del mapa
+  // (delete-node, zombies exit y shutdown).
+  void destroyAppNode(AppNode &n);
 
 private:
   GtkWidget *rootFixed_ = nullptr;
@@ -160,6 +185,13 @@ private:
   void setOverflowClip(AppNode &n);
   void navTransition(const std::string &op, JSContext *ctx, JSValueConst jop);
   void clearDetached();
+  // ADR-0023: lanza la animación declarativa del nodo (animSpec o
+  // exitSpec) con tick propio; cancela una anterior (último spec gana).
+  void playNodeAnim(AppNode &n, bool isExit);
+  // remove-child con exitSpec difiere el detach; si el delete-node del
+  // par nunca llega (detach real, no animación) el barrido post-flush
+  // lo ejecuta — mismo rol que el queueMicrotask web.
+  void sweepExitPending();
   void warnOnce(std::unordered_map<std::string, int> &m, const char *kind,
                 const std::string &what);
   GSettings *fontScaleSettings_ = nullptr;

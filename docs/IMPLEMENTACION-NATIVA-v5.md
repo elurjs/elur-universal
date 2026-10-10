@@ -59,7 +59,7 @@ Implementado por ADR-0099/0100/0101/0102/0103/0104:
 
 | Contrato | Versión | Bump exige |
 | --- | --- | --- |
-| `NATIVE_ABI_VERSION` | **7** | ADR-0113 (CESM `cas`/`wait`/`notify`/`buffer`/struct) — host lo reporta en `hello.moduleAbi`; mismatch → `abi_mismatch` fail-loud |
+ | `NATIVE_ABI_VERSION` | **7** | ADR-0113 (CESM `cas`/`wait`/`notify`/`buffer`/struct) — host lo reporta en `hello.moduleAbi`; mismatch → `abi_mismatch` fail-loud |
 | `DL_ABI_VERSION` | **10** | ADR-0120 (pipeline en unidades lógicas + PointScaleFactor) — decoder rechaza header != ABI |
 | `IR_VERSION` | 10 | ADR-0127 (herencia de estilos de texto en el reconciler) |
 | `EVENT_CONTRACT_VERSION` | **4** | ADR-0159 (`pointer`/`key`/`contextMenu`/`hover` desktop) |
@@ -400,6 +400,10 @@ PangoAttrList + hit-test de href (ADR-0167) y `stateStyle` ADR-0131
 como pseudo-clases GTK en el provider del nodo (ADR-0168) — el cambio
 de estado no cruza el puente JS en ninguna de las tres plataformas.
 Transforms de nodo (ADR-0038) por CSS `transform` nativo.
+`animate`/`animate-exit` ADR-0023 por tick del frame clock con curvas
+por propiedad entre keyframes — más fiel a WAAPI que el first→last de
+Android (ADR-0169); exit = widget retenido como overlay hasta el último
+frame.
 
 **Pendiente declarado**: AT-SPI, clip a border-radius,
 swipe-back por gesto (desktop sin gesto),

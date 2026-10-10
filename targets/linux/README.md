@@ -74,10 +74,14 @@ vistas con selección propia). Los transforms de nodo (ADR-0038:
 translateX/Y, scaleX/Y, rotate) se recomponen por clave a una sola
 declaración CSS `transform` — GTK4 la soporta nativamente (las partes
 viven como `double` crudo en el nodo: pasarlas por string las truncaría
-bajo locale es_ES).
+bajo locale es_ES). `animate`/`animate-exit` (ADR-0023) corren sobre el
+frame clock del widget — curvas por propiedad interpoladas entre
+keyframes (más fiel a WAAPI que el first→last de Android), opacity +
+transform por `animTf`/`set_opacity`, exit con el widget retenido como
+overlay hasta el último frame — ADR-0169.
 
 Pendiente declarado (warn-once en runtime, nunca silencio):
-select/action a11y, semantics→AT-SPI, animate,
+select/action a11y, semantics→AT-SPI,
 delegado `layout`, imágenes
 remotas, platform views, clip a border-radius (el clip de
 `overflow:hidden` es rectangular — ADR-0163), easing exacto

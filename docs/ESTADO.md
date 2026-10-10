@@ -19,7 +19,14 @@ hereda los attrs del layout real del label. `stateStyle` ADR-0131
 compila a pseudo-clases GTK en el provider del nodo (ADR-0168) —
 verificado con examples/statestyle (hover/pressed reales). Transforms
 de nodo (ADR-0038) por CSS transform nativo — las partes viajan como
-dobles crudos (locale es_ES truncaría "1.4"→1 por strtod). Bug transversal corregido:
+dobles crudos (locale es_ES truncaría "1.4"→1 por strtod).
+`animate`/`animate-exit` ADR-0023 por tick del frame clock (ADR-0169):
+curvas por propiedad interpoladas entre keyframes (supera el first→last
+de Android), iterations/delay/direction/fill completos, opacity +
+transform por `animTf`; exit = widget zombie retenido en el GtkFixed
+como overlay destruido por el free del tick — verificado con
+examples/anim (enter slide+fade, pulso infinito alternate, exit
+fade+drop 450ms exactos y remount limpio). Bug transversal corregido:
 apps documento (sin router) montaban la raíz huérfana — `embedded.ts`
 ahora emite el `insert-child {parentId:0}` del root documental, mismo
 sentinel que el shell routed).

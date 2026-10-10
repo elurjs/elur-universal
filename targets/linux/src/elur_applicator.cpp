@@ -1,7 +1,7 @@
 // elur_applicator.cpp — ver header.
 //
 // Pendiente declarado (warn-once por op/clave, nunca silencio):
-// select, action a11y, semantics→AT-SPI, animate, delegado `layout`,
+// select, action a11y, semantics→AT-SPI, delegado `layout`,
 // imágenes remotas (ImageService), platform views, clip a
 // border-radius, easing exacto cubic-bezier, swipe-back por gesto,
 // custom nav transitions (ADR-0165), flushBinary, uiWorklet.
@@ -10,6 +10,7 @@
 #include "elur_clip.h"
 #include "elur_fonts.h"
 #include "elur_yoga.h"
+#include <algorithm>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
@@ -1047,6 +1048,21 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
     n.stateStyle =
         parsed.kind == modules::Json::Obj ? std::move(parsed) : modules::Json();
     applyVisualCss(n);
+  } else if (key == "animate") {
+    // ADR-0023 — spec declarativa → tick propio (curvas por prop sobre
+    // keyframes; opacity + transform). Último spec gana.
+    modules::Json parsed;
+    jsToJson(ctx, v, parsed);
+    n.animSpec =
+        parsed.kind == modules::Json::Obj ? std::move(parsed) : modules::Json();
+    playNodeAnim(n, false);
+  } else if (key == "animate-exit") {
+    // ADR-0023 v2 — spec guardada; corre al delete-node con el widget
+    // retenido como overlay (remove-child difiere el detach).
+    modules::Json parsed;
+    jsToJson(ctx, v, parsed);
+    n.exitSpec =
+        parsed.kind == modules::Json::Obj ? std::move(parsed) : modules::Json();
   } else {
     warnOnce(unknownProps_, "prop", key + "@" + n.type);
   }
@@ -1279,7 +1295,271 @@ void navAnimFree(gpointer d) {
   delete a;
 }
 
+// ── animate / animate-exit (ADR-0023) ──────────────────────────────
+// GTK4 no expone WAAPI ni ViewPropertyAnimator: el mismo mecanismo de
+// tick del nav anima aquí opacity (gtk_widget_set_opacity) y las
+// partes de transform via n.animTf → applyVisualCss. Curvas por prop
+// interpoladas por tramos entre keyframes (offset explícito o reparto
+// uniforme) — más fiel a WAAPI que el first→last de Android.
+
+struct NodeAnim {
+  int nodeId = 0;
+  GtkWidget *w = nullptr;
+  bool exit = false;
+  // prop normalizada → puntos (offset 0..1, valor) ordenados
+  std::unordered_map<std::string, std::vector<std::pair<double, double>>>
+      curves;
+  gint64 startUs = 0;
+  double delayMs = 0, durMs = 300;
+  long iterations = 1; // -1 = infinito (JSON no lleva Infinity)
+  std::string easing = "ease", direction = "normal", fill = "none";
+};
+
+// Nombre de keyframe → clave de transform interna / "opacity".
+static const char *animPropKey(const std::string &k) {
+  if (k == "opacity")
+    return "opacity";
+  if (k == "translationX" || k == "translateX")
+    return "translateX";
+  if (k == "translationY" || k == "translateY")
+    return "translateY";
+  if (k == "scaleX")
+    return "scaleX";
+  if (k == "scaleY")
+    return "scaleY";
+  if (k == "rotation" || k == "rotate")
+    return "rotate";
+  return nullptr;
+}
+
+// Número | "Npx" | "Ndeg" → doble. g_ascii_strtod: locale-independiente
+// (strtod bajo es_ES truncaría "1.4"→1 — mismo pozo que cssNum).
+static bool animVal(const modules::Json &v, double &out) {
+  if (v.kind == modules::Json::Num) {
+    out = v.num;
+    return true;
+  }
+  if (v.kind == modules::Json::Str) {
+    std::string s = v.str;
+    while (!s.empty() &&
+           (s.back() == 'x' || s.back() == 'p' || s.back() == 'g' ||
+            s.back() == 'e' || s.back() == 'd'))
+      s.pop_back();
+    if (s.empty())
+      return false;
+    char *end = nullptr;
+    out = g_ascii_strtod(s.c_str(), &end);
+    return end != s.c_str();
+  }
+  return false;
+}
+
+static double animEase(const std::string &e, double k) {
+  if (e == "linear")
+    return k;
+  if (e == "ease-in")
+    return k * k * k;
+  if (e == "ease-in-out")
+    return k < .5 ? 4 * k * k * k : 1 - pow(-2 * k + 2, 3) / 2;
+  return 1 - (1 - k) * (1 - k) * (1 - k); // ease/ease-out/desconocido
+}
+
+static double animSample(const std::vector<std::pair<double, double>> &pts,
+                         double p) {
+  if (pts.empty())
+    return 0;
+  if (p <= pts.front().first)
+    return pts.front().second;
+  if (p >= pts.back().first)
+    return pts.back().second;
+  for (size_t i = 1; i < pts.size(); i++)
+    if (p <= pts[i].first) {
+      double span = pts[i].first - pts[i - 1].first;
+      double t = span > 0 ? (p - pts[i - 1].first) / span : 1;
+      return pts[i - 1].second + (pts[i].second - pts[i - 1].second) * t;
+    }
+  return pts.back().second;
+}
+
+// Busca el nodo vivo o zombie — el widget de un zombie sigue pintando
+// su exit-anim fuera de nodes_.
+static AppNode *animNode(int id, bool exit) {
+  if (exit) {
+    auto i = g_app.exiting_.find(id);
+    return i == g_app.exiting_.end() ? nullptr : &i->second;
+  }
+  auto i = g_app.nodes_.find(id);
+  return i == g_app.nodes_.end() ? nullptr : &i->second;
+}
+
+static void animApplyFrame(NodeAnim *a, AppNode &n, double e) {
+  for (auto &kv : a->curves) {
+    double v = animSample(kv.second, e);
+    if (kv.first == "opacity")
+      gtk_widget_set_opacity(n.w, v);
+    else
+      n.animTf[kv.first] = v;
+  }
+  g_app.repaint(n);
+}
+
+gboolean nodeAnimTick(GtkWidget *, GdkFrameClock *clock, gpointer d) {
+  NodeAnim *a = static_cast<NodeAnim *>(d);
+  AppNode *n = animNode(a->nodeId, a->exit);
+  if (!n)
+    return G_SOURCE_REMOVE;
+  gint64 now = gdk_frame_clock_get_frame_time(clock);
+  if (a->startUs == 0)
+    a->startUs = now;
+  double t = (now - a->startUs) / 1000.0 - a->delayMs;
+  if (t < 0)
+    return G_SOURCE_CONTINUE; // delay: fill:none → base (nada que pintar)
+  double dur = a->durMs > 0 ? a->durMs : 1;
+  double iter = t / dur;
+  bool last = a->iterations >= 0 && iter >= a->iterations;
+  long it = a->iterations > 0 ? (last ? a->iterations - 1 : (long)iter) : 0;
+  double p = last ? 1.0 : iter - (long)iter;
+  bool rev = a->direction == "reverse" ||
+             (a->direction == "alternate" && (it & 1)) ||
+             (a->direction == "alternate-reverse" && !(it & 1));
+  if (rev)
+    p = 1 - p;
+  animApplyFrame(a, *n, animEase(a->easing, p));
+  return last ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
+}
+
+void nodeAnimFree(gpointer d) {
+  NodeAnim *a = static_cast<NodeAnim *>(d);
+  if (a->exit) {
+    auto it = g_app.exiting_.find(a->nodeId);
+    if (it != g_app.exiting_.end()) {
+      AppNode n = std::move(it->second);
+      g_app.exiting_.erase(it);
+      g_app.destroyAppNode(n);
+    }
+  } else {
+    auto it = g_app.nodes_.find(a->nodeId);
+    if (it != g_app.nodes_.end()) {
+      AppNode &n = it->second;
+      n.animTickId = 0;
+      if (a->fill != "forwards" && a->fill != "both") {
+        // WAAPI fill:none → el elemento vuelve a su estilo base.
+        n.animTf.clear();
+        gtk_widget_set_opacity(n.w, n.baseOpacity);
+        g_app.repaint(n);
+      }
+    }
+  }
+  delete a;
+}
+
 } // namespace
+
+void Applicator::destroyAppNode(AppNode &n) {
+  // El nodo ya salió del mapa antes de llamar aquí — el free del tick
+  // (exit: destruye el zombie) no lo encuentra y solo suelta su NodeAnim.
+  if (n.animTickId) {
+    gtk_widget_remove_tick_callback(n.w, n.animTickId);
+    n.animTickId = 0;
+  }
+  if (n.css)
+    g_object_unref(n.css);
+  if (n.meas)
+    g_object_unref(n.meas);
+  if (n.im)
+    g_object_unref(n.im);
+  GtkWidget *par = gtk_widget_get_parent(n.w);
+  if (par && GTK_IS_FIXED(par))
+    gtk_fixed_remove(GTK_FIXED(par), n.w);
+  else if (par && GTK_IS_BUTTON(par))
+    gtk_button_set_child(GTK_BUTTON(par), nullptr);
+  else if (par)
+    gtk_widget_unparent(n.w);
+  g_object_unref(n.w);
+}
+
+void Applicator::playNodeAnim(AppNode &n, bool isExit) {
+  const modules::Json &spec = isExit ? n.exitSpec : n.animSpec;
+  if (n.animTickId) {
+    // Replay: el último spec gana (web cancela la Animation previa).
+    // El free corre síncrono y restaura la base según el viejo fill.
+    gtk_widget_remove_tick_callback(n.w, n.animTickId);
+    n.animTickId = 0;
+  }
+  const modules::Json *kfs =
+      spec.kind == modules::Json::Obj ? spec.get("keyframes") : nullptr;
+  if (!kfs || kfs->kind != modules::Json::Arr || kfs->arr.empty())
+    return;
+  NodeAnim *a = new NodeAnim;
+  size_t nk = kfs->arr.size();
+  for (size_t i = 0; i < nk; i++) {
+    const modules::Json &kf = kfs->arr[i];
+    if (kf.kind != modules::Json::Obj)
+      continue;
+    double off = nk > 1 ? (double)i / (double)(nk - 1) : 0;
+    if (const modules::Json *o = kf.get("offset");
+        o && o->kind == modules::Json::Num)
+      off = o->num;
+    for (const auto &kv : kf.obj) {
+      const char *pk = animPropKey(kv.first);
+      double val;
+      if (pk && animVal(kv.second, val))
+        a->curves[pk].push_back({off, val});
+    }
+  }
+  bool any = false;
+  for (auto &kv : a->curves) {
+    std::sort(kv.second.begin(), kv.second.end());
+    if (!kv.second.empty())
+      any = true;
+  }
+  if (!any) {
+    delete a;
+    return;
+  }
+  a->nodeId = n.id;
+  a->w = n.w;
+  a->exit = isExit;
+  auto num = [&](const char *k, double def) {
+    const modules::Json *v = spec.get(k);
+    return v && v->kind == modules::Json::Num ? v->num : def;
+  };
+  auto str = [&](const char *k, const char *def) {
+    const modules::Json *v = spec.get(k);
+    return v && v->kind == modules::Json::Str ? v->str : std::string(def);
+  };
+  a->durMs = num("duration", 300);
+  a->delayMs = num("delay", 0);
+  a->iterations = (long)num("iterations", 1);
+  a->easing = str("easing", "ease");
+  a->direction = str("direction", "normal");
+  // Exit fuerza forwards (ADR-0023): el widget desaparece en el frame
+  // final — el free lo destruye, el fill es invisible de todos modos.
+  a->fill = isExit ? "forwards" : str("fill", "none");
+  if (!isExit)
+    n.baseOpacity = gtk_widget_get_opacity(n.w);
+  // Frame inicial inmediato (Android aplica el primer keyframe al
+  // recibir el spec — evita un frame del estado final antes del tick).
+  double p0 = (a->direction == "reverse" || a->direction == "alternate-reverse")
+                  ? 1.0
+                  : 0.0;
+  animApplyFrame(a, n, animEase(a->easing, p0));
+  n.animTickId =
+      gtk_widget_add_tick_callback(n.w, nodeAnimTick, a, nodeAnimFree);
+}
+
+void Applicator::sweepExitPending() {
+  std::vector<int> dead;
+  for (auto &kv : nodes_)
+    if (kv.second.exitPending)
+      dead.push_back(kv.first);
+  for (int id : dead) {
+    auto it = nodes_.find(id);
+    AppNode n = std::move(it->second);
+    nodes_.erase(it);
+    destroyAppNode(n);
+  }
+}
 
 void Applicator::clearDetached() {
   if (detached_.w) {
@@ -1580,6 +1860,13 @@ void Applicator::applyVisualCss(AppNode &n) {
   // que web, CSS nativo).
   {
     auto num = [&](const char *k, bool &has) -> double {
+      // ADR-0023: la parte animada pisa la estática mientras el tick
+      // corre (como WAAPI/ViewPropertyAnimator sobre el estilo base).
+      auto a = n.animTf.find(k);
+      if (a != n.animTf.end()) {
+        has = true;
+        return a->second;
+      }
       auto i = n.transform.find(k);
       has = i != n.transform.end();
       return has ? i->second : 0;
@@ -1788,15 +2075,23 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
       if (ci != nodes_.end()) {
         AppNode &child = ci->second;
         GtkWidget *par = gtk_widget_get_parent(child.w);
-        if (par && GTK_IS_FIXED(par))
+        auto pi = nodes_.find(parentId);
+        bool isShell = pi != nodes_.end() && pi->second.type == "shell";
+        bool exitHold = !isShell && child.exitSpec.kind == modules::Json::Obj &&
+                        !child.exitSpec.obj.empty();
+        if (exitHold) {
+          // ADR-0023 v2: detach diferido — el widget queda parenteado
+          // en su última posición (los hermanos refluyen sin él; es el
+          // overlay de Android) hasta que delete-node dispare la anim.
+          child.exitPending = true;
+        } else if (par && GTK_IS_FIXED(par))
           gtk_fixed_remove(GTK_FIXED(par), child.w);
         else if (par && GTK_IS_BUTTON(par))
           gtk_button_set_child(GTK_BUTTON(par), nullptr);
         // Hijo detachado de un shell: la nav-* del mismo batch lo
         // re-inserta como overlay parallax (ADR-0013). Ref propia —
         // su delete-node puede llegar antes de la op nav.
-        auto pi = nodes_.find(parentId);
-        if (pi != nodes_.end() && pi->second.type == "shell") {
+        if (isShell) {
           clearDetached();
           detached_.w = child.w;
           g_object_ref(detached_.w);
@@ -1815,19 +2110,18 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
     } else if (name == "delete-node") {
       auto it = nodes_.find(id);
       if (it != nodes_.end()) {
-        GtkWidget *par = gtk_widget_get_parent(it->second.w);
-        if (par && GTK_IS_FIXED(par))
-          gtk_fixed_remove(GTK_FIXED(par), it->second.w);
-        else if (par && GTK_IS_BUTTON(par))
-          gtk_button_set_child(GTK_BUTTON(par), nullptr);
-        if (it->second.css)
-          g_object_unref(it->second.css);
-        if (it->second.meas)
-          g_object_unref(it->second.meas);
-        if (it->second.im)
-          g_object_unref(it->second.im);
-        g_object_unref(it->second.w);
+        AppNode n = std::move(it->second);
         nodes_.erase(it);
+        if (n.exitSpec.kind == modules::Json::Obj && !n.exitSpec.obj.empty()) {
+          // ADR-0023 v2: el píxel sobrevive al nodo — widget retenido
+          // (o aún parenteado si remove-child lo difirió) hasta el
+          // último frame; nodeAnimFree lo destruye al terminar.
+          n.exitPending = false;
+          exiting_[id] = std::move(n);
+          playNodeAnim(exiting_[id], true);
+        } else {
+          destroyAppNode(n);
+        }
       }
       yoga::nodeDelete(id);
     } else if (name == "attach-event") {
@@ -1860,6 +2154,9 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
   JS_FreeValue(ctx, ops);
 
   relayout();
+  // ADR-0023 v2: exit-pending cuyo delete-node no llegó en el batch =
+  // detach real (pool/diff) — se ejecuta ya, sin animación.
+  sweepExitPending();
   // commit_ack — backpressure send→ack del backend embebido.
   int frame = jsInt(ctx, v, "frame");
   char fbuf[32];
@@ -2086,19 +2383,20 @@ void Applicator::shutdown() {
   clearDetached();
   if (fontScaleSettings_)
     g_object_unref(fontScaleSettings_);
-  for (auto &kv : nodes_) {
-    if (kv.second.css)
-      g_object_unref(kv.second.css);
-    if (kv.second.meas)
-      g_object_unref(kv.second.meas);
-    if (kv.second.im)
-      g_object_unref(kv.second.im);
-    GtkWidget *par = gtk_widget_get_parent(kv.second.w);
-    if (par)
-      gtk_widget_unparent(kv.second.w);
-    g_object_unref(kv.second.w);
+  // Move-erase: el free del tick no reencuentra el nodo y solo suelta
+  // su NodeAnim — sin reentrancia sobre el mapa en iteración.
+  while (!exiting_.empty()) {
+    auto it = exiting_.begin();
+    AppNode n = std::move(it->second);
+    exiting_.erase(it);
+    destroyAppNode(n);
   }
-  nodes_.clear();
+  while (!nodes_.empty()) {
+    auto it = nodes_.begin();
+    AppNode n = std::move(it->second);
+    nodes_.erase(it);
+    destroyAppNode(n);
+  }
   yoga::shutdown();
   rootFixed_ = nullptr;
 }
