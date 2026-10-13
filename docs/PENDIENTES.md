@@ -629,6 +629,17 @@ sigue abierto:
   MSVC (Hermes-windows después); CESM vía `CreateFileMapping`; firma
   Authenticode+SmartScreen post-spike; deep links por protocol
   activation del manifest. Detalle en la propuesta §3.3.
+- [ ] **Eventos ADR-0179 on-device Android** — los carriles EV×9 del
+  TCK pasaron en Linux con XTest real y en Android solo por tests JVM
+  (`ElurShortcutTest` etc.); falta la corrida física en Xiaomi
+  (bloqueado: sin dispositivo conectado — `adb devices` vacío) o en
+  emulador `Pixel_7` con UIAutomator.
+- [ ] **Spike `semantics.actions` en Linux** — único gap certificado
+  con viabilidad real: `GtkAccessible` genérico no expone acciones por
+  instancia, pero un `AtspiObject`/`GtkAccessible` custom por nodo
+  podría implementar la interfaz Action de AT-SPI (paridad
+  `addAction` Android). Esfuerzo sustancial — hoy `warnOnce` +
+  TCK-GAP-ACTIONS (ADR-0181).
 - [x] **Re-medición Hermes vs QuickJS-ng con bytecode** — RESUELTO en
   host (`cli/measure-engines.mjs`, 2026-10-07, linux-x64, qjs 0.16.2,
   clone hermes consistente ADR-0072). Resultado mixto, no de eliminación:
@@ -821,10 +832,12 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   (direction + justify start-align), `as` h1–h6 (role heading AT-SPI) y
   NavState persistente (write-through a disco, TCK-STATE); fix bonus
   `color:#111` en BASE_CSS (tema oscuro Mint-Y-Dark dejaba el texto
-  invisible). Gaps declarados no alcanzables: `label`@text (GtkLabel =
-  su propio name), `enterkey` (sin API GTK4), `shell` chrome tabs
-  (idioma móvil — `chrome:"none"`), `semantics.actions` (sin API de
-  acciones declarativas por widget), scrollbars (chrome plataforma).
+  invisible). Gaps clasificados honestos (ADR-0181): `enterkey`
+  inalcanzable por plataforma (sin API de hint de acción en GTK4);
+  `label`@text por modelo de AT-SPI (GtkLabel = su propio name);
+  `semantics.actions` spike viable pendiente (el `GtkAccessible`
+  genérico no expone acciones — un `AtspiObject` custom podría);
+  `shell`/`scrollbars` decisión (cromo móvil / cromo que GTK ya dibuja).
   Pendiente: variante Xvfb para CI.
 - [x] **Android on-device** (2026-10-13, Xiaomi charoite): `run-tck
   --host "sh cli/tck-android.sh {dir} {name}"` → sesión **35/35**,
