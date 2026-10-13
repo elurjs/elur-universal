@@ -791,8 +791,15 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   2026-10-13): tabla única en `native/layout/elur_layout_style.{h,cpp}`
   — Android, Linux y el oráculo la compilan y llaman (corpus 31/31,
   TCK verde en ambos hosts). Fixes de convergencia en el ADR.
-- [ ] **Harness de plataforma Linux** (AT-SPI + captura bajo Xvfb) —
-  hoy T6 solo tiene harness Android.
+- [x] **Harness de plataforma Linux** (ADR-0176, 2026-10-13):
+  `cli/tck-platform-linux.mjs` + probe pyatspi — **17/17** sobre sesión
+  X real (BOOT, A11Y, IMG×6, FONT, I18N, IME, SCROLL con wheel XTest,
+  MEM, GEOM, LIFECYCLE). Cazó bug real: `snprintf("%.4f")` con locale
+  es_ES emitía JSON con coma decimal en `scroll`/`pointer` →
+  `scrollFeed` congelado (fix `g_ascii_dtostr`). Gaps declarados en el
+  ADR: `label`@text (GtkLabel = su propio name), `dir`, `as`,
+  XY_SCREEN=(0,0) → workaround xwininfo. Pendiente: variante Xvfb para
+  CI.
 - [x] **Android on-device** (2026-10-13, Xiaomi charoite): `run-tck
   --host "sh cli/tck-android.sh {dir} {name}"` → sesión **35/35**,
   módulos **18/18** por el bridge real (identidad, frame, timers, ack,

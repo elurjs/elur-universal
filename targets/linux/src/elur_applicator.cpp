@@ -458,9 +458,13 @@ static void onScrollChanged(GtkAdjustment *adj, gpointer userData) {
   auto eb = it->second.events.find("scroll");
   if (eb == it->second.events.end())
     return;
+  // g_ascii_dtostr: punto decimal siempre — %.4f en locale es_* emite
+  // coma ("369,5811") y el payload deja de ser JSON válido (cssNum).
+  char b1[24], b2[24];
   char buf[192];
-  snprintf(buf, sizeof(buf), "{\"y\":%.4f,\"vh\":%.4f,\"node\":%d}",
-           gtk_adjustment_get_value(adj), gtk_adjustment_get_page_size(adj),
+  snprintf(buf, sizeof(buf), "{\"y\":%s,\"vh\":%s,\"node\":%d}",
+           g_ascii_dtostr(b1, sizeof(b1), gtk_adjustment_get_value(adj)),
+           g_ascii_dtostr(b2, sizeof(b2), gtk_adjustment_get_page_size(adj)),
            id);
   g_app.emitEvent(it->second, "scroll", "user", buf, eb->second);
 }
@@ -492,9 +496,11 @@ static void emitPointer(int id, const char *phase, double x, double y) {
   auto eb = it->second.events.find("pointer");
   if (eb == it->second.events.end())
     return;
+  char b1[24], b2[24];
   char buf[160];
-  snprintf(buf, sizeof(buf), "{\"phase\":\"%s\",\"x\":%.4f,\"y\":%.4f}", phase,
-           x, y);
+  snprintf(buf, sizeof(buf), "{\"phase\":\"%s\",\"x\":%s,\"y\":%s}", phase,
+           g_ascii_dtostr(b1, sizeof(b1), x),
+           g_ascii_dtostr(b2, sizeof(b2), y));
   g_app.emitEvent(it->second, "pointer", "user", buf, eb->second);
 }
 

@@ -23,7 +23,11 @@ import { ui, repeat } from "../../src/ir/ui";
 import type { UIResult } from "../../src/ir/ui";
 import type { IRNode } from "../../src/ir/schema";
 
-const HOST = "http://10.0.2.2:8377";
+// El emulador Android alcanza al harness como 10.0.2.2; en Linux el
+// host es loopback directo.
+const BRIDGE = (globalThis as { ElurBridge?: { platform?: string } }).ElurBridge;
+const NET_HOST = BRIDGE?.platform === "linux" ? "127.0.0.1" : "10.0.2.2";
+const HOST = `http://${NET_HOST}:8377`;
 
 // PNG 1×1 rojo — mismo carril data: que controls/app.ts.
 const PIXEL_RED =
@@ -100,7 +104,7 @@ export function createPlatformTckApp(): UIResult {
                 <row style=${{ gap: 8 }}>
                     <image src=${`${HOST}/img.png?lane=remote`} label="tck:img-remote" style=${{ width: 56, height: 56, backgroundColor: "#dde" }} />
                     <image src=${`${HOST}/img.png?lane=slow&hold=1`} label="tck:img-slow" style=${{ width: 56, height: 56, backgroundColor: "#dde" }} />
-                    <image src="http://10.0.2.2:9/dead.png" label="tck:img-error" style=${{ width: 56, height: 56, backgroundColor: "#dde" }} />
+                    <image src=${`http://${NET_HOST}:9/dead.png`} label="tck:img-error" style=${{ width: 56, height: 56, backgroundColor: "#dde" }} />
                     <image src=${PIXEL_RED} label="tck:img-data" style=${{ width: 56, height: 56 }} />
                     <image src="tck_pixel.png" label="tck:img-asset" style=${{ width: 56, height: 56 }} />
                 </row>
