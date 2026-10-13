@@ -4,7 +4,7 @@
 # Workload fijo: feedstress (pump activo) + swipe sostenido.
 set -euo pipefail
 DEV="${DEVICE:-192.168.1.57:5555}"
-PKG=com.elur.universal.dev
+PKG=com.elur.mareas.dev
 DUR="${1:-60}"
 OUT="docs/benchmarks/raw/$(date +%F)-energy-$(date +%H%M)"
 mkdir -p "$OUT"

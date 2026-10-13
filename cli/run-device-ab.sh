@@ -24,7 +24,7 @@
 #
 # Uso: cli/run-device-ab.sh [réplicas=3] [outdir]
 set -u
-PKG=com.elur.universal.dev
+PKG=com.elur.mareas.dev
 ACT=$PKG/com.elur.universal.MainActivity
 REPS=${1:-3}
 OUT=${2:-docs/benchmarks/raw/$(date +%F)-ab-nativeList}

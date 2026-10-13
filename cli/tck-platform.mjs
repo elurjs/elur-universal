@@ -33,7 +33,9 @@ import { writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const ADB = process.env.ADB ?? "adb";
-const PKG = "com.elur.universal.dev";
+// applicationId real del módulo: com.elur.mareas (+.dev en debug) —
+// com.elur.universal.dev era el id histórico (stale post-mareas).
+const PKG = process.env.ELUR_PKG ?? "com.elur.mareas.dev";
 const ACT = "com.elur.universal.MainActivity";
 const PORT = 8377;
 const args = process.argv.slice(2);

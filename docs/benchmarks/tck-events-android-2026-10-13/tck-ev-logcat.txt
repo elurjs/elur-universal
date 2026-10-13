@@ -1,0 +1,18 @@
+--------- beginning of main
+10-13 16:07:51.741  8342  8384 I TCK-EV  : TCK-EV-KEYBOARD-PASSWORD PASS password=true
+10-13 16:07:51.757  8342  8384 I TCK-EV  : TCK-EV-LP-PRESENT PASS tck:lp-box
+10-13 16:07:53.196  8342  8384 I TCK-EV  : TCK-EV-LONGPRESS PASS lp:110,35 press:0
+10-13 16:07:53.861  8342  8384 I TCK-EV  : TCK-EV-PRESS-AFTER-LP PASS press:1
+10-13 16:07:56.242  8342  8384 I TCK-EV  : TCK-EV-PAN PASS pan:start>end n=76 dx=57 dy=4
+10-13 16:07:58.391  8342  8384 I TCK-EV  : TCK-EV-SUBMIT PASS submit:hola
+10-13 16:07:59.263  8342  8384 I TCK-EV  : TCK-EV-SHORTCUT-EDITING PASS sc:ctrl+k n=1
+10-13 16:08:00.783  8342  8384 I TCK-EV  : tab#1 focused=android.widget.FrameLayout
+10-13 16:08:02.258  8342  8384 I TCK-EV  : tab#2 focused=android.widget.FrameLayout
+10-13 16:08:02.928  8342  8384 I TCK-EV  : tab#3 focused=tck:key-box
+10-13 16:08:03.721  8342  8384 I TCK-EV  : key 67 → 'key:Backspace' focused=tck:key-box
+10-13 16:08:04.508  8342  8384 I TCK-EV  : key 66 → 'key:Enter' focused=tck:key-box
+10-13 16:08:05.312  8342  8384 I TCK-EV  : key 29 → 'key:A+shift' focused=tck:key-box
+10-13 16:08:06.159  8342  8384 I TCK-EV  : key 21 → 'key:ArrowLeft' focused=tck:submit-input
+10-13 16:08:06.160  8342  8384 I TCK-EV  : TCK-EV-KEY-DOM PASS key:Backspace key:Enter key:A+shift key:ArrowLeft
+10-13 16:08:07.028  8342  8384 I TCK-EV  : TCK-EV-SHORTCUT PASS sc:ctrl+k n=2
+10-13 16:08:07.817  8342  8384 I TCK-EV  : TCK-EV-SHORTCUT-EXACT PASS sc:ctrl+k n=2

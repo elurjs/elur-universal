@@ -1,0 +1,10 @@
+TCK-EV-KEYBOARD-PASSWORD     PASS password=true
+TCK-EV-LP-PRESENT            PASS tck:lp-box
+TCK-EV-LONGPRESS             PASS lp:110,35 press:0
+TCK-EV-PRESS-AFTER-LP        PASS press:1
+TCK-EV-PAN                   PASS pan:start>end n=76 dx=57 dy=4
+TCK-EV-SUBMIT                PASS submit:hola
+TCK-EV-SHORTCUT-EDITING      PASS sc:ctrl+k n=1
+TCK-EV-KEY-DOM               PASS key:Backspace key:Enter key:A+shift key:ArrowLeft
+TCK-EV-SHORTCUT              PASS sc:ctrl+k n=2
+TCK-EV-SHORTCUT-EXACT        PASS sc:ctrl+k n=2

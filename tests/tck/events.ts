@@ -5,7 +5,9 @@
 // en un texto con prefijo fijo ("lp:", "pan:", …) que el harness lee por
 // el árbol de accesibilidad del SO tras inyectar la entrada real. Los
 // contenedores llevan role="group": sin rol (generic) ARIA prohíbe
-// nombrarlos y GTK4/AT-SPI omite su `label`.
+// nombrarlos y GTK4/AT-SPI omite su `label`. Los textos `key:`/`sc:` van
+// al tope: con el IME abierto el pie sale del viewport y uiautomator
+// excluye esos nodos del árbol (visibleToUser=false).
 
 import { signal } from "@elurjs/core/signals";
 import { ui } from "../../src/ir/ui";
@@ -50,6 +52,10 @@ export function createEventsTckApp(): UIResult {
     return ui`
         <column style=${{ padding: 12, gap: 8, backgroundColor: "#fafafa" }}>
             <text as="h1" style=${{ fontSize: 18 }}>TCK eventos</text>
+            <text style=${{ fontSize: 13 }}>${keyStatus}</text>
+            <text style=${{ fontSize: 13 }}>${scStatus}</text>
+            <column role="group" label="tck:key-box" @key=${onKey}
+                style=${{ width: 220, height: 50, backgroundColor: "#dfd" }} />
             <column role="group" label="tck:lp-box" @longPress=${onLongPress} @press=${onPress}
                 style=${{ width: 220, height: 70, backgroundColor: "#cde" }} />
             <text style=${{ fontSize: 13 }}>${lpStatus}</text>
@@ -63,10 +69,6 @@ export function createEventsTckApp(): UIResult {
             <text-input placeholder="clave" label="tck:pw-input" keyboard="password"
                 style=${{ height: 40, backgroundColor: "#fff", borderColor: "#999", borderWidth: 1 }} />
             <button label="tck:sc-btn" shortcut="Mod+K" @shortcut=${onShortcut}>atajo Mod+K</button>
-            <text style=${{ fontSize: 13 }}>${scStatus}</text>
-            <column role="group" label="tck:key-box" @key=${onKey}
-                style=${{ width: 220, height: 50, backgroundColor: "#dfd" }} />
-            <text style=${{ fontSize: 13 }}>${keyStatus}</text>
         </column>
     `;
 }

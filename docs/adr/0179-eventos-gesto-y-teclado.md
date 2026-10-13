@@ -110,6 +110,11 @@ En Linux, un nodo con `@key` toma el foco con un clic (paridad con un
   centro exacto del nodo sin press, tap posterior = press, pan
   `dx=160 dy=10`, submit, atajo con y sin foco de edición y combo exacto,
   nombres DOM de tecla, máscara de `keyboard=password`). Harness 29/29.
+- Android físico con entrada real (`ElurEventsTckTest`, UiDevice +
+  dumpWindowHierarchy; `adb shell input` no sirve en MIUI — filtra
+  swipes/holds, solo pasan taps): 10/10 TCK-EV en Xiaomi charoite
+  (API 36, QuickJS-ng), `cli/tck-events-android.mjs`, reporte
+  `docs/benchmarks/tck-events-android-2026-10-13/`.
 
 ## Consecuencias
 

@@ -74,7 +74,7 @@ const cfgPkg = cfgJson?.applicationId ? `${cfgJson.applicationId}.dev` : null;
 // Scheme de deeplinks del manifiesto (elur.app.json `scheme`) — el host
 // despacha <scheme>://app/<ruta> → __elur_deeplink → router.push.
 const deepScheme = opt("scheme", cfgJson?.scheme ?? "elur");
-const pkg = opt("package", cfgPkg ?? "com.elur.universal.dev");
+const pkg = opt("package", cfgPkg ?? "com.elur.mareas.dev");
 const activity = opt("activity", "com.elur.universal.MainActivity");
 const asset = opt("asset", "elurApp.js");
 // Lane Linux (targets/linux): el host GTK corre en la máquina (o bajo

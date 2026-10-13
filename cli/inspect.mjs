@@ -29,7 +29,7 @@ const cfgPkg = (() => {
         return id ? `${id}.dev` : null;
     } catch { return null; }
 })();
-const pkg = opt("package", cfgPkg ?? "com.elur.universal.dev");
+const pkg = opt("package", cfgPkg ?? "com.elur.mareas.dev");
 const activity = opt("activity", "com.elur.universal.MainActivity");
 const asset = opt("asset", "elurApp.js");
 

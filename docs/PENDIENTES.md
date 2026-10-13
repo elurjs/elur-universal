@@ -11,11 +11,6 @@ también el documento afectado en el mismo commit.
 
 ### Bloqueado por hardware/acceso
 
-- [ ] **Eventos en Xiaomi físico** — los carriles nuevos de
-  `longPress`/`pan`/`shortcut`/`key`/`submit` (ADR-0179) están
-  verificados en Linux con XTest real, pero en Android solo por tests
-  JVM. `adb devices` está vacío — conecta el charoite (o levanta
-  `Pixel_7`) y corre el TCK. Detalle: §5, item «Eventos ADR-0179».
 - [ ] **Spike iOS** — plan fase 0 acordado (2026-10-07): QuickJS-ng
   vendoreado, ObjC++ thin bridge, UIKit. Ejecutable sin Mac hasta
   T1–T5 vía runner `macos-*` de CI (repo privado paga minutos ×10).
@@ -672,11 +667,22 @@ sigue abierto:
   MSVC (Hermes-windows después); CESM vía `CreateFileMapping`; firma
   Authenticode+SmartScreen post-spike; deep links por protocol
   activation del manifest. Detalle en la propuesta §3.3.
-- [ ] **Eventos ADR-0179 on-device Android** — los carriles EV×9 del
-  TCK pasaron en Linux con XTest real y en Android solo por tests JVM
-  (`ElurShortcutTest` etc.); falta la corrida física en Xiaomi
-  (bloqueado: sin dispositivo conectado — `adb devices` vacío) o en
-  emulador `Pixel_7` con UIAutomator.
+- [x] **Eventos ADR-0179 on-device Android** — CERRADO 2026-10-13.
+  `ElurEventsTckTest` (UiDevice + `dumpWindowHierarchy`, canal de
+  instrumentación — `adb shell input` quedó descartado: MIUI filtra
+  swipes/holds y solo deja pasar taps) corrió los 10 carriles TCK-EV en
+  el Xiaomi físico (`com.elur.mareas.dev`, QuickJS-ng, API 36,
+  charoite_global): long-press real (`lp:110,35` con `press` suprimido),
+  tap posterior `press:1`, pan con 76 moves (`dx=57dp`), `submit:hola`,
+  `sc:ctrl+k` con y sin foco de edición, combo exacto (K sola no
+  re-dispara), nombres DOM (`key:Backspace/Enter/A+shift/ArrowLeft`) y
+  `password="true"` del dump. Harness `cli/tck-events-android.mjs`,
+  reporte `docs/benchmarks/tck-events-android-2026-10-13/`. Hallazgos
+  del camino: el paquete vigente es `com.elur.mareas.dev` — el histórico
+  `com.elur.universal.dev` (APK stale del 3-oct) sigue instalado en el
+  equipo y los harness apuntaban a él; y los textos de estado al pie se
+  salen del viewport con el IME abierto (`adjustResize`), por eso
+  `key:`/`sc:`/`key-box` van al tope en `events.ts`.
 - [ ] **Spike `semantics.actions` en Linux** — único gap certificado
   con viabilidad real: `GtkAccessible` genérico no expone acciones por
   instancia, pero un `AtspiObject`/`GtkAccessible` custom por nodo
