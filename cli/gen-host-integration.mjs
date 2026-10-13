@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { resolve, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { copyFontLicenses } from "./font-license.mjs";
 import {
     applyAppConfigGradle,
     applyAppConfigManifestScheme,
@@ -158,8 +159,11 @@ if (target === "linux") {
             copyFileSync(srcAbs, join(fontsDir, file));
             copied++;
         }
+        const licCopied = copyFontLicenses(
+            fonts.map((f) => resolve(f.__dir, f.src ?? "")), fontsDir);
         writeFileSync(join(fontsDir, "fonts.json"), generateFontsManifest(fonts));
-        console.log(`[host-integration] linux fonts: ${copied} archivo(s) → generated/fonts/`);
+        console.log(`[host-integration] linux fonts: ${copied} archivo(s)` +
+            `${licCopied ? ` + ${licCopied} licencia(s)` : ""} → generated/fonts/`);
     } else if (existsSync(fontsDir)) {
         rmSync(fontsDir, { recursive: true, force: true });
     }
@@ -300,8 +304,11 @@ if (existsSync(cfgPath)) {
             copyFileSync(srcAbs, join(fontsDir, file));
             copied++;
         }
+        const licCopied = copyFontLicenses(
+            fonts.map((f) => resolve(f.__dir, f.src ?? "")), fontsDir);
         writeFileSync(join(fontsDir, "fonts.json"), generateFontsManifest(fonts));
-        console.log(`[host-integration] fonts: ${copied} archivo(s) → assets/fonts/ + fonts.json`);
+        console.log(`[host-integration] fonts: ${copied} archivo(s)` +
+            `${licCopied ? ` + ${licCopied} licencia(s)` : ""} → assets/fonts/ + fonts.json`);
     } else if (existsSync(fontsDir)) {
         // La app ya no declara fuentes — el registro residual confundiría.
         rmSync(fontsDir, { recursive: true, force: true });

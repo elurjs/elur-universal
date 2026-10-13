@@ -23,6 +23,7 @@ import {
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { scanRoutes, scanActions } from "@elurjs/kit";
+import { copyFontLicenses } from "./font-license.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
@@ -260,6 +261,9 @@ for (const f of config.fonts ?? []) {
     mkdirSync(join(outDir, "fonts"), { recursive: true });
     cpSync(src, join(outDir, "fonts", basename(f.src)));
 }
+copyFontLicenses((config.fonts ?? [])
+    .filter((f) => f.family && f.src)
+    .map((f) => resolve(configDir, f.src)), join(outDir, "fonts"));
 if (existsSync(join(appRoot, "public"))) {
     cpSync(join(appRoot, "public"), join(outDir, "public"), { recursive: true });
 }

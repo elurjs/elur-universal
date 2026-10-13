@@ -1,6 +1,7 @@
 {
   "name": "@elurjs/universal",
   "version": "0.0.1",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "main": "./src/index.ts",
@@ -16,7 +17,9 @@
   "files": [
     "src",
     "cli",
-    "docs"
+    "docs",
+    "NOTICE",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "description": "Elur Universal — un IR, un reconciler, backends puros. Web, Android (Platform Views / Skia opt-in), SSR. Futuro: iOS, desktop, embebidos.",
   "scripts": {

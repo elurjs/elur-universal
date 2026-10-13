@@ -1,0 +1,24 @@
+Elur Universal
+Copyright (c) 2026 Deiver Vasquez
+
+This product includes or bundles software developed by third parties:
+
+  * Yoga (MIT) — Copyright (c) Facebook, Inc. and its affiliates.
+    Vendored in native/yoga/.
+  * Hermes (MIT) — Copyright (c) Meta Platforms, Inc. and affiliates.
+    Prebuilt runtime in targets/android/app/src/main/cpp/hermes-libs/.
+  * QuickJS-NG (MIT) — Copyright (c) Fabrice Bellard, Charlie Gordon,
+    Ben Noordhuis, Saúl Ibarra Corretgé and contributors. Fetched at
+    build time by the Android and Linux hosts.
+  * DejaVu Fonts (Bitstream Vera / Arev license) — Copyright (c) 2003
+    Bitstream, Inc.; modifications in the public domain; imported
+    glyphs Copyright (c) 2006 Tavmjong Bah. Declared by
+    examples/mareas.
+
+The Android host additionally depends on libraries under the Apache
+License 2.0 (AndroidX, Material Components, Coil, OkHttp, Kotlin
+coroutines, fbjni, SoLoader). The Linux host links dynamically against
+GTK 4, GLib, Pango, fontconfig and libsoup 3 (LGPL), which are provided
+by the operating system and are not distributed with this project.
+
+Full license texts: THIRD_PARTY_NOTICES.md.

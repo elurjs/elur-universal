@@ -85,3 +85,18 @@ bun cli/elur.mjs doctor                 # sanidad del entorno
 `bun add @elurjs/x` + `import { createX }` — el import auto-declara el
 módulo (ADR-0099/0100); `elur build` genera `ElurModuleRegistrar.kt`, el
 merge de permisos y los sourceSets (ADR-0102/0103).
+
+## Licencia
+
+Código (framework, hosts, CLI, paquetes y TCK): **Apache-2.0** —
+ver `LICENSE`, `NOTICE` y `THIRD_PARTY_NOTICES.md` (ADR-0173).
+
+La **especificación** (Documento Maestro de Arquitectura) se publica
+bajo **CC-BY-4.0**, con el **OWFa 1.0** del titular para quien
+implementa hosts — ver `../LICENSE-SPEC.md` y
+`../OWFA-1.0-Elur-Universal.md`.
+
+"Elur" no se licencia: uso de la marca en `TRADEMARKS.md` — declararse
+"compatible con Elur" exige un reporte `run-tck` público en verde.
+
+Contribuciones: `CONTRIBUTING.md` (DCO 1.1 — `git commit -s`).

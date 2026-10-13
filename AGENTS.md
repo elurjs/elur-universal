@@ -155,7 +155,9 @@ VirtualBox corriendo (entonces solo TCG, ~10 min de boot). Simular tablet:
    queda registrada: en el comentario del contrato afectado y/o en el ADR.
 6. **Commits sin marca de agua.** Nada de trailers de herramientas/agentes
    ("Generated with …", "Co-Authored-By: …"). Autor/committer: el del
-   `git config` local, sin overrides.
+   `git config` local, sin overrides. Contribuciones de humanos
+   externos: `Signed-off-by` por DCO 1.1 (ver `CONTRIBUTING.md`) — no
+   es un trailer de herramienta.
 
 ## Convenciones
 

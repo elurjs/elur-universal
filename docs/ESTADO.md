@@ -4,7 +4,15 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-12 (conformidad de host por terceros —
+Última actualización: 2026-10-12 (licencias — ADR-0173): código bajo
+Apache-2.0 (`LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, `license` en
+los `package.json`); especificación bajo CC-BY-4.0 + OWFa 1.0
+(`../LICENSE-SPEC.md`, `../OWFA-1.0-Elur-Universal.md` — rellenado,
+pendiente firma del titular); `TRADEMARKS.md` («compatible con Elur»
+exige reporte `run-tck` en verde); DCO 1.1 en `CONTRIBUTING.md`; el
+build copia la licencia de cada fuente declarada junto a los `.ttf`;
+textos MIT restaurados junto a Yoga vendorizado y `libhermesvm.so`.
+Anterior: 2026-10-12 (conformidad de host por terceros —
 ADR-0172): la superficie `ElurBridge` es un dato normativo
 (`hostAbi.ts` → Apéndice I generado, test de deriva contra backend y
 hosts); el host declara `bridgeAbi` (fail-loud); el TCK certifica al

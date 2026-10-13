@@ -121,10 +121,10 @@ la parte que depende solo del repo lo cumplía:
 Fuera del repo — decisiones del autor:
 
 - **Un tercero real** que escriba un host desde el documento.
-- **Licencia** (hoy no hay `LICENSE`: nadie puede implementar ni usar
-  legalmente la spec), **repositorio público** (hoy privado) y la
-  **fuente del documento bajo control de versiones** (`v5-src/` vive
-  fuera de git).
+- **Licencia** — resuelta en ADR-0173 (código Apache-2.0; documento
+  CC-BY-4.0 + OWFa 1.0; pendiente la firma del OWFa y la publicación),
+  **repositorio público** (hoy privado) y la **fuente del documento
+  bajo control de versiones** (`v5-src/` vive fuera de git).
 - **Gobernanza**: proceso de RFC para cambios de contrato, política de
   versiones publicada y registro de reportes de conformidad.
 - **Publicación** (npm `@elurjs/*` con provenance, AAR en Maven) y

@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { scanRoutes } from "@elurjs/kit";
 import { generateSitemapFromRoutes } from "@elurjs/kit/seo";
 import { buildUniversalStatic } from "../src/adapters/kit-ssg.ts";
+import { copyFontLicenses } from "./font-license.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
@@ -119,6 +120,8 @@ for (const f of fonts) {
     mkdirSync(dirname(dst), { recursive: true });
     cpSync(src, dst);
 }
+copyFontLicenses(fonts.map((f) => resolve(configDir, f.src)),
+    join(outDir, "_elur/fonts"));
 
 // public/ de la app → raíz del sitio (convención kit/astro).
 if (existsSync(publicDir)) {
