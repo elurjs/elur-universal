@@ -257,8 +257,11 @@ jobs:
 
       # Artefactos del host: bindings.linux (registrar + sources) +
       # fonts[] de elur.app.json → generated/ + bundle linux.
-      - name: Artefactos linux (modules + fonts + bundle Mareas)
+      # elurSignals.js lo evalúa el host antes del bundle de app (sin él:
+      # "TypeError: not a function" y cero rects).
+      - name: Artefactos linux (signals + modules + fonts + bundle Mareas)
         run: |
+          bun cli/gen-signals.mjs
           bun cli/gen-host-integration.mjs --target linux \
             --config examples/mareas/elur.app.json
           bun cli/gen-bundle.mjs examples/mareas/entry.ts \
