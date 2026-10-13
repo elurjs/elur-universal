@@ -51,18 +51,34 @@ aislamiento de globals para código generado — cero cambio observable.
 
 ### Gaps certificados, no documentados
 
-Lo inalcanzable en GTK4 queda `no`/`approx` en la matriz **y** bajo
-aserción del TCK:
+La clasificación honesta distingue *inalcanzable por API* de *rechazado
+con causa* — solo `enterkey` es lo primero:
 
-- `semantics.actions` → `warnOnce` `semantics: actions→AT-SPI` —
-  TCK-GAP-ACTIONS afirma el warn en stderr (la prop no se traga).
-- `shell`/`activeTab` → `prop-pendiente` warn — TCK-GAP-SHELL.
-- `enterkey` → `approx` declarado (aceptada sin portador; Enter=submit
-  ya certificado por TCK-EV-SUBMIT) — TCK-GAP-ENTERKEY note.
+- `enterkey` — **inalcanzable por plataforma**: GTK4 no tiene API de
+  hint para la tecla Enter (es concepto de teclado virtual). `approx`
+  declarado: aceptada sin portador, Enter=submit certificado por
+  TCK-EV-SUBMIT (nota TCK-GAP-ENTERKEY).
+- `semantics.actions` — **spike viable, no implementado**: el
+  `GtkAccessible` genérico no expone acciones por instancia, pero un
+  `AtspiObject` custom por nodo podría implementar la interfaz Action
+  — esfuerzo sustancial, no imposibilidad. Mientras tanto `warnOnce`
+  `semantics: actions→AT-SPI` — TCK-GAP-ACTIONS afirma el warn (la
+  prop no se traga).
+- `shell`/`activeTab` — **decisión de diseño**: la barra de tabs es
+  cromo móvil sin equivalente en desktop. `warnOnce` `prop-pendiente`
+  — TCK-GAP-SHELL.
+- Delegado `layout`, scrollbars de cromo, `flushBinary` —
+  **rechazados con causa, no inalcanzables**: `layout` no tiene
+  consumidor (canal abierto por `layoutParams`); scrollbars son cromo
+  que `GtkScrolledWindow` ya dibuja (controlable por
+  `set_overlay_scrolling` si el contrato lo pide); `flushBinary`
+  optimiza una frontera de serialización que en Linux no existe
+  (`flushOps` pasa JSValue in-process). Ninguno llega al host porque
+  el reconciler no emite esos caminos sin su cap.
 
 ## Verificación
 
-- `cli/tck-platform-linux.mjs`: **34/34** — cinco carriles PV nuevos
+- `cli/tck-platform-linux.mjs`: **36/36** — cinco carriles PV nuevos
   (create, missing-factory, evento propio, props `disabled`→sensitive,
   teardown por nav-pop) + dos aserciones de gap + una nota.
 - Factory de contrato real: `ElurTckModule` implementa
