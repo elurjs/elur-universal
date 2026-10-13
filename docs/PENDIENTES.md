@@ -652,11 +652,13 @@ sigue abierto:
   perible vive en kv (durable entre upgrades, distinto del snapshot
   que es "último estado del proceso"). Unit (6 asserts) + paridad
   (26 asserts en `state.js` — qjs/Hermes loguean la razón).
-- [ ] **Gate de permisos en plugin add** (CI): `gen-host-integration`
-  mergea `<uses-permission>` al AndroidManifest de la app sin revisión
-  — un `bun add` puede añadir permisos silenciosamente. Falta: diff de
-  permisos como check obligatorio o archivo `permissions.lock` que el
-  PR deba actualizar explícitamente.
+- [x] **Gate de permisos en plugin add** (CI, 2026-10-13):
+  `gen-host-integration.mjs --check` — modo drift-gate: regenera en
+  memoria manifest/registrar/sourceSets/proguard/fonts y falla (exit 1
+  + lista de ficheros) si difieren de lo commiteado. Un `bun add` con
+  permisos sin `gen-host-integration`+commit revienta el job
+  `assembleDebug` de CI. Verificado: permiso inyectado → DRIFT en
+  AndroidManifest.xml, sin escritura.
 - [x] **Matriz de paridad, no punto** → ADR-0154/0155 (2026-10-07):
   `visual-parity.mjs --matrix` corre carriles por eje — viewports
   320/390/768, `dark` (emulateMedia / `cmd uimode night`), `rtl`

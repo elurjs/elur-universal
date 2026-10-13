@@ -41,6 +41,52 @@ const root = args.includes("--root")
     ? resolve(args[args.indexOf("--root") + 1])
     : resolve(__dirname, "..");
 
+// --check (gate CI): nada se escribe — cada artefacto generado se
+// compara con lo que hay en disco y cualquier drift es exit 1 con la
+// lista de ficheros afectados. Cubre "plugin add olvidado" y ediciones
+// manuales de los bloques gestionados.
+const CHECK = args.includes("--check");
+const drift = [];
+function emit(path, content) {
+    const prev = existsSync(path) ? readFileSync(path, "utf8") : null;
+    if (prev === content) return false;
+    if (CHECK) {
+        drift.push(relative(root, path));
+        return true;
+    }
+    writeFileSync(path, content);
+    return true;
+}
+function emitBinary(path, srcAbs) {
+    if (CHECK) {
+        let ok = existsSync(path);
+        if (ok) {
+            const a = readFileSync(srcAbs), b = readFileSync(path);
+            ok = a.length === b.length && a.equals(b);
+        }
+        if (!ok) drift.push(relative(root, path));
+        return true;
+    }
+    copyFileSync(srcAbs, path);
+    return true;
+}
+function emitRm(path) {
+    if (!existsSync(path)) return;
+    if (CHECK) { drift.push(relative(root, path) + " (residual)"); return; }
+    rmSync(path, { recursive: true, force: true });
+}
+function gate() {
+    if (!CHECK) return;
+    if (drift.length) {
+        console.error(`[host-integration] --check: ${drift.length} artefacto(s) ` +
+            `desincronizados — corre 'bun cli/gen-host-integration.mjs' y commitea:`);
+        for (const d of drift) console.error(`  - ${d}`);
+        process.exit(1);
+    }
+    console.log("[host-integration] --check: artefactos en sync");
+    process.exit(0);
+}
+
 const MANIFEST_XML =
     "targets/android/app/src/main/AndroidManifest.xml";
 const REGISTRAR_KT =
@@ -120,9 +166,7 @@ if (target === "linux") {
         ["elur_module_registrar.cpp", art.registrar],
         ["module_sources.cmake", art.sources],
     ]) {
-        const p = join(genDir, file);
-        const prev = existsSync(p) ? readFileSync(p, "utf8") : null;
-        if (prev !== content) writeFileSync(p, content);
+        emit(join(genDir, file), content);
     }
     console.log(
         `[host-integration] linux: ${bindings.length} binding(s) ` +
@@ -156,17 +200,18 @@ if (target === "linux") {
                 console.warn(`[host-integration] font ${f.family}: ${f.src} no existe — omitida`);
                 continue;
             }
-            copyFileSync(srcAbs, join(fontsDir, file));
+            emitBinary(join(fontsDir, file), srcAbs);
             copied++;
         }
-        const licCopied = copyFontLicenses(
+        const licCopied = CHECK ? 0 : copyFontLicenses(
             fonts.map((f) => resolve(f.__dir, f.src ?? "")), fontsDir);
-        writeFileSync(join(fontsDir, "fonts.json"), generateFontsManifest(fonts));
+        emit(join(fontsDir, "fonts.json"), generateFontsManifest(fonts));
         console.log(`[host-integration] linux fonts: ${copied} archivo(s)` +
             `${licCopied ? ` + ${licCopied} licencia(s)` : ""} → generated/fonts/`);
-    } else if (existsSync(fontsDir)) {
-        rmSync(fontsDir, { recursive: true, force: true });
+    } else {
+        emitRm(fontsDir);
     }
+    gate();
     process.exit(0);
 }
 
@@ -182,13 +227,11 @@ for (const m of manifests) {
 const manifestPath = join(root, MANIFEST_XML);
 const before = readFileSync(manifestPath, "utf8");
 const after = mergeAndroidManifestPermissions(before, perms);
-if (after !== before) {
-    writeFileSync(manifestPath, after);
-}
+emit(manifestPath, after);
 console.log(
     `[host-integration] manifest: ${perms.length} permiso(s) declarados, ` +
     `${(after.match(/<uses-permission/g) ?? []).length} en el xml` +
-    (after !== before ? " (actualizado)" : " (sin cambios)"));
+    (after !== before ? (CHECK ? " (DRIFT)" : " (actualizado)") : " (sin cambios)"));
 
 // 2. Bindings → ElurModuleRegistrar.kt (ADR-0103)
 const bindings = [];
@@ -203,13 +246,11 @@ const registrarPath = join(root, REGISTRAR_KT);
 const registrarSrc = generateAndroidModuleRegistrar(bindings);
 const prev = existsSync(registrarPath)
     ? readFileSync(registrarPath, "utf8") : null;
-if (prev !== registrarSrc) {
-    writeFileSync(registrarPath, registrarSrc);
-}
+emit(registrarPath, registrarSrc);
 console.log(
     `[host-integration] registrar: ${bindings.length} binding(s) ` +
     `(${bindings.map((b) => b.className.split(".").pop()).join(", ") || "—"})` +
-    (prev !== registrarSrc ? " — actualizado" : " — sin cambios"));
+    (prev !== registrarSrc ? (CHECK ? " — DRIFT" : " — actualizado") : " — sin cambios"));
 
 // 3. SourceSets de paquetes → bloque gestionado en build.gradle.kts:
 //    la app compila los bindings Kotlin desde el paquete (workspace o
@@ -233,12 +274,10 @@ for (const m of manifests) {
 }
 const ktsBefore = readFileSync(gradlePath, "utf8");
 const ktsAfter = mergeGradleModuleSources(ktsBefore, srcDirs);
-if (ktsAfter !== ktsBefore) {
-    writeFileSync(gradlePath, ktsAfter);
-}
+emit(gradlePath, ktsAfter);
 console.log(
     `[host-integration] sourceSets: ${srcDirs.length} srcDir(s) de paquete` +
-    (ktsAfter !== ktsBefore ? " — actualizado" : " — sin cambios"));
+    (ktsAfter !== ktsBefore ? (CHECK ? " — DRIFT" : " — actualizado") : " — sin cambios"));
 
 // 4. Keep rules R8 (T-6): clases instanciadas por el registrant +
 //    entry points JNI del shell → app/proguard-rules-elur.pro.
@@ -246,10 +285,10 @@ const proPath =
     join(root, "targets/android/app/proguard-rules-elur.pro");
 const proSrc = generateProguardKeepRules(bindings);
 const proPrev = existsSync(proPath) ? readFileSync(proPath, "utf8") : null;
-if (proPrev !== proSrc) writeFileSync(proPath, proSrc);
+emit(proPath, proSrc);
 console.log(
     `[host-integration] proguard: ${bindings.length} keep(s) de binding` +
-    (proPrev !== proSrc ? " — actualizado" : " — sin cambios"));
+    (proPrev !== proSrc ? (CHECK ? " — DRIFT" : " — actualizado") : " — sin cambios"));
 
 // 5. Identidad de app (ADR-0103 §3/T-2): elur.app.json → defaultConfig,
 //    strings.xml y scheme del deep-link. Se lee del cwd (raíz de la app
@@ -271,7 +310,7 @@ if (existsSync(cfgPath)) {
         if (!existsSync(path)) return;
         const b = readFileSync(path, "utf8");
         const a = fn(b, cfg);
-        if (a !== b) { writeFileSync(path, a); cfgChanged++; }
+        if (a !== b) { emit(path, a); cfgChanged++; }
     };
     apply(gradlePath, applyAppConfigGradle);
     apply(manifestPath, applyAppConfigManifestScheme);
@@ -279,7 +318,7 @@ if (existsSync(cfgPath)) {
         applyAppConfigStrings);
     console.log(
         `[host-integration] elur.app.json (${cfgPath}) aplicada` +
-        (cfgChanged ? ` — ${cfgChanged} artefacto(s)` : " — sin cambios"));
+        (cfgChanged ? ` — ${cfgChanged} artefacto(s)${CHECK ? " DRIFT" : ""}` : " — sin cambios"));
 
     // 5b. Fuentes (ADR-0135): elur.app.json + elur.plugin.json de los
     //     paquetes → assets/fonts/ + fonts.json (manifiesto familia→caras
@@ -301,17 +340,17 @@ if (existsSync(cfgPath)) {
                 console.warn(`[host-integration] font ${f.family}: ${f.src} no existe — omitida`);
                 continue;
             }
-            copyFileSync(srcAbs, join(fontsDir, file));
+            emitBinary(join(fontsDir, file), srcAbs);
             copied++;
         }
-        const licCopied = copyFontLicenses(
+        const licCopied = CHECK ? 0 : copyFontLicenses(
             fonts.map((f) => resolve(f.__dir, f.src ?? "")), fontsDir);
-        writeFileSync(join(fontsDir, "fonts.json"), generateFontsManifest(fonts));
+        emit(join(fontsDir, "fonts.json"), generateFontsManifest(fonts));
         console.log(`[host-integration] fonts: ${copied} archivo(s)` +
             `${licCopied ? ` + ${licCopied} licencia(s)` : ""} → assets/fonts/ + fonts.json`);
-    } else if (existsSync(fontsDir)) {
+    } else {
         // La app ya no declara fuentes — el registro residual confundiría.
-        rmSync(fontsDir, { recursive: true, force: true });
+        emitRm(fontsDir);
     }
 } else {
     console.log("[host-integration] sin elur.app.json — identidad del template");
@@ -327,4 +366,5 @@ for (const m of manifests) {
             `bindings.android.class — el registrant no puede instanciarlo`);
     }
 }
+gate();
 if (bad) process.exit(1);

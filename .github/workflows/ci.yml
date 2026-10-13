@@ -195,6 +195,14 @@ jobs:
 
       - uses: android-actions/setup-android@v3
 
+      # Gate de drift (ADR-0102/0103): permisos, registrant, sourceSets,
+      # proguard y fuentes que declara el grafo de plugins deben estar
+      # materializados y commiteados — un `plugin add` olvidado o un
+      # bloque gestionado editado a mano rompe aquí, no en el APK.
+      - name: Host-integration en sync (permisos + registrar + fonts)
+        run: bun cli/gen-host-integration.mjs --check \
+          --config examples/mareas/elur.app.json
+
       # V16: los assets JS/HBC están gitignored — sin este paso el APK
       # compilaría sin la app que MainActivity abre. --require-hbc hace
       # el build fail-closed (sin bytecode fresco → no hay APK verde).
