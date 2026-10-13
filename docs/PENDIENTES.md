@@ -787,10 +787,10 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   de versiones publicada, registro de reportes de conformidad.
 - [ ] **Publicación y firma**: npm `@elurjs/*` (hoy `private: true`,
   exports a `.ts`), AAR en Maven, provenance; **device farm** para T6.
-- [ ] **Mapeo estilo→Yoga en `native/layout`**: hoy triplicado
-  (`elurYoga.cpp`, `elur_yoga.cpp`, `native/layout-oracle`) — el
-  oráculo valida su propia copia, no la de los hosts; un tercero
-  escribiría la cuarta.
+- [x] **Mapeo estilo→Yoga en `native/layout`** (ADR-0174,
+  2026-10-13): tabla única en `native/layout/elur_layout_style.{h,cpp}`
+  — Android, Linux y el oráculo la compilan y llaman (corpus 31/31,
+  TCK verde en ambos hosts). Fixes de convergencia en el ADR.
 - [ ] **Harness de plataforma Linux** (AT-SPI + captura bajo Xvfb) —
   hoy T6 solo tiene harness Android.
 - [x] **Android on-device** (2026-10-13, Xiaomi charoite): `run-tck

@@ -6,6 +6,7 @@
 
 #include "elurYoga.h"
 #include "yoga/Yoga.h"
+#include <layout/elur_layout_style.h>
 #include <android/log.h>
 #include <array>
 #include <cmath>
@@ -218,36 +219,6 @@ void clearPadding(YGNodeRef node) {
 // ADR-0118: edges físicos + lógicos (Start/End resuelven por direction
 // del nodo — RTL flex) + shorthands Horizontal/Vertical. Sufijos
 // "InlineStart"/"InlineEnd" (nombres CSS lógicos) equivalen a Start/End.
-YGEdge edgeOf(const std::string &suffix) {
-  if (suffix.empty() || suffix == "All" || suffix == "all")
-    return YGEdgeAll;
-  if (suffix == "Top" || suffix == "top")
-    return YGEdgeTop;
-  if (suffix == "Right" || suffix == "right")
-    return YGEdgeRight;
-  if (suffix == "Bottom" || suffix == "bottom")
-    return YGEdgeBottom;
-  if (suffix == "Start" || suffix == "start" || suffix == "InlineStart" ||
-      suffix == "inlineStart")
-    return YGEdgeStart;
-  if (suffix == "End" || suffix == "end" || suffix == "InlineEnd" ||
-      suffix == "inlineEnd")
-    return YGEdgeEnd;
-  // Block edges: Yoga no tiene ejes de escritura — horizontal-tb fijo
-  // (BlockStart→Top, BlockEnd→Bottom); writing-mode vertical es §5.4.
-  if (suffix == "BlockStart" || suffix == "blockStart")
-    return YGEdgeTop;
-  if (suffix == "BlockEnd" || suffix == "blockEnd")
-    return YGEdgeBottom;
-  if (suffix == "Horizontal" || suffix == "horizontal" || suffix == "Inline" ||
-      suffix == "inline")
-    return YGEdgeHorizontal;
-  if (suffix == "Vertical" || suffix == "vertical" || suffix == "Block" ||
-      suffix == "block")
-    return YGEdgeVertical;
-  return YGEdgeLeft;
-}
-
 bool sameLayout(float a, float b) {
   // NaN (nodo aún no medido) debe comparar igual — si no, cada frame
   // re-emitiría los nodos sin layout.
@@ -555,249 +526,6 @@ bool yogaMeasureChild(int id, float wPx, float hPx, float out[2]) {
   return true;
 }
 
-// "<n>%" → pct (0..100+). R4.6: valores string porcentuales deben llegar
-// a las variantes *Percent de Yoga — antes `isNum=false` caía con num=0
-// y la dimensión quedaba en 0.
-static bool pctOf(const std::string &s, float &out) {
-  if (s.size() < 2 || s.back() != '%')
-    return false;
-  out = strtof(s.c_str(), nullptr);
-  return true;
-}
-
-// Núcleo de estilos compartido entre el árbol principal (yogaSetStyle)
-// y los árboles de fila de ElurListView (ADR-0121 — yogaRowStyle).
-// Devuelve true si la clave afecta layout (dirty); false si es visual.
-bool applyStyleProp(YGNodeRef n, const std::string &key, double num,
-                    const std::string &str, bool isNum) {
-  // ADR-0120: unidades lógicas — sin ×density (solo la medida y la
-  // emisión convierten en el borde JNI/emisor).
-  // Valor ausente (null → str vacío desde los encoders): ausente, no
-  // "0" — sin este guard un {gap:null} apagaría el gap en vez de
-  // conservarlo (`layout` se resuelve antes, no pasa por aquí).
-  if (!isNum && str.empty())
-    return false;
-  float v = static_cast<float>(num);
-  float pct = 0.f;
-
-  if (key == "flexDirection") {
-    if (str == "column")
-      YGNodeStyleSetFlexDirection(n, YGFlexDirectionColumn);
-    else if (str == "row")
-      YGNodeStyleSetFlexDirection(n, YGFlexDirectionRow);
-  } else if (key == "justifyContent") {
-    if (str == "center")
-      YGNodeStyleSetJustifyContent(n, YGJustifyCenter);
-    else if (str == "flex-start")
-      YGNodeStyleSetJustifyContent(n, YGJustifyFlexStart);
-    else if (str == "flex-end")
-      YGNodeStyleSetJustifyContent(n, YGJustifyFlexEnd);
-    else if (str == "space-between")
-      YGNodeStyleSetJustifyContent(n, YGJustifySpaceBetween);
-    else if (str == "space-around")
-      YGNodeStyleSetJustifyContent(n, YGJustifySpaceAround);
-    else if (str == "space-evenly")
-      YGNodeStyleSetJustifyContent(n, YGJustifySpaceEvenly);
-  } else if (key == "alignItems") {
-    if (str == "center")
-      YGNodeStyleSetAlignItems(n, YGAlignCenter);
-    else if (str == "flex-start")
-      YGNodeStyleSetAlignItems(n, YGAlignFlexStart);
-    else if (str == "flex-end")
-      YGNodeStyleSetAlignItems(n, YGAlignFlexEnd);
-    else if (str == "stretch")
-      YGNodeStyleSetAlignItems(n, YGAlignStretch);
-    else if (str == "baseline")
-      YGNodeStyleSetAlignItems(n, YGAlignBaseline);
-  } else if (key == "alignContent") {
-    if (str == "center")
-      YGNodeStyleSetAlignContent(n, YGAlignCenter);
-    else if (str == "flex-start")
-      YGNodeStyleSetAlignContent(n, YGAlignFlexStart);
-    else if (str == "flex-end")
-      YGNodeStyleSetAlignContent(n, YGAlignFlexEnd);
-    else if (str == "stretch")
-      YGNodeStyleSetAlignContent(n, YGAlignStretch);
-    else if (str == "space-between")
-      YGNodeStyleSetAlignContent(n, YGAlignSpaceBetween);
-    else if (str == "space-around")
-      YGNodeStyleSetAlignContent(n, YGAlignSpaceAround);
-    else if (str == "space-evenly")
-      YGNodeStyleSetAlignContent(n, YGAlignSpaceEvenly);
-    else if (str == "baseline")
-      YGNodeStyleSetAlignContent(n, YGAlignBaseline);
-    else
-      return false;
-  } else if (key == "aspectRatio") {
-    // ADR-0118: ratio w/h unitless — sin density (num crudo como
-    // flexGrow/flexShrink). Yoga lo aplica cuando una dimensión queda
-    // indefinida; min/max ganan al ratio.
-    if (!isNum)
-      return false;
-    YGNodeStyleSetAspectRatio(n, static_cast<float>(num));
-  } else if (key == "gap") {
-    YGNodeStyleSetGap(n, YGGutterAll, v);
-  } else if (key == "rowGap") {
-    YGNodeStyleSetGap(n, YGGutterRow, v);
-  } else if (key == "columnGap") {
-    YGNodeStyleSetGap(n, YGGutterColumn, v);
-  } else if (key.rfind("padding", 0) == 0) {
-    YGEdge e = edgeOf(key.substr(7));
-    if (isNum)
-      YGNodeStyleSetPadding(n, e, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetPaddingPercent(n, e, pct);
-    else
-      return false;
-  } else if (key.rfind("margin", 0) == 0) {
-    YGEdge e = edgeOf(key.substr(6));
-    if (isNum)
-      YGNodeStyleSetMargin(n, e, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetMarginPercent(n, e, pct);
-    else if (str == "auto")
-      YGNodeStyleSetMarginAuto(n, e);
-    else
-      return false;
-  } else if (key == "width") {
-    if (isNum)
-      YGNodeStyleSetWidth(n, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetWidthPercent(n, pct);
-    else if (str == "auto")
-      YGNodeStyleSetWidthAuto(n);
-    else
-      return false;
-  } else if (key == "height") {
-    if (isNum)
-      YGNodeStyleSetHeight(n, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetHeightPercent(n, pct);
-    else if (str == "auto")
-      YGNodeStyleSetHeightAuto(n);
-    else
-      return false;
-  } else if (key == "flexGrow") {
-    YGNodeStyleSetFlexGrow(n,
-                           static_cast<float>(num)); // unitless — sin density
-  } else if (key == "flexShrink") {
-    YGNodeStyleSetFlexShrink(n, static_cast<float>(num));
-  } else if (key == "position") {
-    // ADR-0118: static — el nodo no participa de offsets (top/left no
-    // aplican), a diferencia de relative que sí los desplaza.
-    YGNodeStyleSetPositionType(n, str == "absolute" ? YGPositionTypeAbsolute
-                                  : str == "static" ? YGPositionTypeStatic
-                                                    : YGPositionTypeRelative);
-  } else if (key == "top" || key == "bottom" || key == "left" ||
-             key == "right" || key == "start" || key == "end" ||
-             key == "insetInlineStart" || key == "insetInlineEnd" ||
-             key == "insetBlockStart" || key == "insetBlockEnd" ||
-             key == "inset") {
-    // ADR-0118: edges físicos + lógicos. inset*= posición por borde
-    // lógico; inset solo = todos los edges (CSS inset shorthand).
-    std::string suffix = key;
-    if (key == "insetInlineStart")
-      suffix = "InlineStart";
-    else if (key == "insetInlineEnd")
-      suffix = "InlineEnd";
-    else if (key == "insetBlockStart")
-      suffix = "BlockStart";
-    else if (key == "insetBlockEnd")
-      suffix = "BlockEnd";
-    else if (key == "inset")
-      suffix = "";
-    YGEdge e = edgeOf(suffix);
-    if (isNum)
-      YGNodeStyleSetPosition(n, e, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetPositionPercent(n, e, pct);
-    else
-      return false;
-  } else if (key == "flexWrap") {
-    YGNodeStyleSetFlexWrap(n, str == "wrap" ? YGWrapWrap : YGWrapNoWrap);
-  } else if (key == "alignSelf") {
-    if (str == "center")
-      YGNodeStyleSetAlignSelf(n, YGAlignCenter);
-    else if (str == "flex-start")
-      YGNodeStyleSetAlignSelf(n, YGAlignFlexStart);
-    else if (str == "flex-end")
-      YGNodeStyleSetAlignSelf(n, YGAlignFlexEnd);
-    else if (str == "stretch")
-      YGNodeStyleSetAlignSelf(n, YGAlignStretch);
-    else if (str == "baseline")
-      YGNodeStyleSetAlignSelf(n, YGAlignBaseline);
-  } else if (key == "flexBasis") {
-    if (isNum)
-      YGNodeStyleSetFlexBasis(n, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetFlexBasisPercent(n, pct);
-    else if (str == "auto")
-      YGNodeStyleSetFlexBasisAuto(n);
-    else
-      return false;
-  } else if (key == "minWidth") {
-    if (isNum)
-      YGNodeStyleSetMinWidth(n, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetMinWidthPercent(n, pct);
-    else
-      return false;
-  } else if (key == "maxWidth") {
-    if (isNum)
-      YGNodeStyleSetMaxWidth(n, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetMaxWidthPercent(n, pct);
-    else
-      return false;
-  } else if (key == "minHeight") {
-    if (isNum)
-      YGNodeStyleSetMinHeight(n, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetMinHeightPercent(n, pct);
-    else
-      return false;
-  } else if (key == "maxHeight") {
-    if (isNum)
-      YGNodeStyleSetMaxHeight(n, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetMaxHeightPercent(n, pct);
-    else
-      return false;
-  } else if (key == "display") {
-    // "none" colapsa el nodo del layout (GONE visual va en Kotlin).
-    // ADR-0118: "contents" — el nodo no genera caja; sus hijos se
-    // elevan al flex del abuelo. Kotlin mantiene la View VISIBLE y
-    // sin clip para que los hijos rendericen fuera de sus bounds.
-    YGNodeStyleSetDisplay(n, str == "none"       ? YGDisplayNone
-                             : str == "contents" ? YGDisplayContents
-                                                 : YGDisplayFlex);
-  } else if (key == "boxSizing") {
-    // ADR-0118: content-box — width/height excluyen padding+border.
-    YGNodeStyleSetBoxSizing(n, str == "content-box" ? YGBoxSizingContentBox
-                                                    : YGBoxSizingBorderBox);
-  } else if (key == "direction") {
-    // ADR-0118: direction por nodo (estilo) — resuelve Start/End y el
-    // orden del flex. El prop `dir` (View layoutDirection/textDirection)
-    // sigue para el lado visual del texto.
-    YGNodeStyleSetDirection(n, str == "rtl" ? YGDirectionRTL : YGDirectionLTR);
-  } else if (key == "borderWidth" ||
-             (key.rfind("border", 0) == 0 && key.size() > 11 &&
-              key.compare(key.size() - 5, 5, "Width") == 0)) {
-    // ADR-0118: bordes en el árbol — borderWidth/Edges ocupan espacio
-    // de layout (border-box los incluye). La parte visual (stroke por
-    // gradient) sigue en Kotlin; aquí solo importa el ancho.
-    std::string edge = key.substr(6);
-    edge = edge.substr(0, edge.size() - 5); // quita "Width"
-    if (isNum)
-      YGNodeStyleSetBorder(n, edgeOf(edge), v);
-    else
-      return false;
-  } else {
-    return false; // estilo visual (color, fontSize…) — no afecta layout
-  }
-  return true;
-}
-
 void yogaSetStyle(int id, const std::string &key, double num,
                   const std::string &str, bool isNum) {
   auto it = g_nodes.find(id);
@@ -814,7 +542,7 @@ void yogaSetStyle(int id, const std::string &key, double num,
   // dos veces en la caja.
   if (key.rfind("padding", 0) == 0 && YGNodeHasMeasureFunc(it->second.node))
     return;
-  if (applyStyleProp(it->second.node, key, num, str, isNum))
+  if (elur::layout::applyStyleProp(it->second.node, key, num, str, isNum))
     g_dirty = true;
 }
 
@@ -876,7 +604,7 @@ void yogaRowStyle(int treeId, int key, const std::string &name, bool isNum,
     return;
   if (name.rfind("padding", 0) == 0 && YGNodeHasMeasureFunc(n->second))
     return;
-  applyStyleProp(n->second, name, num, str, isNum);
+  elur::layout::applyStyleProp(n->second, name, num, str, isNum);
 }
 
 // Reset de una propiedad bound: el campo resolvió a null → Undefined
@@ -910,9 +638,9 @@ void yogaRowStyleReset(int treeId, int key, const std::string &name) {
   else if (name == "aspectRatio")
     YGNodeStyleSetAspectRatio(node, YGUndefined);
   else if (name.rfind("margin", 0) == 0)
-    YGNodeStyleSetMargin(node, edgeOf(name.substr(6)), YGUndefined);
+    YGNodeStyleSetMargin(node, elur::layout::edgeOf(name.substr(6)), YGUndefined);
   else if (name.rfind("padding", 0) == 0)
-    YGNodeStyleSetPadding(node, edgeOf(name.substr(7)), YGUndefined);
+    YGNodeStyleSetPadding(node, elur::layout::edgeOf(name.substr(7)), YGUndefined);
   else if (name == "gap" || name == "rowGap" || name == "columnGap")
     YGNodeStyleSetGap(node, YGGutterAll, YGUndefined);
   else if (name == "position")
@@ -920,7 +648,7 @@ void yogaRowStyleReset(int treeId, int key, const std::string &name) {
   else if (name.rfind("inset", 0) == 0 || name == "left" || name == "top" ||
            name == "right" || name == "bottom" || name == "start" ||
            name == "end")
-    YGNodeStyleSetPosition(node, edgeOf(name.substr(5)), YGUndefined);
+    YGNodeStyleSetPosition(node, elur::layout::edgeOf(name.substr(5)), YGUndefined);
 }
 
 jintArray yogaRowLayout(JNIEnv *env, int treeId, float wPx) {

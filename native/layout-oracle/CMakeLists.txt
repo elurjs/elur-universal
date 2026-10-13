@@ -18,5 +18,5 @@ add_library(yogacore STATIC ${YOGA_SOURCES})
 target_include_directories(yogacore PUBLIC ${YOGA_DIR}/..)
 target_compile_options(yogacore PRIVATE -fexceptions -frtti)
 
-add_executable(yoga_oracle oracle.cpp)
+add_executable(yoga_oracle oracle.cpp ../layout/elur_layout_style.cpp)
 target_link_libraries(yoga_oracle PRIVATE yogacore)

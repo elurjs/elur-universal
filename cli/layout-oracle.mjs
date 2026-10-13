@@ -55,6 +55,7 @@ let pass = 0, fail = 0;
 buildOracle();
 for (const f of readdirSync(corpusDir).filter(f => f.endsWith('.json')).sort()) {
   const doc = JSON.parse(readFileSync(join(corpusDir, f), 'utf8'));
+  if (!doc.cases) continue; // metadata (p.ej. web-divergences.json)
   for (const c of doc.cases) {
     const got = runCase(c);
     const diffs = [];

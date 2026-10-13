@@ -1,12 +1,12 @@
-// elur_yoga.cpp — ver header. Port de applyStyleProp/tree de
-// targets/android/app/src/main/cpp/elurYoga.cpp: misma tabla
-// clave→YG setter, mismas guardas (padding en hoja con measure func,
-// % vía str, null=retirada). Se omiten: JNI/density (in-process),
-// rowTrees (cap native-list ausente → las filas llegan como nodos
-// normales), delegado `layout` (custom measure/layout — pendiente fase
-// 1 posterior) y baseline hook (default h).
+// elur_yoga.cpp — ver header. Árbol Yoga del host Linux: la tabla
+// clave→setter vive en native/layout (elur::layout, ADR-0174); aquí
+// solo queda el estado del árbol, la medida de hojas y la guarda de
+// padding en hojas con measureFunc (el host lo suma al widget). Se
+// omiten: JNI/density (in-process), rowTrees (cap native-list ausente)
+// y delegado `layout` (pendiente).
 
 #include "elur_yoga.h"
+#include <layout/elur_layout_style.h>
 #include <cstdio>
 #include <functional>
 #include <unordered_map>
@@ -58,247 +58,6 @@ float baselineLeaf(YGNodeConstRef node, float w, float h) {
   if (ctx == 0 || !g_baseline)
     return h;
   return g_baseline(static_cast<int>(ctx), w, h);
-}
-
-YGEdge edgeOf(const std::string &s) {
-  if (s.empty() || s == "All" || s == "all")
-    return YGEdgeAll;
-  if (s == "Top" || s == "top")
-    return YGEdgeTop;
-  if (s == "Right" || s == "right")
-    return YGEdgeRight;
-  if (s == "Bottom" || s == "bottom")
-    return YGEdgeBottom;
-  if (s == "Start" || s == "start" || s == "InlineStart" || s == "inlineStart")
-    return YGEdgeStart;
-  if (s == "End" || s == "end" || s == "InlineEnd" || s == "inlineEnd")
-    return YGEdgeEnd;
-  // Block edges: Yoga no tiene ejes de escritura — horizontal-tb fijo
-  // (BlockStart→Top, BlockEnd→Bottom); writing-mode vertical es §5.4.
-  if (s == "BlockStart" || s == "blockStart")
-    return YGEdgeTop;
-  if (s == "BlockEnd" || s == "blockEnd")
-    return YGEdgeBottom;
-  if (s == "Horizontal" || s == "horizontal" || s == "Inline" || s == "inline")
-    return YGEdgeHorizontal;
-  if (s == "Vertical" || s == "vertical" || s == "Block" || s == "block")
-    return YGEdgeVertical;
-  return YGEdgeLeft;
-}
-
-bool pctOf(const std::string &s, float &out) {
-  if (s.size() < 2 || s.back() != '%')
-    return false;
-  out = strtof(s.c_str(), nullptr);
-  return true;
-}
-
-// Tabla clave→Yoga — paridad con applyStyleProp de elurYoga.cpp
-// (misma semántica de strings/%/auto/content-box/contents).
-bool applyStyleProp(YGNodeRef n, const std::string &key, double num,
-                    const std::string &str, bool isNum) {
-  if (!isNum && str.empty())
-    return false;
-  float v = static_cast<float>(num);
-  float pct = 0.f;
-
-  if (key == "flexDirection") {
-    if (str == "column")
-      YGNodeStyleSetFlexDirection(n, YGFlexDirectionColumn);
-    else if (str == "row")
-      YGNodeStyleSetFlexDirection(n, YGFlexDirectionRow);
-  } else if (key == "justifyContent") {
-    if (str == "center")
-      YGNodeStyleSetJustifyContent(n, YGJustifyCenter);
-    else if (str == "flex-start")
-      YGNodeStyleSetJustifyContent(n, YGJustifyFlexStart);
-    else if (str == "flex-end")
-      YGNodeStyleSetJustifyContent(n, YGJustifyFlexEnd);
-    else if (str == "space-between")
-      YGNodeStyleSetJustifyContent(n, YGJustifySpaceBetween);
-    else if (str == "space-around")
-      YGNodeStyleSetJustifyContent(n, YGJustifySpaceAround);
-    else if (str == "space-evenly")
-      YGNodeStyleSetJustifyContent(n, YGJustifySpaceEvenly);
-  } else if (key == "alignItems") {
-    if (str == "center")
-      YGNodeStyleSetAlignItems(n, YGAlignCenter);
-    else if (str == "flex-start")
-      YGNodeStyleSetAlignItems(n, YGAlignFlexStart);
-    else if (str == "flex-end")
-      YGNodeStyleSetAlignItems(n, YGAlignFlexEnd);
-    else if (str == "stretch")
-      YGNodeStyleSetAlignItems(n, YGAlignStretch);
-    else if (str == "baseline")
-      YGNodeStyleSetAlignItems(n, YGAlignBaseline);
-  } else if (key == "alignContent") {
-    if (str == "center")
-      YGNodeStyleSetAlignContent(n, YGAlignCenter);
-    else if (str == "flex-start")
-      YGNodeStyleSetAlignContent(n, YGAlignFlexStart);
-    else if (str == "flex-end")
-      YGNodeStyleSetAlignContent(n, YGAlignFlexEnd);
-    else if (str == "stretch")
-      YGNodeStyleSetAlignContent(n, YGAlignStretch);
-    else if (str == "space-between")
-      YGNodeStyleSetAlignContent(n, YGAlignSpaceBetween);
-    else if (str == "space-around")
-      YGNodeStyleSetAlignContent(n, YGAlignSpaceAround);
-    else if (str == "space-evenly")
-      YGNodeStyleSetAlignContent(n, YGAlignSpaceEvenly);
-    else if (str == "baseline")
-      YGNodeStyleSetAlignContent(n, YGAlignBaseline);
-    else
-      return false;
-  } else if (key == "aspectRatio") {
-    if (!isNum)
-      return false;
-    YGNodeStyleSetAspectRatio(n, static_cast<float>(num));
-  } else if (key == "gap") {
-    YGNodeStyleSetGap(n, YGGutterAll, v);
-  } else if (key == "rowGap") {
-    YGNodeStyleSetGap(n, YGGutterRow, v);
-  } else if (key == "columnGap") {
-    YGNodeStyleSetGap(n, YGGutterColumn, v);
-  } else if (key.rfind("padding", 0) == 0) {
-    YGEdge e = edgeOf(key.substr(7));
-    if (isNum)
-      YGNodeStyleSetPadding(n, e, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetPaddingPercent(n, e, pct);
-    else
-      return false;
-  } else if (key.rfind("margin", 0) == 0) {
-    YGEdge e = edgeOf(key.substr(6));
-    if (isNum)
-      YGNodeStyleSetMargin(n, e, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetMarginPercent(n, e, pct);
-    else if (str == "auto")
-      YGNodeStyleSetMarginAuto(n, e);
-    else
-      return false;
-  } else if (key == "width") {
-    if (isNum)
-      YGNodeStyleSetWidth(n, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetWidthPercent(n, pct);
-    else if (str == "auto")
-      YGNodeStyleSetWidthAuto(n);
-    else
-      return false;
-  } else if (key == "height") {
-    if (isNum)
-      YGNodeStyleSetHeight(n, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetHeightPercent(n, pct);
-    else if (str == "auto")
-      YGNodeStyleSetHeightAuto(n);
-    else
-      return false;
-  } else if (key == "flexGrow") {
-    YGNodeStyleSetFlexGrow(n, static_cast<float>(num));
-  } else if (key == "flexShrink") {
-    YGNodeStyleSetFlexShrink(n, static_cast<float>(num));
-  } else if (key == "position") {
-    YGNodeStyleSetPositionType(n, str == "absolute" ? YGPositionTypeAbsolute
-                                  : str == "static" ? YGPositionTypeStatic
-                                                    : YGPositionTypeRelative);
-  } else if (key == "top" || key == "bottom" || key == "left" ||
-             key == "right" || key == "start" || key == "end" ||
-             key == "insetInlineStart" || key == "insetInlineEnd" ||
-             key == "insetBlockStart" || key == "insetBlockEnd" ||
-             key == "inset") {
-    std::string suffix = key;
-    if (key == "insetInlineStart")
-      suffix = "InlineStart";
-    else if (key == "insetInlineEnd")
-      suffix = "InlineEnd";
-    else if (key == "insetBlockStart")
-      suffix = "BlockStart";
-    else if (key == "insetBlockEnd")
-      suffix = "BlockEnd";
-    else if (key == "inset")
-      suffix = "";
-    YGEdge e = edgeOf(suffix);
-    if (isNum)
-      YGNodeStyleSetPosition(n, e, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetPositionPercent(n, e, pct);
-    else
-      return false;
-  } else if (key == "flexWrap") {
-    YGNodeStyleSetFlexWrap(n, str == "wrap" ? YGWrapWrap : YGWrapNoWrap);
-  } else if (key == "alignSelf") {
-    if (str == "center")
-      YGNodeStyleSetAlignSelf(n, YGAlignCenter);
-    else if (str == "flex-start")
-      YGNodeStyleSetAlignSelf(n, YGAlignFlexStart);
-    else if (str == "flex-end")
-      YGNodeStyleSetAlignSelf(n, YGAlignFlexEnd);
-    else if (str == "stretch")
-      YGNodeStyleSetAlignSelf(n, YGAlignStretch);
-    else if (str == "baseline")
-      YGNodeStyleSetAlignSelf(n, YGAlignBaseline);
-  } else if (key == "flexBasis") {
-    if (isNum)
-      YGNodeStyleSetFlexBasis(n, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetFlexBasisPercent(n, pct);
-    else if (str == "auto")
-      YGNodeStyleSetFlexBasisAuto(n);
-    else
-      return false;
-  } else if (key == "minWidth") {
-    if (isNum)
-      YGNodeStyleSetMinWidth(n, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetMinWidthPercent(n, pct);
-    else
-      return false;
-  } else if (key == "maxWidth") {
-    if (isNum)
-      YGNodeStyleSetMaxWidth(n, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetMaxWidthPercent(n, pct);
-    else
-      return false;
-  } else if (key == "minHeight") {
-    if (isNum)
-      YGNodeStyleSetMinHeight(n, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetMinHeightPercent(n, pct);
-    else
-      return false;
-  } else if (key == "maxHeight") {
-    if (isNum)
-      YGNodeStyleSetMaxHeight(n, v);
-    else if (pctOf(str, pct))
-      YGNodeStyleSetMaxHeightPercent(n, pct);
-    else
-      return false;
-  } else if (key == "display") {
-    YGNodeStyleSetDisplay(n, str == "none"       ? YGDisplayNone
-                             : str == "contents" ? YGDisplayContents
-                                                 : YGDisplayFlex);
-  } else if (key == "boxSizing") {
-    YGNodeStyleSetBoxSizing(n, str == "content-box" ? YGBoxSizingContentBox
-                                                    : YGBoxSizingBorderBox);
-  } else if (key == "direction") {
-    YGNodeStyleSetDirection(n, str == "rtl" ? YGDirectionRTL : YGDirectionLTR);
-  } else if (key == "borderWidth" ||
-             (key.rfind("border", 0) == 0 && key.size() > 11 &&
-              key.compare(key.size() - 5, 5, "Width") == 0)) {
-    std::string edge = key.substr(6);
-    edge = edge.substr(0, edge.size() - 5);
-    if (isNum)
-      YGNodeStyleSetBorder(n, edgeOf(edge), v);
-    else
-      return false;
-  } else {
-    return false;
-  }
-  return true;
 }
 
 void emitDfs(YGNodeRef yg, int skipId, const RectSink &sink, int &count) {
@@ -505,7 +264,7 @@ void nodeSetStyle(int id, const std::string &key, bool isNum, double num,
     // Hoja medida: el padding lo suma el host a la medida (padW/padH
     // Android) y lo aplica al widget — no entra al árbol.
     float pv = static_cast<float>(num);
-    switch (edgeOf(key.substr(7))) {
+    switch (elur::layout::edgeOf(key.substr(7))) {
     case YGEdgeAll:
       it->second.padL = it->second.padR = it->second.padT = it->second.padB =
           pv;
@@ -547,7 +306,7 @@ void nodeSetStyle(int id, const std::string &key, bool isNum, double num,
     YGNodeMarkDirty(it->second.node);
     return;
   }
-  if (applyStyleProp(it->second.node, key, num, str, isNum))
+  if (elur::layout::applyStyleProp(it->second.node, key, num, str, isNum))
     g_dirty = true;
 }
 

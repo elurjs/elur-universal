@@ -21,7 +21,8 @@ ADR-0078).
     (lado host). Nunca backend sin su par, nunca lógica de aplicación en `src/`
     fuera de `backends/`.
 - **`native/`** = código C++ de host **compartido** por todas las
-  plataformas nativas (hoy: `native/cesm/` — ADR-0055). Engine-agnostic
+  plataformas nativas (`native/cesm/` ADR-0055, `native/layout/`
+  ADR-0174 — tabla estilo→Yoga normativa). Engine-agnostic
   y platform-agnostic: nada de JNI ni headers de SO; el glue de
   plataforma vive en `targets/<p>/`. Web no lo consume.
 - **`targets/`** = código del host por plataforma (Kotlin/Gradle/CMake en
