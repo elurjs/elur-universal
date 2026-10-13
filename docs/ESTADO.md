@@ -7,8 +7,8 @@ auditoría son snapshots fechados; este archivo refleja el estado
 Última actualización: 2026-10-12 (licencias — ADR-0173): código bajo
 Apache-2.0 (`LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, `license` en
 los `package.json`); especificación bajo CC-BY-4.0 + OWFa 1.0
-(`../LICENSE-SPEC.md`, `../OWFA-1.0-Elur-Universal.md` — rellenado,
-pendiente firma del titular); `TRADEMARKS.md` («compatible con Elur»
+(`LICENSE-SPEC.md`, `OWFA-1.0-Elur-Universal.md` — suscrito por el
+titular, `/s/` + 2026-10-12); `TRADEMARKS.md` («compatible con Elur»
 exige reporte `run-tck` en verde); DCO 1.1 en `CONTRIBUTING.md`; el
 build copia la licencia de cada fuente declarada junto a los `.ttf`;
 textos MIT restaurados junto a Yoga vendorizado y `libhermesvm.so`.

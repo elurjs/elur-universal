@@ -1,8 +1,8 @@
 # ADR-0173 — Licencias: Apache-2.0 para el código, CC-BY-4.0 + OWFa 1.0 para la especificación, política de marca y DCO
 
-Estado: implementado (2026-10-12). Pendiente la firma material del
-OWFa 1.0 por el titular (archivo rellenado, firma y fecha en blanco) y
-la publicación del repositorio.
+Estado: implementado (2026-10-12). OWFa 1.0 suscrito por el titular
+(`/s/` + fecha en `OWFA-1.0-Elur-Universal.md`, versionado en este
+repo). Pendiente la publicación del repositorio.
 
 ## Contexto
 
@@ -41,7 +41,7 @@ dependencias (2026-10-12) verificó que ninguna fuerza la elección:
 2. **Especificación: CC-BY-4.0 + OWFa 1.0** — el documento maestro se
    publica bajo CC-BY-4.0 (copia, traducción y adaptación con
    atribución) y, para quien **implementa** hosts, el titular adopta el
-   OWFa 1.0 (`../LICENSE-SPEC.md`, `../OWFA-1.0-Elur-Universal.md`):
+   OWFa 1.0 (`LICENSE-SPEC.md`, `OWFA-1.0-Elur-Universal.md`):
    licencia de copyright para implementar + non-assert de patentes +
    compromiso RAND. Un tercero que escribe un host desde el documento
    no copia código — sin OWFa no tenía ninguna cobertura.
@@ -83,10 +83,9 @@ dependencias (2026-10-12) verificó que ninguna fuerza la elección:
 
 ## Pendiente
 
-- **Firma del OWFa**: `../OWFA-1.0-Elur-Universal.md` está rellenado
-  (especificación 5.9 y sucesivas, nombre y email del titular) pero sin
-  firmar ni fechar — la promesa de patentes no es efectiva hasta que el
-  titular lo firme y lo publique.
+- **Publicación**: el OWFa está suscrito (`/s/` + 2026-10-12) pero la
+  promesa de patentes solo es visible para un tercero cuando el
+  repositorio sea público.
 - **Repositorio público** y la fuente del documento bajo VCS
   (`v5-src/` sigue fuera de git) — sin publicar nada de esto, la
   licencia existe pero no la ve nadie.

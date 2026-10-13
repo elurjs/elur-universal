@@ -774,11 +774,12 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   publica su reporte `run-tck`. Nada en el repo lo sustituye.
 - [x] **Licencia** (ADR-0173) — código bajo Apache-2.0 (`LICENSE`,
   `NOTICE`, `THIRD_PARTY_NOTICES.md`, `license` en los `package.json`);
-  especificación bajo CC-BY-4.0 + OWFa 1.0 (`../LICENSE-SPEC.md`,
-  `../OWFA-1.0-Elur-Universal.md`); `TRADEMARKS.md`; DCO 1.1 en
-  `CONTRIBUTING.md`. **Pendiente:** firma material del OWFa por el
-  titular y publicación del repo — sin publicar, la licencia existe
-  pero no la ve nadie.
+  especificación bajo CC-BY-4.0 + OWFa 1.0 (`LICENSE-SPEC.md`,
+  `OWFA-1.0-Elur-Universal.md`); `TRADEMARKS.md`; DCO 1.1 en
+  `CONTRIBUTING.md`; OWFa 1.0 suscrito por el titular
+  (`OWFA-1.0-Elur-Universal.md`, `/s/` + 2026-10-12). **Pendiente:**
+  publicación del repo — sin publicar, la licencia existe pero no la
+  ve nadie.
 - [ ] **Repositorio público** (hoy privado) y **fuente del documento
   bajo control de versiones** (`../v5-src/` vive fuera de git; CI no
   puede correr `check:doc-sync` sobre el documento).

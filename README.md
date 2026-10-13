@@ -93,8 +93,8 @@ ver `LICENSE`, `NOTICE` y `THIRD_PARTY_NOTICES.md` (ADR-0173).
 
 La **especificación** (Documento Maestro de Arquitectura) se publica
 bajo **CC-BY-4.0**, con el **OWFa 1.0** del titular para quien
-implementa hosts — ver `../LICENSE-SPEC.md` y
-`../OWFA-1.0-Elur-Universal.md`.
+implementa hosts — ver `LICENSE-SPEC.md` y
+`OWFA-1.0-Elur-Universal.md`.
 
 "Elur" no se licencia: uso de la marca en `TRADEMARKS.md` — declararse
 "compatible con Elur" exige un reporte `run-tck` público en verde.
