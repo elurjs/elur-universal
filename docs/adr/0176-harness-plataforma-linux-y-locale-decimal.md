@@ -31,7 +31,7 @@ checks que el carril Android:
 - **GEOM**: `wmctrl -e` resize → el frame sigue.
 - **LIFECYCLE**: SIGKILL + relaunch → re-init limpio.
 
-Reporte en `docs/bench/tck-platform-linux-<fecha>/`.
+Reporte en `docs/benchmarks/tck-platform-linux-<fecha>/`.
 
 ## Gaps de plataforma descubiertos (documentados, no fail)
 
@@ -62,7 +62,7 @@ formateado.
 ## Verificación
 
 ```
-17 PASS, 0 FAIL — docs/bench/tck-platform-linux-2026-10-13/
+17 PASS, 0 FAIL — docs/benchmarks/tck-platform-linux-2026-10-13/
 TCK-SCROLL: max fila 5→29 con wheel real por XTest
 ```
 

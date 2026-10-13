@@ -24,16 +24,21 @@
 // En CI: xvfb-run -a dbus-run-session -- bun cli/tck-platform-linux.mjs
 
 import { spawn, spawnSync, execSync } from "node:child_process";
-import { writeFileSync, mkdirSync, readFileSync, existsSync } from "node:fs";
+import { writeFileSync, mkdirSync, mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 
 const HOST_BIN = new URL("../targets/linux/build/elur-linux", import.meta.url).pathname;
 const PROBE = "cli/tck-linux-atspi.py";
 const APP_NAME = "elur-linux";
 const PORT = 8377;
 const skipBuild = process.argv.includes("--skip-build");
-const outDir = `docs/bench/tck-platform-linux-${new Date().toISOString().slice(0, 10)}`;
+// Evidencia (el reporte) en docs/benchmarks/; los artefactos de trabajo
+// (CWD del host con el asset local + sondas de píxel) en un tmp — no son
+// evidencia y no deben llegar al repo.
+const outDir = `docs/benchmarks/tck-platform-linux-${new Date().toISOString().slice(0, 10)}`;
 mkdirSync(outDir, { recursive: true });
+const workDir = mkdtempSync(join(tmpdir(), "elur-tck-linux-"));
 
 const GREEN_PNG = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGMUWeDGgA0wYRUdtBIAyDIBCgyi/HoAAAAASUVORK5CYII=",
@@ -44,7 +49,7 @@ const BLUE_PNG = Buffer.from(
     "base64"
 );
 // El entry pide src="tck_pixel.png" — el host lo resuelve por CWD.
-writeFileSync(join(outDir, "tck_pixel.png"), BLUE_PNG);
+writeFileSync(join(workDir, "tck_pixel.png"), BLUE_PNG);
 
 let releaseHold = null;
 Bun.serve({
@@ -101,7 +106,7 @@ function launch(bundle = "elurPlatform.js", title = "Elur TCK Platform") {
         "--app", bundle,
         "--title", title,
         "--width", "420", "--height", "900",
-    ], { cwd: outDir, stdio: ["ignore", "pipe", "pipe"] });
+    ], { cwd: workDir, stdio: ["ignore", "pipe", "pipe"] });
     proc.stdout.on("data", (d) => { logBuf += d.toString(); });
     proc.stderr.on("data", (d) => { logBuf += d.toString(); });
 }
@@ -130,7 +135,7 @@ async function shotPx(coords) {
     // ImageGrab por coordenada (crop 1x1) — una pasada por llamada.
     const out = {};
     for (const [x, y] of coords) {
-        const f = join(outDir, `px-${x}-${y}.png`);
+        const f = join(workDir, `px-${x}-${y}.png`);
         probe("shot", x - 1, y - 1, 3, 3, f);
         const py = `from PIL import Image; print(Image.open("${f}").convert("RGB").getpixel((1,1)))`;
         const r = spawnSync("python3", ["-c", py], { encoding: "utf8" });

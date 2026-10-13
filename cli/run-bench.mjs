@@ -24,7 +24,7 @@
 //     DisplayOp emitida) son métricas distintas — no se confunden.
 //
 // Uso: bun cli/run-bench.mjs [--engine qjs|hermes] [--runs N] [--no-gen]
-//      [--out docs/bench]   (default: generated/bench-report.*)
+//      [--out docs/benchmarks]   (default: generated/bench-report.*)
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve, dirname, basename } from "node:path";

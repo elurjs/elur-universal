@@ -1,0 +1,22 @@
+[tck-linux] TCK-BOOT PASS — nodos AT=59
+[tck-linux] TCK-WIN PASS — role=frame 420x900
+[tck-linux] TCK-A11Y PASS — labels→accessible-name + text→name propio
+[tck-linux] TCK-A11Y-AS PASS — role heading = sí
+[tck-linux] TCK-A11Y-LABEL-TEXT INFO — GTK4: el accessible-name de un text es su propio texto — `label` no lo sobrescribe (gap de plataforma documentado)
+[tck-linux] TCK-A11Y-HIDDEN PASS — accessible=false fuera del árbol AT
+[tck-linux] TCK-IMG-REMOTE PASS — [20,160,70]
+[tck-linux] TCK-IMG-DATA PASS — [250,123,124]
+[tck-linux] TCK-IMG-ASSET PASS — [20,90,220]
+[tck-linux] TCK-IMG-ERROR PASS — [221,221,238]
+[tck-linux] TCK-IMG-SLOW-PENDING PASS — [221,221,238]
+[tck-linux] TCK-IMG-SLOW PASS — [20,160,70]
+[tck-linux] TCK-RTL PASS — inkX ltr=149 rtl=245
+[tck-linux] TCK-FONT PASS — serif+mono presentes (typeface = evidencia visual)
+[tck-linux] TCK-I18N PASS — locale=en-US num="1,234,567.891" dir=ltr
+[tck-linux] TCK-IME PASS — texto="tckhola"
+[tck-linux] TCK-SCROLL PASS — max fila 5→29
+[tck-linux] TCK-MEM INFO — VmRSS before=140268KB after=140628KB delta=360KB
+[tck-linux] TCK-MEM PASS — delta<150MB
+[tck-linux] TCK-GEOM PASS — w 420→560
+[tck-linux] TCK-LIFECYCLE PASS — re-init tras kill
+[tck-linux] TCK-STATE PASS — stack + app-state restaurados

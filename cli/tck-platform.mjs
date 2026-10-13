@@ -39,7 +39,7 @@ const PORT = 8377;
 const args = process.argv.slice(2);
 const engine = args.includes("--engine") ? args[args.indexOf("--engine") + 1] : "quickjs";
 const skipBuild = args.includes("--skip-build");
-const outDir = `docs/bench/tck-platform-${new Date().toISOString().slice(0, 10)}`;
+const outDir = `docs/benchmarks/tck-platform-${new Date().toISOString().slice(0, 10)}`;
 mkdirSync(outDir, { recursive: true });
 
 // PNG 8×8 verde (20,160,70) — el servidor lo sirve a todos los carriles remotos.
