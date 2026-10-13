@@ -7,6 +7,49 @@ Fecha de la auditoría: 2026-10-01.
 Marcar `[x]` al cerrar cada ítem. Cuando un ítem se resuelva, actualizar
 también el documento afectado en el mismo commit.
 
+## 0. Pendientes abiertos — vista por bloqueo
+
+### Bloqueado por hardware/acceso
+
+- [ ] **Eventos en Xiaomi físico** — los carriles nuevos de
+  `longPress`/`pan`/`shortcut`/`key`/`submit` (ADR-0179) están
+  verificados en Linux con XTest real, pero en Android solo por tests
+  JVM. `adb devices` está vacío — conecta el charoite (o levanta
+  `Pixel_7`) y corre el TCK. Detalle: §5, item «Eventos ADR-0179».
+- [ ] **Spike iOS** — plan fase 0 acordado (2026-10-07): QuickJS-ng
+  vendoreado, ObjC++ thin bridge, UIKit. Ejecutable sin Mac hasta
+  T1–T5 vía runner `macos-*` de CI (repo privado paga minutos ×10).
+  Detalle: §5, item «Spike iOS».
+- [ ] **Windows nativo** — siguiente target (ADR-0180). El más caro:
+  WinUI 3 no cross-compila con mingw, necesita Windows real o runner
+  `windows-*`. MSIX-first, TSF evitado, PerMonitorV2. Detalle: §5.
+
+### Pendiente por decisión/esfuerzo (viabilidad real)
+
+- [ ] **`semantics.actions` en Linux** — el único gap con spike
+  viable: `AtspiObject`/`GtkAccessible` custom por nodo implementando
+  la interfaz Action de AT-SPI. Esfuerzo sustancial; hoy certificado
+  como `no` + TCK-GAP. Detalle: §5, item «Spike semantics.actions».
+- [~] **Skia renderer completo** — `canvas custom` ya pinta por
+  libelur-skia.so (verificado píxel-equivalente on-device); abierto el
+  renderer del árbol entero (hit testing, foco, IME, a11y, shaping,
+  GPU). Detalle: §5.
+- [ ] **macOS / ChromeOS desktop** — declarados pendientes en
+  ADR-0180 (tras Windows).
+- [ ] **Tensión SDUI ↔ rechazo estricto** (§7.5) — decisión de
+  contrato abierta. Detalle: §11.
+
+### Bloqueado por el autor (gobernanza, no técnico)
+
+- [ ] **Repositorio público** — hoy privado; la fuente del documento
+  quedó interna por decisión. Detalle: §12.
+- [ ] **Firma OWFa + publicación npm** (`@elurjs/*` sigue
+  `private: true`) **+ proceso RFC + registro de reportes `run-tck`**
+  de terceros. Detalle: §12.
+- [ ] **Un tercero real** implementando un host desde el documento —
+  el estándar de conformidad está listo (TCK gate de versiones +
+  reporte JSON), falta el tercero. Detalle: §12.
+
 ## 1. Contradicciones documentales a corregir
 
 **Detectadas 2026-10-06** (construcción de `examples/mareas` —
