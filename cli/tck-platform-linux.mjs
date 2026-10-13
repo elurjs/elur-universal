@@ -114,10 +114,10 @@ let logBuf = "";
 
 const TITLE = "Elur TCK Platform";
 let winOrg = [0, 0];
-function windowOrigin() {
+function windowOrigin(title = TITLE) {
     // AT-SPI en GTK4 no reporta posición SCREEN (0,0 siempre) — el
     // origen real de la ventana sale de X11 vía xwininfo.
-    const out = spawnSync("xwininfo", ["-name", TITLE], { encoding: "utf8" }).stdout ?? "";
+    const out = spawnSync("xwininfo", ["-name", title], { encoding: "utf8" }).stdout ?? "";
     const x = out.match(/Absolute upper-left X:\s+(-?\d+)/);
     const y = out.match(/Absolute upper-left Y:\s+(-?\d+)/);
     if (x && y) winOrg = [+x[1], +y[1]];
@@ -358,6 +358,128 @@ try {
     check("TCK-STATE", !!btn && restored,
         btn ? (restored ? "stack + app-state restaurados" : "relaunch cayó a home") : "botón detalle no encontrado");
     spawnSync("rm", ["-f", stateFile]);
+
+    // ---- TCK-EV-*: gestos y teclado con entrada real (ADR-0179) ----
+    // App aparte (tests/tck/events.ts); cada carril publica su último
+    // evento en un texto con prefijo fijo que se lee por AT-SPI.
+    proc.kill("SIGKILL");
+    await sleep(500);
+    execSync("bun cli/gen-bundle.mjs tests/tck/events-entry.ts generated/elurEvents.js --platform linux", { stdio: "pipe" });
+    const EV_TITLE = "Elur TCK Eventos";
+    logBuf = "";
+    launch("elurEvents.js", EV_TITLE);
+    let ev = null;
+    for (let i = 0; i < 40 && !ev?.find((n) => n.name === "tck:lp-box"); i++) {
+        await sleep(500);
+        ev = probeOk("dump", APP_NAME);
+    }
+    spawnSync("wmctrl", ["-a", EV_TITLE]);
+    await sleep(500);
+    windowOrigin(EV_TITLE);
+    const evText = (prefix) => (nodes().find((n) => (n.text ?? n.name ?? "").startsWith(prefix))
+        ?.text ?? nodes().find((n) => (n.name ?? "").startsWith(prefix))?.name ?? "");
+    const evCenter = (name) => {
+        const n = ev?.find((x) => x.name === name);
+        return n?.w ? center(n) : null;
+    };
+
+    const lp = evCenter("tck:lp-box");
+    if (lp) {
+        probe("longpress", lp[0], lp[1], 1100);
+        await sleep(600);
+        const lpTxt = evText("lp:"), prTxt = evText("press:");
+        check("TCK-EV-LONGPRESS", /^lp:\d+,\d+$/.test(lpTxt) && prTxt === "press:0",
+            `${lpTxt} · ${prTxt} (el long-press no es press)`);
+        probe("click", lp[0], lp[1]);
+        await sleep(600);
+        check("TCK-EV-PRESS-AFTER-LP", evText("press:") === "press:1",
+            `${evText("press:")} (un tap normal vuelve a ser press)`);
+    } else check("TCK-EV-LONGPRESS", false, "tck:lp-box no encontrado");
+
+    const pan = evCenter("tck:pan-box");
+    if (pan) {
+        // `cancel` es legítimo si el SO retira el gesto (p.ej. el gestor
+        // de ventanas roba el foco a mitad del drag): un reintento, y el
+        // reporte lo deja escrito.
+        let t = "", m = null, cancels = 0;
+        for (let i = 0; i < 2 && !m; i++) {
+            probe("drag", pan[0] - 100, pan[1], pan[0] + 60, pan[1] + 10, 16);
+            await sleep(600);
+            t = evText("pan:");
+            m = t.match(/^pan:start>end n=(\d+) dx=(-?\d+) dy=(-?\d+)$/);
+            if (!m && /^pan:start>cancel/.test(t)) cancels++;
+        }
+        check("TCK-EV-PAN", !!m && +m[1] > 0 && Math.abs(+m[2] - 160) <= 4 && Math.abs(+m[3] - 10) <= 4,
+            (t || "sin evento") + (cancels ? ` (reintento tras ${cancels} cancel del SO)` : ""));
+    } else check("TCK-EV-PAN", false, "tck:pan-box no encontrado");
+
+    // El foco de teclado se da como lo da el usuario: clic real (el
+    // grabFocus de AT-SPI no mueve el foco GTK en GTK4).
+    const evSub = evCenter("tck:submit-input");
+    if (evSub) {
+        probe("click", evSub[0], evSub[1]);
+        await sleep(300);
+        probe("type", APP_NAME, "tck:submit-input", "hola");
+        await sleep(300);
+        probe("keys", "Return");
+        await sleep(600);
+        check("TCK-EV-SUBMIT", evText("submit:") === "submit:hola", evText("submit:") || "sin evento");
+        // Con foco en un campo, un combo con ctrl sí dispara (ADR-0179).
+        probe("keys", "Control_L+k");
+        await sleep(600);
+        check("TCK-EV-SHORTCUT-EDITING", evText("sc:") === "sc:ctrl+k n=1",
+            evText("sc:") || "sin evento");
+    } else check("TCK-EV-SUBMIT", false, "tck:submit-input no encontrado");
+
+    // keyboard=password: el mismo texto en el campo normal y en el de
+    // clave debe pintarse distinto (máscara). Firma = columnas con tinta
+    // en la línea media del área de texto de cada campo.
+    const sub = ev?.find((n) => n.name === "tck:submit-input");
+    const pw = ev?.find((n) => n.name === "tck:pw-input");
+    if (sub?.w && pw?.w) {
+        // Teclas reales: EditableText.insertText no escribe en un campo
+        // enmascarado (visibility=false).
+        const [px0, py0] = center(pw);
+        probe("click", px0, py0);
+        await sleep(300);
+        for (const ch of "hola") probe("keys", ch);
+        await sleep(400);
+        const sig = async (n) => {
+            const y = winOrg[1] + Math.floor((n.wy ?? 0) + n.h / 2);
+            const coords = [];
+            for (let x = winOrg[0] + (n.wx ?? 0) + 2; x < winOrg[0] + (n.wx ?? 0) + 70; x++) coords.push([x, y]);
+            const px = await shotPx(coords);
+            return coords.map(([x]) => {
+                const c = px[`${x},${y}`];
+                return c && c[0] + c[1] + c[2] < 384 ? "1" : "0";
+            }).join("");
+        };
+        const a = await sig(sub), b = await sig(pw);
+        check("TCK-EV-KEYBOARD-PASSWORD", a.includes("1") && b.includes("1") && a !== b,
+            `tinta normal=${a.split("1").length - 1} clave=${b.split("1").length - 1} (mismo texto, render distinto)`);
+    } else check("TCK-EV-KEYBOARD-PASSWORD", false, "campos no encontrados");
+
+    const keyBox = evCenter("tck:key-box");
+    if (keyBox) {
+        probe("click", keyBox[0], keyBox[1]);
+        await sleep(300);
+        const seen = [];
+        for (const [k, want] of [["Return", "key:Enter"], ["Left", "key:ArrowLeft"],
+        ["Shift_L+a", "key:A+shift"], ["BackSpace", "key:Backspace"]]) {
+            probe("keys", k);
+            await sleep(400);
+            seen.push(evText("key:") === want ? want : `${want}≠${evText("key:")}`);
+        }
+        check("TCK-EV-KEY-DOM", seen.every((s) => !s.includes("≠")), seen.join(" "));
+        // Sin foco de edición: el atajo global vuelve a disparar.
+        probe("keys", "Control_L+k");
+        await sleep(600);
+        check("TCK-EV-SHORTCUT", evText("sc:") === "sc:ctrl+k n=2", evText("sc:") || "sin evento");
+        // Una tecla desnuda no es el combo: no cuenta.
+        probe("keys", "k");
+        await sleep(400);
+        check("TCK-EV-SHORTCUT-EXACT", evText("sc:") === "sc:ctrl+k n=2", evText("sc:"));
+    } else check("TCK-EV-KEY-DOM", false, "tck:key-box no encontrado");
 } finally {
     proc?.kill("SIGKILL");
     writeFileSync(join(outDir, "tck-platform-linux-report.txt"), report.join("\n") + "\n");

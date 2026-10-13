@@ -52,6 +52,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
     private var backDx = 0f
+
+    // ADR-0179: los atajos (`shortcut`) son de ámbito ventana — la Activity ve la tecla antes que
+    // la vista enfocada; si un combo registrado coincide, se consume aquí.
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (::renderer.isInitialized && sessionAlive() && renderer.onHotkey(event, currentFocus))
+                return true
+        return super.dispatchKeyEvent(event)
+    }
     private var navDepth = 0
     private var stateModule: ElurStateModule? = null
     private var currentAsset = "elurApp.js"

@@ -22,7 +22,7 @@ Applicator g_app;
 namespace {
 
 constexpr int EVENT_CONTRACT_V =
-    4; // src/events.ts EVENT_CONTRACT_VERSION (ADR-0159)
+    5; // src/events.ts EVENT_CONTRACT_VERSION (ADR-0179)
 
 gint64 nowMs() { return g_get_monotonic_time() / 1000; }
 
@@ -198,6 +198,11 @@ static void firePress(int id) {
       g_warning("[press] id=%d sin binding", id);
     return;
   }
+  // ADR-0179: el click que cierra un longPress/pan no es press.
+  if (it->second.suppressPress) {
+    it->second.suppressPress = false;
+    return;
+  }
   if (getenv("ELUR_DEBUG"))
     g_warning("[press] id=%d -> handler %s", id, eb->second.handler.c_str());
   g_app.emitEvent(it->second, "press", "user", "{}", eb->second);
@@ -234,6 +239,18 @@ static long charToU16(const char *utf8, long charOff) {
   for (const char *p = utf8; p && *p && p < end; p = g_utf8_next_char(p))
     n += g_utf8_get_char(p) > 0xFFFF ? 2 : 1;
   return n;
+}
+
+// Inverso: unidades UTF-16 del contrato → offset en caracteres (clamp
+// al final; un índice en mitad de un par surrogate cae tras el par).
+static int u16ToChar(const char *utf8, long u16) {
+  int chars = 0;
+  long n = 0;
+  for (const char *p = utf8; p && *p && n < u16; p = g_utf8_next_char(p)) {
+    n += g_utf8_get_char(p) > 0xFFFF ? 2 : 1;
+    chars++;
+  }
+  return chars;
 }
 
 static void onSelChanged(GObject *, GParamSpec *, gpointer userData) {
@@ -486,6 +503,13 @@ static void onFocusOut(GtkEventControllerFocus *, gpointer userData) {
   fireFocus(GPOINTER_TO_INT(userData), "blur");
 }
 
+// {"x":…,"y":…} con punto decimal en cualquier locale (ADR-0176).
+static std::string xyJson(double x, double y) {
+  char b1[24], b2[24];
+  return std::string("{\"x\":") + g_ascii_dtostr(b1, sizeof(b1), x) +
+         ",\"y\":" + g_ascii_dtostr(b2, sizeof(b2), y) + "}";
+}
+
 // ADR-0159 — pointer {phase,x,y} vía GtkEventControllerMotion;
 // contextmenu {x,y} vía click secundario; key {key,mods} vía
 // EventControllerKey; `hover` = solo fase enter.
@@ -530,17 +554,138 @@ static void onSecondaryPressed(GtkGestureClick *, gint, gdouble x, gdouble y,
   auto it = g_app.nodes_.find(id);
   if (it == g_app.nodes_.end())
     return;
-  auto eb = it->second.events.find("contextmenu");
+  auto eb = it->second.events.find("contextMenu");
   if (eb == it->second.events.end())
-    eb = it->second.events.find("contextMenu");
+    eb = it->second.events.find("contextmenu");
   if (eb == it->second.events.end())
     return;
-  char b1[24], b2[24];
-  char buf[128];
-  snprintf(buf, sizeof(buf), "{\"x\":%s,\"y\":%s}",
-           g_ascii_dtostr(b1, sizeof(b1), x),
-           g_ascii_dtostr(b2, sizeof(b2), y));
-  g_app.emitEvent(it->second, "contextmenu", "user", buf, eb->second);
+  // El envelope lleva el nombre del vocabulario (`contextMenu`) aunque
+  // el attach use el alias en minúsculas de ADR-0159.
+  g_app.emitEvent(it->second, "contextMenu", "user", xyJson(x, y), eb->second);
+}
+
+// ADR-0159/0179 — keyval GDK → vocabulario DOM `KeyboardEvent.key`
+// ("Return" → "Enter", "Left" → "ArrowLeft", "BackSpace" →
+// "Backspace"). Imprimibles: el carácter del keyval (shift ya aplicado
+// por GDK; ctrl no lo altera). "" = sin nombre DOM (no se emite).
+static std::string domKeyName(guint kv) {
+  switch (kv) {
+  case GDK_KEY_Return:
+  case GDK_KEY_KP_Enter:
+  case GDK_KEY_ISO_Enter:
+    return "Enter";
+  case GDK_KEY_Escape:
+    return "Escape";
+  case GDK_KEY_BackSpace:
+    return "Backspace";
+  case GDK_KEY_Delete:
+  case GDK_KEY_KP_Delete:
+    return "Delete";
+  case GDK_KEY_Tab:
+  case GDK_KEY_KP_Tab:
+  case GDK_KEY_ISO_Left_Tab:
+    return "Tab";
+  case GDK_KEY_space:
+  case GDK_KEY_KP_Space:
+    return " ";
+  case GDK_KEY_Left:
+  case GDK_KEY_KP_Left:
+    return "ArrowLeft";
+  case GDK_KEY_Right:
+  case GDK_KEY_KP_Right:
+    return "ArrowRight";
+  case GDK_KEY_Up:
+  case GDK_KEY_KP_Up:
+    return "ArrowUp";
+  case GDK_KEY_Down:
+  case GDK_KEY_KP_Down:
+    return "ArrowDown";
+  case GDK_KEY_Home:
+  case GDK_KEY_KP_Home:
+    return "Home";
+  case GDK_KEY_End:
+  case GDK_KEY_KP_End:
+    return "End";
+  case GDK_KEY_Page_Up:
+  case GDK_KEY_KP_Page_Up:
+    return "PageUp";
+  case GDK_KEY_Page_Down:
+  case GDK_KEY_KP_Page_Down:
+    return "PageDown";
+  case GDK_KEY_Insert:
+  case GDK_KEY_KP_Insert:
+    return "Insert";
+  case GDK_KEY_Caps_Lock:
+    return "CapsLock";
+  case GDK_KEY_Shift_L:
+  case GDK_KEY_Shift_R:
+    return "Shift";
+  case GDK_KEY_Control_L:
+  case GDK_KEY_Control_R:
+    return "Control";
+  case GDK_KEY_Alt_L:
+  case GDK_KEY_Alt_R:
+    return "Alt";
+  case GDK_KEY_ISO_Level3_Shift:
+    return "AltGraph";
+  case GDK_KEY_Super_L:
+  case GDK_KEY_Super_R:
+  case GDK_KEY_Meta_L:
+  case GDK_KEY_Meta_R:
+    return "Meta";
+  default:
+    break;
+  }
+  if (kv >= GDK_KEY_F1 && kv <= GDK_KEY_F24)
+    return "F" + std::to_string(kv - GDK_KEY_F1 + 1);
+  gunichar u = gdk_keyval_to_unicode(kv);
+  if (u < 0x20 || u == 0x7f)
+    return "";
+  char buf[8];
+  int len = g_unichar_to_utf8(u, buf);
+  return std::string(buf, len);
+}
+
+// Espejo de src/ir/shortcut.ts (ADR-0179): forma canónica
+// `ctrl+alt+shift+meta+tecla`. El host no parsea combos de autor —
+// construye esta forma desde la tecla y compara strings.
+static std::string keyToken(const std::string &k) {
+  if (k == " ")
+    return "space";
+  if (k == "+")
+    return "plus";
+  char *low = g_utf8_strdown(k.c_str(), -1);
+  std::string s(low);
+  g_free(low);
+  return s;
+}
+
+static std::string comboOf(const std::string &key, GdkModifierType st) {
+  std::string c;
+  if (st & GDK_CONTROL_MASK)
+    c += "ctrl+";
+  if (st & GDK_ALT_MASK)
+    c += "alt+";
+  if (st & GDK_SHIFT_MASK)
+    c += "shift+";
+  if (st & (GDK_SUPER_MASK | GDK_META_MASK))
+    c += "meta+";
+  return c + keyToken(key);
+}
+
+static bool firesWhileEditing(const std::string &combo) {
+  if (combo.rfind("ctrl+", 0) == 0 || combo.rfind("alt+", 0) == 0 ||
+      combo.find("meta+") != std::string::npos)
+    return true;
+  std::string key = combo.substr(
+      combo.rfind('+') == std::string::npos ? 0 : combo.rfind('+') + 1);
+  if (key == "escape")
+    return true;
+  if (key.size() >= 2 && key[0] == 'f') {
+    int n = atoi(key.c_str() + 1);
+    return n >= 1 && n <= 24 && std::to_string(n) == key.substr(1);
+  }
+  return false;
 }
 
 static gboolean onKeyPressedCb(GtkEventControllerKey *, guint keyval, guint,
@@ -552,22 +697,180 @@ static gboolean onKeyPressedCb(GtkEventControllerKey *, guint keyval, guint,
   auto eb = it->second.events.find("key");
   if (eb == it->second.events.end())
     return FALSE;
-  std::string d = "{\"key\":\"";
-  const char *kn = gdk_keyval_name(keyval);
-  if (kn)
-    d += kn;
-  d += "\"";
+  std::string name = domKeyName(keyval);
+  if (name.empty())
+    return FALSE;
+  std::string d = "{\"key\":\"" + jsonEscape(name) + "\"";
   if (state & GDK_CONTROL_MASK)
     d += ",\"ctrl\":true";
   if (state & GDK_ALT_MASK)
     d += ",\"alt\":true";
   if (state & GDK_SHIFT_MASK)
     d += ",\"shift\":true";
-  if (state & GDK_SUPER_MASK)
+  if (state & (GDK_SUPER_MASK | GDK_META_MASK))
     d += ",\"meta\":true";
   d += "}";
   g_app.emitEvent(it->second, "key", "user", d, eb->second);
   return TRUE;
+}
+
+// ── ADR-0179: longPress · pan · submit · shortcut ──────────────────
+
+static void onPressBegin(GtkGestureClick *, int, double, double,
+                         gpointer userData) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(userData));
+  if (it != g_app.nodes_.end())
+    it->second.suppressPress = false;
+}
+
+static void onLongPressed(GtkGestureLongPress *g, gdouble x, gdouble y,
+                          gpointer userData) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(userData));
+  if (it == g_app.nodes_.end())
+    return;
+  auto eb = it->second.events.find("longPress");
+  if (eb == it->second.events.end())
+    return;
+  // Reclamar niega el click del mismo gesto (incluido el de GtkButton).
+  it->second.suppressPress = true;
+  gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+  g_app.emitEvent(it->second, "longPress", "user", xyJson(x, y), eb->second);
+}
+
+static void emitPan(AppNode &n, const char *phase, double ox, double oy) {
+  auto eb = n.events.find("pan");
+  if (eb == n.events.end())
+    return;
+  char b[4][24];
+  std::string d = std::string("{\"phase\":\"") + phase +
+                  "\",\"x\":" + g_ascii_dtostr(b[0], 24, n.panX0 + ox) +
+                  ",\"y\":" + g_ascii_dtostr(b[1], 24, n.panY0 + oy) +
+                  ",\"dx\":" + g_ascii_dtostr(b[2], 24, ox) +
+                  ",\"dy\":" + g_ascii_dtostr(b[3], 24, oy) + "}";
+  g_app.emitEvent(n, "pan", "user", d, eb->second);
+}
+
+static double panSlop() {
+  int t = 8;
+  g_object_get(gtk_settings_get_default(), "gtk-dnd-drag-threshold", &t,
+               nullptr);
+  return t;
+}
+
+static void onPanBegin(GtkGestureDrag *, gdouble x, gdouble y,
+                       gpointer userData) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(userData));
+  if (it == g_app.nodes_.end())
+    return;
+  it->second.panStarted = false;
+  it->second.panX0 = x;
+  it->second.panY0 = y;
+}
+
+static void onPanUpdate(GtkGestureDrag *g, gdouble ox, gdouble oy,
+                        gpointer userData) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(userData));
+  if (it == g_app.nodes_.end())
+    return;
+  AppNode &n = it->second;
+  if (n.events.find("pan") == n.events.end())
+    return; // detach: el controller queda pero ya no reclama
+  if (!n.panStarted) {
+    if (std::hypot(ox, oy) <= panSlop())
+      return;
+    // Un pan iniciado no es press ni longPress: reclamar los niega.
+    n.panStarted = true;
+    n.suppressPress = true;
+    gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+    emitPan(n, "start", ox, oy);
+  } else {
+    emitPan(n, "move", ox, oy);
+  }
+}
+
+static void onPanEnd(GtkGestureDrag *, gdouble ox, gdouble oy,
+                     gpointer userData) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(userData));
+  if (it == g_app.nodes_.end() || !it->second.panStarted)
+    return;
+  it->second.panStarted = false;
+  emitPan(it->second, "end", ox, oy);
+}
+
+// GTK emite cancel y después end: cancel cierra el pan (end lo ignora).
+static void onPanCancel(GtkGesture *g, GdkEventSequence *, gpointer userData) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(userData));
+  if (it == g_app.nodes_.end() || !it->second.panStarted)
+    return;
+  double ox = 0, oy = 0;
+  gtk_gesture_drag_get_offset(GTK_GESTURE_DRAG(g), &ox, &oy);
+  it->second.panStarted = false;
+  emitPan(it->second, "cancel", ox, oy);
+}
+
+// Enter en el entry (GtkEntry::activate) — durante preedit el Enter
+// confirma la composición y GTK no activa.
+static void onEntryActivate(GtkEntry *e, gpointer userData) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(userData));
+  if (it == g_app.nodes_.end() || it->second.imComposing)
+    return;
+  auto eb = it->second.events.find("submit");
+  if (eb == it->second.events.end())
+    return;
+  std::string d = "{\"text\":\"" +
+                  jsonEscape(gtk_editable_get_text(GTK_EDITABLE(e))) + "\"}";
+  g_app.emitEvent(it->second, "submit", "user", d, eb->second);
+}
+
+static gboolean onHotkeyPressed(GtkEventControllerKey *, guint keyval,
+                                guint keycode, GdkModifierType state,
+                                gpointer) {
+  return g_app.onHotkey(keyval, keycode, state) ? TRUE : FALSE;
+}
+
+static void onHotkeyReleased(GtkEventControllerKey *, guint, guint keycode,
+                             GdkModifierType, gpointer) {
+  g_app.keysDown_.erase(keycode);
+}
+
+bool Applicator::onHotkey(guint keyval, guint keycode, GdkModifierType state) {
+  if (!keysDown_.insert(keycode).second || hotkeys_.empty())
+    return false; // autorepeat o sin atajos
+  std::string name = domKeyName(keyval);
+  if (name.empty())
+    return false;
+  std::string combo = comboOf(name, state);
+  GtkRoot *root = rootFixed_ ? gtk_widget_get_root(rootFixed_) : nullptr;
+  GtkWidget *focus = root ? gtk_root_get_focus(root) : nullptr;
+  bool editing = focus && (GTK_IS_TEXT(focus) || GTK_IS_TEXT_VIEW(focus));
+  if (editing && !firesWhileEditing(combo))
+    return false;
+  for (auto h = hotkeys_.rbegin(); h != hotkeys_.rend(); ++h) {
+    if (h->combo != combo)
+      continue;
+    auto it = nodes_.find(h->id);
+    if (it == nodes_.end() || !gtk_widget_get_mapped(it->second.w))
+      continue;
+    auto eb = it->second.events.find("shortcut");
+    if (eb == it->second.events.end())
+      continue;
+    emitEvent(it->second, "shortcut", "user", "{}", eb->second);
+    return true;
+  }
+  return false;
+}
+
+void Applicator::ensureHotkeyController() {
+  if (hotkeyCtl_ || !rootFixed_)
+    return;
+  GtkRoot *root = gtk_widget_get_root(rootFixed_);
+  GtkWidget *target = root ? GTK_WIDGET(root) : rootFixed_;
+  GtkEventController *kc = gtk_event_controller_key_new();
+  gtk_event_controller_set_propagation_phase(kc, GTK_PHASE_CAPTURE);
+  g_signal_connect(kc, "key-pressed", G_CALLBACK(onHotkeyPressed), nullptr);
+  g_signal_connect(kc, "key-released", G_CALLBACK(onHotkeyReleased), nullptr);
+  gtk_widget_add_controller(target, kc);
+  hotkeyCtl_ = true;
 }
 
 void Applicator::emitEvent(AppNode &n, const char *event, const char *origin,
@@ -664,8 +967,14 @@ void Applicator::attachEvent(int id, const std::string &event,
       n.ctxMenuGesture = true;
     }
   } else if (event == "key") {
-    // El evento llega con el foco — el nodo lo reclama.
+    // El evento llega con el foco — el nodo lo reclama. Paridad web
+    // (tabindex): un clic sobre el nodo enfocable le da el foco; el
+    // gesto no reclama, el press del nodo sigue llegando.
     gtk_widget_set_focusable(n.w, TRUE);
+    GtkGesture *fg = gtk_gesture_click_new();
+    g_signal_connect_swapped(fg, "pressed", G_CALLBACK(gtk_widget_grab_focus),
+                             n.w);
+    gtk_widget_add_controller(n.w, GTK_EVENT_CONTROLLER(fg));
     GtkEventController *kc = gtk_event_controller_key_new();
     g_signal_connect(kc, "key-pressed", G_CALLBACK(onKeyPressedCb),
                      GINT_TO_POINTER(id));
@@ -708,6 +1017,57 @@ void Applicator::attachEvent(int id, const std::string &event,
       g_signal_connect(n.w, "notify::selection-bound", G_CALLBACK(onSelChanged),
                        GINT_TO_POINTER(id));
     }
+  } else if (event == "longPress" || event == "pan") {
+    // ADR-0179. Gesto de captura sin reclamo: rearma suppressPress al
+    // empezar cada pulsación (el click de GtkButton no se observa).
+    if (!n.pressReset) {
+      GtkGesture *r = gtk_gesture_click_new();
+      gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(r), 0);
+      gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(r),
+                                                 GTK_PHASE_CAPTURE);
+      g_signal_connect(r, "pressed", G_CALLBACK(onPressBegin),
+                       GINT_TO_POINTER(id));
+      gtk_widget_add_controller(n.w, GTK_EVENT_CONTROLLER(r));
+      n.pressReset = true;
+    }
+    if (event == "longPress" && !n.longPressGesture) {
+      // Umbral del SO: gtk-long-press-time × delay-factor.
+      GtkGesture *g = gtk_gesture_long_press_new();
+      g_signal_connect(g, "pressed", G_CALLBACK(onLongPressed),
+                       GINT_TO_POINTER(id));
+      gtk_widget_add_controller(n.w, GTK_EVENT_CONTROLLER(g));
+      n.longPressGesture = true;
+    } else if (event == "pan" && !n.panGesture) {
+      GtkGesture *g = gtk_gesture_drag_new();
+      gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(g), GDK_BUTTON_PRIMARY);
+      g_signal_connect(g, "drag-begin", G_CALLBACK(onPanBegin),
+                       GINT_TO_POINTER(id));
+      g_signal_connect(g, "drag-update", G_CALLBACK(onPanUpdate),
+                       GINT_TO_POINTER(id));
+      g_signal_connect(g, "drag-end", G_CALLBACK(onPanEnd),
+                       GINT_TO_POINTER(id));
+      g_signal_connect(g, "cancel", G_CALLBACK(onPanCancel),
+                       GINT_TO_POINTER(id));
+      gtk_widget_add_controller(n.w, GTK_EVENT_CONTROLLER(g));
+      n.panGesture = true;
+    }
+  } else if (event == "submit") {
+    if (n.type == "text-input" && !n.submitSignal) {
+      g_signal_connect(n.w, "activate", G_CALLBACK(onEntryActivate),
+                       GINT_TO_POINTER(id));
+      n.submitSignal = true;
+    }
+  } else if (event == "shortcut") {
+    // El reconciler deja el combo canónico en el payload (ADR-0179).
+    modules::Json p;
+    const modules::Json *c =
+        modules::jsonParse(payload, p) ? p.get("combo") : nullptr;
+    std::string combo = c ? c->asStr() : "";
+    if (combo.empty())
+      return;
+    dropHotkeys(id);
+    hotkeys_.push_back({id, combo});
+    ensureHotkeyController();
   } else {
     // action (AT-SPI no expone acciones custom por instancia).
     warnOnce(unknownProps_, "event-pendiente", event);
@@ -721,7 +1081,16 @@ void Applicator::detachEvent(int id, const std::string &event) {
   it->second.events.erase(event);
   // Los controllers conectados quedan — cada callback hace
   // events.find() y retorna si el bind ya no existe (mismo efecto
-  // que desconectar, sin guardar handler ids).
+  // que desconectar, sin guardar handler ids). Los atajos viven en un
+  // registro de ventana: se retiran explícitamente.
+  if (event == "shortcut")
+    dropHotkeys(id);
+}
+
+void Applicator::dropHotkeys(int id) {
+  hotkeys_.erase(std::remove_if(hotkeys_.begin(), hotkeys_.end(),
+                                [id](const Hotkey &h) { return h.id == id; }),
+                 hotkeys_.end());
 }
 
 // ── Spans (ADR-0147) — rangos inline sobre nodos `text` ────────────
@@ -1089,10 +1458,16 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
   } else if (key == "enabled" || key == "disabled") {
     gtk_widget_set_sensitive(n.w, key == "enabled" ? JS_ToBool(ctx, v)
                                                    : !JS_ToBool(ctx, v));
-  } else if (key == "keyboardType" && n.type == "text-input") {
+  } else if ((key == "keyboard" || key == "keyboardType") &&
+             n.type == "text-input") {
+    // ADR-0021: intención → input purpose (paridad InputType Android).
+    // La prop del vocabulario es `keyboard`; `keyboardType` era el
+    // nombre interno con el que este aplicador nació (nunca llegaba).
     std::string s = jsStr(ctx, v);
     GtkInputPurpose p = GTK_INPUT_PURPOSE_FREE_FORM;
-    if (s == "number" || s == "numeric" || s == "decimal")
+    if (s == "number" || s == "numeric")
+      p = GTK_INPUT_PURPOSE_DIGITS;
+    else if (s == "decimal")
       p = GTK_INPUT_PURPOSE_NUMBER;
     else if (s == "email")
       p = GTK_INPUT_PURPOSE_EMAIL;
@@ -1103,6 +1478,41 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
     else if (s == "password")
       p = GTK_INPUT_PURPOSE_PASSWORD;
     gtk_entry_set_input_purpose(GTK_ENTRY(n.w), p);
+    // El purpose es solo un hint al IM: el enmascarado lo da visibility
+    // (Android: TYPE_TEXT_VARIATION_PASSWORD enmascara).
+    gtk_entry_set_visibility(GTK_ENTRY(n.w), s != "password");
+  } else if (key == "maxlength" && n.type == "text-input") {
+    // GTK cuenta caracteres (code points); web y Android, unidades
+    // UTF-16 — difieren solo fuera del BMP (emoji): `approx`.
+    int32_t m = 0;
+    JS_ToInt32(ctx, &m, v);
+    gtk_entry_set_max_length(GTK_ENTRY(n.w), m > 0 ? m : 0);
+  } else if (key == "selection" && n.type == "text-input") {
+    // ADR-0021 write-only: {start,end} en unidades UTF-16 → caracteres.
+    if (JS_IsObject(v)) {
+      JSValue s = JS_GetPropertyStr(ctx, v, "start");
+      JSValue e = JS_GetPropertyStr(ctx, v, "end");
+      int32_t a = 0, b = 0;
+      JS_ToInt32(ctx, &a, s);
+      if (JS_IsUndefined(e))
+        b = a;
+      else
+        JS_ToInt32(ctx, &b, e);
+      JS_FreeValue(ctx, s);
+      JS_FreeValue(ctx, e);
+      const char *txt = gtk_editable_get_text(GTK_EDITABLE(n.w));
+      n.suppressSignal = true;
+      gtk_editable_select_region(GTK_EDITABLE(n.w), u16ToChar(txt, a),
+                                 u16ToChar(txt, b));
+      n.suppressSignal = false;
+    }
+  } else if (key == "autocomplete" || key == "enterkey" ||
+             key == "renderPolicy" || key == "layoutParams") {
+    // Aceptadas sin portador en el SO (ADR-0178, nivel `approx`):
+    // autocomplete — GTK4 no tiene framework de autofill; enterkey —
+    // sin teclado virtual con tecla de acción (Enter = submit);
+    // renderPolicy — una sola superficie de render (como web);
+    // layoutParams — sin delegados de layout registrados (como web).
   } else if (key == "href") {
     // ADR-0133 — el reconciler ya convirtió href→press+as:"a"; el
     // host aporta cursor pointer vía el attach de press.
@@ -1134,9 +1544,9 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
       gtk_accessible_update_property(
           acc, GTK_ACCESSIBLE_PROPERTY_ROLE_DESCRIPTION, s.c_str(), -1);
     }
-  } else if (key == "enterkey" || key == "shell") {
-    // enterkey: hint IME; shell: identidad del nodo nav (ADR-0164 —
-    // las transiciones animan sus hijos directos).
+  } else if (key == "shell" || key == "activeTab") {
+    // Barra de tabs del shell = cromo móvil (BottomNavigationView) sin
+    // equivalente en el host desktop — ADR-0177, nivel `no`.
     warnOnce(unknownProps_, "prop-pendiente", key + "@" + n.type);
   } else if (key == "spans" && n.type == "text") {
     // ADR-0147 — rangos inline ya validados por el reconciler
@@ -2925,6 +3335,7 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
       yoga::nodeMove(jsInt(ctx, op, "parentId"), jsInt(ctx, op, "childId"),
                      jsInt(ctx, op, "index"));
     } else if (name == "delete-node") {
+      dropHotkeys(id);
       auto it = nodes_.find(id);
       if (it != nodes_.end()) {
         AppNode n = std::move(it->second);

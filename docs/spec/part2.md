@@ -19,7 +19,7 @@ batch(() => {           // un solo flush aunque muten N signals
 });
 ```
 
-Contratos verificados en QuickJS-ng, Hermes y V8 (<!-- docgen:parity-runs -->82/82<!-- /docgen:parity-runs --> lanes de paridad):
+Contratos verificados en QuickJS-ng, Hermes y V8 (<!-- docgen:parity-runs -->84/84<!-- /docgen:parity-runs --> lanes de paridad):
 
 - `effect()` ejecuta síncrono al registrarse — fundamento del modelo transaccional (§5.2).
 - `batch()` agrupa notificaciones; los effects disparan una sola vez.

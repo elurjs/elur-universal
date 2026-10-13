@@ -62,7 +62,7 @@
 
 ## C. Registro de decisiones: lo que cada ADR dejó construido
 
-Los ADRs viven en `docs/adr/` (ADR-0002…0012 existen como entradas de índice de la era v4.1; <!-- docgen:adr-range -->los textos formales van de 0013 a 0177 (165 ADRs)<!-- /docgen:adr-range -->). Esta tabla registra **lo construido**, no el historial — cada ADR citado en el cuerpo es fuente normativa de la funcionalidad descrita.
+Los ADRs viven en `docs/adr/` (ADR-0002…0012 existen como entradas de índice de la era v4.1; <!-- docgen:adr-range -->los textos formales van de 0013 a 0179 (166 ADRs)<!-- /docgen:adr-range -->). Esta tabla registra **lo construido**, no el historial — cada ADR citado en el cuerpo es fuente normativa de la funcionalidad descrita.
 
 | ADR(s) | Qué dejó construido |
 | --- | --- |

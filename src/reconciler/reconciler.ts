@@ -24,6 +24,19 @@ import {
     type Style,
 } from "../ir/schema";
 import { isSemanticProp } from "../ir/semantics";
+import { isApplePlatform, normalizeCombo } from "../ir/shortcut";
+import { Platform } from "../platform";
+
+/** ADR-0179: combo canónico de la prop `shortcut` (null si inválido). */
+function shortcutComboOf(v: unknown): string | null {
+    return typeof v === "string" ? normalizeCombo(v, isApplePlatform(Platform.OS)) : null;
+}
+
+/** Mezcla `extra` en un payload JSON-objeto de attach-event. */
+function mergePayload(payload: string | undefined, extra: Record<string, unknown>): string {
+    const base = payload !== undefined ? JSON.parse(payload) as Record<string, unknown> : {};
+    return JSON.stringify({ ...base, ...extra });
+}
 import {
     type DisplayOp, type IdMap, type NativeListItem,
     allocId, createIdMap, toId,
@@ -2242,6 +2255,9 @@ function renderNode(
         for (const [key, value] of Object.entries(node.props)) {
             // module/view son selectores de factory, no props del view
             if (isPlatformView && (key === "module" || key === "view")) continue;
+            // ADR-0179: `shortcut` viaja normalizado en el payload del
+            // attach-event `shortcut` — no es estado del view.
+            if (key === "shortcut") continue;
             const semantic = !isPlatformView && isSemanticProp(key);
             const bucket = semantic ? staticSemantics : staticProps;
             // ADR-0086/R4.6: una prop fuera del vocabulario portátil o
@@ -2448,17 +2464,33 @@ function renderNode(
                 }
                 continue;
             }
+            // ADR-0054: dentro de una fila template, el attach lleva el
+            // contexto del item — el host lo mergea en data del envelope
+            // al despachar (la misma key viaja al handler).
+            let payload = ctx.rowEventPayload;
+            // ADR-0179: el combo de `shortcut` viaja canónico en el
+            // payload — el host compara strings, no parsea combos. Solo
+            // valor estático: un combo reactivo re-registraría atajos
+            // globales por frame.
+            if (eventName === "shortcut") {
+                const combo = shortcutComboOf(node.props?.shortcut);
+                if (combo === null) {
+                    if (typeof console !== "undefined" && console.warn) {
+                        console.warn(
+                            `[elur] @shortcut sin prop shortcut válida — attach descartado (nodo ${id})`,
+                        );
+                    }
+                    continue;
+                }
+                payload = mergePayload(payload, { combo });
+            }
             ctx.emit({
                 op: "attach-event", id, event: eventName,
                 handler: binding.handler,
                 class: binding.class ??
                     (EVENT_DEFAULT_CLASS as Record<string, "discrete" | "continuous">)[eventName] ??
                     "discrete",
-                // ADR-0054: dentro de una fila template, el attach lleva
-                // el contexto del item — el host lo mergea en data del
-                // envelope al despachar (la misma key viaja al handler).
-                ...(ctx.rowEventPayload !== undefined
-                    ? { payload: ctx.rowEventPayload } : {}),
+                ...(payload !== undefined ? { payload } : {}),
             });
         }
     }

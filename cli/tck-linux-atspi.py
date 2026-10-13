@@ -12,6 +12,10 @@
 #   tck-linux-atspi.py wheel <x> <y> <n>      → n notches de rueda (b5=abajo)
 #   tck-linux-atspi.py shot <x> <y> <w> <h> <out.png>
 #   tck-linux-atspi.py resize <app> <w> <h>   → setSize en la ventana
+#   tck-linux-atspi.py keys <k1+k2+…>         → XTest: pulsa en orden, suelta al revés
+#                                              (keysyms X: Control_L+k, Return, Left)
+#   tck-linux-atspi.py longpress <x> <y> <ms> → b1 mantenido ms milisegundos
+#   tck-linux-atspi.py drag <x1> <y1> <x2> <y2> <pasos> → b1 + movimiento real
 #
 # Todo emite JSON por stdout; errores a stderr + exit 1.
 
@@ -172,10 +176,77 @@ def cmd_resize(app, w, h):
     sys.exit("sin ventana redimensionable")
 
 
+# ADR-0179 — entrada sostenida (long-press, drag, combos) por XTest: los
+# eventos sintéticos de AT-SPI no mantienen botón/modificador entre
+# llamadas. Van a la ventana con foco X (el harness la activa antes).
+def _xtest():
+    from Xlib import X, XK, display
+    from Xlib.ext import xtest
+    return X, XK, xtest, display.Display()
+
+
+def cmd_keys(combo):
+    X, XK, xtest, d = _xtest()
+    codes = []
+    for name in combo.split("+"):
+        sym = XK.string_to_keysym(name)
+        code = d.keysym_to_keycode(sym)
+        if not code:
+            sys.exit("keysym sin keycode: " + name)
+        codes.append(code)
+    for c in codes:
+        xtest.fake_input(d, X.KeyPress, c)
+        d.sync()
+        time.sleep(0.03)
+    for c in reversed(codes):
+        xtest.fake_input(d, X.KeyRelease, c)
+        d.sync()
+        time.sleep(0.03)
+    print(json.dumps({"keys": combo}))
+
+
+def cmd_longpress(x, y, ms):
+    X, _XK, xtest, d = _xtest()
+    xtest.fake_input(d, X.MotionNotify, x=int(x), y=int(y))
+    d.sync()
+    time.sleep(0.05)
+    xtest.fake_input(d, X.ButtonPress, 1)
+    d.sync()
+    time.sleep(int(ms) / 1000.0)
+    xtest.fake_input(d, X.ButtonRelease, 1)
+    d.sync()
+    print(json.dumps({"longpress": [int(x), int(y), int(ms)]}))
+
+
+def cmd_drag(x1, y1, x2, y2, steps):
+    X, _XK, xtest, d = _xtest()
+    x1, y1, x2, y2, steps = int(x1), int(y1), int(x2), int(y2), max(1, int(steps))
+    xtest.fake_input(d, X.MotionNotify, x=x1, y=y1)
+    d.sync()
+    time.sleep(0.05)
+    xtest.fake_input(d, X.ButtonPress, 1)
+    d.sync()
+    time.sleep(0.05)
+    for i in range(1, steps + 1):
+        xtest.fake_input(d, X.MotionNotify, x=x1 + (x2 - x1) * i // steps,
+                         y=y1 + (y2 - y1) * i // steps)
+        d.sync()
+        time.sleep(0.02)
+    xtest.fake_input(d, X.ButtonRelease, 1)
+    d.sync()
+    print(json.dumps({"drag": [x1, y1, x2, y2, steps]}))
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     cmd = sys.argv[1]
+    if cmd == "keys":
+        return cmd_keys(sys.argv[2])
+    if cmd == "longpress":
+        return cmd_longpress(*sys.argv[2:5])
+    if cmd == "drag":
+        return cmd_drag(*sys.argv[2:7])
     if cmd == "click":
         return cmd_click(sys.argv[2], sys.argv[3])
     if cmd == "wheel":

@@ -46,6 +46,16 @@ struct AppNode {
   bool suppressSignal = false; // set programático de value (sin evento user)
   bool motionCtl = false;      // GtkEventControllerMotion ya instalado
   bool ctxMenuGesture = false; // gesture click secundario ya instalado
+  // ADR-0179 — un longPress disparado o un pan iniciado reclaman el
+  // gesto; si GTK aún entrega el click del mismo gesto, no es press.
+  // Se rearma en el siguiente press-begin (gesto de captura).
+  bool suppressPress = false;
+  bool pressReset = false;       // gesto de captura que rearma suppressPress
+  bool longPressGesture = false; // GtkGestureLongPress ya instalado
+  bool panGesture = false;       // GtkGestureDrag ya instalado
+  bool panStarted = false;
+  double panX0 = 0, panY0 = 0; // inicio del drag (relativo al widget)
+  bool submitSignal = false;   // "activate" del entry ya conectado
   PangoLayout *meas = nullptr; // layout de medida propio (text/button)
   float lineHeight = 0;        // multiplicador unitless ADR-0140 (0 = ausente)
   float fontSizePx = 0;        // para lineHeight × fontSize
@@ -198,7 +208,21 @@ public:
   long imgCacheBytes_ = 0;
   long imgLiveBytes_ = 0; // bytes entregados a nodos vivos (presión)
 
+  // ADR-0179 — atajos de ámbito ventana: un key controller en captura
+  // sobre la ventana; gana el último adjuntado cuyo nodo sigue mapeado.
+  // keysDown_ (keycodes físicos) filtra el autorepeat.
+  struct Hotkey {
+    int id;
+    std::string combo;
+  };
+  std::vector<Hotkey> hotkeys_;
+  std::unordered_set<guint> keysDown_;
+  bool onHotkey(guint keyval, guint keycode, GdkModifierType state);
+  void dropHotkeys(int id);
+
 private:
+  bool hotkeyCtl_ = false;
+  void ensureHotkeyController();
   GtkWidget *rootFixed_ = nullptr;
   HostCallbacks cb_;
   std::unordered_map<std::string, int> unknownOps_;

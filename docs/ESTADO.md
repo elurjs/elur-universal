@@ -130,7 +130,7 @@ Anterior: 2026-10-08 (host Linux GTK4 — fase 1 en
 curso: runtime QuickJS-ng + ElurBridge (flush JSON, `flushOps`
 in-process, timers GLib, `--trace` formato ElurTrace, `--rtl`,
 `--now`), aplicador DisplayOp→widgets sobre `GtkFixed`, medida Pango
-con wrap, árbol Yoga espejo de Android, EVENT_CONTRACT 4 con
+con wrap, árbol Yoga espejo de Android, EVENT_CONTRACT 4 con <!-- docgen:skip -->
 pointer/contextmenu/key/hover (ADR-0159). Hallazgos resueltos:
 crash de navegación por ownership GTK (floating ref → `ref_sink`
 en `nodes_`), locale es_ES corrompiendo CSS/JSON (`LC_NUMERIC=C`),
@@ -232,7 +232,7 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
 | Módulos nativos ABI | 7 | `src/native/manifest.ts` | ADR-0113 (CESM `cas`/`wait`/`notify`/`buffer`/struct) |
 | Estado de navegación | 1 | `src/router/types.ts` | ADR-0012 |
 | Snapshot de estado app | 1 | `src/app/state.ts` | Restauración de proceso |
-| Envelope de eventos | 4 | `src/events.ts` | ADR-0159 (`pointer`/`key` desktop) |
+| Envelope de eventos | 5 | `src/events.ts` | ADR-0159 (`pointer`/`key` desktop) |
 | Vocabulario semántico | 3 | `src/ir/semantics.ts` | ADR-0152 (expanded/invalid/required/valueMin-Max-Now-Text/actions/mixed) |
 | Bytecode Hermes | HBC 99 | `cli/gen-hbc.mjs` | ADR-0016 |
 | Bridge host ABI | 1 | `src/backends/native/index.ts` | ADR-0158 |

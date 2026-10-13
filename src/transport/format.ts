@@ -464,3 +464,5 @@ export function encodeDisplayList(list: DisplayList): ArrayBuffer {
 // se re-exporta aquí para que el bundle elurTransport lo exponga a los
 // motores embebidos junto al resto del ABI.
 export { makeEnvelope, parseEnvelope, EVENT_CONTRACT_VERSION } from "../events";
+// ADR-0179: combos de `shortcut` — mismo parser en los tres motores.
+export { normalizeCombo, comboOfKey, firesWhileEditing, keyToken } from "../ir/shortcut";

@@ -10,13 +10,22 @@
 [tck-linux] TCK-IMG-ERROR PASS — [221,221,238]
 [tck-linux] TCK-IMG-SLOW-PENDING PASS — [221,221,238]
 [tck-linux] TCK-IMG-SLOW PASS — [20,160,70]
-[tck-linux] TCK-RTL PASS — inkX ltr=149 rtl=245
+[tck-linux] TCK-RTL PASS — inkX ltr=2029 rtl=2125
 [tck-linux] TCK-FONT PASS — serif+mono presentes (typeface = evidencia visual)
 [tck-linux] TCK-I18N PASS — locale=en-US num="1,234,567.891" dir=ltr
 [tck-linux] TCK-IME PASS — texto="tckhola"
 [tck-linux] TCK-SCROLL PASS — max fila 5→29
-[tck-linux] TCK-MEM INFO — VmRSS before=140268KB after=140628KB delta=360KB
+[tck-linux] TCK-MEM INFO — VmRSS before=139556KB after=140128KB delta=572KB
 [tck-linux] TCK-MEM PASS — delta<150MB
 [tck-linux] TCK-GEOM PASS — w 420→560
 [tck-linux] TCK-LIFECYCLE PASS — re-init tras kill
 [tck-linux] TCK-STATE PASS — stack + app-state restaurados
+[tck-linux] TCK-EV-LONGPRESS PASS — lp:110,35 · press:0 (el long-press no es press)
+[tck-linux] TCK-EV-PRESS-AFTER-LP PASS — press:1 (un tap normal vuelve a ser press)
+[tck-linux] TCK-EV-PAN PASS — pan:start>end n=19 dx=160 dy=10
+[tck-linux] TCK-EV-SUBMIT PASS — submit:hola
+[tck-linux] TCK-EV-SHORTCUT-EDITING PASS — sc:ctrl+k n=1
+[tck-linux] TCK-EV-KEYBOARD-PASSWORD PASS — tinta normal=6 clave=1 (mismo texto, render distinto)
+[tck-linux] TCK-EV-KEY-DOM PASS — key:Enter key:ArrowLeft key:A+shift key:Backspace
+[tck-linux] TCK-EV-SHORTCUT PASS — sc:ctrl+k n=2
+[tck-linux] TCK-EV-SHORTCUT-EXACT PASS — sc:ctrl+k n=2

@@ -24,7 +24,7 @@ Versiones vigentes, tomadas de la fuente (`src/`). Todo cambio exige ADR + bump.
 | Módulos nativos ABI | `NATIVE_ABI_VERSION` | 7 | `src/native/manifest.ts` | ADR-0113 (CESM `cas`/`wait`/`notify`/`buffer`/struct) |
 | Estado de navegación | `NAV_STATE_VERSION` | 1 | `src/router/types.ts` | ADR-0012 |
 | Snapshot de estado app | `STATE_SNAPSHOT_VERSION` | 1 | `src/app/state.ts` | Restauración de proceso |
-| Envelope de eventos | `EVENT_CONTRACT_VERSION` | 4 | `src/events.ts` | ADR-0159 (`pointer`/`key` desktop) |
+| Envelope de eventos | `EVENT_CONTRACT_VERSION` | 5 | `src/events.ts` | ADR-0159 (`pointer`/`key` desktop) |
 | Vocabulario semántico | `SEMANTICS_VERSION` | 3 | `src/ir/semantics.ts` | ADR-0152 (expanded/invalid/required/valueMin-Max-Now-Text/actions/mixed) |
 | Bytecode Hermes | `HBC` | 99 | hermesc pin `latest-v1`; runtime `hermes-android@260318099.0.2` | ADR-0016 |
 | Bridge host ABI | `BRIDGE_ABI_VERSION` | 1 | `src/backends/native/index.ts` | ADR-0158 |
@@ -146,7 +146,7 @@ Se conservan de v4.1 como principios fundacionales: honestidad técnica (toda ci
 - **Transiciones nav declarativas (nuevo en v5.8)**: `registerTransition` + descriptor `TransitionDef` DOM-free resuelto a datos en `TransitionSpec` — web los anima por WAAPI, Android por `ViewPropertyAnimator` y Linux por frame-clock; el `def` viaja por el carril binario como `str32` JSON → **DL_ABI_VERSION 10 → 11** (ADR-0165).
 - **iOS**: especificado (ADR-0010 define la superficie Obj-C++/Swift); spike planificado vía CI macOS (`macos-15`, simulador) — sin hardware propio; va después de Linux.
 - **Desktop**: D1 (Tauri + backend DOM) es el siguiente target confirmado; D2 (QuickJS-ng + Skia + vistas del SO) es futuro.
-- **Motores**: QuickJS-ng 0.17.0 (pin vendored `60984dc`, BC 28 — ADR-0156) y Hermes (pin `hermes-android@260318099.0.2`, HBC 99) con paridad completa (<!-- docgen:parity-runs -->82/82<!-- /docgen:parity-runs --> lanes).
+- **Motores**: QuickJS-ng 0.17.0 (pin vendored `60984dc`, BC 28 — ADR-0156) y Hermes (pin `hermes-android@260318099.0.2`, HBC 99) con paridad completa (<!-- docgen:parity-runs -->84/84<!-- /docgen:parity-runs --> lanes).
 
 ## 2. Modelo de arquitectura por planos
 
@@ -184,7 +184,7 @@ block
 | --- | --- | --- | --- |
 | 0 | Vocabulario IR | `src/ir/schema.ts`, `src/ir/ui.ts`, `src/ir/semantics.ts` | Implementado (IR <!-- docgen:ir -->10<!-- /docgen:ir -->) |
 | 1 | Runtime reactivo | `src/signals` (signals/computed/effect/batch) | Implementado, paridad verificada |
-| 2 | Motor JS | adapters QuickJS-ng/Hermes, lowering ES5, HBC <!-- docgen:hbc -->99<!-- /docgen:hbc --> | Implementado, paridad <!-- docgen:parity-runs -->82/82<!-- /docgen:parity-runs --> |
+| 2 | Motor JS | adapters QuickJS-ng/Hermes, lowering ES5, HBC <!-- docgen:hbc -->99<!-- /docgen:hbc --> | Implementado, paridad <!-- docgen:parity-runs -->84/84<!-- /docgen:parity-runs --> |
 | 3 | Bridge | `src/reconciler/`, `src/transport/`, `src/events.ts`, `src/native/` | Implementado (DL ABI <!-- docgen:dl-abi -->11<!-- /docgen:dl-abi -->) |
 | 4 | Backends | `src/backends/web`, `src/backends/native` + `targets/<p>` (android implementado) | Implementado (web, Android) |
 | 5 | Layout | Yoga 3.2.1 vendored, `native/layout-oracle/`, corpus L1 + oráculo Chromium | Implementado, corpus 31/31 |
@@ -392,7 +392,7 @@ Cada entrada del wire es tipada (tag 3 = bool). Una clave sin mapeo en un backen
 
 **Deuda declarada**: focus traps (contención de foco en diálogos/overlays) quedan diferidos — la restauración declarativa de foco ya está implementada (ADR-0149, §3.3/§11.3); el vocabulario crece por bump de `SEMANTICS_VERSION`.
 
-### 4.4 Eventos universales — Implementado (EVENT_CONTRACT_VERSION 4)
+### 4.4 Eventos universales — Implementado (EVENT_CONTRACT_VERSION <!-- docgen:event-contract -->5<!-- /docgen:event-contract -->)
 
 Vocabulario de intención (`@press`, `@input`, `@change`, `@scroll`, `@select`, `@focus`, `@blur`, `@composition`, `@action`, `@hover`, `@contextMenu`, `@pointer`, `@key`, `@longPress`, `@pan`, `@submit`, `@shortcut`), nunca eventos de plataforma. `@action` (ADR-0152) es la invocación de una acción a11y declarada — TalkBack `performAccessibilityAction` en Android (payload `{action:id}`; cae a `press` si no hay handler), CustomEvent `elur:action` programático en web. `@pointer`/`@key` (ADR-0159) cubren la entrada desktop — puntero enter/leave/move con `{phase,x,y}` y tecla física con `{key,ctrl?,alt?,shift?,meta?}`; `@contextMenu` gana payload de coordenadas. Todo evento llega al handler como **envelope uniforme** — la única forma que la app ve:
 

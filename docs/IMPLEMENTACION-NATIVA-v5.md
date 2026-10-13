@@ -106,7 +106,7 @@ libera al cerrar la sesión. Verificado en device con `@elurjs/kv`
 ## 7. Eventos y épocas de sesión
 
 Envelope uniforme `EventEnvelope` (`v`/`event`/`origin`/`ts`/`data`)
-— origin `"user"|"program"` honesto (V14). EVENT_CONTRACT_VERSION 4
+— origin `"user"|"program"` honesto (V14). EVENT_CONTRACT_VERSION 4 <!-- docgen:skip -->
 (ADR-0159: `pointer`/`contextMenu`/`key`/`hover` desktop + payload de `contextMenu`). Sesiones con `sessionId` por handshake; respuestas tardías
 post-close se descartan (counters `droppedAfterClose`); lifecycle del
 host embebido: init→active→suspended→closed + reinit limpio (TCK
@@ -284,7 +284,7 @@ Segundo host nativo (primera falsación de `ElurBridge` fuera de
 Android): `targets/linux/` — QuickJS-ng embebido en el hilo GTK
 (modelo single-thread ADR-0158), aplicador DisplayOp→widgets GTK4,
 árbol Yoga espejo de `native/yoga`, medida Pango con wrap (port de
-`StaticLayout`), EVENT_CONTRACT 4 con pointer/contextmenu/key/hover
+`StaticLayout`), EVENT_CONTRACT 4 con pointer/contextmenu/key/hover <!-- docgen:skip -->
 (ADR-0159), módulos ABI v7 con `callCommand`/`cancelCommand` (port de
 `ModuleRegistry.kt`: ctl reservado con epoch/sessionId, suscripciones
 gated, `permission.request` estándar — en Linux aproximación

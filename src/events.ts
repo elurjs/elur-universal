@@ -9,7 +9,7 @@
 // DOM-free: este módulo es puro — corre en QuickJS/Hermes.
 
 /** Versión del contrato de eventos — bump si cambia la forma. */
-export const EVENT_CONTRACT_VERSION = 4; // ADR-0159: `pointer`/`key` + payload de `contextMenu`
+export const EVENT_CONTRACT_VERSION = 5; // ADR-0179: payloads de hover/longPress/pan/submit/shortcut
 
 /** Origen declarado del evento (V14): gesto/IME real vs. aplicación
  *  programática. Los backends lo rellenan honestamente — un setText
@@ -59,6 +59,27 @@ export interface EventDataMap {
     /** ADR-0159 — tecla física, vocabulario DOM `KeyboardEvent.key`
      *  ("Enter", "Escape", "a", "F5") — el host traduce su keycode. */
     key: { key: string; ctrl?: boolean; alt?: boolean; shift?: boolean; meta?: boolean };
+    /** ADR-0179 — el puntero entra en el nodo (mouse/trackpad/lápiz).
+     *  Solo la entrada: salida y movimiento viajan por `pointer`. */
+    hover: Record<string, never>;
+    /** ADR-0179 — pulsación mantenida sobre el nodo (umbral del SO:
+     *  ViewConfiguration en Android, gesto long-press de GTK; web 500 ms
+     *  sin desplazarse más de 8 px). `x/y` lógicas relativas al nodo. Un
+     *  long-press consumido no produce además `press`. */
+    longPress: { x: number; y: number };
+    /** ADR-0179 — arrastre continuo: `start` al superar el umbral de
+     *  desplazamiento del SO (web 8 px), `move` por muestra, `end` al
+     *  soltar, `cancel` si el SO retira el gesto. `x/y` = posición actual
+     *  relativa al nodo; `dx/dy` = desplazamiento acumulado desde el
+     *  inicio del gesto (lógicas). Un pan iniciado no produce `press`. */
+    pan: { phase: "start" | "move" | "end" | "cancel"; x: number; y: number; dx: number; dy: number };
+    /** ADR-0179 — acción principal de un `text-input`: Enter físico o la
+     *  acción del IME (la etiqueta la elige `enterkey`). Nunca durante
+     *  composición IME. `text` = valor vigente del campo. */
+    submit: { text: string };
+    /** ADR-0179 — combo de la prop `shortcut` pulsado (ámbito ventana,
+     *  src/ir/shortcut.ts). `combo` en forma canónica ("ctrl+s"). */
+    shortcut: { combo: string };
 }
 
 export type EventName = keyof EventDataMap;

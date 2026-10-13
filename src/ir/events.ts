@@ -1,6 +1,7 @@
-// Vocabulario universal de eventos — §3.3 · CONTRATO CONGELADO v3
-// (v3, ADR-0159: +`pointer` + `key` — entrada desktop; `contextMenu`
-// gana payload {x,y}).
+// Vocabulario universal de eventos — §3.3 · CONTRATO CONGELADO v5
+// (v4, ADR-0159: +`pointer` + `key` — entrada desktop; `contextMenu`
+// gana payload {x,y}; v5, ADR-0179: payload de hover/longPress/pan/
+// submit/shortcut — src/events.ts EventDataMap).
 // Nombres de intención, no de plataforma; cada backend mapea al nativo.
 // Añadir un evento requiere ADR (afecta a todos los backends).
 

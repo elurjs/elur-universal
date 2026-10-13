@@ -824,6 +824,12 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         web: "exact", android: "exact",
         note: "ADR-0150: web position:sticky+top; android translationY por tick de scroll en ElurScrollView con clamp al padre (containing block)",
     },
+    // ADR-0179: combo del evento `shortcut` ("Mod+S") — el reconciler lo
+    // normaliza al payload del attach; nunca viaja como update-props.
+    "shortcut": {
+        web: "exact", android: "exact",
+        note: "ADR-0179: forma canónica ctrl+alt+shift+meta+tecla (src/ir/shortcut.ts); solo valor estático",
+    },
 };
 
 /**
@@ -833,30 +839,31 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
  */
 export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     press: { web: "exact", android: "exact" },
+    // ADR-0179: umbral del SO (Android ViewConfiguration; web 500 ms /
+    // 8 px); un long-press consumido no produce press.
     longPress: {
-        web: "no", android: "no",
-        note: "vocabulario declarado; ningún backend lo despacha aún",
+        web: "exact", android: "exact",
+        note: "ADR-0179: {x,y}; también en filas template de lista nativa (android)",
     },
     hover: {
-        web: "exact", android: "no",
-        note: "android: sin puntero",
-        divergence: { class: "normativa", adr: "doc:v4.1 §6.2.2" },
+        web: "exact", android: "exact",
+        note: "ADR-0179: solo la entrada; android: OnHoverListener (mouse/lápiz)",
     },
     focus: { web: "exact", android: "exact" },
     blur: { web: "exact", android: "exact" },
     contextMenu: {
-        web: "exact", android: "no",
-        note: "ADR-0159: payload {x,y}; android: long-press contextual pendiente",
-        divergence: { class: "aproximacion", adr: "ADR-0159" },
+        web: "exact", android: "exact",
+        note: "ADR-0159: payload {x,y}; android: context click (botón secundario/lápiz)",
     },
+    // ADR-0179: prop `shortcut` normalizada por el reconciler; ámbito
+    // ventana, gana el último adjuntado.
     shortcut: {
-        web: "no", android: "no",
-        note: "declarado; requiere key-combo handling no implementado",
+        web: "exact", android: "exact",
+        note: "ADR-0179: {combo}; android: Activity.dispatchKeyEvent (teclado físico)",
     },
     pan: {
-        web: "approx", android: "no",
-        note: "web: pointerdown simplificado (sin tracking del gesto)",
-        divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.1" },
+        web: "exact", android: "exact",
+        note: "ADR-0179: {phase,x,y,dx,dy}; un pan iniciado no produce press",
     },
     scroll: { web: "exact", android: "exact" },
     input: { web: "exact", android: "exact" },
@@ -866,26 +873,25 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     },
     change: { web: "exact", android: "exact" },
     select: { web: "exact", android: "exact" },
+    // ADR-0179: acción principal de un text-input — Enter físico o la
+    // acción del IME; nunca durante composición.
     submit: {
-        web: "approx", android: "no",
-        note: "web: evento DOM real pero sin form-semantics del IR",
-        divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.1" },
+        web: "exact", android: "exact",
+        note: "ADR-0179: {text}; android: OnEditorActionListener; web: Enter en <input>",
     },
     // ADR-0152: invocación de acción a11y — Android la dispara desde
     // performAccessibilityAction; web despacha el CustomEvent
     // `elur:action` (invocación programática, sin SR nativo).
     action: { web: "exact", android: "exact" },
-    // ADR-0159 — entrada desktop. Android: se emitirán si el SO los
-    // entrega (mouse en tablets/chromebooks) — sin dispatch aún.
+    // ADR-0159 — entrada desktop; ADR-0179 la despacha también Android
+    // cuando el SO la entrega (mouse/lápiz/teclado físico).
     pointer: {
-        web: "exact", android: "no",
-        note: "web: pointerenter/leave/move → {phase,x,y}",
-        divergence: { class: "normativa", adr: "ADR-0159" },
+        web: "exact", android: "exact",
+        note: "web: pointerenter/leave/move; android: hover enter/move/exit → {phase,x,y}",
     },
     key: {
-        web: "exact", android: "no",
-        note: "web: keydown → {key,ctrl,alt,shift,meta}; android: hw keyboard pendiente",
-        divergence: { class: "normativa", adr: "ADR-0159" },
+        web: "exact", android: "exact",
+        note: "{key,ctrl,alt,shift,meta} en vocabulario KeyboardEvent.key; android: teclado físico con foco",
     },
 };
 

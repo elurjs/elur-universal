@@ -525,6 +525,34 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
                     host.scheduleFrame()
                 }
             }
+            // ADR-0179: long-press en filas template (seleccionar un item es el caso típico).
+            // El touch-down da las coordenadas; true consume el gesto (el UP no es press).
+            "longPress" -> {
+                val down = floatArrayOf(Float.NaN, Float.NaN)
+                view.setOnTouchListener { _, e ->
+                    if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                        down[0] = e.x
+                        down[1] = e.y
+                    }
+                    false
+                }
+                view.setOnLongClickListener {
+                    if (guard[0]) return@setOnLongClickListener false
+                    val d = view.resources.displayMetrics.density
+                    val x = (if (down[0].isNaN()) view.width / 2f else down[0]) / d
+                    val y = (if (down[1].isNaN()) view.height / 2f else down[1]) / d
+                    host.dispatchRowEvent(
+                            ev.handler,
+                            "longPress",
+                            "{\"key\":${JSONObject.quote(keyRef[0])},\"x\":$x,\"y\":$y}",
+                            ev.continuous,
+                            keyRef[0],
+                            "user"
+                    )
+                    host.scheduleFrame()
+                    true
+                }
+            }
             "change" ->
                     (view as? android.widget.Switch)?.setOnCheckedChangeListener { _, c ->
                         if (guard[0]) return@setOnCheckedChangeListener

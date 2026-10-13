@@ -26,7 +26,7 @@ flowchart LR
 - **Deep linking emergente**: una tabla con paths URL da App Links/Universal Links 1:1 sin configuración extra; en web las rutas son URLs.
 - **Sincronización del historial del browser** (`WebHistoryAdapter`, Contrato A): `popstate` → intents del router — cada entry lleva `elurIdx` monotónico + `entryId` en `history.state`; el pop navega al **destino real** (delta de índices → `goto`, cubre forward y `go(n)`), no un pop ciego. Un guard que veta → `revert()` hace `history.go(-delta)` preservando el state (pushState lo perdería). Modo hydrate: commits → `replaceState` (el browser ya está en la URL); scroll restoration via `history.state`. El ejecutor web (`WebNavExecutor`) degrada `nav-*` a View Transitions cuando están disponibles.
 
-Paridad histórica: router-core con paridad total en V8/QuickJS-ng/Hermes (283 tests + 7.818 assertions de estrés en la Fase 0; los lanes actuales cubren router en la suite <!-- docgen:parity-runs -->82/82<!-- /docgen:parity-runs -->).
+Paridad histórica: router-core con paridad total en V8/QuickJS-ng/Hermes (283 tests + 7.818 assertions de estrés en la Fase 0; los lanes actuales cubren router en la suite <!-- docgen:parity-runs -->84/84<!-- /docgen:parity-runs -->).
 
 ### 11.2 Back predictivo y gestos de sistema — Implementado, verificado en device
 
@@ -65,7 +65,7 @@ Decisión registrada: **no hay segundo runtime Hermes para worklets** — los mi
 
 ### 12.3 Paridad de motores — Verificado
 
-`bun run test:parity` corre los mismos tests en QuickJS-ng real y Hermes: **<!-- docgen:parity-runs -->82/82<!-- /docgen:parity-runs --> runs, 0 fail** (<!-- docgen:parity-lanes -->41<!-- /docgen:parity-lanes --> archivos × 2 motores), incluyendo wire-corpus byte-exacto 24/24, eventos v3, codec binario 23 asserts, módulos, router, reconciler, estado y texto.
+`bun run test:parity` corre los mismos tests en QuickJS-ng real y Hermes: **<!-- docgen:parity-runs -->84/84<!-- /docgen:parity-runs --> runs, 0 fail** (<!-- docgen:parity-lanes -->42<!-- /docgen:parity-lanes --> archivos × 2 motores), incluyendo wire-corpus byte-exacto 24/24, eventos v3, codec binario 23 asserts, módulos, router, reconciler, estado y texto.
 
 La divergencia dev/prod (QuickJS dev vs Hermes prod) se mantiene en CI obligatoria por PR — la suite corre en ambos.
 

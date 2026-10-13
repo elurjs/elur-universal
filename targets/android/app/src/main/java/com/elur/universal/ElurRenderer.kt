@@ -181,6 +181,235 @@ class ElurRenderer(
     private val scrollHandlers = mutableMapOf<Int, String>()
     private val scrollSettle = mutableMapOf<Int, Runnable>()
 
+    /** ADR-0179: gestos y puntero por nodo (un View admite un solo touch/hover listener). */
+    private val gestures = mutableMapOf<Int, NodeGestures>()
+    /** ADR-0159/0179: canal `key` por nodo enfocable. */
+    private val keyChannels = mutableMapOf<Int, InputChannel>()
+    /** ADR-0179: atajos de ámbito ventana en orden de attach — gana el último vivo. */
+    private data class Hotkey(val id: Int, val combo: String, val ch: InputChannel)
+    private val hotkeys = mutableListOf<Hotkey>()
+
+    /**
+     * ADR-0179 — longPress, pan, hover, pointer y contextMenu de un nodo. Posee el OnTouchListener
+     * y el OnHoverListener del View y reparte a los canales attachados. La última posición conocida
+     * del puntero (touch-down o hover) da las coordenadas de longPress/contextMenu, cuyos listeners
+     * del SO no las traen; sin ninguna (teclado/TalkBack) se usa el centro del nodo. Umbrales del
+     * SO: ViewConfiguration (long-press timeout, touch slop).
+     */
+    private inner class NodeGestures(val id: Int, val view: View) {
+        var longPress: InputChannel? = null
+        var pan: InputChannel? = null
+        var hover: InputChannel? = null
+        var pointer: InputChannel? = null
+        var contextMenu: InputChannel? = null
+        private val density = view.resources.displayMetrics.density
+        private val slop =
+                android.view.ViewConfiguration.get(view.context).scaledTouchSlop.toDouble()
+        private var lastX = Float.NaN
+        private var lastY = Float.NaN
+        private var downX = 0f
+        private var downY = 0f
+        private var panPointer = -1
+        private var panning = false
+
+        fun isEmpty() =
+                longPress == null &&
+                        pan == null &&
+                        hover == null &&
+                        pointer == null &&
+                        contextMenu == null
+
+        fun install() {
+            view.setOnTouchListener { v, ev -> onTouch(v, ev) }
+            view.setOnHoverListener { _, ev -> onHover(ev) }
+            if (longPress != null) {
+                // true consume el gesto: el UP posterior no produce click (press).
+                view.setOnLongClickListener {
+                    emitAt(longPress, "longPress")
+                    true
+                }
+            } else {
+                view.setOnLongClickListener(null)
+                view.isLongClickable = false
+            }
+            if (contextMenu != null) {
+                // Click secundario de mouse o botón del lápiz (API 23+).
+                view.setOnContextClickListener {
+                    emitAt(contextMenu, "contextMenu")
+                    true
+                }
+            } else {
+                view.setOnContextClickListener(null)
+                view.isContextClickable = false
+            }
+        }
+
+        fun uninstall() {
+            view.setOnTouchListener(null)
+            view.setOnHoverListener(null)
+            view.setOnLongClickListener(null)
+            view.isLongClickable = false
+            view.setOnContextClickListener(null)
+            view.isContextClickable = false
+        }
+
+        private fun lg(px: Float) = px / density
+
+        private fun emitAt(ch: InputChannel?, event: String) {
+            ch ?: return
+            val x = if (lastX.isNaN()) view.width / 2f else lastX
+            val y = if (lastY.isNaN()) view.height / 2f else lastY
+            callEventHandler(
+                    ch.handler,
+                    event,
+                    "user",
+                    "{\"x\":${lg(x)},\"y\":${lg(y)}}",
+                    false,
+                    ch.payload,
+                    "node:$id"
+            )
+            scheduleFrameCallback()
+        }
+
+        // start/end/cancel discretos (no pueden perderse); move coalescido por frame si el
+        // binding es continuous — el runnable coalescido precede al discreto siguiente.
+        private fun emitPan(phase: String, x: Float, y: Float) {
+            val ch = pan ?: return
+            callEventHandler(
+                    ch.handler,
+                    "pan",
+                    "user",
+                    "{\"phase\":\"$phase\",\"x\":${lg(x)},\"y\":${lg(y)}," +
+                            "\"dx\":${lg(x - downX)},\"dy\":${lg(y - downY)}}",
+                    ch.continuous && phase == "move",
+                    ch.payload,
+                    "pan:$id"
+            )
+            scheduleFrameCallback()
+        }
+
+        private fun onTouch(v: View, ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.x
+                    downY = ev.y
+                    lastX = ev.x
+                    lastY = ev.y
+                    panning = false
+                    panPointer = ev.getPointerId(0)
+                    if (pan != null) {
+                        // Paridad web `touch-action:none`: el pan del nodo no cede al scroll
+                        // ancestro.
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        // Sin click/long-click que consuman el DOWN no llegarían los MOVE.
+                        return !v.isClickable && !v.isLongClickable
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (pan == null) return false
+                    val i = ev.findPointerIndex(panPointer)
+                    if (i < 0) return false
+                    val x = ev.getX(i)
+                    val y = ev.getY(i)
+                    lastX = x
+                    lastY = y
+                    if (!panning) {
+                        if (Math.hypot((x - downX).toDouble(), (y - downY).toDouble()) <= slop) {
+                            return false
+                        }
+                        // Un pan iniciado no es press ni longPress.
+                        panning = true
+                        v.cancelLongPress()
+                        v.isPressed = false
+                        emitPan("start", x, y)
+                    } else emitPan("move", x, y)
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                        if (panning) {
+                            panning = false
+                            emitPan(
+                                    if (ev.actionMasked == MotionEvent.ACTION_UP) "end"
+                                    else "cancel",
+                                    ev.x,
+                                    ev.y
+                            )
+                            return true
+                        }
+            }
+            return false
+        }
+
+        // No consume: el estado hovered nativo (stateStyle, tooltips) sigue funcionando.
+        private fun onHover(ev: MotionEvent): Boolean {
+            lastX = ev.x
+            lastY = ev.y
+            val phase =
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_HOVER_ENTER -> "enter"
+                        MotionEvent.ACTION_HOVER_MOVE -> "move"
+                        MotionEvent.ACTION_HOVER_EXIT -> "leave"
+                        else -> return false
+                    }
+            val h = hover
+            if (phase == "enter" && h != null) {
+                callEventHandler(h.handler, "hover", "user", "{}", false, h.payload, "node:$id")
+            }
+            pointer?.let {
+                callEventHandler(
+                        it.handler,
+                        "pointer",
+                        "user",
+                        "{\"phase\":\"$phase\",\"x\":${lg(ev.x)},\"y\":${lg(ev.y)}}",
+                        it.continuous && phase == "move",
+                        it.payload,
+                        "pointer:$id"
+                )
+            }
+            if (h != null || pointer != null) scheduleFrameCallback()
+            return false
+        }
+    }
+
+    /**
+     * ADR-0179 — atajos de ámbito ventana. La Activity entrega cada tecla antes que el foco: si el
+     * combo canónico coincide con un `shortcut` de un nodo vivo (gana el último adjuntado) se
+     * consume y se despacha con el payload del attach ({combo}).
+     */
+    fun onHotkey(ev: android.view.KeyEvent, focus: View?): Boolean {
+        if (hotkeys.isEmpty() ||
+                        ev.action != android.view.KeyEvent.ACTION_DOWN ||
+                        ev.repeatCount > 0
+        )
+                return false
+        val name = domKeyName(ev) ?: return false
+        val combo =
+                comboOfKey(
+                        name,
+                        ev.isCtrlPressed,
+                        ev.isAltPressed,
+                        ev.isShiftPressed,
+                        ev.isMetaPressed
+                )
+        if (focus is EditText && !firesWhileEditing(combo)) return false
+        for (i in hotkeys.indices.reversed()) {
+            val h = hotkeys[i]
+            if (h.combo != combo || views[h.id]?.isAttachedToWindow != true) continue
+            callEventHandler(
+                    h.ch.handler,
+                    "shortcut",
+                    "user",
+                    "{}",
+                    false,
+                    h.ch.payload,
+                    "node:${h.id}"
+            )
+            scheduleFrameCallback()
+            return true
+        }
+        return false
+    }
+
     /**
      * Profundidad y stack de entries por shell — autoritativos desde ABI v3 (ADR-0032): cada op
      * nav-* lleva depth + ids ordenados post-commit, el host no deriva por deltas (derivaba en
@@ -4121,6 +4350,89 @@ class ElurRenderer(
                     )
                 }
             }
+            "longPress", "pan", "hover", "pointer", "contextMenu", "contextmenu" -> {
+                val view = views[id] ?: return
+                val g = gestures.getOrPut(id) { NodeGestures(id, view) }
+                val ch = InputChannel(handler, continuous, payload)
+                when (event) {
+                    "longPress" -> g.longPress = ch
+                    "pan" -> g.pan = ch
+                    "hover" -> g.hover = ch
+                    "pointer" -> g.pointer = ch
+                    else -> g.contextMenu = ch
+                }
+                g.install()
+            }
+            "key" -> {
+                val view = views[id] ?: return
+                keyChannels[id] = InputChannel(handler, continuous, payload)
+                // La tecla llega con el foco — el nodo lo reclama (paridad Linux). No consume:
+                // la navegación DPAD/Enter nativa sigue (paridad web, sin preventDefault).
+                view.isFocusable = true
+                view.setOnKeyListener { _, _, ev ->
+                    val ch = keyChannels[id]
+                    if (ch != null && ev.action == android.view.KeyEvent.ACTION_DOWN) {
+                        domKeyName(ev)?.let { name ->
+                            callEventHandler(
+                                    ch.handler,
+                                    "key",
+                                    "user",
+                                    keyEventJson(name, ev),
+                                    ch.continuous,
+                                    ch.payload,
+                                    "node:$id"
+                            )
+                            scheduleFrameCallback()
+                        }
+                    }
+                    false
+                }
+            }
+            "submit" -> {
+                // ADR-0179: acción del IME (la etiqueta la fija `enterkey`) o Enter físico.
+                // false = la acción nativa sigue (DONE cierra el teclado, NEXT avanza el foco).
+                val et = views[id] as? EditText ?: return
+                val ch = InputChannel(handler, continuous, payload)
+                et.setOnEditorActionListener { tv, actionId, ev ->
+                    val imeAction = actionId != android.view.inputmethod.EditorInfo.IME_NULL
+                    val enterDown =
+                            ev != null &&
+                                    ev.action == android.view.KeyEvent.ACTION_DOWN &&
+                                    (ev.keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
+                                            ev.keyCode ==
+                                                    android.view.KeyEvent.KEYCODE_NUMPAD_ENTER)
+                    val composing =
+                            (tv.text as? android.text.Spannable)?.let {
+                                android.view.inputmethod.BaseInputConnection.getComposingSpanStart(
+                                        it
+                                ) >= 0
+                            }
+                                    ?: false
+                    if ((imeAction || enterDown) && !composing) {
+                        callEventHandler(
+                                ch.handler,
+                                "submit",
+                                "user",
+                                "{\"text\":${JSONObject.quote(tv.text.toString())}}",
+                                ch.continuous,
+                                ch.payload,
+                                "node:$id"
+                        )
+                        scheduleFrameCallback()
+                    }
+                    false
+                }
+            }
+            "shortcut" -> {
+                // El reconciler deja el combo canónico en el payload (src/ir/shortcut.ts).
+                val combo =
+                        payload?.let {
+                            runCatching { JSONObject(it).optString("combo") }.getOrNull()
+                        }
+                if (combo.isNullOrEmpty()) return
+                hotkeys.removeAll { it.id == id }
+                hotkeys.add(Hotkey(id, combo, InputChannel(handler, continuous, payload)))
+            }
             else -> {
                 // ADR-0080 §13: evento de platform-view — el attach va
                 // a pvHandlers y el emit del factory lo despacha con la
@@ -4160,6 +4472,11 @@ class ElurRenderer(
         view.setOnFocusChangeListener(null)
         focusHandlers.remove(id)
         scrollHandlers.remove(id)
+        gestures.remove(id)?.uninstall()
+        keyChannels.remove(id)
+        view.setOnKeyListener(null)
+        (view as? EditText)?.setOnEditorActionListener(null)
+        hotkeys.removeAll { it.id == id }
         view.clearFocus()
         view.isPressed = false
         view.isSelected = false
@@ -4314,6 +4631,26 @@ class ElurRenderer(
                 // a un handler desconectado si solo se retira el mapa.
                 nativeLists[id]?.onScrollReport = null
             }
+            "longPress", "pan", "hover", "pointer", "contextMenu", "contextmenu" -> {
+                val g = gestures[id] ?: return
+                when (event) {
+                    "longPress" -> g.longPress = null
+                    "pan" -> g.pan = null
+                    "hover" -> g.hover = null
+                    "pointer" -> g.pointer = null
+                    else -> g.contextMenu = null
+                }
+                if (g.isEmpty()) {
+                    g.uninstall()
+                    gestures.remove(id)
+                } else g.install()
+            }
+            "key" -> {
+                keyChannels.remove(id)
+                views[id]?.setOnKeyListener(null)
+            }
+            "submit" -> (views[id] as? EditText)?.setOnEditorActionListener(null)
+            "shortcut" -> hotkeys.removeAll { it.id == id }
             // ADR-0087 §scroll — el detach del canal UI corre cuando el
             // nodo lista muere (deleteNode → remove de nativeLists).
             else -> {
@@ -4518,6 +4855,9 @@ class ElurRenderer(
         pvHandlers.keys.removeAll { it.startsWith("$id:") }
         focusHandlers.remove(id)
         scrollHandlers.remove(id)
+        gestures.remove(id)?.uninstall()
+        keyChannels.remove(id)
+        hotkeys.removeAll { it.id == id }
         scrollSettle.remove(id)?.let { mainHandler.removeCallbacks(it) }
         stickyThresholdPx.remove(id)
         textTransforms.remove(id)
@@ -4804,11 +5144,103 @@ private const val HOST_LAYOUT_SEQ_BASE = 1_000_000
 private const val A11Y_ACTION_BASE = 0x0E000000
 
 /**
- * Espejo host de `EVENT_CONTRACT_VERSION` (src/events.ts) — mismo bump (ADR-0159: `pointer`/`key`
- * desktop + payload {x,y} de contextMenu). Si difiere del lado JS, parseEnvelope descarta el evento
+ * Espejo host de `EVENT_CONTRACT_VERSION` (src/events.ts) — mismo bump (ADR-0179: payloads de
+ * hover/longPress/pan/submit/shortcut). Si difiere del lado JS, parseEnvelope descarta el evento
  * host→JS en silencio.
  */
-private const val EVENT_CONTRACT_VERSION_HOST = 4
+private const val EVENT_CONTRACT_VERSION_HOST = 5
+
+/**
+ * ADR-0159/0179 — tecla Android → vocabulario DOM `KeyboardEvent.key`. Imprimibles: el carácter con
+ * shift/capslock aplicados y sin ctrl/alt/meta (Ctrl+S → "s", igual que en web). null = tecla sin
+ * nombre DOM (no se emite).
+ */
+internal fun domKeyName(ev: android.view.KeyEvent): String? {
+    val k = ev.keyCode
+    namedKey(k)?.let {
+        return it
+    }
+    val strip =
+            android.view.KeyEvent.META_CTRL_MASK or
+                    android.view.KeyEvent.META_ALT_MASK or
+                    android.view.KeyEvent.META_META_MASK
+    val ch = ev.getUnicodeChar(ev.metaState and strip.inv())
+    if (ch == 0 || (ch and android.view.KeyCharacterMap.COMBINING_ACCENT) != 0) return null
+    return String(Character.toChars(ch))
+}
+
+/** Nombre DOM de las teclas no imprimibles (keycode Android). */
+internal fun namedKey(k: Int): String? {
+    if (k in android.view.KeyEvent.KEYCODE_F1..android.view.KeyEvent.KEYCODE_F12) {
+        return "F" + (k - android.view.KeyEvent.KEYCODE_F1 + 1)
+    }
+    return when (k) {
+        android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> "Enter"
+        android.view.KeyEvent.KEYCODE_ESCAPE -> "Escape"
+        android.view.KeyEvent.KEYCODE_DEL -> "Backspace"
+        android.view.KeyEvent.KEYCODE_FORWARD_DEL -> "Delete"
+        android.view.KeyEvent.KEYCODE_TAB -> "Tab"
+        android.view.KeyEvent.KEYCODE_SPACE -> " "
+        android.view.KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft"
+        android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> "ArrowRight"
+        android.view.KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp"
+        android.view.KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
+        android.view.KeyEvent.KEYCODE_MOVE_HOME -> "Home"
+        android.view.KeyEvent.KEYCODE_MOVE_END -> "End"
+        android.view.KeyEvent.KEYCODE_PAGE_UP -> "PageUp"
+        android.view.KeyEvent.KEYCODE_PAGE_DOWN -> "PageDown"
+        android.view.KeyEvent.KEYCODE_INSERT -> "Insert"
+        android.view.KeyEvent.KEYCODE_CAPS_LOCK -> "CapsLock"
+        android.view.KeyEvent.KEYCODE_SHIFT_LEFT, android.view.KeyEvent.KEYCODE_SHIFT_RIGHT ->
+                "Shift"
+        android.view.KeyEvent.KEYCODE_CTRL_LEFT, android.view.KeyEvent.KEYCODE_CTRL_RIGHT ->
+                "Control"
+        android.view.KeyEvent.KEYCODE_ALT_LEFT, android.view.KeyEvent.KEYCODE_ALT_RIGHT -> "Alt"
+        android.view.KeyEvent.KEYCODE_META_LEFT, android.view.KeyEvent.KEYCODE_META_RIGHT -> "Meta"
+        else -> null
+    }
+}
+
+/** Payload `key` (ADR-0159): {key, ctrl?, alt?, shift?, meta?}. */
+internal fun keyEventJson(name: String, ev: android.view.KeyEvent): String =
+        keyJson(name, ev.isCtrlPressed, ev.isAltPressed, ev.isShiftPressed, ev.isMetaPressed)
+
+internal fun keyJson(name: String, ctrl: Boolean, alt: Boolean, shift: Boolean, meta: Boolean) =
+        buildString {
+            append("{\"key\":").append(JSONObject.quote(name))
+            if (ctrl) append(",\"ctrl\":true")
+            if (alt) append(",\"alt\":true")
+            if (shift) append(",\"shift\":true")
+            if (meta) append(",\"meta\":true")
+            append('}')
+        }
+
+// Espejo de src/ir/shortcut.ts (ADR-0179): forma canónica `ctrl+alt+shift+meta+tecla`. El host
+// no parsea combos de autor — solo construye esta forma desde la tecla y compara strings.
+internal fun keyToken(key: String): String =
+        when (key) {
+            " " -> "space"
+            "+" -> "plus"
+            else -> key.lowercase(java.util.Locale.ROOT)
+        }
+
+internal fun comboOfKey(key: String, ctrl: Boolean, alt: Boolean, shift: Boolean, meta: Boolean) =
+        buildString {
+            if (ctrl) append("ctrl+")
+            if (alt) append("alt+")
+            if (shift) append("shift+")
+            if (meta) append("meta+")
+            append(keyToken(key))
+        }
+
+private val F_KEY = Regex("^f([1-9]|1\\d|2[0-4])$")
+
+internal fun firesWhileEditing(combo: String): Boolean {
+    val parts = combo.split("+")
+    if (parts.dropLast(1).any { it == "ctrl" || it == "alt" || it == "meta" }) return true
+    val key = parts.last()
+    return key == "escape" || F_KEY.matches(key)
+}
 
 /**
  * R4.7/§1.4 — target táctil mínimo 48dp (guía Android/WCAG). Compartido por el renderer (nodos con

@@ -27,6 +27,7 @@ import {
     type TransitionProps,
 } from "../../router/transitions";
 import { makeEnvelope, type EventDataMap, type EventName } from "../../events";
+import { comboOfKey, firesWhileEditing } from "../../ir/shortcut";
 import { createDisplayListBatcher } from "./batcher";
 import { applyStateStyles, injectBaseCss } from "./base-css";
 import {
@@ -131,12 +132,7 @@ export function renderIR(options: RenderOptions) {
             // DOM explícitamente antes de vaciar los índices.
             for (const [id, perNode] of listeners) {
                 const el = elementMap.get(id);
-                if (el) {
-                    for (const entry of perNode.values()) {
-                        el.removeEventListener(
-                            entry.domEvent, entry.fn as EventListener);
-                    }
-                }
+                if (el) for (const entry of perNode.values()) releaseListener(el, entry);
             }
             container.innerHTML = "";
             // ADR-0131: dispose no emite delete-node — las reglas de la
@@ -221,12 +217,7 @@ export function createWebApplier(
             // seguiría despachando tras el destroy.
             for (const [id, perNode] of listeners) {
                 const el = elementMap.get(id);
-                if (el) {
-                    for (const entry of perNode.values()) {
-                        el.removeEventListener(
-                            entry.domEvent, entry.fn as EventListener);
-                    }
-                }
+                if (el) for (const entry of perNode.values()) releaseListener(el, entry);
             }
             listeners.clear();
             elementMap.clear();
@@ -611,7 +602,6 @@ function mapEvent(event: string): string {
         input: "input",
         contextMenu: "contextmenu",
         select: "select",
-        pan: "pointerdown", // simplificado para la PoC
         key: "keydown",     // ADR-0159 — tecla física
         contextmenu: "contextmenu", // alias en minúsculas (ADR-0159)
         // ADR-0152: acción a11y — sin evento DOM nativo; CustomEvent
@@ -1032,7 +1022,180 @@ function renderSpans(
 /** Registro real de listeners por (nodo, evento universal) — R2.2/F13:
  *  detach-event y delete-node deben poder llamar removeEventListener con
  *  la función exacta; sin el registro el listener quedaba vivo. */
-export type ListenerRegistry = Map<number, Map<string, { domEvent: string; fn: (e?: unknown) => void }>>;
+export type ListenerEntry = {
+    domEvent: string;
+    fn: (e?: unknown) => void;
+    /** Eventos compuestos (gestos, atajos) — retira todo lo que instalaron. */
+    dispose?: () => void;
+};
+export type ListenerRegistry = Map<number, Map<string, ListenerEntry>>;
+
+/** Retirada única de un listener del registro — detach, delete-node y
+ *  reset-node pasan por aquí (antes divergían: delete-node dejaba vivas
+ *  las tres fases de `pointer`). */
+function releaseListener(el: HTMLElement, entry: ListenerEntry): void {
+    if (entry.dispose) entry.dispose();
+    else if (entry.domEvent === "composition") entry.fn();
+    else if (entry.domEvent === "pointer") {
+        el.removeEventListener("pointerenter", entry.fn);
+        el.removeEventListener("pointerleave", entry.fn);
+        el.removeEventListener("pointermove", entry.fn);
+    } else el.removeEventListener(entry.domEvent, entry.fn);
+}
+
+/** ADR-0179 — umbrales web de longPress/pan. Los hosts nativos usan los
+ *  del SO (ViewConfiguration en Android, gestos GTK en Linux). */
+export const LONG_PRESS_MS = 500;
+export const GESTURE_SLOP_PX = 8;
+
+type GestureGuard = { suppress: boolean };
+
+/** Un longPress disparado o un pan completado consumen el gesto: el
+ *  `click` que el navegador sintetiza al soltar no es un `press`. */
+function gestureGuard(el: HTMLElement): GestureGuard {
+    let g = (el as any).__elurGesture as GestureGuard | undefined;
+    if (g) return g;
+    const guard: GestureGuard = { suppress: false };
+    el.addEventListener("pointerdown", () => { guard.suppress = false; });
+    (el as any).__elurGesture = guard;
+    return guard;
+}
+
+function consumeSuppressedClick(el: HTMLElement): boolean {
+    const g = (el as any).__elurGesture as GestureGuard | undefined;
+    if (!g?.suppress) return false;
+    g.suppress = false;
+    return true;
+}
+
+function relPoint(el: HTMLElement, e: MouseEvent): { x: number; y: number } {
+    const r = el.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+
+function listen(el: EventTarget, pairs: Array<[string, (e: any) => void]>): () => void {
+    for (const [t, f] of pairs) el.addEventListener(t, f);
+    return () => { for (const [t, f] of pairs) el.removeEventListener(t, f); };
+}
+
+function attachLongPress(el: HTMLElement, emit: (d: { x: number; y: number }) => void): () => void {
+    const guard = gestureGuard(el);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let sx = 0, sy = 0;
+    const clear = () => {
+        if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+    };
+    const off = listen(el, [
+        ["pointerdown", (e: PointerEvent) => {
+            if (e.button !== 0) return;
+            clear();
+            sx = e.clientX; sy = e.clientY;
+            const at = relPoint(el, e);
+            timer = setTimeout(() => {
+                timer = undefined;
+                guard.suppress = true;
+                emit(at);
+            }, LONG_PRESS_MS);
+        }],
+        ["pointermove", (e: PointerEvent) => {
+            if (timer !== undefined &&
+                Math.hypot(e.clientX - sx, e.clientY - sy) > GESTURE_SLOP_PX) clear();
+        }],
+        ["pointerup", clear], ["pointercancel", clear], ["pointerleave", clear],
+    ]);
+    return () => { clear(); off(); };
+}
+
+type PanData = EventDataMap["pan"];
+
+function attachPan(el: HTMLElement, emit: (d: PanData) => void): () => void {
+    const guard = gestureGuard(el);
+    let g: { id: number; sx: number; sy: number; started: boolean } | null = null;
+    const data = (phase: PanData["phase"], e: PointerEvent): PanData =>
+        ({ phase, ...relPoint(el, e), dx: e.clientX - g!.sx, dy: e.clientY - g!.sy });
+    const finish = (phase: "end" | "cancel") => (e: PointerEvent) => {
+        if (!g || (e.pointerId ?? 0) !== g.id) return;
+        if (g.started) {
+            if (phase === "end") guard.suppress = true;
+            emit(data(phase, e));
+        }
+        g = null;
+    };
+    // Sin esto el navegador táctil se queda el gesto para hacer scroll.
+    const prevTouch = el.style.touchAction;
+    el.style.touchAction = "none";
+    const off = listen(el, [
+        ["pointerdown", (e: PointerEvent) => {
+            if (e.button !== 0) return;
+            g = { id: e.pointerId ?? 0, sx: e.clientX, sy: e.clientY, started: false };
+        }],
+        ["pointermove", (e: PointerEvent) => {
+            if (!g || (e.pointerId ?? 0) !== g.id) return;
+            if (!g.started) {
+                if (Math.hypot(e.clientX - g.sx, e.clientY - g.sy) <= GESTURE_SLOP_PX) return;
+                g.started = true;
+                try { el.setPointerCapture(g.id); } catch { /* sin captura */ }
+                emit(data("start", e));
+                return;
+            }
+            emit(data("move", e));
+        }],
+        ["pointerup", finish("end")], ["pointercancel", finish("cancel")],
+    ]);
+    return () => { off(); el.style.touchAction = prevTouch; };
+}
+
+function attachSubmit(el: HTMLElement, emit: (d: { text: string }) => void): () => void {
+    // Textarea: Enter es salto de línea, no acción principal.
+    if (!(el instanceof HTMLInputElement)) return () => { };
+    return listen(el, [["keydown", (e: KeyboardEvent) => {
+        if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+        emit({ text: el.value });
+    }]]);
+}
+
+type ShortcutBind = { combo: string; el: HTMLElement; fire: () => void };
+const shortcutStacks = new WeakMap<Document, ShortcutBind[]>();
+const NON_TEXT_INPUTS = new Set(["checkbox", "radio", "range", "button", "submit", "reset", "color", "file"]);
+
+function isEditing(a: Element | null): boolean {
+    if (!a) return false;
+    if (a instanceof HTMLInputElement) return !NON_TEXT_INPUTS.has(a.type);
+    return a.tagName === "TEXTAREA" || (a as HTMLElement).isContentEditable === true;
+}
+
+/** ADR-0179 — atajo de ámbito ventana: un keydown por documento, pila
+ *  de bindings; gana el último adjuntado cuyo nodo sigue en el DOM. */
+function attachShortcut(el: HTMLElement, combo: string, fire: () => void): () => void {
+    const doc = el.ownerDocument;
+    let stack = shortcutStacks.get(doc);
+    if (!stack) {
+        const s: ShortcutBind[] = [];
+        stack = s;
+        shortcutStacks.set(doc, s);
+        doc.addEventListener("keydown", (e) => {
+            if (e.repeat || e.isComposing) return;
+            const c = comboOfKey({
+                key: e.key, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey,
+            });
+            if (isEditing(doc.activeElement) && !firesWhileEditing(c)) return;
+            for (let i = s.length - 1; i >= 0; i--) {
+                if (s[i].combo === c && s[i].el.isConnected) {
+                    e.preventDefault();
+                    s[i].fire();
+                    return;
+                }
+            }
+        });
+    }
+    const bind: ShortcutBind = { combo, el, fire };
+    stack.push(bind);
+    const s = stack;
+    return () => {
+        const i = s.indexOf(bind);
+        if (i >= 0) s.splice(i, 1);
+    };
+}
 
 /** Contexto del aplicador DOM único (V09): mount e hidratación corren el
  *  MISMO switch — `adopt` decide create-vs-adopt en create-node (la
@@ -1498,9 +1661,7 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
             // el registry no puede crecer con nodos muertos (F01/F13).
             const nodeListeners = listeners?.get(op.id);
             if (el && nodeListeners) {
-                for (const [, entry] of nodeListeners) {
-                    el.removeEventListener(entry.domEvent, entry.fn);
-                }
+                for (const [, entry] of nodeListeners) releaseListener(el, entry);
             }
             listeners?.delete(op.id);
             applyStateStyles(el?.ownerDocument ?? container.ownerDocument, op.id, null);
@@ -1623,6 +1784,35 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                         perNode.set(op.event, { domEvent: "pointer", fn: emit });
                         break;
                     }
+                    // ADR-0179: eventos compuestos — cada uno instala sus
+                    // listeners y devuelve el dispose que el registro usa
+                    // en detach/delete/reset.
+                    if (op.event === "longPress" || op.event === "pan" ||
+                        op.event === "submit" || op.event === "shortcut") {
+                        const extra = op.payload !== undefined
+                            ? JSON.parse(op.payload) as Record<string, unknown>
+                            : {};
+                        const ev = op.event as EventName;
+                        const emit = (d: object) => handler(makeEnvelope(
+                            ev, "user", { ...d, ...extra } as EventDataMap[EventName], Date.now(),
+                        ));
+                        const prev = listeners?.get(op.id)?.get(op.event);
+                        if (prev) releaseListener(el, prev);
+                        const dispose =
+                            op.event === "longPress" ? attachLongPress(el, emit) :
+                                op.event === "pan" ? attachPan(el, emit) :
+                                    op.event === "submit" ? attachSubmit(el, emit) :
+                                        typeof extra.combo === "string"
+                                            ? attachShortcut(el, extra.combo, () => emit({}))
+                                            : () => { };
+                        let perNode = listeners?.get(op.id);
+                        if (!perNode) {
+                            perNode = new Map();
+                            listeners?.set(op.id, perNode);
+                        }
+                        perNode.set(op.event, { domEvent: op.event, fn: () => { }, dispose });
+                        break;
+                    }
                     const domEvent = mapEvent(op.event);
                     // Idempotente: re-attach del mismo (nodo,evento)
                     // reemplaza el listener anterior, nunca acumula.
@@ -1644,6 +1834,12 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                         ? JSON.parse(op.payload) as Record<string, unknown>
                         : undefined;
                     const fn = (e?: unknown) => {
+                        // ADR-0179: el click que cierra un longPress o un
+                        // pan no es un press (ni navega si es <a>).
+                        if (op.event === "press" && consumeSuppressedClick(el)) {
+                            (e as Event | undefined)?.preventDefault();
+                            return;
+                        }
                         // Enlace real (<a href>) del mismo origen: un clic plano
                         // lo resuelve el router — sin esto el navegador recargaría
                         // el documento. Ctrl/Meta/Shift/Alt, target externo u
@@ -1685,20 +1881,10 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
         case "detach-event": {
             const el = elementMap.get(op.id);
             const entry = listeners?.get(op.id)?.get(op.event);
-            if (el && entry) {
-                if (entry.domEvent === "composition") {
-                    // ADR-0109: marker — desregistra el handler de app;
-                    // los hooks composition* quedan (guardan el deferral).
-                    entry.fn();
-                } else if (entry.domEvent === "pointer") {
-                    // ADR-0159: marker compartido — quita las tres fases.
-                    el.removeEventListener("pointerenter", entry.fn);
-                    el.removeEventListener("pointerleave", entry.fn);
-                    el.removeEventListener("pointermove", entry.fn);
-                } else {
-                    el.removeEventListener(entry.domEvent, entry.fn);
-                }
-            }
+            // ADR-0109: composition desregistra solo el handler de app (los
+            // hooks composition* guardan el deferral); ADR-0159: pointer
+            // quita sus tres fases; ADR-0179: gestos/atajos su dispose.
+            if (el && entry) releaseListener(el, entry);
             listeners?.get(op.id)?.delete(op.event);
             if (el) {
                 el.removeAttribute(`data-elur-event-${op.event}`);
@@ -1717,13 +1903,7 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
             const perNode = listeners?.get(op.id);
             if (perNode) {
                 for (const [ev, entry] of perNode) {
-                    if (entry.domEvent === "pointer") {
-                        el.removeEventListener("pointerenter", entry.fn);
-                        el.removeEventListener("pointerleave", entry.fn);
-                        el.removeEventListener("pointermove", entry.fn);
-                    } else if (entry.domEvent !== "composition") {
-                        el.removeEventListener(entry.domEvent, entry.fn);
-                    }
+                    releaseListener(el, entry);
                     el.removeAttribute(`data-elur-event-${ev}`);
                     el.removeAttribute(`data-elur-on-${ev}`);
                 }
