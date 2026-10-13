@@ -168,7 +168,7 @@ binario solo a llamadas binarias). IEEE-754 completo sin DataView
   corpus `tests/layout/corpus/` y compara rects (±0.5pt).
   **19/19 verde.**
 
-## 12. Semántica como ops (ADR-0108, DL_ABI 9)
+## 12. Semántica como ops (ADR-0108, DL_ABI 9) <!-- docgen:skip -->
 
 - Op dedicada `update-semantics` (opcode 24): entradas tipadas
   str16+tag(0=f64,1=str16,2=null,3=bool). El reconciler separa las
@@ -480,7 +480,7 @@ eventos/orden:
 - **Auditoría contra el estándar de conformidad** (ADR-0172,
   2026-10-12). El 29/29 de sesión de arriba no certificaba al host
   (el carril pasa igual sin `ElurBridge`) y el 15/15 de módulos corrió
-  sobre un `elurTckModules.js` del 2026-10-03 (IR 9 / ABI 10) sin que
+  sobre un `elurTckModules.js` del 2026-10-03 (IR 9 / ABI 10) sin que <!-- docgen:skip -->
   nada lo detectara. Con `run-tck --host` (bundles regenerados + gate
   de versiones + reporte JSON) y los checks nuevos, el host da sesión
   **35/35** (29 + carril de host: identidad, frame real, timers, ack)

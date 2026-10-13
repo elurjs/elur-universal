@@ -30,7 +30,7 @@
     "propsCapability": 43,
     "eventsCapability": 17,
     "universalEvents": 16,
-    "unitFiles": 97,
+    "unitFiles": 98,
     "unitTests": 935,
     "parityLanes": 40,
     "stressLanes": 1,
@@ -39,8 +39,8 @@
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 173,
-      "count": 161
+      "max": 177,
+      "count": 165
     }
   },
   "hostAbi": {

@@ -212,11 +212,11 @@ UIAutomator, update-semantics end-to-end, composition IME con
 InputConnection real; TCK 28/28 + módulos 16/16 on-device; Macrobenchmark
 con traces perfetto válidos — cold ~971ms, warm ~350ms). Anterior:
 2026-10-01 (grupos 2–4 del plan nativo
-implementados: CESM `mode:"ring"` end-to-end NATIVE_ABI 6 (ADR-0105);
+implementados: CESM `mode:"ring"` end-to-end NATIVE_ABI 6 (ADR-0105); <!-- docgen:skip -->
 observabilidad de módulos — traza acotada + `elur debug` + codec
 binario `elur.binary-codec` sobre ring CESM + `elur dev --json`
 (ADR-0106); perfil de layout L1 + oráculo Yoga host-side 19/19
-(ADR-0107); semántica a11y como op `update-semantics` DL_ABI 9
+(ADR-0107); semántica a11y como op `update-semantics` DL_ABI 9 <!-- docgen:skip -->
 (ADR-0108); protocolo composition-safe de text input +
 `EVENT_CONTRACT_VERSION` 2 (ADR-0109)). Anterior: toolchain de
 release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
@@ -449,7 +449,7 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   L1 de layout + oráculo Yoga host-side contra el engine vendored
   (19/19, ADR-0107; vendored bumped a 3.2.1 por ADR-0110 — corpus
   intacto), semántica a11y como op dedicada `update-semantics`
-  con TCK T4 (ADR-0108, DL_ABI 9) y protocolo composition-safe de
+  con TCK T4 (ADR-0108, DL_ABI 9) y protocolo composition-safe de <!-- docgen:skip -->
   text input con evento `composition` + deferral de `value` en ambos
   backends (ADR-0109).
   Detalle completo en `docs/IMPLEMENTACION-NATIVA-v5.md`.

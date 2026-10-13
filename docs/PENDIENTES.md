@@ -35,7 +35,7 @@ también el documento afectado en el mismo commit.
 
 - [x] `docs/propuestas/modulos-nativos.md` §16.1 (~línea 839): dice que
   `mode:"ring"` está "declarado y diferido formalmente (ADR-0096)" —
-  implementado por ADR-0105 (NATIVE_ABI 6). §16.2 dice que CESM "no es
+  implementado por ADR-0105 (NATIVE_ABI 6). §16.2 dice que CESM "no es <!-- docgen:skip -->
   para payloads/binarios grandes" — el codec binario (ADR-0106) viaja
   por ring CESM.
 - [x] `docs/propuestas/modulos-nativos.md` §14.2 (~línea 778):
@@ -87,7 +87,7 @@ también el documento afectado en el mismo commit.
 ## 2. Evidencia on-device pendiente del batch 2026-10-01
 
 El TCK de plataforma (`docs/benchmarks/tck-platform-2026-09-25/`) es anterior
-a DL_ABI 9 / ring / codec / composition. Correr on-device y archivar el
+a DL_ABI 9 / ring / codec / composition. Correr on-device y archivar el <!-- docgen:skip -->
 reporte nuevo:
 
 - [x] Ring CESM vía JNI en device (hoy: 24 tests host x86 + qjs) —
@@ -712,7 +712,7 @@ sigue abierto:
   (2026-10-07): `SEMANTICS_VERSION` 2→3 con `expanded`, `invalid`,
   `required`, rango `valueMin/valueMax/valueNow`/`valueText`, acciones
   custom `actions` (CSV `id|Label`) y `checked:"mixed"`; evento
-  universal `action` nuevo (EVENT_CONTRACT_VERSION 3) despachado desde
+  universal `action` nuevo (EVENT_CONTRACT_VERSION 3) despachado desde <!-- docgen:skip -->
   `performAccessibilityAction` en Android (con caída a `press`) y
   CustomEvent `elur:action` en web. Android materializa por nodeInfo
   (`isContentInvalid`, `RangeInfoCompat`, `ACTION_EXPAND/COLLAPSE`,
@@ -745,7 +745,7 @@ sigue abierto:
   por clase, matriz de API Android de `build.gradle.kts`);
   `cli/check-doc-sync.mjs` reinyecta/verifica bloques `<!-- docgen:* -->`
   en los .md vivos (8 archivos, 8 tipos de bloque) + guard inline que
-  detecta `SEMANTICS_VERSION 2` stale en prosa (cazó 3 referencias —
+  detecta `SEMANTICS_VERSION 2` stale en prosa (cazó 3 referencias — <!-- docgen:skip -->
   las históricas legítimas quedan con `<!-- docgen:skip -->` visible).
   `bun run check:doc-sync` es el gate local; el check en CI queda
   fuera por scope (listo para enchufar). Lo normativo vs ledger sigue

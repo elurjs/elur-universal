@@ -175,6 +175,9 @@ const data = {
     },
 };
 
+// unitTests se conserva del previo — su fecha de medición también.
+if (prev.unitTestsMeasured) data.unitTestsMeasured = prev.unitTestsMeasured;
+
 // --run-tests: conteo vitest real (lento — opt-in, refresca unitTests).
 // CI=1 quita el color ANSI que rompería el parseo del summary.
 if (args.includes("--run-tests")) {

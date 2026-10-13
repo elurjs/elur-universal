@@ -99,6 +99,27 @@ const BLOCKS = {
         "| --- | --- | --- | --- | --- |",
         ...W.map((o) => `| ${o.code} | \`${o.name}\` | ${o.payload.join(" · ")} | ${o.scope} | ${o.adr} |`),
     ].join("\n"),
+    // ── versiones inline (número pelado, para tablas y prosa
+    // normativa — la fuga v5.9 nació de copiar estos a mano) ──
+    "ir": () => String(V.IR_VERSION),
+    "dl-abi": () => String(V.DL_ABI_VERSION),
+    "native-abi": () => String(V.NATIVE_ABI_VERSION),
+    "nav-state": () => String(V.NAV_STATE_VERSION),
+    "state-snapshot": () => String(V.STATE_SNAPSHOT_VERSION),
+    "event-contract": () => String(V.EVENT_CONTRACT_VERSION),
+    "semantics-v": () => String(V.SEMANTICS_VERSION),
+    "hbc": () => String(V.HBC),
+    "bridge-abi": () => String(V.BRIDGE_ABI_VERSION),
+    /** Lanes de paridad reales: (parity + stress) × 2 motores → "82/82". */
+    "parity-runs": () => {
+        const n = (C.parityLanes + C.stressLanes) * 2;
+        return `${n}/${n}`;
+    },
+    /** Archivos de paridad (parity + stress) → "41". */
+    "parity-lanes": () => String(C.parityLanes + C.stressLanes),
+    /** Conteo unit inline sin negrita — para celdas/prosa compuesta. */
+    "unit-counts": () =>
+        `${C.unitFiles} archivos${C.unitTests ? `, ${C.unitTests} tests` : ""}`,
 };
 
 // ── escaneo de bloques ────────────────────────────────────────────────
@@ -142,22 +163,36 @@ for (const file of targets) {
 // ── guard inline de versiones ─────────────────────────────────────────
 // `<CONST> <n>` o `<CONST>=<n>` con n ≠ vigente, fuera de bloques
 // docgen, sin flecha de transición (2→3) y sin <!-- docgen:skip -->.
-const GUARD = ["IR_VERSION", "DL_ABI_VERSION", "NATIVE_ABI_VERSION",
-    "NAV_STATE_VERSION", "STATE_SNAPSHOT_VERSION",
-    "EVENT_CONTRACT_VERSION", "SEMANTICS_VERSION"];
+// La fuga de v5.9: la prosa abrevia («DL ABI 10», «IR 10», «HBC 99»,
+// «módulos ABI 7») y el guard solo miraba el nombre completo de la
+// constante — cada contrato declara aquí sus alias normativos.
+const GUARD = [
+    ["IR_VERSION", /\bIR(?:_VERSION)?\s*=?\s*(\d+)/],
+    ["DL_ABI_VERSION", /\bDL[_ ]ABI(?:_VERSION)?\s*=?\s*(\d+)/],
+    ["NATIVE_ABI_VERSION", /\bNATIVE[_ ]ABI(?:_VERSION)?\s*=?\s*(\d+)|\bm[oó]dulos\s+ABI\s*(\d+)/],
+    ["NAV_STATE_VERSION", /\bNAV_STATE(?:_VERSION)?\s*=?\s*(\d+)/],
+    ["STATE_SNAPSHOT_VERSION", /\bSTATE_SNAPSHOT(?:_VERSION)?\s*=?\s*(\d+)/],
+    ["EVENT_CONTRACT_VERSION", /\bEVENT[_ ]CONTRACT(?:_VERSION)?\s*=?\s*(\d+)/],
+    ["SEMANTICS_VERSION", /\bSEMANTICS(?:_VERSION)?\s*=?\s*(\d+)/],
+    ["HBC", /\bHBC\s*(\d+)/],
+    ["BRIDGE_ABI_VERSION", /\bBRIDGE[_ ]ABI(?:_VERSION)?\s*=?\s*(\d+)|\bbridgeAbi\s*=?\s*(\d+)/],
+];
 for (const file of targets) {
     const lines = readFileSync(file, "utf8").split("\n");
     let inBlock = false;
     for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
-        if (/<!--\s*docgen:[\w-]+/.test(line)) inBlock = true;
+        // `docgen:skip` no abre bloque — es un marcador de línea, y
+        // tratarlo como apertura dejaba todo lo siguiente sin guardia.
+        const openM = line.match(/<!--\s*docgen:([\w-]+)\s*-->/);
+        if (openM && openM[1] !== "skip") inBlock = true;
         if (/<!--\s*\/docgen:/.test(line)) { inBlock = false; continue; }
         if (inBlock || line.includes("docgen:skip")) continue;
-        for (const k of GUARD) {
-            const re = new RegExp(`\\b${k}\\s*=?\\s*(\\d+)`);
+        for (const [k, re] of GUARD) {
             const m = line.match(re);
-            if (m && Number(m[1]) !== V[k] && !/[→>]|era |antes|de v?\d|bump|\d+→/.test(line)) {
-                errors.push(`${file}:${i + 1}: '${k} ${m[1]}' ≠ vigente ${V[k]} ` +
+            const num = m ? Number(m[1] ?? m[2]) : NaN;
+            if (m && num !== V[k] && !/[→>]|era |antes|de v?\d|bump|\d+→/.test(line)) {
+                errors.push(`${file}:${i + 1}: '${k} ${num}' ≠ vigente ${V[k]} ` +
                     `(histórico → añade \`<!-- docgen:skip -->\` a la línea)`);
             }
         }
