@@ -88,7 +88,7 @@ export const CLI_COMMANDS = [
     },
     {
         cmd: "`bun run build:spec`",
-        fn: "Build reproducible del documento maestro (`docs/spec` → md/docx/pdf), con el gate doc↔código como precondición",
+        fn: "Build reproducible del documento maestro (fuente interna → md/docx/pdf), con el gate doc↔código como precondición",
         estado: "Implementado (ADR-0178)", scripts: ["build-spec.mjs"],
     },
     {

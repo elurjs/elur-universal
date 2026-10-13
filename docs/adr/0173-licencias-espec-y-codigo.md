@@ -86,9 +86,9 @@ dependencias (2026-10-12) verificó que ninguna fuerza la elección:
 - **Publicación**: el OWFa está suscrito (`/s/` + 2026-10-12) pero la
   promesa de patentes solo es visible para un tercero cuando el
   repositorio sea público.
-- **Repositorio público** y la fuente del documento bajo VCS
-  (`v5-src/` sigue fuera de git) — sin publicar nada de esto, la
-  licencia existe pero no la ve nadie.
+- **Repositorio público** — sin publicar nada de esto, la licencia
+  existe pero no la ve nadie. (La fuente del documento `v5-src/` es
+  interna por decisión; lo que se publica es el PDF.)
 - **npm/Maven con provenance y firma** (sigue en PENDIENTES §12).
 - **Avisos OSS en el APK**: las dependencias Android tienen licencias
   visibles en `THIRD_PARTY_NOTICES.md`, pero el paquete no muestra una

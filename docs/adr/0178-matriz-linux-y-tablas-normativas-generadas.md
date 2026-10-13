@@ -66,17 +66,17 @@ Reglas conservadas: `docgen:skip` para citas históricas, bloques
 cerrados antes de que el guard deje de vigilar el resto del documento
 (el bug de apertura-fantasma se corrigió con esto).
 
-### La fuente va con el git
+### Build reproducible sobre fuente interna
 
-El motivo externo: `v5-src/` vivía fuera del repositorio — el documento
-normativo no compartía historia ni CI con el código que describe.
-`v5-src/` pasa a `framework/docs/spec/` (los nombres y el symlink de la
-raíz quedan), `md2docx.py` lee la versión del H1 del documento en vez de
-tenerla duplicada, y `bun run build:spec` es el build reproducible
-(fuente → md → docx → pdf con el gate como precondición). Además el
-`core` del CI corre `gen-doc-data --check --run-tests` (re-mide la
-suite — un test nuevo sin regenerar datos rompe la build) y
-`check-doc-sync --check`.
+La fuente del documento (`v5-src/`, part1..5 + `md2docx.py`) es interna
+y vive fuera del repositorio por decisión — el gate corre igual sobre
+ella vía `--doc-dir ../v5-src` (default) y `check:doc-sync` sigue
+gateando `docs/*.md` en CI. `md2docx.py` lee la versión del H1 del
+documento en vez de tenerla duplicada, y `bun run build:spec` es el
+build reproducible (fuente → md → docx → pdf con el gate como
+precondición). Además el `core` del CI corre
+`gen-doc-data --check --run-tests` (re-mide la suite — un test nuevo
+sin regenerar datos rompe la build) y `check-doc-sync --check`.
 
 ## Consecuencias
 

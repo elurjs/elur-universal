@@ -795,11 +795,10 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   `scheme://app/_licenses` — MainActivity lo intercepta antes del router
   JS (nativa, sin sesión). Verificado en Xiaomi: `am start -a VIEW -d
   "mareas://app/_licenses"` → pantalla con el texto completo.
-- [ ] **Repositorio público** (hoy privado). ~~Fuente del documento
-  bajo control de versiones~~ — resuelto 2026-10-13 (ADR-0178):
-  `v5-src/` → `framework/docs/spec/` dentro de git (symlink en la raíz
-  `v5-src`), build reproducible `bun run build:spec` y CI corre
-  `check:doc-sync` + `gen-doc-data --check --run-tests` por PR.
+- [ ] **Repositorio público** (hoy privado). La fuente del documento
+  maestro (`v5-src/`) es interna y vive fuera del repo por decisión —
+  el gate `check:doc-sync` corre local y en CI sobre `docs/*.md`;
+  el build reproducible es `bun run build:spec` (ADR-0178).
 - [ ] **Gobernanza**: proceso de RFC para cambios de contrato, política
   de versiones publicada, registro de reportes de conformidad.
 - [ ] **Publicación y firma**: npm `@elurjs/*` (hoy `private: true`,

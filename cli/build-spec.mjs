@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 // cli/build-spec.mjs — build reproducible del documento maestro (ADR-0178):
-// docs/spec/part1..5.md → <out>/Elur-Universal-Documento-Arquitectura-vX.Y.{md,docx,pdf}.
+// ../v5-src/part1..5.md (fuente interna, fuera del repo) →
+// <out>/Elur-Universal-Documento-Arquitectura-vX.Y.{md,docx,pdf}.
 // La versión sale del H1 de part1.md. Exige el gate doc↔código verde antes
 // de construir — un PDF con bloques docgen desincronizados no se emite.
 //
@@ -15,7 +16,7 @@ import { spawnSync } from "node:child_process";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 const opt = (k, d) => (args.includes(k) ? args[args.indexOf(k) + 1] : d);
-const specDir = join(root, "docs/spec");
+const specDir = join(root, "../v5-src");
 const outDir = resolve(root, opt("--out", "dist/spec"));
 const PARTS = ["part1.md", "part2.md", "part3.md", "part4.md", "part5.md"];
 

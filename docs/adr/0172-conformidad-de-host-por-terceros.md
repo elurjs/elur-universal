@@ -122,9 +122,9 @@ Fuera del repo — decisiones del autor:
 
 - **Un tercero real** que escriba un host desde el documento.
 - **Licencia** — resuelta en ADR-0173 (código Apache-2.0; documento
-  CC-BY-4.0 + OWFa 1.0; pendiente la firma del OWFa y la publicación),
-  **repositorio público** (hoy privado) y la **fuente del documento
-  bajo control de versiones** (`v5-src/` vive fuera de git).
+  CC-BY-4.0 + OWFa 1.0; pendiente la firma del OWFa y la publicación) y
+  **repositorio público** (hoy privado — la fuente del documento
+  `v5-src/` es interna por decisión y no va al repo).
 - **Gobernanza**: proceso de RFC para cambios de contrato, política de
   versiones publicada y registro de reportes de conformidad.
 - **Publicación** (npm `@elurjs/*` con provenance, AAR en Maven) y

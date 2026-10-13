@@ -15,7 +15,7 @@
 // Fichas por contrato (etiqueta/decisión) viven en CONTRACT_META abajo —
 // un contrato nuevo sin ficha rompe el gate y fuerza documentarlo.
 //
-// Uso: bun cli/check-doc-sync.mjs [--check|--write] [--doc-dir <docs/spec>]
+// Uso: bun cli/check-doc-sync.mjs [--check|--write] [--doc-dir <../v5-src>]
 
 import { readdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
@@ -25,7 +25,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 const WRITE = args.includes("--write");
 const docDir = resolve(root, args.includes("--doc-dir")
-    ? args[args.indexOf("--doc-dir") + 1] : "docs/spec");
+    ? args[args.indexOf("--doc-dir") + 1] : "../v5-src");
 const data = JSON.parse(
     readFileSync(join(root, "docs/doc-data.json"), "utf8"));
 
@@ -65,7 +65,7 @@ const W = data.wireOps;
 // Celda vacía → "·" (un `|  |` rompe MD060 y el PDF la deja en blanco igual).
 const cell = (t) => String(t).replace(/\|/g, "\\|").replace(/\n/g, " ").trim() || "·";
 const BLOCKS = {
-    /** Tabla de contratos 5 columnas (docs/spec part1 §3). */
+    /** Tabla de contratos 5 columnas (documento maestro §3). */
     contracts: () => CONTRACT_META.map(([label, key, file, adr]) =>
         `| ${label} | \`${key}\` | ${key === "HBC" ? V.HBC : V[key]} | ${file.startsWith("src/") || file.startsWith("cli/") ? `\`${file}\`` : file} | ${adr} |`).join("\n"),
     /** Tabla de contratos 4 columnas (docs/ESTADO.md). */

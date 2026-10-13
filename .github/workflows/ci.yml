@@ -39,9 +39,10 @@ jobs:
       - name: Unit tests (vitest)
         run: bun run test
 
-      # ADR-0153/0178: el documento maestro (docs/spec) y docs/*.md no
+      # ADR-0153/0178: doc-data.json y los bloques docgen de docs/*.md no
       # pueden quedar detrás del código. --run-tests re-mide la suite: el
       # conteo de tests deja de ser un valor copiado del último run local.
+      # (La fuente del documento maestro es interna — no está en el repo.)
       - name: Gate doc↔código — doc-data al día (re-mide vitest)
         run: bun cli/gen-doc-data.mjs --check --run-tests
 
