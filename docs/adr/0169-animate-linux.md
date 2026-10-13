@@ -100,3 +100,15 @@ remoción. En Linux:
 Sin cambio de contrato: `animate` viaja por `update-props` como prop
 JSON — sin bump de ABI. El divergences de schema para linux pasa a
 `approx` con esta nota.
+
+## Actualización (2026-10-10)
+
+`animEase` acepta además el literal `cubic-bezier(a,b,c,d)` (resuelto
+exacto con `bezierY`, parseo `g_ascii_strtod`) y `spring` ≈
+`cubic-bezier(.34,1.56,.64,1)` — la misma curva que emite el backend
+web (ADR-0165). Los nombres `ease`/`ease-in`/`ease-out`/`ease-in-out`
+siguen como polinomios aproximados; web usa las curvas CSS exactas.
+Hallazgo transversal: Android (`Accelerate`/`Decelerate*Interpolator`)
+y el runner JS (`runner.ts`, cuadráticas) aproximan con curvas
+distintas entre sí — mismo nombre, tres familias. Pendiente declarado:
+curvas normativas = definiciones CSS cubic-bezier en los tres hosts.

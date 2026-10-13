@@ -105,3 +105,22 @@ hasta el primer tick = coste de montaje del batch (medidas Pango +
 posiciones) — equivalente al montaje DOM previo a WAAPI en web; la
 animación en sí corre a 60fps sin saltos (verificado: curva monotónica
 390→0 por tick instrumentado).
+
+## Actualización (2026-10-10)
+
+Dos aproximaciones declaradas arriba quedaron superadas:
+
+- **Easing**: la curva system ya no es `1-(1-t)³`. `bezierY` resuelve
+  `cubic-bezier(.32,.72,0,1)` exacta por bisección sobre x(t) (commit
+  `09e9194`) — la aproximación divergía +0.20 de la curva web a mitad
+  de vuelo.
+- **`custom`**: ya no cae a system. ADR-0165 interpreta el descriptor
+  declarativo (`def`) con el mismo tick; una capa declarada especifica
+  todo su movimiento (las props ausentes no heredan el slide system).
+  Nombre desconocido → system + warnOnce, ahora resuelto en JS antes de
+  emitir.
+
+El overlay de saliente e `insert_before` sirven además al swipe-back
+interactivo (ADR-0013 §6): `popPreview` monta la previa con
+`insert-child index=0`, que el applicator respeta con
+`gtk_widget_insert_before`.

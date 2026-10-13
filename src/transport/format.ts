@@ -1,6 +1,7 @@
-// Display List — transporte binario · ABI CONGELADO v1
-// Spec: documento maestro A.5 + ADR-0008 (binario default, JSON = debug).
-// Cambios requieren ADR + bump DL_ABI_VERSION.
+// Display List — transporte binario · ABI vigente = DL_ABI_VERSION.
+// Spec: documento maestro §7.1 + Apéndice E; ADR-0008 (binario default,
+// JSON = debug). Tabla canónica de payloads: wireSchema.ts (este
+// encabezado la resume). Cambios requieren ADR + bump DL_ABI_VERSION.
 //
 // Layout del frame (big-endian — ABI v2, ADR-0015):
 //
@@ -30,11 +31,14 @@
 //   9  attach-event   i32 id · u16 event · u16 handler
 //                     · u8 class (0=discrete, 1=continuous)          (ADR-0034)
 //   10 detach-event   i32 id · u16 event
-//   11 nav-push       str16 shellId · str16 entryId · u8 transition
+//   11 nav-push       str16 shellId · str16 entryId · transition
 //                     · u16 depth · u8 navV · u8 n · str16 stack[n]  (ADR-0032)
 //   12 nav-pop        idem nav-push                                (ADR-0032)
-//   13 nav-replace    str16 shellId · str16 fromId · str16 toId · u8 transition
+//   13 nav-replace    str16 shellId · str16 fromId · str16 toId · transition
 //                     · u16 depth · u8 navV · u8 n · str16 stack[n]  (ADR-0032)
+//     transition = u8 kind (0=system, 1=none, 2=custom); custom añade
+//     str32 JSON del TransitionSpec resuelto {kind,name,duration?,def?}
+//     (ABI v11, ADR-0165).
 //     Las ops nav-* llevan el estado post-commit del shell de forma
 //     autoritativa: depth = profundidad del stack, navV = NAV_STATE_VERSION
 //     del emisor, stack = ids de entry ordenados (base→top). El host no
@@ -43,8 +47,12 @@
 //   14 create-platform-view        i32 id · u16 module · u16 view · i32 propsJson
 //   15 update-platform-view-props  i32 id · i32 changedPropsJson
 //   16 set-platform-view-visible   i32 id · u8 visible (0|1)
-//   17 layout         i32 id · f32 x · f32 y · f32 w · f32 h   (reservado:
-//                     resultados de Yoga; el path Skia los emite nativo-side)
+//   17 layout         i32 id · f32 x · f32 y · f32 w · f32 h — interna
+//                     del host: el JS nunca la emite. La produce el motor
+//                     de layout nativo (Android la inyecta en el stream tras
+//                     CalculateLayout); un host puede aplicar los rects sin
+//                     materializar la op (Linux). x,y relativos al padre,
+//                     unidades lógicas (ADR-0120).
 //   18 set-list-template  i32 id · f64 rowHeight · str32 templateJson (ABI v6, ADR-0054)
 //   19 set-list-items    i32 id · str32 itemsJson                    (ABI v6, ADR-0054)
 //   20 list-splice       i32 id · i32 index · i32 removeCount · str32 itemsJson (ABI v6)
@@ -99,7 +107,7 @@ export enum OpCode {
     CreatePlatformView = 14,
     UpdatePlatformViewProps = 15,
     SetPlatformViewVisible = 16,
-    Layout = 17,                   // reservado — Yoga resuelto (path Skia, nativo)
+    Layout = 17,                   // interna del host — rects del layout nativo
     SetListTemplate = 18,          // ADR-0054: plantilla de fila (nivel item, no view)
     SetListItems = 19,             // ADR-0054: datos [{key, fields}] de la lista nativa
     ListSplice = 20,               // ADR-0054: insert/remove granular por índice
@@ -181,11 +189,12 @@ export interface NativeListItem {
     fields: Record<string, unknown>;
 }
 
-/** Phase 1: system/none. custom = registry web por nombre; con ADR-0165
- * el screen-host adjunta `def` (descriptor declarativo resuelto por
- * `registerTransition`) — viaja por flush JSON; el carril binario
- * (`flushOps`) solo serializa el u8 del kind y cae a system hasta el
- * bump de DL_ABI declarado. */
+/** Transición de una op nav-*. `custom` nombra un descriptor registrado
+ * con `registerTransition` (ADR-0165): el screen-host adjunta `def` ya
+ * resuelto y viaja en todos los carriles — JSON tal cual; binario como
+ * `str32` JSON del spec (ABI v11). Nombre desconocido → system + warnOnce
+ * antes de emitir. Precedencia de duración en el host:
+ * `duration ?? def.duration ?? 250`. */
 import type { TransitionDef } from "../router/transitions";
 export type TransitionSpec =
     | { kind: "system" }

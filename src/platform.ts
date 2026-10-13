@@ -39,7 +39,7 @@ function detectPlatform(): PlatformName {
     if (typeof bridge !== "undefined" ||
         typeof g.ElurBridgeHermes !== "undefined") {
         // El host puede declarar su plataforma (patrón `engine`,
-        // ADR-0041); ausente, el fallback legacy es android.
+        // ADR-0044); ausente, el fallback legacy es android.
         const p = bridge?.platform;
         return (p === "ios" || p === "linux" || p === "windows" ||
             p === "desktop" ? p : "android") as PlatformName;
