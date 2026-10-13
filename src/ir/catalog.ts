@@ -66,7 +66,7 @@ export const ELEMENT_CATALOG: Readonly<Record<IRNodeType, {
     "platform-view": {
         web: "vista del módulo registrada",
         android: "vista del módulo registrada",
-        linux: "— (sin platform views, ADR-0177)",
+        linux: "`GtkWidget` del módulo (ElurPlatformViewSource, ADR-0181)",
     },
     canvas: {
         web: "`<canvas>` 2D",

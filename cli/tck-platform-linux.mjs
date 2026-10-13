@@ -480,6 +480,101 @@ try {
         await sleep(400);
         check("TCK-EV-SHORTCUT-EXACT", evText("sc:") === "sc:ctrl+k n=2", evText("sc:"));
     } else check("TCK-EV-KEY-DOM", false, "tck:key-box no encontrado");
+
+    // ---- TCK-PV-*: platform-view por factory contratada (ADR-0181) ----
+    // App aparte (tests/tck/pv.ts): push /pv crea dos vistas tck:probe
+    // (GtkButton) + una tck:missing no declarada. El harness verifica el
+    // ciclo entero por AT-SPI: create→presencia, props→sensitive, evento
+    // propio→texto JS, pop→widget fuera del árbol (delete-node).
+    proc.kill("SIGKILL");
+    await sleep(500);
+    execSync("bun cli/gen-bundle.mjs tests/tck/pv-entry.ts generated/elurTckPv.js --platform linux", { stdio: "pipe" });
+    const PV_TITLE = "Elur TCK PV";
+    logBuf = "";
+    launch("elurTckPv.js", PV_TITLE);
+    let pvTree = null;
+    // NavState puede restaurar /pv directo — espero home o la propia pv.
+    for (let i = 0; i < 40 && !pvTree?.some(
+        (n) => n.name === "pv →" || n.name === "tck-pv-probe"); i++) {
+        await sleep(500);
+        pvTree = probeOk("dump", APP_NAME);
+    }
+    spawnSync("wmctrl", ["-a", PV_TITLE]);
+    await sleep(500);
+    windowOrigin(PV_TITLE);
+
+    const pvGo = pvTree?.find((n) => n.name === "pv →");
+    if (pvGo?.w) {
+        const [gx, gy] = center(pvGo);
+        probe("click", gx, gy);
+        await sleep(1200);
+    }
+    pvTree = nodes();
+    const pvProbe = pvTree.find((n) => n.name === "tck-pv-probe");
+    check("TCK-PV-CREATE", !!pvProbe && pvProbe.role === "push button",
+        pvProbe ? `role=${pvProbe.role}` : "tck:probe no está en el árbol AT");
+    check("TCK-PV-MISSING",
+        !pvTree.some((n) => (n.name ?? "").includes("missing")) &&
+        /platform-view.*elur.tck:missing/.test(logBuf),
+        "vista no declarada → warn + nodo ausente");
+
+    if (pvProbe?.w) {
+        const [px, py] = center(pvProbe);
+        probe("click", px, py);
+        await sleep(800);
+        const tapTxt = (nodes().find((n) => (n.text ?? "").startsWith("tap:"))?.text) ?? "";
+        check("TCK-PV-EVENT", tapTxt === "tap:1",
+            `${tapTxt || "sin texto"} (probeTap → handler JS vía pvEmit)`);
+    } else check("TCK-PV-EVENT", false, "sin probe para click");
+
+    // Props por update-platform-view-props: disabled signal-bound →
+    // gtk_widget_set_sensitive → STATE_SENSITIVE cae en AT-SPI. Las dos
+    // vistas probe comparten accessible-name — la segunda en document
+    // order es la disabled.
+    const pvProbes = pvTree.filter(
+        (n) => n.name === "tck-pv-probe" && n.role === "push button");
+    const pvToggle = pvTree.find((n) => (n.text ?? n.name ?? "") === "toggle pv");
+    if (pvProbes.length >= 2 && pvToggle?.w) {
+        const sensPre = pvProbes[1].sensitive;
+        const [tx, ty] = center(pvToggle);
+        probe("click", tx, ty);
+        await sleep(800);
+        const sensPost = nodes().filter(
+            (n) => n.name === "tck-pv-probe" && n.role === "push button")[1]?.sensitive;
+        check("TCK-PV-PROPS", sensPre === true && sensPost === false,
+            `sensitive ${sensPre}→${sensPost} (disabled por update-platform-view-props)`);
+    } else check("TCK-PV-PROPS", false, `probes=${pvProbes.length} toggle=${!!pvToggle}`);
+
+    // Gaps GTK4 sin equivalente — el contrato exige señal observable,
+    // no silencio (warnOnce a stderr es el canal documentado):
+    //   semantics.actions — GtkAccessible no expone acciones por
+    //     instancia (custom AtspiObject por nodo = spike, ADR-0177).
+    //   shell — barra de tabs/cromo móvil sin equivalente desktop.
+    check("TCK-GAP-ACTIONS",
+        /semantics sin soporte aún: actions/.test(logBuf),
+        "actions→AT-SPI avisa, no se traga");
+    check("TCK-GAP-SHELL",
+        /prop-pendiente sin soporte aún: shell@/.test(logBuf),
+        "prop shell avisa, no se traga");
+    note("TCK-GAP-ENTERKEY",
+        "enterkey=approx declarado: aceptada sin portador (GTK4 sin teclado virtual); Enter=submit ya certificado en TCK-EV-SUBMIT");
+
+    // Teardown: pop → delete-node → el widget sale del árbol AT y sus
+    // binds mueren con el nodo (sin fuga de handlers ni controllers).
+    // NavState persiste el stack en ~/.local/state/elur/<appId>/ —
+    // se limpia al final para que la próxima corrida arranque en home.
+    const pvBack = nodes().find((n) => (n.text ?? n.name ?? "") === "← atrás");
+    if (pvBack?.w) {
+        const [bx, by] = center(pvBack);
+        probe("click", bx, by);
+        await sleep(1200);
+        const post = nodes();
+        check("TCK-PV-TEARDOWN",
+            !!post.find((n) => n.name === "pv →") &&
+            !post.some((n) => n.name === "tck-pv-probe"),
+            "pop → platform views fuera del árbol AT");
+    } else check("TCK-PV-TEARDOWN", false, "botón atrás no encontrado");
+    spawnSync("rm", ["-f", `${process.env.HOME}/.local/state/elur/elurTckPv/navstate.json`]);
 } finally {
     proc?.kill("SIGKILL");
     writeFileSync(join(outDir, "tck-platform-linux-report.txt"), report.join("\n") + "\n");

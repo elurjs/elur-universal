@@ -55,6 +55,10 @@ def node_info(acc, depth=0):
     except Exception:
         pass
     try:
+        info["sensitive"] = acc.getState().contains(pyatspi.STATE_SENSITIVE)
+    except Exception:
+        pass
+    try:
         txt = acc.queryText()
         info["text"] = txt.getText(0, txt.characterCount)
     except Exception:

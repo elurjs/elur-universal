@@ -512,7 +512,7 @@ sigue abierto:
 - [x] **Target Linux nativo (GTK4) — antes del spike iOS**: un segundo
   host nativo falsificó la pregunta central («¿el `ElurBridge` + ops
   18–23 son Android disfrazado?») — `targets/linux/` existe, el harness
-  T6 corre 29/29 sobre X real y el CI ubuntu builda + smoke bajo `xvfb`.
+  T6 corre 34/34 sobre X real y el CI ubuntu builda + smoke bajo `xvfb`.
   Spec completa: `docs/propuestas/targets-nativos-nuevos.md`
   (inventario del host pieza por pieza + gaps + riesgos).
 
@@ -809,10 +809,12 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   — Android, Linux y el oráculo la compilan y llaman (corpus 31/31,
   TCK verde en ambos hosts). Fixes de convergencia en el ADR.
 - [x] **Harness de plataforma Linux** (ADR-0176/0177, 2026-10-13):
-  `cli/tck-platform-linux.mjs` + probe pyatspi — **29/29** sobre sesión
+  `cli/tck-platform-linux.mjs` + probe pyatspi — **34/34** sobre sesión
   X real (BOOT, A11Y×3, IMG×6, RTL, FONT, I18N, IME, SCROLL con wheel
   XTest, MEM, GEOM, LIFECYCLE, STATE + EV×9: LONGPRESS, PRESS-AFTER-LP,
   PAN, SUBMIT, SHORTCUT-EDITING, KEYBOARD-PASSWORD, KEY-DOM, SHORTCUT,
+  + PV×5: CREATE/MISSING/EVENT/PROPS/TEARDOWN + GAP×3: ACTIONS/SHELL/
+  ENTERKEY — ADR-0181,
   SHORTCUT-EXACT — ADR-0179). Cazó bug real: `snprintf("%.4f")`
   con locale es_ES emitía JSON con coma decimal en `scroll`/`pointer` →
   `scrollFeed` congelado (fix `g_ascii_dtostr`). ADR-0177 cerró `dir`

@@ -276,6 +276,19 @@ void ModuleRegistry::registerModule(std::unique_ptr<ElurModule> m) {
   modules_[n] = std::move(m);
 }
 
+PvFactory ModuleRegistry::platformViewFactory(const std::string &module,
+                                              const std::string &view) const {
+  auto it = modules_.find(module);
+  if (it == modules_.end())
+    return nullptr;
+  auto *src = dynamic_cast<ElurPlatformViewSource *>(it->second.get());
+  if (!src)
+    return nullptr;
+  const auto &pvs = src->platformViews();
+  auto f = pvs.find(view);
+  return f == pvs.end() ? nullptr : f->second;
+}
+
 void ModuleRegistry::endAllSessions() {
   for (auto &kv : modules_)
     kv.second->onSessionEnd();

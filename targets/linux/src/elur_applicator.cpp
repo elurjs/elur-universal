@@ -174,6 +174,88 @@ void Applicator::createNode(int id, const std::string &type) {
   yoga::nodeCreate(id, type);
 }
 
+// ADR-0181 — platform views (paridad Android createPlatformView):
+// resuelve la factory "module:view" del registro del proceso; el
+// widget resultante vive en nodes_ como un nodo más (mismo ciclo de
+// vida: ref_sink, delete-node lo destruye). Sin factory → warn y el
+// nodo no se crea: el insert-child posterior no encuentra hijo —
+// mismo efecto observable que en Android (createPlatformView retorna
+// sin registrar la vista).
+std::unordered_map<std::string, Applicator::PvFactory> &
+Applicator::pvFactories() {
+  static std::unordered_map<std::string, PvFactory> m;
+  return m;
+}
+
+void Applicator::registerPlatformView(const std::string &module,
+                                      const std::string &view,
+                                      PvFactory factory) {
+  pvFactories()[module + ":" + view] = std::move(factory);
+}
+
+void Applicator::pvEmit(int id, const std::string &event,
+                        const std::string &dataJson) {
+  if (getenv("ELUR_DEBUG"))
+    g_warning("[pvEmit] id=%d event=%s", id, event.c_str());
+  auto it = nodes_.find(id);
+  if (it == nodes_.end())
+    return;
+  AppNode &n = it->second;
+  auto eb = n.events.find(event);
+  if (eb == n.events.end())
+    return; // sin suscriptor attachado → descarte (gate pvHandlers)
+  emitEvent(n, event.c_str(), "user", dataJson, eb->second);
+}
+
+void Applicator::createPlatformView(int id, const std::string &module,
+                                    const std::string &view, JSContext *ctx,
+                                    JSValueConst props) {
+  // Contract-first (ADR-0080 §13): la factory declarada por el módulo
+  // registrado gana; el registry ad-hoc queda como escape hatch.
+  PvFactory f = modules::registry().platformViewFactory(module, view);
+  if (!f) {
+    auto it = pvFactories().find(module + ":" + view);
+    if (it != pvFactories().end())
+      f = it->second;
+  }
+  if (!f) {
+    warnOnce(unknownOps_, "platform-view", module + ":" + view);
+    return;
+  }
+  PvEmit emit = [](int nid, const char *ev, const char *d) {
+    g_app.pvEmit(nid, ev, d ? d : "{}");
+  };
+  GtkWidget *w = f(id, emit);
+  if (!w) {
+    warnOnce(unknownOps_, "platform-view-null", module + ":" + view);
+    return;
+  }
+  AppNode n;
+  n.id = id;
+  n.type = "platform-view";
+  n.bornCycle = applyCycle_;
+  n.w = w;
+  g_object_ref_sink(n.w);
+  g_object_set_data(G_OBJECT(n.w), "elur-id", GINT_TO_POINTER(id));
+  nodes_[id] = n;
+  yoga::nodeCreate(id, "platform-view");
+  if (!JS_IsUndefined(props) && !JS_IsNull(props)) {
+    JSPropertyEnum *tab = nullptr;
+    uint32_t cnt = 0;
+    if (JS_GetOwnPropertyNames(ctx, &tab, &cnt, props,
+                               JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+      for (uint32_t k = 0; k < cnt; k++) {
+        JSValue key = JS_AtomToValue(ctx, tab[k].atom);
+        JSValue val = JS_GetProperty(ctx, props, tab[k].atom);
+        applyProp(id, jsStr(ctx, key), val, ctx);
+        JS_FreeValue(ctx, val);
+        JS_FreeValue(ctx, key);
+      }
+      JS_FreePropertyEnum(ctx, tab, cnt);
+    }
+  }
+}
+
 GtkWidget *Applicator::surfaceOf(int parentId) {
   if (parentId == 0)
     return rootFixed_;
@@ -1068,6 +1150,10 @@ void Applicator::attachEvent(int id, const std::string &event,
     dropHotkeys(id);
     hotkeys_.push_back({id, combo});
     ensureHotkeyController();
+  } else if (n.type == "platform-view") {
+    // ADR-0181 — el evento pertenece al vocabulario del módulo: el
+    // bind ya quedó en n.events y pvEmit lo enruta cuando la factory
+    // emite. No hay controller GTK que instalar.
   } else {
     // action (AT-SPI no expone acciones custom por instancia).
     warnOnce(unknownProps_, "event-pendiente", event);
@@ -3238,7 +3324,9 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
         JS_FreePropertyEnum(ctx, tab, n);
       }
       JS_FreeValue(ctx, st);
-    } else if (name == "update-props") {
+    } else if (name == "update-props" || name == "update-platform-view-props") {
+      // Mismo camino que Android (updateProps → applyPropsOnView): las
+      // props de una platform-view pasan por el aplicador genérico.
       JSValue pr = jsGet(ctx, op, "changedProps");
       JSPropertyEnum *tab = nullptr;
       uint32_t n = 0;
@@ -3361,6 +3449,18 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
     } else if (name == "nav-push" || name == "nav-pop" ||
                name == "nav-replace") {
       navTransition(name, ctx, op);
+    } else if (name == "create-platform-view") {
+      JSValue props = jsGet(ctx, op, "props");
+      createPlatformView(id, jsGetStr(ctx, op, "module"),
+                         jsGetStr(ctx, op, "view"), ctx, props);
+      JS_FreeValue(ctx, props);
+    } else if (name == "set-platform-view-visible") {
+      auto it = nodes_.find(id);
+      if (it != nodes_.end()) {
+        JSValue vis = jsGet(ctx, op, "visible");
+        gtk_widget_set_visible(it->second.w, JS_ToBool(ctx, vis));
+        JS_FreeValue(ctx, vis);
+      }
     } else if (name == "reset-node") {
       auto it = nodes_.find(id);
       if (it != nodes_.end() &&
@@ -3372,9 +3472,8 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
         it->second.suppressSignal = false;
       }
     } else {
-      // set-list-*/list-*/platform-view/layout/batch-update —
-      // caps ausentes (native-list/Skia/módulos) → no deberían
-      // llegar; warn-once igualmente.
+      // set-list-*/list-*/layout/batch-update — caps ausentes
+      // (native-list/Skia) → no deberían llegar; warn-once igualmente.
       warnOnce(unknownOps_, "op", name);
     }
     JS_FreeValue(ctx, op);

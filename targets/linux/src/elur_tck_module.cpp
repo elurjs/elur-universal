@@ -10,10 +10,13 @@
 //   emitFrame   — evento continuous (el registry gatea la suscripción)
 //   probe/*     — handle con estado nativo + handle_invalid
 //   tck-perm    — permission.request estándar atendido por el registry
+//   tck:probe   — platform-view declarada por ElurPlatformViewSource
+//               (ADR-0181): GtkButton que emite "probeTap" al click
 
 #include "elur_modules.h"
 
 #include <glib.h>
+#include <gtk/gtk.h>
 
 #include <unordered_map>
 #include <unordered_set>
@@ -21,7 +24,8 @@
 namespace {
 
 class ElurTckModule : public elur::modules::ElurModule,
-                      public elur::modules::ElurEventSource {
+                      public elur::modules::ElurEventSource,
+                      public elur::modules::ElurPlatformViewSource {
 public:
   std::string name() const override { return "elur.tck"; }
 
@@ -35,6 +39,38 @@ public:
 
   void attachEmit(elur::modules::Emit emit) override {
     emit_ = std::move(emit);
+  }
+
+  // ADR-0181 — vista de contrato "probe": GtkButton cuyo "clicked"
+  // emite probeTap por el canal del nodo (un GtkGestureClick ajeno
+  // quedaría denegado: el botón reclama la secuencia). El bind vive
+  // lo que viva la señal — destroy-notify al desconectar/finalizar.
+  const std::unordered_map<std::string, elur::modules::PvFactory> &
+  platformViews() const override {
+    static const std::unordered_map<std::string, elur::modules::PvFactory> pvs =
+        {
+            {"probe",
+             [](int nodeId, elur::modules::PvEmit emit) -> GtkWidget * {
+               GtkWidget *b = gtk_button_new_with_label("tck-pv-probe");
+               struct Bind {
+                 int id;
+                 elur::modules::PvEmit emit;
+               };
+               auto *bind = new Bind{nodeId, std::move(emit)};
+               g_signal_connect_data(
+                   b, "clicked", G_CALLBACK(+[](GtkWidget *, gpointer p) {
+                     auto *bn = static_cast<Bind *>(p);
+                     bn->emit(bn->id, "probeTap", "{}");
+                   }),
+                   bind,
+                   [](gpointer p, GClosure *) {
+                     delete static_cast<Bind *>(p);
+                   },
+                   G_CONNECT_DEFAULT);
+               return b;
+             }},
+        };
+    return pvs;
   }
 
   void onCommand(int callId, const std::string &command,

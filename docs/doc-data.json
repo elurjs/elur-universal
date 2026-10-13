@@ -39,8 +39,8 @@
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 180,
-      "count": 168
+      "max": 181,
+      "count": 169
     }
   },
   "hostAbi": {
@@ -944,7 +944,7 @@
     "platform-view": {
       "web": "vista del módulo registrada",
       "android": "vista del módulo registrada",
-      "linux": "— (sin platform views, ADR-0177)"
+      "linux": "`GtkWidget` del módulo (ElurPlatformViewSource, ADR-0181)"
     },
     "canvas": {
       "web": "`<canvas>` 2D",
@@ -2042,6 +2042,10 @@
     {
       "id": "0180",
       "title": "Estrategia desktop: nativo en Linux, Windows, macOS y ChromeOS; D1/Tauri y D2 descartados"
+    },
+    {
+      "id": "0181",
+      "title": "Linux — platform views, uiWorklet por fallback declarado y gaps certificados en TCK"
     }
   ],
   "wireOps": [

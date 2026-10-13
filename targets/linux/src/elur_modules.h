@@ -22,6 +22,8 @@
 #include <unordered_set>
 #include <vector>
 
+typedef struct _GtkWidget GtkWidget;
+
 namespace elur::modules {
 
 // ── JSON mínimo (args de comandos + replies) ───────────────────────
@@ -87,6 +89,23 @@ public:
   }
 };
 
+// ── Platform views (ADR-0181, port de ElurPlatformViewSource.kt) ────
+// El módulo declara factories view → GtkWidget. El emit lleva el id
+// del nodo; si (id,event) no tiene attach-event vivo el emit se
+// descarta — mismo gate de suscriptor que pvHandlers en Android.
+// Una vista no declarada por el módulo no se crea por este carril.
+
+using PvEmit =
+    std::function<void(int nodeId, const char *event, const char *dataJson)>;
+using PvFactory = std::function<GtkWidget *(int nodeId, PvEmit emit)>;
+
+class ElurPlatformViewSource {
+public:
+  virtual ~ElurPlatformViewSource() = default;
+  virtual const std::unordered_map<std::string, PvFactory> &
+  platformViews() const = 0;
+};
+
 // ── Registry ───────────────────────────────────────────────────────
 
 class ModuleRegistry {
@@ -106,6 +125,11 @@ public:
   // bindings para aislar estado persistente por app (kv, futuros).
   const std::string &appId() const { return appId_; }
   void setAppId(const std::string &id) { appId_ = id; }
+  // ADR-0181 — factory declarada por el módulo (paridad
+  // ModuleRegistry.platformViewFactory.kt): vacío = el módulo no
+  // existe o no declara esa vista.
+  PvFactory platformViewFactory(const std::string &module,
+                                const std::string &view) const;
 
 private:
   void dispatchCtl(int callId, const std::string &command,

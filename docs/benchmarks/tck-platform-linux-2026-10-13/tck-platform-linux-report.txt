@@ -15,7 +15,7 @@
 [tck-linux] TCK-I18N PASS — locale=en-US num="1,234,567.891" dir=ltr
 [tck-linux] TCK-IME PASS — texto="tckhola"
 [tck-linux] TCK-SCROLL PASS — max fila 5→29
-[tck-linux] TCK-MEM INFO — VmRSS before=139556KB after=140128KB delta=572KB
+[tck-linux] TCK-MEM INFO — VmRSS before=139432KB after=140000KB delta=568KB
 [tck-linux] TCK-MEM PASS — delta<150MB
 [tck-linux] TCK-GEOM PASS — w 420→560
 [tck-linux] TCK-LIFECYCLE PASS — re-init tras kill
@@ -29,3 +29,11 @@
 [tck-linux] TCK-EV-KEY-DOM PASS — key:Enter key:ArrowLeft key:A+shift key:Backspace
 [tck-linux] TCK-EV-SHORTCUT PASS — sc:ctrl+k n=2
 [tck-linux] TCK-EV-SHORTCUT-EXACT PASS — sc:ctrl+k n=2
+[tck-linux] TCK-PV-CREATE PASS — role=push button
+[tck-linux] TCK-PV-MISSING PASS — vista no declarada → warn + nodo ausente
+[tck-linux] TCK-PV-EVENT PASS — tap:1 (probeTap → handler JS vía pvEmit)
+[tck-linux] TCK-PV-PROPS PASS — sensitive true→false (disabled por update-platform-view-props)
+[tck-linux] TCK-GAP-ACTIONS PASS — actions→AT-SPI avisa, no se traga
+[tck-linux] TCK-GAP-SHELL PASS — prop shell avisa, no se traga
+[tck-linux] TCK-GAP-ENTERKEY INFO — enterkey=approx declarado: aceptada sin portador (GTK4 sin teclado virtual); Enter=submit ya certificado en TCK-EV-SUBMIT
+[tck-linux] TCK-PV-TEARDOWN PASS — pop → platform views fuera del árbol AT

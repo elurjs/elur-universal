@@ -306,7 +306,7 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   red secundaria (warn en dev/tests; corregido el falso positivo de
   `it.likes.value`); en Hermes sigue inerte — `__src` estático
   (ADR-0088) cubre build + wire. Cap `uiWorklet` declarada en los dos
-  motores: `elurBridgeHermes` reenvía los specs por JSI al mismo
+  motores de Android (Linux: MainThreadRunner declarado — hilo único, ADR-0181): `elurBridgeHermes` reenvía los specs por JSI al mismo
   contexto QuickJS del hilo UI — verificado en device con
   `engine=hermes` (write #121 durante busy-wait del JsThread, cancel
   detiene, finals `x=197.8` al modelo); unit+paridad qjs/hermes verdes.
@@ -459,7 +459,7 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   aceptación final de la matriz R7.8.
   (R7.3 cerrado 2026-09-30: el host loguea `dlAbi`/`moduleAbi`/
   engine/fp del manifiesto al init — `MainActivity.kt`).
-- **Plataformas**: Linux nativo implementado (GTK4, TCK 29/29);
+- **Plataformas**: Linux nativo implementado (GTK4, TCK 34/34 — incl. platform views + gaps certificados, ADR-0181);
   Windows = siguiente target desktop; macOS y ChromeOS
   pendientes (ADR-0180 — Tauri descartado); iOS pendiente
   (ADR-0010, requiere Mac); SDUI y 120 Hz diferidos por scope.

@@ -220,7 +220,27 @@ public:
   bool onHotkey(guint keyval, guint keycode, GdkModifierType state);
   void dropHotkeys(int id);
 
+  // ADR-0181 — platform views: resolución contract-first (paridad
+  // Android): 1) la factory declarada por el módulo registrado
+  // (ElurPlatformViewSource), 2) escape ad-hoc por proceso con
+  // registerPlatformView — mismo rol que ElurRenderer.PlatformViews.
+  // La factory recibe el id del nodo y un emisor (id,event,dataJson)
+  // que respeta el gate de suscriptor: sin attach-event el evento se
+  // descarta (mismo contrato que pvHandlers). Devuelve el GtkWidget
+  // raíz de la vista; nullptr = fallo de creación (warn, nodo ausente).
+  using PvEmit = modules::PvEmit;
+  using PvFactory = modules::PvFactory;
+  static void registerPlatformView(const std::string &module,
+                                   const std::string &view, PvFactory factory);
+  // Entrega de un evento de platform-view a su handler JS attachado.
+  void pvEmit(int id, const std::string &event, const std::string &dataJson);
+
 private:
+  static std::unordered_map<std::string, PvFactory> &pvFactories();
+  void createPlatformView(int id, const std::string &module,
+                          const std::string &view, JSContext *ctx,
+                          JSValueConst props);
+
   bool hotkeyCtl_ = false;
   void ensureHotkeyController();
   GtkWidget *rootFixed_ = nullptr;
