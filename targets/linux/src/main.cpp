@@ -25,7 +25,17 @@ bool g_booted = false;
 // CSS base del host: neutraliza el cromo Adwaita por widget
 // (ADR-0125) — padding/min a 0; el aspecto sale del estilo Elur.
 const char *BASE_CSS = R"css(
-.elur-node { padding: 0; margin: 0; min-width: 0; min-height: 0; }
+.elur-node {
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  min-height: 0;
+  /* El tema del escritorio puede ser oscuro (Mint-Y-Dark…) — su texto
+     claro queda invisible sobre los fondos de la app. Elur posee su
+     paleta: default oscuro como web/Android; el color de cada nodo lo
+     gana el provider per-node (misma prioridad, se añade después). */
+  color: #111;
+}
 button.elur-node {
   border: none;
   background: none;

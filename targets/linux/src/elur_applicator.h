@@ -41,6 +41,7 @@ struct AppNode {
   std::unordered_map<std::string, std::string>
       visual; // estilo visual acumulado
   std::string text;
+  bool alignSet = false;       // textAlign explícito — dir no lo pisa (CSS)
   int absorbedBy = 0;          // absorbido por un button (widget como label)
   bool suppressSignal = false; // set programático de value (sin evento user)
   bool motionCtl = false;      // GtkEventControllerMotion ya instalado

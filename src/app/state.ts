@@ -67,8 +67,9 @@ export const stateModuleDef: NativeModuleDef = {
     abiVersion: NATIVE_ABI_VERSION,
     version: "1.0.0",
     capabilities: ["state-persistence"],
-    // Binding host solo en Android (ElurStateModule) — ADR-0076/0077.
-    platforms: ["android"],
+    // Binding host: Android (ElurStateModule, savedInstanceState) y
+    // Linux (elur_state_module, disco write-through) — ADR-0076/0077.
+    platforms: ["android", "linux"],
     commands: {
         save: { input: { snapshot: "StateSnapshot" }, output: {} },
         getRestore: { input: {}, output: { snapshot: "StateSnapshot|null" } },

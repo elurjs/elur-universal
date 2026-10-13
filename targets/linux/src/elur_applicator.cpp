@@ -1107,10 +1107,36 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
     // ADR-0133 — el reconciler ya convirtió href→press+as:"a"; el
     // host aporta cursor pointer vía el attach de press.
     gtk_widget_set_cursor_from_name(n.w, "pointer");
-  } else if (key == "as" || key == "enterkey" || key == "shell") {
-    // as: rol semántico (AT-SPI pendiente); enterkey: hint IME;
-    // shell: identidad del nodo nav (ADR-0164 — las transiciones
-    // animan sus hijos directos).
+  } else if (key == "dir") {
+    // Paridad Android (ElurRenderer "dir"): dirección de layout y de
+    // texto — gtk_widget_set_direction afecta al orden de hijos en
+    // contenedores y al bidi del texto (vocabulario: "ltr"/"rtl").
+    std::string s = jsStr(ctx, v);
+    const bool rtl = s == "rtl";
+    gtk_widget_set_direction(n.w, rtl ? GTK_TEXT_DIR_RTL : GTK_TEXT_DIR_LTR);
+    // CSS dir ≈ text-align:start en hojas de texto: el ink se alinea
+    // al borde start del rect. Con wrap=TRUE el PangoLayout ocupa todo
+    // el ancho y xalign no tiene espacio libre — la alineación intra-
+    // layout la manda justify. Un textAlign explícito gana (n.alignSet).
+    if (n.type == "text" && !n.alignSet)
+      gtk_label_set_justify(GTK_LABEL(n.w),
+                            rtl ? GTK_JUSTIFY_RIGHT : GTK_JUSTIFY_LEFT);
+  } else if (key == "as") {
+    // Paridad Android: solo h1–h6 materializan rol (heading para AT —
+    // el resto de etiquetas se ignora igual que setAccessibilityHeading).
+    // GTK4 permite accessible-role por instancia + ROLE_DESCRIPTION con
+    // la etiqueta original.
+    std::string s = jsStr(ctx, v);
+    if (s.size() == 2 && s[0] == 'h' && s[1] >= '1' && s[1] <= '6') {
+      g_object_set(n.w, "accessible-role", GTK_ACCESSIBLE_ROLE_HEADING,
+                   nullptr);
+      GtkAccessible *acc = GTK_ACCESSIBLE(n.w);
+      gtk_accessible_update_property(
+          acc, GTK_ACCESSIBLE_PROPERTY_ROLE_DESCRIPTION, s.c_str(), -1);
+    }
+  } else if (key == "enterkey" || key == "shell") {
+    // enterkey: hint IME; shell: identidad del nodo nav (ADR-0164 —
+    // las transiciones animan sus hijos directos).
     warnOnce(unknownProps_, "prop-pendiente", key + "@" + n.type);
   } else if (key == "spans" && n.type == "text") {
     // ADR-0147 — rangos inline ya validados por el reconciler
@@ -1501,6 +1527,7 @@ void Applicator::applyStyle(int id, const std::string &key, bool isNum,
     }
     gtk_label_set_xalign(GTK_LABEL(n.w), xa);
     gtk_label_set_justify(GTK_LABEL(n.w), j);
+    n.alignSet = true;
   } else if (key == "lineHeight" && isNum) {
     n.lineHeight = (float)num;
   } else if (key == "fontSize" && isNum) {

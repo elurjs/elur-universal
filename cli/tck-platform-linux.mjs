@@ -95,11 +95,11 @@ const probeOk = (...a) => {
 };
 
 let proc = null;
-function launch() {
+function launch(bundle = "elurPlatform.js", title = "Elur TCK Platform") {
     proc = spawn(HOST_BIN, [
         "--dir", join(process.cwd(), "generated"),
-        "--app", "elurPlatform.js",
-        "--title", "Elur TCK Platform",
+        "--app", bundle,
+        "--title", title,
         "--width", "420", "--height", "900",
     ], { cwd: outDir, stdio: ["ignore", "pipe", "pipe"] });
     proc.stdout.on("data", (d) => { logBuf += d.toString(); });
@@ -191,6 +191,10 @@ try {
     if (!byText(tree, "TCK plataforma")) missing.push("text:TCK plataforma");
     check("TCK-A11Y", missing.length === 0,
         missing.length ? `faltan: ${missing}` : "labels→accessible-name + text→name propio");
+    // as=h1 → GtkAccessibleRole HEADING (paridad Android
+    // setAccessibilityHeading — el resto de tags no materializan rol).
+    const heading = tree.find((n) => n.role === "heading" && n.name === "TCK plataforma");
+    check("TCK-A11Y-AS", !!heading, `role heading = ${heading ? "sí" : "no"}`);
     note("TCK-A11Y-LABEL-TEXT",
         "GTK4: el accessible-name de un text es su propio texto — `label` no lo sobrescribe (gap de plataforma documentado)");
     check("TCK-A11Y-HIDDEN", !byName(tree, "tck:lane-a11y-hidden"),
@@ -226,15 +230,15 @@ try {
 
     // ---- TCK-RTL: el par "misma linea 123" — dir prop sin soporte en
     // GTK4 (warning del host) → el carril documenta el gap, no falla.
+    // ---- TCK-RTL: el par "misma linea 123" — dir=rtl alinea el ink a
+    // la derecha del rect (paridad Android textDirection). Los extents
+    // AT-SPI son (0,0) en GTK4 → wx/wy + origen X11.
     const dirPair = tree.filter((n) => (n.text ?? "") === "misma linea 123" && n.w);
     if (dirPair.length >= 2) {
-        if (/dir@/.test(logBuf)) {
-            note("TCK-RTL", "gap declarado: prop `dir` sin soporte en GTK4 — alineación no verificable");
-        } else {
-            const cxL = await inkCentroidX(dirPair[0]);
-            const cxR = await inkCentroidX(dirPair[1]);
-            check("TCK-RTL", cxL > 0 && cxR > cxL + 20, `inkX ltr=${cxL.toFixed(0)} rtl=${cxR.toFixed(0)}`);
-        }
+        const screenBox = (n) => ({ x: winOrg[0] + (n.wx ?? 0), y: winOrg[1] + (n.wy ?? 0), w: n.w, h: n.h });
+        const cxL = await inkCentroidX(screenBox(dirPair[0]));
+        const cxR = await inkCentroidX(screenBox(dirPair[1]));
+        check("TCK-RTL", cxL > 0 && cxR > cxL + 20, `inkX ltr=${cxL.toFixed(0)} rtl=${cxR.toFixed(0)}`);
     } else note("TCK-RTL", "par dir no presente en el árbol");
 
     // ---- TCK-FONT ----
@@ -318,6 +322,37 @@ try {
         back = probeOk("dump", APP_NAME);
     }
     check("TCK-LIFECYCLE", !!back && /runtime:/.test(logBuf), "re-init tras kill");
+
+    // ---- TCK-STATE: NavState persistente (ADR-0075) — push + SIGKILL
+    // + relaunch → el stack se restaura desde disco (state module
+    // write-through a $XDG_STATE_HOME/elur/<appId>/navstate.json).
+    proc.kill("SIGKILL");
+    await sleep(500);
+    const stateFile = `${process.env.HOME}/.local/state/elur/elurLifecycle/navstate.json`;
+    spawnSync("rm", ["-f", stateFile]);
+    execSync("bun cli/gen-bundle.mjs tests/tck/lifecycle-entry.ts generated/elurLifecycle.js --platform linux", { stdio: "pipe" });
+    logBuf = "";
+    launch("elurLifecycle.js", "ElurLifecycle");
+    await sleep(3000);
+    let lc = probeOk("dump", APP_NAME);
+    const btn = lc ? lc.find((n) => n.role === "push button" && n.name === "detalle →") : null;
+    if (btn) {
+        const bx = winOrg[0] + Math.floor((btn.wx ?? 0) + btn.w / 2);
+        const by = winOrg[1] + Math.floor((btn.wy ?? 0) + btn.h / 2);
+        probe("click", bx, by);
+        await sleep(1200);
+        proc.kill("SIGKILL");
+        await sleep(800);
+        logBuf = "";
+        launch("elurLifecycle.js", "ElurLifecycle");
+        await sleep(3000);
+        lc = probeOk("dump", APP_NAME);
+    }
+    const restored = !!lc && !!lc.find((n) => n.name === "lifecycle-detail")
+        && !!lc.find((n) => n.name === "estado:saved-session");
+    check("TCK-STATE", !!btn && restored,
+        btn ? (restored ? "stack + app-state restaurados" : "relaunch cayó a home") : "botón detalle no encontrado");
+    spawnSync("rm", ["-f", stateFile]);
 } finally {
     proc?.kill("SIGKILL");
     writeFileSync(join(outDir, "tck-platform-linux-report.txt"), report.join("\n") + "\n");
