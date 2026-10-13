@@ -253,7 +253,7 @@ jobs:
       - name: Deps nativos (GTK4, libsoup, fontconfig, xvfb)
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libsoup-3.0-dev libfontconfig-dev xvfb fonts-dejavu
+          sudo apt-get install -y libgtk-4-dev libsoup-3.0-dev libfontconfig-dev xvfb xauth fonts-dejavu
 
       # Artefactos del host: bindings.linux (registrar + sources) +
       # fonts[] de elur.app.json → generated/ + bundle linux.
@@ -281,7 +281,9 @@ jobs:
             targets/linux/build/elur-linux --dir generated \
             --app elurMareas.js --title Mareas --width 390 --height 844 \
             --trace > /tmp/linux-smoke.out 2>&1
+          echo "exit del host: $?"
           set -e
+          grep -v "^\[rect\] id=" /tmp/linux-smoke.out | head -40
           grep -c "\[rect\] begin" /tmp/linux-smoke.out
           grep -c "\[rect\] end" /tmp/linux-smoke.out
           grep -q "cara(s) registradas" /tmp/linux-smoke.out
