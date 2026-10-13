@@ -68,11 +68,12 @@ try {
     for (var j = 0; j < ops.length; j++) {
         if (ops[j].op === "attach-event") events.push(ops[j].event);
     }
-    assert(events.length === 1 && events[0] === "press", "solo press emite attach-event");
-    var wPan = warns.filter(function (w) { return w.indexOf("'pan'") >= 0; });
-    var wLp = warns.filter(function (w) { return w.indexOf("'longPress'") >= 0; });
+    // ADR-0179: pan/longPress son portables — el no-portable es
+    // "inventado" (fuera del vocabulario) y "action" (no en linux).
+    assert(events.length === 3 && events[0] === "press" && events[1] === "pan" &&
+        events[2] === "longPress", "los portables emiten attach-event");
     var wInv = warns.filter(function (w) { return w.indexOf("'inventado'") >= 0; });
-    assert(wPan.length === 1 && wLp.length === 1 && wInv.length === 1, "warn por cada evento no portable");
+    assert(wInv.length === 1, "warn por el evento fuera del vocabulario");
 
     // --- exención platform-view ---
     ops = [];
@@ -173,15 +174,18 @@ try {
     var rpProp = null;
     var rpField = null;
     for (var q = 0; q < ops.length; q++) {
-        if (ops[q].op === "update-props") {
-            if (ops[q].changedProps.renderPolicy === "custom" && ops[q].changedProps.draw !== undefined) rpProp = ops[q];
-            else if (ops[q].changedProps.renderPolicy === "custom") rpField = ops[q];
+        if (ops[q].op === "update-props" && ops[q].changedProps.renderPolicy === "custom") {
+            if (rpField === null) rpField = ops[q];
+            else rpProp = ops[q];
         }
     }
+    // ADR-0178: renderPolicy es approx (portable) pero `draw` es `no` en
+    // linux → strictProps descarta draw con warn y renderPolicy emite
+    // en su propio update-props (ya no viaja junto a draw).
     assert(rpProp !== null, "renderPolicy prop pasa strictProps");
     assert(rpField !== null, "renderPolicy IR-field emite update-props");
-    var wRp = warns.filter(function (w) { return w.indexOf("renderPolicy") >= 0 || w.indexOf("skia") >= 0; });
-    assert(wRp.length === 0, "sin warnings para el vocabulario ADR-0123");
+    var wRp = warns.filter(function (w) { return w.indexOf("'draw'") >= 0; });
+    assert(wRp.length === 1, "warn por draw no portable");
 } finally {
     console.warn = origWarn;
 }
