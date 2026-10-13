@@ -508,12 +508,10 @@ traslaciones visuales, numeración de
 listas + ancho de columnas + fecha de creación en `md2docx.py`). Lo que
 sigue abierto:
 
-- [ ] **Target Linux nativo (GTK4) — antes del spike iOS**: un segundo
-  host nativo falsifica la pregunta central («¿el `ElurBridge` + ops
-  18–23 son Android disfrazado?») con iteración local gratis — esta
-  máquina es Linux, sin VM ni emulador, y CI ubuntu+`xvfb` no paga
-  minutos ×10. Produce además los dos prerequisitos que iOS necesita:
-  el lift de Yoga a `native/` y la spec del host object como ABI.
+- [x] **Target Linux nativo (GTK4) — antes del spike iOS**: un segundo
+  host nativo falsificó la pregunta central («¿el `ElurBridge` + ops
+  18–23 son Android disfrazado?») — `targets/linux/` existe, el harness
+  T6 corre 29/29 sobre X real y el CI ubuntu builda + smoke bajo `xvfb`.
   Spec completa: `docs/propuestas/targets-nativos-nuevos.md`
   (inventario del host pieza por pieza + gaps + riesgos).
 
@@ -552,9 +550,9 @@ sigue abierto:
     Empaqueta: 76 libs ldd (menos glibc), loaders gdk-pixbuf con
     `loaders.cache` regenerado en runtime (~/.cache), 4 módulos gio
     +deps, bundle + signals + fonts, `.desktop` validado + icono PNG.
-    Verificado: ventana real en X11 con runtime completo. Pendiente:
-    `.deb`/`.rpm`/Flatpak; smoke headless con `xvfb` en CI ubuntu;
-    módulos nativos como `.so`/in-process (la misma superficie TCK de
+    Verificado: ventana real en X11 con runtime completo. Pendiente
+    residual (no bloquea el target): `.deb`/`.rpm`/Flatpak y módulos
+    nativos como `.so`/in-process (la misma superficie TCK de
     23 checks es la conformidad).
 - [ ] **Spike iOS (tras Linux; > Desktop D1)**: una sola
   implementación nativa no valida la abstracción — las ops 18–23 son
@@ -744,11 +742,13 @@ sigue abierto:
   importadas de `src/`, `WIRE_OPS`, capabilities, conteos, divergencias
   por clase, matriz de API Android de `build.gradle.kts`);
   `cli/check-doc-sync.mjs` reinyecta/verifica bloques `<!-- docgen:* -->`
-  en los .md vivos (8 archivos, 8 tipos de bloque) + guard inline que
+  en los .md vivos (8 archivos, 35 tipos de bloque tras ADR-0178: tablas
+  normativas §4.x, E.1, D.4, §15.1, Ap. C) + guard inline que
   detecta `SEMANTICS_VERSION 2` stale en prosa (cazó 3 referencias — <!-- docgen:skip -->
   las históricas legítimas quedan con `<!-- docgen:skip -->` visible).
-  `bun run check:doc-sync` es el gate local; el check en CI queda
-  fuera por scope (listo para enchufar). Lo normativo vs ledger sigue
+  `bun run check:doc-sync` corre en CI por PR junto a
+  `gen-doc-data --check --run-tests` (mide la suite real — cazó la
+  deriva 935→942). Lo normativo vs ledger sigue
   conviviendo en el PDF — separación documentada, no eliminada.
 - [x] **Corpus/oráculo para `sticky`** — RESUELTO (2026-10-07): caso
   `sticky` en el corpus wire (12 casos, 24/24 exactos) y nuevo directorio
@@ -795,9 +795,11 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   `scheme://app/_licenses` — MainActivity lo intercepta antes del router
   JS (nativa, sin sesión). Verificado en Xiaomi: `am start -a VIEW -d
   "mareas://app/_licenses"` → pantalla con el texto completo.
-- [ ] **Repositorio público** (hoy privado) y **fuente del documento
-  bajo control de versiones** (`../v5-src/` vive fuera de git; CI no
-  puede correr `check:doc-sync` sobre el documento).
+- [ ] **Repositorio público** (hoy privado). ~~Fuente del documento
+  bajo control de versiones~~ — resuelto 2026-10-13 (ADR-0178):
+  `v5-src/` → `framework/docs/spec/` dentro de git (symlink en la raíz
+  `v5-src`), build reproducible `bun run build:spec` y CI corre
+  `check:doc-sync` + `gen-doc-data --check --run-tests` por PR.
 - [ ] **Gobernanza**: proceso de RFC para cambios de contrato, política
   de versiones publicada, registro de reportes de conformidad.
 - [ ] **Publicación y firma**: npm `@elurjs/*` (hoy `private: true`,
