@@ -39,8 +39,8 @@
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 179,
-      "count": 167
+      "max": 180,
+      "count": 168
     }
   },
   "hostAbi": {
@@ -2038,6 +2038,10 @@
     {
       "id": "0179",
       "title": "Eventos de gesto y teclado — longPress, pan, submit, shortcut (EVENT_CONTRACT 5)"
+    },
+    {
+      "id": "0180",
+      "title": "Estrategia desktop: nativo en Linux, Windows, macOS y ChromeOS; D1/Tauri y D2 descartados"
     }
   ],
   "wireOps": [

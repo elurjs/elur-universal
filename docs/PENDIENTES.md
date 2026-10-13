@@ -285,7 +285,8 @@ reporte nuevo:
 
 - iOS completo (ADR-0010, requiere Mac; spec lista en
   `toolchain-y-distribucion.md` §9/T-7).
-- Desktop D1 (Tauri v2) — siguiente target confirmado.
+- Desktop nativo — Linux implementado (GTK4); Windows siguiente;
+  macOS y ChromeOS pendientes (ADR-0180 — Tauri descartado).
 - Publicación npm pública de `@elurjs/*`.
 - SPM/xcframework (depende de iOS).
 - Firma real de release (plumbing implementado, keystore del publisher).
@@ -554,16 +555,16 @@ sigue abierto:
     residual (no bloquea el target): `.deb`/`.rpm`/Flatpak y módulos
     nativos como `.so`/in-process (la misma superficie TCK de
     23 checks es la conformidad).
-- [ ] **Spike iOS (tras Linux; > Desktop D1)**: una sola
+- [ ] **Spike iOS (tras Linux)**: una sola
   implementación nativa no valida la abstracción — las ops 18–23 son
   forma de RecyclerView, `stateStyle` sigue el orden de
   `StateListDrawable`, `layoutParams` y `lineHeight` están calibrados
   contra TextView. No hace falta hardware propio: runner macOS de CI
   (GitHub `macos-*` — Apple Silicon con Xcode+Simulator) basta para
   T1–T5 y la paridad geométrica en simulador; caveat: repo privado
-  paga minutos ×10 y el ciclo push→CI es lento. D1/Tauri es DOM —
-  valida poco. Linux va primero: llega con `native/Yoga` extraído y
-  el ABI `ElurBridge` ya especificado.
+  paga minutos ×10 y el ciclo push→CI es lento. Linux ya llegó
+  primero con `native/Yoga` extraído y el ABI `ElurBridge`
+  especificado y ejercido por dos hosts.
 
   **Plan acordado (2026-10-07, se ejecuta después):**
 
@@ -620,8 +621,8 @@ sigue abierto:
   `Alt+←`=`__elur_back`, suspend/resume n/a desktop, multi-ventana=
   exclusión v1, Tab=orden de documento, `window{}` aditiva en
   `elur.app.json`. Tabla completa: propuesta §4.
-- [ ] **Target Windows nativo (`targets/windows/`, futuro)** — cuarto
-  host, el más caro de iteración: WinUI 3 = C++/WinRT + Windows App
+- [ ] **Target Windows nativo (`targets/windows/`)** — **siguiente
+  target desktop** (ADR-0180), el más caro de iteración: WinUI 3 = C++/WinRT + Windows App
   SDK, **no cross-compila con mingw** (Windows real o runner
   `windows-*`); MSIX-first declarado; TSF evitado con `TextBox`/
   `RichEditBox` reales; PerMonitorV2 + `DpiChanged`; qjs compila con

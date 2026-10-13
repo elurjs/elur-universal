@@ -235,10 +235,9 @@ cobertura; "diferida" = decisión tomada con criterio de reactivación.
 - **iOS** — target completo (bridge ObjC++ thin + aplicador UIKit +
   bindings Swift + SPM + Info.plist merge): spec lista en
   `toolchain-y-distribucion.md` §T-7 + ADR-0010; requiere Mac/Xcode.
-- **Desktop (completo)** — host Linux GTK4 nativo aterrizado en fase
-  1 (§17); Tauri v2 sobre backend web sigue como opción alternativa
-  declarada (aceptación = TCK web verde en los tres webviews);
-  Windows/macOS nativos pendientes.
+- **Desktop (completo)** — host Linux GTK4 nativo aterrizado (§17);
+  Windows es el siguiente target desktop; macOS y ChromeOS
+  pendientes (ADR-0180 — la variante Tauri queda descartada).
 - **Publicación npm pública** de `@elurjs/*` — cuenta/scope/semver
   externo; el modelo local (file:) funciona end-to-end.
 - **SPM/xcframework** — depende del target iOS.

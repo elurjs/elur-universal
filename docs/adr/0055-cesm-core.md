@@ -25,7 +25,7 @@ conoce motores, no aparece en el IR.
 ### Ubicación
 
 `native/cesm/` — código C++ de host **compartido por todas las
-plataformas nativas** (Android hoy; iOS y Desktop D2 después). No vive en
+plataformas nativas** (Android y Linux hoy; iOS, Windows y macOS después — ADR-0180). No vive en
 `targets/android` porque es agnóstico de plataforma y de motor. Web no lo
 consume (un solo motor; `SharedArrayBuffer` real exigiría COOP/COEP y no
 cruza motores). El glue de plataforma (JNI si el host crea regiones)

@@ -459,10 +459,10 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   aceptación final de la matriz R7.8.
   (R7.3 cerrado 2026-09-30: el host loguea `dlAbi`/`moduleAbi`/
   engine/fp del manifiesto al init — `MainActivity.kt`).
-- **Plataformas**: iOS pendiente (ADR-0010, requiere Mac);
-  Desktop D1 (Tauri) = siguiente target confirmado
-  (`../../planes/DECISIONES-DE-STACK.md`); SDUI y 120 Hz
-  diferidos por scope.
+- **Plataformas**: Linux nativo implementado (GTK4, TCK 29/29);
+  Windows = siguiente target desktop; macOS y ChromeOS
+  pendientes (ADR-0180 — Tauri descartado); iOS pendiente
+  (ADR-0010, requiere Mac); SDUI y 120 Hz diferidos por scope.
 - Heap JS en métricas: sin API de engine (ausencia aceptada).
 
 ## Cierres recientes
