@@ -545,10 +545,17 @@ sigue abierto:
     por widget desde el día 1 o se repite el bug del Material button.
     La divergencia real vive en la medida (Pango ≠ Paint Android ≠
     TextKit) — la cubre el harness `ElurTrace` + el presupuesto §9.2.
-  - *Fase 2 — empaquetado e integración*: binario + `.desktop` →
-    AppImage primero; `.deb`/`.rpm`/Flatpak después; smoke headless
-    con `xvfb` en CI ubuntu; módulos nativos como `.so`/in-process
-    (la misma superficie TCK de 23 checks es la conformidad).
+  - *Fase 2 — empaquetado e integración* **(hecho AppImage,
+    2026-10-13)**: `cli/package-linux.mjs` produce
+    `dist/<app>.AppDir/` + `.AppImage` (27MB, appimagetool vía
+    `$ELUR_APPIMAGETOOL`/PATH) o tarball + `install.sh` sin él.
+    Empaqueta: 76 libs ldd (menos glibc), loaders gdk-pixbuf con
+    `loaders.cache` regenerado en runtime (~/.cache), 4 módulos gio
+    +deps, bundle + signals + fonts, `.desktop` validado + icono PNG.
+    Verificado: ventana real en X11 con runtime completo. Pendiente:
+    `.deb`/`.rpm`/Flatpak; smoke headless con `xvfb` en CI ubuntu;
+    módulos nativos como `.so`/in-process (la misma superficie TCK de
+    23 checks es la conformidad).
 - [ ] **Spike iOS (tras Linux; > Desktop D1)**: una sola
   implementación nativa no valida la abstracción — las ops 18–23 son
   forma de RecyclerView, `stateStyle` sigue el orden de
