@@ -797,7 +797,8 @@ sigue abierto:
   política documentada o degradar SDUI/A2UI de "posicionamiento" a
   "idea". Nota: definir el protocolo sin consumidor contradice la
   propia regla de congelar especulación — registrar como riesgo, no
-  diseñar aún.
+  diseñar aún. Estado del análisis (qué ya está preparado en el
+  diseño y el espacio de opciones): `SDUI.md` en la raíz.
 - [x] **Gate doc↔código** → ADR-0153 (2026-10-07): `cli/gen-doc-data.mjs`
   genera `docs/doc-data.json` desde el código (versiones de contrato
   importadas de `src/`, `WIRE_OPS`, capabilities, conteos, divergencias
