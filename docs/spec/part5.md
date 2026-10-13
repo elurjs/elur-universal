@@ -62,178 +62,179 @@
 
 ## C. Registro de decisiones: lo que cada ADR dejó construido
 
-Los ADRs viven en `docs/adr/` (ADR-0002…0012 existen como entradas de índice de la era v4.1; <!-- docgen:adr-range -->los textos formales van de 0013 a 0179 (166 ADRs)<!-- /docgen:adr-range -->). Esta tabla registra **lo construido**, no el historial — cada ADR citado en el cuerpo es fuente normativa de la funcionalidad descrita.
+Los ADRs viven en `docs/adr/` (ADR-0002…0012 existen como entradas de índice de la era v4.1; <!-- docgen:adr-range -->los textos formales van de 0013 a 0179 (167 ADRs)<!-- /docgen:adr-range -->). Esta tabla registra **lo construido**, no el historial — cada ADR citado en el cuerpo es fuente normativa de la funcionalidad descrita.
 
-| ADR(s) | Qué dejó construido |
+<!-- docgen:adr-registry -->
+| ADR | Decisión |
 | --- | --- |
-| 0002 | Modelo transaccional render/update + semántica detach/destroy — fuente única de orden de hijos (§5.2–5.3) |
-| 0003 | Reconciler único en Capa 3; backends = aplicadores puros (§6.1) |
-| 0004 | Hermes prod / QuickJS-ng fallback documentado; suite en ambos motores (§12.4) |
-| 0008 | Transporte binario default; JSON solo debug (§7.1) |
-| 0009 | Platform Views default; Skia opt-in con promotion gate (§19.3) |
-| 0010 | Spec del bridge iOS (JNI vs Obj-C++) — lista para cuando haya hardware |
-| 0012 | Ops nav-push/pop/replace en el Display List (§11.1) |
-| 0013 | Transiciones de navegación por stack; `TransitionSpec/Codes` (§10.4) |
-| 0014 | `list.renderItem` admite factory por item — `(item)=>UIResult` con signals/handlers propios por fila (§8.1) |
-| 0015 | Header versionado del wire — `abiVersion` fail-loud (§7.1) |
-| 0016 | Par hermesc+runtime pineado; HBC 99 en build (§12.2) |
+| 0013 | Transiciones de navegación (stack) |
+| 0014 | `list.renderItem` admite factory por item |
+| 0015 | Header versionado en el Display List binario (ABI v2) |
+| 0016 | Runtime Hermes V1 en Android: artifacts y jsi |
 | 0017 | Encoder nativo del Display List (P1-ENC) |
-| 0018 | Árbol Yoga único en C++ (P1-TREE) — base de la eliminación del doble árbol |
-| 0019 | SSR universal: `ui`` → HTML semántico + hidratación por adopción (§13.2) |
-| 0020 | `canvas`: draw-list serializable — path Skia opt-in |
-| 0021 | text-input completo: keyboard/autofill/selección + evento `select` (§8.2) |
-| 0022 | Deep links/App Links: `__elur_deeplink` → `router.push` (§11.1) |
-| 0023 | Prop `animate`: animación declarativa serializable (§10.2) |
+| 0018 | Árbol Yoga único en C++ (P1-TREE) |
+| 0019 | SSR universal: `ui`` → HTML semántico + hidratación por adopción |
+| 0020 | canvas — draw-list serializable (Skia opt-in) |
+| 0021 | text-input completo — keyboard/autofill/selección + evento `select` |
+| 0022 | deep links / App Links — `__elur_deeplink` → router.push |
+| 0023 | Prop `animate`: animación declarativa serializable |
 | 0024 | Estilos reactivos por clave + vocabulario `StyleKey` expandido |
-| 0025 | Contrato de worklets definido; runner pluggable (§10.1) |
-| 0026 | Runtime JS en hilo dedicado en Android |
-| 0027 | `ui`` acepta arrays de hijos + scope de signals por fila |
-| 0028 | Commit por frame real en el host embebido |
-| 0029 | Commit latest-wins en ScreenHost |
-| 0030 | Destrucción recursiva explícita + IDs monotónicos |
-| 0031 | Scopes formales + pool LRU de filas |
-| 0032 | Commit de navegación con estado autoritativo (DL ABI 3) <!-- docgen:skip --> |
-| 0033 | Lista virtual: ventana materializada en el reconciler (IR 6) <!-- docgen:skip --> |
-| 0034 | `attach-event` con clase de entrega + estilos estrictos (DL ABI 4) <!-- docgen:skip --> |
-| 0035 | Pipeline acotado de imágenes remotas en Android |
-| 0036 | Data por entry en navegación SPA + endpoint `/__elur-js/data` |
-| 0037 | `renderItem` por id + factories en runtime (IR 7) <!-- docgen:skip --> |
-| 0038 | Transforms de compositor en el vocabulario (IR 8) <!-- docgen:skip --> |
-| 0039 | Destrucción postorder + ownership de handlers + `ScreenCtx.onCleanup` |
-| 0040 | Lane outbound: barreras, overflow sin pérdida, acks acotados |
+| 0025 | Worklets: contrato ahora, runner pluggable |
+| 0026 | Modelo de threading Android — runtime JS en hilo dedicado |
+| 0027 | ui`` acepta arrays de hijos + scope de signals por fila |
+| 0028 | Commit por frame en el host embebido (batching real) |
+| 0029 | Commit de render latest-wins en ScreenHost |
+| 0030 | Destrucción recursiva explícita e IDs monotónicos |
+| 0031 | Modelo de scopes formales y pool LRU de filas |
+| 0032 | Commit de navegación con estado autoritativo (DL_ABI v3) |
+| 0033 | Lista virtual: ventana materializada en el reconciler (IR v6) |
+| 0034 | `attach-event` con clase de entrega + estilos estrictos (DL_ABI v4, R4.6) |
+| 0035 | Pipeline acotado de imágenes remotas en Android (R5.5) |
+| 0036 | Data por entry en navegación SPA + endpoint `/__elur-js/data` (R3.6) |
+| 0037 | IR serializable: `renderItem` por id, factories en runtime (IR v7, F12) |
+| 0038 | Vocabulario de transforms de compositor (IR v8, R6.1) |
+| 0039 | Destrucción postorder, ownership de handlers y `ScreenCtx.onCleanup` |
+| 0040 | Lane outbound embebido: barreras, overflow sin pérdida y acks acotados |
 | 0041 | Diff keyed con treap implícito + rechazo estricto de `irVersion` |
-| 0042 | Endpoint de datos endurecido + `meta.hasLoader` generado |
-| 0043 | Aplicador DOM único create/adopt — base de la hidratación (§13.2) |
-| 0044 | Descriptor de runtime explícito: identidad de motor + capacidades del host |
-| 0045 | `NavStatePayload` versionado + restauración de scroll settle-aware (§11.3) |
-| 0046 | Harness de paridad + build de assets fail-closed — base del 66/66 (§17.1) |
-| 0047 | Envelope de evento normalizado web ≡ Android (§4.4) |
-| 0048 | Sesión embebida con estados (`EmbeddedHost`) (§3.2) |
-| 0049 | `strictStyles` valida valores + semántica `as` portable |
-| 0050 | `update-style` tipado (DL ABI 5) <!-- docgen:skip --> |
-| 0051 | Plugin SDK: `defineNativeModule` + `ModuleRuntime` + `ModuleRegistry` (§14.1) |
-| 0052 | Harness de benchmarks reproducibles DOM-free |
-| 0053 | Fling target nativo (`ty`) + pool estructural de filas |
-| 0054 | Lista nativa: `renderPolicy` sobre `list` + ops 18–22 (DL ABI 6) (§8.1) <!-- docgen:skip --> |
-| 0055 | CESM núcleo mínimo para worklets (§14.6, Apéndice G) |
-| 0056 | Dos ejes ortogonales: `renderPolicy` (superficie) vs `list.materialization` (propietario de ventana) — IR 9 <!-- docgen:skip --> |
-| 0057 | Pool estructural: firma de compatibilidad por keys + `reset-node` (DL ABI 7) <!-- docgen:skip --> |
-| 0058 | Scope provisional de montaje con commit/rollback (§5.4) |
-| 0059 | Traza on-device U01 + productor único de scroll por nodo |
-| 0060 | `list-update` como patch preciso por campo |
-| 0061 | Elegibilidad de plantilla para la lista nativa |
+| 0042 | Endpoint `/__elur-js/data` endurecido + `meta.hasLoader` generado (V08) |
+| 0043 | Aplicador DOM único con estrategia create/adopt (V09) |
+| 0044 | Descriptor de runtime explícito: identidad de motor y capacidades declaradas por el host |
+| 0045 | NavStatePayload versionado y restauración de scroll settle-aware |
+| 0046 | Harness de paridad y build de assets fail-closed |
+| 0047 | Envelope de evento normalizado (web ≡ Android) |
+| 0048 | Sesión embebida con estados (EmbeddedHost) |
+| 0049 | strictStyles valida valores + semántica `as` portable |
+| 0050 | update-style tipado en el Display List (ABI v5) |
+| 0051 | Plugin SDK: defineNativeModule + ModuleRuntime + ModuleRegistry |
+| 0052 | Harness de benchmarks reproducibles (capa DOM-free) |
+| 0053 | Fling target nativo (`ty`) y pool estructural de filas |
+| 0054 | Lista nativa: `renderPolicy` sobre el nodo `list` (ABI v6) |
+| 0055 | CESM: CrossEngineSharedMemory, núcleo mínimo para worklets |
+| 0056 | Lista: dos ejes ortogonales — `renderPolicy` (superficie) vs `list.materialization` (propietario de ventana) — IR v9 |
+| 0057 | Pool estructural: firma de compatibilidad por keys aplicadas + op `reset-node` — DL ABI v7 |
+| 0058 | Scope provisional de montaje con commit/rollback (U10) |
+| 0059 | Traza on-device U01 y productor único de scroll por nodo |
+| 0060 | `list-update` como patch preciso por campo (U05) |
+| 0061 | Elegibilidad de plantilla para la lista nativa (U06) |
 | 0062 | Invalidación completa del adapter de lista nativa |
 | 0063 | Una autoridad por fuente de eventos: coalescencia por identidad, envelope con nodo, detach real |
-| 0064 | Punto único de admisión de commits: cota dura, fallo explícito, fusión de list-update |
-| 0065 | Runtime de sesión: suspend real, epochs estampados, ready/failed, teardown ordenado (§3.2) |
-| 0066 | Perfil de layout declarado + style-state por nodo + safe-area/IME universal + cache de medidas |
-| 0067 | Sesión robusta: init idempotente, tokens de destroy, época con dueño, procedencia de build |
-| 0068 | Metodología de benchmark: correctness antes que timing, réplicas alternadas, carril verificable — la regla de medición de §18 |
-| 0069 | Schema de wire cerrado + corpus común de codecs — base del wire corpus 24/24 (§7.3) |
-| 0070 | Modelo público de aplicación y composition root común — base de `mountApp` (§3.1) |
-| 0071 | `ImageService` extraído + TCK de plataforma on-device (§17.1 T6) |
-| 0072 | Par compilador+runtime Hermes declarado y verificado (§12.2) |
-| 0073 | Corpus de semántica cross-engine + frontera del lowering ES5 (§12.2, corpus 45 probes) |
-| 0074 | Perfil i18n: formateo DOM-free con datos CLDR embebidos — base de `@elurjs/i18n` |
-| 0075 | Back predictivo + restauración de NavState + layout adaptativo (§11.2–11.3) |
-| 0076 | Contrato de módulos nativos capa 1 (ABI 3): tres primitivas + clases de evento (§14.1) |
-| 0077 | Manifiesto `elur.plugin.json` + `elur plugin sync` (§14.3) |
-| 0078 | Extracción de i18n a `@elurjs/i18n` — paquetes de dominio separados del core |
-| 0079 | Host Objects por handles ligados al epoch de sesión (§3.2) |
-| 0080 | Platform Views como primitiva de contrato (§6.5) |
-| 0081 | Codegen del DSL cerrado de módulos (structs nombrados, type-strings) (§14.1) |
-| 0082 | Variante web de módulos (`fallback.web`) (§14.4) |
+| 0064 | Punto único de admisión de commits: cota dura, fallo explícito y fusión de list-update |
+| 0065 | Runtime de sesión: suspend real, epochs estampados, ready/failed y teardown ordenado (U11) |
+| 0066 | Perfil de layout declarado, style-state por nodo, safe-area/IME universal y cache de medidas (U12) |
+| 0067 | Sesión robusta: init idempotente, tokens de destroy, época con dueño y procedencia de build (U13) |
+| 0068 | Metodología de benchmark: correctness antes que timing, réplicas alternadas y carril verificable (U14) |
+| 0069 | Schema de wire cerrado y corpus común de codecs (U15) |
+| 0070 | Modelo público de aplicación y composition root común (U16) |
+| 0071 | ImageService extraído + TCK de plataforma on-device |
+| 0072 | Par compilador+runtime Hermes declarado y verificado |
+| 0073 | Corpus de semántica cross-engine y frontera del lowering ES5 |
+| 0074 | Perfil i18n: formateo DOM-free con datos CLDR embebidos |
+| 0075 | Back predictivo, restauración de NavState y layout adaptativo |
+| 0076 | Contrato de módulos nativos, capa 1 (ABI v3) |
+| 0077 | Manifiesto de plugin `elur.plugin.json` y `elur plugin sync` |
+| 0078 | Extracción de i18n a `@elurjs/i18n` |
+| 0079 | Host Objects por handles ligados al epoch de sesión |
+| 0080 | Platform Views como primitiva de contrato |
+| 0081 | Codegen del DSL cerrado de módulos (capa 4) |
+| 0082 | Variante web de módulos nativos (`fallback.web`) |
 | 0083 | Perfiles dev/release: engine declarado en el manifiesto |
-| 0084 | Instrumentación base: métricas acotadas, exportables, sin log por frame (§16.3) |
+| 0084 | Instrumentación base: métricas acotadas, exportables, sin log por frame |
 | 0085 | Medición agrupada en main: collect → drain → re-dirty + respuestas ligadas |
-| 0086 | Matriz de capacidades de props/eventos + modo estricto |
-| 0087 | `UIThreadRunner`: segundo contexto QuickJS en el hilo de UI (§10.1) |
-| 0088 | `__src`: provenance estático del src del worklet — capturas validables (§10.1) |
-| 0089 | Composición de animaciones (`withSequence`) + settle post-release de drag (§10.2) |
-| 0090 | Linter estático de capturas de worklet en build (§10.1) |
-| 0091 | Router `@elurjs/core` vs router universal: límite de capas (§11.4) |
+| 0086 | Matriz de capacidades de props y eventos + modo estricto |
+| 0087 | UIThreadRunner: segundo contexto QuickJS en el hilo de UI |
+| 0088 | `__src`: provenance estático del src del worklet |
+| 0089 | Composición de animaciones (`kind:"seq"`) y settle post-release de drag |
+| 0090 | Linter estático de capturas de worklet (Capa 7) |
+| 0091 | Router de `@elurjs/core` vs router universal: límite de capas |
 | 0092 | `SharedRegionDecl` normalizado a type-strings del DSL |
-| 0093 | `permission.request` como comando estándar del ABI (§14.1) |
-| 0094 | Dispatch `worker`/`any` + `timeoutMs` en ModuleRegistry (§14.1) |
-| 0095 | Carril TCK-módulos (`elur.tck` + `runModuleTck`) (§17.1 T5) |
-| 0096 | CESM `mode:"ring"`: semántica fijada (superado por 0105 que lo implementa) |
-| 0097 | Tooling de plugins diferido (superado por 0104/0106 que lo implementan) |
-| 0098 | `moduleAbi` declarado por el host en el handshake (§14.2) |
-| 0099 | Resolución ambient de módulos — facades estilo RN (§14.3) |
-| 0100 | Auto-declaración de módulos por import — `declareModule` (§14.2) |
-| 0101 | Resolución por plataforma en build + `Platform` + `mountApp` (§3.1) |
-| 0102 | Merge de permisos `plugin.json` → `AndroidManifest` en build (§14.3) |
-| 0103 | Registrant de módulos generado + ownership híbrido del proyecto nativo (§14.3) |
-| 0104 | Toolchain de release: signing, AAB, splits, keep-rules, 16 KB, motores AAR, `elur dev`, `plugin create/add` (§15) |
-| 0105 | CESM `mode:"ring"` implementado: ring SPSC byte-orientado end-to-end (§14.6) |
-| 0106 | Observabilidad: traza de módulos, `elur debug --trace`, codec binario `elur.binary-codec`, `dev --json` (§16, §7.3) |
-| 0107 | Perfil de layout L1 + oráculo Yoga host-side + corpus 19/19 (§9.2) |
-| 0108 | Semántica a11y como op dedicada `update-semantics` — DL ABI 9 (§4.3) <!-- docgen:skip --> |
-| 0109 | Protocolo composition-safe de text input — EVENT_CONTRACT 2 (§8.2) <!-- docgen:skip --> |
-| 0110 | Yoga vendored 2.0.1 → 3.2.1, C++20, errata explícita, corpus verde sin rebase (§9.1) |
-| 0111 | `plugin sync` cruza manifest↔clases + linter de módulos completo; hot reload con snapshot de estado por `devSeq` (§14.5, §3.4) |
-| 0112 | Métricas reales JsThread-confined: `nativeYogaNodeCount` y heap JS (`JS_ComputeMemoryUsage`/`getHeapInfo`) (§16.3) |
-| 0113 | CESM ops extendidas: `cas`, `waitVersion`/`notify`, `buffer()` zero-copy, bytes/string/struct, `ringWait` — NATIVE_ABI 7 (§14.6) |
-| 0114 | Deps androidx: `core` explícito, `activity` (back unificado), `window` (viewport eager), `tracing` (Perfetto), `profileinstaller` (§15.3) |
-| 0115 | Coil 3 delegado en `ElurImageService` — fetch/disk-cache/downsampling Coil; identidad, waiters y budgets propios (§15.3) |
-| 0116 | Medida de texto off-UI: `PrecomputedText`+`StaticLayout` en JsThread; 34/39 medidas fuera del hilo UI (§9.5) |
-| 0117 | SEMANTICS_VERSION 2: `checked`/`selected`/`disabled`/`hint`/`focused`/`focusable` por `update-semantics` (§4.3) <!-- docgen:skip --> |
-| 0118 | Features Yoga 3.2.1 en el wrapper: alignContent, aspectRatio, boxSizing, direction/RTL, edges lógicos, static, contents, baseline, border por edge (§9.3) |
-| 0119 | Codecs wire generados desde `wireSchema.ts` → `dlOps.inc` + `DlOpsDecode.kt`; property tests fast-check (§7.3) |
-| 0120 | Pipeline en unidades lógicas + `PointScaleFactor` — DL ABI 10; el snapping al píxel lo hace Yoga (§7.1, §9.3) <!-- docgen:skip --> |
-| 0121 | Lista nativa: árbol Yoga por view-holder — elimina el mini-flex paralelo (§8.1) |
-| 0122 | Delegado de layout por subárbol (`layout` StyleKey + `customMeasure`/`customLayout` post-pasada); `masonry` y `grid` built-in (§9.4) |
-| 0123 | `canvas` `renderPolicy:"custom"` pinta por libelur-skia.so — primer píxel Skia; árbol completo sigue gated (§6.4, §19.3) |
-| 0124 | Evaluación Taffy (PoC Rust) — grid nativo viable; adopción diferida como delegado `layout:"grid"` (§9.4) |
-| 0125 | Paridad visual Android — la app de referencia se valida con capturas en ambos targets (§17.4) |
-| 0126 | Documento web completo: metadata, `<head>`, enlaces, theme-color (§13.1) |
-| 0127 | Backend web aplica L1 (`ELUR_BASE_CSS`) + herencia de estilos de texto + shorthand `flex` — IR 10 (§4.5, §9.2) |
-| 0128 | Shell web corregido (layering push/pop, overflow-x:clip) + fragmentos disueltos + `list` display:contents (§11.1) |
-| 0129 | `content-visibility` solo en filas `list`; canvas Android en unidades lógicas (§13.1) |
-| 0130 | Expresiones reactivas `${() => expr}` en `ui`` — texto, props, estilo por clave, regiones dinámicas (§4.5) |
-| 0131 | `stateStyle`: estilos por estado pressed/focused/disabled — serializador web + `ElurBoxDrawable`+state lists Android (§4.5) |
-| 0132 | `createTheme` + `systemColorScheme` (matchMedia / uiMode + `__elur_scheme`) (§9.6) |
-| 0133 | File-based routes: `gen-routes` → `routes.gen.ts` lazy, `_layout`, `generateStaticParams`, `href` auto-navega (§11.1) |
-| 0134 | Hidratación + negociación ambient, timers embebidos (suspend/close), `clock()` perezoso, `persisted()` (§13.2, §9.6) |
-| 0135 | Registro de fuentes: `elur.app.json` `fonts[]` → assets + `ElurFontRegistry` / `/_elur/fonts/` + `@font-face` (§9.5, §15.2) |
-| 0136 | i18n: `DateOpts.zone` con tabla de zonas **generada desde tzdata IANA** (`zones.gen.ts`, transiciones reales 1970→2100; `ZONE_RULES_VERSION` 2), locale/hostInfo reactivos, `createI18nSync` SSR (§9.6) |
-| 0137 | SSG universal + streaming SSR con swap de metadata `data-elur-head` (§13.3) |
-| 0138 | Plantillas de fila `ui`` en listas nativas (`repeat({template})`, `row.*` → field) (§8.1) |
-| 0139 | Paridad geométrica + inspector: rects por id ↔ `[rect]` ElurTrace, reloj fijado, `elur inspect` (§16.4) |
-| 0140 | `lineHeight` unitless = caja CSS exacta en Android — medida `lineCount×lh×ts`, incl. filas (§9.5) |
-| 0141 | Build/dev SSR autocontenido: `dist/ssr/server.js` ejecutable + watch con restart (§13.4) |
-| 0142 | Esquema de color SSR por cookie/`Sec-CH-Prefers-Color-Scheme` + `data-elur-scheme` (§13.2) |
-| 0143 | Paridad visual en CI: golden web por PR, nightly emulador, tolerancias por clase de nodo, `--config` (§16.4) |
-| 0144 | Oráculo de layout en Chromium + manifiesto `web-divergences.json` (§9.2) |
-| 0145 | Admisión de opcodes: metadata `adr`/`scope`/`justification` en `WIRE_OPS`, set cerrado de component-ops, gate en `gen-wire-codec` (§7.1) |
-| 0146 | Presupuesto de divergencias web↔nativo: fichas `{class,adr,note}` en las tres fuentes + `check-divergences` en CI (§9.2, §17) |
-| 0147 | `spans`: texto enriquecido inline en `text` por `update-props` — web `<span>`/`<a>`, SSR `spanTree`, Android `SpannableStringBuilder` (§9.5) |
-| 0148 | Restauración de scroll tras remount: `scroll` aditivo en NavStackSnapshot, tracker `__elur_sct` por scrolleable nombrado, prop `scrollTop` por `update-props` (§3.3, §11.3) |
-| 0149 | Gestión de foco: `focus` aditivo en NavStackSnapshot, tracker `__elur_foc`, restore por `update-semantics focused` en remount y pop-back, foco a11y `TYPE_VIEW_ACCESSIBILITY_FOCUSED` en Android (§3.3, §11.3) |
-| 0150 | `sticky`: prop `update-props` (fuera del vocabulario Yoga — ajuste visual post-layout) que pinea hijos de scroll-view al top; web `position:sticky`, Android `translationY` por tick de scroll con clamp al containing block (§4, §9) |
-| 0151 | Política de migración de snapshots: ventana `[MIN, CURRENT]` en `loadRestoreSnapshot` y `NAV_STATE`; descarte fuera de ventana CON log (caso OTA); bumps solo en ruptura — campos aditivos no bumpan; el payload de la app migra en `restore()`/`accept()` (§3.3, §7.5) |
-| 0152 | Vocabulario semántico v3 (SEMANTICS_VERSION 3): `expanded`/`invalid`/`required`/rango `valueMin-Max-Now-Text`/`actions`/`checked:"mixed"` por `update-semantics`; evento universal `action` (EVENT_CONTRACT_VERSION 3) — TalkBack `performAccessibilityAction` en Android, CustomEvent `elur:action` en web; `required`/`valueText` approx en Android (stateDescription), `actions` web:no (sin API DOM) (§4.3, §4.4) <!-- docgen:skip --> |
-| 0153 | Puerta doc↔código: `docs/doc-data.json` generado desde `src/` por `gen-doc-data.mjs` + bloques `<!-- docgen:* -->` reinyectados por `check-doc-sync.mjs` (`--write`/`--check`) + guard inline de versiones stale con supresión explícita `docgen:skip` (§17, §18) |
-| 0154 | Matriz de paridad multi-eje (`visual-parity --matrix`): carriles vp 320/390/768 + dark + rtl + fontScale (android-only — sin equivalente CSS), diff perceptual `--perceptual`, goldens por carril en `tests/e2e/golden/matrix/` (§17.4) |
-| 0155 | Dirección ambiente RTL en Yoga: `layoutDirection`/extra `rtl` → `g_direction` en todas las `CalculateLayout` (root, medida, árboles de fila); `setViewport(w,h,density,rtl)`; `force_rtl` no es clave del sistema (`force_rtl_direction` lo es pero no propaga en emuladores API 35) |
-| 0156 | QuickJS-ng pineado `60984dc` (post-0.17.0, BC 28) vendored en el cmake de Android y como clone de referencia del oráculo (`QJS_BIN`) — un solo árbol para runtime y tooling (§12.2) |
-| 0157 | Pipeline `.qjsc`: `gen-es5 → qjsc -b -C -s -s` (BC 28) cargado por `JS_ReadObject`+`JS_EvalFunction`; init on-device −40 %, assets −26.9 % vs hbc — misma política que hbc (fail-closed con `--require-qjsc`) (§12.2, §15) |
-| 0158 | ABI de host explícita: `BRIDGE_ABI_VERSION 1` reportada en el runtime (`bridgeAbi=N`), contrato de hilos normativo (hilo JS único, apply en UI del host, medida collect→drain, `uiWorklet` única excepción, eventos serializados, `callCommand` no bloqueante), `platform` declarada por el host, binding de módulos in-process (§7, §19.4) |
-| 0159 | Entrada desktop decidida: `pointer`/`contextmenu`/`key` → `EVENT_CONTRACT 4` — bump + emisores aterrizan con el primer aplicador desktop; políticas Tab=orden documento, focus ring host, scrollbars=cromo, cursor=heurística, texto no seleccionable, Alt+←=back, una ventana, `window{}` aditiva (§4.4, §19.4) |
-| 0160 | Port Linux — hallazgos de plataforma: wire del host locale-invariante (`g_ascii_*` — `gtk_init` fija `LC_ALL`), alias declarada→real de las fuentes de `elur.app.json` resuelto en el host (fontconfig ignora las reglas `<alias>` inyectadas en runtime), `--trace` omite `display:none` como el colector web (§19.4) |
-| 0161 | Paridad `--screens`: `--deeplink` en Linux replica el contrato Android (`path?query` → `__elur_deeplink`); alineación estructural de ids en la comparación de pantallas (§17.4, §19.4) |
-| 0162 | `fontScale` en Linux con semántica sp de Android (declarado × factor en CSS y en la medida): `ELUR_FONT_SCALE` > `text-scaling-factor` de GSettings (con watch en vivo) > 1.0; el runner de paridad lo fija siempre (§9, §19.4) |
-| 0163 | `overflow:hidden` en Linux: `ElurClip` (widget contenedor, medida = caja Yoga, clip `GTK_OVERFLOW_HIDDEN` — GTK4 recorta a la border-box redondeada si el clip lleva `border-radius` CSS) + aislamiento de `kv` en el runner (§9, §19.4) |
-| 0164 | Transiciones nav-* en Linux: `gtk_widget_add_tick_callback` interpola `gtk_fixed_move` + overlay de saliente; easing cubic-bezier exacto por Newton/bisección (§11, §19.4) |
-| 0165 | Transiciones declarativas: `TransitionDef` DOM-free + `registerTransition` + `resolveTransitionSpec` (unknown→system warnOnce); `def` viaja en el spec — wire `u8 kind` + `str32` JSON en custom → **DL_ABI 11**; web WAAPI, Android ViewPropertyAnimator, Linux frame-clock (§7.1, §10, §11, §E) |
-| 0166 | IME composition en Linux: `GtkIMMulticontext` observador en paralelo al IM del entry (key-controller en fase capture que nunca traga la tecla) → fases `start`/`update`/`end`, `input` con `composing` y deferral del eco de `value` (§8, §19.4) |
-| 0167 | `spans` en Linux: `PangoAttrList` (rangos UTF-16 → bytes, la medida hereda los attrs) + `href` por hit-test `pango_layout_xy_to_index` → `__elur_span_href`; paridad con web/Android (§4.3, §19.4) |
-| 0168 | `stateStyle` en Linux: cada estado compila a `.elur-n<ID>:<pseudo>{…}` en el provider del nodo — pseudo-estados GTK con la prioridad del contrato (§4, §19.4) |
-| 0169 | `animate`/`animate-exit` en Linux: tick propio con curvas por keyframe; `animate-exit` retiene el nodo como overlay zombie hasta completar (§10, §19.4) |
-| 0170 | ImageService en Linux: libsoup-3 async con finish en el main context (single-thread ADR-0158 — sin pool) + `gdk_texture_new_from_bytes`; identidad `src`+bucket, waiters por nodo, LRU 16 MB, `data:` y archivo local (§14, §19.4) |
-| 0171 | `update-semantics` → AT-SPI en Linux: roles/estados/props por instancia GTK4 (`accessible-role`, `gtk_accessible_update_state`), `accessible:false`→ROLE_NONE excluye del árbol, live-regions con `gtk_accessible_announce` gateado al nacimiento del nodo; `actions` no alcanzable (sin API por instancia) — declarado (§4.3, §19.4) |
-| 0172 | Conformidad de host por terceros: ABI de host como dato normativo (`hostAbi.ts` → Apéndice I generado + test de deriva contra el backend y los dos hosts), `ElurBridge.bridgeAbi` declarado con fail-loud, carril de host en el TCK de sesión, eco hostil y cero payloads inválidos en el de módulos, `run-tck --host` con gate de versiones y reporte JSON; estándar declarado: regresión hasta que un tercero pase (§17.2, Apéndice I) |
-| 0173 | Licencias: código Apache-2.0 (`LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`); documento CC-BY-4.0 + OWFa 1.0 del titular para implementadores; `TRADEMARKS.md` («compatible con Elur» exige reporte `run-tck` en verde); DCO 1.1; la licencia de cada fuente declarada viaja con los `.ttf` en cada artefacto (§23.4) |
+| 0093 | `permission.request` como comando estándar del ABI |
+| 0094 | Dispatch `worker`/`any` y `timeoutMs` en ModuleRegistry |
+| 0095 | Carril TCK-módulos (`elur.tck` + `runModuleTck`) |
+| 0096 | CESM `mode: "ring"`: deferral con semántica fijada |
+| 0097 | Tooling de plugins diferido: `create`, `add`, debugger, codec binario |
+| 0098 | `moduleAbi` declarado por el host en el handshake |
+| 0099 | Resolución ambient de módulos (facades estilo RN) |
+| 0100 | Auto-declaración de módulos por import (`declareModule`) |
+| 0101 | Resolución por plataforma en build + `Platform` constante + `mountApp` |
+| 0102 | Merge de permisos `plugin.json` → `AndroidManifest` en build |
+| 0103 | Registrant de módulos generado + ownership híbrido del proyecto nativo |
+| 0104 | Toolchain de release: signing, AAB, splits, keep-rules, 16 KB, motores AAR, `elur dev`, `plugin create/add` |
+| 0105 | CESM `mode:"ring"`: ring buffer byte-orientado SPSC |
+| 0106 | Observabilidad de módulos: traza, `elur debug`, codec binario, `dev --json` |
+| 0107 | Perfil de layout L1 + oráculo Yoga host-side |
+| 0108 | Semántica (a11y) como op dedicada del Display List |
+| 0109 | Protocolo composition-safe de text input |
+| 0110 | Yoga vendored 2.0.1 → 3.2.1 |
+| 0111 | Hot reload con preservación de estado + linter de módulos completo |
+| 0112 | Métricas nativas reales: conteo de nodos Yoga + heap JS |
+| 0113 | CESM: proyección ampliada (CAS, wait/notify, bytes crudos, strings, structs) |
+| 0114 | Dependencias androidx: adopción real, no decorativa |
+| 0115 | Coil 3 como engine de fetch+decode remoto de imágenes |
+| 0116 | Medida de texto off-UI con PrecomputedTextCompat |
+| 0117 | Semántica v2: state estructurado, hint y foco |
+| 0118 | Vocabulario Yoga 3.2.1: bordes lógicos, boxSizing, static, contents, baseline |
+| 0119 | Codecs wire generados desde esquema canónico |
+| 0120 | Pipeline de layout en unidades lógicas + PointScaleFactor |
+| 0121 | Árboles Yoga por view-holder en ElurListView |
+| 0122 | Delegado de layout por subárbol |
+| 0123 | `canvas` con `renderPolicy:"custom"` sobre Skia raster |
+| 0124 | Evaluación Taffy como motor de CSS Grid nativo |
+| 0125 | Paridad visual Android: botones, padding de hojas y barras del sistema |
+| 0126 | Documento web: metadata por página, `<head>` configurable y enlaces reales |
+| 0127 | Perfil L1 en ambos motores, shorthand `flex` y herencia de estilos de texto |
+| 0128 | Pantallas que llenan el shell, scroll sin receta y fragmentos transparentes |
+| 0129 | `content-visibility` solo en filas de `list` y `canvas` Android en unidades lógicas |
+| 0130 | `${() => expr}` en `ui```: expresiones reactivas y regiones dinámicas |
+| 0131 | `stateStyle`: estados visuales declarativos (pressed/hovered/focused/selected/disabled) |
+| 0132 | `createTheme`: modos nombrados, esquema del SO y persistencia |
+| 0133 | Navegación: `app/` como fuente única de rutas, `href` que navega y tabs con chrome propio |
+| 0134 | Servicios de plataforma ambient: `whenModule`, hidratación con negociación, timers, `clock()` y `persisted()` |
+| 0135 | Registro de fuentes: `elur.app.json` → assets Android + `@font-face` web |
+| 0136 | i18n: zonas nombradas con DST, locale reactivo y `createI18nSync` |
+| 0137 | SSG universal: `buildUniversalStatic`, `generateStaticParams` y `elur build --target web --ssg` |
+| 0138 | Plantillas de fila `ui``` con `row.*` para la lista nativa |
+| 0139 | Paridad geométrica automatizada, inspector y avisos strict |
+| 0140 | Medida de `lineHeight` unitless como caja CSS exacta en Android |
+| 0141 | Build SSR autocontenido (`--ssr` en `elur build`/`dev --target web`) |
+| 0142 | Esquema de color en SSR por cookie / `Sec-CH-Prefers-Color-Scheme` |
+| 0143 | Paridad geométrica automatizada en CI |
+| 0144 | Oráculo de layout certificado contra Chromium |
+| 0145 | Regla de admisión del vocabulario de opcodes |
+| 0146 | Presupuesto de divergencias semánticas web↔nativo |
+| 0147 | `spans`: texto enriquecido inline en nodos `text` |
+| 0148 | Restauración de scroll tras remount (muerte de proceso) |
+| 0149 | Gestión de foco: memoria por entry, restore y foco de accesibilidad |
+| 0150 | `sticky`: pin de hijos de scroll-view al borde superior |
+| 0151 | Política de migración de snapshots: ventana restaurable y drop con log |
+| 0152 | Vocabulario semántico v3: estados de formulario, rango y acciones a11y |
+| 0153 | Puerta doc↔código: bloques `docgen` + `doc-data.json` |
+| 0154 | Matriz de paridad multi-eje (visual-parity --matrix) |
+| 0155 | Dirección ambiente RTL en el árbol Yoga nativo |
+| 0156 | Bump QuickJS-ng vendored: v0.16.2 → 0.17.0@60984dc |
+| 0157 | Bytecode `.qjsc` en el host Android (lane QuickJS) |
+| 0158 | ABI de host explícita: `BRIDGE_ABI_VERSION`, contrato de hilos y plataforma declarada |
+| 0159 | Entrada de puntero y teclado: vocabulario desktop (EVENT_CONTRACT 4) |
+| 0160 | Port Linux: wire locale-invariante, alias de fuentes en host y semántica del `--trace` |
+| 0161 | Paridad `--screens`: deeplink nativo y alineación estructural de ids |
+| 0162 | fontScale en Linux: fuente del factor y watch en vivo |
+| 0163 | overflow:hidden en Linux: ElurClip + aislamiento de kv en el runner |
+| 0164 | Transiciones nav-* en Linux: tick-callback + overlay de saliente |
+| 0165 | Transiciones nav declarativas |
+| 0166 | IME composition en Linux: GtkIMContext observador en paralelo |
+| 0167 | `spans` en Linux: PangoAttrList + hit-test de href |
+| 0168 | `stateStyle` en Linux: pseudo-estados GTK en el provider del nodo |
+| 0169 | `animate` en Linux: curvas por keyframe sobre tick + overlay zombie para exit |
+| 0170 | ImageService en Linux: libsoup async + misma identidad de request |
+| 0171 | update-semantics → AT-SPI en Linux (GTK4 a11y por instancia) |
+| 0172 | Conformidad de host por terceros: ABI normativa como dato, carriles TCK que certifican al host y reporte de conformidad |
+| 0173 | Licencias: Apache-2.0 para el código, CC-BY-4.0 + OWFa 1.0 para la especificación, política de marca y DCO |
+| 0174 | Tabla estilo→Yoga compartida en `native/layout` |
+| 0175 | Easings con nombre normativos (cubic-bezier CSS exacta) |
+| 0176 | Harness de plataforma Linux (T6) + bug de locale decimal |
+| 0177 | Gaps Linux alcanzables — `dir`, `as` (heading) y NavState persistente |
+| 0178 | Linux entra en la matriz normativa + todas las tablas del documento se generan |
+| 0179 | Eventos de gesto y teclado — longPress, pan, submit, shortcut (EVENT_CONTRACT 5) |
+<!-- /docgen:adr-registry -->
 
 ## D. Especificación del IR (IR_VERSION 10)
 
@@ -316,18 +317,20 @@ El IR NO lleva: funciones; nodos de plataforma (DOM/Views/Compose); comandos de 
 
 El conjunto exacto vive en `src/ir/schema.ts` (`type StyleKey`) — cerrado, crece solo por ADR + bump de `IR_VERSION`. Por grupo semántico:
 
-| Grupo | Claves | Ruta |
-| --- | --- | --- |
-| Dimensiones | `width`/`height`/`min*`/`max*`, `boxSizing` (border-box default W3C | content-box), `direction` (resuelve bordes lógicos e invierte flex) | Yoga / CSS |
-| Flexbox | `flexDirection`, `flexWrap`, `alignItems/Self/Content`, `justifyContent`, `flexGrow/Shrink/Basis`, `gap`/`rowGap`/`columnGap`, `flex` (shorthand → longhands en reconciler, nunca en wire) | Yoga / CSS |
-| Aspecto | `aspectRatio` | Yoga / CSS (con min/max respetuosos) |
-| Spacing | `padding*`/`margin*` físicos + lógicos `Inline*`/`Block*` (resueltos por `direction`) | Yoga / CSS |
-| Posición | `position` (incl. `static` sin offsets), `top/right/bottom/left`, `inset*` lógicos, `zIndex`, `display`, `overflow` | Yoga + aplicador |
-| Delegado de layout | `layout` (ADR-0122: delegado por subárbol — p.ej. `masonry` — fija dims auto y sustituye rects flex de hijos; params viajan por `layoutParams`) | backend |
-| Texto/color | `color`, `backgroundColor`, `fontSize/Weight/Family/Style`, `lineHeight` (unitless = caja CSS exacta, ADR-0140), `textTransform/Align/Decoration`, `letterSpacing` | aplicador |
-| Visual | `opacity`, `boxShadow`, `objectFit` | aplicador |
-| Bordes | `borderRadius`, `borderWidth/Color/Style` + por-edge físicos y lógicos (Yoga reserva; Android dibuja por `ElurBoxDrawable`, ADR-0131) | Yoga + aplicador |
-| Transforms | `translateX/Y` (unidades lógicas), `scaleX/Y`, `rotate` (grados) — propiedades de **compositor, post-layout**: no pasan por Yoga. R6.1: un valor animado por worklet no debe escribirse por update-style (last-writer-wins; no detectado aún) | compositor |
+<!-- docgen:style-keys -->
+| Grupo | Claves | Ruta | Nota |
+| --- | --- | --- | --- |
+| Dimensiones | `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `boxSizing`, `direction` | Yoga / CSS | `boxSizing` border-box por defecto (W3C); `direction` resuelve bordes lógicos e invierte el flex (ADR-0118) |
+| Flexbox | `flexDirection`, `flexWrap`, `alignItems`, `alignSelf`, `justifyContent`, `alignContent`, `flexGrow`, `flexShrink`, `flexBasis`, `gap`, `rowGap`, `columnGap`, `flex` | Yoga / CSS | `flex` es shorthand: el reconciler lo expande a longhands, nunca viaja al wire (ADR-0127) |
+| Aspecto | `aspectRatio` | Yoga / CSS | con min/max respetuosos (ADR-0118) |
+| Spacing | `padding`, `paddingTop`, `paddingRight`, `paddingBottom`, `paddingLeft`, `paddingInline`, `paddingInlineStart`, `paddingInlineEnd`, `paddingBlock`, `paddingBlockStart`, `paddingBlockEnd`, `margin`, `marginTop`, `marginRight`, `marginBottom`, `marginLeft`, `marginInline`, `marginInlineStart`, `marginInlineEnd`, `marginBlock`, `marginBlockStart`, `marginBlockEnd` | Yoga / CSS | físicos + lógicos `Inline*`/`Block*` resueltos por `direction` |
+| Posición | `position`, `top`, `right`, `bottom`, `left`, `zIndex`, `inset`, `insetInlineStart`, `insetInlineEnd`, `insetBlockStart`, `insetBlockEnd`, `display`, `overflow` | Yoga + aplicador | `position:static` = en flujo sin offsets |
+| Delegado de layout | `layout` | backend | delegado por subárbol (p.ej. `masonry`): fija dims auto y sustituye los rects de los hijos; parámetros por la prop `layoutParams` (ADR-0122) |
+| Texto/color | `color`, `backgroundColor`, `fontSize`, `fontWeight`, `lineHeight`, `fontFamily`, `fontStyle`, `textTransform`, `textAlign`, `textDecoration`, `letterSpacing` | aplicador | `lineHeight` unitless = caja CSS exacta (ADR-0140) |
+| Visual | `opacity`, `boxShadow`, `objectFit` | aplicador |  |
+| Bordes | `borderRadius`, `borderWidth`, `borderColor`, `borderStyle`, `borderTopWidth`, `borderRightWidth`, `borderBottomWidth`, `borderLeftWidth`, `borderInlineStartWidth`, `borderInlineEndWidth`, `borderBlockStartWidth`, `borderBlockEndWidth` | Yoga + aplicador | Yoga reserva el ancho por lado; Android dibuja con `ElurBoxDrawable` (ADR-0131) |
+| Transforms | `translateX`, `translateY`, `scaleX`, `scaleY`, `rotate` | compositor | post-layout, no pasan por Yoga; `translateX/Y` en unidades lógicas, `rotate` en grados. R6.1: un valor animado por worklet no debe escribirse también por update-style (último escritor gana; no detectado aún) |
+<!-- /docgen:style-keys -->
 
 `CanvasCmd` (vocabulario de dibujo del elemento `canvas`): §6.4.
 
@@ -340,13 +343,29 @@ frame_header:  u8 'E' | u8 'L' | u8 abiVersion | u8 flags | i32 frame | i32 opCo
 op:            u8 opcode + payload
 str16:         u16 byteLen + UTF-8 bytes
 props entry:   str16 key + u8 tag + payload tipado
-attach-event:  + u8 class (0=discrete, 1=continuous)          (ADR-0034)
+attach-event:  + u8 class                                     (ADR-0034)
 nav ops:       depth autoritativo + navV + stack ids base→top (ADR-0032)
 semantics:     str16 key | u8 tag | payload — clave null retira (ADR-0108)
 layout op:     x/y/w/h en unidades lógicas — el host convierte; PSF redondea en Yoga (ADR-0120)
-transition:    u8 kind (0=system/1=none/2=custom); custom añade str32 JSON del spec
+transition:    u8 kind; custom añade str32 JSON del spec
                resuelto {kind,name,duration?,def?} (ADR-0165 — bump 10→11)
 ```
+
+Códigos enumerados — la tabla se genera de las mismas constantes que escribe el encoder (`src/transport/format.ts`; la fuente de E.1 tras la errata de v5.8, ADR-0178):
+
+<!-- docgen:wire-enums -->
+| Campo | Código | Valor | Fuente |
+| --- | --- | --- | --- |
+| `transition` (u8 kind) | 0 | `system` | `TransitionCode` — ADR-0165 |
+| `transition` (u8 kind) | 1 | `none` | `TransitionCode` — ADR-0165 |
+| `transition` (u8 kind) | 2 | `custom` | `TransitionCode` — ADR-0165 |
+| `attach-event` (u8 class) | 0 | `discrete` | `EVENT_CLASS_CODE` — ADR-0034 |
+| `attach-event` (u8 class) | 1 | `continuous` | `EVENT_CLASS_CODE` — ADR-0034 |
+| entrada tipada (u8 tag) | 0 | `f64` | `ENTRY_TAG` — ADR-0050/0108 |
+| entrada tipada (u8 tag) | 1 | `str16` | `ENTRY_TAG` — ADR-0050/0108 |
+| entrada tipada (u8 tag) | 2 | `null` | `ENTRY_TAG` — ADR-0050/0108 |
+| entrada tipada (u8 tag) | 3 | `bool` | `ENTRY_TAG` — ADR-0050/0108 |
+<!-- /docgen:wire-enums -->
 
 - El decoder rechaza `abiVersion` mismatch (fail-loud).
 - IDs del wire: **numéricos** — el bridge mantiene `idMap` string→number (decisión A.6 de v4.1, vigente).
@@ -354,7 +373,7 @@ transition:    u8 kind (0=system/1=none/2=custom); custom añade str32 JSON del 
 
 ### E.2 Catálogo de ops
 
-Generado de `WIRE_OPS` (`src/transport/wireSchema.ts`, la tabla canónica que compila los encoders y el decoder): payload de cada op tras su `u8 opcode`, en el orden del wire. `str16`/`str32` = longitud u16/i32 + bytes UTF-8; `entries` = i32 count + (str16 key · u8 tag · payload) con tag 0 f64, 1 str16, 2 null (retira), 3 bool (solo semántica); `json` = str32 con JSON. La op 17 es interna del host (§7.1).
+Generado de `WIRE_OPS` (`src/transport/wireSchema.ts`, la tabla canónica que compila los encoders y el decoder): payload de cada op tras su `u8 opcode`, en el orden del wire. `str16`/`str32` = longitud u16/i32 + bytes UTF-8; `entries` = i32 count + (str16 key · u8 tag · payload) — los tags en la tabla E.1; `json` = str32 con JSON. La op 17 es interna del host (§7.1).
 
 <!-- docgen:wire-ops -->
 | Opcode | Op | Payload (tras el opcode) | Scope | ADR |

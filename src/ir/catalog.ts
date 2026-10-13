@@ -1,0 +1,163 @@
+// Catálogos normativos que antes solo vivían en prosa del documento
+// (ADR-0178) — DOM-free. Las tablas §4.2 (elementos) y D.4 (StyleKey)
+// se generan de aquí (cli/gen-doc-data.mjs → check-doc-sync); el tipo
+// los ata al vocabulario: un IRNodeType o StyleKey nuevo sin fila no
+// compila, y tests/unit/test-catalog.test.ts verifica que los grupos de
+// estilo cubren STRICT_FLEXBOX_KEYS sin huecos ni duplicados.
+
+import type { IRNodeType, StyleKey } from "./schema";
+
+/** Materialización de cada elemento IR por backend (ver mapType en
+ *  src/backends/web, el `when (type)` de ElurRenderer.kt y
+ *  Applicator::makeWidget en targets/linux). */
+export const ELEMENT_CATALOG: Readonly<Record<IRNodeType, {
+    web: string; android: string; linux: string;
+}>> = {
+    column: {
+        web: "`<div>` flex",
+        android: "`FrameLayout` posicionado por Yoga",
+        linux: "`GtkFixed` posicionado por Yoga",
+    },
+    row: {
+        web: "`<div>` flex",
+        android: "`FrameLayout` posicionado por Yoga",
+        linux: "`GtkFixed` posicionado por Yoga",
+    },
+    text: {
+        web: "`<span>` (o `as` semántico)",
+        android: "`TextView`",
+        linux: "`GtkLabel` (wrap word-char)",
+    },
+    button: {
+        web: "`<button>`",
+        android: "`Button` (insets de tema anulados — Yoga manda)",
+        linux: "`GtkButton` (hijos absorbidos como label)",
+    },
+    image: {
+        web: "`<img>`",
+        android: "`ImageView` + Coil 3",
+        linux: "`GtkPicture` + ImageService libsoup (ADR-0170)",
+    },
+    "text-input": {
+        web: "`<input>` tipado por `keyboard`",
+        android: "`ElurEditText` (protocolo IME §8.2)",
+        linux: "`GtkEntry` + `GtkIMContext` paralelo (ADR-0109)",
+    },
+    switch: {
+        web: "`<input type=checkbox>`",
+        android: "`Switch`",
+        linux: "`GtkSwitch`",
+    },
+    slider: {
+        web: "`<input type=range>`",
+        android: "`SeekBar`",
+        linux: "`GtkScale`",
+    },
+    "scroll-view": {
+        web: "`<div>` overflow",
+        android: "`ElurScrollView`",
+        linux: "`GtkScrolledWindow` + `GtkFixed` interno",
+    },
+    list: {
+        web: "`<div>` marcador `data-elur-type`",
+        android: "`ElurListView` → `RecyclerView` (§8.1)",
+        linux: "`GtkFixed` — ventana JS (sin cap `native-list`)",
+    },
+    "platform-view": {
+        web: "vista del módulo registrada",
+        android: "vista del módulo registrada",
+        linux: "— (sin platform views, ADR-0177)",
+    },
+    canvas: {
+        web: "`<canvas>` 2D",
+        android: "`ElurCanvasView` (draw-list; Skia opt-in)",
+        linux: "— (sin superficie canvas, ADR-0177)",
+    },
+    shell: {
+        web: "estructural (`<div>`)",
+        android: "estructural (`FrameLayout`)",
+        linux: "`ElurClip` + `GtkFixed` interno (viewport de pantallas + swipe-back)",
+    },
+};
+
+export interface StyleKeyGroup {
+    group: string;
+    keys: readonly StyleKey[];
+    /** Quién la resuelve: Yoga (layout), CSS (web), aplicador o compositor. */
+    route: string;
+    note?: string;
+}
+
+/** Vocabulario de estilo por grupo semántico (Apéndice D.4). */
+export const STYLE_KEY_GROUPS: readonly StyleKeyGroup[] = [
+    {
+        group: "Dimensiones",
+        keys: ["width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight", "boxSizing", "direction"],
+        route: "Yoga / CSS",
+        note: "`boxSizing` border-box por defecto (W3C); `direction` resuelve bordes lógicos e invierte el flex (ADR-0118)",
+    },
+    {
+        group: "Flexbox",
+        keys: ["flexDirection", "flexWrap", "alignItems", "alignSelf", "justifyContent", "alignContent",
+            "flexGrow", "flexShrink", "flexBasis", "gap", "rowGap", "columnGap", "flex"],
+        route: "Yoga / CSS",
+        note: "`flex` es shorthand: el reconciler lo expande a longhands, nunca viaja al wire (ADR-0127)",
+    },
+    {
+        group: "Aspecto",
+        keys: ["aspectRatio"],
+        route: "Yoga / CSS",
+        note: "con min/max respetuosos (ADR-0118)",
+    },
+    {
+        group: "Spacing",
+        keys: ["padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+            "paddingInline", "paddingInlineStart", "paddingInlineEnd",
+            "paddingBlock", "paddingBlockStart", "paddingBlockEnd",
+            "margin", "marginTop", "marginRight", "marginBottom", "marginLeft",
+            "marginInline", "marginInlineStart", "marginInlineEnd",
+            "marginBlock", "marginBlockStart", "marginBlockEnd"],
+        route: "Yoga / CSS",
+        note: "físicos + lógicos `Inline*`/`Block*` resueltos por `direction`",
+    },
+    {
+        group: "Posición",
+        keys: ["position", "top", "right", "bottom", "left", "zIndex",
+            "inset", "insetInlineStart", "insetInlineEnd", "insetBlockStart", "insetBlockEnd",
+            "display", "overflow"],
+        route: "Yoga + aplicador",
+        note: "`position:static` = en flujo sin offsets",
+    },
+    {
+        group: "Delegado de layout",
+        keys: ["layout"],
+        route: "backend",
+        note: "delegado por subárbol (p.ej. `masonry`): fija dims auto y sustituye los rects de los hijos; parámetros por la prop `layoutParams` (ADR-0122)",
+    },
+    {
+        group: "Texto/color",
+        keys: ["color", "backgroundColor", "fontSize", "fontWeight", "lineHeight", "fontFamily",
+            "fontStyle", "textTransform", "textAlign", "textDecoration", "letterSpacing"],
+        route: "aplicador",
+        note: "`lineHeight` unitless = caja CSS exacta (ADR-0140)",
+    },
+    {
+        group: "Visual",
+        keys: ["opacity", "boxShadow", "objectFit"],
+        route: "aplicador",
+    },
+    {
+        group: "Bordes",
+        keys: ["borderRadius", "borderWidth", "borderColor", "borderStyle",
+            "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth",
+            "borderInlineStartWidth", "borderInlineEndWidth", "borderBlockStartWidth", "borderBlockEndWidth"],
+        route: "Yoga + aplicador",
+        note: "Yoga reserva el ancho por lado; Android dibuja con `ElurBoxDrawable` (ADR-0131)",
+    },
+    {
+        group: "Transforms",
+        keys: ["translateX", "translateY", "scaleX", "scaleY", "rotate"],
+        route: "compositor",
+        note: "post-layout, no pasan por Yoga; `translateX/Y` en unidades lógicas, `rotate` en grados. R6.1: un valor animado por worklet no debe escribirse también por update-style (último escritor gana; no detectado aún)",
+    },
+];

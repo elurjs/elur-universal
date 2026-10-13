@@ -1,0 +1,119 @@
+// cli/commands.mjs — catálogo del toolchain (ADR-0178): fuente de la
+// tabla §15.1 del documento maestro. tests/unit/test-catalog.test.ts lo
+// ata a la realidad: cada `sub` debe estar en el dispatch de
+// cli/elur.mjs (y cada subcomando del dispatch, aquí) y cada `scripts`
+// debe existir en cli/. La lista de generadores cli/gen-*.mjs no se
+// escribe: gen-doc-data la lee del directorio.
+
+/**
+ * @typedef {{ cmd: string, fn: string, estado: string,
+ *             sub?: string[], scripts?: string[] }} CliCommand
+ * @type {CliCommand[]}
+ */
+export const CLI_COMMANDS = [
+    {
+        cmd: "`elur build --target web|android|linux [--apk --aab --release --engine hermes --splits --minify]`",
+        fn: "Build completo: bundling, lowering, assets, integración de host, Gradle",
+        estado: "Implementado", sub: ["build"],
+    },
+    {
+        cmd: "`elur build --target web --ssr`",
+        fn: "Emite `dist/ssr/` autocontenido: `server.js` Bun + `_elur/` + `elur.client.js` + `fonts/`",
+        estado: "Implementado (ADR-0141)", sub: ["build"], scripts: ["build-ssr.mjs"],
+    },
+    {
+        cmd: "`elur build --target web --ssg`",
+        fn: "Sitio estático universal (`buildUniversalStatic`, `generateStaticParams`, sitemap)",
+        estado: "Implementado (ADR-0137)", sub: ["build"], scripts: ["build-ssg.mjs"],
+    },
+    {
+        cmd: "`elur dev --target web|android [--json] [--ssr]`",
+        fn: "Watch → rebuild → push assets; preserva estado por `devSeq`+snapshot; `--ssr` reinicia el server generado; eventos NDJSON",
+        estado: "Implementado (ADR-0111/0141)", sub: ["dev"],
+    },
+    {
+        cmd: "`elur doctor`",
+        fn: "Entorno: toolchains, NDK, alineación 16 KB de `.so`, estado de firma release",
+        estado: "Implementado", sub: ["doctor"],
+    },
+    {
+        cmd: "`elur create <dir>`",
+        fn: "Scaffold de app consumidora (composition root, `elur.app.json`)",
+        estado: "Implementado", sub: ["create"],
+    },
+    {
+        cmd: "`elur engines`",
+        fn: "Publica el AAR `hermesvm` a `dist/maven/` y a repo remoto por `ELUR_MAVEN_URL/USER/PASS`",
+        estado: "Implementado (publicable sin credenciales en el árbol)", sub: ["engines"],
+    },
+    {
+        cmd: "`elur plugin create/add/manifest/check/sync`",
+        fn: "Tooling de módulos: `sync` verifica manifest↔clases, `check` corre el linter completo (§14.5)",
+        estado: "Implementado (ADR-0111)", sub: ["plugin"],
+    },
+    {
+        cmd: "`elur gen-routes` / `gen-route-types` / `gen-ssr-client`",
+        fn: "Escanea `app/` → `routes.gen.ts` (lazy, layouts ordenados, loaders excluidos), tipos de rutas y cliente SSR",
+        estado: "Implementado (ADR-0133)", sub: ["gen-routes", "gen-route-types", "gen-ssr-client"],
+    },
+    {
+        cmd: "`elur debug [--trace]`",
+        fn: "Traza de módulos streaming (`--trace` no bloquea)",
+        estado: "Implementado (ADR-0106)", sub: ["debug"],
+    },
+    {
+        cmd: "`elur inspect` / `elur visual-parity`",
+        fn: "Overlay de ids por nodo + runner de paridad geométrica web↔Android (`--web-only`, `--golden`, `--config`), matriz multi-eje `--matrix` y diff perceptual `--perceptual`",
+        estado: "Implementado (ADR-0139/0143/0154)", sub: ["inspect", "visual-parity"], scripts: ["visual-parity.mjs"],
+    },
+    {
+        cmd: "`cli/layout-oracle.mjs` / `cli/layout-oracle-web.mjs`",
+        fn: "Corpus L1 contra el Yoga vendored y como CSS real en Chromium + manifiesto de divergencias",
+        estado: "Implementado (ADR-0144)", scripts: ["layout-oracle.mjs", "layout-oracle-web.mjs"],
+    },
+    {
+        cmd: "`cli/check-divergences.mjs`",
+        fn: "Cuenta divergencias por clase (geométricas + capacidad de todos los backends de la matriz + estructurales) y falla si se supera el presupuesto; `--report` sin gate",
+        estado: "Implementado (ADR-0146/0178) — CI `core` + nightly", scripts: ["check-divergences.mjs"],
+    },
+    {
+        cmd: "`cli/measure-shared.mjs` / `cli/measure-engines.mjs`",
+        fn: "% de código compartido de una app (incluye host code propio del dev) y comparación de motores sobre el mismo payload (init, stress, RSS, tamaño)",
+        estado: "Implementado (§18.1)", scripts: ["measure-shared.mjs", "measure-engines.mjs"],
+    },
+    {
+        cmd: "`cli/gen-doc-data.mjs` + `cli/check-doc-sync.mjs`",
+        fn: "Genera `docs/doc-data.json` desde el código y reinyecta/verifica los bloques `docgen` (tablas normativas incluidas) + guard de versiones con alias; `--check --run-tests` re-mide la suite",
+        estado: "Implementado (ADR-0153/0178) — CI `core`", scripts: ["gen-doc-data.mjs", "check-doc-sync.mjs"],
+    },
+    {
+        cmd: "`bun run build:spec`",
+        fn: "Build reproducible del documento maestro (`docs/spec` → md/docx/pdf), con el gate doc↔código como precondición",
+        estado: "Implementado (ADR-0178)", scripts: ["build-spec.mjs"],
+    },
+    {
+        cmd: "`cli/gen-host-integration.mjs [--check]`",
+        fn: "Materializa permisos, registrar, sourceSets, fuentes y avisos OSS del grafo de plugins; `--check` es gate de drift",
+        estado: "Implementado (ADR-0102/0103) — CI `android`", scripts: ["gen-host-integration.mjs"],
+    },
+    {
+        cmd: "`cli/run-tck.mjs` / `cli/tck-platform.mjs` / `cli/tck-platform-linux.mjs`",
+        fn: "TCK de sesión y módulos (`--host` sobre cualquier host) y carril de plataforma T6 en Android (adb) y Linux (AT-SPI + XTest)",
+        estado: "Implementado (ADR-0172/0176)", scripts: ["run-tck.mjs", "tck-platform.mjs", "tck-platform-linux.mjs"],
+    },
+    {
+        cmd: "`cli/package-linux.mjs`",
+        fn: "AppDir → AppImage con loaders gdk-pixbuf, módulos GIO, fuentes y `.desktop`",
+        estado: "Implementado (ADR-0177)", scripts: ["package-linux.mjs"],
+    },
+    {
+        cmd: "`cli/run-parity.mjs` / `run-semantics.mjs` / `run-bench.mjs`",
+        fn: "Carriles de paridad qjs/hermes, corpus de conformidad ES5 y benchmarks",
+        estado: "Implementado", scripts: ["run-parity.mjs", "run-semantics.mjs", "run-bench.mjs"],
+    },
+    {
+        cmd: "`cli/hermes-pair.mjs`",
+        fn: "Verifica el par hermesc↔libhermesvm (HBC exacto)",
+        estado: "Implementado", scripts: ["hermes-pair.mjs"],
+    },
+];

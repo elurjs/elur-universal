@@ -27,7 +27,7 @@ const args = process.argv.slice(2);
 const out = join(root, args.includes("--out")
     ? args[args.indexOf("--out") + 1] : "docs/doc-data.json");
 
-const { IR_VERSION, PROPS_CAPABILITY, EVENTS_CAPABILITY } =
+const { IR_VERSION, PROPS_CAPABILITY, EVENTS_CAPABILITY, isDivergentCapability } =
     await import("../src/ir/schema.ts");
 const { SEMANTICS_VERSION, SEMANTIC_PROPS } =
     await import("../src/ir/semantics.ts");
@@ -43,6 +43,12 @@ const { BRIDGE_ABI_VERSION } = await import("../src/backends/native/index.ts");
 const { EVENT_DEFAULT_CLASS } = await import("../src/ir/events.ts");
 const { HOST_CALLS, HOST_CHANNELS, JS_GLOBALS, HOST_OBLIGATIONS } =
     await import("../src/backends/native/hostAbi.ts");
+// ADR-0178: fuentes de las tablas normativas (§4.2–§4.4, D.4, E.1, §15.1).
+const { CAPABILITY_PLATFORMS } = await import("../src/ir/schema.ts");
+const { ELEMENT_CATALOG, STYLE_KEY_GROUPS } = await import("../src/ir/catalog.ts");
+const { TransitionCode, ENTRY_TAG, EVENT_CLASS_CODE } =
+    await import("../src/transport/format.ts");
+const { CLI_COMMANDS } = await import("./commands.mjs");
 
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 
@@ -71,15 +77,24 @@ const apiGuards = [...new Set(
 const adrFiles = readdirSync(join(root, "docs/adr"))
     .filter((f) => /^\d{4}-.*\.md$/.test(f)).sort();
 const adrIds = adrFiles.map((f) => parseInt(f.slice(0, 4), 10));
+// Registro del Apéndice C: el título de cada ADR es su H1 — el texto lo
+// escribe el ADR, el documento no lo reescribe.
+const adrTitles = adrFiles.map((f) => {
+    const h1 = readFileSync(join(root, "docs/adr", f), "utf8").split("\n")
+        .find((l) => l.startsWith("# ")) ?? "";
+    const title = h1.replace(/^#\s+/, "").replace(/^ADR[- ]?\d{4}\s*[:—–-]\s*/, "").trim();
+    return { id: f.slice(0, 4), title };
+});
+// Generadores del toolchain: la lista es el directorio, no una copia.
+const genScripts = readdirSync(join(root, "cli"))
+    .filter((f) => /^gen-.*\.mjs$/.test(f)).sort();
 
 // Divergencias — misma lectura que check-divergences.mjs.
 const manifest = JSON.parse(readFileSync(
     join(root, "tests/divergences/manifest.json"), "utf8"));
 const geo = JSON.parse(readFileSync(
     join(root, "tests/layout/corpus/web-divergences.json"), "utf8"));
-const isDivergent = (e) =>
-    (e.web !== "exact" || e.android !== "exact") &&
-    !(e.web === "no" && e.android === "no");
+const isDivergent = isDivergentCapability;
 const byClass = { normativa: 0, aproximacion: 0, "bug-aceptado": 0 };
 const geoCount = Object.keys(geo).filter((k) => k !== "_doc").length;
 for (const k of Object.keys(geo)) {
@@ -167,6 +182,23 @@ const data = {
         calls: HOST_CALLS, channels: HOST_CHANNELS,
         globals: JS_GLOBALS, obligations: HOST_OBLIGATIONS,
     },
+    capabilities: {
+        platforms: [...CAPABILITY_PLATFORMS],
+        props: PROPS_CAPABILITY, events: EVENTS_CAPABILITY,
+        eventClass: EVENT_DEFAULT_CLASS,
+    },
+    semantics: SEMANTIC_PROPS,
+    elements: ELEMENT_CATALOG,
+    styleGroups: STYLE_KEY_GROUPS,
+    wireEnums: {
+        transition: Object.entries(TransitionCode)
+            .filter(([k]) => Number.isNaN(Number(k)))
+            .map(([k, v]) => ({ name: k.toLowerCase(), code: v })),
+        eventClass: Object.entries(EVENT_CLASS_CODE).map(([name, code]) => ({ name, code })),
+        entryTag: Object.entries(ENTRY_TAG).map(([name, code]) => ({ name, code })),
+    },
+    cli: { commands: CLI_COMMANDS, genScripts },
+    adrTitles,
     wireOps: WIRE_OPS.map((o) => ({
         code: o.code, name: o.name, payload: o.fields.map(wireField),
         scope: o.scope, adr: o.adr,

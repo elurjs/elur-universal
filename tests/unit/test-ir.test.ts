@@ -579,6 +579,10 @@ describe("canvas renderPolicy (ADR-0123)", () => {
         }
         const props = ops.find((op) => op.op === "update-props")?.changedProps;
         expect(props?.renderPolicy).toBe("custom");
-        expect(warns).toHaveLength(0);
+        // ADR-0178: `draw` no es portable desde que Linux tiene columna
+        // (sin superficie canvas en el host GTK4) — strictProps lo quita.
+        expect(props?.draw).toBeUndefined();
+        expect(warns).toHaveLength(1);
+        expect(warns[0]).toContain("'draw'");
     });
 });

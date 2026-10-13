@@ -30,7 +30,7 @@
     "propsCapability": 44,
     "eventsCapability": 17,
     "universalEvents": 16,
-    "unitFiles": 99,
+    "unitFiles": 100,
     "unitTests": 957,
     "parityLanes": 41,
     "stressLanes": 1,
@@ -40,7 +40,7 @@
     "adrs": {
       "min": 13,
       "max": 179,
-      "count": 166
+      "count": 167
     }
   },
   "hostAbi": {
@@ -340,6 +340,1706 @@
       "Tras `__elur_close` nada más se despacha a la sesión; una sesión nueva sobre el mismo contexto vuelve a registrar sus globals."
     ]
   },
+  "capabilities": {
+    "platforms": [
+      "web",
+      "android",
+      "linux"
+    ],
+    "props": {
+      "placeholder": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "value": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "checked": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact",
+        "note": "op update-semantics (SEMANTICS_VERSION 3); \"mixed\" es aprox en android (stateDescription — nodeInfo sin tristate, ADR-0152); linux: tristate nativo AT-SPI"
+      },
+      "min": {
+        "web": "approx",
+        "android": "exact",
+        "linux": "exact",
+        "note": "web: propiedad DOM genérica (input range)",
+        "divergence": {
+          "class": "aproximacion",
+          "adr": "doc:v4.1 §6.2.2"
+        }
+      },
+      "max": {
+        "web": "approx",
+        "android": "exact",
+        "linux": "exact",
+        "note": "web: propiedad DOM genérica (input range)",
+        "divergence": {
+          "class": "aproximacion",
+          "adr": "doc:v4.1 §6.2.2"
+        }
+      },
+      "src": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "url": {
+        "web": "no",
+        "android": "exact",
+        "linux": "no",
+        "note": "web: `el.url = v` no navega un iframe — falta mapeo a src; linux: sin WebView en el host GTK4",
+        "divergence": {
+          "class": "aproximacion",
+          "adr": "doc:v4.1 §6.2.2"
+        }
+      },
+      "draw": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "no",
+        "note": "linux: sin superficie `canvas` en el host GTK4 (pendiente declarado, ADR-0177)",
+        "divergence": {
+          "class": "aproximacion",
+          "adr": "ADR-0177"
+        }
+      },
+      "renderPolicy": {
+        "web": "approx",
+        "android": "exact",
+        "linux": "approx",
+        "note": "solo `canvas`; web y linux: única superficie (la ignoran)",
+        "divergence": {
+          "class": "normativa",
+          "adr": "ADR-0123"
+        }
+      },
+      "keyboard": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact",
+        "note": "linux: input purpose GTK + visibility=false en password (ADR-0179)"
+      },
+      "autocomplete": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "approx",
+        "note": "linux: GTK4 no tiene framework de autofill — el token se acepta sin efecto",
+        "divergence": {
+          "class": "normativa",
+          "adr": "ADR-0178"
+        }
+      },
+      "enterkey": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "approx",
+        "note": "linux: sin teclado virtual con tecla de acción — Enter dispara `submit` (ADR-0179)",
+        "divergence": {
+          "class": "normativa",
+          "adr": "ADR-0178"
+        }
+      },
+      "maxlength": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "approx",
+        "note": "linux: gtk_entry_set_max_length cuenta code points; web/android unidades UTF-16 — difieren fuera del BMP",
+        "divergence": {
+          "class": "aproximacion",
+          "adr": "ADR-0179"
+        }
+      },
+      "selection": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "label": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "approx",
+        "note": "linux: en `text` el accessible-name de GtkLabel es su propio texto (GTK4 no deja sobrescribirlo); resto de tipos exact",
+        "divergence": {
+          "class": "aproximacion",
+          "adr": "ADR-0176"
+        }
+      },
+      "accessible": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "role": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "live": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "selected": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "disabled": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "hint": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "focused": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "focusable": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "expanded": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "invalid": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "required": {
+        "web": "exact",
+        "android": "approx",
+        "linux": "exact",
+        "note": "android: sin flag nativo → stateDescription localizada; web: aria-required + attr required; linux: GTK_ACCESSIBLE_PROPERTY_REQUIRED",
+        "divergence": {
+          "class": "aproximacion",
+          "adr": "ADR-0152"
+        }
+      },
+      "valueMin": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "valueMax": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "valueNow": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "valueText": {
+        "web": "exact",
+        "android": "approx",
+        "linux": "exact",
+        "note": "android: stateDescription (sin campo de value-text nativo); linux: GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT",
+        "divergence": {
+          "class": "aproximacion",
+          "adr": "ADR-0152"
+        }
+      },
+      "actions": {
+        "web": "no",
+        "android": "exact",
+        "linux": "no",
+        "note": "web: sin API DOM de acciones SR — CustomEvent programático sí despacha; linux: GtkAccessible sin acciones por instancia (ADR-0177)",
+        "divergence": {
+          "class": "normativa",
+          "adr": "ADR-0152"
+        }
+      },
+      "dir": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "href": {
+        "web": "exact",
+        "android": "approx",
+        "linux": "approx",
+        "note": "ADR-0133: interna → router.push (sin @press), externa → ElurBridge.openUrl (linux: GtkUriLauncher); web: enlace real con as=\"a\"",
+        "divergence": {
+          "class": "aproximacion",
+          "adr": "ADR-0133"
+        }
+      },
+      "as": {
+        "web": "exact",
+        "android": "approx",
+        "linux": "approx",
+        "note": "android/linux: solo h1..h6 → heading de accesibilidad",
+        "divergence": {
+          "class": "aproximacion",
+          "adr": "ADR-0049"
+        }
+      },
+      "shell": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "no",
+        "note": "linux: la barra de tabs (BottomNavigationView) es cromo móvil sin equivalente desktop — la vía es chrome:\"none\" + barra propia (ADR-0177)",
+        "divergence": {
+          "class": "normativa",
+          "adr": "ADR-0177"
+        }
+      },
+      "animate": {
+        "web": "exact",
+        "android": "approx",
+        "linux": "approx",
+        "note": "android: solo first→last keyframe; sin iterations ni fill; linux: subset de 6 props, easing por iteración (no por intervalo, ADR-0169)",
+        "divergence": {
+          "class": "aproximacion",
+          "adr": "ADR-0023"
+        }
+      },
+      "animate-exit": {
+        "web": "approx",
+        "android": "approx",
+        "linux": "approx",
+        "note": "spec guardada y corrida al delete-node — subset WAAPI en todos",
+        "divergence": {
+          "class": "aproximacion",
+          "adr": "ADR-0023"
+        }
+      },
+      "stateStyle": {
+        "web": "exact",
+        "android": "approx",
+        "linux": "approx",
+        "note": "android: hovered solo con puntero; corners de borde por lado no mitrados; linux: `selected` solo en widgets con selección propia (ADR-0168)",
+        "divergence": {
+          "class": "aproximacion",
+          "adr": "ADR-0131"
+        }
+      },
+      "activeTab": {
+        "web": "approx",
+        "android": "exact",
+        "linux": "no",
+        "note": "shell tabs: android selecciona el item del BNV; web marca aria-current; linux: sin barra de tabs (ver `shell`)",
+        "divergence": {
+          "class": "aproximacion",
+          "adr": "ADR-0133"
+        }
+      },
+      "layoutParams": {
+        "web": "approx",
+        "android": "exact",
+        "linux": "approx",
+        "note": "web y linux: recibida e ignorada explícitamente (sin delegados aún); android: objeto al delegado (masonry: columns/gap)",
+        "divergence": {
+          "class": "aproximacion",
+          "adr": "ADR-0122"
+        }
+      },
+      "spans": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact",
+        "note": "ADR-0147: {start,end,style,href} — web <span>/<a> inline, android SpannableStringBuilder, linux PangoAttrList + hit-test de enlaces (ADR-0167)"
+      },
+      "scrollTop": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact",
+        "note": "ADR-0148: restore/set puntual del offset vertical (lógicas); android list → posición+offset por rowHeight; linux: vadjustment del GtkScrolledWindow"
+      },
+      "sticky": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "no",
+        "note": "ADR-0150: web position:sticky+top; android translationY por tick de scroll en ElurScrollView con clamp al padre (containing block); linux: pendiente",
+        "divergence": {
+          "class": "aproximacion",
+          "adr": "ADR-0178"
+        }
+      },
+      "shortcut": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact",
+        "note": "ADR-0179: forma canónica ctrl+alt+shift+meta+tecla (src/ir/shortcut.ts); solo valor estático"
+      }
+    },
+    "events": {
+      "press": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "longPress": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact",
+        "note": "ADR-0179: {x,y}; también en filas template de lista nativa (android)"
+      },
+      "hover": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact",
+        "note": "ADR-0179: solo la entrada; android: OnHoverListener (mouse/lápiz)"
+      },
+      "focus": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "blur": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "contextMenu": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact",
+        "note": "ADR-0159: payload {x,y}; android: context click (botón secundario/lápiz); linux: click secundario"
+      },
+      "shortcut": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact",
+        "note": "ADR-0179: {combo}; android: Activity.dispatchKeyEvent (teclado físico); linux: key controller en captura sobre la ventana"
+      },
+      "pan": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact",
+        "note": "ADR-0179: {phase,x,y,dx,dy}; un pan iniciado no produce press"
+      },
+      "scroll": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "input": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "composition": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact",
+        "note": "ADR-0109: compositionstart/update/end ↔ transiciones del span SPAN_COMPOSING; linux: GtkIMContext propio en paralelo"
+      },
+      "change": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "select": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact"
+      },
+      "submit": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact",
+        "note": "ADR-0179: {text}; android: OnEditorActionListener; web: Enter en <input>; linux: GtkEntry::activate"
+      },
+      "action": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "no",
+        "note": "linux: AT-SPI no expone acciones custom por instancia en GTK4 (ADR-0177)",
+        "divergence": {
+          "class": "normativa",
+          "adr": "ADR-0177"
+        }
+      },
+      "pointer": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact",
+        "note": "web: pointerenter/leave/move; android: hover enter/move/exit; linux: GtkEventControllerMotion → {phase,x,y}"
+      },
+      "key": {
+        "web": "exact",
+        "android": "exact",
+        "linux": "exact",
+        "note": "{key,ctrl,alt,shift,meta} en vocabulario KeyboardEvent.key; android/linux traducen keycode/keyval (ADR-0179)"
+      }
+    },
+    "eventClass": {
+      "press": "discrete",
+      "longPress": "discrete",
+      "hover": "continuous",
+      "focus": "discrete",
+      "blur": "discrete",
+      "contextMenu": "discrete",
+      "shortcut": "discrete",
+      "pan": "continuous",
+      "scroll": "continuous",
+      "input": "continuous",
+      "change": "discrete",
+      "select": "discrete",
+      "submit": "discrete",
+      "action": "discrete",
+      "pointer": "continuous",
+      "key": "discrete"
+    }
+  },
+  "semantics": {
+    "label": {
+      "web": "img → alt; resto → aria-label",
+      "android": "View.contentDescription",
+      "linux": "GTK_ACCESSIBLE_PROPERTY_LABEL (en `text`, GtkLabel usa su propio texto — aprox)"
+    },
+    "accessible": {
+      "web": "false → aria-hidden=\"true\"",
+      "android": "IMPORTANT_FOR_ACCESSIBILITY_NO / YES",
+      "linux": "false → accessible-role NONE (fuera del árbol AT); true restaura el rol"
+    },
+    "role": {
+      "web": "atributo role",
+      "android": "AccessibilityNodeInfoCompat.roleDescription",
+      "linux": "accessible-role por instancia + ROLE_DESCRIPTION con el nombre ARIA"
+    },
+    "live": {
+      "web": "aria-live",
+      "android": "View.accessibilityLiveRegion (1=polite, 2=assertive)",
+      "linux": "gtk_accessible_announce al cambiar el texto (polite/assertive)"
+    },
+    "checked": {
+      "web": "input → .checked (a11y nativa; \"mixed\" → indeterminate); resto → aria-checked",
+      "android": "CompoundButton.isChecked + nodeInfo.checkable/checked; \"mixed\" → stateDescription",
+      "linux": "GtkSwitch.active + GTK_ACCESSIBLE_STATE_CHECKED (\"mixed\" → tristate nativo)"
+    },
+    "selected": {
+      "web": "aria-selected",
+      "android": "View.isSelected",
+      "linux": "GTK_ACCESSIBLE_STATE_SELECTED"
+    },
+    "disabled": {
+      "web": "aria-disabled + atributo disabled en form elements",
+      "android": "View.isEnabled = !v",
+      "linux": "gtk_widget_set_sensitive + GTK_ACCESSIBLE_STATE_DISABLED"
+    },
+    "hint": {
+      "web": "input/textarea → aria-placeholder; resto → aria-description",
+      "android": "nodeInfo.hintText",
+      "linux": "GTK_ACCESSIBLE_PROPERTY_DESCRIPTION"
+    },
+    "focused": {
+      "web": "el.focus() / el.blur()",
+      "android": "requestFocus() / clearFocus()",
+      "linux": "gtk_widget_grab_focus / gtk_root_set_focus(NULL)"
+    },
+    "focusable": {
+      "web": "tabindex=0 | -1; null retira",
+      "android": "View.isFocusable",
+      "linux": "gtk_widget_set_focusable; null → default del widget"
+    },
+    "expanded": {
+      "web": "aria-expanded",
+      "android": "nodeInfo.addAction(ACTION_EXPAND|ACTION_COLLAPSE) → evento `action`",
+      "linux": "GTK_ACCESSIBLE_STATE_EXPANDED"
+    },
+    "invalid": {
+      "web": "aria-invalid",
+      "android": "nodeInfo.setContentInvalid(on)",
+      "linux": "GTK_ACCESSIBLE_STATE_INVALID (true/grammar/spelling)"
+    },
+    "required": {
+      "web": "aria-required + atributo required en input/textarea/select",
+      "android": "nodeInfo.stateDescription (aprox — sin flag nativo)",
+      "linux": "GTK_ACCESSIBLE_PROPERTY_REQUIRED"
+    },
+    "valueMin": {
+      "web": "aria-valuemin",
+      "android": "nodeInfo.rangeInfo.min (RangeInfoCompat — requiere min+max+now)",
+      "linux": "GTK_ACCESSIBLE_PROPERTY_VALUE_MIN"
+    },
+    "valueMax": {
+      "web": "aria-valuemax",
+      "android": "nodeInfo.rangeInfo.max (RangeInfoCompat — requiere min+max+now)",
+      "linux": "GTK_ACCESSIBLE_PROPERTY_VALUE_MAX"
+    },
+    "valueNow": {
+      "web": "aria-valuenow",
+      "android": "nodeInfo.rangeInfo.current (RangeInfoCompat — requiere min+max+now)",
+      "linux": "GTK_ACCESSIBLE_PROPERTY_VALUE_NOW"
+    },
+    "valueText": {
+      "web": "aria-valuetext",
+      "android": "nodeInfo.stateDescription (aprox — TalkBack lo lee como estado)",
+      "linux": "GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT"
+    },
+    "actions": {
+      "web": "sin equivalente DOM (evento `elur:action` sí enlaza)",
+      "android": "nodeInfo.addAction(AccessibilityActionCompat) → performAccessibilityAction → `action`",
+      "linux": "sin equivalente — GtkAccessible no expone acciones por instancia (ADR-0177)"
+    }
+  },
+  "elements": {
+    "column": {
+      "web": "`<div>` flex",
+      "android": "`FrameLayout` posicionado por Yoga",
+      "linux": "`GtkFixed` posicionado por Yoga"
+    },
+    "row": {
+      "web": "`<div>` flex",
+      "android": "`FrameLayout` posicionado por Yoga",
+      "linux": "`GtkFixed` posicionado por Yoga"
+    },
+    "text": {
+      "web": "`<span>` (o `as` semántico)",
+      "android": "`TextView`",
+      "linux": "`GtkLabel` (wrap word-char)"
+    },
+    "button": {
+      "web": "`<button>`",
+      "android": "`Button` (insets de tema anulados — Yoga manda)",
+      "linux": "`GtkButton` (hijos absorbidos como label)"
+    },
+    "image": {
+      "web": "`<img>`",
+      "android": "`ImageView` + Coil 3",
+      "linux": "`GtkPicture` + ImageService libsoup (ADR-0170)"
+    },
+    "text-input": {
+      "web": "`<input>` tipado por `keyboard`",
+      "android": "`ElurEditText` (protocolo IME §8.2)",
+      "linux": "`GtkEntry` + `GtkIMContext` paralelo (ADR-0109)"
+    },
+    "switch": {
+      "web": "`<input type=checkbox>`",
+      "android": "`Switch`",
+      "linux": "`GtkSwitch`"
+    },
+    "slider": {
+      "web": "`<input type=range>`",
+      "android": "`SeekBar`",
+      "linux": "`GtkScale`"
+    },
+    "scroll-view": {
+      "web": "`<div>` overflow",
+      "android": "`ElurScrollView`",
+      "linux": "`GtkScrolledWindow` + `GtkFixed` interno"
+    },
+    "list": {
+      "web": "`<div>` marcador `data-elur-type`",
+      "android": "`ElurListView` → `RecyclerView` (§8.1)",
+      "linux": "`GtkFixed` — ventana JS (sin cap `native-list`)"
+    },
+    "platform-view": {
+      "web": "vista del módulo registrada",
+      "android": "vista del módulo registrada",
+      "linux": "— (sin platform views, ADR-0177)"
+    },
+    "canvas": {
+      "web": "`<canvas>` 2D",
+      "android": "`ElurCanvasView` (draw-list; Skia opt-in)",
+      "linux": "— (sin superficie canvas, ADR-0177)"
+    },
+    "shell": {
+      "web": "estructural (`<div>`)",
+      "android": "estructural (`FrameLayout`)",
+      "linux": "`ElurClip` + `GtkFixed` interno (viewport de pantallas + swipe-back)"
+    }
+  },
+  "styleGroups": [
+    {
+      "group": "Dimensiones",
+      "keys": [
+        "width",
+        "height",
+        "minWidth",
+        "maxWidth",
+        "minHeight",
+        "maxHeight",
+        "boxSizing",
+        "direction"
+      ],
+      "route": "Yoga / CSS",
+      "note": "`boxSizing` border-box por defecto (W3C); `direction` resuelve bordes lógicos e invierte el flex (ADR-0118)"
+    },
+    {
+      "group": "Flexbox",
+      "keys": [
+        "flexDirection",
+        "flexWrap",
+        "alignItems",
+        "alignSelf",
+        "justifyContent",
+        "alignContent",
+        "flexGrow",
+        "flexShrink",
+        "flexBasis",
+        "gap",
+        "rowGap",
+        "columnGap",
+        "flex"
+      ],
+      "route": "Yoga / CSS",
+      "note": "`flex` es shorthand: el reconciler lo expande a longhands, nunca viaja al wire (ADR-0127)"
+    },
+    {
+      "group": "Aspecto",
+      "keys": [
+        "aspectRatio"
+      ],
+      "route": "Yoga / CSS",
+      "note": "con min/max respetuosos (ADR-0118)"
+    },
+    {
+      "group": "Spacing",
+      "keys": [
+        "padding",
+        "paddingTop",
+        "paddingRight",
+        "paddingBottom",
+        "paddingLeft",
+        "paddingInline",
+        "paddingInlineStart",
+        "paddingInlineEnd",
+        "paddingBlock",
+        "paddingBlockStart",
+        "paddingBlockEnd",
+        "margin",
+        "marginTop",
+        "marginRight",
+        "marginBottom",
+        "marginLeft",
+        "marginInline",
+        "marginInlineStart",
+        "marginInlineEnd",
+        "marginBlock",
+        "marginBlockStart",
+        "marginBlockEnd"
+      ],
+      "route": "Yoga / CSS",
+      "note": "físicos + lógicos `Inline*`/`Block*` resueltos por `direction`"
+    },
+    {
+      "group": "Posición",
+      "keys": [
+        "position",
+        "top",
+        "right",
+        "bottom",
+        "left",
+        "zIndex",
+        "inset",
+        "insetInlineStart",
+        "insetInlineEnd",
+        "insetBlockStart",
+        "insetBlockEnd",
+        "display",
+        "overflow"
+      ],
+      "route": "Yoga + aplicador",
+      "note": "`position:static` = en flujo sin offsets"
+    },
+    {
+      "group": "Delegado de layout",
+      "keys": [
+        "layout"
+      ],
+      "route": "backend",
+      "note": "delegado por subárbol (p.ej. `masonry`): fija dims auto y sustituye los rects de los hijos; parámetros por la prop `layoutParams` (ADR-0122)"
+    },
+    {
+      "group": "Texto/color",
+      "keys": [
+        "color",
+        "backgroundColor",
+        "fontSize",
+        "fontWeight",
+        "lineHeight",
+        "fontFamily",
+        "fontStyle",
+        "textTransform",
+        "textAlign",
+        "textDecoration",
+        "letterSpacing"
+      ],
+      "route": "aplicador",
+      "note": "`lineHeight` unitless = caja CSS exacta (ADR-0140)"
+    },
+    {
+      "group": "Visual",
+      "keys": [
+        "opacity",
+        "boxShadow",
+        "objectFit"
+      ],
+      "route": "aplicador"
+    },
+    {
+      "group": "Bordes",
+      "keys": [
+        "borderRadius",
+        "borderWidth",
+        "borderColor",
+        "borderStyle",
+        "borderTopWidth",
+        "borderRightWidth",
+        "borderBottomWidth",
+        "borderLeftWidth",
+        "borderInlineStartWidth",
+        "borderInlineEndWidth",
+        "borderBlockStartWidth",
+        "borderBlockEndWidth"
+      ],
+      "route": "Yoga + aplicador",
+      "note": "Yoga reserva el ancho por lado; Android dibuja con `ElurBoxDrawable` (ADR-0131)"
+    },
+    {
+      "group": "Transforms",
+      "keys": [
+        "translateX",
+        "translateY",
+        "scaleX",
+        "scaleY",
+        "rotate"
+      ],
+      "route": "compositor",
+      "note": "post-layout, no pasan por Yoga; `translateX/Y` en unidades lógicas, `rotate` en grados. R6.1: un valor animado por worklet no debe escribirse también por update-style (último escritor gana; no detectado aún)"
+    }
+  ],
+  "wireEnums": {
+    "transition": [
+      {
+        "name": "system",
+        "code": 0
+      },
+      {
+        "name": "none",
+        "code": 1
+      },
+      {
+        "name": "custom",
+        "code": 2
+      }
+    ],
+    "eventClass": [
+      {
+        "name": "discrete",
+        "code": 0
+      },
+      {
+        "name": "continuous",
+        "code": 1
+      }
+    ],
+    "entryTag": [
+      {
+        "name": "f64",
+        "code": 0
+      },
+      {
+        "name": "str16",
+        "code": 1
+      },
+      {
+        "name": "null",
+        "code": 2
+      },
+      {
+        "name": "bool",
+        "code": 3
+      }
+    ]
+  },
+  "cli": {
+    "commands": [
+      {
+        "cmd": "`elur build --target web|android|linux [--apk --aab --release --engine hermes --splits --minify]`",
+        "fn": "Build completo: bundling, lowering, assets, integración de host, Gradle",
+        "estado": "Implementado",
+        "sub": [
+          "build"
+        ]
+      },
+      {
+        "cmd": "`elur build --target web --ssr`",
+        "fn": "Emite `dist/ssr/` autocontenido: `server.js` Bun + `_elur/` + `elur.client.js` + `fonts/`",
+        "estado": "Implementado (ADR-0141)",
+        "sub": [
+          "build"
+        ],
+        "scripts": [
+          "build-ssr.mjs"
+        ]
+      },
+      {
+        "cmd": "`elur build --target web --ssg`",
+        "fn": "Sitio estático universal (`buildUniversalStatic`, `generateStaticParams`, sitemap)",
+        "estado": "Implementado (ADR-0137)",
+        "sub": [
+          "build"
+        ],
+        "scripts": [
+          "build-ssg.mjs"
+        ]
+      },
+      {
+        "cmd": "`elur dev --target web|android [--json] [--ssr]`",
+        "fn": "Watch → rebuild → push assets; preserva estado por `devSeq`+snapshot; `--ssr` reinicia el server generado; eventos NDJSON",
+        "estado": "Implementado (ADR-0111/0141)",
+        "sub": [
+          "dev"
+        ]
+      },
+      {
+        "cmd": "`elur doctor`",
+        "fn": "Entorno: toolchains, NDK, alineación 16 KB de `.so`, estado de firma release",
+        "estado": "Implementado",
+        "sub": [
+          "doctor"
+        ]
+      },
+      {
+        "cmd": "`elur create <dir>`",
+        "fn": "Scaffold de app consumidora (composition root, `elur.app.json`)",
+        "estado": "Implementado",
+        "sub": [
+          "create"
+        ]
+      },
+      {
+        "cmd": "`elur engines`",
+        "fn": "Publica el AAR `hermesvm` a `dist/maven/` y a repo remoto por `ELUR_MAVEN_URL/USER/PASS`",
+        "estado": "Implementado (publicable sin credenciales en el árbol)",
+        "sub": [
+          "engines"
+        ]
+      },
+      {
+        "cmd": "`elur plugin create/add/manifest/check/sync`",
+        "fn": "Tooling de módulos: `sync` verifica manifest↔clases, `check` corre el linter completo (§14.5)",
+        "estado": "Implementado (ADR-0111)",
+        "sub": [
+          "plugin"
+        ]
+      },
+      {
+        "cmd": "`elur gen-routes` / `gen-route-types` / `gen-ssr-client`",
+        "fn": "Escanea `app/` → `routes.gen.ts` (lazy, layouts ordenados, loaders excluidos), tipos de rutas y cliente SSR",
+        "estado": "Implementado (ADR-0133)",
+        "sub": [
+          "gen-routes",
+          "gen-route-types",
+          "gen-ssr-client"
+        ]
+      },
+      {
+        "cmd": "`elur debug [--trace]`",
+        "fn": "Traza de módulos streaming (`--trace` no bloquea)",
+        "estado": "Implementado (ADR-0106)",
+        "sub": [
+          "debug"
+        ]
+      },
+      {
+        "cmd": "`elur inspect` / `elur visual-parity`",
+        "fn": "Overlay de ids por nodo + runner de paridad geométrica web↔Android (`--web-only`, `--golden`, `--config`), matriz multi-eje `--matrix` y diff perceptual `--perceptual`",
+        "estado": "Implementado (ADR-0139/0143/0154)",
+        "sub": [
+          "inspect",
+          "visual-parity"
+        ],
+        "scripts": [
+          "visual-parity.mjs"
+        ]
+      },
+      {
+        "cmd": "`cli/layout-oracle.mjs` / `cli/layout-oracle-web.mjs`",
+        "fn": "Corpus L1 contra el Yoga vendored y como CSS real en Chromium + manifiesto de divergencias",
+        "estado": "Implementado (ADR-0144)",
+        "scripts": [
+          "layout-oracle.mjs",
+          "layout-oracle-web.mjs"
+        ]
+      },
+      {
+        "cmd": "`cli/check-divergences.mjs`",
+        "fn": "Cuenta divergencias por clase (geométricas + capacidad de todos los backends de la matriz + estructurales) y falla si se supera el presupuesto; `--report` sin gate",
+        "estado": "Implementado (ADR-0146/0178) — CI `core` + nightly",
+        "scripts": [
+          "check-divergences.mjs"
+        ]
+      },
+      {
+        "cmd": "`cli/measure-shared.mjs` / `cli/measure-engines.mjs`",
+        "fn": "% de código compartido de una app (incluye host code propio del dev) y comparación de motores sobre el mismo payload (init, stress, RSS, tamaño)",
+        "estado": "Implementado (§18.1)",
+        "scripts": [
+          "measure-shared.mjs",
+          "measure-engines.mjs"
+        ]
+      },
+      {
+        "cmd": "`cli/gen-doc-data.mjs` + `cli/check-doc-sync.mjs`",
+        "fn": "Genera `docs/doc-data.json` desde el código y reinyecta/verifica los bloques `docgen` (tablas normativas incluidas) + guard de versiones con alias; `--check --run-tests` re-mide la suite",
+        "estado": "Implementado (ADR-0153/0178) — CI `core`",
+        "scripts": [
+          "gen-doc-data.mjs",
+          "check-doc-sync.mjs"
+        ]
+      },
+      {
+        "cmd": "`bun run build:spec`",
+        "fn": "Build reproducible del documento maestro (`docs/spec` → md/docx/pdf), con el gate doc↔código como precondición",
+        "estado": "Implementado (ADR-0178)",
+        "scripts": [
+          "build-spec.mjs"
+        ]
+      },
+      {
+        "cmd": "`cli/gen-host-integration.mjs [--check]`",
+        "fn": "Materializa permisos, registrar, sourceSets, fuentes y avisos OSS del grafo de plugins; `--check` es gate de drift",
+        "estado": "Implementado (ADR-0102/0103) — CI `android`",
+        "scripts": [
+          "gen-host-integration.mjs"
+        ]
+      },
+      {
+        "cmd": "`cli/run-tck.mjs` / `cli/tck-platform.mjs` / `cli/tck-platform-linux.mjs`",
+        "fn": "TCK de sesión y módulos (`--host` sobre cualquier host) y carril de plataforma T6 en Android (adb) y Linux (AT-SPI + XTest)",
+        "estado": "Implementado (ADR-0172/0176)",
+        "scripts": [
+          "run-tck.mjs",
+          "tck-platform.mjs",
+          "tck-platform-linux.mjs"
+        ]
+      },
+      {
+        "cmd": "`cli/package-linux.mjs`",
+        "fn": "AppDir → AppImage con loaders gdk-pixbuf, módulos GIO, fuentes y `.desktop`",
+        "estado": "Implementado (ADR-0177)",
+        "scripts": [
+          "package-linux.mjs"
+        ]
+      },
+      {
+        "cmd": "`cli/run-parity.mjs` / `run-semantics.mjs` / `run-bench.mjs`",
+        "fn": "Carriles de paridad qjs/hermes, corpus de conformidad ES5 y benchmarks",
+        "estado": "Implementado",
+        "scripts": [
+          "run-parity.mjs",
+          "run-semantics.mjs",
+          "run-bench.mjs"
+        ]
+      },
+      {
+        "cmd": "`cli/hermes-pair.mjs`",
+        "fn": "Verifica el par hermesc↔libhermesvm (HBC exacto)",
+        "estado": "Implementado",
+        "scripts": [
+          "hermes-pair.mjs"
+        ]
+      }
+    ],
+    "genScripts": [
+      "gen-bundle.mjs",
+      "gen-doc-data.mjs",
+      "gen-es5.mjs",
+      "gen-hbc.mjs",
+      "gen-host-integration.mjs",
+      "gen-i18n-corpus.mjs",
+      "gen-manifest.mjs",
+      "gen-qjsc.mjs",
+      "gen-route-types.mjs",
+      "gen-routes.mjs",
+      "gen-signals.mjs",
+      "gen-ssr-client.mjs",
+      "gen-wire-codec.mjs",
+      "gen-wire-corpus.mjs",
+      "gen-worklet-src.mjs",
+      "gen-zones.mjs"
+    ]
+  },
+  "adrTitles": [
+    {
+      "id": "0013",
+      "title": "Transiciones de navegación (stack)"
+    },
+    {
+      "id": "0014",
+      "title": "`list.renderItem` admite factory por item"
+    },
+    {
+      "id": "0015",
+      "title": "Header versionado en el Display List binario (ABI v2)"
+    },
+    {
+      "id": "0016",
+      "title": "Runtime Hermes V1 en Android: artifacts y jsi"
+    },
+    {
+      "id": "0017",
+      "title": "Encoder nativo del Display List (P1-ENC)"
+    },
+    {
+      "id": "0018",
+      "title": "Árbol Yoga único en C++ (P1-TREE)"
+    },
+    {
+      "id": "0019",
+      "title": "SSR universal: `ui`` → HTML semántico + hidratación por adopción"
+    },
+    {
+      "id": "0020",
+      "title": "canvas — draw-list serializable (Skia opt-in)"
+    },
+    {
+      "id": "0021",
+      "title": "text-input completo — keyboard/autofill/selección + evento `select`"
+    },
+    {
+      "id": "0022",
+      "title": "deep links / App Links — `__elur_deeplink` → router.push"
+    },
+    {
+      "id": "0023",
+      "title": "Prop `animate`: animación declarativa serializable"
+    },
+    {
+      "id": "0024",
+      "title": "Estilos reactivos por clave + vocabulario `StyleKey` expandido"
+    },
+    {
+      "id": "0025",
+      "title": "Worklets: contrato ahora, runner pluggable"
+    },
+    {
+      "id": "0026",
+      "title": "Modelo de threading Android — runtime JS en hilo dedicado"
+    },
+    {
+      "id": "0027",
+      "title": "ui`` acepta arrays de hijos + scope de signals por fila"
+    },
+    {
+      "id": "0028",
+      "title": "Commit por frame en el host embebido (batching real)"
+    },
+    {
+      "id": "0029",
+      "title": "Commit de render latest-wins en ScreenHost"
+    },
+    {
+      "id": "0030",
+      "title": "Destrucción recursiva explícita e IDs monotónicos"
+    },
+    {
+      "id": "0031",
+      "title": "Modelo de scopes formales y pool LRU de filas"
+    },
+    {
+      "id": "0032",
+      "title": "Commit de navegación con estado autoritativo (DL_ABI v3)"
+    },
+    {
+      "id": "0033",
+      "title": "Lista virtual: ventana materializada en el reconciler (IR v6)"
+    },
+    {
+      "id": "0034",
+      "title": "`attach-event` con clase de entrega + estilos estrictos (DL_ABI v4, R4.6)"
+    },
+    {
+      "id": "0035",
+      "title": "Pipeline acotado de imágenes remotas en Android (R5.5)"
+    },
+    {
+      "id": "0036",
+      "title": "Data por entry en navegación SPA + endpoint `/__elur-js/data` (R3.6)"
+    },
+    {
+      "id": "0037",
+      "title": "IR serializable: `renderItem` por id, factories en runtime (IR v7, F12)"
+    },
+    {
+      "id": "0038",
+      "title": "Vocabulario de transforms de compositor (IR v8, R6.1)"
+    },
+    {
+      "id": "0039",
+      "title": "Destrucción postorder, ownership de handlers y `ScreenCtx.onCleanup`"
+    },
+    {
+      "id": "0040",
+      "title": "Lane outbound embebido: barreras, overflow sin pérdida y acks acotados"
+    },
+    {
+      "id": "0041",
+      "title": "Diff keyed con treap implícito + rechazo estricto de `irVersion`"
+    },
+    {
+      "id": "0042",
+      "title": "Endpoint `/__elur-js/data` endurecido + `meta.hasLoader` generado (V08)"
+    },
+    {
+      "id": "0043",
+      "title": "Aplicador DOM único con estrategia create/adopt (V09)"
+    },
+    {
+      "id": "0044",
+      "title": "Descriptor de runtime explícito: identidad de motor y capacidades declaradas por el host"
+    },
+    {
+      "id": "0045",
+      "title": "NavStatePayload versionado y restauración de scroll settle-aware"
+    },
+    {
+      "id": "0046",
+      "title": "Harness de paridad y build de assets fail-closed"
+    },
+    {
+      "id": "0047",
+      "title": "Envelope de evento normalizado (web ≡ Android)"
+    },
+    {
+      "id": "0048",
+      "title": "Sesión embebida con estados (EmbeddedHost)"
+    },
+    {
+      "id": "0049",
+      "title": "strictStyles valida valores + semántica `as` portable"
+    },
+    {
+      "id": "0050",
+      "title": "update-style tipado en el Display List (ABI v5)"
+    },
+    {
+      "id": "0051",
+      "title": "Plugin SDK: defineNativeModule + ModuleRuntime + ModuleRegistry"
+    },
+    {
+      "id": "0052",
+      "title": "Harness de benchmarks reproducibles (capa DOM-free)"
+    },
+    {
+      "id": "0053",
+      "title": "Fling target nativo (`ty`) y pool estructural de filas"
+    },
+    {
+      "id": "0054",
+      "title": "Lista nativa: `renderPolicy` sobre el nodo `list` (ABI v6)"
+    },
+    {
+      "id": "0055",
+      "title": "CESM: CrossEngineSharedMemory, núcleo mínimo para worklets"
+    },
+    {
+      "id": "0056",
+      "title": "Lista: dos ejes ortogonales — `renderPolicy` (superficie) vs `list.materialization` (propietario de ventana) — IR v9"
+    },
+    {
+      "id": "0057",
+      "title": "Pool estructural: firma de compatibilidad por keys aplicadas + op `reset-node` — DL ABI v7"
+    },
+    {
+      "id": "0058",
+      "title": "Scope provisional de montaje con commit/rollback (U10)"
+    },
+    {
+      "id": "0059",
+      "title": "Traza on-device U01 y productor único de scroll por nodo"
+    },
+    {
+      "id": "0060",
+      "title": "`list-update` como patch preciso por campo (U05)"
+    },
+    {
+      "id": "0061",
+      "title": "Elegibilidad de plantilla para la lista nativa (U06)"
+    },
+    {
+      "id": "0062",
+      "title": "Invalidación completa del adapter de lista nativa"
+    },
+    {
+      "id": "0063",
+      "title": "Una autoridad por fuente de eventos: coalescencia por identidad, envelope con nodo, detach real"
+    },
+    {
+      "id": "0064",
+      "title": "Punto único de admisión de commits: cota dura, fallo explícito y fusión de list-update"
+    },
+    {
+      "id": "0065",
+      "title": "Runtime de sesión: suspend real, epochs estampados, ready/failed y teardown ordenado (U11)"
+    },
+    {
+      "id": "0066",
+      "title": "Perfil de layout declarado, style-state por nodo, safe-area/IME universal y cache de medidas (U12)"
+    },
+    {
+      "id": "0067",
+      "title": "Sesión robusta: init idempotente, tokens de destroy, época con dueño y procedencia de build (U13)"
+    },
+    {
+      "id": "0068",
+      "title": "Metodología de benchmark: correctness antes que timing, réplicas alternadas y carril verificable (U14)"
+    },
+    {
+      "id": "0069",
+      "title": "Schema de wire cerrado y corpus común de codecs (U15)"
+    },
+    {
+      "id": "0070",
+      "title": "Modelo público de aplicación y composition root común (U16)"
+    },
+    {
+      "id": "0071",
+      "title": "ImageService extraído + TCK de plataforma on-device"
+    },
+    {
+      "id": "0072",
+      "title": "Par compilador+runtime Hermes declarado y verificado"
+    },
+    {
+      "id": "0073",
+      "title": "Corpus de semántica cross-engine y frontera del lowering ES5"
+    },
+    {
+      "id": "0074",
+      "title": "Perfil i18n: formateo DOM-free con datos CLDR embebidos"
+    },
+    {
+      "id": "0075",
+      "title": "Back predictivo, restauración de NavState y layout adaptativo"
+    },
+    {
+      "id": "0076",
+      "title": "Contrato de módulos nativos, capa 1 (ABI v3)"
+    },
+    {
+      "id": "0077",
+      "title": "Manifiesto de plugin `elur.plugin.json` y `elur plugin sync`"
+    },
+    {
+      "id": "0078",
+      "title": "Extracción de i18n a `@elurjs/i18n`"
+    },
+    {
+      "id": "0079",
+      "title": "Host Objects por handles ligados al epoch de sesión"
+    },
+    {
+      "id": "0080",
+      "title": "Platform Views como primitiva de contrato"
+    },
+    {
+      "id": "0081",
+      "title": "Codegen del DSL cerrado de módulos (capa 4)"
+    },
+    {
+      "id": "0082",
+      "title": "Variante web de módulos nativos (`fallback.web`)"
+    },
+    {
+      "id": "0083",
+      "title": "Perfiles dev/release: engine declarado en el manifiesto"
+    },
+    {
+      "id": "0084",
+      "title": "Instrumentación base: métricas acotadas, exportables, sin log por frame"
+    },
+    {
+      "id": "0085",
+      "title": "Medición agrupada en main: collect → drain → re-dirty + respuestas ligadas"
+    },
+    {
+      "id": "0086",
+      "title": "Matriz de capacidades de props y eventos + modo estricto"
+    },
+    {
+      "id": "0087",
+      "title": "UIThreadRunner: segundo contexto QuickJS en el hilo de UI"
+    },
+    {
+      "id": "0088",
+      "title": "`__src`: provenance estático del src del worklet"
+    },
+    {
+      "id": "0089",
+      "title": "Composición de animaciones (`kind:\"seq\"`) y settle post-release de drag"
+    },
+    {
+      "id": "0090",
+      "title": "Linter estático de capturas de worklet (Capa 7)"
+    },
+    {
+      "id": "0091",
+      "title": "Router de `@elurjs/core` vs router universal: límite de capas"
+    },
+    {
+      "id": "0092",
+      "title": "`SharedRegionDecl` normalizado a type-strings del DSL"
+    },
+    {
+      "id": "0093",
+      "title": "`permission.request` como comando estándar del ABI"
+    },
+    {
+      "id": "0094",
+      "title": "Dispatch `worker`/`any` y `timeoutMs` en ModuleRegistry"
+    },
+    {
+      "id": "0095",
+      "title": "Carril TCK-módulos (`elur.tck` + `runModuleTck`)"
+    },
+    {
+      "id": "0096",
+      "title": "CESM `mode: \"ring\"`: deferral con semántica fijada"
+    },
+    {
+      "id": "0097",
+      "title": "Tooling de plugins diferido: `create`, `add`, debugger, codec binario"
+    },
+    {
+      "id": "0098",
+      "title": "`moduleAbi` declarado por el host en el handshake"
+    },
+    {
+      "id": "0099",
+      "title": "Resolución ambient de módulos (facades estilo RN)"
+    },
+    {
+      "id": "0100",
+      "title": "Auto-declaración de módulos por import (`declareModule`)"
+    },
+    {
+      "id": "0101",
+      "title": "Resolución por plataforma en build + `Platform` constante + `mountApp`"
+    },
+    {
+      "id": "0102",
+      "title": "Merge de permisos `plugin.json` → `AndroidManifest` en build"
+    },
+    {
+      "id": "0103",
+      "title": "Registrant de módulos generado + ownership híbrido del proyecto nativo"
+    },
+    {
+      "id": "0104",
+      "title": "Toolchain de release: signing, AAB, splits, keep-rules, 16 KB, motores AAR, `elur dev`, `plugin create/add`"
+    },
+    {
+      "id": "0105",
+      "title": "CESM `mode:\"ring\"`: ring buffer byte-orientado SPSC"
+    },
+    {
+      "id": "0106",
+      "title": "Observabilidad de módulos: traza, `elur debug`, codec binario, `dev --json`"
+    },
+    {
+      "id": "0107",
+      "title": "Perfil de layout L1 + oráculo Yoga host-side"
+    },
+    {
+      "id": "0108",
+      "title": "Semántica (a11y) como op dedicada del Display List"
+    },
+    {
+      "id": "0109",
+      "title": "Protocolo composition-safe de text input"
+    },
+    {
+      "id": "0110",
+      "title": "Yoga vendored 2.0.1 → 3.2.1"
+    },
+    {
+      "id": "0111",
+      "title": "Hot reload con preservación de estado + linter de módulos completo"
+    },
+    {
+      "id": "0112",
+      "title": "Métricas nativas reales: conteo de nodos Yoga + heap JS"
+    },
+    {
+      "id": "0113",
+      "title": "CESM: proyección ampliada (CAS, wait/notify, bytes crudos, strings, structs)"
+    },
+    {
+      "id": "0114",
+      "title": "Dependencias androidx: adopción real, no decorativa"
+    },
+    {
+      "id": "0115",
+      "title": "Coil 3 como engine de fetch+decode remoto de imágenes"
+    },
+    {
+      "id": "0116",
+      "title": "Medida de texto off-UI con PrecomputedTextCompat"
+    },
+    {
+      "id": "0117",
+      "title": "Semántica v2: state estructurado, hint y foco"
+    },
+    {
+      "id": "0118",
+      "title": "Vocabulario Yoga 3.2.1: bordes lógicos, boxSizing, static, contents, baseline"
+    },
+    {
+      "id": "0119",
+      "title": "Codecs wire generados desde esquema canónico"
+    },
+    {
+      "id": "0120",
+      "title": "Pipeline de layout en unidades lógicas + PointScaleFactor"
+    },
+    {
+      "id": "0121",
+      "title": "Árboles Yoga por view-holder en ElurListView"
+    },
+    {
+      "id": "0122",
+      "title": "Delegado de layout por subárbol"
+    },
+    {
+      "id": "0123",
+      "title": "`canvas` con `renderPolicy:\"custom\"` sobre Skia raster"
+    },
+    {
+      "id": "0124",
+      "title": "Evaluación Taffy como motor de CSS Grid nativo"
+    },
+    {
+      "id": "0125",
+      "title": "Paridad visual Android: botones, padding de hojas y barras del sistema"
+    },
+    {
+      "id": "0126",
+      "title": "Documento web: metadata por página, `<head>` configurable y enlaces reales"
+    },
+    {
+      "id": "0127",
+      "title": "Perfil L1 en ambos motores, shorthand `flex` y herencia de estilos de texto"
+    },
+    {
+      "id": "0128",
+      "title": "Pantallas que llenan el shell, scroll sin receta y fragmentos transparentes"
+    },
+    {
+      "id": "0129",
+      "title": "`content-visibility` solo en filas de `list` y `canvas` Android en unidades lógicas"
+    },
+    {
+      "id": "0130",
+      "title": "`${() => expr}` en `ui```: expresiones reactivas y regiones dinámicas"
+    },
+    {
+      "id": "0131",
+      "title": "`stateStyle`: estados visuales declarativos (pressed/hovered/focused/selected/disabled)"
+    },
+    {
+      "id": "0132",
+      "title": "`createTheme`: modos nombrados, esquema del SO y persistencia"
+    },
+    {
+      "id": "0133",
+      "title": "Navegación: `app/` como fuente única de rutas, `href` que navega y tabs con chrome propio"
+    },
+    {
+      "id": "0134",
+      "title": "Servicios de plataforma ambient: `whenModule`, hidratación con negociación, timers, `clock()` y `persisted()`"
+    },
+    {
+      "id": "0135",
+      "title": "Registro de fuentes: `elur.app.json` → assets Android + `@font-face` web"
+    },
+    {
+      "id": "0136",
+      "title": "i18n: zonas nombradas con DST, locale reactivo y `createI18nSync`"
+    },
+    {
+      "id": "0137",
+      "title": "SSG universal: `buildUniversalStatic`, `generateStaticParams` y `elur build --target web --ssg`"
+    },
+    {
+      "id": "0138",
+      "title": "Plantillas de fila `ui``` con `row.*` para la lista nativa"
+    },
+    {
+      "id": "0139",
+      "title": "Paridad geométrica automatizada, inspector y avisos strict"
+    },
+    {
+      "id": "0140",
+      "title": "Medida de `lineHeight` unitless como caja CSS exacta en Android"
+    },
+    {
+      "id": "0141",
+      "title": "Build SSR autocontenido (`--ssr` en `elur build`/`dev --target web`)"
+    },
+    {
+      "id": "0142",
+      "title": "Esquema de color en SSR por cookie / `Sec-CH-Prefers-Color-Scheme`"
+    },
+    {
+      "id": "0143",
+      "title": "Paridad geométrica automatizada en CI"
+    },
+    {
+      "id": "0144",
+      "title": "Oráculo de layout certificado contra Chromium"
+    },
+    {
+      "id": "0145",
+      "title": "Regla de admisión del vocabulario de opcodes"
+    },
+    {
+      "id": "0146",
+      "title": "Presupuesto de divergencias semánticas web↔nativo"
+    },
+    {
+      "id": "0147",
+      "title": "`spans`: texto enriquecido inline en nodos `text`"
+    },
+    {
+      "id": "0148",
+      "title": "Restauración de scroll tras remount (muerte de proceso)"
+    },
+    {
+      "id": "0149",
+      "title": "Gestión de foco: memoria por entry, restore y foco de accesibilidad"
+    },
+    {
+      "id": "0150",
+      "title": "`sticky`: pin de hijos de scroll-view al borde superior"
+    },
+    {
+      "id": "0151",
+      "title": "Política de migración de snapshots: ventana restaurable y drop con log"
+    },
+    {
+      "id": "0152",
+      "title": "Vocabulario semántico v3: estados de formulario, rango y acciones a11y"
+    },
+    {
+      "id": "0153",
+      "title": "Puerta doc↔código: bloques `docgen` + `doc-data.json`"
+    },
+    {
+      "id": "0154",
+      "title": "Matriz de paridad multi-eje (visual-parity --matrix)"
+    },
+    {
+      "id": "0155",
+      "title": "Dirección ambiente RTL en el árbol Yoga nativo"
+    },
+    {
+      "id": "0156",
+      "title": "Bump QuickJS-ng vendored: v0.16.2 → 0.17.0@60984dc"
+    },
+    {
+      "id": "0157",
+      "title": "Bytecode `.qjsc` en el host Android (lane QuickJS)"
+    },
+    {
+      "id": "0158",
+      "title": "ABI de host explícita: `BRIDGE_ABI_VERSION`, contrato de hilos y plataforma declarada"
+    },
+    {
+      "id": "0159",
+      "title": "Entrada de puntero y teclado: vocabulario desktop (EVENT_CONTRACT 4)"
+    },
+    {
+      "id": "0160",
+      "title": "Port Linux: wire locale-invariante, alias de fuentes en host y semántica del `--trace`"
+    },
+    {
+      "id": "0161",
+      "title": "Paridad `--screens`: deeplink nativo y alineación estructural de ids"
+    },
+    {
+      "id": "0162",
+      "title": "fontScale en Linux: fuente del factor y watch en vivo"
+    },
+    {
+      "id": "0163",
+      "title": "overflow:hidden en Linux: ElurClip + aislamiento de kv en el runner"
+    },
+    {
+      "id": "0164",
+      "title": "Transiciones nav-* en Linux: tick-callback + overlay de saliente"
+    },
+    {
+      "id": "0165",
+      "title": "Transiciones nav declarativas"
+    },
+    {
+      "id": "0166",
+      "title": "IME composition en Linux: GtkIMContext observador en paralelo"
+    },
+    {
+      "id": "0167",
+      "title": "`spans` en Linux: PangoAttrList + hit-test de href"
+    },
+    {
+      "id": "0168",
+      "title": "`stateStyle` en Linux: pseudo-estados GTK en el provider del nodo"
+    },
+    {
+      "id": "0169",
+      "title": "`animate` en Linux: curvas por keyframe sobre tick + overlay zombie para exit"
+    },
+    {
+      "id": "0170",
+      "title": "ImageService en Linux: libsoup async + misma identidad de request"
+    },
+    {
+      "id": "0171",
+      "title": "update-semantics → AT-SPI en Linux (GTK4 a11y por instancia)"
+    },
+    {
+      "id": "0172",
+      "title": "Conformidad de host por terceros: ABI normativa como dato, carriles TCK que certifican al host y reporte de conformidad"
+    },
+    {
+      "id": "0173",
+      "title": "Licencias: Apache-2.0 para el código, CC-BY-4.0 + OWFa 1.0 para la especificación, política de marca y DCO"
+    },
+    {
+      "id": "0174",
+      "title": "Tabla estilo→Yoga compartida en `native/layout`"
+    },
+    {
+      "id": "0175",
+      "title": "Easings con nombre normativos (cubic-bezier CSS exacta)"
+    },
+    {
+      "id": "0176",
+      "title": "Harness de plataforma Linux (T6) + bug de locale decimal"
+    },
+    {
+      "id": "0177",
+      "title": "Gaps Linux alcanzables — `dir`, `as` (heading) y NavState persistente"
+    },
+    {
+      "id": "0178",
+      "title": "Linux entra en la matriz normativa + todas las tablas del documento se generan"
+    },
+    {
+      "id": "0179",
+      "title": "Eventos de gesto y teclado — longPress, pan, submit, shortcut (EVENT_CONTRACT 5)"
+    }
+  ],
   "wireOps": [
     {
       "code": 1,
@@ -604,12 +2304,12 @@
     }
   ],
   "divergences": {
-    "total": 26,
+    "total": 34,
     "geo": 6,
-    "capability": 14,
+    "capability": 22,
     "structural": 6,
-    "normativa": 7,
-    "aproximacion": 19,
+    "normativa": 11,
+    "aproximacion": 23,
     "bug-aceptado": 0,
     "budget": {
       "normativa": null,

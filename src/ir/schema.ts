@@ -651,9 +651,20 @@ export const STRICT_FLEXBOX_KEYS: ReadonlySet<string> = new Set<string>([
  */
 export type CapabilityLevel = "exact" | "approx" | "no";
 
+/**
+ * ADR-0178 — backends con columna en la matriz normativa. Un host que
+ * entra al repo entra aquí: la matriz es la fuente de la portabilidad
+ * (`isPortable*`), del presupuesto de divergencias (ADR-0146) y de las
+ * tablas §4.2–§4.4 del documento (generadas, no copiadas).
+ */
+export const CAPABILITY_PLATFORMS = ["web", "android", "linux"] as const;
+export type CapabilityPlatform = (typeof CAPABILITY_PLATFORMS)[number];
+
 export interface CapabilityEntry {
     web: CapabilityLevel;
     android: CapabilityLevel;
+    /** Host GTK4 (targets/linux) — nivel del aplicador real, no la intención. */
+    linux: CapabilityLevel;
     /** Por qué el nivel no es exact — la aproximación o el hueco real. */
     note?: string;
     /**
@@ -674,134 +685,159 @@ export interface CapabilityEntry {
  * Matriz de capacidades de props de `update-props` (F14, ADR-0086).
  * Solo vocabulario portátil — las props de platform-view las define el
  * módulo (ADR-0080) y no entran aquí. El nivel refleja el backend REAL
- * (web: src/backends/web; android: ElurRenderer.applyPropsOnView), no
- * la intención.
+ * (web: src/backends/web; android: ElurRenderer.applyPropsOnView; linux:
+ * Applicator::applyProp/applySemantics), no la intención.
  */
 export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
-    placeholder: { web: "exact", android: "exact" },
-    value: { web: "exact", android: "exact" },
+    placeholder: { web: "exact", android: "exact", linux: "exact" },
+    value: { web: "exact", android: "exact", linux: "exact" },
     // ADR-0117: `checked` viaja por update-semantics — materializa
-    // widget (input.checked / CompoundButton.isChecked) y estado a11y.
-    checked: { web: "exact", android: "exact", note: "op update-semantics (SEMANTICS_VERSION 3); \"mixed\" es aprox en android (stateDescription — nodeInfo sin tristate, ADR-0152)" },
+    // widget (input.checked / CompoundButton.isChecked / GtkSwitch) y
+    // estado a11y.
+    checked: { web: "exact", android: "exact", linux: "exact", note: "op update-semantics (SEMANTICS_VERSION 3); \"mixed\" es aprox en android (stateDescription — nodeInfo sin tristate, ADR-0152); linux: tristate nativo AT-SPI" },
     min: {
-        web: "approx", android: "exact",
+        web: "approx", android: "exact", linux: "exact",
         note: "web: propiedad DOM genérica (input range)",
         divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.2" },
     },
     max: {
-        web: "approx", android: "exact",
+        web: "approx", android: "exact", linux: "exact",
         note: "web: propiedad DOM genérica (input range)",
         divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.2" },
     },
-    src: { web: "exact", android: "exact" },
+    src: { web: "exact", android: "exact", linux: "exact" },
     url: {
-        web: "no", android: "exact",
-        note: "web: `el.url = v` no navega un iframe — falta mapeo a src",
+        web: "no", android: "exact", linux: "no",
+        note: "web: `el.url = v` no navega un iframe — falta mapeo a src; linux: sin WebView en el host GTK4",
         divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.2" },
     },
-    draw: { web: "exact", android: "exact" },
+    draw: {
+        web: "exact", android: "exact", linux: "no",
+        note: "linux: sin superficie `canvas` en el host GTK4 (pendiente declarado, ADR-0177)",
+        divergence: { class: "aproximacion", adr: "ADR-0177" },
+    },
     // ADR-0123: superficie del nodo `canvas` — "custom" elige el backend
-    // raster Skia (cap `skia`); "auto"/"native" = Platform Views. Web
-    // tiene una sola superficie (canvas DOM acelerado): la ignora.
+    // raster Skia (cap `skia`); "auto"/"native" = Platform Views. Web y
+    // Linux tienen una sola superficie: la ignoran.
     renderPolicy: {
-        web: "approx", android: "exact",
-        note: "solo `canvas`; web: única superficie (la ignora)",
+        web: "approx", android: "exact", linux: "approx",
+        note: "solo `canvas`; web y linux: única superficie (la ignoran)",
         divergence: { class: "normativa", adr: "ADR-0123" },
     },
-    keyboard: { web: "exact", android: "exact" },
-    autocomplete: { web: "exact", android: "exact" },
-    enterkey: { web: "exact", android: "exact" },
-    maxlength: { web: "exact", android: "exact" },
-    selection: { web: "exact", android: "exact" },
-    label: { web: "exact", android: "exact" },
-    accessible: { web: "exact", android: "exact" },
+    keyboard: { web: "exact", android: "exact", linux: "exact", note: "linux: input purpose GTK + visibility=false en password (ADR-0179)" },
+    autocomplete: {
+        web: "exact", android: "exact", linux: "approx",
+        note: "linux: GTK4 no tiene framework de autofill — el token se acepta sin efecto",
+        divergence: { class: "normativa", adr: "ADR-0178" },
+    },
+    enterkey: {
+        web: "exact", android: "exact", linux: "approx",
+        note: "linux: sin teclado virtual con tecla de acción — Enter dispara `submit` (ADR-0179)",
+        divergence: { class: "normativa", adr: "ADR-0178" },
+    },
+    maxlength: {
+        web: "exact", android: "exact", linux: "approx",
+        note: "linux: gtk_entry_set_max_length cuenta code points; web/android unidades UTF-16 — difieren fuera del BMP",
+        divergence: { class: "aproximacion", adr: "ADR-0179" },
+    },
+    selection: { web: "exact", android: "exact", linux: "exact" },
+    label: {
+        web: "exact", android: "exact", linux: "approx",
+        note: "linux: en `text` el accessible-name de GtkLabel es su propio texto (GTK4 no deja sobrescribirlo); resto de tipos exact",
+        divergence: { class: "aproximacion", adr: "ADR-0176" },
+    },
+    accessible: { web: "exact", android: "exact", linux: "exact" },
     // ADR-0108: vocabulario semántico dedicado (op update-semantics).
-    role: { web: "exact", android: "exact" },
-    live: { web: "exact", android: "exact" },
+    role: { web: "exact", android: "exact", linux: "exact" },
+    live: { web: "exact", android: "exact", linux: "exact" },
     // ADR-0117: estado estructurado + hint + foco (v2).
-    selected: { web: "exact", android: "exact" },
-    disabled: { web: "exact", android: "exact" },
-    hint: { web: "exact", android: "exact" },
-    focused: { web: "exact", android: "exact" },
-    focusable: { web: "exact", android: "exact" },
+    selected: { web: "exact", android: "exact", linux: "exact" },
+    disabled: { web: "exact", android: "exact", linux: "exact" },
+    hint: { web: "exact", android: "exact", linux: "exact" },
+    focused: { web: "exact", android: "exact", linux: "exact" },
+    focusable: { web: "exact", android: "exact", linux: "exact" },
     // ADR-0152 (SEMANTICS_VERSION 3): estados de formulario real.
     // Android sin flag de expanded <API36 → ACTION_EXPAND/COLLAPSE +
     // invocación al evento `action`/`press` es el mecanismo nativo.
-    expanded: { web: "exact", android: "exact" },
-    invalid: { web: "exact", android: "exact" },
+    expanded: { web: "exact", android: "exact", linux: "exact" },
+    invalid: { web: "exact", android: "exact", linux: "exact" },
     required: {
-        web: "exact", android: "approx",
-        note: "android: sin flag nativo → stateDescription localizada; web: aria-required + attr required",
+        web: "exact", android: "approx", linux: "exact",
+        note: "android: sin flag nativo → stateDescription localizada; web: aria-required + attr required; linux: GTK_ACCESSIBLE_PROPERTY_REQUIRED",
         divergence: { class: "aproximacion", adr: "ADR-0152" },
     },
     // Rango para widgets custom — los nativos (SeekBar/input range)
     // ya lo exponen. Android materializa RangeInfo solo con las 3
     // partes presentes.
-    valueMin: { web: "exact", android: "exact" },
-    valueMax: { web: "exact", android: "exact" },
-    valueNow: { web: "exact", android: "exact" },
+    valueMin: { web: "exact", android: "exact", linux: "exact" },
+    valueMax: { web: "exact", android: "exact", linux: "exact" },
+    valueNow: { web: "exact", android: "exact", linux: "exact" },
     valueText: {
-        web: "exact", android: "approx",
-        note: "android: stateDescription (sin campo de value-text nativo)",
+        web: "exact", android: "approx", linux: "exact",
+        note: "android: stateDescription (sin campo de value-text nativo); linux: GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT",
         divergence: { class: "aproximacion", adr: "ADR-0152" },
     },
     // Acciones a11y personalizadas — DOM no expone acciones invocables
     // por lector de pantalla; web enlaza el evento `action` vía
     // CustomEvent `elur:action` pero nada las anuncia ni las invoca.
     actions: {
-        web: "no", android: "exact",
-        note: "web: sin API DOM de acciones SR — CustomEvent programático sí despacha",
+        web: "no", android: "exact", linux: "no",
+        note: "web: sin API DOM de acciones SR — CustomEvent programático sí despacha; linux: GtkAccessible sin acciones por instancia (ADR-0177)",
         divergence: { class: "normativa", adr: "ADR-0152" },
     },
-    dir: { web: "exact", android: "exact" },
+    dir: { web: "exact", android: "exact", linux: "exact" },
     href: {
-        web: "exact", android: "approx",
-        note: "ADR-0133: interna → router.push (sin @press), externa → ElurBridge.openUrl; web: enlace real con as=\"a\"",
+        web: "exact", android: "approx", linux: "approx",
+        note: "ADR-0133: interna → router.push (sin @press), externa → ElurBridge.openUrl (linux: GtkUriLauncher); web: enlace real con as=\"a\"",
         divergence: { class: "aproximacion", adr: "ADR-0133" },
     },
     as: {
-        web: "exact", android: "approx",
-        note: "android: solo h1..h6 → heading de accesibilidad",
+        web: "exact", android: "approx", linux: "approx",
+        note: "android/linux: solo h1..h6 → heading de accesibilidad",
         divergence: { class: "aproximacion", adr: "ADR-0049" },
     },
-    shell: { web: "exact", android: "exact" },
+    shell: {
+        web: "exact", android: "exact", linux: "no",
+        note: "linux: la barra de tabs (BottomNavigationView) es cromo móvil sin equivalente desktop — la vía es chrome:\"none\" + barra propia (ADR-0177)",
+        divergence: { class: "normativa", adr: "ADR-0177" },
+    },
     animate: {
-        web: "exact", android: "approx",
-        note: "android: solo first→last keyframe; sin iterations ni fill",
+        web: "exact", android: "approx", linux: "approx",
+        note: "android: solo first→last keyframe; sin iterations ni fill; linux: subset de 6 props, easing por iteración (no por intervalo, ADR-0169)",
         divergence: { class: "aproximacion", adr: "ADR-0023" },
     },
     "animate-exit": {
-        web: "approx", android: "approx",
-        note: "spec guardada y corrida al delete-node — subset WAAPI en ambos",
+        web: "approx", android: "approx", linux: "approx",
+        note: "spec guardada y corrida al delete-node — subset WAAPI en todos",
         divergence: { class: "aproximacion", adr: "ADR-0023" },
     },
     // ADR-0131: variantes visuales por estado (ver StateStyleSpec).
     stateStyle: {
-        web: "exact", android: "approx",
-        note: "android: hovered solo con puntero; corners de borde por lado no mitrados",
+        web: "exact", android: "approx", linux: "approx",
+        note: "android: hovered solo con puntero; corners de borde por lado no mitrados; linux: `selected` solo en widgets con selección propia (ADR-0168)",
         divergence: { class: "aproximacion", adr: "ADR-0131" },
     },
     // Prop de nodo shell (ADR-0075): screen-host la emite al cambiar el
     // tab activo — restore/deeplink pueden aterrizar en un tab no-default
     // y el widget nativo (BNV) debe reflejar el modelo, no su init.
     "activeTab": {
-        web: "approx", android: "exact",
-        note: "shell tabs: android selecciona el item del BNV; web marca aria-current",
+        web: "approx", android: "exact", linux: "no",
+        note: "shell tabs: android selecciona el item del BNV; web marca aria-current; linux: sin barra de tabs (ver `shell`)",
         divergence: { class: "aproximacion", adr: "ADR-0133" },
     },
     // ADR-0122: parámetros del delegado de layout (`layout:` style) —
     // passthrough opaco al backend; cada target decide el objeto.
     "layoutParams": {
-        web: "approx", android: "exact",
-        note: "web: recibida e ignorada explícitamente (sin delegados aún); android: objeto al delegado (masonry: columns/gap)",
+        web: "approx", android: "exact", linux: "approx",
+        note: "web y linux: recibida e ignorada explícitamente (sin delegados aún); android: objeto al delegado (masonry: columns/gap)",
         divergence: { class: "aproximacion", adr: "ADR-0122" },
     },
     // ADR-0147: tramos inline con estilo/enlace sobre nodos `text`
     // (rangos UTF-16, solapamiento solo por anidación). Otras hojas la
     // ignoran (text-input: conflicto con composición IME).
     "spans": {
-        web: "exact", android: "exact",
-        note: "ADR-0147: {start,end,style,href} — web <span>/<a> inline, android SpannableStringBuilder",
+        web: "exact", android: "exact", linux: "exact",
+        note: "ADR-0147: {start,end,style,href} — web <span>/<a> inline, android SpannableStringBuilder, linux PangoAttrList + hit-test de enlaces (ADR-0167)",
     },
     // ADR-0148: escritura puntual de la posición de scroll (unidades
     // lógicas) en scroll-view/list — el reconciler la emite al remontar
@@ -811,8 +847,8 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // posición+offset según rowHeight). El app también puede emitirla
     // programáticamente; no es un binding reactivo.
     "scrollTop": {
-        web: "exact", android: "exact",
-        note: "ADR-0148: restore/set puntual del offset vertical (lógicas); android list → posición+offset por rowHeight",
+        web: "exact", android: "exact", linux: "exact",
+        note: "ADR-0148: restore/set puntual del offset vertical (lógicas); android list → posición+offset por rowHeight; linux: vadjustment del GtkScrolledWindow",
     },
     // ADR-0150: pin al borde top del scroll-view ancestro (sticky
     // header) — ajuste visual post-layout como `transform`: no entra al
@@ -821,13 +857,14 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // rematerializan filas — sticky ahí queda diferido). No compone con
     // `transform.translateY` ni con el style `top` del mismo nodo.
     "sticky": {
-        web: "exact", android: "exact",
-        note: "ADR-0150: web position:sticky+top; android translationY por tick de scroll en ElurScrollView con clamp al padre (containing block)",
+        web: "exact", android: "exact", linux: "no",
+        note: "ADR-0150: web position:sticky+top; android translationY por tick de scroll en ElurScrollView con clamp al padre (containing block); linux: pendiente",
+        divergence: { class: "aproximacion", adr: "ADR-0178" },
     },
     // ADR-0179: combo del evento `shortcut` ("Mod+S") — el reconciler lo
     // normaliza al payload del attach; nunca viaja como update-props.
     "shortcut": {
-        web: "exact", android: "exact",
+        web: "exact", android: "exact", linux: "exact",
         note: "ADR-0179: forma canónica ctrl+alt+shift+meta+tecla (src/ir/shortcut.ts); solo valor estático",
     },
 };
@@ -835,63 +872,67 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
 /**
  * Matriz de capacidades de eventos (F14, ADR-0086) — el vocabulario
  * completo UniversalEvent §3.3 vs. lo que cada backend despacha de
- * verdad (web: mapEvent + addEventListener; android: attachEvent).
+ * verdad (web: mapEvent + addEventListener; android y linux: attachEvent).
  */
 export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
-    press: { web: "exact", android: "exact" },
-    // ADR-0179: umbral del SO (Android ViewConfiguration; web 500 ms /
-    // 8 px); un long-press consumido no produce press.
+    press: { web: "exact", android: "exact", linux: "exact" },
+    // ADR-0179: umbral del SO (Android ViewConfiguration, GTK long-press;
+    // web 500 ms / 8 px); un long-press consumido no produce press.
     longPress: {
-        web: "exact", android: "exact",
+        web: "exact", android: "exact", linux: "exact",
         note: "ADR-0179: {x,y}; también en filas template de lista nativa (android)",
     },
     hover: {
-        web: "exact", android: "exact",
+        web: "exact", android: "exact", linux: "exact",
         note: "ADR-0179: solo la entrada; android: OnHoverListener (mouse/lápiz)",
     },
-    focus: { web: "exact", android: "exact" },
-    blur: { web: "exact", android: "exact" },
+    focus: { web: "exact", android: "exact", linux: "exact" },
+    blur: { web: "exact", android: "exact", linux: "exact" },
     contextMenu: {
-        web: "exact", android: "exact",
-        note: "ADR-0159: payload {x,y}; android: context click (botón secundario/lápiz)",
+        web: "exact", android: "exact", linux: "exact",
+        note: "ADR-0159: payload {x,y}; android: context click (botón secundario/lápiz); linux: click secundario",
     },
     // ADR-0179: prop `shortcut` normalizada por el reconciler; ámbito
     // ventana, gana el último adjuntado.
     shortcut: {
-        web: "exact", android: "exact",
-        note: "ADR-0179: {combo}; android: Activity.dispatchKeyEvent (teclado físico)",
+        web: "exact", android: "exact", linux: "exact",
+        note: "ADR-0179: {combo}; android: Activity.dispatchKeyEvent (teclado físico); linux: key controller en captura sobre la ventana",
     },
     pan: {
-        web: "exact", android: "exact",
+        web: "exact", android: "exact", linux: "exact",
         note: "ADR-0179: {phase,x,y,dx,dy}; un pan iniciado no produce press",
     },
-    scroll: { web: "exact", android: "exact" },
-    input: { web: "exact", android: "exact" },
+    scroll: { web: "exact", android: "exact", linux: "exact" },
+    input: { web: "exact", android: "exact", linux: "exact" },
     composition: {
-        web: "exact", android: "exact",
-        note: "ADR-0109: compositionstart/update/end ↔ transiciones del span SPAN_COMPOSING",
+        web: "exact", android: "exact", linux: "exact",
+        note: "ADR-0109: compositionstart/update/end ↔ transiciones del span SPAN_COMPOSING; linux: GtkIMContext propio en paralelo",
     },
-    change: { web: "exact", android: "exact" },
-    select: { web: "exact", android: "exact" },
+    change: { web: "exact", android: "exact", linux: "exact" },
+    select: { web: "exact", android: "exact", linux: "exact" },
     // ADR-0179: acción principal de un text-input — Enter físico o la
     // acción del IME; nunca durante composición.
     submit: {
-        web: "exact", android: "exact",
-        note: "ADR-0179: {text}; android: OnEditorActionListener; web: Enter en <input>",
+        web: "exact", android: "exact", linux: "exact",
+        note: "ADR-0179: {text}; android: OnEditorActionListener; web: Enter en <input>; linux: GtkEntry::activate",
     },
     // ADR-0152: invocación de acción a11y — Android la dispara desde
     // performAccessibilityAction; web despacha el CustomEvent
     // `elur:action` (invocación programática, sin SR nativo).
-    action: { web: "exact", android: "exact" },
+    action: {
+        web: "exact", android: "exact", linux: "no",
+        note: "linux: AT-SPI no expone acciones custom por instancia en GTK4 (ADR-0177)",
+        divergence: { class: "normativa", adr: "ADR-0177" },
+    },
     // ADR-0159 — entrada desktop; ADR-0179 la despacha también Android
     // cuando el SO la entrega (mouse/lápiz/teclado físico).
     pointer: {
-        web: "exact", android: "exact",
-        note: "web: pointerenter/leave/move; android: hover enter/move/exit → {phase,x,y}",
+        web: "exact", android: "exact", linux: "exact",
+        note: "web: pointerenter/leave/move; android: hover enter/move/exit; linux: GtkEventControllerMotion → {phase,x,y}",
     },
     key: {
-        web: "exact", android: "exact",
-        note: "{key,ctrl,alt,shift,meta} en vocabulario KeyboardEvent.key; android: teclado físico con foco",
+        web: "exact", android: "exact", linux: "exact",
+        note: "{key,ctrl,alt,shift,meta} en vocabulario KeyboardEvent.key; android/linux traducen keycode/keyval (ADR-0179)",
     },
 };
 
@@ -902,12 +943,22 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
  */
 export function isPortableProp(key: string): boolean {
     const c = PROPS_CAPABILITY[key];
-    return c !== undefined && c.web !== "no" && c.android !== "no";
+    return c !== undefined && CAPABILITY_PLATFORMS.every((p) => c[p] !== "no");
 }
 
 export function isPortableEvent(name: string): boolean {
     const c = EVENTS_CAPABILITY[name];
-    return c !== undefined && c.web !== "no" && c.android !== "no";
+    return c !== undefined && CAPABILITY_PLATFORMS.every((p) => c[p] !== "no");
+}
+
+/**
+ * ADR-0146/0178 — una entrada diverge si algún backend no es `exact`,
+ * salvo `no` en todos (vocabulario declarado sin implementar). Una sola
+ * definición para el gate (check-divergences), doc-data y los tests.
+ */
+export function isDivergentCapability(e: CapabilityEntry): boolean {
+    const levels = CAPABILITY_PLATFORMS.map((p) => e[p]);
+    return levels.some((l) => l !== "exact") && !levels.every((l) => l === "no");
 }
 
 /**

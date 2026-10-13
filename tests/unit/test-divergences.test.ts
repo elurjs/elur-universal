@@ -6,7 +6,9 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { PROPS_CAPABILITY, EVENTS_CAPABILITY } from "../../src/ir/schema";
+import {
+    PROPS_CAPABILITY, EVENTS_CAPABILITY, CAPABILITY_PLATFORMS, isDivergentCapability,
+} from "../../src/ir/schema";
 
 const ROOT = join(__dirname, "../..");
 const CLASSES = new Set(["normativa", "aproximacion", "bug-aceptado"]);
@@ -34,9 +36,7 @@ const geo = JSON.parse(readFileSync(
 ) as Record<string, DivCard>;
 delete (geo as Record<string, unknown>)._doc;
 
-const isDivergent = (e: { web: string; android: string }) =>
-    (e.web !== "exact" || e.android !== "exact") &&
-    !(e.web === "no" && e.android === "no");
+const isDivergent = isDivergentCapability;
 
 describe("presupuesto de divergencias (ADR-0146)", () => {
     it("fichas geométricas válidas y casos existentes en el corpus", () => {
@@ -54,6 +54,18 @@ describe("presupuesto de divergencias (ADR-0146)", () => {
             expect(CLASSES.has(card.class), `${key}: class inválida`).toBe(true);
             expect(adrOk(card.adr), `${key}: adr '${card.adr}'`).toBe(true);
             expect(card.note, `${key}: sin note`).toBeTruthy();
+        }
+    });
+
+    it("toda entrada declara nivel en cada backend de la matriz (ADR-0178)", () => {
+        for (const table of [PROPS_CAPABILITY, EVENTS_CAPABILITY]) {
+            for (const [name, e] of Object.entries(table)) {
+                for (const p of CAPABILITY_PLATFORMS) {
+                    expect(["exact", "approx", "no"], `${name}.${p}`).toContain(e[p]);
+                }
+                const notExact = CAPABILITY_PLATFORMS.filter((p) => e[p] !== "exact");
+                if (notExact.length) expect(e.note, `${name}: no-exact sin note`).toBeTruthy();
+            }
         }
     });
 

@@ -33,6 +33,16 @@ const V = data.versions;
 const C = data.counts;
 const D = data.divergences;
 
+const PLATS = data.capabilities?.platforms ?? ["web", "android"];
+const PLAT_LABELS = PLATS.map((p) =>
+    ({ web: "Web", android: "Android", linux: "Linux (GTK4)" })[p] ?? p);
+const tableOf = (head, rows) => [
+    `| ${head.join(" | ")} |`,
+    `| ${head.map(() => "---").join(" | ")} |`,
+    ...rows.map((r) => `| ${r.map(cell).join(" | ")} |`),
+].join("\n");
+const level = (l) => (l === "no" ? "**no**" : l);
+
 // Ficha editorial por contrato: el número lo pone el gate, la decisión
 // es curada (un contrato nuevo sin ficha aquí = drift → fail).
 const CONTRACT_META = [
@@ -51,7 +61,8 @@ const A = data.android;
 const H = data.hostAbi;
 const W = data.wireOps;
 /** Celda de tabla markdown: `|` literal escapado (md2docx lo respeta). */
-const cell = (t) => String(t).replace(/\|/g, "\\|");
+/** Celda markdown: `|` escapado (md2docx lo des-escapa), sin saltos. */
+const cell = (t) => String(t).replace(/\|/g, "\\|").replace(/\n/g, " ");
 const BLOCKS = {
     /** Tabla de contratos 5 columnas (docs/spec part1 §3). */
     contracts: () => CONTRACT_META.map(([label, key, file, adr]) =>
@@ -117,6 +128,65 @@ const BLOCKS = {
     },
     /** Archivos de paridad (parity + stress) → "41". */
     "parity-lanes": () => String(C.parityLanes + C.stressLanes),
+    // ── tablas normativas (ADR-0178): se generan de catálogos del código
+    // atados a la implementación por tests — nunca se escriben a mano ──
+    /** §4.2 — materialización de cada elemento IR por backend. */
+    "elements": () => tableOf(
+        ["Elemento IR", ...PLAT_LABELS],
+        Object.entries(data.elements).map(([t, m]) => [`\`${t}\``, ...PLATS.map((p) => m[p])]),
+    ),
+    /** §4.2 — props con algún backend no-exact (divergencias declaradas). */
+    "props-matrix": () => tableOf(
+        ["Prop", ...PLAT_LABELS, "Nota"],
+        Object.entries(data.capabilities.props)
+            .filter(([, e]) => PLATS.some((p) => e[p] !== "exact"))
+            .map(([k, e]) => [`\`${k}\``, ...PLATS.map((p) => level(e[p])), e.note ?? ""]),
+    ),
+    /** §4.2 — props exact en todos los backends (lista inline). */
+    "props-exact": () => Object.entries(data.capabilities.props)
+        .filter(([, e]) => PLATS.every((p) => e[p] === "exact"))
+        .map(([k]) => `\`${k}\``).join(", "),
+    /** §4.3 — vocabulario semántico y su materialización por backend. */
+    "semantics-matrix": () => tableOf(
+        ["Clave", ...PLAT_LABELS],
+        Object.entries(data.semantics).map(([k, m]) => [`\`${k}\``, ...PLATS.map((p) => m[p])]),
+    ),
+    /** §4.4 — vocabulario de eventos: clase por defecto + nivel por backend. */
+    "events-matrix": () => tableOf(
+        ["Evento", "Clase", ...PLAT_LABELS, "Nota"],
+        Object.entries(data.capabilities.events).map(([k, e]) => [
+            `\`${k}\``, data.capabilities.eventClass[k] ?? "discrete",
+            ...PLATS.map((p) => level(e[p])), e.note ?? "",
+        ]),
+    ),
+    /** Apéndice E.1 — códigos enumerados del wire (las constantes que usa el encoder). */
+    "wire-enums": () => tableOf(
+        ["Campo", "Código", "Valor", "Fuente"],
+        [
+            ...data.wireEnums.transition.map((x) => ["`transition` (u8 kind)", String(x.code), `\`${x.name}\``, "`TransitionCode` — ADR-0165"]),
+            ...data.wireEnums.eventClass.map((x) => ["`attach-event` (u8 class)", String(x.code), `\`${x.name}\``, "`EVENT_CLASS_CODE` — ADR-0034"]),
+            ...data.wireEnums.entryTag.map((x) => ["entrada tipada (u8 tag)", String(x.code), `\`${x.name}\``, "`ENTRY_TAG` — ADR-0050/0108"]),
+        ],
+    ),
+    /** Apéndice D.4 — vocabulario de estilo por grupo. */
+    "style-keys": () => tableOf(
+        ["Grupo", "Claves", "Ruta", "Nota"],
+        data.styleGroups.map((g) => [g.group, g.keys.map((k) => `\`${k}\``).join(", "), g.route, g.note ?? ""]),
+    ),
+    /** §15.1 — toolchain (catálogo atado al dispatch de cli/elur.mjs). */
+    "cli": () => tableOf(
+        ["Comando", "Función", "Estado"],
+        [
+            ...data.cli.commands.map((c) => [c.cmd, c.fn, c.estado]),
+            ["`cli/gen-*.mjs`", data.cli.genScripts.map((f) => f.replace(/\.mjs$/, "")).join(", "),
+                "Implementado (ADR-0119 wire codec; ADR-0157 qjsc)"],
+        ],
+    ),
+    /** Apéndice C — registro de ADRs (título = H1 de cada docs/adr/NNNN-*.md). */
+    "adr-registry": () => tableOf(
+        ["ADR", "Decisión"],
+        data.adrTitles.map((a) => [a.id, a.title]),
+    ),
     /** Fecha de la última medición real de la suite (gen-doc-data --run-tests). */
     "unit-measured": () => data.unitTestsMeasured ?? "sin medir",
     /** Conteo unit inline sin negrita — para celdas/prosa compuesta. */

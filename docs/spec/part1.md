@@ -329,40 +329,53 @@ Tipos de nodo universales (nunca tipos nativos): `column`, `row`, `text`, `butto
 
 Props universales: `as`, `key`, accesibilidad (`SEMANTIC_PROPS`), estilo `strict-flexbox` (perfil L1: `flexDirection`, `gap`, `padding`, `margin`, `alignItems`, `justifyContent`, `flexGrow/Shrink/Basis`, `width/height`, `min/max`, `aspectRatio`, `position:absolute`), color/tipografía portable.
 
-Materialización por backend (fuente: `mapType` en `src/backends/web/` y el `when (type)` de `ElurRenderer.kt`):
+Materialización por backend (generada de `ELEMENT_CATALOG`, `src/ir/catalog.ts` — el tipo `IRNodeType` exige una fila por elemento):
 
-| Elemento IR | Web (DOM) | Android (vista del SO) |
-| --- | --- | --- |
-| `column` / `row` | `<div>` flex | `FrameLayout` posicionado por Yoga |
-| `text` | `<span>` (o `as` semántico) | `TextView` |
-| `button` | `<button>` | `Button` (insets de tema anulados — Yoga manda) |
-| `image` | `<img>` | `ImageView` + Coil 3 |
-| `text-input` | `<input>` tipado por `keyboard` | `ElurEditText` (protocolo IME §8.2) |
-| `scroll-view` | `<div>` overflow | `ElurScrollView` |
-| `slider` | `<input type=range>` | `SeekBar` |
-| `switch` | `<input type=checkbox>` | `Switch` |
-| `list` | `<div>` marcador `data-elur-type` | `ElurListView` → `RecyclerView` (§8.1) |
-| `canvas` | `<canvas>` 2D | `ElurCanvasView` (draw-list; Skia opt-in) |
-| `platform-view` | vista del módulo registrada | vista del módulo registrada |
-| `screen` / `shell` | estructural (`<div>`) | estructural (`FrameLayout`) |
-
-**Cobertura de props por backend** (`PROPS_CAPABILITY`, fuente normativa en `schema.ts`): la mayoría son `exact`/`exact` (placeholder, value, checked, src, draw, keyboard, autocomplete, enterkey, maxlength, selection, dir, shell + todo el vocabulario semántico §4.3). Las entradas no-exactas — divergencias declaradas, no silenciosas:
-
-| Prop | Web | Android | Nota |
+<!-- docgen:elements -->
+| Elemento IR | Web | Android | Linux (GTK4) |
 | --- | --- | --- | --- |
-| `min`/`max` (slider) | approx | exact | propiedad DOM genérica |
-| `url` | **no** | exact | web: iframe resuelto por `web:webview` platform-view, no por prop genérica |
-| `renderPolicy` | approx | exact | solo `canvas`; web tiene única superficie acelerada |
-| `href` | exact | approx | interna → router, externa → `openUrl` (ADR-0133) |
-| `as` | exact | approx | android: solo `h1..h6` → heading a11y |
-| `animate` | exact | approx | android: solo first→last keyframe |
-| `animate-exit` | approx | approx | subset WAAPI en ambos |
-| `stateStyle` | exact | approx | android: hovered solo con puntero |
-| `activeTab` | approx | exact | web marca `aria-current`; android selecciona BNV |
-| `layoutParams` | approx | exact | web: sin delegados registrados aún |
-| `spans` | exact | exact | texto enriquecido inline en `text` — rangos UTF-16 `{start,end,style,href}` (ADR-0147); `text-input` la ignora |
-| `scrollTop` | exact | exact | escritura puntual de la posición de scroll en unidades lógicas — restore tras remount (ADR-0148); web la aplica con retry post-layout, Android `scrollTo`/`scrollToPositionWithOffset` |
-| `sticky` | exact | exact | pin de un hijo de `scroll-view` al borde top — `number` = umbral lógico, `true` = 0 (ADR-0150); ajuste visual post-layout: web `position:sticky`+`top`, Android `translationY` por tick de scroll en `ElurScrollView` con clamp al containing block. No compone con `transform.translateY` ni con el style `top` del mismo nodo; solo dentro de scroll-view (listas rematerializan filas — diferido) |
+| `column` | `<div>` flex | `FrameLayout` posicionado por Yoga | `GtkFixed` posicionado por Yoga |
+| `row` | `<div>` flex | `FrameLayout` posicionado por Yoga | `GtkFixed` posicionado por Yoga |
+| `text` | `<span>` (o `as` semántico) | `TextView` | `GtkLabel` (wrap word-char) |
+| `button` | `<button>` | `Button` (insets de tema anulados — Yoga manda) | `GtkButton` (hijos absorbidos como label) |
+| `image` | `<img>` | `ImageView` + Coil 3 | `GtkPicture` + ImageService libsoup (ADR-0170) |
+| `text-input` | `<input>` tipado por `keyboard` | `ElurEditText` (protocolo IME §8.2) | `GtkEntry` + `GtkIMContext` paralelo (ADR-0109) |
+| `switch` | `<input type=checkbox>` | `Switch` | `GtkSwitch` |
+| `slider` | `<input type=range>` | `SeekBar` | `GtkScale` |
+| `scroll-view` | `<div>` overflow | `ElurScrollView` | `GtkScrolledWindow` + `GtkFixed` interno |
+| `list` | `<div>` marcador `data-elur-type` | `ElurListView` → `RecyclerView` (§8.1) | `GtkFixed` — ventana JS (sin cap `native-list`) |
+| `platform-view` | vista del módulo registrada | vista del módulo registrada | — (sin platform views, ADR-0177) |
+| `canvas` | `<canvas>` 2D | `ElurCanvasView` (draw-list; Skia opt-in) | — (sin superficie canvas, ADR-0177) |
+| `shell` | estructural (`<div>`) | estructural (`FrameLayout`) | `ElurClip` + `GtkFixed` interno (viewport de pantallas + swipe-back) |
+<!-- /docgen:elements -->
+
+**Cobertura de props por backend** (`PROPS_CAPABILITY`, fuente normativa en `schema.ts`, una columna por backend de `CAPABILITY_PLATFORMS`). Exact en todos los backends: <!-- docgen:props-exact -->`placeholder`, `value`, `checked`, `src`, `keyboard`, `selection`, `accessible`, `role`, `live`, `selected`, `disabled`, `hint`, `focused`, `focusable`, `expanded`, `invalid`, `valueMin`, `valueMax`, `valueNow`, `dir`, `spans`, `scrollTop`, `shortcut`<!-- /docgen:props-exact -->. Las entradas con algún backend no-exacto — divergencias declaradas, no silenciosas:
+
+<!-- docgen:props-matrix -->
+| Prop | Web | Android | Linux (GTK4) | Nota |
+| --- | --- | --- | --- | --- |
+| `min` | approx | exact | exact | web: propiedad DOM genérica (input range) |
+| `max` | approx | exact | exact | web: propiedad DOM genérica (input range) |
+| `url` | **no** | exact | **no** | web: `el.url = v` no navega un iframe — falta mapeo a src; linux: sin WebView en el host GTK4 |
+| `draw` | exact | exact | **no** | linux: sin superficie `canvas` en el host GTK4 (pendiente declarado, ADR-0177) |
+| `renderPolicy` | approx | exact | approx | solo `canvas`; web y linux: única superficie (la ignoran) |
+| `autocomplete` | exact | exact | approx | linux: GTK4 no tiene framework de autofill — el token se acepta sin efecto |
+| `enterkey` | exact | exact | approx | linux: sin teclado virtual con tecla de acción — Enter dispara `submit` (ADR-0179) |
+| `maxlength` | exact | exact | approx | linux: gtk_entry_set_max_length cuenta code points; web/android unidades UTF-16 — difieren fuera del BMP |
+| `label` | exact | exact | approx | linux: en `text` el accessible-name de GtkLabel es su propio texto (GTK4 no deja sobrescribirlo); resto de tipos exact |
+| `required` | exact | approx | exact | android: sin flag nativo → stateDescription localizada; web: aria-required + attr required; linux: GTK_ACCESSIBLE_PROPERTY_REQUIRED |
+| `valueText` | exact | approx | exact | android: stateDescription (sin campo de value-text nativo); linux: GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT |
+| `actions` | **no** | exact | **no** | web: sin API DOM de acciones SR — CustomEvent programático sí despacha; linux: GtkAccessible sin acciones por instancia (ADR-0177) |
+| `href` | exact | approx | approx | ADR-0133: interna → router.push (sin @press), externa → ElurBridge.openUrl (linux: GtkUriLauncher); web: enlace real con as="a" |
+| `as` | exact | approx | approx | android/linux: solo h1..h6 → heading de accesibilidad |
+| `shell` | exact | exact | **no** | linux: la barra de tabs (BottomNavigationView) es cromo móvil sin equivalente desktop — la vía es chrome:"none" + barra propia (ADR-0177) |
+| `animate` | exact | approx | approx | android: solo first→last keyframe; sin iterations ni fill; linux: subset de 6 props, easing por iteración (no por intervalo, ADR-0169) |
+| `animate-exit` | approx | approx | approx | spec guardada y corrida al delete-node — subset WAAPI en todos |
+| `stateStyle` | exact | approx | approx | android: hovered solo con puntero; corners de borde por lado no mitrados; linux: `selected` solo en widgets con selección propia (ADR-0168) |
+| `activeTab` | approx | exact | **no** | shell tabs: android selecciona el item del BNV; web marca aria-current; linux: sin barra de tabs (ver `shell`) |
+| `layoutParams` | approx | exact | approx | web y linux: recibida e ignorada explícitamente (sin delegados aún); android: objeto al delegado (masonry: columns/gap) |
+| `sticky` | exact | exact | **no** | ADR-0150: web position:sticky+top; android translationY por tick de scroll en ElurScrollView con clamp al padre (containing block); linux: pendiente |
+<!-- /docgen:props-matrix -->
 
 `isPortableProp(key)`/`isPortableEvent(name)` derivan la portabilidad de estas mismas matrices — `approx` cuenta como portable porque la degradación está documentada en `note`. Desde v5.3 toda entrada `approx`/`no` lleva además ficha de divergencia `{class, adr}` (normativa | aproximación | bug aceptado) y el conteo por clase está presupuestado en CI — ADR-0146, §9.2.
 
@@ -370,23 +383,28 @@ Materialización por backend (fuente: `mapType` en `src/backends/web/` y el `whe
 
 La accesibilidad es **una op dedicada del Display List** (`update-semantics`, opcode 24), no props genéricas. El vocabulario es cerrado y versionado (v3, ADR-0152 — formularios reales: `checked` además acepta `"mixed"` → `aria-checked="mixed"`/`indeterminate` web, `checkable+unchecked`+stateDescription Android):
 
-| Clave | Web (backend DOM) | Android (host) |
-| --- | --- | --- |
-| `label` | `img → alt`; resto → `aria-label` | `View.contentDescription` |
-| `accessible` | `false → aria-hidden="true"` | `IMPORTANT_FOR_ACCESSIBILITY_YES/NO` |
-| `role` | atributo `role` (vocabulario ARIA sin prefijo) | `AccessibilityNodeInfoCompat.roleDescription` + heading |
-| `live` | `aria-live` (`polite`/`assertive`) | `accessibilityLiveRegion` (1/2) |
-| `checked` | `aria-checked` | `AccessibilityNodeInfoCompat.setChecked` |
-| `selected` | `aria-selected` | `setSelected` + nodeInfo |
-| `disabled` | `aria-disabled` + atributo | `setEnabled(false)` + nodeInfo |
-| `hint` | `aria-placeholder`/`title` según control | `hintText` del nodeInfo |
-| `focused`/`focusable` | `tabindex`/foco DOM | foco de la vista + nodeInfo |
-| `expanded` (v3) | `aria-expanded` | `ACTION_EXPAND`/`ACTION_COLLAPSE` en nodeInfo — TalkBack anuncia "double-tap to expand"; invocación → evento `action`/`press` |
-| `invalid` (v3) | `aria-invalid` | `nodeInfo.isContentInvalid` |
-| `required` (v3) | `aria-required` + atributo `required` | `stateDescription` localizada (aprox — sin flag nativo) |
-| `valueMin`/`valueMax`/`valueNow` (v3) | `aria-valuemin`/`-valuemax`/`-valuenow` | `RangeInfoCompat` (las 3 presentes) |
-| `valueText` (v3) | `aria-valuetext` | `stateDescription` compuesta (aprox) |
-| `actions` (v3) | `no` — DOM sin API de acciones SR (evento `elur:action` sí despacha) | `addAction(AccessibilityActionCompat)` → `performAccessibilityAction` → evento `action` |
+<!-- docgen:semantics-matrix -->
+| Clave | Web | Android | Linux (GTK4) |
+| --- | --- | --- | --- |
+| `label` | img → alt; resto → aria-label | View.contentDescription | GTK_ACCESSIBLE_PROPERTY_LABEL (en `text`, GtkLabel usa su propio texto — aprox) |
+| `accessible` | false → aria-hidden="true" | IMPORTANT_FOR_ACCESSIBILITY_NO / YES | false → accessible-role NONE (fuera del árbol AT); true restaura el rol |
+| `role` | atributo role | AccessibilityNodeInfoCompat.roleDescription | accessible-role por instancia + ROLE_DESCRIPTION con el nombre ARIA |
+| `live` | aria-live | View.accessibilityLiveRegion (1=polite, 2=assertive) | gtk_accessible_announce al cambiar el texto (polite/assertive) |
+| `checked` | input → .checked (a11y nativa; "mixed" → indeterminate); resto → aria-checked | CompoundButton.isChecked + nodeInfo.checkable/checked; "mixed" → stateDescription | GtkSwitch.active + GTK_ACCESSIBLE_STATE_CHECKED ("mixed" → tristate nativo) |
+| `selected` | aria-selected | View.isSelected | GTK_ACCESSIBLE_STATE_SELECTED |
+| `disabled` | aria-disabled + atributo disabled en form elements | View.isEnabled = !v | gtk_widget_set_sensitive + GTK_ACCESSIBLE_STATE_DISABLED |
+| `hint` | input/textarea → aria-placeholder; resto → aria-description | nodeInfo.hintText | GTK_ACCESSIBLE_PROPERTY_DESCRIPTION |
+| `focused` | el.focus() / el.blur() | requestFocus() / clearFocus() | gtk_widget_grab_focus / gtk_root_set_focus(NULL) |
+| `focusable` | tabindex=0 \| -1; null retira | View.isFocusable | gtk_widget_set_focusable; null → default del widget |
+| `expanded` | aria-expanded | nodeInfo.addAction(ACTION_EXPAND\|ACTION_COLLAPSE) → evento `action` | GTK_ACCESSIBLE_STATE_EXPANDED |
+| `invalid` | aria-invalid | nodeInfo.setContentInvalid(on) | GTK_ACCESSIBLE_STATE_INVALID (true/grammar/spelling) |
+| `required` | aria-required + atributo required en input/textarea/select | nodeInfo.stateDescription (aprox — sin flag nativo) | GTK_ACCESSIBLE_PROPERTY_REQUIRED |
+| `valueMin` | aria-valuemin | nodeInfo.rangeInfo.min (RangeInfoCompat — requiere min+max+now) | GTK_ACCESSIBLE_PROPERTY_VALUE_MIN |
+| `valueMax` | aria-valuemax | nodeInfo.rangeInfo.max (RangeInfoCompat — requiere min+max+now) | GTK_ACCESSIBLE_PROPERTY_VALUE_MAX |
+| `valueNow` | aria-valuenow | nodeInfo.rangeInfo.current (RangeInfoCompat — requiere min+max+now) | GTK_ACCESSIBLE_PROPERTY_VALUE_NOW |
+| `valueText` | aria-valuetext | nodeInfo.stateDescription (aprox — TalkBack lo lee como estado) | GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT |
+| `actions` | sin equivalente DOM (evento `elur:action` sí enlaza) | nodeInfo.addAction(AccessibilityActionCompat) → performAccessibilityAction → `action` | sin equivalente — GtkAccessible no expone acciones por instancia (ADR-0177) |
+<!-- /docgen:semantics-matrix -->
 
 Cada entrada del wire es tipada (tag 3 = bool). Una clave sin mapeo en un backend es un agujero que el TCK T4 certifica — **28/28 en QuickJS y Hermes**. Verificado en dispositivo físico (2026-10-04): `ElurSemanticsTest` materializa label→contentDescription, role→roleDescription, live→accessibilityLiveRegion y checked/selected/disabled/hint/accessible=false en el nodeInfo real; TalkBack, font scale y touch targets ejercitados en el informe de plataforma.
 
@@ -419,17 +437,29 @@ Regla de ABI: cambiar `continuous ↔ discrete` exige bump de `abiVersion` del m
 
 **Origen honesto**: `origin: "program"` declara escrituras programáticas (SeekBar.fromUser=false); un `setText` suprimido durante composición no llega. Los backends rellenan el campo honestamente — el TCK lo verifica.
 
-**Cobertura por backend** (`EVENTS_CAPABILITY`, fuente normativa en `schema.ts`) — el vocabulario completo con su estado real de despacho:
+**Cobertura por backend** (`EVENTS_CAPABILITY` en `schema.ts`; la clase por defecto sale de `EVENT_DEFAULT_CLASS`) — el vocabulario completo con su estado real de despacho:
 
-| Evento | Web | Android | Nota |
-| --- | --- | --- | --- |
-| `press`, `focus`, `blur`, `scroll`, `input`, `composition`, `change`, `select` | exact | exact | — |
-| `hover` | exact | **no** | sin puntero |
-| `contextMenu` | exact | **no** | sin equivalente declarativo — contextual por long-press pendiente |
-| `pan` | approx | **no** | web: pointerdown simplificado sin tracking del gesto |
-| `submit` | approx | **no** | web: evento DOM real sin form-semantics del IR |
-| `longPress` | **no** | **no** | vocabulario declarado; ningún backend lo despacha aún |
-| `shortcut` | **no** | **no** | declarado; requiere key-combo handling no implementado |
+<!-- docgen:events-matrix -->
+| Evento | Clase | Web | Android | Linux (GTK4) | Nota |
+| --- | --- | --- | --- | --- | --- |
+| `press` | discrete | exact | exact | exact |  |
+| `longPress` | discrete | exact | exact | exact | ADR-0179: {x,y}; también en filas template de lista nativa (android) |
+| `hover` | continuous | exact | exact | exact | ADR-0179: solo la entrada; android: OnHoverListener (mouse/lápiz) |
+| `focus` | discrete | exact | exact | exact |  |
+| `blur` | discrete | exact | exact | exact |  |
+| `contextMenu` | discrete | exact | exact | exact | ADR-0159: payload {x,y}; android: context click (botón secundario/lápiz); linux: click secundario |
+| `shortcut` | discrete | exact | exact | exact | ADR-0179: {combo}; android: Activity.dispatchKeyEvent (teclado físico); linux: key controller en captura sobre la ventana |
+| `pan` | continuous | exact | exact | exact | ADR-0179: {phase,x,y,dx,dy}; un pan iniciado no produce press |
+| `scroll` | continuous | exact | exact | exact |  |
+| `input` | continuous | exact | exact | exact |  |
+| `composition` | discrete | exact | exact | exact | ADR-0109: compositionstart/update/end ↔ transiciones del span SPAN_COMPOSING; linux: GtkIMContext propio en paralelo |
+| `change` | discrete | exact | exact | exact |  |
+| `select` | discrete | exact | exact | exact |  |
+| `submit` | discrete | exact | exact | exact | ADR-0179: {text}; android: OnEditorActionListener; web: Enter en <input>; linux: GtkEntry::activate |
+| `action` | discrete | exact | exact | **no** | linux: AT-SPI no expone acciones custom por instancia en GTK4 (ADR-0177) |
+| `pointer` | continuous | exact | exact | exact | web: pointerenter/leave/move; android: hover enter/move/exit; linux: GtkEventControllerMotion → {phase,x,y} |
+| `key` | discrete | exact | exact | exact | {key,ctrl,alt,shift,meta} en vocabulario KeyboardEvent.key; android/linux traducen keycode/keyval (ADR-0179) |
+<!-- /docgen:events-matrix -->
 
 ### 4.5 Autoría de plantillas `ui`` — Implementado (ADR-0127/0128/0130/0131)
 

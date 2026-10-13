@@ -36,22 +36,26 @@ export type SemanticKey =
     | "valueMin" | "valueMax" | "valueNow" | "valueText" | "actions";
 
 /** Materialización contractual por clave y plataforma (fuente normativa —
- *  los appliers web/android implementan estas filas; el TCK T4 las
- *  certifica). */
+ *  los appliers web/android/linux implementan estas filas; el TCK T4 las
+ *  certifica; la tabla §4.3 del documento se genera de aquí, ADR-0178). */
 export const SEMANTIC_PROPS: Readonly<Record<SemanticKey, {
     web: string;
     android: string;
+    /** Host GTK4 → GtkAccessible / AT-SPI (ADR-0171). */
+    linux: string;
 }>> = {
     // Nombre accesible del nodo — TalkBack/VoiceOver/screen reader lo
     // leen en lugar del contenido.
     label: {
         web: "img → alt; resto → aria-label",
         android: "View.contentDescription",
+        linux: "GTK_ACCESSIBLE_PROPERTY_LABEL (en `text`, GtkLabel usa su propio texto — aprox)",
     },
     // false saca al nodo del árbol de a11y (decorativo); default = true.
     accessible: {
         web: "false → aria-hidden=\"true\"",
         android: "IMPORTANT_FOR_ACCESSIBILITY_NO / YES",
+        linux: "false → accessible-role NONE (fuera del árbol AT); true restaura el rol",
     },
     // Rol a11y declarado (button, header, img, link…) — distinto del
     // tipo visual del nodo: un <row> con role="button" se anuncia como
@@ -59,12 +63,14 @@ export const SEMANTIC_PROPS: Readonly<Record<SemanticKey, {
     role: {
         web: "atributo role",
         android: "AccessibilityNodeInfoCompat.roleDescription",
+        linux: "accessible-role por instancia + ROLE_DESCRIPTION con el nombre ARIA",
     },
     // Región viva: los cambios de texto se anuncian solos.
     // "polite" (espera silencio) | "assertive" (interrumpe).
     live: {
         web: "aria-live",
         android: "View.accessibilityLiveRegion (1=polite, 2=assertive)",
+        linux: "gtk_accessible_announce al cambiar el texto (polite/assertive)",
     },
     // Estado marcado — materializa widget Y a11y (ADR-0117): un
     // CompoundButton marcado se anuncia "checked" sin trabajo extra.
@@ -74,31 +80,37 @@ export const SEMANTIC_PROPS: Readonly<Record<SemanticKey, {
     checked: {
         web: "input → .checked (a11y nativa; \"mixed\" → indeterminate); resto → aria-checked",
         android: "CompoundButton.isChecked + nodeInfo.checkable/checked; \"mixed\" → stateDescription",
+        linux: "GtkSwitch.active + GTK_ACCESSIBLE_STATE_CHECKED (\"mixed\" → tristate nativo)",
     },
     selected: {
         web: "aria-selected",
         android: "View.isSelected",
+        linux: "GTK_ACCESSIBLE_STATE_SELECTED",
     },
     // disabled=true también bloquea interacción — es la semántica a11y
     // correcta (un nodo deshabilitado no recibe foco ni eventos).
     disabled: {
         web: "aria-disabled + atributo disabled en form elements",
         android: "View.isEnabled = !v",
+        linux: "gtk_widget_set_sensitive + GTK_ACCESSIBLE_STATE_DISABLED",
     },
     // Descripción auxiliar anunciada tras el label (placeholder-like).
     hint: {
         web: "input/textarea → aria-placeholder; resto → aria-description",
         android: "nodeInfo.hintText",
+        linux: "GTK_ACCESSIBLE_PROPERTY_DESCRIPTION",
     },
     // Foco programático: true toma foco (también a11y en android), false
     // lo libera; null no-op.
     focused: {
         web: "el.focus() / el.blur()",
         android: "requestFocus() / clearFocus()",
+        linux: "gtk_widget_grab_focus / gtk_root_set_focus(NULL)",
     },
     focusable: {
         web: "tabindex=0 | -1; null retira",
         android: "View.isFocusable",
+        linux: "gtk_widget_set_focusable; null → default del widget",
     },
     // ADR-0152 — estado expandido/colapsado (acordeón, disclosure).
     // Android no tiene flag de expanded en nodeInfo <API36: el
@@ -108,6 +120,7 @@ export const SEMANTIC_PROPS: Readonly<Record<SemanticKey, {
     expanded: {
         web: "aria-expanded",
         android: "nodeInfo.addAction(ACTION_EXPAND|ACTION_COLLAPSE) → evento `action`",
+        linux: "GTK_ACCESSIBLE_STATE_EXPANDED",
     },
     // Estado de validación. Android materializa el flag nativo
     // (TalkBack anuncia "invalid"); el texto del error es contenido
@@ -115,12 +128,14 @@ export const SEMANTIC_PROPS: Readonly<Record<SemanticKey, {
     invalid: {
         web: "aria-invalid",
         android: "nodeInfo.setContentInvalid(on)",
+        linux: "GTK_ACCESSIBLE_STATE_INVALID (true/grammar/spelling)",
     },
     // Campo obligatorio. Android no tiene flag → aproximación por
     // stateDescription localizada (elur_a11y_required).
     required: {
         web: "aria-required + atributo required en input/textarea/select",
         android: "nodeInfo.stateDescription (aprox — sin flag nativo)",
+        linux: "GTK_ACCESSIBLE_PROPERTY_REQUIRED",
     },
     // Rango accesible para widgets CUSTOM (slider de estrellas, etc.) —
     // los nativos (SeekBar/input range) ya lo exponen solos. Android
@@ -129,20 +144,24 @@ export const SEMANTIC_PROPS: Readonly<Record<SemanticKey, {
     valueMin: {
         web: "aria-valuemin",
         android: "nodeInfo.rangeInfo.min (RangeInfoCompat — requiere min+max+now)",
+        linux: "GTK_ACCESSIBLE_PROPERTY_VALUE_MIN",
     },
     valueMax: {
         web: "aria-valuemax",
         android: "nodeInfo.rangeInfo.max (RangeInfoCompat — requiere min+max+now)",
+        linux: "GTK_ACCESSIBLE_PROPERTY_VALUE_MAX",
     },
     valueNow: {
         web: "aria-valuenow",
         android: "nodeInfo.rangeInfo.current (RangeInfoCompat — requiere min+max+now)",
+        linux: "GTK_ACCESSIBLE_PROPERTY_VALUE_NOW",
     },
     // Texto del valor ("3 de 5 estrellas") — para rangos cuyo número
     // crudo no se explica solo. Android lo compone en stateDescription.
     valueText: {
         web: "aria-valuetext",
         android: "nodeInfo.stateDescription (aprox — TalkBack lo lee como estado)",
+        linux: "GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT",
     },
     // Acciones a11y personalizadas: CSV "id|Etiqueta" (label opcional —
     // sin `|` la etiqueta es el id). La app enlaza el handler con el
@@ -153,6 +172,7 @@ export const SEMANTIC_PROPS: Readonly<Record<SemanticKey, {
     actions: {
         web: "sin equivalente DOM (evento `elur:action` sí enlaza)",
         android: "nodeInfo.addAction(AccessibilityActionCompat) → performAccessibilityAction → `action`",
+        linux: "sin equivalente — GtkAccessible no expone acciones por instancia (ADR-0177)",
     },
 };
 

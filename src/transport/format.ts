@@ -203,6 +203,14 @@ export type TransitionSpec =
 
 export enum TransitionCode { System = 0, None = 1, Custom = 2 }
 
+/** Tag de valor de cada entrada de update-style/update-semantics (ABI
+ *  v5, ADR-0050; bool = ADR-0108, solo semántica). Fuente única del
+ *  encoder y de la tabla E.1 del documento (ADR-0178). */
+export const ENTRY_TAG = { f64: 0, str16: 1, null: 2, bool: 3 } as const;
+
+/** Clase de entrega de attach-event (ADR-0034) — u8 del wire. */
+export const EVENT_CLASS_CODE = { discrete: 0, continuous: 1 } as const;
+
 export interface DisplayList {
     frame: number;
     ops: DisplayOp[];
@@ -351,13 +359,13 @@ function writeEntries(w: W, obj: Record<string, unknown>, sem: boolean) {
     for (const [k, v] of entries) {
         w.str16(k);
         if (v == null) {
-            w.u8(2);
+            w.u8(ENTRY_TAG.null);
         } else if (sem && typeof v === "boolean") {
-            w.u8(3); w.u8(v ? 1 : 0);
+            w.u8(ENTRY_TAG.bool); w.u8(v ? 1 : 0);
         } else if (typeof v === "number") {
-            w.u8(0); f64w(w, v);
+            w.u8(ENTRY_TAG.f64); f64w(w, v);
         } else {
-            w.u8(1); w.str16(String(v));
+            w.u8(ENTRY_TAG.str16); w.str16(String(v));
         }
     }
 }
@@ -385,7 +393,8 @@ function writeField(f: WireField, op: Record<string, unknown>, w: W) {
             writeEntries(w, (v ?? {}) as Record<string, unknown>, f.sem);
             break;
         case "enum8":
-            w.u8(v === f.on ? 1 : 0);
+            // Hoy el único enum8 es `class` (ADR-0034): 1 = valor `on`.
+            w.u8(v === f.on ? EVENT_CLASS_CODE.continuous : EVENT_CLASS_CODE.discrete);
             break;
         case "bool8":
             w.u8(v ? 1 : 0);

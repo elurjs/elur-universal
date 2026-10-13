@@ -13,7 +13,9 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PROPS_CAPABILITY, EVENTS_CAPABILITY } from "../src/ir/schema.ts";
+import {
+    PROPS_CAPABILITY, EVENTS_CAPABILITY, CAPABILITY_PLATFORMS, isDivergentCapability,
+} from "../src/ir/schema.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const REPORT = process.argv.includes("--report");
@@ -58,9 +60,10 @@ for (const [key, card] of Object.entries(geo)) {
 }
 
 // Fuente 2 — capacidades divergentes en schema.ts (auto-derivado).
-const isDivergent = (e) =>
-    (e.web !== "exact" || e.android !== "exact") &&
-    !(e.web === "no" && e.android === "no");
+// La definición vive en schema.ts (isDivergentCapability, ADR-0178) —
+// una sola para gate, doc-data y tests, con todas las columnas.
+const isDivergent = isDivergentCapability;
+const levels = (e) => CAPABILITY_PLATFORMS.map((p) => e[p]).join("/");
 for (const [table, cap] of [
     ["prop", PROPS_CAPABILITY],
     ["event", EVENTS_CAPABILITY],
@@ -69,7 +72,7 @@ for (const [table, cap] of [
         const id = `${table}:${name}`;
         if (isDivergent(e)) {
             if (!e.divergence) {
-                errors.push(`[capability] ${id} (${e.web}/${e.android}) ` +
+                errors.push(`[capability] ${id} (${levels(e)}) ` +
                     `sin ficha divergence {class, adr}`);
                 continue;
             }
@@ -80,7 +83,7 @@ for (const [table, cap] of [
             });
         } else if (e.divergence) {
             errors.push(`[capability] ${id}: ficha divergence en entrada ` +
-                `no divergente (${e.web}/${e.android}) — retirarla`);
+                `no divergente (${levels(e)}) — retirarla`);
         }
     }
 }

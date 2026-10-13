@@ -302,9 +302,10 @@ No cubierto (fuera del threat model actual): módulos con código host malicioso
 
 ### 15.1 El CLI `elur` — Implementado
 
+<!-- docgen:cli -->
 | Comando | Función | Estado |
 | --- | --- | --- |
-| `elur build --target web\|android [--apk --aab --release --engine hermes --splits --minify]` | Build completo: bundling, lowering, assets, integración de host, Gradle | Implementado |
+| `elur build --target web\|android\|linux [--apk --aab --release --engine hermes --splits --minify]` | Build completo: bundling, lowering, assets, integración de host, Gradle | Implementado |
 | `elur build --target web --ssr` | Emite `dist/ssr/` autocontenido: `server.js` Bun + `_elur/` + `elur.client.js` + `fonts/` | Implementado (ADR-0141) |
 | `elur build --target web --ssg` | Sitio estático universal (`buildUniversalStatic`, `generateStaticParams`, sitemap) | Implementado (ADR-0137) |
 | `elur dev --target web\|android [--json] [--ssr]` | Watch → rebuild → push assets; preserva estado por `devSeq`+snapshot; `--ssr` reinicia el server generado; eventos NDJSON | Implementado (ADR-0111/0141) |
@@ -312,21 +313,21 @@ No cubierto (fuera del threat model actual): módulos con código host malicioso
 | `elur create <dir>` | Scaffold de app consumidora (composition root, `elur.app.json`) | Implementado |
 | `elur engines` | Publica el AAR `hermesvm` a `dist/maven/` y a repo remoto por `ELUR_MAVEN_URL/USER/PASS` | Implementado (publicable sin credenciales en el árbol) |
 | `elur plugin create/add/manifest/check/sync` | Tooling de módulos: `sync` verifica manifest↔clases, `check` corre el linter completo (§14.5) | Implementado (ADR-0111) |
-| `elur gen-routes` | Escanea `app/` → `routes.gen.ts` (lazy, layouts ordenados, loaders excluidos) | Implementado (ADR-0133) |
+| `elur gen-routes` / `gen-route-types` / `gen-ssr-client` | Escanea `app/` → `routes.gen.ts` (lazy, layouts ordenados, loaders excluidos), tipos de rutas y cliente SSR | Implementado (ADR-0133) |
 | `elur debug [--trace]` | Traza de módulos streaming (`--trace` no bloquea) | Implementado (ADR-0106) |
-| `elur inspect` / `cli/visual-parity.mjs` | Overlay de ids por nodo + runner de paridad geométrica web↔Android (`--web-only`, `--golden`, `--config`) + matriz multi-eje `--matrix` (viewports/dark/RTL/fontScale-android-only) y diff perceptual `--perceptual` (ADR-0154) | Implementado (ADR-0139/0143/0154) |
-| `cli/layout-oracle.mjs` | Corre el corpus L1 contra el Yoga vendored | Implementado |
-| `cli/layout-oracle-web.mjs` | Corpus L1 como CSS real en Chromium + manifiesto de divergencias | Implementado (ADR-0144) |
-| `cli/check-divergences.mjs` | Cuenta divergencias web↔nativo por clase (geométricas + capacidad + estructurales) y falla si se supera el presupuesto del manifiesto; `--report` sin gate | Implementado (ADR-0146) — en CI `core` + nightly |
-| `cli/measure-shared.mjs` | % de código compartido de una app: clasifica fuentes por convención de plataforma (`*.<platform>.ts`, `serve.ts`/`head.ts` web-only) + **host code propio del dev** (`*.kt`/`*.swift` del example; lo generado cae en `build/`) y desglose `--features` — Mareas mide 90.7 % compartido y 0 líneas de Kotlin propio | Implementado (§18.1) |
-| `cli/measure-engines.mjs` | Comparación de motores sobre el mismo payload: init/stress/RSS/tamaño de qjs-source, qjsc-bytecode (`qjs -c` standalone) y hermes-hbc — cierra la asimetría source-vs-bytecode del ledger histórico | Implementado (§18.1) |
-| `cli/gen-zones.mjs` | Genera `zones.gen.ts` desde la TZif v2 de `/usr/share/zoneinfo` (transiciones reales + extensión POSIX hasta 2100); `--check` detecta drift — la tabla DST ya no se mantiene a mano | Implementado |
-| `cli/gen-doc-data.mjs` + `cli/check-doc-sync.mjs` | Genera `docs/doc-data.json` desde el código (contratos, `WIRE_OPS`, capabilities, conteos, divergencias, API Android de `build.gradle.kts`) y reinyecta/verifica bloques `<!-- docgen:* -->` en los .md vivos + guard inline de versiones stale (ADR-0153) | Implementado — `bun run check:doc-sync` |
-| `cli/build-ssr.mjs` | Build SSR autocontenido (server bundle + cliente de hidratación + fuentes) | Implementado (ADR-0141) |
-| `cli/gen-*.mjs` | gen-bundle, gen-reconciler, gen-wire-corpus, gen-wire-codec, gen-manifest, gen-es5, gen-hbc, gen-qjsc, gen-host-integration, gen-signals, gen-routes, gen-route-types, gen-ssr-client, gen-worklet-src, gen-i18n-corpus, plugin-manifest | Implementado (ADR-0119 para el wire codec; ADR-0157 para qjsc) |
-| `cli/run-tck.mjs` / `tck-platform.mjs` | Runner del TCK de sesión + lane de plataforma | Implementado |
-| `cli/run-parity.mjs` / `run-semantics.mjs` / `run-bench.mjs` | Lanes de paridad qjs/hermes, corpus de conformidad ES5 (45 probes) y benchmarks | Implementado |
-| `cli/hermes-pair.mjs` | Verifica el par hermesc↔libhermesvm (HBC 99 exacto) | Implementado |
+| `elur inspect` / `elur visual-parity` | Overlay de ids por nodo + runner de paridad geométrica web↔Android (`--web-only`, `--golden`, `--config`), matriz multi-eje `--matrix` y diff perceptual `--perceptual` | Implementado (ADR-0139/0143/0154) |
+| `cli/layout-oracle.mjs` / `cli/layout-oracle-web.mjs` | Corpus L1 contra el Yoga vendored y como CSS real en Chromium + manifiesto de divergencias | Implementado (ADR-0144) |
+| `cli/check-divergences.mjs` | Cuenta divergencias por clase (geométricas + capacidad de todos los backends de la matriz + estructurales) y falla si se supera el presupuesto; `--report` sin gate | Implementado (ADR-0146/0178) — CI `core` + nightly |
+| `cli/measure-shared.mjs` / `cli/measure-engines.mjs` | % de código compartido de una app (incluye host code propio del dev) y comparación de motores sobre el mismo payload (init, stress, RSS, tamaño) | Implementado (§18.1) |
+| `cli/gen-doc-data.mjs` + `cli/check-doc-sync.mjs` | Genera `docs/doc-data.json` desde el código y reinyecta/verifica los bloques `docgen` (tablas normativas incluidas) + guard de versiones con alias; `--check --run-tests` re-mide la suite | Implementado (ADR-0153/0178) — CI `core` |
+| `bun run build:spec` | Build reproducible del documento maestro (`docs/spec` → md/docx/pdf), con el gate doc↔código como precondición | Implementado (ADR-0178) |
+| `cli/gen-host-integration.mjs [--check]` | Materializa permisos, registrar, sourceSets, fuentes y avisos OSS del grafo de plugins; `--check` es gate de drift | Implementado (ADR-0102/0103) — CI `android` |
+| `cli/run-tck.mjs` / `cli/tck-platform.mjs` / `cli/tck-platform-linux.mjs` | TCK de sesión y módulos (`--host` sobre cualquier host) y carril de plataforma T6 en Android (adb) y Linux (AT-SPI + XTest) | Implementado (ADR-0172/0176) |
+| `cli/package-linux.mjs` | AppDir → AppImage con loaders gdk-pixbuf, módulos GIO, fuentes y `.desktop` | Implementado (ADR-0177) |
+| `cli/run-parity.mjs` / `run-semantics.mjs` / `run-bench.mjs` | Carriles de paridad qjs/hermes, corpus de conformidad ES5 y benchmarks | Implementado |
+| `cli/hermes-pair.mjs` | Verifica el par hermesc↔libhermesvm (HBC exacto) | Implementado |
+| `cli/gen-*.mjs` | gen-bundle, gen-doc-data, gen-es5, gen-hbc, gen-host-integration, gen-i18n-corpus, gen-manifest, gen-qjsc, gen-route-types, gen-routes, gen-signals, gen-ssr-client, gen-wire-codec, gen-wire-corpus, gen-worklet-src, gen-zones | Implementado (ADR-0119 wire codec; ADR-0157 qjsc) |
+<!-- /docgen:cli -->
 
 ### 15.2 Configuración de app — `elur.app.json`
 
