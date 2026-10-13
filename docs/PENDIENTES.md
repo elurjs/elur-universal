@@ -793,9 +793,15 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   escribiría la cuarta.
 - [ ] **Harness de plataforma Linux** (AT-SPI + captura bajo Xvfb) —
   hoy T6 solo tiene harness Android.
-- [ ] **Android on-device** con DL ABI 11 y los checks de ADR-0172 (eco
-  hostil por JNI, identidad, ack) — compilado y con tests JVM, sin
-  corrida en device.
+- [x] **Android on-device** (2026-10-13, Xiaomi charoite): `run-tck
+  --host "sh cli/tck-android.sh {dir} {name}"` → sesión **35/35**,
+  módulos **18/18** por el bridge real (identidad, frame, timers, ack,
+  eco hostil por JNI). Hallazgo del ejercicio: el primer intento
+  certificaba un APK residual de 10 días (`com.elur.universal.dev`,
+  lastUpdate 10-03) — el paquete correcto es `com.elur.mareas.dev`
+  (ELUR_PKG lo sobreescribe). Dev además lee `elurSignals.js` de
+  /data/local/tmp (MainActivity) para que las signals no queden atrás
+  del bundle.
 - [ ] **Easings con nombre normativos** (`ease*` = curvas CSS
   cubic-bezier) en Android, Linux y el runner JS — hoy tres familias
   de aproximación distintas (ADR-0169).

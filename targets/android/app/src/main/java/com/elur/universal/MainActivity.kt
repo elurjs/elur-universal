@@ -409,10 +409,19 @@ class MainActivity : ComponentActivity() {
             backPressedCallback.isEnabled = depth > 1
         }
 
-        val signalsSource = assets.open("elurSignals.js").bufferedReader().use { it.readText() }
         // Dev loop on-device (solo DEBUG — U13): un appAsset custom se
         // lee primero de /data/local/tmp → `adb push` itera el bundle
         // sin rebuild del APK. En release no existe este camino.
+        // elurSignals viaja por el mismo carril: un appAsset custom
+        // puede requerir signals más nuevos que los del APK (p.ej. los
+        // carriles TCK regenerados tras un cambio de theme).
+        val tmpSignals = java.io.File("/data/local/tmp/elurSignals.js")
+        val signalsSource =
+                if (dev && appAsset != "elurApp.js" && tmpSignals.canRead()) {
+                    tmpSignals.bufferedReader().use { it.readText() }
+                } else {
+                    assets.open("elurSignals.js").bufferedReader().use { it.readText() }
+                }
         val tmpBundle = java.io.File("/data/local/tmp/$appAsset")
         val appSource =
                 if (dev && appAsset != "elurApp.js" && tmpBundle.canRead()) {

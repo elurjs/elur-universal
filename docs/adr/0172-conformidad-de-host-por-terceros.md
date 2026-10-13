@@ -139,8 +139,10 @@ Técnico, dentro del repo:
   `native/layout` (como CESM) es el siguiente paso de mayor impacto.
 - **Harness de plataforma Linux** (AT-SPI + captura bajo Xvfb) para el
   carril T6; hoy solo Android tiene `tck-platform.mjs`.
-- **Android on-device** con ABI 11 y los checks nuevos (eco hostil por
-  JNI, identidad, ack): compilado y con tests JVM, sin corrida en device.
+- **Android on-device** — cerrado 2026-10-13 (Xiaomi): sesión 35/35,
+  módulos 18/18 vía `cli/tck-android.sh` (adb push + logcat). Primer
+  intento certificó un APK residual — el paquete del build es
+  `com.elur.mareas.dev`.
 - **Curvas de easing con nombre**: web usa las CSS exactas; Android,
   Linux y el runner JS aproximan con tres familias distintas (ADR-0169).
 
