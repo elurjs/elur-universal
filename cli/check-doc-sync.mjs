@@ -48,6 +48,10 @@ const CONTRACT_META = [
 ];
 
 const A = data.android;
+const H = data.hostAbi;
+const W = data.wireOps;
+/** Celda de tabla markdown: `|` literal escapado (md2docx lo respeta). */
+const cell = (t) => String(t).replace(/\|/g, "\\|");
 const BLOCKS = {
     /** Tabla de contratos 5 columnas (v5-src part1 §3). */
     contracts: () => CONTRACT_META.map(([label, key, file, adr]) =>
@@ -73,6 +77,28 @@ const BLOCKS = {
     /** Vocabulario de eventos vigente. */
     "events-vocab": () =>
         `v${V.EVENT_CONTRACT_VERSION} · ${C.universalEvents} eventos universales`,
+    /** Apéndice I.1 — JS → host (hostAbi.ts HOST_CALLS). */
+    "host-abi-calls": () => ["| Miembro | Firma | Capacidad | ADR | Contrato |",
+        "| --- | --- | --- | --- | --- |",
+        ...H.calls.map((c) => `| \`${c.name}\` | \`${cell(c.sig)}\` | ${c.cap || "requerido"} | ${c.adr} | ${cell(c.doc)} |`),
+    ].join("\n"),
+    /** Apéndice I.2 — host → JS (HOST_CHANNELS). */
+    "host-abi-channels": () => ["| Canal | Payload | Cuándo | ADR |",
+        "| --- | --- | --- | --- |",
+        ...H.channels.map((c) => `| \`${c.name}\` | ${cell(c.payload)} | ${cell(c.when)} | ${c.adr} |`),
+    ].join("\n"),
+    /** Apéndice I.3 — globals del bundle que el host invoca. */
+    "host-abi-globals": () => ["| Global | Firma | Contrato |", "| --- | --- | --- |",
+        ...H.globals.map((g) => `| \`${g.name}\` | \`${cell(g.sig)}\` | ${cell(g.doc)} |`),
+    ].join("\n"),
+    /** Apéndice I.4 — obligaciones de orden y entorno. */
+    "host-abi-obligations": () =>
+        H.obligations.map((o, i) => `${i + 1}. ${o}`).join("\n"),
+    /** Apéndice E.2 — catálogo de ops con payload (WIRE_OPS). */
+    "wire-ops": () => ["| Opcode | Op | Payload (tras el opcode) | Scope | ADR |",
+        "| --- | --- | --- | --- | --- |",
+        ...W.map((o) => `| ${o.code} | \`${o.name}\` | ${o.payload.join(" · ")} | ${o.scope} | ${o.adr} |`),
+    ].join("\n"),
 };
 
 // ── escaneo de bloques ────────────────────────────────────────────────

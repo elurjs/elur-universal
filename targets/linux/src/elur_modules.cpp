@@ -134,23 +134,44 @@ struct P {
       if (c == '\\' && s < e) {
         char x = *s++;
         if (x == 'u' && e - s >= 4) {
-          // \uXXXX — suficiente para claves/args de módulos
           unsigned cp =
               (unsigned)strtoul(std::string(s, 4).c_str(), nullptr, 16);
           s += 4;
+          // Par surrogate escapado (\uD83C\uDFA8) → un code point astral
+          // en 4 bytes; codificar cada mitad por separado daría CESU-8,
+          // que no es UTF-8 válido.
+          if (cp >= 0xD800 && cp < 0xDC00 && e - s >= 6 && s[0] == '\\' &&
+              s[1] == 'u') {
+            unsigned lo =
+                (unsigned)strtoul(std::string(s + 2, 4).c_str(), nullptr, 16);
+            if (lo >= 0xDC00 && lo < 0xE000) {
+              cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+              s += 6;
+            }
+          }
           if (cp < 0x80)
             out += (char)cp;
           else if (cp < 0x800) {
             out += (char)(0xC0 | (cp >> 6));
             out += (char)(0x80 | (cp & 63));
-          } else {
+          } else if (cp < 0x10000) {
             out += (char)(0xE0 | (cp >> 12));
+            out += (char)(0x80 | ((cp >> 6) & 63));
+            out += (char)(0x80 | (cp & 63));
+          } else {
+            out += (char)(0xF0 | (cp >> 18));
+            out += (char)(0x80 | ((cp >> 12) & 63));
             out += (char)(0x80 | ((cp >> 6) & 63));
             out += (char)(0x80 | (cp & 63));
           }
           continue;
         }
-        out += x == 'n' ? '\n' : x == 't' ? '\t' : x == 'r' ? '\r' : x;
+        out += x == 'n'   ? '\n'
+               : x == 't' ? '\t'
+               : x == 'r' ? '\r'
+               : x == 'b' ? '\b'
+               : x == 'f' ? '\f'
+                          : x;
       } else
         out += c;
     }
@@ -172,15 +193,44 @@ bool jsonParse(const std::string &s, Json &out) {
   return ok;
 }
 
+// RFC 8259 §7: `"`, `\` y todo control < 0x20 se escapan — un control
+// crudo invalida el JSON entero (el backend JS descarta la reply).
+// Bytes ≥ 0x80 pasan tal cual (UTF-8).
 std::string jsonEscape(const std::string &s) {
   std::string o;
-  for (char c : s) {
-    if (c == '"' || c == '\\')
-      o += '\\', o += c;
-    else if (c == '\n')
+  o.reserve(s.size());
+  for (char ch : s) {
+    unsigned char c = (unsigned char)ch;
+    switch (c) {
+    case '"':
+      o += "\\\"";
+      break;
+    case '\\':
+      o += "\\\\";
+      break;
+    case '\b':
+      o += "\\b";
+      break;
+    case '\f':
+      o += "\\f";
+      break;
+    case '\n':
       o += "\\n";
-    else
-      o += c;
+      break;
+    case '\r':
+      o += "\\r";
+      break;
+    case '\t':
+      o += "\\t";
+      break;
+    default:
+      if (c < 0x20) {
+        char b[8];
+        snprintf(b, sizeof(b), "\\u%04x", c);
+        o += b;
+      } else
+        o += ch;
+    }
   }
   return o;
 }

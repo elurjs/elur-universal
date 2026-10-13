@@ -37,6 +37,8 @@ const { STATE_SNAPSHOT_VERSION, STATE_SNAPSHOT_MIN_VERSION } =
 const { NATIVE_ABI_VERSION } = await import("../src/native/manifest.ts");
 const { BRIDGE_ABI_VERSION } = await import("../src/backends/native/index.ts");
 const { EVENT_DEFAULT_CLASS } = await import("../src/ir/events.ts");
+const { HOST_CALLS, HOST_CHANNELS, JS_GLOBALS, HOST_OBLIGATIONS } =
+    await import("../src/backends/native/hostAbi.ts");
 
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 
@@ -87,6 +89,21 @@ for (const cap of [PROPS_CAPABILITY, EVENTS_CAPABILITY]) {
 }
 for (const s of manifest.structural ?? []) byClass[s.class]++;
 const structCount = (manifest.structural ?? []).length;
+
+/** Payload wire legible de un campo de WIRE_OPS (Apéndice E.2). */
+const wireField = (f) => {
+    switch (f.k) {
+        case "num": case "str": return `${f.t} ${f.n}`;
+        case "entries": return `entries ${f.n}${f.sem ? " (tag 3 = bool)" : ""}`;
+        case "enum8": return `u8 ${f.n} (1 = ${f.on})`;
+        case "bool8": return `u8 ${f.n} (0/1)`;
+        case "json": return `str32 json ${f.n}`;
+        case "optStr32": return `u8 + str32? ${f.n}`;
+        case "transition": return "transition (u8 kind; custom + str32 json)";
+        case "navState": return "navState (u16 depth · u8 navV · u8 n · str16[n])";
+        default: return f.n ?? f.k;
+    }
+};
 
 // Corpus.
 const wireCorpus = JSON.parse(readFileSync(
@@ -142,6 +159,14 @@ const data = {
         layoutCorpusCases: layoutCases, layoutCorpusWebCases: layoutWebCases,
         adrs: { min: Math.min(...adrIds), max: Math.max(...adrIds), count: adrIds.length },
     },
+    hostAbi: {
+        calls: HOST_CALLS, channels: HOST_CHANNELS,
+        globals: JS_GLOBALS, obligations: HOST_OBLIGATIONS,
+    },
+    wireOps: WIRE_OPS.map((o) => ({
+        code: o.code, name: o.name, payload: o.fields.map(wireField),
+        scope: o.scope, adr: o.adr,
+    })),
     divergences: {
         total: geoCount + capCount + structCount,
         geo: geoCount, capability: capCount, structural: structCount,

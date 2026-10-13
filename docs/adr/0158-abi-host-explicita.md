@@ -1,7 +1,9 @@
 # ADR-0158 — ABI de host explícita: `BRIDGE_ABI_VERSION`, contrato de hilos y plataforma declarada
 
-Estado: implementado (constante + reporte en handshake) — la spec
-normativa completa vive en `docs/propuestas/targets-nativos-nuevos.md` §2.
+Estado: implementado (constante + reporte en handshake). Desde
+ADR-0172 la superficie normativa es `src/backends/native/hostAbi.ts`
+(Apéndice I generado) y el host declara `bridgeAbi`; la propuesta
+`docs/propuestas/targets-nativos-nuevos.md` §2 queda como antecedente.
 
 ## Contexto
 
@@ -24,7 +26,7 @@ equivocado) fallaba en el primer flush o peor — silencioso.
    §"Contrato de hilos". Los métodos opcionales ya se detectan por
    caps — la versión cubre **cambios de significado**, no de presencia.
 2. **`platform` declarada por el host** — mismo patrón que `engine`
-   (ADR-0041): el host object puede llevar `platform?: string`
+   (ADR-0044): el host object puede llevar `platform?: string`
    ("android"|"ios"|"linux"|"windows"|"desktop") y el fallback de
    `Platform.OS` sin define la consume; ausente → "android" (legacy).
    En bundle el define `__ELUR_PLATFORM__` gana siempre.

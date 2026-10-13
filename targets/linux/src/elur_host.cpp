@@ -93,11 +93,13 @@ void callHandlerStr(const char *name, const char *value) {
 
 // flushOps(frame, ops) — carril preferido: el array llega como JSValue
 // vivo del MISMO contexto, cero serialización (en Android exigía
-// JNI+codec). Se envuelve como {ops} para applyFrame.
+// JNI+codec). Se envuelve como {frame, ops} para applyFrame — el
+// `frame` es el commitId que vuelve en __elur_commit_ack.
 JSValue jsFlushOps(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
   if (argc < 2 || !JS_IsArray(argv[1]))
     return JS_UNDEFINED;
   JSValue wrap = JS_NewObject(ctx);
+  JS_SetPropertyStr(ctx, wrap, "frame", JS_DupValue(ctx, argv[0]));
   JS_SetPropertyStr(ctx, wrap, "ops", JS_DupValue(ctx, argv[1]));
   g_app.applyFrame(ctx, wrap);
   JS_FreeValue(ctx, wrap);
@@ -289,10 +291,11 @@ void installGlobals() {
   JS_SetPropertyStr(
       g_ctx, bridge, "cancelCommand",
       JS_NewCFunction(g_ctx, jsCancelCommand, "cancelCommand", 1));
-  // ADR-0041/0158: el host declara motor y plataforma — el runtime
-  // no los infiere.
+  // ADR-0044/0158/0172: el host declara motor, plataforma y la versión
+  // de superficie que implementa — el runtime no los infiere.
   JS_SetPropertyStr(g_ctx, bridge, "engine", JS_NewString(g_ctx, "quickjs-ng"));
   JS_SetPropertyStr(g_ctx, bridge, "platform", JS_NewString(g_ctx, "linux"));
+  JS_SetPropertyStr(g_ctx, bridge, "bridgeAbi", JS_NewInt32(g_ctx, 1));
   JS_SetPropertyStr(g_ctx, global, "ElurBridge", bridge);
 
   JS_FreeValue(g_ctx, global);

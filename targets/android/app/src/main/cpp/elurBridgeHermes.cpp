@@ -688,9 +688,13 @@ static void register_host_objects(jsi::Runtime &rt) {
                              rt,
                              jsi::PropNameID::forAscii(rt, "uiWorkletReset"), 0,
                              js_elur_ui_worklet_reset));
-  // ADR-0041: el host declara el motor — el runtime JS no lo infiere.
+  // ADR-0044/0172: el host declara motor, plataforma y la versión de
+  // superficie que implementa — el runtime JS no los infiere.
   elurBridge.setProperty(rt, "engine",
                          jsi::String::createFromAscii(rt, "hermes"));
+  elurBridge.setProperty(rt, "platform",
+                         jsi::String::createFromAscii(rt, "android"));
+  elurBridge.setProperty(rt, "bridgeAbi", 1);
   rt.global().setProperty(rt, "ElurBridge", elurBridge);
   rt.global().setProperty(rt, "setImmediate",
                           jsi::Function::createFromHostFunction(

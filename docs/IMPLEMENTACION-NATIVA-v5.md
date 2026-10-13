@@ -477,6 +477,27 @@ eventos/orden:
   (adb/uiautomator/dumpsys); el lifecycle U21 exige
   force-stop+relaunch interactivo — ambos quedan como carriles
   Android-only declarados.
+- **Auditoría contra el estándar de conformidad** (ADR-0172,
+  2026-10-12). El 29/29 de sesión de arriba no certificaba al host
+  (el carril pasa igual sin `ElurBridge`) y el 15/15 de módulos corrió
+  sobre un `elurTckModules.js` del 2026-10-03 (IR 9 / ABI 10) sin que
+  nada lo detectara. Con `run-tck --host` (bundles regenerados + gate
+  de versiones + reporte JSON) y los checks nuevos, el host da sesión
+  **35/35** (29 + carril de host: identidad, frame real, timers, ack)
+  y módulos **17/17** (+ eco hostil y cero payloads inválidos). Antes
+  de corregirlo los checks nuevos fallaron con tres bugs reales:
+  - `jsonEscape` no escapaba controles (`\t`, `\r`, U+0001) → reply
+    JSON inválida que el backend descartaba en silencio (invoke
+    colgado); el parser ignoraba `\b`/`\f` y codificaba cada mitad de
+    un par surrogate escapado por separado (CESU-8); el eco del módulo
+    de contrato truncaba en NUL (`c_str()`);
+  - `jsFlushOps` envolvía `{ops}` sin `frame` → `__elur_commit_ack`
+    salía siempre con 0: `ackSeen` nunca activo, latencia send→ack
+    sin muestras y `pendingAcks` creciendo como si el host estuviera
+    bloqueado;
+  - el host no declaraba `bridgeAbi` (Android tampoco `platform`).
+  El backend ahora loguea y cuenta (`hostProtocolErrors`) los payloads
+  inválidos de canales reservados en vez de tragarlos.
 
 **Pendiente declarado** (actualizado): `action` a11y
 (`semantics.actions` — GTK4 no expone acciones AT-SPI custom por

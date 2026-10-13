@@ -1,8 +1,9 @@
 // @vitest-environment node
 // F02: batching por frame — las ops no viajan por microtask; el commit
 // ocurre en la frontera de frame (__elur_frame), un flush por frame.
-import { describe, it, expect, afterEach } from "vitest";
-import { createEmbeddedHost } from "../../src/backends/native";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { createEmbeddedHost, BRIDGE_ABI_VERSION } from "../../src/backends/native";
+import { HOST_CALLS } from "../../src/backends/native/hostAbi";
 import { signal } from "@elurjs/core/signals";
 import { worklet, animate } from "../../src/animations";
 import type { DisplayOp } from "../../src/transport/format";
@@ -314,19 +315,11 @@ describe("R2.4/R2.5 — outbound: latest-wins continuo + cota + métricas", () =
 
 describe("R3.4 — contrato de APIs del runtime embebido", () => {
     it("el host solo consulta la superficie declarada de ElurBridge", () => {
-        // Inventario (header de backends/native/index.ts): el bundle solo
-        // puede leer estos nombres del host object. Un acceso fuera del
-        // contrato (typo, API nueva sin declarar) lanza — el runtime no
+        // El bundle solo puede leer del host object los miembros de la
+        // tabla normativa (hostAbi.ts, ADR-0172). Un acceso fuera del
+        // contrato (typo, API nueva sin tabular) lanza — el runtime no
         // depende de APIs extra del host.
-        // ADR-0041: `engine` es la declaración de identidad del host —
-        // parte del contrato declarado desde V15.
-        // ADR-0054: `supportsNativeList` declara la cap "native-list".
-        // ADR-0087: `uiWorklet*` es el canal lateral del contexto UI.
-        // ADR-0123: `supportsSkia` declara la cap "skia" (canvas raster).
-        // ADR-0133/0134/0132: openUrl, timers del host, esquema del SO.
-        const declared = new Set(["flushOps", "flushBinary", "flush", "requestFrame", "engine", "supportsNativeList",
-            "supportsSkia", "setTimer", "clearTimer", "openUrl", "colorScheme",
-            "uiWorkletStart", "uiWorkletCancel", "uiWorkletSyncSignal", "uiWorkletReset"]);
+        const declared = new Set(HOST_CALLS.map((c) => c.name));
         const inner = makeBridge();
         const strict = new Proxy(inner, {
             get(t, p) {
@@ -531,5 +524,37 @@ describe("V13 — sesión embebida: init/active/suspended/closing/closed", () =>
         expect(host.state()).toBe("active");
         host.dispatchEvent("__elur_close");
         expect(host.state()).toBe("closed");
+    });
+});
+
+describe("ADR-0172 — identidad y protocolo del host", () => {
+    it("bridgeAbi declarado ≠ BRIDGE_ABI_VERSION → createEmbeddedHost lanza", () => {
+        const b = makeBridge() as BridgeMock & { bridgeAbi?: number };
+        b.bridgeAbi = BRIDGE_ABI_VERSION + 1;
+        expect(() => createEmbeddedHost({})).toThrow(/bridgeAbi/);
+        expect((globalThis as Record<string, unknown>).__elurCallHandler).toBeUndefined();
+    });
+
+    it("bridgeAbi vigente o ausente arranca y versions() lo publica", () => {
+        const b = makeBridge() as BridgeMock & { bridgeAbi?: number };
+        expect(createEmbeddedHost({}).versions().hostBridgeAbi).toBeNull();
+        b.bridgeAbi = BRIDGE_ABI_VERSION;
+        expect(createEmbeddedHost({}).versions().hostBridgeAbi).toBe(BRIDGE_ABI_VERSION);
+    });
+
+    it("payload JSON inválido en canal reservado: se cuenta y se loguea, no se traga", () => {
+        makeBridge();
+        const host = createEmbeddedHost({});
+        const err = vi.spyOn(console, "error").mockImplementation(() => {});
+        const call = (globalThis as {
+            __elurCallHandlerWithString?: (n: string, v: string) => void;
+        }).__elurCallHandlerWithString!;
+        call("__elur_module_result", "{\"callId\":1,\"ok\":true,\"data\":\"a\tb\"}");
+        call("__elur_module_event", "no-json");
+        call("__elur_module_result", "{\"callId\":2,\"ok\":true,\"data\":{}}");
+        expect(host.metrics().hostProtocolErrors).toBe(2);
+        expect(err).toHaveBeenCalledTimes(2);
+        expect(String(err.mock.calls[0][0])).toContain("__elur_module_result");
+        err.mockRestore();
     });
 });

@@ -752,3 +752,45 @@ sigue abierto:
   realmente aplicado (antes `2px` inválido lo descartaba) →
   `aspect-ratio-from-width` **convergió** y salió del manifiesto
   (28 divergencias: 6 normativas, 22 aproximación).
+
+## 12. Estándar de conformidad por terceros (revisión externa, 2026-10-12)
+
+*«El TCK no lo ha pasado ningún tercero. Una suite de conformidad
+demuestra que la spec es implementable cuando alguien distinto del
+autor escribe un host y la pasa. Hasta entonces es una buena suite de
+regresión.»* Adoptado como estándar propio (ADR-0172).
+
+- [x] **ABI de host como dato normativo**: `src/backends/native/hostAbi.ts`
+  → Apéndice I del documento generado; `test-host-abi.test.ts` la ata a
+  `NativeBridge`, a los globals y a los canales de Android y Linux.
+- [x] **TCK que certifica al host**: carril de host en la sesión
+  (identidad, frame real, timers, ack), eco hostil y cero payloads
+  inválidos en módulos; `run-tck --host` con bundles regenerados, gate de
+  versiones y reporte JSON; carriles TCK en CI (qjs, hermes, host Linux
+  bajo xvfb con el reporte como artefacto).
+- [x] **`ElurBridge.bridgeAbi`** declarado por Android y Linux con
+  fail-loud en `createEmbeddedHost`.
+- [ ] **Un tercero real** implementa un host desde el documento y
+  publica su reporte `run-tck`. Nada en el repo lo sustituye.
+- [ ] **Licencia** — no hay `LICENSE`: sin ella nadie puede implementar
+  ni usar la spec legalmente. Decisión del autor.
+- [ ] **Repositorio público** (hoy privado) y **fuente del documento
+  bajo control de versiones** (`../v5-src/` vive fuera de git; CI no
+  puede correr `check:doc-sync` sobre el documento).
+- [ ] **Gobernanza**: proceso de RFC para cambios de contrato, política
+  de versiones publicada, registro de reportes de conformidad.
+- [ ] **Publicación y firma**: npm `@elurjs/*` (hoy `private: true`,
+  exports a `.ts`), AAR en Maven, provenance; **device farm** para T6.
+- [ ] **Mapeo estilo→Yoga en `native/layout`**: hoy triplicado
+  (`elurYoga.cpp`, `elur_yoga.cpp`, `native/layout-oracle`) — el
+  oráculo valida su propia copia, no la de los hosts; un tercero
+  escribiría la cuarta.
+- [ ] **Harness de plataforma Linux** (AT-SPI + captura bajo Xvfb) —
+  hoy T6 solo tiene harness Android.
+- [ ] **Android on-device** con DL ABI 11 y los checks de ADR-0172 (eco
+  hostil por JNI, identidad, ack) — compilado y con tests JVM, sin
+  corrida en device.
+- [ ] **Easings con nombre normativos** (`ease*` = curvas CSS
+  cubic-bezier) en Android, Linux y el runner JS — hoy tres familias
+  de aproximación distintas (ADR-0169).
+

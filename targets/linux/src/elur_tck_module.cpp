@@ -45,7 +45,8 @@ public:
     const elur::modules::Json *v;
 
     if (command == "echo") {
-      const char *msg = (v = args.get("msg")) ? v->str.c_str() : "";
+      // std::string, no c_str(): el payload puede llevar NUL embebido.
+      std::string msg = (v = args.get("msg")) ? v->str : std::string();
       reply(true, "{\"pong\":" + elur::modules::jsonQuote(msg) + "}");
       return;
     }

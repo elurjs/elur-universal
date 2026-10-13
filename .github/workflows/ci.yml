@@ -66,6 +66,11 @@ jobs:
       - name: Parity + stress tests
         run: QJS_BIN=/tmp/quickjs-ng/build/qjs bun cli/run-parity.mjs --engine qjs --no-gen
 
+      # ADR-0172: TCK de sesión en el motor (sin host — certifica sesión
+      # JS + motor; el carril de host corre en el job linux).
+      - name: TCK sesión (QuickJS-ng)
+        run: QJS_BIN=/tmp/quickjs-ng/build/qjs bun cli/run-tck.mjs --engine qjs
+
       # V16: el harness debe rechazar fixtures negativos — si el lane de
       # negativos sale verde, la suite de paridad no puede certificar.
       - name: Harness self-check — fixtures negativos deben FALLAR
@@ -108,6 +113,12 @@ jobs:
           HERMES_BIN=/tmp/hermes/build/bin/hermes
           HERMESC_BIN=/tmp/hermes/build/bin/hermesc
           bun cli/run-parity.mjs --engine hermes --no-gen
+
+      - name: TCK sesión (Hermes HBC 99)
+        run: >
+          HERMES_BIN=/tmp/hermes/build/bin/hermes
+          HERMESC_BIN=/tmp/hermes/build/bin/hermesc
+          bun cli/run-tck.mjs --engine hermes
 
       # V16: el rechazo async de Hermes sale 0 — el marcador PARITY-END
       # es lo que lo caza; este paso certifica que el contrato funciona.
@@ -287,3 +298,21 @@ jobs:
           big=$(grep -E "^\[rect\] id=4 " /tmp/linux-fs.out | tail -1)
           echo "base: $base | scale2: $big"
           test "$base" != "$big"
+
+      # ADR-0172: el TCK sobre el host real — sesión + carril de host
+      # (identidad, frame, timers, ack) y registry de módulos (eco
+      # hostil, cero payloads inválidos). Gate de versiones contra src/
+      # y reporte JSON como artefacto de conformidad.
+      - name: TCK sobre el host Linux (xvfb)
+        run: >
+          bun cli/run-tck.mjs
+          --host "xvfb-run -a targets/linux/build/elur-linux --dir {dir} --app {name}"
+          --report /tmp/tck-linux.json
+
+      - name: Reporte de conformidad Linux
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tck-linux
+          path: /tmp/tck-linux.json
+          if-no-files-found: ignore

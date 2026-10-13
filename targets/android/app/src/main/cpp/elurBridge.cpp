@@ -736,9 +736,13 @@ static bool setup_runtime(JNIEnv *env, jobject renderer) {
   JS_SetPropertyStr(
       g_ctx, elurBridge, "uiWorkletReset",
       JS_NewCFunction(g_ctx, js_elur_ui_worklet_reset, "uiWorkletReset", 0));
-  // ADR-0041: el host declara el motor — el runtime JS no lo infiere.
+  // ADR-0044/0172: el host declara motor, plataforma y la versión de
+  // superficie que implementa — el runtime JS no los infiere.
   JS_SetPropertyStr(g_ctx, elurBridge, "engine",
                     JS_NewString(g_ctx, "quickjs-ng"));
+  JS_SetPropertyStr(g_ctx, elurBridge, "platform",
+                    JS_NewString(g_ctx, "android"));
+  JS_SetPropertyStr(g_ctx, elurBridge, "bridgeAbi", JS_NewInt32(g_ctx, 1));
   JS_SetPropertyStr(g_ctx, global_obj, "ElurBridge", elurBridge);
 
   // CESM (ADR-0055): ElurSharedMemory.attach disponible; el gate deniega

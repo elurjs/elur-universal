@@ -112,7 +112,7 @@ interface NativeBridge {
     uiWorkletReset?(): void;
     /**
      * Identidad del motor DECLARADA por el host al registrar el bridge
-     * (ADR-0041): "quickjs-ng" | "hermes" | … El runtime nunca la
+     * (ADR-0044): "quickjs-ng" | "hermes" | … El runtime nunca la
      * infiere del global (la heurística HermesInternal informaba
      * "quickjs" bajo cualquier engine sin el global — p.ej. Bun/JSC).
      */
@@ -124,21 +124,24 @@ interface NativeBridge {
      * define gana siempre. Ausente, el fallback legacy es "android".
      */
     platform?: string;
+    /** ADR-0172: versión de la superficie que el host implementa —
+     *  ≠ BRIDGE_ABI_VERSION → createEmbeddedHost lanza (fail-loud). */
+    bridgeAbi?: number;
 }
 
 declare const ElurBridge: NativeBridge;
 
 /** Versión de la superficie del host object `ElurBridge` (ADR-0158):
- *  el conjunto de métodos + firmas + semántica de hilos. Distinta de
- *  los contratos de datos que viajan sobre ella (IR, DL ABI, eventos):
- *  el host la declara y el JS la reporta en el handshake — un host que
- *  implementa la superficie de otra versión falla en voz alta, no en
- *  el primer flush. */
+ *  el conjunto de métodos + firmas + semántica de hilos, tabulado en
+ *  hostAbi.ts (Apéndice I). Distinta de los contratos de datos que
+ *  viajan sobre ella (IR, DL ABI, eventos): el host la declara en
+ *  `ElurBridge.bridgeAbi` y createEmbeddedHost la compara — un host de
+ *  otra versión falla en voz alta, no en el primer flush (ADR-0172). */
 export const BRIDGE_ABI_VERSION = 1;
 
 /**
  * Capacidades del host object declaradas por presencia de método —
- * nunca asumidas (ADR-0041). Un host sin flushBinary solo tiene el
+ * nunca asumidas (ADR-0044). Un host sin flushBinary solo tiene el
  * carril JSON; sin requestFrame el batching cae al microtask.
  */
 export interface HostCapabilities {
@@ -155,7 +158,7 @@ export interface HostCapabilities {
 }
 
 /**
- * Descriptor explícito del runtime embebido (ADR-0041): lo que el
+ * Descriptor explícito del runtime embebido (ADR-0044): lo que el
  * host dice ser y lo que expone. `engine` viene del bridge (o del
  * opts del composition root); las caps se leen del bridge real.
  */
@@ -163,8 +166,10 @@ export interface RuntimeDescriptor {
     ir: number;
     dlAbi: number;
     nav: number;
-    /** ADR-0158 — versión de la ABI de host ElurBridge. */
+    /** ADR-0158 — versión de la ABI de host ElurBridge del bundle. */
     bridgeAbi: number;
+    /** ADR-0172 — la que declara el host (`null` = no declara). */
+    hostBridgeAbi: number | null;
     engine: string;
     caps: HostCapabilities;
 }
@@ -224,6 +229,10 @@ export interface EmbeddedHost {
         droppedAfterClose: number;
         /** U09: desbordes de la cota dura — sesión pasó a closing. */
         overflowFailed: number;
+        /** Payloads JSON inválidos en canales reservados del host
+         *  (`__elur_module_*`, `__elur_uiwk`) — bug del host: se
+         *  descartan con console.error; el TCK exige 0. */
+        hostProtocolErrors: number;
         /** Ops que sí viajaron al host (post-coalesce). */
         opsSent: number;
         /** Bytes serializados en JS (carriles json/binario; flushOps
@@ -250,7 +259,7 @@ export interface EmbeddedHost {
      * nativo lo consulta en diagnóstico (un mismatch de ABI ya falla
      * ruidoso en el decoder; esto lo hace VISIBLE antes del fallo).
      * `engine` lo declara el host (bridge.engine o opts) — "unknown"
-     * cuando ninguno lo declara (ADR-0041).
+     * cuando ninguno lo declara (ADR-0044).
      */
     versions: () => RuntimeDescriptor;
     /**
@@ -345,6 +354,16 @@ export function createEmbeddedHost(
         gauges?: () => Record<string, number>;
     },
 ): EmbeddedHost {
+    // ADR-0172: superficie declarada por el host ≠ la del bundle →
+    // fail-loud antes de registrar nada. Ausente = host previo a la
+    // declaración (se acepta; el TCK de sesión la exige).
+    const declaredAbi = typeof ElurBridge !== "undefined"
+        ? ElurBridge.bridgeAbi : undefined;
+    if (typeof declaredAbi === "number" && declaredAbi !== BRIDGE_ABI_VERSION) {
+        throw new Error(
+            `[elur] ElurBridge.bridgeAbi=${declaredAbi} ≠ BRIDGE_ABI_VERSION ` +
+            `${BRIDGE_ABI_VERSION} del bundle — host y bundle de superficies distintas`);
+    }
     let pending: DisplayOp[] = [];
     let frame = 0;
     let flushScheduled = false;
@@ -413,7 +432,21 @@ export function createEmbeddedHost(
     let deferredByAck = 0;                         // frames diferidos por stall
     let droppedAfterClose = 0;                     // trabajo tardío tras close
     let overflowFailed = 0;                        // desbordes HARD_PENDING → closing
+    let hostProtocolErrors = 0;                    // JSON inválido en canal reservado
     let sessionState: SessionState = "init";
+
+    /** Payload JSON de un canal reservado. Inválido = bug del host: no
+     *  hay a quién entregarlo, pero nunca se descarta en silencio. */
+    const parseHostJson = (name: string, payload: unknown): unknown => {
+        try {
+            return JSON.parse(String(payload));
+        } catch {
+            hostProtocolErrors++;
+            console.error(
+                `[elur] ${name}: payload JSON inválido del host — descartado`);
+            return undefined;
+        }
+    };
 
     // R4.1 — instrumentación: contadores de tiempo/trabajo + ring de
     // eventos de sesión. Nada por frame a logcat: el snapshot sale cada
@@ -603,34 +636,27 @@ export function createEmbeddedHost(
             // ADR-0043/0051: respuestas y eventos de módulos nativos —
             // nombres reservados, nunca alcanzan `handlers` de la app.
             if (handlerName === "__elur_module_result") {
-                try {
-                    const r = JSON.parse(String(payload)) as {
-                        callId?: number; ok?: boolean; data?: unknown; error?: unknown;
-                    };
-                    if (typeof r.callId === "number") {
-                        modules.dispatchResult(
-                            r.callId,
-                            r.ok === true,
-                            r.ok === true ? r.data : r.error,
-                        );
-                    }
-                } catch { /* payload corrupto — ignorado */ }
+                const r = parseHostJson(handlerName, payload) as {
+                    callId?: number; ok?: boolean; data?: unknown; error?: unknown;
+                } | undefined;
+                if (r && typeof r.callId === "number") {
+                    modules.dispatchResult(
+                        r.callId,
+                        r.ok === true,
+                        r.ok === true ? r.data : r.error,
+                    );
+                }
                 return;
             }
             if (handlerName === "__elur_module_event") {
-                // try estrecho: solo el parse se traga — una violación
-                // de marcador/epoch dentro de dispatchEvent lanza
-                // fail-loud (ADR-0076 §11.3), nunca se descarta en
-                // silencio.
-                let e: {
+                // Solo el parse se contiene — una violación de
+                // marcador/epoch dentro de dispatchEvent lanza fail-loud
+                // (ADR-0076 §11.3).
+                const e = parseHostJson(handlerName, payload) as {
                     module?: string; event?: string;
                     sessionId?: number; data?: unknown;
-                };
-                try {
-                    e = JSON.parse(String(payload));
-                } catch {
-                    return; // payload corrupto — ignorado
-                }
+                } | undefined;
+                if (!e) return;
                 if (typeof e.module === "string" && typeof e.event === "string") {
                     modules.dispatchEvent({
                         module: e.module,
@@ -664,13 +690,12 @@ export function createEmbeddedHost(
             // ADR-0087: resultados del contexto UI (done/cancelled con
             // finals) — el guard de slot descarta ids de otras sesiones.
             if (handlerName === "__elur_uiwk") {
-                try {
-                    uiRunner?.onResult(
-                        JSON.parse(String(payload)) as Parameters<
-                            NonNullable<typeof uiRunner>["onResult"]
-                        >[0],
-                    );
-                } catch { /* payload corrupto — ignorado */ }
+                const r = parseHostJson(handlerName, payload);
+                if (r !== undefined) {
+                    uiRunner?.onResult(r as Parameters<
+                        NonNullable<typeof uiRunner>["onResult"]
+                    >[0]);
+                }
                 return;
             }
             if (handlerName === "__elur_scheme") {
@@ -795,6 +820,7 @@ export function createEmbeddedHost(
             deferredByAck,
             droppedAfterClose,
             overflowFailed,
+            hostProtocolErrors,
             opsSent,
             bytesSent,
             jsActiveMs,
@@ -816,11 +842,12 @@ export function createEmbeddedHost(
                 ir: IR_VERSION,
                 dlAbi: DL_ABI_VERSION,
                 nav: NAV_STATE_VERSION,
-                // ADR-0041: identidad declarada, nunca inferida —
+                // ADR-0044: identidad declarada, nunca inferida —
                 // "unknown" es una respuesta honesta cuando el host
                 // no declara (heurística ausente ≠ quickjs).
                 engine: opts?.engine ?? b?.engine ?? "unknown",
                 bridgeAbi: BRIDGE_ABI_VERSION,
+                hostBridgeAbi: typeof b?.bridgeAbi === "number" ? b.bridgeAbi : null,
                 caps: {
                     flushJson: typeof b?.flush === "function",
                     flushBinary: typeof b?.flushBinary === "function",
@@ -847,7 +874,7 @@ export function createEmbeddedHost(
         console.log(
             `[elur] runtime: ir=${v.ir} dlAbi=${v.dlAbi} nav=${v.nav} ` +
             `bridgeAbi=${v.bridgeAbi} engine=${v.engine} ` +
-            `caps=${caps || "none"}`,
+            `caps=${caps || "none"} hostBridgeAbi=${v.hostBridgeAbi ?? "none"}`,
         );
     }
 

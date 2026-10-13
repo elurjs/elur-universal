@@ -4,7 +4,17 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-08 (host Linux GTK4 — `update-semantics`
+Última actualización: 2026-10-12 (conformidad de host por terceros —
+ADR-0172): la superficie `ElurBridge` es un dato normativo
+(`hostAbi.ts` → Apéndice I generado, test de deriva contra backend y
+hosts); el host declara `bridgeAbi` (fail-loud); el TCK certifica al
+host — sesión con carril de host (identidad, frame, timers, ack) y
+módulos con eco hostil y cero payloads inválidos; `run-tck --host` con
+gate de versiones y reporte JSON; carriles TCK en CI. Linux: sesión
+35/35, módulos 17/17 tras corregir JSON de replies, parser de
+surrogates y `__elur_commit_ack` con frame 0. El estándar (un tercero
+pasa el TCK) sigue abierto — PENDIENTES §12.
+Anterior: 2026-10-08 (host Linux GTK4 — `update-semantics`
 materializa a11y real (ADR-0171): vocabulario completo por instancia
 GtkAccessible — `accessible-role` + update/reset de estados/props,
 `accessible=false`→ROLE_NONE (STATE_HIDDEN no excluye del árbol AT-SPI),

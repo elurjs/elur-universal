@@ -1,9 +1,12 @@
-// Carril TCK-módulos — spec §18, ADR-0095 · NATIVE_ABI_VERSION 5.
+// Carril TCK-módulos — spec §18, ADR-0095 (NATIVE_ABI_VERSION vigente).
 // El contrato ejecutable que certifica un host como *module-capable*
 // (§17 regla D-I): la misma lista de checks corre contra cualquier
-// ModuleRuntime — el host embebido real (ElurBridge + ModuleRegistry +
-// ElurTckModule.kt) o el runtime web local (createWebModuleRuntime +
-// createTckModuleImpl). DOM-free.
+// ModuleRuntime — el host embebido real (ElurBridge + registry del host
+// + impl de `elur.tck`: ElurTckModule.kt en Android,
+// elur_tck_module.cpp en Linux) o el runtime web local
+// (createWebModuleRuntime + createTckModuleImpl). Es el carril que
+// certifica al HOST: sin un registry conforme no pasa del negotiate.
+// DOM-free.
 //
 // Piezas:
 //   tckModuleDef          — def canónico "elur.tck": ejercita todas las
@@ -187,6 +190,23 @@ function errCode(e: unknown): string {
     return typeof c === "string" ? c : "?";
 }
 
+/** Rechaza con `{code:"timeout"}` si `p` no resuelve en `ms` — solo
+ *  donde el runtime tenga timers (sin ellos devuelve `p` tal cual). */
+function withDeadline<T>(p: Promise<T>, ms: number): Promise<T> {
+    const g = globalThis as {
+        setTimeout?: (f: () => void, ms: number) => unknown;
+        clearTimeout?: (t: unknown) => void;
+    };
+    if (typeof g.setTimeout !== "function") return p;
+    return new Promise<T>((resolve, reject) => {
+        const t = g.setTimeout!(() => reject({ code: "timeout" }), ms);
+        p.then(
+            (v) => { g.clearTimeout?.(t); resolve(v); },
+            (e) => { g.clearTimeout?.(t); reject(e); },
+        );
+    });
+}
+
 /**
  * Corre el checklist de conformidad §18 contra el runtime dado.
  * Requiere que el host bajo prueba tenga `elur.tck` registrado
@@ -246,6 +266,28 @@ export async function runModuleTck(rt: ModuleRuntime): Promise<TckReport> {
             }
         }
         check("codec binario: echo viajó por {$bin} marker", binWire);
+    }
+    // Fidelidad de strings a través del host, ida y vuelta por el
+    // marshaling real (JNI en Android, JSON del registry en Linux):
+    // astral, combinante, CJK, RTL, NUL embebido, controles y escapes
+    // JSON. Un host que no escapa controles en la reply emite JSON
+    // inválido — el backend lo descarta y el invoke no resuelve: el
+    // deadline lo convierte en FAIL en vez de colgar el TCK. Surrogates
+    // sueltos quedan fuera: UTF-8 no los representa.
+    const HOSTILE = "emoji \u{1F3A8} · CJK 中文テスト · e\u0301 · مرحبا · " +
+        "\"q\" \\b/ \t\r\n \u0000\u0001\u001f \u2028\u2029";
+    try {
+        const r = await withDeadline(
+            h.invoke("echo", { msg: HOSTILE }), 3000) as { pong?: unknown };
+        check(
+            "echo: string hostil intacto tras el host",
+            r?.pong === HOSTILE,
+            typeof r?.pong === "string"
+                ? `len ${r.pong.length}/${HOSTILE.length}`
+                : typeof r?.pong,
+        );
+    } catch (e) {
+        check("echo: string hostil intacto tras el host", false, errCode(e));
     }
     try {
         await h.invoke("no-existe");

@@ -1,16 +1,22 @@
 // tests/tck/entry.ts
-// TCK (U11) — corpus del contrato de sesión del host embebido. Corre:
-//   - on-device: `bun run gen:tck` + `adb push generated/elurTck.js
-//     /data/local/tmp/` + `am start -e appAsset elurTck.js
-//     -e engine quickjs|hermes` — los checks pasan por el bridge REAL
-//     (flushOps C++, JNI, JNI-UTF8→JS).
+// TCK (U11) — corpus del contrato de SESIÓN JS del host embebido. Corre:
+//   - en un host: `bun run gen:tck` + cargar generated/elurTck.js
+//     (Android `am start -e appAsset elurTck.js -e engine …`; Linux
+//     `elur-linux --app elurTck.js`) — los commits salen por el bridge
+//     del host (flushOps), que solo tiene que no romperse.
 //   - CLI: `bun run test:tck` (qjs + hermes sobre el bundle generado) —
 //     sin ElurBridge el frame source cae al microtask; la sesión se
 //     comporta igual.
+// Alcance: certifica la sesión (estado, cola, eventos, T4 del wire) y
+// el motor — pasa igual SIN host. Los eventos se inyectan por los
+// globals que el host usaría (`__elurCallHandler*`), así que el decode
+// del lado JS queda cubierto pero no el marshaling del host; eso lo
+// certifican el carril de módulos (echo hostil por el registry real) y
+// el de plataforma (harness por SO).
 // Oracle: logcat/stdout — `[tck] <nombre> PASS|FAIL` + línea TCK-END.
 // DOM-free: solo globals __elur_* que la propia sesión registra.
 
-import { createEmbeddedHost } from "../../src/backends/native";
+import { createEmbeddedHost, BRIDGE_ABI_VERSION } from "../../src/backends/native";
 import type { DisplayOp } from "../../src/transport/format";
 import { encodeDisplayList, DL_ABI_VERSION } from "../../src/transport/format";
 import { EVENT_CONTRACT_VERSION } from "../../src/events";
@@ -42,8 +48,8 @@ const host = createEmbeddedHost({
 });
 
 // Unicode: payload crudo (no-envelope) y envelope contractual con
-// astral/combinante/RTL — el camino JNI modified-UTF8 → JS no debe
-// alterar el string.
+// astral/combinante/RTL — el dispatch de la sesión no debe alterar el
+// string (el tramo host→JS lo cubre el echo hostil del carril módulos).
 const RAW = "emoji \u{1F3A8} · CJK 中文テスト · combining e\u0301 · RTL مرحبا";
 callString("t/uni", RAW);
 check("unicode payload crudo", uniGot === RAW, String(uniGot).slice(0, 24));
@@ -165,10 +171,11 @@ let hasOp24 = false;
 for (let i = 12; i < semBuf.length; i++) if (semBuf[i] === 24) { hasOp24 = true; break; }
 check("T4 opcode 24 en el stream", hasOp24);
 
-// ADR-0117: materialización real de las claves v2 — create-node +
-// update-semantics llegan al host por el wire; on-device las trazas
-// `[trace] a11y <key>=<v>` confirman que applySemantics materializó
-// (widget + nodeInfo), no solo que el op llegó.
+// ADR-0117: create-node + update-semantics de las claves v2 salen en
+// un commit hacia el bridge. El check solo afirma el commit; que el
+// host materializó (widget + árbol a11y del SO) lo verifica el harness
+// de plataforma (uiautomator en Android, AT-SPI en Linux) o la traza
+// `[trace] a11y <key>=<v>` del host.
 const c1 = host2.metrics().commits;
 host2.emit({ op: "create-node", id: 900010, type: "switch" } as DisplayOp);
 host2.emit({
@@ -181,14 +188,59 @@ host2.emit({
 frame();
 check("T4 v2 materializa on-device", host2.metrics().commits === c1 + 1);
 
+const finish = () =>
+    console.log(`[tck] TCK-END passed=${passed} failed=${failed}`);
+
+// Carril de host — solo con ElurBridge presente (en CLI no se emite):
+// identidad declarada (ADR-0044/0172) y las tres obligaciones de entrega
+// que el resto del contrato presupone. Sin estos checks un host «pasa»
+// la sesión igual que el CLI sin host, sin cumplir nada.
+const hostCarril = (hb: { engine?: unknown; platform?: unknown; bridgeAbi?: unknown }) => {
+    check("host: declara engine",
+        typeof hb.engine === "string" && hb.engine !== "", String(hb.engine));
+    check("host: declara platform",
+        typeof hb.platform === "string" && hb.platform !== "", String(hb.platform));
+    check("host: declara bridgeAbi vigente",
+        hb.bridgeAbi === BRIDGE_ABI_VERSION, String(hb.bridgeAbi));
+    const st = (g as { setTimeout?: (f: () => void, ms: number) => unknown }).setTimeout;
+    if (typeof st !== "function") {
+        check("host: setTimer → __elur_timer", false, "sin setTimer");
+        finish();
+        return;
+    }
+    // El commit sale en el frame REAL del host: aquí nadie llama frame().
+    const m0 = host2.metrics();
+    host2.emit({ op: "update-text", id: 900020, value: "host" } as DisplayOp);
+    const t0 = Date.now();
+    let timerFired = false;
+    const poll = () => {
+        timerFired = true;
+        const m = host2.metrics();
+        const committed = m.commits > m0.commits;
+        const acked = committed && m.acked >= m.commits;
+        if (acked || Date.now() - t0 > 2000) {
+            check("host: setTimer → __elur_timer", timerFired);
+            check("host: requestFrame → __elur_frame real", committed,
+                `commits ${m0.commits}→${m.commits}`);
+            check("host: __elur_commit_ack confirma el commit", acked,
+                `acked ${m.acked}/${m.commits}`);
+            finish();
+            return;
+        }
+        st(poll, 16);
+    };
+    st(poll, 16);
+};
+
 // Microtasks: orden sync→then estable en ambos motores (drenado post-eval).
 const order: number[] = [];
 order.push(1);
 Promise.resolve().then(() => {
     order.push(2);
     check("microtask post-sync", order.join(",") === "1,2");
-
-    console.log(`[tck] TCK-END passed=${passed} failed=${failed}`);
+    const hb = g.ElurBridge as Parameters<typeof hostCarril>[0] | undefined;
+    if (hb) hostCarril(hb);
+    else finish();
 });
 
 // Sans bridge el emit cayó al microtask — la verificación de commits
