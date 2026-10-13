@@ -6,7 +6,9 @@ on:
   pull_request:
 
 env:
-  QJS_VERSION: v0.16.2
+  # Mismo pin que targets/android y targets/linux (ADR-0156, BC 28) — la
+  # paridad certifica el motor que los hosts embeben, no un tag cercano.
+  QJS_COMMIT: 60984dc07cbb6b7885303b9542944b114203e918
   HERMES_REF: 260318099.0.0-stable
 
 jobs:
@@ -28,12 +30,23 @@ jobs:
       - name: Presupuesto de divergencias
         run: bun cli/check-divergences.mjs
 
-      - name: Unit tests (vitest)
-        run: bun run test
-
+      # Antes de los unit: test-core-boundary inspecciona los bundles
+      # reales (sin ellos el check de fugas DOM no tiene sobre qué correr).
       - name: Toolchain — bundles → ES5 → HBC
         run: bun run gen:all
         # gen-hbc falla si hermesc no emite HBC 99 (match exacto del runtime)
+
+      - name: Unit tests (vitest)
+        run: bun run test
+
+      # ADR-0153/0178: el documento maestro (docs/spec) y docs/*.md no
+      # pueden quedar detrás del código. --run-tests re-mide la suite: el
+      # conteo de tests deja de ser un valor copiado del último run local.
+      - name: Gate doc↔código — doc-data al día (re-mide vitest)
+        run: bun cli/gen-doc-data.mjs --check --run-tests
+
+      - name: Gate doc↔código — bloques docgen + guard de versiones
+        run: bun cli/check-doc-sync.mjs --check
 
   parity:
     name: parity QuickJS-ng
@@ -51,12 +64,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /tmp/quickjs-ng/build/qjs
-          key: qjs-${{ env.QJS_VERSION }}-${{ runner.os }}
+          key: qjs-${{ env.QJS_COMMIT }}-${{ runner.os }}
 
-      - name: Build qjs (upstream ${{ env.QJS_VERSION }})
+      - name: Build qjs (upstream @${{ env.QJS_COMMIT }})
         if: steps.cache-qjs.outputs.cache-hit != 'true'
         run: |
-          git clone --depth 1 --branch ${{ env.QJS_VERSION }} https://github.com/quickjs-ng/quickjs /tmp/quickjs-ng
+          mkdir -p /tmp/quickjs-ng
+          curl -sfL https://github.com/quickjs-ng/quickjs/archive/${{ env.QJS_COMMIT }}.tar.gz \
+            | tar xz --strip-components=1 -C /tmp/quickjs-ng
           cmake -S /tmp/quickjs-ng -B /tmp/quickjs-ng/build -DCMAKE_BUILD_TYPE=Release
           cmake --build /tmp/quickjs-ng/build --target qjs_exe -j"$(nproc)"
 
@@ -188,12 +203,16 @@ jobs:
       - name: Install deps
         run: bun install --frozen-lockfile
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
+      # El default del action instala `tools`, retirado de cmdline-tools
+      # 16 (sdkmanager falla con "Failed to find package 'tools'").
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       # Gate de drift (ADR-0102/0103): permisos, registrant, sourceSets,
       # proguard y fuentes que declara el grafo de plugins deben estar
@@ -227,13 +246,14 @@ jobs:
         run: bun install --frozen-lockfile
 
       # GTK4 4.14.x del repo ubuntu — mismo pin que el prefijo local
-      # (ver targets/linux/README.md). xvfb para el smoke headless;
-      # fonts-dejavu porque las fuentes declarativas de Mareas son
-      # DejaVu y el smoke verifica su registro.
-      - name: Deps nativos (GTK4, fontconfig, xvfb)
+      # (ver targets/linux/README.md). libsoup-3.0 = ImageService
+      # (ADR-0170). xvfb para el smoke headless; fonts-dejavu porque las
+      # fuentes declarativas de Mareas son DejaVu y el smoke verifica su
+      # registro.
+      - name: Deps nativos (GTK4, libsoup, fontconfig, xvfb)
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libfontconfig-dev xvfb fonts-dejavu
+          sudo apt-get install -y libgtk-4-dev libsoup-3.0-dev libfontconfig-dev xvfb fonts-dejavu
 
       # Artefactos del host: bindings.linux (registrar + sources) +
       # fonts[] de elur.app.json → generated/ + bundle linux.

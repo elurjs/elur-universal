@@ -11,7 +11,8 @@ on:
   workflow_dispatch:
 
 env:
-  QJS_VERSION: v0.16.2
+  # Mismo pin que ci.yml y los hosts (ADR-0156, BC 28).
+  QJS_COMMIT: 60984dc07cbb6b7885303b9542944b114203e918
 
 jobs:
   parity:
@@ -30,12 +31,14 @@ jobs:
       - name: Informe de divergencias (ADR-0146)
         run: bun cli/check-divergences.mjs --report
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: KVM
         run: |
@@ -47,12 +50,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /tmp/quickjs-ng/build/qjs
-          key: qjs-${{ env.QJS_VERSION }}-${{ runner.os }}
+          key: qjs-${{ env.QJS_COMMIT }}-${{ runner.os }}
 
-      - name: Build qjs (upstream ${{ env.QJS_VERSION }})
+      - name: Build qjs (upstream @${{ env.QJS_COMMIT }})
         if: steps.cache-qjs.outputs.cache-hit != 'true'
         run: |
-          git clone --depth 1 --branch ${{ env.QJS_VERSION }} https://github.com/quickjs-ng/quickjs /tmp/quickjs-ng
+          mkdir -p /tmp/quickjs-ng
+          curl -sfL https://github.com/quickjs-ng/quickjs/archive/${{ env.QJS_COMMIT }}.tar.gz \
+            | tar xz --strip-components=1 -C /tmp/quickjs-ng
           cmake -S /tmp/quickjs-ng -B /tmp/quickjs-ng/build -DCMAKE_BUILD_TYPE=Release
           cmake --build /tmp/quickjs-ng/build --target qjs_exe -j"$(nproc)"
 

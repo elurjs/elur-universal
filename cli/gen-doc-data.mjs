@@ -11,7 +11,11 @@
 // no hay drift). Números en prosa fuera de bloque docgen los vigila el
 // check por regex sobre las constantes de contrato.
 //
-// Uso: bun cli/gen-doc-data.mjs [--run-tests] [--out docs/doc-data.json]
+// --check: calcula en memoria y falla si docs/doc-data.json difiere (sin
+// escribir). Con --run-tests el conteo vitest también se re-mide — es la
+// forma de CI: el número de tests ya no puede envejecer en silencio.
+//
+// Uso: bun cli/gen-doc-data.mjs [--run-tests] [--check] [--out docs/doc-data.json]
 
 import { readdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -179,21 +183,49 @@ const data = {
 if (prev.unitTestsMeasured) data.unitTestsMeasured = prev.unitTestsMeasured;
 
 // --run-tests: conteo vitest real (lento — opt-in, refresca unitTests).
+// Se publica el total declarado (el número entre paréntesis del summary:
+// passed + skipped), estable entre entornos — un archivo saltado en CI
+// por falta de binario no cambia cuántos tests tiene la suite. Un fallo
+// aborta: un conteo de una suite roja no es evidencia.
 // CI=1 quita el color ANSI que rompería el parseo del summary.
 if (args.includes("--run-tests")) {
     const r = spawnSync("bun", ["run", "test", "--", "--maxWorkers=2"], {
         cwd: root, encoding: "utf8", timeout: 600_000,
         env: { ...process.env, CI: "1", NO_COLOR: "1", FORCE_COLOR: "0" },
     });
-    const plain = (r.stdout ?? "") + (r.stderr ?? "");
-    const m = plain.replace(/\x1b\[[0-9;]*m/g, "")
-        .match(/Tests\s+(?:\d+\s+failed\s*[|·]\s*)?(\d+)\s+passed/);
-    if (m) {
-        data.counts.unitTests = Number(m[1]);
-        data.unitTestsMeasured = data.generated;
-    } else {
-        console.warn("[doc-data] vitest no devolvió summary parseable — se conserva el valor previo");
+    const plain = ((r.stdout ?? "") + (r.stderr ?? "")).replace(/\x1b\[[0-9;]*m/g, "");
+    const line = plain.match(/^\s*Tests\s+(.*\(\d+\))\s*$/m)?.[1];
+    if (!line) {
+        console.error("[doc-data] vitest no devolvió summary parseable");
+        process.exit(1);
     }
+    if (/\d+\s+failed/.test(line)) {
+        console.error(`[doc-data] suite unitaria en rojo — ${line}`);
+        process.exit(1);
+    }
+    data.counts.unitTests = Number(line.match(/\((\d+)\)/)[1]);
+    data.unitTestsMeasured = data.generated;
+}
+
+if (args.includes("--check")) {
+    const strip = (d) => {
+        const { generated, unitTestsMeasured, ...rest } = d;
+        return JSON.stringify(rest, null, 2);
+    };
+    if (strip(data) !== strip(prev)) {
+        const drift = Object.keys({ ...data, ...prev }).filter((k) =>
+            k !== "generated" && k !== "unitTestsMeasured" &&
+            JSON.stringify(data[k]) !== JSON.stringify(prev[k]));
+        const counts = Object.keys(data.counts ?? {}).filter((k) =>
+            JSON.stringify(data.counts[k]) !== JSON.stringify(prev.counts?.[k]))
+            .map((k) => `${k}: ${JSON.stringify(prev.counts?.[k])} → ${JSON.stringify(data.counts[k])}`);
+        console.error(`[doc-data] drift en ${out}: ${drift.join(", ")}` +
+            (counts.length ? `\n  ${counts.join("\n  ")}` : "") +
+            "\n  → bun cli/gen-doc-data.mjs --run-tests && bun cli/check-doc-sync.mjs --write");
+        process.exit(1);
+    }
+    console.log("[doc-data] OK — doc-data.json al día con el código");
+    process.exit(0);
 }
 
 writeFileSync(out, JSON.stringify(data, null, 2) + "\n");

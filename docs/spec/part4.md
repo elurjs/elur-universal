@@ -8,7 +8,7 @@ Ordenada por ROI — de más barato/estable a más caro/frágil:
 
 | Nivel | Qué valida | Infraestructura | Estado |
 | --- | --- | --- | --- |
-| Unit | IR, signals, reconciler, transporte, router, módulos, estado | vitest + jsdom en `tests/unit/` — <!-- docgen:test-counts -->**98 archivos, 935 tests**<!-- /docgen:test-counts --> | Verificado (2026-10-07) |
+| Unit | IR, signals, reconciler, transporte, router, módulos, estado | vitest + jsdom en `tests/unit/` — <!-- docgen:test-counts -->**98 archivos, 942 tests**<!-- /docgen:test-counts --> | Verificado (<!-- docgen:unit-measured -->2026-10-13<!-- /docgen:unit-measured -->) |
 | Paridad de motores | El mismo test en QuickJS-ng y Hermes | `tests/parity/` + `tests/stress/` — **<!-- docgen:parity-runs -->82/82<!-- /docgen:parity-runs --> runs, 0 fail**; `tests/parity-negative/` meta-testea que el runner detecta fallos (no-marker, zero-asserts, rejects-async) | Verificado |
 | Wire corpus | Vectores byte-exactos del transporte binario | `cli/gen-wire-corpus.mjs` + lanes — **24/24 casos exactos** en ambos motores | Verificado |
 | Wire property tests | Arbitrarios derivados de `wireSchema` (P1–P4) | fast-check + decoder espejo — cazó overflow `str16` | Implementado (ADR-0119) |
@@ -61,8 +61,7 @@ Mareas (tabla de mareas, A Coruña) es la app de referencia que valida el framew
 | Prueba | Resultado |
 | --- | --- |
 | Typecheck (`tsc --noEmit`) | Limpio |
-| Suite unitaria | <!-- docgen:test-counts -->**98 archivos, 935 tests**<!-- /docgen:test-counts --> |
-| Paridad QuickJS-ng + Hermes | **<!-- docgen:parity-runs -->82/82<!-- /docgen:parity-runs --> runs, 0 fail** |
+| Suite unitaria y paridad de motores | Cifras vigentes en §17.1 (generadas del código y re-medidas en CI) — no se duplican aquí |
 | Compilación Kotlin Android | Tras corregir el import de `TextView` en `ElurRowYoga` |
 | Paridad geométrica web↔Android | `web=168 android=168 comunes=168 divergentes=0` (tol ±1dp, texto ±8, viewport 390dp, `--now` fijado) |
 | Golden web↔baseline | `nodos=168 divergentes=0 nuevos=0 quitados=0` (±0.5px) |

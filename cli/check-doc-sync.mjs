@@ -117,6 +117,8 @@ const BLOCKS = {
     },
     /** Archivos de paridad (parity + stress) → "41". */
     "parity-lanes": () => String(C.parityLanes + C.stressLanes),
+    /** Fecha de la última medición real de la suite (gen-doc-data --run-tests). */
+    "unit-measured": () => data.unitTestsMeasured ?? "sin medir",
     /** Conteo unit inline sin negrita — para celdas/prosa compuesta. */
     "unit-counts": () =>
         `${C.unitFiles} archivos${C.unitTests ? `, ${C.unitTests} tests` : ""}`,
