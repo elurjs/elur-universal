@@ -62,7 +62,8 @@ const H = data.hostAbi;
 const W = data.wireOps;
 /** Celda de tabla markdown: `|` literal escapado (md2docx lo respeta). */
 /** Celda markdown: `|` escapado (md2docx lo des-escapa), sin saltos. */
-const cell = (t) => String(t).replace(/\|/g, "\\|").replace(/\n/g, " ");
+// Celda vacía → "·" (un `|  |` rompe MD060 y el PDF la deja en blanco igual).
+const cell = (t) => String(t).replace(/\|/g, "\\|").replace(/\n/g, " ").trim() || "·";
 const BLOCKS = {
     /** Tabla de contratos 5 columnas (docs/spec part1 §3). */
     contracts: () => CONTRACT_META.map(([label, key, file, adr]) =>

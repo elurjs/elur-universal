@@ -327,7 +327,7 @@ El conjunto exacto vive en `src/ir/schema.ts` (`type StyleKey`) — cerrado, cre
 | Posición | `position`, `top`, `right`, `bottom`, `left`, `zIndex`, `inset`, `insetInlineStart`, `insetInlineEnd`, `insetBlockStart`, `insetBlockEnd`, `display`, `overflow` | Yoga + aplicador | `position:static` = en flujo sin offsets |
 | Delegado de layout | `layout` | backend | delegado por subárbol (p.ej. `masonry`): fija dims auto y sustituye los rects de los hijos; parámetros por la prop `layoutParams` (ADR-0122) |
 | Texto/color | `color`, `backgroundColor`, `fontSize`, `fontWeight`, `lineHeight`, `fontFamily`, `fontStyle`, `textTransform`, `textAlign`, `textDecoration`, `letterSpacing` | aplicador | `lineHeight` unitless = caja CSS exacta (ADR-0140) |
-| Visual | `opacity`, `boxShadow`, `objectFit` | aplicador |  |
+| Visual | `opacity`, `boxShadow`, `objectFit` | aplicador | · |
 | Bordes | `borderRadius`, `borderWidth`, `borderColor`, `borderStyle`, `borderTopWidth`, `borderRightWidth`, `borderBottomWidth`, `borderLeftWidth`, `borderInlineStartWidth`, `borderInlineEndWidth`, `borderBlockStartWidth`, `borderBlockEndWidth` | Yoga + aplicador | Yoga reserva el ancho por lado; Android dibuja con `ElurBoxDrawable` (ADR-0131) |
 | Transforms | `translateX`, `translateY`, `scaleX`, `scaleY`, `rotate` | compositor | post-layout, no pasan por Yoga; `translateX/Y` en unidades lógicas, `rotate` en grados. R6.1: un valor animado por worklet no debe escribirse también por update-style (último escritor gana; no detectado aún) |
 <!-- /docgen:style-keys -->
@@ -338,7 +338,7 @@ El conjunto exacto vive en `src/ir/schema.ts` (`type StyleKey`) — cerrado, cre
 
 ### E.1 Wire format binario
 
-```
+```text
 frame_header:  u8 'E' | u8 'L' | u8 abiVersion | u8 flags | i32 frame | i32 opCount
 op:            u8 opcode + payload
 str16:         u16 byteLen + UTF-8 bytes
@@ -463,7 +463,7 @@ Admisión de ops nuevas (ADR-0145): cada entrada de `WIRE_OPS` declara `adr`/`sc
 
 Los tipos de comandos/eventos/props se declaran en un DSL de strings cerrado — `src/native/specType.ts` lo parsea y valida fail-loud:
 
-```
+```text
 "string" | "number" | "boolean" | "bytes"      — primitivos
 "\"a\"|\"b\""                                  — unión de literales
 "<tipo>?"                                      — nullable

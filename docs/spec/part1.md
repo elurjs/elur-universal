@@ -442,19 +442,19 @@ Regla de ABI: cambiar `continuous ↔ discrete` exige bump de `abiVersion` del m
 <!-- docgen:events-matrix -->
 | Evento | Clase | Web | Android | Linux (GTK4) | Nota |
 | --- | --- | --- | --- | --- | --- |
-| `press` | discrete | exact | exact | exact |  |
+| `press` | discrete | exact | exact | exact | · |
 | `longPress` | discrete | exact | exact | exact | ADR-0179: {x,y}; también en filas template de lista nativa (android) |
 | `hover` | continuous | exact | exact | exact | ADR-0179: solo la entrada; android: OnHoverListener (mouse/lápiz) |
-| `focus` | discrete | exact | exact | exact |  |
-| `blur` | discrete | exact | exact | exact |  |
+| `focus` | discrete | exact | exact | exact | · |
+| `blur` | discrete | exact | exact | exact | · |
 | `contextMenu` | discrete | exact | exact | exact | ADR-0159: payload {x,y}; android: context click (botón secundario/lápiz); linux: click secundario |
 | `shortcut` | discrete | exact | exact | exact | ADR-0179: {combo}; android: Activity.dispatchKeyEvent (teclado físico); linux: key controller en captura sobre la ventana |
 | `pan` | continuous | exact | exact | exact | ADR-0179: {phase,x,y,dx,dy}; un pan iniciado no produce press |
-| `scroll` | continuous | exact | exact | exact |  |
-| `input` | continuous | exact | exact | exact |  |
+| `scroll` | continuous | exact | exact | exact | · |
+| `input` | continuous | exact | exact | exact | · |
 | `composition` | discrete | exact | exact | exact | ADR-0109: compositionstart/update/end ↔ transiciones del span SPAN_COMPOSING; linux: GtkIMContext propio en paralelo |
-| `change` | discrete | exact | exact | exact |  |
-| `select` | discrete | exact | exact | exact |  |
+| `change` | discrete | exact | exact | exact | · |
+| `select` | discrete | exact | exact | exact | · |
 | `submit` | discrete | exact | exact | exact | ADR-0179: {text}; android: OnEditorActionListener; web: Enter en <input>; linux: GtkEntry::activate |
 | `action` | discrete | exact | exact | **no** | linux: AT-SPI no expone acciones custom por instancia en GTK4 (ADR-0177) |
 | `pointer` | continuous | exact | exact | exact | web: pointerenter/leave/move; android: hover enter/move/exit; linux: GtkEventControllerMotion → {phase,x,y} |
