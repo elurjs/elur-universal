@@ -66,6 +66,16 @@
                  assetlinks.json en el host — añadir <data android:scheme=
                  "https" android:host="..." /> + autoVerify=true. -->
         </activity>
+
+        <!-- Avisos OSS: scheme://app/_licenses lo intercepta MainActivity
+             antes del router JS — nativa y no-exportada a propósito (se
+             abre solo desde la propia app o adb). -->
+        <activity
+            android:name="com.elur.universal.ElurLicensesActivity"
+            android:exported="false"
+            android:label="Licencias"
+            android:theme="@style/Theme.Material3.Light.NoActionBar"
+        />
     </application>
 
 </manifest>

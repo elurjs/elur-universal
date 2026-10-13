@@ -530,6 +530,12 @@ class MainActivity : ComponentActivity() {
      */
     private fun dispatchDeepLink(intent: android.content.Intent?) {
         val uri = intent?.data ?: return
+        // Ruta reservada del host: avisos OSS — nativa, no necesita sesión
+        // JS viva ni una ruta de la app (ElurLicensesActivity).
+        if (uri.path == "/_licenses") {
+            startActivity(android.content.Intent(this, ElurLicensesActivity::class.java))
+            return
+        }
         if (!sessionAlive()) return
         val path = (uri.path ?: "/") + (uri.query?.let { "?$it" } ?: "")
         bridge?.jsBridge?.callHandlerWithString("__elur_deeplink", path)

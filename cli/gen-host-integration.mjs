@@ -356,6 +356,22 @@ if (existsSync(cfgPath)) {
     console.log("[host-integration] sin elur.app.json — identidad del template");
 }
 
+// 6. Avisos OSS → assets/oss-notices.txt: ElurLicensesActivity lo muestra
+//    vía deep link reservado scheme://app/_licenses. Fuente: el
+//    THIRD_PARTY_NOTICES.md de la raíz del proyecto (app consumidora o
+//    framework).
+const noticesSrc = join(root, "THIRD_PARTY_NOTICES.md");
+const noticesDst =
+    join(root, "targets/android/app/src/main/assets/oss-notices.txt");
+if (existsSync(noticesSrc)) {
+    const changed = emit(noticesDst, readFileSync(noticesSrc, "utf8"));
+    console.log(`[host-integration] oss-notices: asset` +
+        (changed ? (CHECK ? " — DRIFT" : " — actualizado") : " — sin cambios"));
+} else {
+    emitRm(noticesDst);
+    console.log("[host-integration] sin THIRD_PARTY_NOTICES.md — oss-notices omitido");
+}
+
 // Reporte: plataforma android declarada sin binding → fail-loud.
 let bad = 0;
 for (const m of manifests) {

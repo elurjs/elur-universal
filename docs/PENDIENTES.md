@@ -782,6 +782,12 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   (`OWFA-1.0-Elur-Universal.md`, `/s/` + 2026-10-12). **Pendiente:**
   publicación del repo — sin publicar, la licencia existe pero no la
   ve nadie.
+- [x] **Avisos OSS dentro del APK** (2026-10-13): `THIRD_PARTY_NOTICES.md`
+  → `assets/oss-notices.txt` (gen-host-integration, cubierto por el gate
+  `--check`) + `ElurLicensesActivity` nativa. Deep link reservado
+  `scheme://app/_licenses` — MainActivity lo intercepta antes del router
+  JS (nativa, sin sesión). Verificado en Xiaomi: `am start -a VIEW -d
+  "mareas://app/_licenses"` → pantalla con el texto completo.
 - [ ] **Repositorio público** (hoy privado) y **fuente del documento
   bajo control de versiones** (`../v5-src/` vive fuera de git; CI no
   puede correr `check:doc-sync` sobre el documento).
