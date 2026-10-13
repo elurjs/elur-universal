@@ -807,9 +807,11 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   — Android, Linux y el oráculo la compilan y llaman (corpus 31/31,
   TCK verde en ambos hosts). Fixes de convergencia en el ADR.
 - [x] **Harness de plataforma Linux** (ADR-0176/0177, 2026-10-13):
-  `cli/tck-platform-linux.mjs` + probe pyatspi — **20/20** sobre sesión
+  `cli/tck-platform-linux.mjs` + probe pyatspi — **29/29** sobre sesión
   X real (BOOT, A11Y×3, IMG×6, RTL, FONT, I18N, IME, SCROLL con wheel
-  XTest, MEM, GEOM, LIFECYCLE, STATE). Cazó bug real: `snprintf("%.4f")`
+  XTest, MEM, GEOM, LIFECYCLE, STATE + EV×9: LONGPRESS, PRESS-AFTER-LP,
+  PAN, SUBMIT, SHORTCUT-EDITING, KEYBOARD-PASSWORD, KEY-DOM, SHORTCUT,
+  SHORTCUT-EXACT — ADR-0179). Cazó bug real: `snprintf("%.4f")`
   con locale es_ES emitía JSON con coma decimal en `scroll`/`pointer` →
   `scrollFeed` congelado (fix `g_ascii_dtostr`). ADR-0177 cerró `dir`
   (direction + justify start-align), `as` h1–h6 (role heading AT-SPI) y
