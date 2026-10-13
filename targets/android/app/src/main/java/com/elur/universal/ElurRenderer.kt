@@ -1874,27 +1874,30 @@ class ElurRenderer(
     }
 
     /**
-     * Easing name → interpolador nativo (ADR-0165): spring usa OvershootInterpolator (sobreimpulso
-     * aproximado, documentado); cubic-bezier(a,b,c,d) literal via PathInterpolator.
+     * Easing name → interpolador (ADR-0175): cada nombre resuelve a la cubic-bezier exacta de CSS
+     * Easing L1 vía PathInterpolator — la misma tabla que `src/animations/easing.ts` y `animEase`
+     * del host Linux. `spring` es la curva Elur ADR-0165 (y puede salir de [0,1] → overshoot real,
+     * no aproximación por OvershootInterpolator).
      */
     private fun navInterpolator(easing: String?): android.animation.TimeInterpolator =
-            when {
-                easing == null || easing == "ease-out" ->
-                        android.view.animation.DecelerateInterpolator()
-                easing == "linear" -> android.view.animation.LinearInterpolator()
-                easing == "ease-in" -> android.view.animation.AccelerateInterpolator()
-                easing == "ease-in-out" -> android.view.animation.AccelerateDecelerateInterpolator()
-                easing == "spring" -> android.view.animation.OvershootInterpolator()
-                easing.startsWith("cubic-bezier(") -> {
-                    val n =
-                            easing.removePrefix("cubic-bezier(")
-                                    .removeSuffix(")")
-                                    .split(",")
-                                    .mapNotNull { it.trim().toFloatOrNull() }
-                    if (n.size == 4) android.view.animation.PathInterpolator(n[0], n[1], n[2], n[3])
-                    else android.view.animation.DecelerateInterpolator()
-                }
-                else -> android.view.animation.DecelerateInterpolator()
+            when (easing) {
+                null, "ease-out" -> android.view.animation.PathInterpolator(0f, 0f, .58f, 1f)
+                "linear" -> android.view.animation.LinearInterpolator()
+                "ease" -> android.view.animation.PathInterpolator(.25f, .1f, .25f, 1f)
+                "ease-in" -> android.view.animation.PathInterpolator(.42f, 0f, 1f, 1f)
+                "ease-in-out" -> android.view.animation.PathInterpolator(.42f, 0f, .58f, 1f)
+                "spring" -> android.view.animation.PathInterpolator(.34f, 1.56f, .64f, 1f)
+                else ->
+                        if (easing.startsWith("cubic-bezier(")) {
+                            val n =
+                                    easing.removePrefix("cubic-bezier(")
+                                            .removeSuffix(")")
+                                            .split(",")
+                                            .mapNotNull { it.trim().toFloatOrNull() }
+                            if (n.size == 4)
+                                    android.view.animation.PathInterpolator(n[0], n[1], n[2], n[3])
+                            else android.view.animation.PathInterpolator(0f, 0f, .58f, 1f)
+                        } else android.view.animation.PathInterpolator(0f, 0f, .58f, 1f)
             }
 
     /**

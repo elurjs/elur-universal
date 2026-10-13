@@ -1967,14 +1967,16 @@ static bool animVal(const modules::Json &v, double &out) {
   return false;
 }
 
+// ADR-0175: nombres → cubic-bezier exacta de CSS Easing L1 (misma
+// tabla que src/animations/easing.ts y navInterpolator de Android).
 static double animEase(const std::string &e, double k) {
   if (e == "linear")
     return k;
   if (e == "ease-in")
-    return k * k * k;
+    return bezierY(.42, 0, 1, 1, k);
   if (e == "ease-in-out")
-    return k < .5 ? 4 * k * k * k : 1 - pow(-2 * k + 2, 3) / 2;
-  // ADR-0165 "spring" ≈ cubic-bezier(.34,1.56,.64,1) — la MISMA curva
+    return bezierY(.42, 0, .58, 1, k);
+  // ADR-0165 "spring" = cubic-bezier(.34,1.56,.64,1) — la MISMA curva
   // de overshoot que emite el backend web para que converjan.
   if (e == "spring")
     return bezierY(.34, 1.56, .64, 1, k);
@@ -1994,7 +1996,12 @@ static double animEase(const std::string &e, double k) {
     if (i == 4)
       return bezierY(p[0], p[1], p[2], p[3], k);
   }
-  return 1 - (1 - k) * (1 - k) * (1 - k); // ease/ease-out/desconocido
+  // ease = cubic-bezier(.25,.1,.25,1) exacta.
+  if (e == "ease")
+    return bezierY(.25, .1, .25, 1, k);
+  // ease-out y desconocidos → cubic-bezier(0,0,.58,1) — default del
+  // runner (src/animations/easing.ts).
+  return bezierY(0, 0, .58, 1, k);
 }
 
 static double animSample(const std::vector<std::pair<double, double>> &pts,

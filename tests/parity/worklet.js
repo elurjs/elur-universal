@@ -43,6 +43,29 @@ assert(seen.length === 3 && seen[0] === 0 && seen[1] === 0.5 && seen[2] === 1,
     "animate conduce t=0→0.5→1 (" + seen.join(",") + ")");
 assert(pendingCb === null, "runner para de pedir frames al terminar");
 
+// ADR-0175: nombres → cubic-bezier exacta de CSS Easing L1 + spring
+// ADR-0165 — muestreados por el runner real (mismas curvas que web).
+var seenEo = [];
+animate(worklet(function (t) { seenEo.push(t); }), { duration: 100, easing: "ease-out" });
+pump(0); pump(50); pump(50);
+assert(Math.abs(seenEo[1] - 0.6846) < 0.001 && seenEo[2] === 1,
+    "ease-out(0.5)=0.6846 CSS exacta (" + seenEo.join(",") + ")");
+var seenEi = [];
+animate(worklet(function (t) { seenEi.push(t); }), { duration: 100, easing: "ease-in" });
+pump(0); pump(50); pump(50);
+assert(Math.abs(seenEi[1] - 0.3154) < 0.001,
+    "ease-in(0.5)=0.3154 CSS exacta (" + seenEi.join(",") + ")");
+var seenSp = [];
+animate(worklet(function (t) { seenSp.push(t); }), { duration: 100, easing: "spring" });
+pump(0); pump(50); pump(50);
+assert(seenSp[1] > 1.05, "spring con nombre hace overshoot (" + seenSp.join(",") + ")");
+var seenCb = [];
+animate(worklet(function (t) { seenCb.push(t); }),
+    { duration: 100, easing: "cubic-bezier(.42,0,1,1)" });
+pump(0); pump(50); pump(50);
+assert(Math.abs(seenCb[1] - 0.3154) < 0.001,
+    "literal cubic-bezier resuelve exacto (" + seenCb.join(",") + ")");
+
 // Writes del worklet → reconciler → update-style parcial (e2e DOM-free)
 var opacity = signal(0);
 var res = ui`<text style=${{ opacity: opacity, fontSize: 14 }}>hola</text>`;

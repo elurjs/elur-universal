@@ -20,6 +20,7 @@ import type { Signal } from "@elurjs/core/signals";
 import type { Worklet, WorkletTiming } from "./worklet";
 import { signalNameOf } from "../ir/signal-names";
 import type { WorkletSpec, RegionReader } from "./worklet";
+import { easingFn } from "./easing";
 import { attachSharedRegion } from "../native/sharedMemory";
 import { emitCaptureWarning, validateWorkletSrc } from "./captureCheck";
 
@@ -66,18 +67,7 @@ export interface WorkletRunner {
     schedule(cb: () => void): void;
 }
 
-type EasingFn = (t: number) => number;
-
-const EASINGS: Record<string, EasingFn> = {
-    linear: (t) => t,
-    ease: (t) => t * t * (3 - 2 * t),              // smoothstep ≈ CSS ease
-    "ease-in": (t) => t * t,
-    "ease-out": (t) => 1 - (1 - t) * (1 - t),
-    "ease-in-out": (t) =>
-        t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t),
-};
-
-const easeOf = (name?: string): EasingFn => EASINGS[name ?? "ease-out"] ?? EASINGS["ease-out"];
+const easeOf = (name?: string): ((t: number) => number) => easingFn(name);
 
 /** Región neutra para un alias CESM sin proyección (host sin CESM o
  *  attach denegado): lecturas 0 — misma regla que el contexto UI. */

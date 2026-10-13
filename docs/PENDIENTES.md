@@ -802,7 +802,9 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   (ELUR_PKG lo sobreescribe). Dev además lee `elurSignals.js` de
   /data/local/tmp (MainActivity) para que las signals no queden atrás
   del bundle.
-- [ ] **Easings con nombre normativos** (`ease*` = curvas CSS
-  cubic-bezier) en Android, Linux y el runner JS — hoy tres familias
-  de aproximación distintas (ADR-0169).
+- [x] **Easings con nombre normativos** (ADR-0175, 2026-10-13):
+  `src/animations/easing.ts` con la tabla CSS Easing L1 + `spring`
+  ADR-0165 — mismo solver exacto en runner JS, `animEase` Linux y
+  `navInterpolator` Android (PathInterpolator). Unit 7 tests + 4
+  aserciones en paridad (82/82).
 
