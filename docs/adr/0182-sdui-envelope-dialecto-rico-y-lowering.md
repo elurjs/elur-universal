@@ -161,8 +161,24 @@ intent puede resolver contra un comando distinto en el cliente).
   ADR+bump). Doc con intents + perfil plano → `sdui.gateway.intents`.
   `events:{handler:"name"}` sí pasan — resuelven en el registry del
   cliente por el patrón de siempre.
-- **`ir` distinto → `sdui.gateway.version`** — sin downlevelers aún;
-  cuando existan, `divergence.class` decide dónde bajar.
+- **`ir < IR_VERSION` → `static` + cadena de downlevelers**
+  (`src/sdui/downlevel.ts`): el IR plano ya bajado se transforma por
+  escalones `STEPS[to]`; escalón ausente → `sdui.downlevel.missing`,
+  `ir` futuro → `sdui.gateway.version` (upgrade del servidor, no de
+  downlevel). Un perfil con `sdui` + `ir` viejo también sirve
+  static+downlevel — live exige ambas versiones porque el lowering
+  emite IR vigente (un cliente que quiera conservar reactividad en IR
+  viejo puede bajar por su cuenta: `downlevelDocument` es exportada).
+- **Escalón 10→9 (ADR-0127)** — hornéa herencia tipográfica y shorthand
+  `flex`: las claves heredables se copian dentro del style propio de
+  cada nodo `TEXT_BEARING` — literal **o binding** (`{kind:"signal"}`
+  se suscribe igual en v9; la propagación en v10 también es por
+  binding). `renderItem` template IRNode se recorre con el contexto
+  del nodo lista; factory `"f<N>"` → warn `sdui.downlevel.factory`
+  (closure runtime no horneable — en docs remotos no debería aparecer).
+  La semántica es fuente única: `src/style/textInherit.ts`
+  (`TEXT_INHERITED_KEYS`, `TEXT_BEARING`, `expandFlex`) la comparten
+  reconciler y downleveler.
 
 `fallback` por nodo (`RichNode.fallback`): el agente declara el
 sub-árbol alternativo; `applyPlatformFallbacks` lo sustituye cuando el
@@ -190,9 +206,14 @@ RCE de diseño. Decisión: **ed25519 con verificación inyectada**.
   `cryptoModuleDef` (src/sdui/cryptoModule.ts) declara
   `verify{payload,sig,key}→{ok}` y `moduleVerifier(entry)` fabrica el
   `VerifyFn` sobre el handle negociado — sentinel/invoke fallida →
-  inválida, nunca un pase por error de transporte. **Pendiente: el
-  binding nativo del comando** (targets/android, targets/linux) — sin
-  él el módulo negocia `unavailable` y `moduleVerifier` devuelve null.
+  inválida, nunca un pase por error de transporte. **Bindings host**:
+  `ElurCryptoModule.kt` (Android, `Signature.getInstance("Ed25519")` —
+  solo se registra en API 33+ donde existe; en 24–32 negocia
+  `unavailable` — la vía `net.i2p.crypto:eddsa` queda documentada para
+  cubrir APIs viejas cuando haya consumidor) y
+  `elur_crypto_module.cpp` (Linux, OpenSSL EVP Ed25519 — el build
+  localiza `libcrypto` por pkg-config y define `ELUR_HAVE_CRYPTO`;
+  sin él el módulo no se registra, nunca un comando mudo).
 - `validateEnvelope({requireSig:true})` chequea presencia/forma
   (`sdui.sig.absent|shape|alg`); la verificación criptográfica la
   exige el llamador antes de montar/servir — un `VerifyFn` que lanza
@@ -231,6 +252,5 @@ statecharts, firma del envelope, servidor gateway, servidor MCP.
   gateway,sign}.test.ts` + `tests/parity/sdui-{expr,lower,manifest,
   gateway,sign}.js` (mismo corpus, tres motores; la firma se certifica
   con `VerifyFn` inyectada — el crypto host es pendiente).
-- Pendiente declarado: binding nativo del comando `crypto.verify`
-  (targets/), downlevelers por `divergence.class`, servidor gateway y
-  carriles `render`/`a11y`/`parity` del bucle, MCP.
+- Pendiente declarado: nuevos escalones según próximos bumps de IR,
+  servidor gateway y carriles `render`/`a11y`/`parity` del bucle, MCP.

@@ -12,6 +12,7 @@ export {
     serveEnvelope,
 } from "./gateway";
 export type { ServeResult, SduiProfile } from "./gateway";
+export { downlevelDocument } from "./downlevel";
 export {
     canonicalJson, checkSigShape, sigPayload, verifyEnvelopeSignature,
 } from "./sign";

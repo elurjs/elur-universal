@@ -84,17 +84,28 @@ assert(r.mode === "static", "handler por nombre → static ok");
 assert(r.document.root.events.press.handler === "openMap",
     "handler pasa tal cual");
 
-// ir distinto sin dialecto → rechazo de versión
+// ir futuro → rechazo de versión
 threw = false;
 try {
     serveEnvelope({ sdui: SDUI_VERSION, doc: { root: { type: "text" } } },
-        { platform: "web", ir: 9 });
+        { platform: "web", ir: 11 });
 } catch (e) {
     threw = e.diagnostics && e.diagnostics.some(function (d) {
         return d.rule === "sdui.gateway.version";
     });
 }
-assert(threw === true, "ir≠ → rechazo version");
+assert(threw === true, "ir futuro → rechazo version");
+// ir=8 sin escalón 9→8 → downlevel rechaza (missing)
+threw = false;
+try {
+    serveEnvelope({ sdui: SDUI_VERSION, doc: { root: { type: "text" } } },
+        { platform: "web", ir: 8 });
+} catch (e) {
+    threw = e.diagnostics && e.diagnostics.some(function (d) {
+        return d.rule === "sdui.downlevel.missing";
+    });
+}
+assert(threw === true, "ir=8 sin escalón → downlevel.missing");
 
 // fallback ausente en plataforma sin materialización → error capability
 threw = false;

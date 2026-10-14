@@ -14,6 +14,9 @@
 // (ADR-0075) — definido en elur_state_module.cpp.
 void elurRegisterStateModule();
 void elurRegisterTckModule();
+// ADR-0182 — módulo "crypto": verificación ed25519 SDUI sobre OpenSSL
+// EVP. Sin ELUR_HAVE_CRYPTO (libcrypto ausente al build) es no-op.
+void elurRegisterCryptoModule();
 
 namespace elur {
 namespace {
@@ -380,6 +383,7 @@ bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
     }
   }
   elurRegisterStateModule();
+  elurRegisterCryptoModule();
   g_app.trace = opts.trace;
   if (opts.rtl)
     g_app.setRtl(true);

@@ -497,12 +497,13 @@ function emitStyle(
 
 /** ADR-0127 — claves tipográficas que heredan los descendientes con
  *  texto. Los backends no implementan cascada (ADR-0003): el reconciler
- *  las emite en cada nodo de `TEXT_BEARING` que no las fija. */
-const TEXT_INHERITED_KEYS = [
-    "color", "fontFamily", "fontSize", "fontWeight", "fontStyle",
-    "lineHeight", "letterSpacing", "textAlign", "textTransform",
-];
-const TEXT_BEARING = new Set(["text", "button", "text-input"]);
+ *  las emite en cada nodo de `TEXT_BEARING` que no las fija. La fuente
+ *  única vive en src/style/textInherit.ts — la comparte el downleveler
+ *  10→9 de sdui, que hornea esta misma semántica. */
+export { TEXT_INHERITED_KEYS, TEXT_BEARING, expandFlex }
+    from "../style/textInherit";
+import { TEXT_INHERITED_KEYS, TEXT_BEARING, expandFlex }
+    from "../style/textInherit";
 
 /** ADR-0128 — defaults de rol (el estilo del autor gana por clave). La
  *  raíz de pantalla llena el shell; un scroll-view encoge bajo su
@@ -512,19 +513,6 @@ const SCREEN_ROOT_DEFAULTS: Record<string, unknown> = {
     flexGrow: 1, flexShrink: 1, flexBasis: 0, minHeight: 0,
 };
 const SCROLL_VIEW_DEFAULTS: Record<string, unknown> = { flexShrink: 1, minHeight: 0 };
-
-/** ADR-0127 — `flex` → longhands; los longhands explícitos ganan. */
-function expandFlex(style: Record<string, unknown>): Record<string, unknown> {
-    if (!("flex" in style)) return style;
-    const { flex, ...rest } = style;
-    const b = flex as { kind?: string } | null;
-    const bound = !!b && typeof b === "object" && b.kind === "signal";
-    const n = bound ? 1 : Number(flex);
-    const parts: Record<string, unknown> = n > 0
-        ? { flexGrow: bound ? flex : n, flexShrink: 1, flexBasis: 0 }
-        : n < 0 ? { flexGrow: 0, flexShrink: -n } : { flexGrow: 0, flexShrink: 0 };
-    return { ...parts, ...rest };
-}
 
 /** Estilo efectivo del nodo: defaults de rol < herencia de texto <
  *  estilo propio (con `flex` expandido). Registra además el estilo

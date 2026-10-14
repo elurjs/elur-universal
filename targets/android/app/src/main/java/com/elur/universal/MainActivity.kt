@@ -1,5 +1,6 @@
 package com.elur.universal
 
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
@@ -392,6 +393,13 @@ class MainActivity : ComponentActivity() {
         // required; en la app normal no aparece en el handshake.
         if (appAsset.startsWith("elurTck")) {
             renderer.registerModule(ElurTckModule())
+        }
+        // ADR-0182: módulo "crypto" — verificación ed25519 de envelopes
+        // SDUI. Signature.getInstance("Ed25519") exige API 33+; debajo
+        // el módulo no se registra y negocia unavailable (la vía
+        // net.i2p.crypto:eddsa queda documentada en ElurCryptoModule).
+        if (Build.VERSION.SDK_INT >= 33) {
+            renderer.registerModule(ElurCryptoModule())
         }
         // ADR-0076: el registro sigue siendo explícito del host, pero
         // ya no es mudo — el handshake de __elur_module_ctl publica esta

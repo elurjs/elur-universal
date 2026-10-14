@@ -829,9 +829,20 @@ sigue abierto:
   el digest de la superficie negociada, `profileFromRuntime` convierte
   descriptor→perfil (plataforma sin columna → `sdui.profile.platform`),
   digest ≠ manifiesto de autorización → warn `sdui.gateway.manifest`.
-  Pendiente: binding nativo `crypto.verify` (targets/), downlevelers
-  por `divergence.class`, oráculos de layout/a11y en el bucle del
-  agente.
+  **Bindings `crypto.verify` host (mismo ADR)**: `ElurCryptoModule.kt`
+  (Android — `Signature` Ed25519, solo se registra API 33+; debajo
+  negocia `unavailable`, la vía `net.i2p.crypto:eddsa` queda
+  documentada) y `elur_crypto_module.cpp` (Linux — OpenSSL EVP
+  Ed25519, `ELUR_HAVE_CRYPTO` por pkg-config; sin libcrypto el módulo
+  no se registra). Lógica EVP verificada con firma real node:crypto
+  (válida→true, sig/payload alterados→false); compile Kotlin OK.
+  **Downlevelers (mismo ADR)**: `downlevelDocument` baja el IR por
+  escalones `STEPS[to]` — 10→9 hornéa herencia tipográfica + shorthand
+  `flex` (ADR-0127, fuente única `src/style/textInherit.ts`); binding
+  heredado se copia como valor propio (exacto), factory id → warn,
+  escalón ausente/`ir` futuro → rechazo. `serveEnvelope`: `sdui`+`ir`
+  vigente → live; `ir` menor → static+downlevel. Pendiente: oráculos
+  de layout/a11y en el bucle del agente, MCP.
 - [x] **Gate doc↔código** → ADR-0153 (2026-10-07): `cli/gen-doc-data.mjs`
   genera `docs/doc-data.json` desde el código (versiones de contrato
   importadas de `src/`, `WIRE_OPS`, capabilities, conteos, divergencias

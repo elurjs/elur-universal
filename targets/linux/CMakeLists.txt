@@ -17,6 +17,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4 fontconfig libsoup-3.0)
+# ADR-0182: libcrypto (OpenSSL EVP) para el módulo builtin "crypto" —
+# verificación ed25519 de envelopes SDUI. Opcional: sin él el módulo
+# no se compila ni registra y negocia unavailable (fail-loud, no stub).
+pkg_check_modules(LIBCRYPTO IMPORTED_TARGET libcrypto)
 
 set(ELUR_NATIVE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../native)
 
@@ -81,6 +85,7 @@ add_executable(elur-linux
     ${ELUR_NATIVE_DIR}/layout/elur_layout_style.cpp
     src/elur_modules.cpp
     src/elur_state_module.cpp
+    src/elur_crypto_module.cpp
     src/elur_fonts.cpp
     src/elur_clip.cpp
     src/elur_tck_module.cpp
@@ -92,3 +97,10 @@ target_include_directories(elur-linux PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 target_link_libraries(elur-linux PRIVATE
     elur-quickjs elur-yogacore PkgConfig::GTK4 m dl pthread)
+if(LIBCRYPTO_FOUND)
+    target_link_libraries(elur-linux PRIVATE PkgConfig::LIBCRYPTO)
+    target_compile_definitions(elur-linux PRIVATE ELUR_HAVE_CRYPTO)
+    message(STATUS "módulo crypto: OpenSSL EVP Ed25519 habilitado")
+else()
+    message(STATUS "módulo crypto: sin libcrypto — negociará unavailable")
+endif()

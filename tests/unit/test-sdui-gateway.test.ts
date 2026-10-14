@@ -98,16 +98,27 @@ describe("sdui gateway (ADR-0182 P1)", () => {
         expect(r.mode).toBe("static");
     });
 
-    it("ir distinto sin dialecto → rechazo de versión", () => {
+    it("ir futuro → rechazo de versión; ir<9 → missing downlevel", () => {
         try {
             serveEnvelope({
                 sdui: SDUI_VERSION,
                 doc: { root: { type: "text", text: "x" } },
-            }, PROFILE({ sdui: undefined, ir: IR_VERSION - 1 }));
+            }, PROFILE({ sdui: undefined, ir: IR_VERSION + 1 }));
             expect.unreachable();
         } catch (e) {
             expect(diags(e).some((d) => d.rule === "sdui.gateway.version"))
                 .toBe(true);
+        }
+        // ir=8 existe pero sin escalón 9→8 — downlevel rechaza.
+        try {
+            serveEnvelope({
+                sdui: SDUI_VERSION,
+                doc: { root: { type: "text", text: "x" } },
+            }, PROFILE({ sdui: undefined, ir: 8 }));
+            expect.unreachable();
+        } catch (e) {
+            expect(diags(e).some(
+                (d) => d.rule === "sdui.downlevel.missing")).toBe(true);
         }
     });
 

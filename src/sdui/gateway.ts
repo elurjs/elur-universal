@@ -15,8 +15,13 @@
 //   con intents en modo static → rechazo `sdui.gateway.intents`, nunca
 //   enviar interactividad muda. Eventos `{handler:"name"}` pasan —
 //   resuelven en el registry del cliente como siempre.
-// - ir distinto → rechazo `sdui.gateway.version` (sin downlevelers aún;
-//   `divergence.class` los acota cuando existan).
+// - ir < IR_VERSION → static + cadena de downlevelers (downlevel.ts):
+//   el documento ya bajado a IR plano se transforma por escalones
+//   (10→9: bake de herencia tipográfica + flex, ADR-0127). Escalón
+//   ausente → rechazo — nunca un documento a medio bajar.
+// - ir > IR_VERSION (futuro) → rechazo `sdui.gateway.version` — un
+//   lector más nuevo que el wire es caso de upgrade del servidor, no
+//   de downlevel.
 // - `fallback` por nodo: el agente declara `fallback: RichNode`; el
 //   gateway sustituye el sub-árbol cuando el type no tiene
 //   materialización en la plataforma del perfil (ELEMENT_CATALOG `—`).
@@ -29,6 +34,7 @@ import {
     type IRNodeType,
 } from "../ir/schema";
 import { diagnostic, hasErrors, type Diagnostic } from "./diagnostics";
+import { downlevelDocument } from "./downlevel";
 import { hasDoBlocks, SDUI_VERSION, validateEnvelope } from "./envelope";
 import type { SduiEnvelope } from "./envelope";
 import { lowerDocument, type RichNode } from "./lower";
@@ -205,13 +211,15 @@ export function serveEnvelope(
         err.diagnostics = diagnostics;
         throw err;
     }
-    if (profile.sdui === SDUI_VERSION) {
+    if (profile.sdui === SDUI_VERSION && profile.ir === IR_VERSION) {
         return { mode: "live", envelope: served, diagnostics };
     }
-    if (profile.ir !== IR_VERSION) {
+    // Live exige AMBAS versiones: el dialecto es del cliente, pero el
+    // lowering emite IR vigente — un reconciler más viejo no lo monta.
+    if (profile.ir > IR_VERSION) {
         const d = [diagnostic("sdui.gateway.version", "capability", "error",
-            `perfil ir=${profile.ir} sin dialecto — el wire exige ` +
-            `ir=${IR_VERSION} o sdui=${SDUI_VERSION}`,
+            `perfil ir=${profile.ir} es FUTURO (vigente ${IR_VERSION}) — ` +
+            "upgrade del servidor, no de downlevel",
             {
                 profile: profile.platform, expected: String(IR_VERSION),
                 actual: String(profile.ir)
@@ -250,10 +258,18 @@ export function serveEnvelope(
         err.diagnostics = [...diagnostics, ...lowered.diagnostics];
         throw err;
     }
+    const down = downlevelDocument(lowered.document, profile.ir);
+    diagnostics.push(...down.diagnostics);
+    if (down.document === null) {
+        const err = new Error("[elur/sdui] gateway: downlevel rechazado") as
+            Error & { diagnostics: Diagnostic[] };
+        err.diagnostics = diagnostics;
+        throw err;
+    }
     return {
         mode: "static",
-        document: lowered.document,
+        document: down.document,
         handlers: lowered.handlers,
-        diagnostics: [...diagnostics, ...lowered.diagnostics],
+        diagnostics,
     };
 }
