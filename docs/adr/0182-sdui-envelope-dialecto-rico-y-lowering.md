@@ -206,14 +206,33 @@ RCE de diseño. Decisión: **ed25519 con verificación inyectada**.
   `cryptoModuleDef` (src/sdui/cryptoModule.ts) declara
   `verify{payload,sig,key}→{ok}` y `moduleVerifier(entry)` fabrica el
   `VerifyFn` sobre el handle negociado — sentinel/invoke fallida →
-  inválida, nunca un pase por error de transporte. **Bindings host**:
-  `ElurCryptoModule.kt` (Android, `Signature.getInstance("Ed25519")` —
-  solo se registra en API 33+ donde existe; en 24–32 negocia
-  `unavailable` — la vía `net.i2p.crypto:eddsa` queda documentada para
-  cubrir APIs viejas cuando haya consumidor) y
-  `elur_crypto_module.cpp` (Linux, OpenSSL EVP Ed25519 — el build
-  localiza `libcrypto` por pkg-config y define `ELUR_HAVE_CRYPTO`;
-  sin él el módulo no se registra, nunca un comando mudo).
+  inválida, nunca un pase por error de transporte.
+  `verifyEnvelopeViaModule(env)` es el camino seguro en una llamada
+  (resolveModule ambient → moduleVerifier → verify; sin módulo
+  negociado → `sdui.sig.unavailable`, fail-closed). `cryptoModuleDef`
+  se **auto-declara por import** (`declareModule` en cryptoModule.ts,
+  ADR-0100): montar la capa SDUI negocia `crypto` como optional sin
+  wiring manual. **Bindings host**:
+  `ElurCryptoModule.kt` (Android) y `elur_crypto_module.cpp` (Linux,
+  OpenSSL EVP Ed25519 — el build localiza `libcrypto` por pkg-config
+  y define `ELUR_HAVE_CRYPTO`; sin él el módulo no se registra, nunca
+  un comando mudo).
+- **Android — la capacidad es del provider, no del API**: medido
+  on-device (emulador sdk_gphone API 35 vs Xiaomi API 36) — el
+  Conscrypt es módulo Mainline/APEX (se actualiza vía Play) y un build
+  puede no implementar EdDSA: `getInstance("Ed25519")` sin provider
+  resolvía a `AndroidKeyStore` (factory solo-keystore →
+  `InvalidKeySpecException` en X509) y tras iterar la cadena **ningún
+  provider completaba la ruta** (`AndroidOpenSSL` incluido:
+  `NoSuchAlgorithmException`). El registro usa
+  `ElurCryptoModule.isSupported()` — probe real de la ruta completa
+  (X509 + initVerify + verify sobre la clave pública del RFC 8032
+  TEST 1, firma cero): sin provider que la recorra, el hello no lista
+  `crypto` y el def negocia `unavailable` — nunca un módulo anunciado
+  que siempre responde `ok:false`. En 24–32 el probe es false por
+  `SDK_INT` antes de tocar providers; la vía
+  `net.i2p.crypto:eddsa` queda documentada para cubrir APIs/builds sin
+  EdDSA cuando haya consumidor.
 - `validateEnvelope({requireSig:true})` chequea presencia/forma
   (`sdui.sig.absent|shape|alg`); la verificación criptográfica la
   exige el llamador antes de montar/servir — un `VerifyFn` que lanza
@@ -309,9 +328,15 @@ statecharts, firma del envelope, servidor gateway, servidor MCP.
   gateway,sign,downlevel,oracle}.test.ts` + `tests/parity/sdui-{expr,
   lower,manifest,gateway,sign,downlevel,oracle}.js` (mismo corpus,
   tres motores). `tests/tck/crypto.ts` certifica `crypto.verify`
-  on-device: **8/8 en QuickJS y 8/8 en Hermes** (Xiaomi 25100RA69G,
-  API 36, 2026-10-14 — negotiate, ambient resolve, VerifyFn, invoke
-  directo, envelope válido y tres alteraciones → `sdui.sig.invalid`).
+  on-device **en ambas ramas de capacidad**: presente ⇒ verifica —
+  **8/8 en QuickJS y 8/8 en Hermes** (Xiaomi 25100RA69G, API 36,
+  2026-10-14 — negotiate, ambient resolve, VerifyFn, invoke directo,
+  envelope válido y tres alteraciones → `sdui.sig.invalid`); ausente
+  ⇒ fail-closed — **4/4 en ambos motores** (emulador sdk_gphone
+  x86_64 API 35, 2026-10-14 — Conscrypt sin EdDSA → el probe
+  `isSupported()` no lo registra, negotiate devuelve sentinel
+  `capability`, `moduleVerifier`→null, `verifyEnvelopeViaModule`→
+  `sdui.sig.unavailable`).
 - Pendiente declarado: nuevos escalones según próximos bumps de IR,
-  cobertura `crypto.verify` en API <33 (vía `eddsa`, con consumidor),
-  servidor gateway como proceso y statecharts/A2UI (con consumidor).
+  cobertura `crypto.verify` en API <33 o Conscrypt sin EdDSA (vía
+  `eddsa`, con consumidor) y statecharts/A2UI (con consumidor).

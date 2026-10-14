@@ -820,9 +820,11 @@ sigue abierto:
   `canonicalJson(env−sig)`, verificación inyectada (`VerifyFn` —
   node:crypto en CLI vía `keygen|sign`+`--require-sig`; en embebidos
   va el comando de módulo host — `cryptoModuleDef` +
-  `moduleVerifier(entry)` ya implementados (src/sdui/cryptoModule.ts,
-  29 asserts en qjs+Hermes); el **binding nativo del comando** queda
-  pendiente en targets/).
+  `moduleVerifier(entry)` + `verifyEnvelopeViaModule(env)`
+  (camino seguro en una llamada: resolveModule ambient →
+  moduleVerifier → verify; sin negociación → `sdui.sig.unavailable`,
+  fail-closed); el def se **auto-declara por import** (ADR-0100).
+  Bindings nativos en targets/ hechos (abajo).
   **Handshake de perfil (mismo ADR)**: `versions()` reporta
   `platform` (ADR-0101/Platform.OS) y `sdui` (`opts.sdui` del
   composition root — patrón `engine`); `SduiProfile.manifest` lleva
@@ -830,18 +832,31 @@ sigue abierto:
   descriptor→perfil (plataforma sin columna → `sdui.profile.platform`),
   digest ≠ manifiesto de autorización → warn `sdui.gateway.manifest`.
   **Bindings `crypto.verify` host (mismo ADR)**: `ElurCryptoModule.kt`
-  (Android — `Signature` Ed25519, solo se registra API 33+; debajo
-  negocia `unavailable`, la vía `net.i2p.crypto:eddsa` queda
-  documentada) y `elur_crypto_module.cpp` (Linux — OpenSSL EVP
+  (Android) y `elur_crypto_module.cpp` (Linux — OpenSSL EVP
   Ed25519, `ELUR_HAVE_CRYPTO` por pkg-config; sin libcrypto el módulo
   no se registra). Lógica EVP verificada con firma real node:crypto
-  (válida→true, sig/payload alterados→false); compile Kotlin OK.
+  (válida→true, sig/payload alterados→false).
+  **Divergencia medida on-device (2026-10-14)**: la capacidad Ed25519
+  depende del **build de Conscrypt** (módulo Mainline/APEX), no del
+  nivel de API — el emulador sdk_gphone API 35 no tiene EdDSA en
+  NINGÚN provider (`AndroidOpenSSL` → NoSuchAlgorithmException;
+  `AndroidKeyStore` → InvalidKeySpecException en X509), mientras el
+  Xiaomi API 36 verifica. El registro usa el probe real
+  `ElurCryptoModule.isSupported()` (ruta X509+initVerify+verify sobre
+  la clave RFC 8032 TEST 1): sin provider que la complete, el hello no
+  lista `crypto` → negotiate devuelve sentinel `capability` — nunca
+  un módulo anunciado que siempre dice ok:false.
   **`crypto.verify` certificado on-device (2026-10-14)**:
   `tests/tck/crypto.ts` corre `verifyEnvelopeSignature` contra el
   binding nativo por el bridge real — **8/8 QuickJS + 8/8 Hermes**
   (Xiaomi 25100RA69G, API 36): negotiate required, ambient resolve,
   `moduleVerifier`, invoke directo `{ok:true}`, envelope válido y
-  tres alteraciones → `sdui.sig.invalid`.
+  tres alteraciones → `sdui.sig.invalid`. **Rama fail-closed
+  certificada**: **4/4 QuickJS + 4/4 Hermes** (emulador API 35):
+  negotiate→sentinel capability, ambient→misma entrada,
+  moduleVerifier→null, `verifyEnvelopeViaModule`→`sdui.sig.unavailable`.
+  La vía `net.i2p.crypto:eddsa` queda documentada para API<33 o
+  Conscrypt sin EdDSA, cuando haya consumidor.
   **Downlevelers (mismo ADR)**: `downlevelDocument` baja el IR por
   escalones `STEPS[to]` — 10→9 hornéa herencia tipográfica + shorthand
   `flex` (ADR-0127, fuente única `src/style/textInherit.ts`); binding
@@ -889,6 +904,23 @@ sigue abierto:
   realmente aplicado (antes `2px` inválido lo descartaba) →
   `aspect-ratio-from-width` **convergió** y salió del manifiesto
   (28 divergencias: 6 normativas, 22 aproximación).
+- [ ] **Divergencia `hermes-source` en app pesada** (hallada 2026-10-14,
+  emulador API 35): `--es appAsset` custom corre siempre source-eval
+  (el path `.hbc`/`.qjsc` es solo del bundle `elurApp` de assets,
+  MainActivity.kt). Bajo `engine=hermes` el bundle moderno de Mareas
+  evalúa sin excepción (runtime `ir=10` OK) pero el mount produce
+  ~3 ops y **todas las hojas quedan en rect 0** (59 warnings R4.7,
+  4 reintentos consumidos) → pantalla en blanco; bajo `quickjs` el
+  MISMO asset renderiza completo, y bajo hermes el contador mínimo
+  (`examples/counter`) también renderiza — la divergencia está en algo
+  del bundle grande (rutas async via `Promise.resolve().then(init)`,
+  estado con `persisted()`/i18n, fuentes declaradas) que source-eval
+  ejecuta distinto que el ES5+hbc. El path soportado de Hermes es
+  `.hbc` (verificado: elurStress feed 600 items renderiza entero) —
+  el gap es del fallback dev; lo honesto sería o arreglarlo o que el
+  host avise fail-loud cuando hermes-source evalúa un bundle no-ES5.
+  Repro: `adb shell am start ... --es appAsset elurMareas.js --es
+  engine hermes` → blanco; `--es engine quickjs` → render completo.
 
 ## 12. Estándar de conformidad por terceros (revisión externa, 2026-10-12)
 

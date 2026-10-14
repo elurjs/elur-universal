@@ -10,12 +10,15 @@ import {
         cryptoSign, verify as cryptoVerify,
 } from "node:crypto";
 import {
-    canonicalJson, checkSigShape, cryptoModuleDef, moduleVerifier,
-    SDUI_VERSION, sigPayload,
-    validateEnvelope, verifyEnvelopeSignature,
+    canonicalJson, checkSigShape, CRYPTO_MODULE, cryptoModuleDef,
+    moduleVerifier, SDUI_VERSION, sigPayload,
+    validateEnvelope, verifyEnvelopeSignature, verifyEnvelopeViaModule,
 } from "../../src/sdui/index";
 import type { SduiEnvelope, SduiSig } from "../../src/sdui/index";
 import type { ModuleHandle } from "../../src/native/module";
+import {
+    negotiateWebModules, registerWebModule,
+} from "../../src/native/webModule";
 
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const pubX = publicKey.export({ format: "jwk" }).x!;
@@ -170,4 +173,77 @@ describe("sdui sign (ADR-0182 §seguridad)", () => {
         expect(cryptoModuleDef.commands!.verify.output)
             .toEqual({ ok: "boolean" });
     });
+
+    it("importar la capa SDUI auto-declara crypto (ADR-0100)", async () => {
+        const { mergeDeclaredModules } =
+            await import("../../src/native/module");
+        const merged = mergeDeclaredModules();
+        expect(merged?.optional?.some((d) => d.name === CRYPTO_MODULE))
+            .toBe(true);
+    });
+
+    it("verifyEnvelopeViaModule: sin negociación → fail-closed",
+        async () => {
+            const g = globalThis as {
+                __elur_module_handles?: Record<string, unknown>;
+            };
+            delete g.__elur_module_handles;
+            const r = await verifyEnvelopeViaModule(signEnv(env()));
+            expect(r.ok).toBe(false);
+            expect(r.diagnostics.some(
+                (d) => d.rule === "sdui.sig.unavailable")).toBe(true);
+        });
+
+    it("verifyEnvelopeViaModule: negotiate → verify con crypto real",
+        async () => {
+            // Cadena completa: declareModule (import) → negotiate →
+            // resolveModule ambient → moduleVerifier → comando host —
+            // aquí el "host" es un WebModule con node:crypto real.
+            registerWebModule({
+                name: CRYPTO_MODULE,
+                onCommand(_id, cmd, argsJson, reply) {
+                    if (cmd !== "verify") {
+                        return reply.err("unsupported", cmd);
+                    }
+                    const a = JSON.parse(argsJson) as {
+                        payload: string; sig: string; key: string;
+                    };
+                    const ok = cryptoVerify(
+                        null, Buffer.from(a.payload, "utf8"),
+                        createPublicKey({
+                            key: { kty: "OKP", crv: "Ed25519", x: a.key },
+                            format: "jwk",
+                        }),
+                        Buffer.from(a.sig, "base64url"));
+                    reply.ok(JSON.stringify({ ok }));
+                },
+            });
+            const g = globalThis as {
+                __elur_module_handles?: Record<string, unknown>;
+            };
+            delete g.__elur_module_handles;
+            // platforms se redeclara para el test: el def real excluye
+            // 'web' (la negociación filtra por h.platform) — aquí el
+            // runtime "web" actúa de host nativo simulado.
+            await negotiateWebModules({
+                required: [
+                    { ...cryptoModuleDef, platforms: ["web"] },
+                ],
+            });
+            const e = signEnv(env());
+            expect((await verifyEnvelopeViaModule(e)).ok).toBe(true);
+            const tampered = signEnv(env());
+            // Alterar un char del MEDIO — el último char base64url de
+            // una firma de 64B (86 chars) solo cubre 2 bits útiles; un
+            // flip ahí puede caer en padding y decodificar igual.
+            const s = tampered.sig!.sig;
+            const mid = s.length >> 1;
+            tampered.sig = {
+                ...tampered.sig!, sig:
+                    s.slice(0, mid) + (s[mid] === "A" ? "B" : "A") +
+                    s.slice(mid + 1)
+            };
+            expect((await verifyEnvelopeViaModule(tampered)).ok)
+                .toBe(false);
+        });
 });

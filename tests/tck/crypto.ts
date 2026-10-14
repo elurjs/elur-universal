@@ -10,7 +10,10 @@
 // canónico del envelope — reproducible: `elur sdui sign` regenera.
 
 import { createEmbeddedHost } from "../../src/backends/native";
-import { cryptoModuleDef, moduleVerifier, CRYPTO_MODULE } from "../../src/sdui/cryptoModule";
+import {
+    cryptoModuleDef, moduleVerifier, verifyEnvelopeViaModule,
+    CRYPTO_MODULE,
+} from "../../src/sdui/cryptoModule";
 import { verifyEnvelopeSignature } from "../../src/sdui/sign";
 import { resolveModule } from "../../src/native/module";
 import type { ModuleHandle, ModuleEntry } from "../../src/native/module";
@@ -48,14 +51,22 @@ const host = createEmbeddedHost({});
 async function run(): Promise<void> {
     const neg = await host.modules.negotiate({ required: [cryptoModuleDef] });
     const entry = neg.handles[CRYPTO_MODULE];
-    check("negotiate: crypto required presente", neg.ok && isHandle(entry),
+    // La presencia del módulo está gobernada por capacidad (isSupported
+    // en Android prueba la ruta Ed25519 real — un Conscrypt sin EdDSA
+    // no lo lista aunque el SDK sea ≥33). Ambas ramas son contrato:
+    // presente ⇒ verifica; ausente ⇒ fail-closed verificable.
+    check("negotiate: crypto responde (presente o unavailable tipado)",
+        isHandle(entry) ||
+        (entry?.status === "unavailable" && entry.name === CRYPTO_MODULE),
         entry && !isHandle(entry) ? entry.reason : undefined);
 
     const ambient = resolveModule(CRYPTO_MODULE);
-    check("ambient: resolveModule('crypto') → handle", isHandle(ambient));
+    check("ambient: resolveModule('crypto') → misma entrada negociada",
+        isHandle(ambient) === isHandle(entry));
 
     const verify = moduleVerifier(entry);
-    check("moduleVerifier → VerifyFn", typeof verify === "function");
+    check("moduleVerifier → VerifyFn sii handle",
+        (typeof verify === "function") === isHandle(entry));
 
     if (isHandle(entry)) {
         const direct = await entry.invoke("verify", {
@@ -86,6 +97,14 @@ async function run(): Promise<void> {
         if (kids && kids[0]) kids[0].text = "alterado";
         const r3 = await verifyEnvelopeSignature(badDoc, verify);
         check("payload alterado → sdui.sig.invalid", !r3.ok);
+    } else {
+        // Rama sin capacidad: la firma requerida NO puede pasar — el
+        // carril verifica el cierre completo, no solo el sentinel.
+        const via = await verifyEnvelopeViaModule(envelope(true));
+        check("sin binding → verifyEnvelopeViaModule fail-closed",
+            !via.ok && via.diagnostics.some(
+                (d) => d.rule === "sdui.sig.unavailable"),
+            via.diagnostics.map((d) => d.rule).join(","));
     }
 }
 

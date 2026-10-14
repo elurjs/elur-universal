@@ -127,6 +127,15 @@ verifyEnvelopeSignature(signed, function () { return true; })
             "verify input tipado");
         assert(cryptoModuleDef.commands.verify.output.ok === "boolean",
             "verify output tipado");
+        // verifyEnvelopeViaModule sin negociación previa → fail-closed
+        // (sdui.sig.unavailable), nunca un pase por módulo ausente.
+        return verifyEnvelopeViaModule(signed);
+    })
+    .then(function (r) {
+        assert(r.ok === false, "viaModule sin negociar → inválida");
+        assert(r.diagnostics.some(function (d) {
+            return d.rule === "sdui.sig.unavailable";
+        }), "sdui.sig.unavailable tipado");
         console.log("PARITY-END sdui-sign passed=" + passed +
             " failed=" + failed);
     });

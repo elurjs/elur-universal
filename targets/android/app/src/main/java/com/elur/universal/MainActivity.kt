@@ -1,6 +1,5 @@
 package com.elur.universal
 
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
@@ -395,10 +394,12 @@ class MainActivity : ComponentActivity() {
             renderer.registerModule(ElurTckModule())
         }
         // ADR-0182: módulo "crypto" — verificación ed25519 de envelopes
-        // SDUI. Signature.getInstance("Ed25519") exige API 33+; debajo
-        // el módulo no se registra y negocia unavailable (la vía
-        // net.i2p.crypto:eddsa queda documentada en ElurCryptoModule).
-        if (Build.VERSION.SDK_INT >= 33) {
+        // SDUI. La capacidad depende del build de Conscrypt (APEX), no
+        // solo del SDK: isSupported() corre un probe real de la ruta
+        // Ed25519 y sin él el módulo no se registra — el def negocia
+        // unavailable (la vía net.i2p.crypto:eddsa queda documentada en
+        // ElurCryptoModule para consumidores <33 o sin EdDSA).
+        if (ElurCryptoModule.isSupported()) {
             renderer.registerModule(ElurCryptoModule())
         }
         // ADR-0076: el registro sigue siendo explícito del host, pero

@@ -21,10 +21,16 @@
 // El def + el adapter JS son la mitad del contrato; la otra mitad es
 // la implementación nativa del comando.
 
-import { NATIVE_ABI_VERSION } from "../native/module";
+import {
+    declareModule, NATIVE_ABI_VERSION, resolveModule,
+} from "../native/module";
 import type {
     ModuleEntry, ModuleHandle, NativeModuleDef,
 } from "../native/module";
+import { diagnostic } from "./diagnostics";
+import type { Diagnostic } from "./diagnostics";
+import type { SduiEnvelope } from "./envelope";
+import { verifyEnvelopeSignature } from "./sign";
 import type { SduiSig, VerifyFn } from "./sign";
 
 export const CRYPTO_MODULE = "crypto";
@@ -66,4 +72,36 @@ export function moduleVerifier(
             return false;
         }
     };
+}
+
+// ADR-0100 — el import ES la declaración: una app que monta la capa
+// SDUI negocia `crypto` como optional en el mount; sin binding host el
+// hello no lo lista y la entrada negocia `unavailable` (fail-closed —
+// verifyEnvelopeViaModule produce sdui.sig.unavailable, nunca un pase).
+declareModule(cryptoModuleDef);
+
+/** El camino seguro en una llamada: resuelve la entrada ambient
+ *  negociada por el mount vigente, fabrica el `VerifyFn` y verifica el
+ *  envelope. Módulo ausente/no negociado → `ok:false` +
+ *  `sdui.sig.unavailable` — la verificación requerida NUNCA se salta
+ *  por transporte; la política (`requireSig`) decide si eso aborta el
+ *  montaje. */
+export async function verifyEnvelopeViaModule(
+    env: SduiEnvelope,
+): Promise<{ ok: boolean; diagnostics: Diagnostic[] }> {
+    const verify = moduleVerifier(resolveModule(CRYPTO_MODULE));
+    if (!verify) {
+        return {
+            ok: false,
+            diagnostics: [diagnostic(
+                "sdui.sig.unavailable", "intent-auth", "error",
+                "módulo crypto no negociado en el host — firma no " +
+                "verificable (binding ausente o mount sin negociar)",
+                {
+                    hint: "declarar cryptoModuleDef o montar tras la " +
+                        "negociación de módulos"
+                })],
+        };
+    }
+    return verifyEnvelopeSignature(env, verify);
 }
