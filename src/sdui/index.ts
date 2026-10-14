@@ -8,7 +8,8 @@ export type {
 export { checkIntentManifest, checkSpecValue, manifestFromDefs } from "./manifest";
 export type { SduiManifest } from "./manifest";
 export {
-    applyPlatformFallbacks, manifestDigest, serveEnvelope,
+    applyPlatformFallbacks, manifestDigest, profileFromRuntime,
+    serveEnvelope,
 } from "./gateway";
 export type { ServeResult, SduiProfile } from "./gateway";
 export {

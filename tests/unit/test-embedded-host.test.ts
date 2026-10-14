@@ -397,6 +397,19 @@ describe("R7.3 — superficie de versiones del runtime", () => {
             .toBe("quickjs-ng");
     });
 
+    it("ADR-0182: versions() publica platform y sdui (handshake)", async () => {
+        const { createEmbeddedHost } = await import("../../src/backends/native");
+        const { SDUI_VERSION } = await import("../../src/sdui/envelope");
+        // Sin declaración: platform de la detección por globals (node en
+        // vitest), sdui ausente = cliente IR plano.
+        const plain = createEmbeddedHost({}).versions();
+        expect(typeof plain.platform).toBe("string");
+        expect(plain.sdui).toBeUndefined();
+        // Declarada por el composition root (patrón engine).
+        const v = createEmbeddedHost({}, { sdui: SDUI_VERSION }).versions();
+        expect(v.sdui).toBe(SDUI_VERSION);
+    });
+
     it("V15: engine declarado por el bridge se publica tal cual", async () => {
         const { createEmbeddedHost } = await import("../../src/backends/native");
         const g = globalThis as {
@@ -545,7 +558,7 @@ describe("ADR-0172 — identidad y protocolo del host", () => {
     it("payload JSON inválido en canal reservado: se cuenta y se loguea, no se traga", () => {
         makeBridge();
         const host = createEmbeddedHost({});
-        const err = vi.spyOn(console, "error").mockImplementation(() => {});
+        const err = vi.spyOn(console, "error").mockImplementation(() => { });
         const call = (globalThis as {
             __elurCallHandlerWithString?: (n: string, v: string) => void;
         }).__elurCallHandlerWithString!;

@@ -820,9 +820,14 @@ sigue abierto:
   `canonicalJson(env−sig)`, verificación inyectada (`VerifyFn` —
   node:crypto en CLI vía `keygen|sign`+`--require-sig`; en embebidos
   irá el comando de módulo host `crypto.verify`, pendiente).
-  Pendiente: `crypto.verify` host, handshake de perfil en `versions()`
-  (`sdui`+digest), downlevelers por `divergence.class`, oráculos de
-  layout/a11y en el bucle del agente.
+  **Handshake de perfil (mismo ADR)**: `versions()` reporta
+  `platform` (ADR-0101/Platform.OS) y `sdui` (`opts.sdui` del
+  composition root — patrón `engine`); `SduiProfile.manifest` lleva
+  el digest de la superficie negociada, `profileFromRuntime` convierte
+  descriptor→perfil (plataforma sin columna → `sdui.profile.platform`),
+  digest ≠ manifiesto de autorización → warn `sdui.gateway.manifest`.
+  Pendiente: `crypto.verify` host, downlevelers por
+  `divergence.class`, oráculos de layout/a11y en el bucle del agente.
 - [x] **Gate doc↔código** → ADR-0153 (2026-10-07): `cli/gen-doc-data.mjs`
   genera `docs/doc-data.json` desde el código (versiones de contrato
   importadas de `src/`, `WIRE_OPS`, capabilities, conteos, divergencias

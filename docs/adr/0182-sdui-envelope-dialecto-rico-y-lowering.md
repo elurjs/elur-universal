@@ -139,9 +139,18 @@ actions: {name: {args?}}, nav: string[]}`.
 ### El gateway como función pura (`src/sdui/gateway.ts`)
 
 `serveEnvelope(env, profile, {manifest})` — política sin IO: el
-servidor que la use la envuelve. `SduiProfile = {platform, ir, sdui?}`:
-lo que el handshake publica (hoy `versions()` da `ir`/`caps`; `sdui`
-es propuesta — el bundle elurSdui presente en el cliente).
+servidor que la use la envuelve. `SduiProfile = {platform, ir, sdui?,
+manifest?}`: lo que el handshake publica. `versions()` del host ya
+reporta `platform` y `sdui` (este último por `opts.sdui` del
+composition root — patrón `engine`, declarado nunca inferido);
+`manifest` es el digest de la superficie negociada.
+`profileFromRuntime(descriptor, {manifest})` es el glue DOM-free que
+convierte el descriptor en perfil — `platform` fuera de
+`CAPABILITY_PLATFORMS` (sin columna en la matriz) → `null` +
+diagnóstico `sdui.profile.platform`, nunca una plataforma inventada.
+Si el digest declarado difiere del manifiesto de autorización → warn
+`sdui.gateway.manifest` (no es rechazo: el doc ya validó, pero un
+intent puede resolver contra un comando distinto en el cliente).
 
 - **`sdui === SDUI_VERSION` → `live`**: el envelope viaja y el cliente
   baja el dialecto en `mountEnvelope`.
@@ -162,8 +171,8 @@ antes de validar y en ambos modos. Sin `fallback` declarado la matriz
 reporta el error `capability` — nunca sustitución inventada.
 
 `manifestDigest(manifest)` — FNV-1a hex8 sobre `canonicalJson`; viaja
-en el handshake para que gateway y cliente comparen superficie de
-comandos/acciones sin listarla entera.
+en el handshake (`profile.manifest`) para que gateway y cliente
+comparen superficie de comandos/acciones sin listarla entera.
 
 ### Firma del envelope (`src/sdui/sign.ts`)
 
@@ -219,6 +228,5 @@ statecharts, firma del envelope, servidor gateway, servidor MCP.
   gateway,sign}.js` (mismo corpus, tres motores; la firma se certifica
   con `VerifyFn` inyectada — el crypto host es pendiente).
 - Pendiente declarado: comando de módulo host `crypto.verify` para
-  embebidos, handshake de perfil con `sdui`+digest en `versions()`,
-  downlevelers por `divergence.class`, servidor gateway y carriles
-  `render`/`a11y`/`parity` del bucle, MCP.
+  embebidos, downlevelers por `divergence.class`, servidor gateway y
+  carriles `render`/`a11y`/`parity` del bucle, MCP.

@@ -126,4 +126,36 @@ var fb = applyPlatformFallbacks({
 assert(fb.children[0].type === "row", "fallback en children");
 assert(fb.children[1].then.type === "text", "fallback dentro de when");
 
+// profileFromRuntime: descriptor → perfil con digest de manifiesto
+var pm = { nav: ["/home"] };
+var pr = profileFromRuntime(
+    { platform: "android", ir: 10, sdui: SDUI_VERSION },
+    { manifest: pm });
+assert(pr.profile !== null, "profileFromRuntime android → perfil");
+assert(pr.profile.platform === "android" && pr.profile.sdui === SDUI_VERSION,
+    "perfil lleva platform+sdui");
+assert(pr.profile.manifest === manifestDigest(pm),
+    "perfil lleva digest del manifiesto");
+assert(pr.diagnostics.length === 0, "profileFromRuntime sin diagnósticos");
+var prBad = profileFromRuntime({ platform: "node", ir: 10 });
+assert(prBad.profile === null, "node sin columna → null");
+assert(prBad.diagnostics[0].rule === "sdui.profile.platform",
+    "diagnóstico sdui.profile.platform");
+
+// digest del perfil ≠ manifiesto de autorización → warn en diagnostics
+var envWarn = { sdui: SDUI_VERSION, doc: { root: { type: "text", text: "x" } } };
+var rW = serveEnvelope(envWarn,
+    { platform: "web", ir: 10, sdui: SDUI_VERSION, manifest: "deadbeef" },
+    { manifest: pm });
+assert(rW.mode === "live", "warn de digest no cambia el modo");
+assert(rW.diagnostics.some(function (d) {
+    return d.rule === "sdui.gateway.manifest" && d.severity === "warn";
+}), "digest ≠ → warn sdui.gateway.manifest");
+var rOk = serveEnvelope(envWarn,
+    { platform: "web", ir: 10, sdui: SDUI_VERSION, manifest: manifestDigest(pm) },
+    { manifest: pm });
+assert(!rOk.diagnostics.some(function (d) {
+    return d.rule === "sdui.gateway.manifest";
+}), "digest = → sin warn");
+
 console.log("PARITY-END sdui-gateway passed=" + passed + " failed=" + failed);

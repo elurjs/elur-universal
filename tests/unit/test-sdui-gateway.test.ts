@@ -7,8 +7,9 @@
 import { describe, it, expect } from "vitest";
 import { IR_VERSION } from "../../src/ir/schema";
 import {
-    applyPlatformFallbacks, manifestDigest, SDUI_VERSION, serveEnvelope,
-    type SduiEnvelope, type SduiProfile,
+    applyPlatformFallbacks, manifestDigest, profileFromRuntime,
+    SDUI_VERSION, serveEnvelope,
+    type SduiEnvelope, type SduiManifest, type SduiProfile,
 } from "../../src/sdui/index";
 import type { SduiError } from "../../src/sdui/index";
 
@@ -169,5 +170,49 @@ describe("sdui gateway (ADR-0182 P1)", () => {
         expect(a).toMatch(/^[0-9a-f]{8}$/);
         const c = manifestDigest({ nav: ["/b"] });
         expect(c).not.toBe(a);
+    });
+
+    it("profileFromRuntime mapea descriptor → perfil con digest", () => {
+        const manifest: SduiManifest = { nav: ["/home"] };
+        const { profile, diagnostics } = profileFromRuntime(
+            { platform: "android", ir: IR_VERSION, sdui: SDUI_VERSION },
+            { manifest },
+        );
+        expect(diagnostics).toHaveLength(0);
+        expect(profile).toEqual({
+            platform: "android", ir: IR_VERSION, sdui: SDUI_VERSION,
+            manifest: manifestDigest(manifest),
+        });
+    });
+
+    it("profileFromRuntime rechaza plataforma sin columna en la matriz",
+        () => {
+            const { profile, diagnostics } = profileFromRuntime(
+                { platform: "node", ir: IR_VERSION });
+            expect(profile).toBeNull();
+            expect(diagnostics[0].rule).toBe("sdui.profile.platform");
+        });
+
+    it("digest del perfil ≠ manifiesto de autorización → warn", () => {
+        const manifest: SduiManifest = {
+            modules: { kv: { get: {} } }, nav: ["/home"],
+        };
+        const env: SduiEnvelope = {
+            sdui: SDUI_VERSION,
+            doc: { root: { type: "text", text: "hola" } },
+        };
+        const r = serveEnvelope(
+            env, PROFILE({ manifest: "deadbeef" }),
+            { manifest });
+        expect(r.diagnostics.some(
+            (d) => d.rule === "sdui.gateway.manifest" &&
+                d.severity === "warn")).toBe(true);
+        // Digest coincidente: sin warn.
+        const r2 = serveEnvelope(
+            env,
+            PROFILE({ manifest: manifestDigest(manifest) }),
+            { manifest });
+        expect(r2.diagnostics.some(
+            (d) => d.rule === "sdui.gateway.manifest")).toBe(false);
     });
 });

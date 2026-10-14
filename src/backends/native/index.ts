@@ -50,6 +50,7 @@ import { createUiThreadRunner, type UiWorkletBridge } from "../../animations/uiR
 import { createModuleRuntime, moduleError } from "../../native/module";
 import type { ModuleRuntime } from "../../native/module";
 import { setSystemColorScheme } from "../../style/theme";
+import { Platform } from "../../platform";
 import {
     disposeSharedRegions,
     resolveSharedMarker,
@@ -171,6 +172,14 @@ export interface RuntimeDescriptor {
     /** ADR-0172 — la que declara el host (`null` = no declara). */
     hostBridgeAbi: number | null;
     engine: string;
+    /** ADR-0101/0182 — plataforma del artefacto (define de build o
+     *  detección por globals). Viaja en el handshake SDUI: el gateway
+     *  baja el documento contra la columna de esta plataforma. */
+    platform: string;
+    /** ADR-0182 — versión del dialecto SDUI que el bundle baja por sí
+     *  mismo; ausente = cliente IR plano. Lo declara el composition
+     *  root (`opts.sdui`), nunca inferido — mismo patrón que `engine`. */
+    sdui?: number;
     caps: HostCapabilities;
 }
 
@@ -345,6 +354,10 @@ export function createEmbeddedHost(
     handlers: Record<string, (e?: unknown) => void>,
     opts?: {
         engine?: string;
+        /** ADR-0182 — el bundle incluye la capa SDUI con esta versión
+         *  del dialecto; se publica en `versions().sdui` para el
+         *  handshake del gateway. Ausente = cliente IR plano. */
+        sdui?: number;
         /**
          * R4.1 — fuente de contadores del mundo vivo (reconciler de la
          * pantalla/instancia): se invoca en cada snapshot y se publica
@@ -846,6 +859,8 @@ export function createEmbeddedHost(
                 // "unknown" es una respuesta honesta cuando el host
                 // no declara (heurística ausente ≠ quickjs).
                 engine: opts?.engine ?? b?.engine ?? "unknown",
+                platform: Platform.OS,
+                ...(opts?.sdui !== undefined ? { sdui: opts.sdui } : {}),
                 bridgeAbi: BRIDGE_ABI_VERSION,
                 hostBridgeAbi: typeof b?.bridgeAbi === "number" ? b.bridgeAbi : null,
                 caps: {
@@ -874,6 +889,7 @@ export function createEmbeddedHost(
         console.log(
             `[elur] runtime: ir=${v.ir} dlAbi=${v.dlAbi} nav=${v.nav} ` +
             `bridgeAbi=${v.bridgeAbi} engine=${v.engine} ` +
+            `platform=${v.platform} sdui=${v.sdui ?? "none"} ` +
             `caps=${caps || "none"} hostBridgeAbi=${v.hostBridgeAbi ?? "none"}`,
         );
     }
