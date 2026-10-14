@@ -1,0 +1,289 @@
+// src/sdui/envelope.ts — envelope SDUI versionado: validación estática
+// y materialización para montar por el pipeline estándar.
+// ADR-0182 — `sdui` es la versión del dialecto (independiente de
+// IR_VERSION: el lowering emite siempre al IR vigente). El rechazo
+// estricto se conserva: `sdui` distinto o documento con errores de
+// esquema → throw antes de tocar el reconciler.
+
+import { signal, type Signal } from "@elurjs/core/signals";
+import { ELEMENT_CATALOG } from "../ir/catalog";
+import type { HandlerDescriptor, IRDocument } from "../ir/schema";
+import { diagnostic, hasErrors, type Diagnostic } from "./diagnostics";
+import { collectRefs, validateExpr, type Expr } from "./expr";
+import type { IntentContext } from "./intents";
+import { lowerDocument, type LoweredDoc, type RichNode } from "./lower";
+
+export const SDUI_VERSION = 1;
+
+/** Envelope del dialecto — contexto del documento fuera del IR
+ *  (schema.ts: «capabilities vive en el envelope SDUI/transporte»). */
+export type SduiEnvelope = {
+    sdui: number;                                   // == SDUI_VERSION
+    doc: {
+        root?: RichNode;
+        /** Descriptores adicionales — nunca `kind:"js"` remoto
+         *  (ADR-0037: las funciones no serializan). */
+        handlers?: Record<string, HandlerDescriptor>;
+    };
+    /** Signals iniciales del documento — materializadas al montar. */
+    signals?: Record<string, unknown>;
+    /** Vocabulario que el documento requiere (nodos, intents). */
+    requires?: { nodes?: string[]; intents?: string[] };
+    profile?: string;
+    etag?: string;
+    ttl?: number;
+    sig?: string;                                   // firma — canal futuro
+};
+
+export type MountedSdui = {
+    document: IRDocument;
+    signals: Record<string, Signal<unknown>>;
+    handlers: Record<string, (e?: unknown) => void>;
+    diagnostics: Diagnostic[];
+};
+
+// refs locales disponibles dentro de `do`-blocks (ADR-0182).
+const LOCAL_REFS = new Set(["result", "event"]);
+
+function walkRich(
+    n: unknown,
+    path: string,
+    diags: Diagnostic[],
+    declared: Set<string>,
+): void {
+    if (n === null || typeof n !== "object") {
+        diags.push(diagnostic("sdui.node.shape", "schema", "error",
+            `nodo inválido en ${path}`));
+        return;
+    }
+    const node = n as RichNode;
+    const nodeId = typeof node.id === "string" ? node.id : undefined;
+    const isWhen = node.when !== undefined || node.then !== undefined;
+    const isSwitch = node.switch !== undefined || node.cases !== undefined;
+
+    if (isWhen && isSwitch) {
+        diags.push(diagnostic("sdui.node.wrapper", "schema", "error",
+            "wrappers `when` y `switch` son excluyentes", { nodeId }));
+    }
+    if ((isWhen || isSwitch) && node.type !== undefined) {
+        diags.push(diagnostic("sdui.node.wrapper", "schema", "error",
+            "un wrapper no puede llevar `type`", { nodeId }));
+    }
+    if (!isWhen && !isSwitch && typeof node.type !== "string") {
+        diags.push(diagnostic("sdui.node.type", "schema", "error",
+            "nodo sin `type` ni wrapper", { nodeId }));
+    } else if (typeof node.type === "string" &&
+        !(node.type in ELEMENT_CATALOG)) {
+        diags.push(diagnostic("sdui.node.catalog", "capability", "error",
+            `type "${node.type}" fuera de ELEMENT_CATALOG`, { nodeId }));
+    }
+
+    const checkExpr = (e: unknown, where: string): void => {
+        diags.push(...validateExpr(e, nodeId));
+        for (const ref of collectRefs(e)) {
+            if (!declared.has(ref) && !LOCAL_REFS.has(ref)) {
+                diags.push(diagnostic("sdui.ref.undeclared", "schema",
+                    "error", `ref no declarada en signals: ${ref}`,
+                    { nodeId, hint: `declara "${ref}" en envelope.signals` }));
+            }
+        }
+    };
+
+    if (isWhen) {
+        checkExpr(node.when, "when");
+        walkRich(node.then, path + "/then", diags, declared);
+        if (node.else !== undefined) {
+            walkRich(node.else, path + "/else", diags, declared);
+        }
+        return;
+    }
+    if (isSwitch) {
+        checkExpr(node.switch, "switch");
+        for (const [k, c] of Object.entries(node.cases ?? {})) {
+            walkRich(c, `${path}/case:${k}`, diags, declared);
+        }
+        if (node.default !== undefined) {
+            walkRich(node.default, path + "/default", diags, declared);
+        }
+        return;
+    }
+    if (typeof node.text === "object" && node.text !== null &&
+        "expr" in node.text) {
+        checkExpr((node.text as { expr: Expr }).expr, "text");
+    }
+    for (const map of [node.props, node.style]) {
+        if (!map) continue;
+        for (const [k, v] of Object.entries(map)) {
+            if (v !== null && typeof v === "object" && "expr" in
+                (v as object)) {
+                checkExpr((v as { expr: Expr }).expr, k);
+            }
+        }
+    }
+    if (node.events) {
+        for (const [ev, spec] of Object.entries(node.events)) {
+            if (spec && typeof spec === "object" && "do" in spec) {
+                const list = (spec as { do: unknown }).do;
+                if (!Array.isArray(list)) {
+                    diags.push(diagnostic("sdui.event.do", "schema",
+                        "error", `evento ${ev}: "do" exige array`,
+                        { nodeId }));
+                    continue;
+                }
+                for (const it of list) {
+                    validateIntent(it, diags, declared, nodeId);
+                }
+            } else if (!(spec && typeof spec === "object" &&
+                "handler" in spec)) {
+                diags.push(diagnostic("sdui.event.shape", "schema",
+                    "error", `evento ${ev} inválido`, { nodeId }));
+            }
+        }
+    }
+    node.children?.forEach((c, i) =>
+        walkRich(c, `${path}/c${i}`, diags, declared));
+}
+
+function validateIntent(
+    it: unknown,
+    diags: Diagnostic[],
+    declared: Set<string>,
+    nodeId?: string,
+): void {
+    if (it === null || typeof it !== "object") {
+        diags.push(diagnostic("sdui.intent.shape", "schema", "error",
+            "intent mal formado", { nodeId }));
+        return;
+    }
+    const o = it as Record<string, unknown>;
+    if ("module" in o) {
+        const t = o.module;
+        if (typeof t !== "string" || t.lastIndexOf(".") < 1 ||
+            t.lastIndexOf(".") === t.length - 1) {
+            diags.push(diagnostic("sdui.intent.module", "schema", "error",
+                "module intent sin forma `mod.cmd`", { nodeId }));
+        }
+    } else if ("set" in o) {
+        if (typeof o.set !== "string") {
+            diags.push(diagnostic("sdui.intent.set", "schema", "error",
+                "`set` exige nombre de signal", { nodeId }));
+        } else if (!declared.has(o.set)) {
+            diags.push(diagnostic("sdui.intent.set", "schema", "error",
+                `set sobre signal no declarada: ${o.set}`,
+                { nodeId, hint: `declara "${o.set}" en envelope.signals` }));
+        }
+    } else if ("emit" in o) {
+        if (typeof o.emit !== "string") {
+            diags.push(diagnostic("sdui.intent.emit", "schema", "error",
+                "`emit` exige nombre de acción", { nodeId }));
+        }
+        // La validación contra el manifiesto de acciones es pieza
+        // pendiente (ADR-0182 §manifiestos).
+    } else if ("nav" in o) {
+        const t = o.nav;
+        const ok = typeof t === "string" ||
+            (t !== null && typeof t === "object" &&
+                typeof (t as { path?: unknown }).path === "string");
+        if (!ok) {
+            diags.push(diagnostic("sdui.intent.nav", "schema", "error",
+                "`nav` exige path o {path, params?}", { nodeId }));
+        }
+    } else {
+        diags.push(diagnostic("sdui.intent.unknown", "schema", "warn",
+            `intent sin tipo conocido`, { nodeId }));
+    }
+    // Exprs dentro de args
+    const args = (o as { args?: unknown }).args;
+    if (args && typeof args === "object") {
+        for (const v of Object.values(args)) {
+            diags.push(...validateExpr(v, nodeId));
+            for (const ref of collectRefs(v)) {
+                if (!declared.has(ref) && !LOCAL_REFS.has(ref)) {
+                    diags.push(diagnostic("sdui.ref.undeclared", "schema",
+                        "error", `ref no declarada: ${ref}`, { nodeId }));
+                }
+            }
+        }
+    }
+}
+
+/** Validación estática — nunca lanza; un documento remoto malformado
+ *  produce diagnósticos, no un throw tardío. */
+export function validateEnvelope(
+    env: unknown,
+): { ok: boolean; diagnostics: Diagnostic[] } {
+    const diags: Diagnostic[] = [];
+    const e = env as SduiEnvelope | null | undefined;
+    if (e === null || typeof e !== "object") {
+        diags.push(diagnostic("sdui.envelope.shape", "schema", "error",
+            "envelope no es objeto"));
+        return { ok: false, diagnostics: diags };
+    }
+    if (e.sdui !== SDUI_VERSION) {
+        diags.push(diagnostic("sdui.version", "schema", "error",
+            `sdui=${String(e.sdui)} no soportada`,
+            { expected: String(SDUI_VERSION), actual: String(e.sdui) }));
+    }
+    const declared = new Set(Object.keys(e.signals ?? {}));
+    for (const name of declared) {
+        if (name.startsWith("__sdui_") || LOCAL_REFS.has(name)) {
+            diags.push(diagnostic("sdui.signals.reserved", "schema",
+                "error", `nombre de signal reservado: ${name}`));
+        }
+    }
+    const h = e.doc?.handlers ?? {};
+    for (const [name, hd] of Object.entries(h)) {
+        if (hd && typeof hd === "object" && hd.kind === "js") {
+            diags.push(diagnostic("sdui.handlers.js", "schema", "error",
+                `handler ${name} declara kind:"js" — las funciones no ` +
+                "serializan (ADR-0037); usa intents `do` o `command`"));
+        }
+    }
+    if (e.doc?.root === undefined) {
+        diags.push(diagnostic("sdui.doc.root", "schema", "error",
+            "doc.root ausente"));
+    } else {
+        walkRich(e.doc.root, "/root", diags, declared);
+    }
+    return { ok: !hasErrors(diags), diagnostics: diags };
+}
+
+export type SduiError = Error & { diagnostics: Diagnostic[] };
+function fail(msg: string, diagnostics: Diagnostic[]): never {
+    const err = new Error(msg) as SduiError;
+    err.diagnostics = diagnostics;
+    throw err;
+}
+
+/** Materializa el envelope: valida, crea signals, baja el dialecto a
+ *  `IRDocument` vigente y materializa los handlers `do`. El resultado
+ *  alimenta `createReconciler` por el pipeline de siempre. Rechazo
+ *  estricto: versión distinta o errores → `SduiError` con diagnósticos. */
+export function mountEnvelope(
+    env: SduiEnvelope,
+    deps: Omit<IntentContext, "signals">,
+): MountedSdui {
+    const { ok, diagnostics } = validateEnvelope(env);
+    if (!ok) {
+        fail("[elur/sdui] envelope rechazado", diagnostics);
+    }
+    const signals: Record<string, Signal<unknown>> = {};
+    for (const [k, v] of Object.entries(env.signals ?? {})) {
+        signals[k] = signal(v);
+    }
+    const intents: IntentContext = { ...deps, signals };
+    const lowered = lowerDocument(
+        env.doc as { root?: RichNode; handlers?: Record<string, HandlerDescriptor> },
+        { signals, intents },
+    );
+    if (hasErrors(lowered.diagnostics)) {
+        fail("[elur/sdui] documento rechazado en lowering",
+            [...diagnostics, ...lowered.diagnostics]);
+    }
+    return {
+        document: lowered.document,
+        signals,
+        handlers: lowered.handlers,
+        diagnostics: [...diagnostics, ...lowered.diagnostics],
+    };
+}

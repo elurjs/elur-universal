@@ -800,7 +800,12 @@ sigue abierto:
   diseñar aún. Estado del análisis (qué ya está preparado en el
   diseño y el espacio de opciones, visión agente-compilador
   ajustada): `SDUI.md` en la raíz del workspace — interno, fuera del
-  repo como `v5-src/`.
+  repo como `v5-src/`. **Núcleo implementado (ADR-0182, 2026-10-14)**:
+  envelope `SDUI_VERSION` 1, expression-AST total, `when`/`switch` →
+  display por computed, intents `module`/`set`/`emit`/`nav`, lowering
+  DOM-free compartido + `elur sdui catalog/validate/lower`. Pendiente:
+  manifiestos declarativos de comandos/acciones, gateway con perfiles
+  y downlevel, firma del envelope, oráculos de layout/a11y en el bucle.
 - [x] **Gate doc↔código** → ADR-0153 (2026-10-07): `cli/gen-doc-data.mjs`
   genera `docs/doc-data.json` desde el código (versiones de contrato
   importadas de `src/`, `WIRE_OPS`, capabilities, conteos, divergencias

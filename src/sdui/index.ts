@@ -1,0 +1,17 @@
+// src/sdui/index.ts — capa SDUI: envelope versionado, dialecto rico,
+// lowering a IR estándar. ADR-0182. Todo DOM-free (corre en el engine).
+
+export { SDUI_VERSION, mountEnvelope, validateEnvelope } from "./envelope";
+export type { MountedSdui, SduiEnvelope, SduiError } from "./envelope";
+export {
+    evalExpr, validateExpr, collectRefs, EXPR_MAX_DEPTH, EXPR_MAX_NODES,
+} from "./expr";
+export type { Expr, ExprRead } from "./expr";
+export { lowerDocument } from "./lower";
+export type { LoweredDoc, LowerCtx, RichEvent, RichNode, RichValue } from "./lower";
+export { runIntents } from "./intents";
+export type { Intent, IntentContext } from "./intents";
+export { diagnostic, hasErrors } from "./diagnostics";
+export type {
+    Diagnostic, DiagnosticClass, DiagnosticSeverity,
+} from "./diagnostics";

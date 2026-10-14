@@ -78,6 +78,13 @@ if (cmd === "inspect") {
     process.exit(0);
 }
 
+if (cmd === "sdui") {
+    // ADR-0182 — herramientas del dialecto SDUI:
+    //   catalog (vocabulario del agente) · validate · lower
+    run("bun", "cli/sdui.mjs", ...args.slice(1));
+    process.exit(0);
+}
+
 if (cmd === "visual-parity") {
     // Docs §3.16 — paridad geométrica web↔Android por data-elur-id.
     run("bun", "cli/visual-parity.mjs", ...args.slice(1));
