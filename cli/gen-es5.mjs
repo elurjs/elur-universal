@@ -21,8 +21,14 @@ async function transform(inPath, outPath) {
         presets: [["@babel/preset-env", { targets: "ie 11", modules: false }]],
         filename: inPath,
     });
-    writeFileSync(outPath, result.code, "utf-8");
-    console.log(`[gen-es5] ${inPath} → ${outPath} (${src.length} → ${result.code.length} bytes)`);
+    // Babel inyecta sus helpers (var _excluded, _objectWithoutProperties,
+    // regenerator) a nivel top del archivo — sin IIFE colisionan entre
+    // bundles concatenados (caril Hermes: cada uno pisaba _excluded del
+    // anterior). Envolver preserva la semántica: los exposes siguen
+    // siendo globalThis.X explícitos.
+    writeFileSync(outPath,
+        "(function () {\n" + result.code + "\n})();\n", "utf-8");
+    console.log(`[gen-es5] ${inPath} → ${outPath} (${src.length} → ${result.code.length + 25} bytes)`);
 }
 
 if (input === "--dir") {

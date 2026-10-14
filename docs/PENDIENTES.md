@@ -815,11 +815,14 @@ sigue abierto:
   (`{platform, ir, sdui?}`) — `do`-blocks no serializan a IR plano
   (rechazo `sdui.gateway.intents`, el wire exige dialecto o handlers
   por nombre), `fallback` por nodo sustituye types sin materialización,
-  `manifestDigest` (FNV-1a canónico) para el handshake.
-  Pendiente: firma del envelope (`sig` reservado — HMAC vs ed25519 con
-  la restricción de verificación sin WebCrypto en motores embebidos),
-  handshake de perfil en `versions()`, downlevelers por
-  `divergence.class`, oráculos de layout/a11y en el bucle del agente.
+  `manifestDigest` (FNV-1a canónico) para el handshake. **Firma del
+  envelope (mismo ADR)**: `sig:{alg:"ed25519",key,sig}` sobre
+  `canonicalJson(env−sig)`, verificación inyectada (`VerifyFn` —
+  node:crypto en CLI vía `keygen|sign`+`--require-sig`; en embebidos
+  irá el comando de módulo host `crypto.verify`, pendiente).
+  Pendiente: `crypto.verify` host, handshake de perfil en `versions()`
+  (`sdui`+digest), downlevelers por `divergence.class`, oráculos de
+  layout/a11y en el bucle del agente.
 - [x] **Gate doc↔código** → ADR-0153 (2026-10-07): `cli/gen-doc-data.mjs`
   genera `docs/doc-data.json` desde el código (versiones de contrato
   importadas de `src/`, `WIRE_OPS`, capabilities, conteos, divergencias
@@ -924,3 +927,13 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   ADR-0165 — mismo solver exacto en runner JS, `animEase` Linux y
   `navInterpolator` Android (PathInterpolator). Unit 7 tests + 4
   aserciones en paridad (82/82).
+- [x] **Helpers Babel aislados por bundle** (2026-10-14, encontrado por
+  el carril Hermes): `gen-es5` inyectaba `var _excluded`,
+  `_objectWithoutProperties`, `_regenerator` a nivel top del archivo
+  — fuera del IIFE del bundle. En el carril de paridad concatenado el
+  último módulo pisaba `_excluded` del resto (Sdui `["sig"]` vs el
+  `["flex"]` del reconciler — el `style`-rest excluía la clave
+  equivocada). `gen-es5.mjs` envuelve la salida en `(function(){})()`:
+  helpers por bundle, exposes `globalThis.*` intactos. qjs no lo veía
+  (los `.js` modernos sí llevan IIFE desde gen-bundle) — el bug solo
+  existía en el path ES5→HBC.

@@ -1,8 +1,8 @@
 # ADR-0182: SDUI — envelope versionado, dialecto rico y lowering compartido
 
 Fecha: 2026-10-14 · Estado: aceptado (núcleo, manifiestos, lowering
-estático y función gateway implementados; firma del envelope y
-servicio quedan pendientes)
+estático, función gateway y firma del envelope implementados; servicio
+gateway, downlevelers y verificación por módulo host pendientes)
 
 ## Contexto
 
@@ -161,9 +161,32 @@ sub-árbol alternativo; `applyPlatformFallbacks` lo sustituye cuando el
 antes de validar y en ambos modos. Sin `fallback` declarado la matriz
 reporta el error `capability` — nunca sustitución inventada.
 
-`manifestDigest(manifest)` — FNV-1a hex8 sobre JSON canónico (claves
-ordenadas); viaja en el handshake para que gateway y cliente comparen
-superficie de comandos/acciones sin listarla entera.
+`manifestDigest(manifest)` — FNV-1a hex8 sobre `canonicalJson`; viaja
+en el handshake para que gateway y cliente comparen superficie de
+comandos/acciones sin listarla entera.
+
+### Firma del envelope (`src/sdui/sign.ts`)
+
+Un documento remoto es una frontera de confianza: sin firma, SDUI es
+RCE de diseño. Decisión: **ed25519 con verificación inyectada**.
+
+- `sig` es **objeto** `{alg:"ed25519", key, sig}` (campos base64url,
+  consistencia JWK — `key` es la `x` pública; permite keyring futuro).
+- Lo firmado es `canonicalJson(envelope − sig)` — claves ordenadas
+  recursivamente, sin espacios; el mismo canon que `manifestDigest`.
+- `verifyEnvelopeSignature(env, verify)` es paso **async separado**:
+  `VerifyFn` la inyecta el llamador — node:crypto en el CLI/servidor
+  (`sdui keygen|sign`, `--require-sig --pubkey`); en motores embebidos
+  (sin WebCrypto) irá el comando de módulo host `crypto.verify` —
+  **el punto de inyección ya es el contrato**, la implementación host
+  queda pendiente declarada.
+- `validateEnvelope({requireSig:true})` chequea presencia/forma
+  (`sdui.sig.absent|shape|alg`); la verificación criptográfica la
+  exige el llamador antes de montar/servir — un `VerifyFn` que lanza
+  produce `sdui.sig.invalid`, nunca propagación.
+- Descartado HMAC: exige el secreto en cada cliente (un cliente
+  comprometido = firma falsificable); ed25519 deja la privada solo en
+  el servidor.
 
 ### Fuera de alcance (explícito)
 
@@ -192,10 +215,10 @@ statecharts, firma del envelope, servidor gateway, servidor MCP.
   declarativa que viaja al agente/gateway — el `elur.plugin.json`
   generado y este manifiesto derivan del mismo def normativo.
 - Tests: `tests/unit/test-sdui-{expr,lower,intents,manifest,static,
-  gateway}.test.ts` + `tests/parity/sdui-{expr,lower,manifest,
-  gateway}.js` (mismo corpus, tres motores).
-- Pendiente declarado: firma del envelope (`sig` reservado — esquema
-  por decidir: HMAC vs ed25519, la verificación en motores embebidos
-  sin WebCrypto es el cuello real), downlevelers por
-  `divergence.class`, handshake de perfil con digest, servidor gateway
-  y carriles `render`/`a11y`/`parity` del bucle, MCP.
+  gateway,sign}.test.ts` + `tests/parity/sdui-{expr,lower,manifest,
+  gateway,sign}.js` (mismo corpus, tres motores; la firma se certifica
+  con `VerifyFn` inyectada — el crypto host es pendiente).
+- Pendiente declarado: comando de módulo host `crypto.verify` para
+  embebidos, handshake de perfil con `sdui`+digest en `versions()`,
+  downlevelers por `divergence.class`, servidor gateway y carriles
+  `render`/`a11y`/`parity` del bucle, MCP.

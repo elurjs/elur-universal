@@ -34,6 +34,7 @@ import type { SduiEnvelope } from "./envelope";
 import { lowerDocument, type RichNode } from "./lower";
 import type { IntentContext } from "./intents";
 import type { SduiManifest } from "./manifest";
+import { canonicalJson } from "./sign";
 import { signal, type Signal } from "@elurjs/core/signals";
 
 /** Perfil declarado del cliente — lo que el handshake publica (hoy
@@ -102,19 +103,12 @@ export function applyPlatformFallbacks(
     return n;
 }
 
-/** Digest estable del manifiesto — FNV-1a sobre JSON con claves
- *  ordenadas. DOM-free; viaja en el handshake para que el gateway
- *  verifique que su superficie coincide con la del cliente. */
+/** Digest estable del manifiesto — FNV-1a sobre `canonicalJson`
+ *  (mismo canon que la firma, sign.ts). DOM-free; viaja en el
+ *  handshake para que el gateway verifique que su superficie coincide
+ *  con la del cliente. */
 export function manifestDigest(manifest: SduiManifest): string {
-    const canon = (v: unknown): string => {
-        if (v === null || typeof v !== "object") return JSON.stringify(v);
-        if (Array.isArray(v)) return `[${v.map(canon).join(",")}]`;
-        const o = v as Record<string, unknown>;
-        return "{" + Object.keys(o).sort()
-            .map((k) => `${JSON.stringify(k)}:${canon(o[k])}`)
-            .join(",") + "}";
-    };
-    const s = canon(manifest);
+    const s = canonicalJson(manifest);
     let h = 0x811c9dc5;
     for (let i = 0; i < s.length; i++) {
         h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
@@ -131,6 +125,9 @@ export function serveEnvelope(
     opts?: {
         manifest?: SduiManifest;
         intentsDeps?: Omit<IntentContext, "signals">;
+        /** Exige `sig` bien formado — la verificación criptográfica la
+         *  hace el llamador con `verifyEnvelopeSignature` antes (async). */
+        requireSig?: boolean;
     },
 ): ServeResult {
     // Fallbacks de plataforma antes de validar: el doc servido ya trae
@@ -145,7 +142,11 @@ export function serveEnvelope(
                 : applyPlatformFallbacks(env.doc.root, profile.platform),
         },
     };
-    const vopts = { manifest: opts?.manifest, platform: profile.platform };
+    const vopts = {
+        manifest: opts?.manifest,
+        platform: profile.platform,
+        requireSig: opts?.requireSig,
+    };
     const { ok, diagnostics } = validateEnvelope(served, vopts);
     if (!ok) {
         const err = new Error("[elur/sdui] gateway: envelope rechazado") as

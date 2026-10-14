@@ -16,6 +16,7 @@ import { collectRefs, validateExpr, type Expr } from "./expr";
 import type { IntentContext } from "./intents";
 import { lowerDocument, type LoweredDoc, type RichNode } from "./lower";
 import { checkIntentManifest, type SduiManifest } from "./manifest";
+import { checkSigShape, type SduiSig } from "./sign";
 
 export const SDUI_VERSION = 1;
 
@@ -36,7 +37,7 @@ export type SduiEnvelope = {
     profile?: string;
     etag?: string;
     ttl?: number;
-    sig?: string;                                   // firma — canal futuro
+    sig?: SduiSig;                     // firma ed25519 (sign.ts §seguridad)
 };
 
 export type MountedSdui = {
@@ -55,6 +56,9 @@ const LOCAL_REFS = new Set(["result", "event"]);
 export type ValidateOpts = {
     manifest?: SduiManifest;
     platform?: CapabilityPlatform;
+    /** El perfil/política exige `sig` bien formado — la verificación
+     *  criptográfica es paso async aparte (`verifyEnvelopeSignature`). */
+    requireSig?: boolean;
 };
 
 function walkRich(
@@ -294,6 +298,7 @@ export function validateEnvelope(
             `sdui=${String(e.sdui)} no soportada`,
             { expected: String(SDUI_VERSION), actual: String(e.sdui) }));
     }
+    diags.push(...checkSigShape(e, opts?.requireSig ?? false));
     const declared = new Set(Object.keys(e.signals ?? {}));
     for (const name of declared) {
         if (name.startsWith("__sdui_") || LOCAL_REFS.has(name)) {

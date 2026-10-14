@@ -12,6 +12,10 @@ export {
 } from "./gateway";
 export type { ServeResult, SduiProfile } from "./gateway";
 export {
+    canonicalJson, checkSigShape, sigPayload, verifyEnvelopeSignature,
+} from "./sign";
+export type { SduiSig, VerifyFn } from "./sign";
+export {
     evalExpr, validateExpr, collectRefs, EXPR_MAX_DEPTH, EXPR_MAX_NODES,
 } from "./expr";
 export type { Expr, ExprRead } from "./expr";

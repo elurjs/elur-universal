@@ -8,11 +8,18 @@
 //   bun cli/elur.mjs sdui lower <file>       → IRDocument bajado (stdout)
 //   bun cli/elur.mjs sdui serve <file>       → payload del wire por perfil
 //                                             (--platform, --plain)
+//   bun cli/elur.mjs sdui keygen --out <pfx> → par ed25519 (pfx.key/pfx.pub)
+//   bun cli/elur.mjs sdui sign <file> --key <pem> → envelope firmado
+//   --pubkey <x-b64url|fichero> --require-sig → exige+verifica firma
 //
 // Diagnósticos: una línea JSON por diagnóstico con --json (NDJSON,
 // ADR-0106); sin --json, listado legible. Exit 0 = ok, 1 = errores.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import {
+    createPrivateKey, createPublicKey, generateKeyPairSync, sign as
+        cryptoSign, verify as cryptoVerify,
+} from "node:crypto";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -21,7 +28,8 @@ import { IR_VERSION } from "../src/ir/schema.ts";
 import { SEMANTICS_VERSION } from "../src/ir/semantics.ts";
 import { PROPS_CAPABILITY } from "../src/ir/schema.ts";
 import {
-    SDUI_VERSION, mountEnvelope, serveEnvelope, validateEnvelope,
+    SDUI_VERSION, mountEnvelope, serveEnvelope, sigPayload,
+    validateEnvelope, verifyEnvelopeSignature,
 } from "../src/sdui/index.ts";
 import { CAPABILITY_PLATFORMS } from "../src/ir/schema.ts";
 
@@ -50,7 +58,32 @@ if (platform && !CAPABILITY_PLATFORMS.includes(platform)) {
 const manifest = manifestFile
     ? JSON.parse(readFileSync(resolve(manifestFile), "utf-8"))
     : undefined;
-const vopts = { manifest, platform };
+const requireSig = args.includes("--require-sig");
+const pubkeyArg = flag("pubkey");
+const readPubkey = () => {
+    if (!pubkeyArg) return null;
+    return existsSync(resolve(pubkeyArg))
+        ? readFileSync(resolve(pubkeyArg), "utf-8").trim()
+        : pubkeyArg;
+};
+const pubkey = readPubkey();
+if (requireSig && !pubkey) {
+    die("[sdui] --require-sig exige --pubkey <x-base64url|fichero>");
+}
+const vopts = { manifest, platform, requireSig };
+
+/** VerifyFn inyectable — node:crypto ed25519 (servidor/CLI).
+ *  Verifica contra la clave ESPERADA (--pubkey), nunca la que el
+ *  envelope declara — sig.key debe coincidir además. */
+const makeVerifier = (expected) => (payload, sig) => {
+    if (expected && sig.key !== expected) return false;
+    return cryptoVerify(null, Buffer.from(payload, "utf8"),
+        createPublicKey({
+            key: { kty: "OKP", crv: "Ed25519", x: sig.key },
+            format: "jwk",
+        }),
+        Buffer.from(sig.sig, "base64url"));
+};
 
 function printDiag(d) {
     if (asJson) {
@@ -62,6 +95,34 @@ function printDiag(d) {
     if (d.expected !== undefined) console.log(`    expected: ${d.expected}`);
     if (d.actual !== undefined) console.log(`    actual:   ${d.actual}`);
     if (d.hint) console.log(`    hint:     ${d.hint}`);
+}
+
+if (sub === "keygen") {
+    const out = flag("out") ?? "sdui";
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+    const x = publicKey.export({ format: "jwk" }).x;
+    writeFileSync(`${out}.key`, privateKey.export({
+        format: "pem", type: "pkcs8",
+    }));
+    writeFileSync(`${out}.pub`, x + "\n");
+    console.log(`keygen → ${out}.key (pkcs8 pem) + ${out}.pub (x=${x})`);
+    process.exit(0);
+}
+
+if (sub === "sign") {
+    if (!file) die("uso: sdui sign <envelope.json> --key <pfx.key|pem>");
+    const keyFile = flag("key");
+    if (!keyFile) die("uso: sdui sign <envelope.json> --key <pfx.key>");
+    const env = JSON.parse(readFileSync(resolve(file), "utf-8"));
+    const priv = createPrivateKey(readFileSync(resolve(keyFile), "utf-8"));
+    const pub = createPublicKey(priv)
+        .export({ format: "jwk" }).x;
+    const payload = sigPayload(env);
+    const sig = cryptoSign(null, Buffer.from(payload, "utf8"), priv)
+        .toString("base64url");
+    env.sig = { alg: "ed25519", key: pub, sig };
+    console.log(JSON.stringify(env, null, asJson ? 0 : 2));
+    process.exit(0);
 }
 
 if (sub === "catalog") {
@@ -90,14 +151,22 @@ if (sub === "validate" || sub === "lower") {
         die(`[sdui] no se pudo leer/parsear ${file}: ${e.message}`);
     }
     const { ok, diagnostics } = validateEnvelope(env, vopts);
+    if (requireSig) {
+        const v = await verifyEnvelopeSignature(env, makeVerifier(pubkey));
+        // Dedup por rule+message: validate ya chequeó la forma del sig
+        const seen = new Set(diagnostics.map((d) => d.rule + d.message));
+        diagnostics.push(...v.diagnostics
+            .filter((d) => !seen.has(d.rule + d.message)));
+    }
+    const okAll = ok && diagnostics.every((d) => d.severity !== "error");
     for (const d of diagnostics) printDiag(d);
     if (sub === "validate") {
         if (diagnostics.length === 0 && !asJson) {
             console.log("OK — sin diagnósticos");
         }
-        process.exit(ok ? 0 : 1);
+        process.exit(okAll ? 0 : 1);
     }
-    if (!ok) process.exit(1);
+    if (!okAll) process.exit(1);
     // lower: la mitad "compilador" del bucle — emite el IRDocument al
     // IR_VERSION vigente. `--static` = camino del gateway: evalúa los
     // condicionales una vez y emite IR plano sin derivadas.
@@ -130,7 +199,15 @@ if (sub === "serve") {
             sdui: args.includes("--plain") ? undefined : SDUI_VERSION,
         };
     try {
-        const r = serveEnvelope(env, profile, { manifest });
+        if (requireSig) {
+            const v = await verifyEnvelopeSignature(
+                env, makeVerifier(pubkey));
+            if (!v.ok) {
+                for (const d of v.diagnostics) printDiag(d);
+                process.exit(1);
+            }
+        }
+        const r = serveEnvelope(env, profile, { manifest, requireSig });
         for (const d of r.diagnostics) printDiag(d);
         const payload = r.mode === "live"
             ? { mode: "live", envelope: r.envelope }
@@ -144,4 +221,5 @@ if (sub === "serve") {
     }
 }
 
-die("uso: elur sdui catalog|validate <file>|lower <file>|serve <file> [--json]");
+die("uso: elur sdui catalog|validate <file>|lower <file>|serve <file>" +
+    "|keygen|sign <file> [--json]");
