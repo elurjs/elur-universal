@@ -14,6 +14,10 @@ export {
 export type { ServeResult, SduiProfile } from "./gateway";
 export { downlevelDocument } from "./downlevel";
 export {
+    a11yRules, irToOracleInput, layoutRules, parseOracleRects,
+} from "./oracle";
+export type { OracleInput, OracleNode, OracleRect } from "./oracle";
+export {
     canonicalJson, checkSigShape, sigPayload, verifyEnvelopeSignature,
 } from "./sign";
 export type { SduiSig, VerifyFn } from "./sign";

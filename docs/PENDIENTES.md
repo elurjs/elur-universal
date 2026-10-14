@@ -836,13 +836,31 @@ sigue abierto:
   Ed25519, `ELUR_HAVE_CRYPTO` por pkg-config; sin libcrypto el módulo
   no se registra). Lógica EVP verificada con firma real node:crypto
   (válida→true, sig/payload alterados→false); compile Kotlin OK.
+  **`crypto.verify` certificado on-device (2026-10-14)**:
+  `tests/tck/crypto.ts` corre `verifyEnvelopeSignature` contra el
+  binding nativo por el bridge real — **8/8 QuickJS + 8/8 Hermes**
+  (Xiaomi 25100RA69G, API 36): negotiate required, ambient resolve,
+  `moduleVerifier`, invoke directo `{ok:true}`, envelope válido y
+  tres alteraciones → `sdui.sig.invalid`.
   **Downlevelers (mismo ADR)**: `downlevelDocument` baja el IR por
   escalones `STEPS[to]` — 10→9 hornéa herencia tipográfica + shorthand
   `flex` (ADR-0127, fuente única `src/style/textInherit.ts`); binding
   heredado se copia como valor propio (exacto), factory id → warn,
   escalón ausente/`ir` futuro → rechazo. `serveEnvelope`: `sdui`+`ir`
-  vigente → live; `ir` menor → static+downlevel. Pendiente: oráculos
-  de layout/a11y en el bucle del agente, MCP.
+  vigente → live; `ir` menor → static+downlevel.
+  **Oráculo + carriles P2 (mismo ADR)**: `src/sdui/oracle.ts` —
+  `irToOracleInput` convierte el IRDocument bajado a la entrada del
+  `yoga_oracle` host-side (mismo Yoga vendored + `applyStyleProp`,
+  extendido con `measure=` intrínseco estimado para texto — rects
+  `est:true`, no certificación); bindings resueltos al valor vigente,
+  `display:none` fiel al contrato. Reglas `layout`/`a11y`: overflow
+  (error), overlap, zero-size, touch-target<44, label (texto
+  descendiente da nombre), legibility<12. CLI:
+  `sdui render|inspect|trace|parity` + **`mcp`** — servidor MCP stdio
+  (JSON-RPC 2.0, protocolo 2024-11-05, sin deps) con tools
+  `sdui_catalog|validate|lower|render|inspect`. Paridad real
+  dispositivo sigue en `visual-parity.mjs`. Pendiente: cobertura
+  crypto API<33 (eddsa, con consumidor), gateway como proceso.
 - [x] **Gate doc↔código** → ADR-0153 (2026-10-07): `cli/gen-doc-data.mjs`
   genera `docs/doc-data.json` desde el código (versiones de contrato
   importadas de `src/`, `WIRE_OPS`, capabilities, conteos, divergencias

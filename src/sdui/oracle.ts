@@ -1,0 +1,373 @@
+// src/sdui/oracle.ts — oráculo de layout para el bucle del agente
+// (ADR-0182 P2): convierte un `IRDocument` (ya bajado del dialecto) a la
+// entrada del `yoga_oracle` host-side — el MISMO Yoga vendored y la misma
+// tabla `applyStyleProp` (native/layout, ADR-0174) que usan los hosts
+// nativos. DOM-free: la conversión corre en el bundle embebido y en los
+// carriles de paridad; el binario lo invoca el CLI.
+//
+// CONTRATO del oráculo:
+//   - Rects de CAJAS fieles (estilos → Yoga 1:1); rects marcados `est`
+//     usan la medida de texto ESTIMADA de abajo — el host real remide
+//     las vistas hoja (requestLeafRemeasure) con fuentes de plataforma,
+//     el oráculo no tiene fuentes. Un `est` es guía, no certificación.
+//   - Bindings resueltos al valor vigente de la signal (como el mount
+//     inicial). Worklets/dragFx/scrollFx no viajan al oráculo (marcador
+//     estructural runtime).
+//   - `display:none` resuelto viaja tal cual — Yoga le da 0×0, mismo
+//     contrato que el host (montado pero oculto, ADR-0182 when).
+//
+// Estimación de texto (documentada, no font-shaping): ancho ≈
+// len × fontSize × 0.52 (avance medio latín), lineH = lineHeight ||
+// fontSize × 1.25, wrap por líneas enteras hasta maxLines. Margen
+// típico ±20%: las reglas de layout que lo usan avisan con severidad
+// warn y el rect sale marcado est:true.
+
+import type { Binding, IRNode, IRNodeType } from "../ir/schema";
+import { TEXT_BEARING, TEXT_INHERITED_KEYS } from "../style/textInherit";
+import { diagnostic, type Diagnostic } from "./diagnostics";
+
+export type OracleRect = { x: number; y: number; w: number; h: number };
+
+export type OracleNode = {
+    /** id del IRNode o `n<N>` autogenerado (DFS estable). */
+    id: string;
+    type: IRNodeType;
+    parent: string | null;
+    /** Texto resuelto (si el nodo lo lleva). */
+    text?: string;
+    /** El rect usa medida de texto estimada — no certificación. */
+    est?: boolean;
+    interactive: boolean;
+    /** props.label/accessible para el carril a11y. */
+    label?: string;
+    accessible: boolean;
+    /** fontSize efectivo tras herencia tipográfica (ADR-0127). */
+    fontSize?: number;
+    /** display resuelto ("none" → rect 0×0, montado pero oculto). */
+    display?: string;
+};
+
+export type OracleInput = {
+    /** Líneas `node`/`layout` para yoga_oracle. */
+    lines: string[];
+    /** Metadatos por nodo en el mismo orden que `lines`. */
+    nodes: OracleNode[];
+    diags: Diagnostic[];
+};
+
+const INTERACTIVE_TYPES = new Set<IRNodeType>([
+    "button", "text-input", "switch", "slider",
+]);
+
+/** Valor por defecto declarado del estimador — no viene del host
+ *  (fontScale/idioma del usuario lo cambian; es guía, ver cabecera). */
+const DEFAULT_FONT_SIZE = 16;
+const GLYPH_ADVANCE = 0.52;
+const LINE_HEIGHT_RATIO = 1.25;
+const MIN_TOUCH = 44;
+const MIN_LEGIBLE = 12;
+
+function isBinding(v: unknown): v is Binding {
+    return !!v && typeof v === "object" &&
+        typeof (v as { kind?: unknown }).kind === "string";
+}
+
+function resolveBound(
+    v: unknown,
+    signals: Record<string, { value?: unknown }>,
+): unknown {
+    if (isBinding(v)) {
+        if (v.kind === "signal" || v.kind === "computed") {
+            return signals[v.signal]?.value;
+        }
+        return undefined;
+    }
+    return v;
+}
+
+/** Resuelve el campo `text` del IRNode — el formato wire de
+ *  `TextBinding`/`Binding` (schema.ts): string, `{binding:{kind:"signal"|
+ *  "computed"|"template"}, initial}`. Duplicar `resolveText` del
+ *  reconciler aquí arrastraría el reconciler entero al bundle SDUI. */
+function resolveNodeText(
+    text: unknown,
+    signals: Record<string, { value?: unknown }>,
+): string | undefined {
+    if (typeof text === "string") return text;
+    if (!text || typeof text !== "object") return undefined;
+    const b = (text as { binding?: Binding }).binding;
+    if (!b) {
+        const init = (text as { initial?: unknown }).initial;
+        return typeof init === "string" ? init : undefined;
+    }
+    if (b.kind === "signal" || b.kind === "computed") {
+        const v = signals[b.signal]?.value;
+        return v == null ? "" : String(v);
+    }
+    if (b.kind === "template") {
+        let out = "";
+        const parts = b.parts ?? [];
+        const exprs = b.expressions ?? [];
+        for (let i = 0; i < parts.length; i++) {
+            out += parts[i];
+            if (i < exprs.length) {
+                const v = signals[exprs[i].signal]?.value;
+                out += v == null ? "" : String(v);
+            }
+        }
+        return out;
+    }
+    return undefined;
+}
+
+/** Prop serializable para la línea `k=v` del oráculo: solo escalares
+ *  resueltos sin caracteres del protocolo (`,` `=` espacios romperían la
+ *  línea). Claves desconocidas las ignora applyStyleProp en el binario. */
+function oracleProp(k: string, v: unknown): string | null {
+    if (typeof v !== "number" && typeof v !== "string") return null;
+    if (typeof v === "string" && /[,=\s]/.test(v)) return null;
+    return `${k}=${String(v)}`;
+}
+
+/** Convierte el árbol IR a entrada del yoga_oracle. `signals` resuelve
+ *  bindings al valor vigente (mount inicial). Nodos tipo `list` con
+ *  `renderItem` template se recorren una vez (la ventana real la posee
+ *  el host — el oráculo ve la fila 0 como muestra). */
+export function irToOracleInput(
+    root: IRNode,
+    signals: Record<string, { value?: unknown }>,
+    viewport: { w: number; h: number },
+): OracleInput {
+    const lines: string[] = [];
+    const nodes: OracleNode[] = [];
+    const diags: Diagnostic[] = [];
+    let auto = 0;
+
+    const walk = (
+        node: IRNode,
+        parent: string | null,
+        inherited: Record<string, unknown>,
+    ): void => {
+        if (!node || typeof node !== "object") return;
+        const id = node.id ?? `n${auto++}`;
+
+        // Herencia tipográfica vigente (ADR-0127) — mismo recorrido que
+        // el bake del downleveler: las claves heredables viajan al hijo.
+        const style = (node.style ?? {}) as Record<string, unknown>;
+        const eff: Record<string, unknown> = { ...inherited };
+        for (const k of TEXT_INHERITED_KEYS) {
+            if (style[k] !== undefined) eff[k] = style[k];
+        }
+
+        const display = resolveBound(style.display, signals);
+        const text = TEXT_BEARING.has(node.type)
+            ? resolveNodeText(node.text, signals)
+            : undefined;
+
+        const props: string[] = [];
+        for (const [k, raw] of Object.entries(style)) {
+            const v = resolveBound(raw, signals);
+            const p = v === undefined ? null : oracleProp(k, v);
+            if (p) props.push(p);
+            else if (isBinding(raw)) {
+                diags.push(diagnostic(
+                    "sdui.oracle.binding", "layout", "info",
+                    `style.${k} ligado a signal ausente o no escalar — se omite`,
+                    { nodeId: id }));
+            }
+        }
+
+        const fontSize = Number(eff.fontSize) > 0
+            ? Number(eff.fontSize) : DEFAULT_FONT_SIZE;
+        const maxLines = Number(
+            (node.props as { maxLines?: unknown; numberOfLines?: unknown } | undefined)
+                ?.maxLines ??
+            (node.props as { numberOfLines?: unknown } | undefined)
+                ?.numberOfLines) || 0;
+
+        // Medida intrínseca estimada para todo text con contenido:
+        // Yoga la consulta en las dimensiones sin constraint explícita
+        // (AT_MOST envuelve, EXACTLY gana) — igual que la remedia de
+        // vistas hoja del host. width:40 + texto largo → N líneas.
+        let est: boolean | undefined;
+        if (node.type === "text" && text !== undefined) {
+            const ls = Number(eff.letterSpacing) || 0;
+            const estW = Math.max(1,
+                text.length * (fontSize * GLYPH_ADVANCE + ls));
+            const lineH = Number(eff.lineHeight) > 0
+                ? Number(eff.lineHeight) : fontSize * LINE_HEIGHT_RATIO;
+            props.unshift(
+                `measure=${r2(estW)}x${r2(lineH)}x${r2(lineH)}x${maxLines}`);
+            est = true;
+        } else if (
+            (node.type === "button" || node.type === "text-input" ||
+                node.type === "switch" || node.type === "slider" ||
+                node.type === "image" || node.type === "platform-view") &&
+            style.width === undefined && style.height === undefined) {
+            diags.push(diagnostic(
+                "sdui.oracle.unmeasured", "layout", "info",
+                `${node.type} sin width/height — su tamaño de plataforma ` +
+                `no lo conoce el oráculo`, { nodeId: id }));
+        }
+
+        const interactive = INTERACTIVE_TYPES.has(node.type) ||
+            (!!node.events && Object.keys(node.events).length > 0);
+        const label = typeof (node.props as { label?: unknown })?.label === "string"
+            ? (node.props as { label: string }).label : undefined;
+        const accessible =
+            (node.props as { accessible?: unknown })?.accessible !== false;
+
+        lines.push(
+            `node ${id} ${parent ?? "-"} ${props.join(",")}`.trimEnd());
+        nodes.push({
+            id, type: node.type, parent,
+            text, est, interactive, label, accessible,
+            fontSize: TEXT_BEARING.has(node.type) ? fontSize : undefined,
+            display: typeof display === "string" ? display : undefined,
+        });
+
+        for (const c of node.children ?? []) walk(c, id, eff);
+        if (node.list && typeof node.list.renderItem === "object") {
+            // Fila template — muestra del item 0 (la ventana real es del host).
+            walk(node.list.renderItem as IRNode, id, eff);
+        }
+    };
+
+    walk(root, null, {});
+    const rootId = nodes[0]?.id ?? "root";
+    lines.push(`layout ${rootId} ${viewport.w} ${viewport.h}`);
+    return { lines, nodes, diags };
+}
+
+/** Parsea la salida `id x y w h` del binario a rects por id. */
+export function parseOracleRects(out: string): Record<string, OracleRect> {
+    const rects: Record<string, OracleRect> = {};
+    for (const line of out.split("\n")) {
+        const t = line.trim();
+        if (!t) continue;
+        const p = t.split(/\s+/);
+        if (p.length < 5) continue;
+        rects[p[0]] = { x: +p[1], y: +p[2], w: +p[3], h: +p[4] };
+    }
+    return rects;
+}
+
+function r2(n: number): number {
+    return Math.round(n * 100) / 100;
+}
+
+function visible(n: OracleNode, r: OracleRect | undefined): r is OracleRect {
+    return !!r && n.display !== "none" && (r.w > 0.5 || r.h > 0.5);
+}
+
+/** Reglas de layout sobre rects ya calculados — desborde por viewport,
+ *  solapes entre hermanos visibles, tamaño cero con contenido. */
+export function layoutRules(
+    nodes: OracleNode[],
+    rects: Record<string, OracleRect>,
+    viewport: { w: number; h: number },
+): Diagnostic[] {
+    const diags: Diagnostic[] = [];
+    for (const n of nodes) {
+        const r = rects[n.id];
+        if (!visible(n, r)) continue;
+        if (r.x < -0.5 || r.y < -0.5 ||
+            r.x + r.w > viewport.w + 0.5 || r.y + r.h > viewport.h + 0.5) {
+            diags.push(diagnostic(
+                "sdui.layout.overflow", "layout", "error",
+                `nodo desborda el viewport (${r2(r.x)},${r2(r.y)} ` +
+                `${r2(r.w)}×${r2(r.h)} vs ${viewport.w}×${viewport.h})`,
+                {
+                    nodeId: n.id,
+                    hint: "restrinja width/height o aloje bajo scroll-view"
+                }));
+        }
+        if ((n.text || n.interactive) && (r.w < 1 || r.h < 1)) {
+            diags.push(diagnostic(
+                "sdui.layout.zero-size", "layout", "warn",
+                "nodo visible con área <1pt y contenido/interacción",
+                { nodeId: n.id }));
+        }
+    }
+    // Solapes entre hermanos visibles — warn: el solape intencional
+    // existe (position:absolute), pero dos hermanos de flujo con área
+    // intersectada casi siempre es un bug del documento.
+    const siblings = new Map<string, OracleNode[]>();
+    for (const n of nodes) {
+        if (!n.parent || !visible(n, rects[n.id])) continue;
+        let arr = siblings.get(n.parent);
+        if (!arr) siblings.set(n.parent, (arr = []));
+        arr.push(n);
+    }
+    for (const sibs of siblings.values()) {
+        for (let i = 0; i < sibs.length; i++) {
+            for (let j = i + 1; j < sibs.length; j++) {
+                const a = rects[sibs[i].id]!, b = rects[sibs[j].id]!;
+                if (a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 &&
+                    a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5) {
+                    diags.push(diagnostic(
+                        "sdui.layout.overlap", "layout", "warn",
+                        `hermanos solapados: ${sibs[i].id} ∩ ${sibs[j].id}`,
+                        { nodeId: sibs[j].id }));
+                }
+            }
+        }
+    }
+    return diags;
+}
+
+function hasTextDescendant(id: string, nodes: OracleNode[]): boolean {
+    const byParent = new Map<string, OracleNode[]>();
+    for (const n of nodes) {
+        if (!n.parent) continue;
+        let a = byParent.get(n.parent);
+        if (!a) byParent.set(n.parent, (a = []));
+        a.push(n);
+    }
+    const stack = [...(byParent.get(id) ?? [])];
+    while (stack.length) {
+        const n = stack.pop()!;
+        if (n.text) return true;
+        stack.push(...(byParent.get(n.id) ?? []));
+    }
+    return false;
+}
+
+/** Reglas de accesibilidad — objetivo táctil mínimo (44pt, norma de
+ *  plataforma), etiqueta en interactivos accesibles, legibilidad. */
+export function a11yRules(
+    nodes: OracleNode[],
+    rects: Record<string, OracleRect>,
+): Diagnostic[] {
+    const diags: Diagnostic[] = [];
+    for (const n of nodes) {
+        const r = rects[n.id];
+        if (!visible(n, r)) continue;
+        if (n.interactive && (r.w < MIN_TOUCH || r.h < MIN_TOUCH)) {
+            diags.push(diagnostic(
+                "sdui.a11y.touch-target", "a11y", "warn",
+                `objetivo táctil ${r2(r.w)}×${r2(r.h)} < ${MIN_TOUCH}pt`,
+                {
+                    nodeId: n.id,
+                    hint: "suba minWidth/minHeight a ≥44 o envuelva con padding"
+                }));
+        }
+        if (n.interactive && n.accessible && !n.label && !n.text &&
+            !hasTextDescendant(n.id, nodes)) {
+            diags.push(diagnostic(
+                "sdui.a11y.label", "a11y", "warn",
+                "interactivo accesible sin label ni texto descendiente",
+                {
+                    nodeId: n.id,
+                    hint: "añada props.label o un hijo text"
+                }));
+        }
+        if (n.fontSize !== undefined && n.fontSize < MIN_LEGIBLE && n.text) {
+            diags.push(diagnostic(
+                "sdui.a11y.legibility", "a11y", "warn",
+                `fontSize ${n.fontSize} < ${MIN_LEGIBLE}`,
+                { nodeId: n.id }));
+        }
+    }
+    return diags;
+}

@@ -1,0 +1,202 @@
+// @vitest-environment jsdom
+// Oráculo de layout SDUI (ADR-0182 P2): irToOracleInput convierte el
+// IRDocument bajado a la entrada del yoga_oracle host-side; las reglas
+// layout/a11y corren sobre rects. Los tests que invocan el binario real
+// cubren la cadena completa (mismo Yoga + applyStyleProp del host).
+
+import { describe, it, expect } from "vitest";
+import { spawnSync } from "node:child_process";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+    a11yRules, irToOracleInput, layoutRules, mountEnvelope,
+    parseOracleRects, SDUI_VERSION,
+    type SduiEnvelope,
+} from "../../src/sdui/index";
+import type { IRNode } from "../../src/ir/schema";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const BIN = join(here, "../../native/layout-oracle/build/yoga_oracle");
+
+function env(root: IRNode, signals?: Record<string, unknown>): SduiEnvelope {
+    return { sdui: SDUI_VERSION, doc: { root }, signals };
+}
+
+function render(env: SduiEnvelope, vp = { w: 390, h: 844 }) {
+    const m = mountEnvelope(env, {});
+    const input = irToOracleInput(m.document.root, m.signals, vp);
+    const r = spawnSync(BIN, [],
+        { input: input.lines.join("\n") + "\n", encoding: "utf8" });
+    expect(r.status).toBe(0);
+    return { input, rects: parseOracleRects(r.stdout) };
+}
+
+describe("sdui oracle — conversión (ADR-0182 P2)", () => {
+    it("emite node/layout con props resueltos", () => {
+        const { lines, nodes } = irToOracleInput({
+            type: "column", id: "r",
+            style: { flexDirection: "column", gap: 8, width: 390 },
+            children: [{ type: "text", id: "t", text: "hola" }],
+        }, {}, { w: 390, h: 844 });
+        expect(lines[0]).toContain("node r - ");
+        expect(lines[0]).toContain("gap=8");
+        expect(lines[1]).toContain("node t r ");
+        expect(lines[1]).toContain("measure=");
+        expect(lines[2]).toBe("layout r 390 844");
+        expect(nodes[1].est).toBe(true);
+        expect(nodes[1].text).toBe("hola");
+    });
+
+    it("bindings de style/text se resuelven al valor de la signal", () => {
+        const { lines, nodes } = irToOracleInput({
+            type: "column",
+            style: {
+                width: { kind: "signal", signal: "w" },
+            },
+            children: [{
+                type: "text",
+                text: { binding: { kind: "signal", signal: "s" }, initial: "?" },
+            }],
+        }, { w: { value: 100 }, s: { value: "dinámico" } },
+            { w: 390, h: 844 });
+        expect(lines[0]).toContain("width=100");
+        expect(nodes[1].text).toBe("dinámico");
+    });
+
+    it("binding a signal ausente → info sdui.oracle.binding", () => {
+        const { diags } = irToOracleInput({
+            type: "column",
+            style: { width: { kind: "signal", signal: "fantasma" } },
+        }, {}, { w: 100, h: 100 });
+        expect(diags.some((d) => d.rule === "sdui.oracle.binding"))
+            .toBe(true);
+    });
+
+    it("display:none resuelto viaja al oráculo (montado pero oculto)", () => {
+        const { lines } = irToOracleInput({
+            type: "column",
+            children: [{
+                type: "text", id: "h",
+                style: { display: { kind: "signal", signal: "d" } },
+                text: "x",
+            }],
+        }, { d: { value: "none" } }, { w: 100, h: 100 });
+        expect(lines[1]).toContain("display=none");
+    });
+
+    it("widget sin tamaño explícito → info sdui.oracle.unmeasured", () => {
+        const { diags } = irToOracleInput({
+            type: "column",
+            children: [{ type: "switch", id: "sw" }],
+        }, {}, { w: 100, h: 100 });
+        expect(diags.some((d) => d.rule === "sdui.oracle.unmeasured"))
+            .toBe(true);
+    });
+
+    it("fontSize hereda por ADR-0127 al estimar medida", () => {
+        const { nodes } = irToOracleInput({
+            type: "column", style: { fontSize: 24 },
+            children: [{ type: "text", id: "t", text: "abc" }],
+        }, {}, { w: 390, h: 844 });
+        expect(nodes[1].fontSize).toBe(24);
+    });
+});
+
+describe("sdui oracle — binario yoga real", () => {
+    it("rects de cajas fieles (gap/padding)", () => {
+        const { rects } = render(env({
+            type: "column", id: "r",
+            style: { padding: 16, gap: 8, width: 390 },
+            children: [
+                { type: "button", id: "a", style: { height: 44 } },
+                { type: "button", id: "b", style: { height: 44 } },
+            ],
+        }));
+        expect(rects.a).toMatchObject({ x: 16, y: 16, w: 358, h: 44 });
+        expect(rects.b.y).toBeCloseTo(68, 1);
+    });
+
+    it("texto estimado envuelve con width fijo (est)", () => {
+        const { input, rects } = render(env({
+            type: "column",
+            children: [{
+                type: "text", id: "t",
+                style: { width: 40, fontSize: 10 },
+                text: "una línea bastante larga para envolver",
+            }],
+        }));
+        const r = rects.t;
+        expect(r.w).toBeCloseTo(40, 1);
+        // 38 chars × 5.2 ≈ 198 → en 40pt ≈ 5 líneas × 12.5
+        expect(r.h).toBeGreaterThan(30);
+        expect(input.nodes.find((n) => n.id === "t")!.est).toBe(true);
+    });
+});
+
+describe("sdui oracle — reglas", () => {
+    it("overflow del viewport → error", () => {
+        const nodes = [{
+            id: "x", type: "column" as const, parent: null,
+            interactive: false, accessible: true,
+        }];
+        const diags = layoutRules(nodes,
+            { x: { x: 0, y: 0, w: 500, h: 20 } }, { w: 390, h: 844 });
+        expect(diags.some((d) =>
+            d.rule === "sdui.layout.overflow" && d.severity === "error"))
+            .toBe(true);
+    });
+
+    it("hermanos solapados → warn", () => {
+        const nodes = [
+            { id: "p", type: "column" as const, parent: null, interactive: false, accessible: true },
+            { id: "a", type: "text" as const, parent: "p", interactive: false, accessible: true },
+            { id: "b", type: "text" as const, parent: "p", interactive: false, accessible: true },
+        ];
+        const r = { x: 0, y: 0, w: 100, h: 20 };
+        const diags = layoutRules(nodes,
+            { p: { x: 0, y: 0, w: 390, h: 844 }, a: r, b: r },
+            { w: 390, h: 844 });
+        expect(diags.some((d) => d.rule === "sdui.layout.overlap"))
+            .toBe(true);
+    });
+
+    it("interactivo <44pt → touch-target; con label → sin label warn", () => {
+        const nodes = [{
+            id: "b", type: "button" as const, parent: "p",
+            interactive: true, accessible: true, label: "OK",
+        }];
+        const diags = a11yRules(nodes,
+            { b: { x: 0, y: 0, w: 30, h: 30 } });
+        expect(diags.map((d) => d.rule))
+            .toEqual(["sdui.a11y.touch-target"]);
+    });
+
+    it("interactivo con texto descendiente → sin sdui.a11y.label", () => {
+        const nodes = [
+            {
+                id: "b", type: "button" as const, parent: "p",
+                interactive: true, accessible: true,
+            },
+            {
+                id: "t", type: "text" as const, parent: "b",
+                interactive: false, accessible: true, text: "ir",
+            },
+        ];
+        const diags = a11yRules(nodes, {
+            b: { x: 0, y: 0, w: 100, h: 48 },
+            t: { x: 0, y: 0, w: 20, h: 20 },
+        });
+        expect(diags.some((d) => d.rule === "sdui.a11y.label")).toBe(false);
+    });
+
+    it("fontSize <12 → legibility", () => {
+        const nodes = [{
+            id: "t", type: "text" as const, parent: null,
+            interactive: false, accessible: true, fontSize: 9, text: "x",
+        }];
+        const diags = a11yRules(nodes,
+            { t: { x: 0, y: 0, w: 10, h: 11 } });
+        expect(diags.some((d) => d.rule === "sdui.a11y.legibility"))
+            .toBe(true);
+    });
+});

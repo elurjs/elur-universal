@@ -222,6 +222,56 @@ RCE de diseño. Decisión: **ed25519 con verificación inyectada**.
   comprometido = firma falsificable); ed25519 deja la privada solo en
   el servidor.
 
+### El oráculo de layout del bucle (`src/sdui/oracle.ts`)
+
+P2 exige que el agente verifique contra un oráculo antes de publicar.
+Decisión: **el Yoga vendored del host como oráculo headless**
+(`native/layout-oracle`, ADR-0107) — el MISMO código C++ y la misma
+tabla `applyStyleProp` (ADR-0174) que ejecutan Android/Linux, no la
+aproximación del browser. `irToOracleInput` convierte el IRDocument
+bajado a líneas `node <id> <padre> <k=v>` + `layout <root> <w> <h>`;
+los bindings se resuelven al valor vigente de la signal (el estado
+inicial del documento), `display:none` viaja y Yoga le da 0×0 — el
+mismo contrato «montado pero oculto» de `when`.
+
+Límite honesto: el oráculo no tiene fuentes — el host remide las
+vistas hoja con métricas de plataforma (`requestLeafRemeasure`). Los
+`text` llevan `measure=<w>x<h>x<lineH>` con una **estimación
+documentada** (avance ≈ 0.52em, lineH ≈ 1.25×fontSize, wrap por
+líneas enteras, `maxLines`); el rect sale marcado `est:true` — guía,
+no certificación. Widgets sin tamaño explícito
+(`switch`/`slider`/`text-input`/`image`/`platform-view`) producen
+`sdui.oracle.unmeasured` — el oráculo no inventa métricas de
+plataforma.
+
+Reglas deterministas sobre rects (clase `layout`/`a11y` del
+diagnóstico): `sdui.layout.overflow` (error — desborde del viewport),
+`sdui.layout.overlap` (warn — hermanos visibles solapados),
+`sdui.layout.zero-size`, `sdui.a11y.touch-target` (<44pt),
+`sdui.a11y.label` (interactivo accesible sin nombre — un descendiente
+con texto da nombre, no falso positivo), `sdui.a11y.legibility`
+(fontSize<12).
+
+### Carriles del CLI y MCP
+
+`elur sdui render|inspect|trace|parity|mcp`:
+
+- `render <env> --viewport WxH` → rects NDJSON por nodo (`est` marca
+  medida estimada); `inspect` añade detalle de nodo + todas las reglas.
+- `trace` → los DisplayOp que emitiría el reconciler real al montar
+  (sink grabador; `--json` un op por línea, si no resumen por op).
+- `parity <env> [--platforms a,b]` → el mismo envelope bajo el perfil
+  de cada plataforma (`serveEnvelope` aplica los fallbacks — la
+  sustitución que vería ese cliente), render por el oráculo y diff
+  por id de nodo: divergencia estructural (`sdui.parity.structure`)
+  vs divergencia geométrica (`sdui.parity.rect` >tol). La paridad
+  real web↔dispositivo sigue siendo `cli/visual-parity.mjs` — este
+  carril es la pre-verificación determinista del documento.
+- `mcp` → servidor MCP mínimo (JSON-RPC 2.0 stdio, protocolo
+  2024-11-05, sin dependencias) con tools `sdui_catalog`,
+  `sdui_validate`, `sdui_lower`, `sdui_render`, `sdui_inspect` — el
+  agente compila contra las mismas funciones que el CLI.
+
 ### Fuera de alcance (explícito)
 
 `each` (cubierto por `list.renderItem` + `FieldRef`, ADR-0138),
@@ -249,8 +299,12 @@ statecharts, firma del envelope, servidor gateway, servidor MCP.
   declarativa que viaja al agente/gateway — el `elur.plugin.json`
   generado y este manifiesto derivan del mismo def normativo.
 - Tests: `tests/unit/test-sdui-{expr,lower,intents,manifest,static,
-  gateway,sign}.test.ts` + `tests/parity/sdui-{expr,lower,manifest,
-  gateway,sign}.js` (mismo corpus, tres motores; la firma se certifica
-  con `VerifyFn` inyectada — el crypto host es pendiente).
+  gateway,sign,downlevel,oracle}.test.ts` + `tests/parity/sdui-{expr,
+  lower,manifest,gateway,sign,downlevel,oracle}.js` (mismo corpus,
+  tres motores). `tests/tck/crypto.ts` certifica `crypto.verify`
+  on-device: **8/8 en QuickJS y 8/8 en Hermes** (Xiaomi 25100RA69G,
+  API 36, 2026-10-14 — negotiate, ambient resolve, VerifyFn, invoke
+  directo, envelope válido y tres alteraciones → `sdui.sig.invalid`).
 - Pendiente declarado: nuevos escalones según próximos bumps de IR,
-  servidor gateway y carriles `render`/`a11y`/`parity` del bucle, MCP.
+  cobertura `crypto.verify` en API <33 (vía `eddsa`, con consumidor),
+  servidor gateway como proceso y statecharts/A2UI (con consumidor).
