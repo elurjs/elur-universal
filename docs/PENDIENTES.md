@@ -858,9 +858,13 @@ sigue abierto:
   descendiente da nombre), legibility<12. CLI:
   `sdui render|inspect|trace|parity` + **`mcp`** — servidor MCP stdio
   (JSON-RPC 2.0, protocolo 2024-11-05, sin deps) con tools
-  `sdui_catalog|validate|lower|render|inspect`. Paridad real
-  dispositivo sigue en `visual-parity.mjs`. Pendiente: cobertura
-  crypto API<33 (eddsa, con consumidor), gateway como proceso.
+  `sdui_catalog|validate|lower|render|inspect`. **Gateway como
+  proceso**: `sdui gateway --port` — `POST /serve {envelope,profile}`
+  sobre la función pura (verificado: `ir=9` → `mode:static` con
+  `irVersion:9` por la ruta HTTP real; sin perfil → 400). Paridad
+  real dispositivo sigue en `visual-parity.mjs`. Pendiente:
+  cobertura crypto API<33 (eddsa, con consumidor), statecharts/A2UI
+  (con consumidor, §P3b+).
 - [x] **Gate doc↔código** → ADR-0153 (2026-10-07): `cli/gen-doc-data.mjs`
   genera `docs/doc-data.json` desde el código (versiones de contrato
   importadas de `src/`, `WIRE_OPS`, capabilities, conteos, divergencias

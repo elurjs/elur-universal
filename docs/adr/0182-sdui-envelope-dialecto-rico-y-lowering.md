@@ -271,6 +271,13 @@ con texto da nombre, no falso positivo), `sdui.a11y.legibility`
   2024-11-05, sin dependencias) con tools `sdui_catalog`,
   `sdui_validate`, `sdui_lower`, `sdui_render`, `sdui_inspect` — el
   agente compila contra las mismas funciones que el CLI.
+- `gateway --port` → el gateway como proceso: `POST /serve
+  {envelope, profile}` envuelve la función pura — el perfil viaja
+  en la petición (un perfil inventado serviría el doc a un cliente
+  que no lo monta), `--require-sig --pubkey` verifica antes de
+  servir; 200 payload | 409 rechazo de negociación | 400
+  envelope/política. Verificado: `ir=9` → `mode:static` con
+  `irVersion:9` por la ruta HTTP real (el downleveler corre).
 
 ### Fuera de alcance (explícito)
 

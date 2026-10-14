@@ -415,6 +415,82 @@ if (sub === "parity") {
     process.exit(failed ? 1 : 0);
 }
 
+if (sub === "gateway") {
+    // El gateway como proceso (P1): wrapper HTTP mínimo sobre la
+    // función pura serveEnvelope — el perfil llega con la petición,
+    // nunca se adivina (un perfil inventado serviría el doc a un
+    // cliente que no lo monta). Política de firma como en `serve`:
+    // --require-sig exige `sig` bien formado y --pubkey verifica
+    // contra la clave esperada antes de servir.
+    //
+    //   POST /serve  {envelope, profile} →
+    //     200 {mode:"live", envelope} | {mode:"static", document} +
+    //          {diagnostics}
+    //     409 {diagnostics}            — rechazo de negociación
+    //     400 {diagnostics}            — envelope ilegible/política
+    const port = Number(flag("port") ?? "8471");
+    const { createServer } = await import("node:http");
+    const srv = createServer(async (req, res) => {
+        const send = (code, obj) => {
+            res.writeHead(code, { "content-type": "application/json" });
+            res.end(JSON.stringify(obj));
+        };
+        if (req.method !== "POST" || req.url !== "/serve") {
+            return send(404, { error: "POST /serve {envelope, profile}" });
+        }
+        let body = "";
+        req.on("data", (c) => { body += c; });
+        req.on("end", async () => {
+            let req0;
+            try { req0 = JSON.parse(body); } catch {
+                return send(400, {
+                    diagnostics: [{
+                        rule: "sdui.gateway.body", class: "schema",
+                        severity: "error", message: "body no es JSON",
+                    }]
+                });
+            }
+            const env = req0?.envelope, profile = req0?.profile;
+            if (!env || !profile?.platform) {
+                return send(400, {
+                    diagnostics: [{
+                        rule: "sdui.gateway.profile", class: "schema",
+                        severity: "error",
+                        message: "faltan envelope o profile.platform — " +
+                            "el perfil viaja en la petición, no se adivina",
+                    }]
+                });
+            }
+            if (requireSig) {
+                const v = await verifyEnvelopeSignature(
+                    env, makeVerifier(pubkey));
+                if (!v.ok) {
+                    return send(400, { diagnostics: v.diagnostics });
+                }
+            }
+            try {
+                const r = serveEnvelope(env, profile,
+                    { manifest, requireSig });
+                send(200, {
+                    ...(r.mode === "live"
+                        ? { mode: "live", envelope: r.envelope }
+                        : { mode: "static", document: r.document }),
+                    diagnostics: r.diagnostics,
+                });
+            } catch (e) {
+                send(409, {
+                    diagnostics: e.diagnostics ?? [],
+                    error: e.message
+                });
+            }
+        });
+    });
+    srv.listen(port, () => {
+        console.error(`[sdui] gateway :${port} — POST /serve ` +
+            `${requireSig ? "(firma exigida)" : "(sin firma)"}`);
+    });
+}
+
 if (sub === "mcp") {
     // Servidor MCP mínimo (JSON-RPC 2.0 sobre stdio, protocolo
     // 2024-11-05): expone las herramientas del bucle como tools.
@@ -586,7 +662,7 @@ if (sub === "mcp") {
     // El proceso vive del stdin — no process.exit.
 }
 
-if (sub !== "mcp") {
+if (sub !== "mcp" && sub !== "gateway") {
     die("uso: elur sdui catalog|validate|lower|serve|keygen|sign|" +
-        "render|inspect|trace|parity|mcp <file> [--json]");
+        "render|inspect|trace|parity|gateway|mcp <file> [--json]");
 }
