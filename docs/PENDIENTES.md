@@ -803,9 +803,16 @@ sigue abierto:
   repo como `v5-src/`. **Núcleo implementado (ADR-0182, 2026-10-14)**:
   envelope `SDUI_VERSION` 1, expression-AST total, `when`/`switch` →
   display por computed, intents `module`/`set`/`emit`/`nav`, lowering
-  DOM-free compartido + `elur sdui catalog/validate/lower`. Pendiente:
-  manifiestos declarativos de comandos/acciones, gateway con perfiles
-  y downlevel, firma del envelope, oráculos de layout/a11y en el bucle.
+  DOM-free compartido + `elur sdui catalog/validate/lower`.
+  **Manifiestos + lowering estático (mismo ADR)**: `SduiManifest`
+  generado desde `NativeModuleDef` (signaturas `CommandSpec` reusadas,
+  args verificados por `parseSpecType`), intents `module`/`emit`/`nav`
+  autorizados antes de publicar (`intent-auth`), `validate` contra la
+  matriz de capabilities de un `platform`, y `lower --static` como
+  camino del gateway (evalúa una vez, IR plano sin derivadas).
+  Pendiente: gateway como servicio (handshake de perfil, downlevel por
+  `divergence.class`), firma del envelope, oráculos de layout/a11y en
+  el bucle del agente.
 - [x] **Gate doc↔código** → ADR-0153 (2026-10-07): `cli/gen-doc-data.mjs`
   genera `docs/doc-data.json` desde el código (versiones de contrato
   importadas de `src/`, `WIRE_OPS`, capabilities, conteos, divergencias

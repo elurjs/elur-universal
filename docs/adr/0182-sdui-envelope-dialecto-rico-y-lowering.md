@@ -1,7 +1,7 @@
 # ADR-0182: SDUI — envelope versionado, dialecto rico y lowering compartido
 
-Fecha: 2026-10-14 · Estado: aceptado (núcleo implementado; manifiestos y
-gateway quedan como trabajo pendiente declarado)
+Fecha: 2026-10-14 · Estado: aceptado (núcleo, manifiestos y lowering
+estático implementados; gateway como servicio queda pendiente)
 
 ## Contexto
 
@@ -87,19 +87,53 @@ resultado fallido sería escritura falsa). Target desconocido:
 
 `lowerDocument(rich, deps)` DOM-free `RichNode → {IRDocument, signals,
 handlers}`: materializa `computed` derivados en el mapa de signals,
-`{expr}` en text/props/style → `kind:"computed"` bindings, `do`-blocks
-→ closures en el registry de handlers + descriptor `command`/`js`
-local en `IRDocument.handlers`. Es el mismo código que correrá en el
-gateway — la paridad del evaluador se certifica en el carril
-`tests/parity` (qjs + Hermes + unit en V8).
+`{expr}` en text/props/style → bindings `kind:"signal"` apuntando al
+derivado, `do`-blocks → closures en el registry de handlers +
+descriptor `command`/`js` local en `IRDocument.handlers`.
 
-### Manifiestos — pendiente declarado
+Detalle de contrato corregido en implementación: los bindings se emiten
+con `kind:"signal"`, no `"computed"` — los paths de suscripción de
+props/style del reconciler solo resuelven `signal`; el derivado ya ES
+un signal en el mapa (`computed` es solo la procedencia semántica).
 
-Los intents validan hoy contra las `signals` declaradas y la forma del
-AST; la validación contra **manifiestos declarativos de comandos y
-acciones** (signaturas JSON-schema, permisos, disponibilidad por
-plataforma, digest en el perfil del handshake) queda como siguiente
-pieza — el gateway y el verificador estático la necesitan.
+`mode` del lowering:
+
+- **`"live"`** (default, cliente): `when`/`switch` → sub-árboles
+  montados con `display` ligado a derivados — reaccionan a patches.
+- **`"static"`** (gateway): evalúa condicionales y `{expr}` **una vez**
+  con las signals iniciales y emite IR plano — sin wrappers, sin
+  derivadas, sin bindings. Regla honesta: el gateway solo resuelve lo
+  que conoce (signals iniciales del envelope); una condición que
+  depende de estado que no tiene se rechaza server-side o exige perfil
+  con dialecto — nunca se adivina. Los `do`-blocks siguen
+  materializándose en el cliente (no hay dispatch `kind:"command"`
+  separado del registry hoy).
+
+La paridad del evaluador se certifica en el carril `tests/parity`
+(qjs + Hermes + unit en V8).
+
+### Manifiestos declarativos (`src/sdui/manifest.ts`)
+
+`SduiManifest` — la superficie de cómputo contra la que compila el
+agente: `{modules: {name: {commands, permissions?, platforms?}},
+actions: {name: {args?}}, nav: string[]}`.
+
+- `manifestFromDefs(defs, {actions, nav})` lo **genera** desde los
+  `NativeModuleDef` normativos — las signaturas `CommandSpec.input`/
+  `output` se reusan tal cual (fuente única de verdad; nada de
+  duplicar declaraciones a mano).
+- `checkIntentManifest` autoriza cada intent del documento:
+  `module:"mod.cmd"` debe existir con sus `input` declarados,
+  `emit:"name"` en `actions`, `nav` en `nav`. Fuera del manifiesto →
+  diagnóstico `intent-auth` **antes de publicar**, no en runtime.
+- `checkSpecValue` valida args literales contra el DSL de tipos ya
+  existente (`parseSpecType` — `string|number|boolean|bytes`, uniones
+  literales, `?`/`|null`, `[]`, refs nombradas).
+- `validateEnvelope(env, {manifest, platform})` los integra: sin
+  manifiesto + `do`-blocks → info `sdui.manifest.absent` (los intents
+  quedan sin verificar); con `platform` → cada `type`/`prop` se contrasta
+  contra `ELEMENT_CATALOG`/`PROPS_CAPABILITY` de esa plataforma
+  (`—`/`no` → error `capability`, `approx` → warn, `exact` → pasa).
 
 ### Fuera de alcance (explícito)
 
@@ -124,5 +158,12 @@ statecharts, firma del envelope, servidor gateway, servidor MCP.
   contrato público.
 - Un documento remoto malformado produce diagnósticos, nunca un throw
   tardío en el reconciler.
-- Tests: `tests/unit/test-sdui-{expr,lower,intents}.test.ts` +
-  `tests/parity/sdui-{expr,lower}.js` (mismo corpus, tres motores).
+- `manifestFromDefs` convierte los `NativeModuleDef` en la superficie
+  declarativa que viaja al agente/gateway — el `elur.plugin.json`
+  generado y este manifiesto derivan del mismo def normativo.
+- Tests: `tests/unit/test-sdui-{expr,lower,intents,manifest,static}.
+  test.ts` + `tests/parity/sdui-{expr,lower,manifest}.js` (mismo
+  corpus, tres motores).
+- Pendiente declarado: gateway como servicio (perfiles/handshake,
+  downlevel por `divergence.class`, firma del envelope), carriles
+  `render`/`a11y`/`parity` del bucle, MCP.

@@ -21,14 +21,31 @@ import { PROPS_CAPABILITY } from "../src/ir/schema.ts";
 import {
     SDUI_VERSION, lowerDocument, mountEnvelope, validateEnvelope,
 } from "../src/sdui/index.ts";
+import { CAPABILITY_PLATFORMS } from "../src/ir/schema.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const sub = args[0];
 const asJson = args.includes("--json");
+const isStatic = args.includes("--static");
 const file = args.find((a, i) => i > 0 && !a.startsWith("--"));
 
 const die = (msg) => { console.error(msg); process.exit(2); };
+
+const flag = (name) => {
+    const i = args.indexOf("--" + name);
+    return i >= 0 ? args[i + 1] : undefined;
+};
+const manifestFile = flag("manifest");
+const platform = flag("platform");
+if (platform && !CAPABILITY_PLATFORMS.includes(platform)) {
+    die(`[sdui] plataforma desconocida: ${platform} ` +
+        `(${CAPABILITY_PLATFORMS.join("/")})`);
+}
+const manifest = manifestFile
+    ? JSON.parse(readFileSync(resolve(manifestFile), "utf-8"))
+    : undefined;
+const vopts = { manifest, platform };
 
 function printDiag(d) {
     if (asJson) {
@@ -67,7 +84,7 @@ if (sub === "validate" || sub === "lower") {
     } catch (e) {
         die(`[sdui] no se pudo leer/parsear ${file}: ${e.message}`);
     }
-    const { ok, diagnostics } = validateEnvelope(env);
+    const { ok, diagnostics } = validateEnvelope(env, vopts);
     for (const d of diagnostics) printDiag(d);
     if (sub === "validate") {
         if (diagnostics.length === 0 && !asJson) {
@@ -77,8 +94,10 @@ if (sub === "validate" || sub === "lower") {
     }
     if (!ok) process.exit(1);
     // lower: la mitad "compilador" del bucle — emite el IRDocument al
-    // IR_VERSION vigente + diagnósticos del lowering por stderr.
-    const mounted = mountEnvelope(env, {});
+    // IR_VERSION vigente. `--static` = camino del gateway: evalúa los
+    // condicionales una vez y emite IR plano sin derivadas.
+    const mounted = mountEnvelope(env, {},
+        { ...vopts, mode: isStatic ? "static" : "live" });
     for (const d of mounted.diagnostics) {
         console.error(JSON.stringify(d));
     }

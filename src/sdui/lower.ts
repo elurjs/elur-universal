@@ -49,6 +49,12 @@ export type LowerCtx = {
     signals: Record<string, Signal<unknown>>;
     /** Dependencias de los intents (invoke/actions/nav/warn). */
     intents: IntentContext;
+    /** `live` (cliente, default): when/switch bajan a display reactivo.
+     *  `static` (gateway): when/switch/{expr} se evalúan UNA vez con las
+     *  signals iniciales y se emite la rama ganadora / el literal — IR
+     *  plano sin derivadas. Los intents `do` materializan handlers igual
+     *  (el evaluador de intents va en el runtime del cliente). */
+    mode?: "live" | "static";
 };
 
 const truthy = (v: unknown): boolean =>
@@ -111,6 +117,7 @@ export function lowerDocument(
 
     function lowerValue(v: RichValue): unknown {
         if (isExprSlot(v)) {
+            if (ctx.mode === "static") return evalExpr(v.expr, read);
             return { kind: "signal", signal: liftExpr(v.expr) };
         }
         return v;
@@ -142,6 +149,15 @@ export function lowerDocument(
                     "`when` sin `then`", { nodeId: n.id }));
                 return null;
             }
+            if (ctx.mode === "static") {
+                // Gateway: evalúa una vez, emite la rama ganadora — el
+                // cliente recibe IR plano (ADR-0182).
+                const on = truthy(evalExpr(n.when, read));
+                const picked = on ? n.then : n.else;
+                return picked === undefined
+                    ? { type: "column", id: n.id } as IRNode
+                    : lowerNode(picked, path + (on ? "/then" : "/else"));
+            }
             const thenN = lowerNode(n.then, path + "/then");
             if (!thenN) return null;
             bindDisplay(thenN, () => truthy(evalExpr(n.when, read)));
@@ -161,6 +177,13 @@ export function lowerDocument(
         if (isSwitch) {
             const cases = n.cases ?? {};
             const keys = Object.keys(cases);
+            if (ctx.mode === "static") {
+                const v = String(evalExpr(n.switch, read));
+                const picked = keys.includes(v) ? cases[v] : n.default;
+                return picked === undefined
+                    ? { type: "column", id: n.id } as IRNode
+                    : lowerNode(picked, `${path}/case:${v}`);
+            }
             const kids: IRNode[] = [];
             for (const key of keys) {
                 const c = lowerNode(cases[key], `${path}/case:${key}`);
@@ -207,11 +230,15 @@ export function lowerDocument(
         if (typeof n.text === "string") {
             out.text = n.text;
         } else if (isExprSlot(n.text)) {
-            const name = liftExpr(n.text.expr);
-            out.text = {
-                binding: { kind: "signal", signal: name },
-                initial: String(evalExpr(n.text.expr, read) ?? ""),
-            };
+            if (ctx.mode === "static") {
+                out.text = String(evalExpr(n.text.expr, read) ?? "");
+            } else {
+                const name = liftExpr(n.text.expr);
+                out.text = {
+                    binding: { kind: "signal", signal: name },
+                    initial: String(evalExpr(n.text.expr, read) ?? ""),
+                };
+            }
         } else if (n.text !== undefined) {
             out.text = n.text as IRNode["text"];
         }

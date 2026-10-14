@@ -2,7 +2,11 @@
 // lowering a IR estándar. ADR-0182. Todo DOM-free (corre en el engine).
 
 export { SDUI_VERSION, mountEnvelope, validateEnvelope } from "./envelope";
-export type { MountedSdui, SduiEnvelope, SduiError } from "./envelope";
+export type {
+    MountedSdui, SduiEnvelope, SduiError, ValidateOpts,
+} from "./envelope";
+export { checkIntentManifest, checkSpecValue, manifestFromDefs } from "./manifest";
+export type { SduiManifest } from "./manifest";
 export {
     evalExpr, validateExpr, collectRefs, EXPR_MAX_DEPTH, EXPR_MAX_NODES,
 } from "./expr";
