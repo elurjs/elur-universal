@@ -46,6 +46,7 @@ assert(checkSigShape({ sdui: 1, doc: {}, sig: { alg: "rsa", key: "k", sig: "s" }
     "alg desconocido → error");
 
 // verifyEnvelopeSignature con VerifyFn inyectada
+var seen;
 var results = [];
 function check(p) { results.push(p); }
 
@@ -81,6 +82,51 @@ verifyEnvelopeSignature(signed, function () { return true; })
         }), "validate requireSig");
         var v2 = validateEnvelope(signed, { requireSig: true });
         assert(v2.ok === true, "signed pasa requireSig");
+        // moduleVerifier: VerifyFn sobre handle stub — cableado del
+        // comando host crypto.verify (la crypto real vive en el host).
+        var v3 = moduleVerifier({
+            invoke: function (cmd, args) {
+                assert(cmd === "verify", "comando verify");
+                seen = args;
+                return Promise.resolve({ ok: true });
+            },
+        });
+        assert(v3 !== null, "moduleVerifier con handle → VerifyFn");
+        return verifyEnvelopeSignature(signed, v3);
+    })
+    .then(function (r) {
+        assert(r.ok === true, "moduleVerifier acepta ok:true");
+        assert(seen.payload === sigPayload(signed),
+            "payload canónico al host");
+        assert(seen.sig === signed.sig.sig && seen.key === signed.sig.key,
+            "sig+key viajan al host");
+        // sentinel unavailable → null; invoke fallida → inválida
+        assert(moduleVerifier(
+            {
+                status: "unavailable", reason: "capability",
+                name: "crypto"
+            }) === null,
+            "unavailable → null");
+        return verifyEnvelopeSignature(signed, moduleVerifier({
+            invoke: function () {
+                return Promise.reject(new Error("host caído"));
+            },
+        }));
+    })
+    .then(function (r) {
+        assert(r.ok === false, "invoke rechazada → inválida");
+        return verifyEnvelopeSignature(signed, moduleVerifier({
+            invoke: function () { return Promise.resolve({ ok: "yes" }); },
+        }));
+    })
+    .then(function (r) {
+        assert(r.ok === false, "ok no-booleano → inválida");
+        // cryptoModuleDef: contrato del comando tipado
+        assert(cryptoModuleDef.name === "crypto", "def crypto");
+        assert(cryptoModuleDef.commands.verify.input.sig === "string",
+            "verify input tipado");
+        assert(cryptoModuleDef.commands.verify.output.ok === "boolean",
+            "verify output tipado");
         console.log("PARITY-END sdui-sign passed=" + passed +
             " failed=" + failed);
     });

@@ -16,6 +16,7 @@ export {
     canonicalJson, checkSigShape, sigPayload, verifyEnvelopeSignature,
 } from "./sign";
 export type { SduiSig, VerifyFn } from "./sign";
+export { CRYPTO_MODULE, cryptoModuleDef, moduleVerifier } from "./cryptoModule";
 export {
     evalExpr, validateExpr, collectRefs, EXPR_MAX_DEPTH, EXPR_MAX_NODES,
 } from "./expr";

@@ -195,7 +195,8 @@ describe("sdui gateway (ADR-0182 P1)", () => {
 
     it("digest del perfil ≠ manifiesto de autorización → warn", () => {
         const manifest: SduiManifest = {
-            modules: { kv: { get: {} } }, nav: ["/home"],
+            modules: { kv: { get: { input: {}, output: {} } } },
+            nav: ["/home"],
         };
         const env: SduiEnvelope = {
             sdui: SDUI_VERSION,

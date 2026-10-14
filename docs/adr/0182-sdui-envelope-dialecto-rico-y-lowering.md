@@ -186,9 +186,13 @@ RCE de diseño. Decisión: **ed25519 con verificación inyectada**.
 - `verifyEnvelopeSignature(env, verify)` es paso **async separado**:
   `VerifyFn` la inyecta el llamador — node:crypto en el CLI/servidor
   (`sdui keygen|sign`, `--require-sig --pubkey`); en motores embebidos
-  (sin WebCrypto) irá el comando de módulo host `crypto.verify` —
-  **el punto de inyección ya es el contrato**, la implementación host
-  queda pendiente declarada.
+  (sin WebCrypto) va el comando de módulo host `crypto.verify`:
+  `cryptoModuleDef` (src/sdui/cryptoModule.ts) declara
+  `verify{payload,sig,key}→{ok}` y `moduleVerifier(entry)` fabrica el
+  `VerifyFn` sobre el handle negociado — sentinel/invoke fallida →
+  inválida, nunca un pase por error de transporte. **Pendiente: el
+  binding nativo del comando** (targets/android, targets/linux) — sin
+  él el módulo negocia `unavailable` y `moduleVerifier` devuelve null.
 - `validateEnvelope({requireSig:true})` chequea presencia/forma
   (`sdui.sig.absent|shape|alg`); la verificación criptográfica la
   exige el llamador antes de montar/servir — un `VerifyFn` que lanza
@@ -227,6 +231,6 @@ statecharts, firma del envelope, servidor gateway, servidor MCP.
   gateway,sign}.test.ts` + `tests/parity/sdui-{expr,lower,manifest,
   gateway,sign}.js` (mismo corpus, tres motores; la firma se certifica
   con `VerifyFn` inyectada — el crypto host es pendiente).
-- Pendiente declarado: comando de módulo host `crypto.verify` para
-  embebidos, downlevelers por `divergence.class`, servidor gateway y
+- Pendiente declarado: binding nativo del comando `crypto.verify`
+  (targets/), downlevelers por `divergence.class`, servidor gateway y
   carriles `render`/`a11y`/`parity` del bucle, MCP.

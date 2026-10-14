@@ -10,10 +10,12 @@ import {
         cryptoSign, verify as cryptoVerify,
 } from "node:crypto";
 import {
-    canonicalJson, checkSigShape, SDUI_VERSION, sigPayload,
+    canonicalJson, checkSigShape, cryptoModuleDef, moduleVerifier,
+    SDUI_VERSION, sigPayload,
     validateEnvelope, verifyEnvelopeSignature,
 } from "../../src/sdui/index";
 import type { SduiEnvelope, SduiSig } from "../../src/sdui/index";
+import type { ModuleHandle } from "../../src/native/module";
 
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const pubX = publicKey.export({ format: "jwk" }).x!;
@@ -115,5 +117,57 @@ describe("sdui sign (ADR-0182 §seguridad)", () => {
             throw new Error("boom");
         });
         expect(r.ok).toBe(false);
+    });
+
+    it("moduleVerifier: VerifyFn sobre el comando host crypto.verify",
+        async () => {
+            const e = signEnv(env());
+            // Handle stub — el contrato es invoke("verify",
+            // {payload,sig,key}) → {ok}; la crypto real vive en el
+            // host, aquí se verifica el cableado.
+            let seen: Record<string, unknown> | undefined;
+            const handle = {
+                invoke: (_cmd: string, args?: Record<string, unknown>) => {
+                    seen = args;
+                    return Promise.resolve({ ok: true });
+                },
+            } as unknown as ModuleHandle;
+            const v = moduleVerifier(handle);
+            expect(v).not.toBeNull();
+            const r = await verifyEnvelopeSignature(e, v!);
+            expect(r.ok).toBe(true);
+            expect(seen?.payload).toBe(sigPayload(e));
+            expect(seen?.sig).toBe(e.sig!.sig);
+            expect(seen?.key).toBe(e.sig!.key);
+        });
+
+    it("moduleVerifier: unavailable/invoke fallida → firma inválida",
+        async () => {
+            const e = signEnv(env());
+            expect(moduleVerifier(
+                {
+                    status: "unavailable", reason: "capability",
+                    name: "crypto"
+                })).toBeNull();
+            const bad = moduleVerifier({
+                invoke: () => Promise.reject(new Error("host caído")),
+            } as unknown as ModuleHandle);
+            const r = await verifyEnvelopeSignature(e, bad!);
+            expect(r.ok).toBe(false);
+            const wrong = moduleVerifier({
+                invoke: () => Promise.resolve({ ok: "yes" }),
+            } as unknown as ModuleHandle);
+            expect((await verifyEnvelopeSignature(e, wrong!)).ok)
+                .toBe(false);
+        });
+
+    it("cryptoModuleDef: def válida y comando tipado", async () => {
+        const { defineNativeModule } =
+            await import("../../src/native/module");
+        expect(() => defineNativeModule(cryptoModuleDef)).not.toThrow();
+        expect(cryptoModuleDef.commands!.verify.input)
+            .toEqual({ payload: "string", sig: "string", key: "string" });
+        expect(cryptoModuleDef.commands!.verify.output)
+            .toEqual({ ok: "boolean" });
     });
 });
