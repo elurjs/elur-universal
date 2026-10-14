@@ -25,6 +25,9 @@ export type RichEvent = { do: Intent[] };
 export type RichNode = {
     when?: Expr; then?: RichNode; else?: RichNode;
     switch?: Expr; cases?: Record<string, RichNode>; default?: RichNode;
+    /** Sub-árbol que el gateway sirve cuando `type` no tiene
+     *  materialización en la plataforma del perfil (ADR-0182 §P1). */
+    fallback?: RichNode;
     id?: string;
     type?: IRNodeType;
     props?: Record<string, RichValue>;

@@ -8,6 +8,10 @@ export type {
 export { checkIntentManifest, checkSpecValue, manifestFromDefs } from "./manifest";
 export type { SduiManifest } from "./manifest";
 export {
+    applyPlatformFallbacks, manifestDigest, serveEnvelope,
+} from "./gateway";
+export type { ServeResult, SduiProfile } from "./gateway";
+export {
     evalExpr, validateExpr, collectRefs, EXPR_MAX_DEPTH, EXPR_MAX_NODES,
 } from "./expr";
 export type { Expr, ExprRead } from "./expr";

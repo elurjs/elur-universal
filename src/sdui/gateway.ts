@@ -1,0 +1,207 @@
+// src/sdui/gateway.ts — función pura del gateway SDUI (ADR-0182 §P1):
+// dado un envelope + el perfil declarado del cliente, decide el modo de
+// servicio y produce el payload del wire. Sin IO, sin red — el servidor
+// que la use la envuelve; aquí vive la política.
+//
+// Reglas honestas del contrato:
+// - live  (profile.sdui === SDUI_VERSION): el envelope (ya con los
+//   fallbacks de plataforma aplicados) viaja tal cual; el cliente baja
+//   el dialecto en `mountEnvelope`.
+// - static (profile.ir === IR_VERSION sin sdui): el gateway baja a IR
+//   plano — condicionales y exprs evaluados una vez con las signals
+//   iniciales del envelope. Los `do`-blocks NO pueden servirse: las
+//   closures materializadas no serializan y `HandlerDescriptor` no
+//   lleva payload (IR estricto — campo aditivo exige ADR+bump). Un doc
+//   con intents en modo static → rechazo `sdui.gateway.intents`, nunca
+//   enviar interactividad muda. Eventos `{handler:"name"}` pasan —
+//   resuelven en el registry del cliente como siempre.
+// - ir distinto → rechazo `sdui.gateway.version` (sin downlevelers aún;
+//   `divergence.class` los acota cuando existan).
+// - `fallback` por nodo: el agente declara `fallback: RichNode`; el
+//   gateway sustituye el sub-árbol cuando el type no tiene
+//   materialización en la plataforma del perfil (ELEMENT_CATALOG `—`).
+
+import {
+    ELEMENT_CATALOG,
+} from "../ir/catalog";
+import {
+    IR_VERSION, type CapabilityPlatform, type IRDocument,
+    type IRNodeType,
+} from "../ir/schema";
+import { diagnostic, hasErrors, type Diagnostic } from "./diagnostics";
+import { hasDoBlocks, SDUI_VERSION, validateEnvelope } from "./envelope";
+import type { SduiEnvelope } from "./envelope";
+import { lowerDocument, type RichNode } from "./lower";
+import type { IntentContext } from "./intents";
+import type { SduiManifest } from "./manifest";
+import { signal, type Signal } from "@elurjs/core/signals";
+
+/** Perfil declarado del cliente — lo que el handshake publica (hoy
+ *  `versions()` da `ir`/`caps`; `sdui` es la propuesta: el bundle
+ *  elurSdui presente y con qué versión). */
+export type SduiProfile = {
+    platform: CapabilityPlatform;
+    ir: number;
+    /** Versión del dialecto que el cliente baja por sí mismo — ausente
+     *  = cliente IR plano (solo `mountEnvelope` del gateway). */
+    sdui?: number;
+};
+
+export type ServeResult =
+    | { mode: "live"; envelope: SduiEnvelope; diagnostics: Diagnostic[] }
+    | {
+        mode: "static";
+        document: IRDocument;
+        handlers: Record<string, (e?: unknown) => void>;
+        diagnostics: Diagnostic[];
+    };
+
+/** ¿type materializa en la plataforma? `—` = sin superficie (capability
+ *  `no`/`approx` a prop-level lo reporta el validador, no sustituye). */
+const available = (type: IRNodeType, p: CapabilityPlatform): boolean =>
+    !(type in ELEMENT_CATALOG) ||
+    !(typeof ELEMENT_CATALOG[type]?.[p] === "string" &&
+        ELEMENT_CATALOG[type][p].startsWith("—"));
+
+/** Aplica `fallback` en profundidad: si el type de un nodo no tiene
+ *  materialización en `platform` y el nodo declara `fallback`, el
+ *  sub-árbol entero se sustituye (y se re-evalúa — un fallback puede
+ *  caer a su vez). Nodos sin fallback se devuelven tal cual: el
+ *  validador produce el diagnóstico capability. */
+export function applyPlatformFallbacks(
+    node: RichNode,
+    platform: CapabilityPlatform,
+): RichNode {
+    if (node === null || typeof node !== "object") return node;
+    const n = { ...node } as RichNode;
+    if (typeof n.type === "string" && !available(n.type, platform)) {
+        if (n.fallback !== undefined) {
+            return applyPlatformFallbacks(n.fallback as RichNode, platform);
+        }
+    }
+    if (n.then !== undefined) {
+        n.then = applyPlatformFallbacks(n.then, platform);
+    }
+    if (n.else !== undefined) {
+        n.else = applyPlatformFallbacks(n.else, platform);
+    }
+    if (n.cases) {
+        const cases: Record<string, RichNode> = {};
+        for (const [k, c] of Object.entries(n.cases)) {
+            cases[k] = applyPlatformFallbacks(c, platform);
+        }
+        n.cases = cases;
+    }
+    if (n.default !== undefined) {
+        n.default = applyPlatformFallbacks(n.default, platform);
+    }
+    if (n.children) {
+        n.children = n.children.map((c) =>
+            applyPlatformFallbacks(c, platform));
+    }
+    return n;
+}
+
+/** Digest estable del manifiesto — FNV-1a sobre JSON con claves
+ *  ordenadas. DOM-free; viaja en el handshake para que el gateway
+ *  verifique que su superficie coincide con la del cliente. */
+export function manifestDigest(manifest: SduiManifest): string {
+    const canon = (v: unknown): string => {
+        if (v === null || typeof v !== "object") return JSON.stringify(v);
+        if (Array.isArray(v)) return `[${v.map(canon).join(",")}]`;
+        const o = v as Record<string, unknown>;
+        return "{" + Object.keys(o).sort()
+            .map((k) => `${JSON.stringify(k)}:${canon(o[k])}`)
+            .join(",") + "}";
+    };
+    const s = canon(manifest);
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i++) {
+        h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
+    }
+    return h.toString(16).padStart(8, "0");
+}
+
+/** Punto único de servicio: envelope + perfil → payload del wire.
+ *  Nunca lanza por documento malformado; sí lanza `SduiError` por
+ *  rechazo de negociación (versión, intents no servibles). */
+export function serveEnvelope(
+    env: SduiEnvelope,
+    profile: SduiProfile,
+    opts?: {
+        manifest?: SduiManifest;
+        intentsDeps?: Omit<IntentContext, "signals">;
+    },
+): ServeResult {
+    // Fallbacks de plataforma antes de validar: el doc servido ya trae
+    // el sub-árbol sustituido — el cliente nunca ve el type sin
+    // materialización.
+    const served: SduiEnvelope = {
+        ...env,
+        doc: {
+            ...env.doc,
+            root: env.doc?.root === undefined
+                ? undefined
+                : applyPlatformFallbacks(env.doc.root, profile.platform),
+        },
+    };
+    const vopts = { manifest: opts?.manifest, platform: profile.platform };
+    const { ok, diagnostics } = validateEnvelope(served, vopts);
+    if (!ok) {
+        const err = new Error("[elur/sdui] gateway: envelope rechazado") as
+            Error & { diagnostics: Diagnostic[] };
+        err.diagnostics = diagnostics;
+        throw err;
+    }
+    if (profile.sdui === SDUI_VERSION) {
+        return { mode: "live", envelope: served, diagnostics };
+    }
+    if (profile.ir !== IR_VERSION) {
+        const d = [diagnostic("sdui.gateway.version", "capability", "error",
+            `perfil ir=${profile.ir} sin dialecto — el wire exige ` +
+            `ir=${IR_VERSION} o sdui=${SDUI_VERSION}`,
+            {
+                profile: profile.platform, expected: String(IR_VERSION),
+                actual: String(profile.ir)
+            })];
+        const err = new Error("[elur/sdui] gateway: perfil incompatible") as
+            Error & { diagnostics: Diagnostic[] };
+        err.diagnostics = [...diagnostics, ...d];
+        throw err;
+    }
+    if (served.doc?.root && hasDoBlocks(served.doc.root)) {
+        const d = [diagnostic("sdui.gateway.intents", "capability", "error",
+            "do-blocks no serializan a IR plano — el perfil necesita " +
+            `sdui=${SDUI_VERSION} o el documento debe usar ` +
+            'events:{handler:"name"}',
+            { profile: profile.platform })];
+        const err = new Error("[elur/sdui] gateway: intents no servibles") as
+            Error & { diagnostics: Diagnostic[] };
+        err.diagnostics = [...diagnostics, ...d];
+        throw err;
+    }
+    const signals: Record<string, Signal<unknown>> = {};
+    for (const [k, v] of Object.entries(served.signals ?? {})) {
+        signals[k] = signal(v);
+    }
+    const lowered = lowerDocument(
+        served.doc as { root?: RichNode },
+        {
+            signals,
+            intents: { ...opts?.intentsDeps, signals },
+            mode: "static",
+        },
+    );
+    if (hasErrors(lowered.diagnostics)) {
+        const err = new Error("[elur/sdui] gateway: lowering rechazado") as
+            Error & { diagnostics: Diagnostic[] };
+        err.diagnostics = [...diagnostics, ...lowered.diagnostics];
+        throw err;
+    }
+    return {
+        mode: "static",
+        document: lowered.document,
+        handlers: lowered.handlers,
+        diagnostics: [...diagnostics, ...lowered.diagnostics],
+    };
+}

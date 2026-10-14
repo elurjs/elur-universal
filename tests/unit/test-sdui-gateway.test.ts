@@ -1,0 +1,173 @@
+// @vitest-environment jsdom
+// Gateway SDUI (ADR-0182 §P1): serveEnvelope negocia el modo por perfil
+// — live si el cliente habla el dialecto, static si solo conoce IR
+// plano, rechazo si el IR no coincide. applyPlatformFallbacks sustituye
+// sub-árboles sin materialización por su `fallback` declarado.
+
+import { describe, it, expect } from "vitest";
+import { IR_VERSION } from "../../src/ir/schema";
+import {
+    applyPlatformFallbacks, manifestDigest, SDUI_VERSION, serveEnvelope,
+    type SduiEnvelope, type SduiProfile,
+} from "../../src/sdui/index";
+import type { SduiError } from "../../src/sdui/index";
+
+const PROFILE = (over?: Partial<SduiProfile>): SduiProfile => ({
+    platform: "web", ir: IR_VERSION, sdui: SDUI_VERSION, ...over,
+});
+
+const diags = (e: unknown) => (e as SduiError).diagnostics;
+
+describe("sdui gateway (ADR-0182 P1)", () => {
+    it("perfil con dialecto → live: envelope viaja tal cual", () => {
+        const env: SduiEnvelope = {
+            sdui: SDUI_VERSION,
+            signals: { on: true },
+            doc: {
+                root: {
+                    type: "column",
+                    children: [{
+                        when: { ref: "on" },
+                        then: { type: "text", text: "si" },
+                    }],
+                },
+            },
+        };
+        const r = serveEnvelope(env, PROFILE());
+        expect(r.mode).toBe("live");
+        if (r.mode === "live") {
+            expect(r.envelope.doc.root?.children?.[0].when).toBeDefined();
+        }
+    });
+
+    it("perfil plano (sin sdui) + doc estático → IR plano", () => {
+        const r = serveEnvelope({
+            sdui: SDUI_VERSION,
+            signals: { name: "marea" },
+            doc: {
+                root: {
+                    type: "text",
+                    text: { expr: { concat: ["hola ", { ref: "name" }] } },
+                },
+            },
+        }, PROFILE({ sdui: undefined }));
+        expect(r.mode).toBe("static");
+        if (r.mode === "static") {
+            expect(r.document.irVersion).toBe(IR_VERSION);
+            expect(r.document.root.text).toBe("hola marea");
+        }
+    });
+
+    it("perfil plano + do-blocks → rechazo intents (no IR mudo)", () => {
+        expect(() => serveEnvelope({
+            sdui: SDUI_VERSION,
+            doc: {
+                root: {
+                    type: "button",
+                    events: { press: { do: [{ emit: "x" }] } },
+                },
+            },
+        }, PROFILE({ sdui: undefined }))).toThrowError(/intents/);
+        try {
+            serveEnvelope({
+                sdui: SDUI_VERSION,
+                doc: {
+                    root: {
+                        type: "button",
+                        events: { press: { do: [{ emit: "x" }] } },
+                    },
+                },
+            }, PROFILE({ sdui: undefined }));
+        } catch (e) {
+            expect(diags(e).some((d) => d.rule === "sdui.gateway.intents"))
+                .toBe(true);
+        }
+    });
+
+    it("perfil plano + events:{handler} → servible (registry cliente)", () => {
+        const r = serveEnvelope({
+            sdui: SDUI_VERSION,
+            doc: {
+                root: {
+                    type: "button",
+                    events: { press: { handler: "openMap" } },
+                },
+            },
+        }, PROFILE({ sdui: undefined }));
+        expect(r.mode).toBe("static");
+    });
+
+    it("ir distinto sin dialecto → rechazo de versión", () => {
+        try {
+            serveEnvelope({
+                sdui: SDUI_VERSION,
+                doc: { root: { type: "text", text: "x" } },
+            }, PROFILE({ sdui: undefined, ir: IR_VERSION - 1 }));
+            expect.unreachable();
+        } catch (e) {
+            expect(diags(e).some((d) => d.rule === "sdui.gateway.version"))
+                .toBe(true);
+        }
+    });
+
+    it("fallback: canvas en linux sirve el sub-árbol declarado", () => {
+        const env: SduiEnvelope = {
+            sdui: SDUI_VERSION,
+            doc: {
+                root: {
+                    type: "canvas",
+                    fallback: { type: "text", text: "mapa no disponible" },
+                },
+            },
+        };
+        const r = serveEnvelope(env, PROFILE({ platform: "linux" }));
+        expect(r.mode).toBe("live");
+        if (r.mode === "live") {
+            expect(r.envelope.doc.root?.type).toBe("text");
+            expect(r.envelope.doc.root?.text).toBe("mapa no disponible");
+        }
+    });
+
+    it("fallback ausente en plataforma sin materialización → error", () => {
+        try {
+            serveEnvelope({
+                sdui: SDUI_VERSION,
+                doc: { root: { type: "canvas" } },
+            }, PROFILE({ platform: "linux" }));
+            expect.unreachable();
+        } catch (e) {
+            expect(diags(e).some((d) => d.rule === "sdui.node.platform"))
+                .toBe(true);
+        }
+    });
+
+    it("applyPlatformFallbacks recorre wrappers y children", () => {
+        const n = applyPlatformFallbacks({
+            type: "column",
+            children: [
+                { type: "canvas", fallback: { type: "text", text: "fb" } },
+                {
+                    when: { lit: true },
+                    then: { type: "canvas", fallback: { type: "row" } },
+                },
+            ],
+        }, "linux");
+        expect(n.children?.[0].type).toBe("text");
+        expect(n.children?.[1].then?.type).toBe("row");
+    });
+
+    it("manifestDigest es estable e ignora orden de claves", () => {
+        const a = manifestDigest({
+            modules: { m: { c: { input: {}, output: {} } } },
+            nav: ["/a"],
+        });
+        const b = manifestDigest({
+            nav: ["/a"],
+            modules: { m: { c: { output: {}, input: {} } } },
+        });
+        expect(a).toBe(b);
+        expect(a).toMatch(/^[0-9a-f]{8}$/);
+        const c = manifestDigest({ nav: ["/b"] });
+        expect(c).not.toBe(a);
+    });
+});

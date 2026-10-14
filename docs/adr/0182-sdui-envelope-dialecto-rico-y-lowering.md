@@ -1,7 +1,8 @@
 # ADR-0182: SDUI — envelope versionado, dialecto rico y lowering compartido
 
-Fecha: 2026-10-14 · Estado: aceptado (núcleo, manifiestos y lowering
-estático implementados; gateway como servicio queda pendiente)
+Fecha: 2026-10-14 · Estado: aceptado (núcleo, manifiestos, lowering
+estático y función gateway implementados; firma del envelope y
+servicio quedan pendientes)
 
 ## Contexto
 
@@ -135,6 +136,35 @@ actions: {name: {args?}}, nav: string[]}`.
   contra `ELEMENT_CATALOG`/`PROPS_CAPABILITY` de esa plataforma
   (`—`/`no` → error `capability`, `approx` → warn, `exact` → pasa).
 
+### El gateway como función pura (`src/sdui/gateway.ts`)
+
+`serveEnvelope(env, profile, {manifest})` — política sin IO: el
+servidor que la use la envuelve. `SduiProfile = {platform, ir, sdui?}`:
+lo que el handshake publica (hoy `versions()` da `ir`/`caps`; `sdui`
+es propuesta — el bundle elurSdui presente en el cliente).
+
+- **`sdui === SDUI_VERSION` → `live`**: el envelope viaja y el cliente
+  baja el dialecto en `mountEnvelope`.
+- **`sdui` ausente + `ir === IR_VERSION` → `static`**: evaluación única
+  a IR plano. **Restricción de wire honesta**: los `do`-blocks no
+  pueden servirse — las closures materializadas no serializan y
+  `HandlerDescriptor` no lleva payload (campo aditivo en IR exigiría
+  ADR+bump). Doc con intents + perfil plano → `sdui.gateway.intents`.
+  `events:{handler:"name"}` sí pasan — resuelven en el registry del
+  cliente por el patrón de siempre.
+- **`ir` distinto → `sdui.gateway.version`** — sin downlevelers aún;
+  cuando existan, `divergence.class` decide dónde bajar.
+
+`fallback` por nodo (`RichNode.fallback`): el agente declara el
+sub-árbol alternativo; `applyPlatformFallbacks` lo sustituye cuando el
+`type` no tiene materialización (`—`) en la plataforma del perfil —
+antes de validar y en ambos modos. Sin `fallback` declarado la matriz
+reporta el error `capability` — nunca sustitución inventada.
+
+`manifestDigest(manifest)` — FNV-1a hex8 sobre JSON canónico (claves
+ordenadas); viaja en el handshake para que gateway y cliente comparen
+superficie de comandos/acciones sin listarla entera.
+
 ### Fuera de alcance (explícito)
 
 `each` (cubierto por `list.renderItem` + `FieldRef`, ADR-0138),
@@ -161,9 +191,11 @@ statecharts, firma del envelope, servidor gateway, servidor MCP.
 - `manifestFromDefs` convierte los `NativeModuleDef` en la superficie
   declarativa que viaja al agente/gateway — el `elur.plugin.json`
   generado y este manifiesto derivan del mismo def normativo.
-- Tests: `tests/unit/test-sdui-{expr,lower,intents,manifest,static}.
-  test.ts` + `tests/parity/sdui-{expr,lower,manifest}.js` (mismo
-  corpus, tres motores).
-- Pendiente declarado: gateway como servicio (perfiles/handshake,
-  downlevel por `divergence.class`, firma del envelope), carriles
-  `render`/`a11y`/`parity` del bucle, MCP.
+- Tests: `tests/unit/test-sdui-{expr,lower,intents,manifest,static,
+  gateway}.test.ts` + `tests/parity/sdui-{expr,lower,manifest,
+  gateway}.js` (mismo corpus, tres motores).
+- Pendiente declarado: firma del envelope (`sig` reservado — esquema
+  por decidir: HMAC vs ed25519, la verificación en motores embebidos
+  sin WebCrypto es el cuello real), downlevelers por
+  `divergence.class`, handshake de perfil con digest, servidor gateway
+  y carriles `render`/`a11y`/`parity` del bucle, MCP.

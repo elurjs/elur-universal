@@ -185,6 +185,9 @@ function walkRich(
             }
         }
     }
+    if (node.fallback !== undefined) {
+        walkRich(node.fallback, `${path}/fallback`, diags, declared, opts);
+    }
     node.children?.forEach((c, i) =>
         walkRich(c, `${path}/c${i}`, diags, declared, opts));
 }
@@ -254,8 +257,8 @@ function validateIntent(
 
 /** ¿El árbol usa `do`-blocks? Recorrido estructural — un `includes`
  *  sobre el JSON daría falsos positivos con textos que contengan
- *  `"do"`. */
-function hasDoBlocks(n: unknown): boolean {
+ *  `"do"`. Compartido con el gateway (rechazo de intents en static). */
+export function hasDoBlocks(n: unknown): boolean {
     if (n === null || typeof n !== "object") return false;
     const node = n as RichNode;
     for (const spec of Object.values(node.events ?? {})) {

@@ -6,6 +6,8 @@
 //                                              capabilities + versiones)
 //   bun cli/elur.mjs sdui validate <file>    → diagnósticos del envelope
 //   bun cli/elur.mjs sdui lower <file>       → IRDocument bajado (stdout)
+//   bun cli/elur.mjs sdui serve <file>       → payload del wire por perfil
+//                                             (--platform, --plain)
 //
 // Diagnósticos: una línea JSON por diagnóstico con --json (NDJSON,
 // ADR-0106); sin --json, listado legible. Exit 0 = ok, 1 = errores.
@@ -19,7 +21,7 @@ import { IR_VERSION } from "../src/ir/schema.ts";
 import { SEMANTICS_VERSION } from "../src/ir/semantics.ts";
 import { PROPS_CAPABILITY } from "../src/ir/schema.ts";
 import {
-    SDUI_VERSION, lowerDocument, mountEnvelope, validateEnvelope,
+    SDUI_VERSION, mountEnvelope, serveEnvelope, validateEnvelope,
 } from "../src/sdui/index.ts";
 import { CAPABILITY_PLATFORMS } from "../src/ir/schema.ts";
 
@@ -28,7 +30,6 @@ const args = process.argv.slice(2);
 const sub = args[0];
 const asJson = args.includes("--json");
 const isStatic = args.includes("--static");
-const file = args.find((a, i) => i > 0 && !a.startsWith("--"));
 
 const die = (msg) => { console.error(msg); process.exit(2); };
 
@@ -36,6 +37,10 @@ const flag = (name) => {
     const i = args.indexOf("--" + name);
     return i >= 0 ? args[i + 1] : undefined;
 };
+const VALUE_FLAGS = new Set(["manifest", "platform", "profile"]);
+const file = args.find((a, i) => i > 0 && !a.startsWith("--") &&
+    !VALUE_FLAGS.has(args[i - 1]?.slice(2)));
+
 const manifestFile = flag("manifest");
 const platform = flag("platform");
 if (platform && !CAPABILITY_PLATFORMS.includes(platform)) {
@@ -105,4 +110,38 @@ if (sub === "validate" || sub === "lower") {
     process.exit(0);
 }
 
-die("uso: elur sdui catalog|validate <file>|lower <file> [--json]");
+if (sub === "serve") {
+    if (!file) die("uso: sdui serve <envelope.json> --platform <p> " +
+        "[--profile <perfil.json>] [--plain] [--manifest <m.json>]");
+    let env;
+    try {
+        env = JSON.parse(readFileSync(resolve(file), "utf-8"));
+    } catch (e) {
+        die(`[sdui] no se pudo leer/parsear ${file}: ${e.message}`);
+    }
+    // Perfil: --profile lleva el JSON completo; sin él, el cliente se
+    // asume con dialecto (ir+sdui vigentes). --plain = cliente IR plano.
+    const profileFile = flag("profile");
+    const profile = profileFile
+        ? JSON.parse(readFileSync(resolve(profileFile), "utf-8"))
+        : {
+            platform: platform ?? "web",
+            ir: IR_VERSION,
+            sdui: args.includes("--plain") ? undefined : SDUI_VERSION,
+        };
+    try {
+        const r = serveEnvelope(env, profile, { manifest });
+        for (const d of r.diagnostics) printDiag(d);
+        const payload = r.mode === "live"
+            ? { mode: "live", envelope: r.envelope }
+            : { mode: "static", document: r.document };
+        console.log(JSON.stringify(payload, null, asJson ? 0 : 2));
+        process.exit(0);
+    } catch (e) {
+        for (const d of e.diagnostics ?? []) printDiag(d);
+        console.error(e.message);
+        process.exit(1);
+    }
+}
+
+die("uso: elur sdui catalog|validate <file>|lower <file>|serve <file> [--json]");

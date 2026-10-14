@@ -810,9 +810,16 @@ sigue abierto:
   autorizados antes de publicar (`intent-auth`), `validate` contra la
   matriz de capabilities de un `platform`, y `lower --static` como
   camino del gateway (evalúa una vez, IR plano sin derivadas).
-  Pendiente: gateway como servicio (handshake de perfil, downlevel por
-  `divergence.class`), firma del envelope, oráculos de layout/a11y en
-  el bucle del agente.
+  **Gateway como función pura (mismo ADR)**: `serveEnvelope(env,
+  profile)` negocia `live`/`static`/rechazo por `SduiProfile`
+  (`{platform, ir, sdui?}`) — `do`-blocks no serializan a IR plano
+  (rechazo `sdui.gateway.intents`, el wire exige dialecto o handlers
+  por nombre), `fallback` por nodo sustituye types sin materialización,
+  `manifestDigest` (FNV-1a canónico) para el handshake.
+  Pendiente: firma del envelope (`sig` reservado — HMAC vs ed25519 con
+  la restricción de verificación sin WebCrypto en motores embebidos),
+  handshake de perfil en `versions()`, downlevelers por
+  `divergence.class`, oráculos de layout/a11y en el bucle del agente.
 - [x] **Gate doc↔código** → ADR-0153 (2026-10-07): `cli/gen-doc-data.mjs`
   genera `docs/doc-data.json` desde el código (versiones de contrato
   importadas de `src/`, `WIRE_OPS`, capabilities, conteos, divergencias
