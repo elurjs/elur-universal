@@ -873,8 +873,13 @@ sigue abierto:
   escalones `STEPS[to]` — 10→9 hornéa herencia tipográfica + shorthand
   `flex` (ADR-0127, fuente única `src/style/textInherit.ts`); binding
   heredado se copia como valor propio (exacto), factory id → warn,
-  escalón ausente/`ir` futuro → rechazo. `serveEnvelope`: `sdui`+`ir`
-  vigente → live; `ir` menor → static+downlevel.
+  escalón ausente/`ir` futuro/`ir<1` → rechazo. **Cadena completa
+  hasta ir=1** (2026-10-15): los escalones 9→8…2→1 se reconstruyeron
+  de los ADRs del bump (materialization/transforms/factory/virtual/
+  poolSize/vocab-estilo-v4/props-text-input/renderItem) — cada uno
+  transforma o diagnostica (`sdui.downlevel.*`), nunca silencia.
+  `serveEnvelope`: `sdui`+`ir` vigente → live; `ir` menor →
+  static+downlevel.
   **Oráculo + carriles P2 (mismo ADR)**: `src/sdui/oracle.ts` —
   `irToOracleInput` convierte el IRDocument bajado a la entrada del
   `yoga_oracle` host-side (mismo Yoga vendored + `applyStyleProp`,

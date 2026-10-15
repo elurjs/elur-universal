@@ -33,12 +33,196 @@ describe("sdui downlevel (ADR-0182 P1)", () => {
         expect(r.diagnostics[0].rule).toBe("sdui.downlevel.version");
     });
 
-    it("target sin escalón → error sdui.downlevel.missing", () => {
-        const r = downlevelDocument(DOC({ type: "text" }), 8);
+    it("target bajo el piso (ir<1) → error sdui.downlevel.version", () => {
+        const r = downlevelDocument(DOC({ type: "text" }), 0);
         expect(r.document).toBeNull();
         expect(r.diagnostics.some(
-            (d) => d.rule === "sdui.downlevel.missing")).toBe(true);
+            (d) => d.rule === "sdui.downlevel.version")).toBe(true);
     });
+
+    it("cadena completa hasta ir=1: todos los escalones existen", () => {
+        const r = downlevelDocument(DOC({ type: "text", text: "x" }), 1);
+        expect(r.document).not.toBeNull();
+        expect(r.document!.irVersion).toBe(1);
+        expect(r.diagnostics).toHaveLength(0);
+    });
+
+    it("9→8: list.materialization se retira con warn (ADR-0056)", () => {
+        const doc: IRDocument = {
+            irVersion: IR_VERSION,
+            root: {
+                type: "list",
+                list: {
+                    renderItem: { type: "text", text: "i" },
+                    materialization: "js",
+                },
+            } as IRNode,
+        };
+        const r = downlevelDocument(doc, 8);
+        expect(r.document).not.toBeNull();
+        expect(r.document!.irVersion).toBe(8);
+        expect(r.document!.root.list!.materialization).toBeUndefined();
+        expect(r.diagnostics.some(
+            (d) => d.rule === "sdui.downlevel.materialization" &&
+                d.severity === "warn")).toBe(true);
+    });
+
+    it("8→7: transforms de compositor se retiran con warn (ADR-0038)",
+        () => {
+            const doc = DOC(col({}, [
+                {
+                    type: "row",
+                    style: { translateX: 5, rotate: 10, width: 9 },
+                } as IRNode,
+            ]));
+            const r = downlevelDocument(doc, 7);
+            const row = r.document!.root.children![0];
+            expect(row.style).toEqual({ width: 9 });
+            const warns = r.diagnostics.filter(
+                (d) => d.rule === "sdui.downlevel.styleKey");
+            expect(warns).toHaveLength(2);
+        });
+
+    it("7→6: renderItem factory id → error (ADR-0037)", () => {
+        const doc: IRDocument = {
+            irVersion: IR_VERSION,
+            root: {
+                type: "list",
+                list: { renderItem: "f3" },
+            } as IRNode,
+        };
+        const r = downlevelDocument(doc, 6);
+        // El doc baja pero la fila es irrepresentable — error visible.
+        expect(r.diagnostics.some(
+            (d) => d.rule === "sdui.downlevel.factory" &&
+                d.severity === "error")).toBe(true);
+        // 9→8 ya advirtió de la misma factory (contexto distinto).
+        const a9 = downlevelDocument(doc, 8);
+        expect(a9.document).not.toBeNull();
+    });
+
+    it("6→5: list.virtual se retira con warn (ADR-0033)", () => {
+        const doc: IRDocument = {
+            irVersion: IR_VERSION,
+            root: {
+                type: "list",
+                list: {
+                    renderItem: { type: "text", text: "i" },
+                    virtual: { rowHeight: 44, overscan: 3 },
+                },
+            } as IRNode,
+        };
+        const r = downlevelDocument(doc, 5);
+        expect(r.document!.root.list!.virtual).toBeUndefined();
+        expect(r.diagnostics.some(
+            (d) => d.rule === "sdui.downlevel.virtual" &&
+                d.severity === "warn")).toBe(true);
+    });
+
+    it("5→4: list.poolSize se retira con warn (ADR-0031)", () => {
+        const doc: IRDocument = {
+            irVersion: IR_VERSION,
+            root: {
+                type: "list",
+                list: {
+                    renderItem: { type: "text", text: "i" },
+                    poolSize: 8,
+                },
+            } as IRNode,
+        };
+        const r = downlevelDocument(doc, 4);
+        expect(r.document!.root.list!.poolSize).toBeUndefined();
+        expect(r.diagnostics.some(
+            (d) => d.rule === "sdui.downlevel.poolSize")).toBe(true);
+    });
+
+    it("4→3: binding en style → error; clave v4 → warn (ADR-0024)",
+        () => {
+            const doc = DOC(col({ display: "flex" }, [
+                {
+                    type: "text", text: "a",
+                    style: {
+                        color: { kind: "signal", signal: "accent" },
+                        fontSize: 12,
+                    },
+                } as IRNode,
+                { type: "text", text: "b", style: { opacity: 0.5 } },
+            ]));
+            const r = downlevelDocument(doc, 3);
+            const kids = r.document!.root.children!;
+            expect(r.diagnostics.some(
+                (d) => d.rule === "sdui.downlevel.styleBinding" &&
+                    d.severity === "error")).toBe(true);
+            // display/opacity son vocabulario v4 → warn + retiradas.
+            expect(r.document!.root.style).toEqual({});
+            expect(kids[1].style).toEqual({});
+            const styleKeyWarns = r.diagnostics.filter(
+                (d) => d.rule === "sdui.downlevel.styleKey");
+            expect(styleKeyWarns.length).toBeGreaterThanOrEqual(2);
+            // el binding queda — lo decide el lector viejo; la
+            // geometría estática (fontSize) sobrevive.
+            expect((kids[0].style as Record<string, unknown>).fontSize)
+                .toBe(12);
+        });
+
+    it("3→2: props/evento select de text-input → warn (ADR-0021)",
+        () => {
+            const doc = DOC(col({}, [
+                {
+                    type: "text-input",
+                    props: { keyboard: "email", maxlength: 10, hint: "x" },
+                    events: {
+                        select: { handler: "h1" },
+                        change: { handler: "h2" },
+                    },
+                } as IRNode,
+            ]));
+            const r = downlevelDocument(doc, 2);
+            const ti = r.document!.root.children![0];
+            expect(ti.props).toEqual({ hint: "x" });
+            expect(ti.events).toEqual({ change: { handler: "h2" } });
+            expect(r.diagnostics.filter(
+                (d) => d.rule === "sdui.downlevel.prop" ||
+                    d.rule === "sdui.downlevel.event").length).toBe(3);
+        });
+
+    it("2→1: renderItem no-IRNode → error (ADR-0014)", () => {
+        const doc: IRDocument = {
+            irVersion: IR_VERSION,
+            root: {
+                type: "list",
+                list: { renderItem: 42 },
+            } as unknown as IRNode,
+        };
+        const r = downlevelDocument(doc, 1);
+        expect(r.diagnostics.some(
+            (d) => d.rule === "sdui.downlevel.factory" &&
+                d.severity === "error")).toBe(true);
+    });
+
+    it("cadena acumulativa: un doc v10 con features de cada era llega " +
+        "a ir=1 con diagnósticos por cada escalón tocado", () => {
+            const doc: IRDocument = {
+                irVersion: IR_VERSION,
+                root: col({ color: "red" }, [
+                    {
+                        type: "list",
+                        list: {
+                            renderItem: { type: "text", text: "i" },
+                            materialization: "host",
+                            virtual: { rowHeight: 30 },
+                            poolSize: 4,
+                        },
+                    } as IRNode,
+                ]),
+            };
+            const r = downlevelDocument(doc, 1);
+            expect(r.document!.irVersion).toBe(1);
+            const rules = r.diagnostics.map((d) => d.rule);
+            expect(rules).toContain("sdui.downlevel.materialization");
+            expect(rules).toContain("sdui.downlevel.virtual");
+            expect(rules).toContain("sdui.downlevel.poolSize");
+        });
 
     it("10→9: herencia tipográfica horneada en text/button/text-input",
         () => {

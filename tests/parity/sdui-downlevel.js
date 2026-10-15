@@ -23,12 +23,43 @@ assert(rF.document === null, "futuro → null");
 assert(rF.diagnostics[0].rule === "sdui.downlevel.version",
     "error sdui.downlevel.version");
 
-// target sin escalón → missing
-var rM = downlevelDocument(doc0, 8);
-assert(rM.document === null, "ir=8 sin escalón → null");
+// target bajo el piso → version
+var rM = downlevelDocument(doc0, 0);
+assert(rM.document === null, "ir=0 bajo el piso → null");
 assert(rM.diagnostics.some(function (d) {
-    return d.rule === "sdui.downlevel.missing";
-}), "error sdui.downlevel.missing");
+    return d.rule === "sdui.downlevel.version";
+}), "error sdui.downlevel.version (ir=0)");
+
+// cadena completa: ir=1 alcanzable sin escalones ausentes
+var rDeep = downlevelDocument(doc0, 1);
+assert(rDeep.document !== null && rDeep.document.irVersion === 1,
+    "cadena completa hasta ir=1");
+
+// escalón 9→8: list.materialization se retira con warn (ADR-0056)
+var docMat = {
+    irVersion: 10, root: {
+        type: "list",
+        list: { renderItem: { type: "text", text: "i" }, materialization: "js" },
+    }
+};
+var r8 = downlevelDocument(docMat, 8);
+assert(r8.document.root.list.materialization === undefined,
+    "materialization retirado en ir=8");
+assert(r8.diagnostics.some(function (d) {
+    return d.rule === "sdui.downlevel.materialization";
+}), "warn sdui.downlevel.materialization");
+
+// escalón 4→3: binding en style → error (ADR-0024)
+var docBind = {
+    irVersion: 10, root: {
+        type: "text", text: "x",
+        style: { color: { kind: "signal", signal: "a" } },
+    }
+};
+var r3 = downlevelDocument(docBind, 3);
+assert(r3.diagnostics.some(function (d) {
+    return d.rule === "sdui.downlevel.styleBinding" && d.severity === "error";
+}), "error sdui.downlevel.styleBinding en ir≤3");
 
 // 10→9: herencia tipográfica horneada
 var doc = {

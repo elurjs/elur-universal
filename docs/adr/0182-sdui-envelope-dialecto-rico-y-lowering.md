@@ -179,6 +179,16 @@ intent puede resolver contra un comando distinto en el cliente).
   La semántica es fuente única: `src/style/textInherit.ts`
   (`TEXT_INHERITED_KEYS`, `TEXT_BEARING`, `expandFlex`) la comparten
   reconciler y downleveler.
+- **Cadena completa IR_VERSION→1** — cada escalón se reconstruyó del
+  ADR de su bump: 9→8 retira `list.materialization` (ADR-0056), 8→7
+  retira las claves de transform del compositor (ADR-0038), 7→6
+  rechaza `renderItem:"f<N>"` (ADR-0037), 6→5 retira `list.virtual`
+  (ADR-0033), 5→4 retira `list.poolSize` (ADR-0031), 4→3 rechaza
+  bindings de style y retira el vocabulario nuevo (ADR-0024), 3→2
+  retira props/`select` de text-input (ADR-0021), 2→1 rechaza
+  `renderItem` no-IRNode (ADR-0014). `ir<1` → `sdui.downlevel.version`.
+  Regla de continuidad: todo bump futuro de `IR_VERSION` exige su
+  escalón en `STEPS` — la cadena nunca se corta por omisión.
 
 `fallback` por nodo (`RichNode.fallback`): el agente declara el
 sub-árbol alternativo; `applyPlatformFallbacks` lo sustituye cuando el
