@@ -20,8 +20,34 @@
         "id": "fer",
         "nombre": "Ferrol",
         "marea": "pleamar 14:47"
+      },
+      {
+        "id": "cad",
+        "nombre": "Cádiz",
+        "marea": "pleamar 16:10"
+      },
+      {
+        "id": "bil",
+        "nombre": "Bilbao",
+        "marea": "bajamar 19:55"
+      },
+      {
+        "id": "gij",
+        "nombre": "Gijón",
+        "marea": "pleamar 15:40"
+      },
+      {
+        "id": "san",
+        "nombre": "Santander",
+        "marea": "bajamar 20:12"
+      },
+      {
+        "id": "ali",
+        "nombre": "Alicante",
+        "marea": "pleamar 16:33"
       }
-    ]
+    ],
+    "fade": 1
   },
   "requires": {
     "intents": [
@@ -30,7 +56,7 @@
       "emit"
     ]
   },
-  "etag": "home@3",
+  "etag": "home@5",
   "ttl": 300,
   "doc": {
     "root": {
@@ -50,6 +76,18 @@
             "color": "#FFFFFF",
             "fontSize": 26,
             "fontWeight": "bold"
+          }
+        },
+        {
+          "type": "row",
+          "id": "franja",
+          "style": {
+            "height": 6,
+            "backgroundColor": "#FFD166",
+            "opacity": {
+              "kind": "signal",
+              "signal": "fade"
+            }
           }
         },
         {
@@ -401,15 +439,48 @@
                   }
                 }
               ]
+            },
+            "scrollFx": {
+              "worklet": "fadeOnScroll"
             }
           }
         }
       ]
+    },
+    "worklets": {
+      "fadeOnScroll": {
+        "src": "function(y) { fade.value = y > 240 ? 0 : 1 - y / 240; }",
+        "capture": {
+          "fade": "fade"
+        }
+      }
+    },
+    "transitions": {
+      "slide": {
+        "duration": 280,
+        "easing": "ease-out",
+        "incoming": {
+          "from": {
+            "x": "100%"
+          },
+          "to": {
+            "x": 0
+          }
+        },
+        "outgoing": {
+          "from": {
+            "x": 0
+          },
+          "to": {
+            "x": "-30%"
+          }
+        }
+      }
     }
   },
   "sig": {
     "alg": "ed25519",
     "key": "XrZB8lxtUTSwnPXmWKZuxu_s69CwjQztyu0SgiLy95Q",
-    "sig": "pcr5wV9FNeSGoPdQ5ZbEuM-WwXjy8KIMQRtGAJ7JjZio1OYz90s1pcWWFykwBWl3ZGgWsbfFi-xh0GwyUoOkBQ"
+    "sig": "WUXHWf3ywSTtYoBg7f7M5hULgSJMELHhoukYj4pKJL8CJAbJneS_8Bs52df26lwecB5dm4m_s6_usdu6sle9Dg"
   }
 }

@@ -160,6 +160,85 @@ flush().then(function () {
     }), "when dentro de fila → SduiError sdui.template.wrapper (tiene " +
     JSON.stringify(md.map(function (d) { return d.rule; })) + ")");
 
-    console.log("PARITY-END sdui-lower passed=" + passed + " failed=" + failed);
-    if (failed > 0) { throw new Error("parity failed"); }
+    // Worklets como dato (ADR-0165): doc.worklets con spec serializable
+    // {src, capture} — marcadores por nombre resuelven a Worklet.
+    var envWk = {
+        sdui: SDUI_VERSION,
+        signals: { off: 0, rows: [{ id: "a", nombre: "x" }] },
+        doc: {
+            worklets: {
+                parallax: {
+                    src: "function(y) { headerY.value = -y * 0.35; }",
+                    capture: { headerY: "off" },
+                },
+            },
+            transitions: { zoom: { duration: 220, easing: "ease-out" } },
+            root: {
+                type: "list",
+                id: "L",
+                list: {
+                    items: { expr: { ref: "rows" } },
+                    fields: ["id", "nombre"],
+                    scrollFx: { worklet: "parallax" },
+                    renderItem: { type: "text", text: { expr: { ref: "nombre" } } },
+                },
+            },
+        },
+    };
+    var vw = validateEnvelope(envWk);
+    assert(vw.ok === true, "envelope con worklets+transitions válido (diags=" +
+        JSON.stringify(vw.diagnostics) + ")");
+    var mw = mountEnvelope(envWk, {});
+    assert(mw.document.root.list.scrollFx !== undefined &&
+        mw.document.root.list.scrollFx.__isWorklet === true,
+        "scrollFx:{worklet} → Worklet materializado");
+    var rts = resolveTransitionSpec({ kind: "custom", name: "zoom" });
+    assert(rts !== undefined && rts.kind === "custom" &&
+        rts.def !== undefined && rts.def.duration === 220,
+        "transición registrada — resolveTransitionSpec devuelve def");
+    // la fn evaluada liga capturas por nombre libre (mismo contrato
+    // que el contexto UI): invocarla escribe la signal del envelope.
+    mw.document.root.list.scrollFx.fn(100);
+    assert(mw.signals.off.value === -35,
+        "worklet.fn liga capturas (off=" + mw.signals.off.value + ")");
+
+    // nombre desconocido → sdui.worklet.unknown (rechazo)
+    var badWk = {
+        sdui: SDUI_VERSION,
+        doc: {
+            root: {
+                type: "list",
+                list: {
+                    items: { expr: { ref: "rows" } },
+                    scrollFx: "ghost",
+                    renderItem: { type: "text", text: "x" },
+                },
+            },
+        },
+        signals: { rows: [] },
+    };
+    var vBad = validateEnvelope(badWk);
+    assert(vBad.ok === false && vBad.diagnostics.some(function (d) {
+        return d.rule === "sdui.worklet.unknown";
+    }), "worklet desconocido → sdui.worklet.unknown");
+
+    // nav con transition → el callback recibe el spec custom
+    var navCalls = [];
+    var navCtx = {
+        signals: {},
+        nav: function (p, params, opts) { navCalls.push([p, opts]); },
+        warn: function () { },
+    };
+    runIntents([{ nav: { path: "/x", transition: "zoom" } }], navCtx)
+        .then(function () {
+            assert(navCalls.length === 1 &&
+                navCalls[0][1] !== undefined &&
+                navCalls[0][1].transition !== undefined &&
+                navCalls[0][1].transition.kind === "custom" &&
+                navCalls[0][1].transition.name === "zoom",
+                "nav.transition → opts.transition custom/zoom");
+
+            console.log("PARITY-END sdui-lower passed=" + passed + " failed=" + failed);
+            if (failed > 0) { throw new Error("parity failed"); }
+        });
 });

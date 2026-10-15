@@ -9,6 +9,7 @@ import {
     IR_VERSION, type Binding, type EventBinding, type IRDocument,
     type IRNode, type IRNodeType,
 } from "../ir/schema";
+import { isWorklet, type Worklet } from "../animations/worklet";
 import { diagnostic, type Diagnostic } from "./diagnostics";
 import { collectRefs, evalExpr, type Expr } from "./expr";
 import { runIntents, type Intent, type IntentContext } from "./intents";
@@ -45,11 +46,23 @@ export type RichNode = {
      *  `keyFn` ausente/"" → extractor por defecto (`item.id ?? item.key`).
      *  `renderItem` string = id de factory del cliente (registry del
      *  composition root — pasa tal cual, igual que `{handler}`). */
-    list?: Omit<NonNullable<IRNode["list"]>, "items" | "keyFn"> & {
-        items?: Binding | { expr: Expr };
-        keyFn?: string;
-        fields?: string[];
-    };
+    list?: Omit<NonNullable<IRNode["list"]>,
+        "items" | "keyFn" | "scrollFx" | "rowFx"> & {
+            items?: Binding | { expr: Expr };
+            keyFn?: string;
+            fields?: string[];
+            /** ADR-0165 — referencia por nombre a `doc.worklets`
+             *  (`"w"` | `{worklet:"w"}`); el cliente materializa el spec
+             *  a Worklet. También acepta el marcador resuelto (docs que
+             *  ya traen un Worklet local). En static se omite con aviso. */
+            scrollFx?: string | { worklet: string } |
+            NonNullable<IRNode["list"]>["scrollFx"];
+            rowFx?: string | { worklet: string } |
+            NonNullable<IRNode["list"]>["rowFx"];
+        };
+    /** ADR-0165 — worklet de gesto por nombre (`doc.worklets`) o
+     *  marcador resuelto. */
+    dragFx?: string | { worklet: string } | IRNode["dragFx"];
     [k: string]: unknown;
 };
 
@@ -72,6 +85,11 @@ export type LowerCtx = {
      *  plano sin derivadas. Los intents `do` materializan handlers igual
      *  (el evaluador de intents va en el runtime del cliente). */
     mode?: "live" | "static";
+    /** Worklets materializados de `doc.worklets` (ADR-0165 — sdui/
+     *  worklets.ts). Los marcadores `scrollFx`/`rowFx`/`dragFx` del
+     *  dialecto los referencian por nombre; en modo `static` se omiten
+     *  con aviso (el servido plano no corre worklets). */
+    worklets?: Record<string, Worklet>;
 };
 
 const truthy = (v: unknown): boolean =>
@@ -171,11 +189,59 @@ export function lowerDocument(
         return v;
     }
 
+    /** Marcador worklet del dialecto (`{worklet:"nombre"}` o el nombre
+     *  desnudo) → `Worklet` materializado de `doc.worklets`. Modo
+     *  `static`: se omite con aviso — el IR plano del gateway no ejecuta
+     *  worklets (ADR-0165: spec como dato, resolución en el cliente). */
+    function resolveFx(
+        v: unknown, where: string, nodeId?: string,
+    ): Worklet | undefined {
+        if (v === undefined) return undefined;
+        if (isWorklet(v)) {
+            // Marcador ya resuelto (composición local, no wire) — el
+            // modo static lo omite igual que una referencia.
+            if (ctx.mode === "static") {
+                diags.push(diagnostic("sdui.worklet.static", "capability",
+                    "warn",
+                    `${where}: worklet omitido — el servido static no ` +
+                    "corre worklets", { nodeId }));
+                return undefined;
+            }
+            return v;
+        }
+        const name = typeof v === "string" ? v
+            : v !== null && typeof v === "object" &&
+                typeof (v as { worklet?: unknown }).worklet === "string"
+                ? (v as { worklet: string }).worklet
+                : null;
+        if (name === null) {
+            diags.push(diagnostic("sdui.worklet.ref", "schema", "error",
+                `${where}: marcador worklet exige nombre de ` +
+                "`doc.worklets`", { nodeId }));
+            return undefined;
+        }
+        if (ctx.mode === "static") {
+            diags.push(diagnostic("sdui.worklet.static", "capability",
+                "warn",
+                `${where}: worklet "${name}" omitido — el servido ` +
+                "static no corre worklets", { nodeId }));
+            return undefined;
+        }
+        const wk = ctx.worklets?.[name];
+        if (!wk) {
+            diags.push(diagnostic("sdui.worklet.unknown", "schema",
+                "error", `${where}: worklet "${name}" no declarado ` +
+            "en doc.worklets", { nodeId }));
+            return undefined;
+        }
+        return wk;
+    }
+
     /** `list` del dialecto → forma IR: `items` a Binding, `fields`
      *  consumido por la validación (no cruza al IR — es metadato de
      *  doc), `renderItem` objeto bajado en modo fila. Worklets
-     *  (`scrollFx`/`rowFx`) son marcadores runtime — un doc que los
-     *  declare recibe aviso y se eliminan (nunca wire, ADR-0087). */
+     *  (`scrollFx`/`rowFx`) se resuelven por nombre contra
+     *  `doc.worklets` (ADR-0165). */
     function lowerList(
         l: NonNullable<RichNode["list"]>, path: string, nodeId?: string,
     ): IRNode["list"] | undefined {
@@ -183,10 +249,11 @@ export function lowerDocument(
         const fieldSet = new Set(fields ?? []);
         for (const k of ["scrollFx", "rowFx"] as const) {
             if ((rest as Record<string, unknown>)[k] !== undefined) {
-                diags.push(diagnostic("sdui.list.worklet", "schema", "warn",
-                    `\`${k}\` es un marcador runtime — no viaja en el ` +
-                    "documento; se elimina", { nodeId }));
+                const wk = resolveFx(
+                    (rest as Record<string, unknown>)[k],
+                    `list.${k}`, nodeId);
                 delete (rest as Record<string, unknown>)[k];
+                if (wk) (rest as Record<string, unknown>)[k] = wk;
             }
         }
         let itemsB: Binding | undefined;
@@ -451,6 +518,18 @@ export function lowerDocument(
         if (n.list !== undefined) {
             const ll = lowerList(n.list, path, n.id);
             if (ll) out.list = ll;
+        }
+        if (n.dragFx !== undefined) {
+            if (rowFields !== undefined) {
+                diags.push(diagnostic("sdui.template.wrapper", "schema",
+                    "error",
+                    "`dragFx` en un template de fila — el worklet se " +
+                    "evalúa por nodo del doc, no por fila del host",
+                    { nodeId: n.id }));
+            } else {
+                const wk = resolveFx(n.dragFx, "dragFx", n.id);
+                if (wk) out.dragFx = wk;
+            }
         }
         for (const k of PASSTHROUGH) {
             if (n[k] !== undefined) {

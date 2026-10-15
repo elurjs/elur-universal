@@ -5,13 +5,23 @@
 // y un `module` fallido aborta el resto de la secuencia.
 
 import type { Signal } from "@elurjs/core/signals";
+import type { TransitionSpec } from "../transport/format";
 import { evalExpr, type Expr } from "./expr";
 
 export type Intent =
     | { module: string; args?: Record<string, Expr> }       // "mod.cmd"
     | { set: string; value?: Expr; from?: "result" }         // escribe signal
     | { emit: string; args?: Record<string, Expr> }          // registry de la app
-    | { nav: string | { path: string; params?: Record<string, Expr> } };
+    | {
+        nav: string | {
+            path: string;
+            params?: Record<string, Expr>;
+            /** Nombre de transición declarada en `doc.transitions`
+             *  (ADR-0165) — llega a NavigateOptions como custom spec;
+             *  nombre desconocido → el router cae a system + warn. */
+            transition?: string;
+        };
+    };
 
 export type IntentContext = {
     /** Signals materializadas del documento — `set` escribe por nombre. */
@@ -22,8 +32,12 @@ export type IntentContext = {
     ) => Promise<unknown>;
     /** Registry de acciones declaradas por la app (`emit`). */
     actions?: Record<string, (args: Record<string, unknown>) => void>;
-    /** Navegación inyectada por la app (`nav`). */
-    nav?: (path: string, params?: Record<string, unknown>) => void;
+    /** Navegación inyectada por la app (`nav`) — `opts` espeja
+     *  NavigateOptions del router. */
+    nav?: (
+        path: string, params?: Record<string, unknown>,
+        opts?: { transition?: TransitionSpec },
+    ) => void;
     /** Sink de avisos — default console.warn si existe. */
     warn?: (msg: string) => void;
 };
@@ -126,7 +140,12 @@ export async function runIntents(
             }
             const params = typeof t === "object" && t !== null
                 ? evalArgs(t.params, read) : undefined;
-            ctx.nav(path, params);
+            const tr = typeof t === "object" && t !== null
+                ? t.transition : undefined;
+            ctx.nav(path, params,
+                typeof tr === "string"
+                    ? { transition: { kind: "custom", name: tr } }
+                    : undefined);
             continue;
         }
         warnOnce(ctx, "intent.unknown",

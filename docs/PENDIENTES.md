@@ -932,8 +932,19 @@ sigue abierto:
   height:0 explícito colapsaba a las hijas por `alignItems:stretch`
   (filas presentes, contenido 0×h). Ahora solo se fija con
   `rowHeightLogical>0` (ElurListView.kt). Paridad real
-  dispositivo sigue en `visual-parity.mjs`. Pendiente:
-  statecharts/A2UI (con consumidor, §P3b+).
+  dispositivo sigue en `visual-parity.mjs`. **Worklets + transiciones
+  como dato** (ADR-0165/0182, misma fecha): `doc.worklets` lleva el
+  spec serializable `{src,capture,cesm?,release?}` — el cliente
+  materializa a Worklet evaluando `src` con las capturas ligadas a las
+  signals del envelope (mismo contrato que el contexto UI); marcadores
+  `scrollFx`/`rowFx`/`dragFx` por nombre, unknown →
+  `sdui.worklet.unknown`. `doc.transitions` registra TransitionDefs en
+  el router al montar y el intent `nav` los referencia con
+  `transition:"nombre"`. Verificado on-device (API 35): scrollFx
+  materializado → spec `kind:"scroll"` en el contexto UI → feed
+  `__scroll_<id>` → `opacity` de franja conduce el scroll (pixel
+  verificado) + `transition=slide` registrada; etag `home@4`→304.
+  Pendiente: statecharts/A2UI (§P3b+).
 - [x] **Gate doc↔código** → ADR-0153 (2026-10-07): `cli/gen-doc-data.mjs`
   genera `docs/doc-data.json` desde el código (versiones de contrato
   importadas de `src/`, `WIRE_OPS`, capabilities, conteos, divergencias

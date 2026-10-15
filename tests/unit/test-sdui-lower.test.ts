@@ -345,3 +345,133 @@ describe("sdui list — each/listas del dialecto (ADR-0182 §each)", () => {
             .toBe(true);
     });
 });
+
+describe("sdui worklets como dato (ADR-0165/0182)", () => {
+    const fxDoc = () => ({
+        sdui: SDUI_VERSION,
+        signals: { off: 0, rows: [{ id: "a", nombre: "x" }] },
+        doc: {
+            worklets: {
+                fade: {
+                    src: "function(t) { headerY.value = -t * 0.35; }",
+                    capture: { headerY: "off" },
+                },
+                drag: {
+                    src: "function(dx, dy) { pos.value = dx; }",
+                    capture: { pos: "off" },
+                },
+            },
+            root: {
+                type: "list" as const,
+                id: "L",
+                dragFx: "drag",
+                list: {
+                    items: { expr: { ref: "rows" } },
+                    fields: ["id", "nombre"],
+                    scrollFx: { worklet: "fade" },
+                    renderItem: { type: "text" as const, text: { expr: { ref: "nombre" } } },
+                },
+            },
+        },
+    });
+
+    it("marcadores por nombre resuelven a Worklet materializado", () => {
+        const { document } = mountEnvelope(fxDoc() as never, {});
+        const n = document.root;
+        expect((n.list as { scrollFx?: { __isWorklet: true } }).scrollFx
+            ?.__isWorklet).toBe(true);
+        expect((n.dragFx as { __isWorklet: true }).__isWorklet).toBe(true);
+    });
+
+    it("capture liga local→signal del envelope (fn invocable)", () => {
+        const { document, signals } = mountEnvelope(fxDoc() as never, {});
+        const wk = document.root.dragFx as unknown as {
+            signals: Record<string, { value: unknown }>;
+            fn: (...a: unknown[]) => void;
+        };
+        // `pos` capturó la signal `off` — la fn evaluada la escribe
+        // por nombre libre, mismo contrato que el contexto UI.
+        expect(wk.signals.pos).toBeDefined();
+        wk.fn(7, 0);
+        expect(signals.off.value).toBe(7);
+    });
+
+    it("worklet no declarado → sdui.worklet.unknown (validate + lower)", () => {
+        const d = fxDoc();
+        (d.doc.root.list as { scrollFx?: unknown }).scrollFx = "ghost";
+        const { ok, diagnostics } = validateEnvelope(d as never);
+        expect(ok).toBe(false);
+        expect(diagnostics.some((x) => x.rule === "sdui.worklet.unknown"))
+            .toBe(true);
+    });
+
+    it("capture a signal no declarada → sdui.worklet.signal", () => {
+        const d = fxDoc();
+        d.doc.worklets.drag.capture = { pos: "inexistente" };
+        const { ok, diagnostics } = validateEnvelope(d as never);
+        expect(ok).toBe(false);
+        expect(diagnostics.some((x) => x.rule === "sdui.worklet.signal"))
+            .toBe(true);
+    });
+
+    it("src que no evalúa → sdui.worklet.src", () => {
+        const d = fxDoc();
+        d.doc.worklets.drag.src = "42";
+        const diags = (() => {
+            try {
+                return mountEnvelope(d as never, {}).diagnostics;
+            } catch (e) {
+                return (e as { diagnostics?: { rule: string }[] })
+                    .diagnostics ?? [];
+            }
+        })();
+        expect(diags.some((x) => x.rule === "sdui.worklet.src")).toBe(true);
+    });
+
+    it("static omite el marcador con sdui.worklet.static", () => {
+        const { document, diagnostics } = mountEnvelope(
+            fxDoc() as never, {}, { mode: "static" });
+        expect(document.root.list?.scrollFx).toBeUndefined();
+        expect(diagnostics.some((x) => x.rule === "sdui.worklet.static"))
+            .toBe(true);
+    });
+
+    it("dragFx en template de fila → sdui.template.wrapper", () => {
+        const d = fxDoc();
+        (d.doc.root.list!.renderItem as { dragFx?: string }).dragFx = "drag";
+        const { ok, diagnostics } = mountDiagsCheck(d);
+        expect(diagnostics.some((x) => x.rule === "sdui.template.wrapper"))
+            .toBe(true);
+        void ok;
+    });
+
+    it("doc.transitions se registra en el router por nombre", async () => {
+        const { getTransitionDef, __clearTransitions } =
+            await import("../../src/router/transitions");
+        __clearTransitions();
+        const d = fxDoc() as {
+            doc: { transitions?: Record<string, object> };
+        };
+        d.doc.transitions = {
+            zoom: {
+                duration: 200, easing: "ease-out",
+                incoming: { from: { scale: 0.5 }, to: { scale: 1 } },
+            },
+        };
+        mountEnvelope(d as never, {});
+        expect(getTransitionDef("zoom")?.duration).toBe(200);
+    });
+});
+
+function mountDiagsCheck(d: unknown) {
+    try {
+        mountEnvelope(d as never, {});
+        return { ok: true, diagnostics: [] as { rule: string }[] };
+    } catch (e) {
+        return {
+            ok: false,
+            diagnostics: (e as { diagnostics?: { rule: string }[] })
+                .diagnostics ?? [],
+        };
+    }
+}

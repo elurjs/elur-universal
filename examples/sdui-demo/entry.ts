@@ -25,6 +25,7 @@ import { manifestFromDefs } from "../../src/sdui/manifest";
 import { profileFromRuntime } from "../../src/sdui/profile";
 import { SDUI_VERSION } from "../../src/sdui/envelope";
 import { fetchServed, materializeServed } from "../../src/sdui/client";
+import { resolveTransitionSpec } from "../../src/sdui/index";
 import { HTTP_MODULE, httpTransport } from "../../src/sdui/httpModule";
 import { CRYPTO_MODULE, moduleVerifier } from "../../src/sdui/cryptoModule";
 import type { IRDocument } from "../../src/ir/schema";
@@ -164,8 +165,18 @@ async function boot(): Promise<void> {
         });
         liveSignals = mounted.signals;
         mountRoot(mounted.document, mounted.signals, mounted.handlers);
+        // ADR-0165 — doc.transitions se registró en el router al
+        // montar; doc.worklets materializó a Worklet y el marcador
+        // scrollFx de la lista ya está resuelto (runner según cap
+        // uiWorklet del host; sin ella cae al hilo principal).
+        const tr = resolveTransitionSpec(
+            { kind: "custom", name: "slide" });
+        const wk = mounted.document.root.children?.find(
+            (n) => n.type === "list")?.list?.scrollFx;
         console.log(`[sdui-demo] servido mode=${res.mode} ` +
-            `diags=${mounted.diagnostics.length}`);
+            `diags=${mounted.diagnostics.length} ` +
+            `transition=${tr?.kind === "custom" && tr.def ? "slide" : "-"}` +
+            ` scrollFx=${wk ? "materializado" : "-"}`);
         // Validador condicional: segunda petición con el etag del
         // envelope recibido → 304 notModified (la copia sigue vigente).
         if (res.mode === "live" && res.envelope.etag) {

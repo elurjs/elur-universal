@@ -95,17 +95,23 @@ try {
     });
 }
 assert(threw === true, "ir futuro → rechazo version");
-// ir=8 sin escalón 9→8 → downlevel rechaza (missing)
+// ir=8 → la cadena completa 10→…→1 lo sirve (el piso es ir<1)
+var r8 = serveEnvelope({ sdui: SDUI_VERSION, doc: { root: { type: "text" } } },
+    { platform: "web", ir: 8 });
+assert(r8.mode === "static" && r8.document.irVersion === 8,
+    "ir=8 servible por la cadena completa (irVersion=" +
+    (r8.document && r8.document.irVersion) + ")");
+// ir=0 → bajo el piso del contrato (ir≥1) → rechazo downlevel.version
 threw = false;
 try {
     serveEnvelope({ sdui: SDUI_VERSION, doc: { root: { type: "text" } } },
-        { platform: "web", ir: 8 });
+        { platform: "web", ir: 0 });
 } catch (e) {
     threw = e.diagnostics && e.diagnostics.some(function (d) {
-        return d.rule === "sdui.downlevel.missing";
+        return d.rule === "sdui.downlevel.version";
     });
 }
-assert(threw === true, "ir=8 sin escalón → downlevel.missing");
+assert(threw === true, "ir=0 bajo el piso → downlevel.version");
 
 // fallback ausente en plataforma sin materialización → error capability
 threw = false;

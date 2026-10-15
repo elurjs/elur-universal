@@ -320,6 +320,38 @@ con texto da nombre, no falso positivo), `sdui.a11y.legibility`
   copia es `sdui.client.notModified`, nunca un documento vacío.
   Restore: copia vencida → revalidar antes de montar.
 
+### Worklets y transiciones como dato (ADR-0165)
+
+La única lógica que viaja en el documento es la forma serializable
+diseñada para el wire — `WorkletSpec{src,capture,cesm,release}` y
+`TransitionDef` (nunca un closure):
+
+- `doc.worklets`: `Record<nombre, spec>`. El cliente materializa a
+  `Worklet` al montar: `src` evalúa a función con los nombres locales
+  de `capture` ligados por parámetro a las Signal del envelope (mismo
+  contrato que el contexto UI, que los inyecta por nombre). Captura a
+  signal no declarada → `sdui.worklet.signal`; `src` que no evalúa →
+  `sdui.worklet.src`; referencia desconocida → `sdui.worklet.unknown`
+  (rechazo de validación). El `src` es código firmado: la firma del
+  envelope lo cubre igual que al árbol — un doc sin `sig` bajo
+  política `requireSig` no puede inyectar lógica.
+- Marcadores por nombre en el dialecto: `list.scrollFx`/`list.rowFx`
+  y `node.dragFx` aceptan `"nombre"` | `{worklet:"nombre"}` (también
+  un marcador `Worklet` resuelto para composición local). En modo
+  `static` (gateway) se omiten con `sdui.worklet.static` — el IR plano
+  no ejecuta worklets.
+- `doc.transitions`: `Record<nombre, TransitionDef>` — `mountEnvelope`
+  las registra en el registry del router (`registerTransition`); el
+  intent `nav` las referencia con `transition:"nombre"` →
+  `ctx.nav(path, params, {transition:{kind:"custom",name}})`. Nombre
+  desconocido en el consumidor → `system` + warnOnce (regla ADR-0165).
+- Degradación por host: sin cap `uiWorklet` el runner cae al hilo
+  principal (misma semántica, sin el canal por frame). Verificado
+  on-device (API 35): `scrollFx` del doc materializado → spec
+  `kind:"scroll"` al contexto UI → feed `__scroll_<id>` desde
+  `onScrolled` → `opacity` de la franja conduce el scroll sin tocar
+  el JsThread (pixel-verificado ~0.85 al offset real).
+
 ### Fuera de alcance (explícito)
 
 `each` **decidido**: el mecanismo de listas del dialecto es

@@ -11,12 +11,16 @@ import {
     PROPS_CAPABILITY, type CapabilityPlatform, type HandlerDescriptor,
     type IRDocument,
 } from "../ir/schema";
+import {
+    registerTransition, type TransitionDef,
+} from "../router/transitions";
 import { diagnostic, hasErrors, type Diagnostic } from "./diagnostics";
 import { collectRefs, validateExpr, type Expr } from "./expr";
 import type { IntentContext } from "./intents";
 import { lowerDocument, type LoweredDoc, type RichNode } from "./lower";
 import { checkIntentManifest, type SduiManifest } from "./manifest";
 import { checkSigShape, type SduiSig } from "./sign";
+import { materializeWorklets, type SduiWorkletSpec } from "./worklets";
 
 export const SDUI_VERSION = 1;
 
@@ -29,6 +33,16 @@ export type SduiEnvelope = {
         /** Descriptores adicionales — nunca `kind:"js"` remoto
          *  (ADR-0037: las funciones no serializan). */
         handlers?: Record<string, HandlerDescriptor>;
+        /** ADR-0165/0182 — specs de worklet como dato: la única lógica
+         *  que viaja en el documento (`src` es código bajo la misma
+         *  firma que el resto del envelope). Los marcadores
+         *  `scrollFx`/`rowFx`/`dragFx` del dialecto los referencian por
+         *  nombre; el cliente los materializa (sdui/worklets.ts). */
+        worklets?: Record<string, SduiWorkletSpec>;
+        /** ADR-0165 — transiciones declarativas por nombre: se
+         *  registran en el router al montar (`registerTransition`); el
+         *  intent `nav` las referencia con `transition:"nombre"`. */
+        transitions?: Record<string, TransitionDef>;
     };
     /** Signals iniciales del documento — materializadas al montar. */
     signals?: Record<string, unknown>;
@@ -76,6 +90,7 @@ function walkRich(
     diags: Diagnostic[],
     declared: Set<string>,
     opts?: ValidateOpts,
+    worklets?: Set<string>,
 ): void {
     if (n === null || typeof n !== "object") {
         diags.push(diagnostic("sdui.node.shape", "schema", "error",
@@ -147,21 +162,47 @@ function walkRich(
         }
     };
 
+    /** Marcador worklet por nombre (`"w"` | `{worklet:"w"}`) — exige
+     *  declaración en `doc.worklets` (fail-closed: un nombre desconocido
+     *  es error de esquema, no silencio). */
+    const checkFx = (v: unknown, where: string): void => {
+        if (v === undefined) return;
+        // Worklet resuelto (composición local — nunca por JSON remoto).
+        if ((v as { __isWorklet?: unknown }).__isWorklet === true) return;
+        const name = typeof v === "string" ? v
+            : v !== null && typeof v === "object" &&
+                typeof (v as { worklet?: unknown }).worklet === "string"
+                ? (v as { worklet: string }).worklet
+                : null;
+        if (name === null) {
+            diags.push(diagnostic("sdui.worklet.ref", "schema", "error",
+                `${where} exige nombre de worklet`, { nodeId }));
+        } else if (worklets && !worklets.has(name)) {
+            diags.push(diagnostic("sdui.worklet.unknown", "schema",
+                "error", `${where}: worklet "${name}" no declarado ` +
+            "en doc.worklets", { nodeId }));
+        }
+    };
+    checkFx(node.dragFx, "dragFx");
+
     if (isWhen) {
         checkExpr(node.when, "when");
-        walkRich(node.then, path + "/then", diags, declared, opts);
+        walkRich(node.then, path + "/then", diags, declared, opts, worklets);
         if (node.else !== undefined) {
-            walkRich(node.else, path + "/else", diags, declared, opts);
+            walkRich(node.else, path + "/else", diags, declared, opts,
+                worklets);
         }
         return;
     }
     if (isSwitch) {
         checkExpr(node.switch, "switch");
         for (const [k, c] of Object.entries(node.cases ?? {})) {
-            walkRich(c, `${path}/case:${k}`, diags, declared, opts);
+            walkRich(c, `${path}/case:${k}`, diags, declared, opts,
+                worklets);
         }
         if (node.default !== undefined) {
-            walkRich(node.default, path + "/default", diags, declared, opts);
+            walkRich(node.default, path + "/default", diags, declared, opts,
+                worklets);
         }
         return;
     }
@@ -218,12 +259,14 @@ function walkRich(
                 ? (li.fields as unknown[]).filter(
                     (f): f is string => typeof f === "string")
                 : []);
+        checkFx((li as { scrollFx?: unknown }).scrollFx, "list.scrollFx");
+        checkFx((li as { rowFx?: unknown }).rowFx, "list.rowFx");
         if (li.renderItem !== null && typeof li.renderItem === "object") {
             // Las refs del template resuelven contra los campos
             // declarados — sin `fields`, un {ref} de fila cae en
             // sdui.ref.undeclared (declararlos es la forma honesta).
             walkRich(li.renderItem as RichNode, `${path}/row`, diags,
-                new Set([...declared, ...fields]), opts);
+                new Set([...declared, ...fields]), opts, worklets);
         } else if (typeof li.renderItem !== "string") {
             diags.push(diagnostic("sdui.list.renderItem", "schema",
                 "error", "list sin `renderItem` — template o id de " +
@@ -231,10 +274,11 @@ function walkRich(
         }
     }
     if (node.fallback !== undefined) {
-        walkRich(node.fallback, `${path}/fallback`, diags, declared, opts);
+        walkRich(node.fallback, `${path}/fallback`, diags, declared, opts,
+            worklets);
     }
     node.children?.forEach((c, i) =>
-        walkRich(c, `${path}/c${i}`, diags, declared, opts));
+        walkRich(c, `${path}/c${i}`, diags, declared, opts, worklets));
 }
 
 function validateIntent(
@@ -279,7 +323,15 @@ function validateIntent(
                 typeof (t as { path?: unknown }).path === "string");
         if (!ok) {
             diags.push(diagnostic("sdui.intent.nav", "schema", "error",
-                "`nav` exige path o {path, params?}", { nodeId }));
+                "`nav` exige path o {path, params?, transition?}",
+                { nodeId }));
+        } else if (t !== null && typeof t === "object" &&
+            (t as { transition?: unknown }).transition !== undefined &&
+            typeof (t as { transition?: unknown }).transition !==
+            "string") {
+            diags.push(diagnostic("sdui.intent.nav", "schema", "error",
+                "`nav.transition` exige nombre de transición",
+                { nodeId }));
         }
     } else {
         diags.push(diagnostic("sdui.intent.unknown", "schema", "warn",
@@ -358,6 +410,33 @@ export function validateEnvelope(
                 "serializan (ADR-0037); usa intents `do` o `command`"));
         }
     }
+    const wkSpecs = e.doc?.worklets ?? {};
+    for (const [name, spec] of Object.entries(wkSpecs)) {
+        if (spec === null || typeof spec !== "object" ||
+            typeof spec.src !== "string" || spec.src.length === 0) {
+            diags.push(diagnostic("sdui.worklet.src", "schema", "error",
+                `worklet "${name}" sin \`src\` válido`));
+            continue;
+        }
+        for (const [local, sig] of Object.entries(spec.capture ?? {})) {
+            if (typeof sig !== "string") {
+                diags.push(diagnostic("sdui.worklet.signal", "schema",
+                    "error", `worklet "${name}": captura "${local}" ` +
+                "exige nombre de signal"));
+            } else if (!declared.has(sig)) {
+                diags.push(diagnostic("sdui.worklet.signal", "schema",
+                    "error", `worklet "${name}": captura "${local}" → ` +
+                `signal no declarada: ${sig}`,
+                    { hint: `declara "${sig}" en envelope.signals` }));
+            }
+        }
+    }
+    for (const [name, def] of Object.entries(e.doc?.transitions ?? {})) {
+        if (def === null || typeof def !== "object") {
+            diags.push(diagnostic("sdui.transition.shape", "schema",
+                "error", `transición "${name}" no es un TransitionDef`));
+        }
+    }
     if (e.doc?.root === undefined) {
         diags.push(diagnostic("sdui.doc.root", "schema", "error",
             "doc.root ausente"));
@@ -371,7 +450,8 @@ export function validateEnvelope(
                         "acciones/rutas de la app)"
                 }));
         }
-        walkRich(e.doc.root, "/root", diags, declared, opts);
+        walkRich(e.doc.root, "/root", diags, declared, opts,
+            new Set(Object.keys(wkSpecs)));
     }
     return { ok: !hasErrors(diags), diagnostics: diags };
 }
@@ -402,19 +482,30 @@ export function mountEnvelope(
     for (const [k, v] of Object.entries(env.signals ?? {})) {
         signals[k] = signal(v);
     }
+    // ADR-0165 — worklets como dato: `src` evalúa a Worklet vivo (solo
+    // live — el gateway static no ejecuta worklets del doc); las
+    // transiciones declarativas se registran por nombre en el router.
+    const mk = opts?.mode === "static"
+        ? { worklets: {}, diagnostics: [] as Diagnostic[] }
+        : materializeWorklets(env.doc?.worklets, signals);
+    for (const [name, def] of Object.entries(env.doc?.transitions ?? {})) {
+        registerTransition(name, def);
+    }
     const intents: IntentContext = { ...deps, signals };
     const lowered = lowerDocument(
         env.doc as { root?: RichNode; handlers?: Record<string, HandlerDescriptor> },
-        { signals, intents, mode: opts?.mode },
+        { signals, intents, mode: opts?.mode, worklets: mk.worklets },
     );
     if (hasErrors(lowered.diagnostics)) {
         fail("[elur/sdui] documento rechazado en lowering",
-            [...diagnostics, ...lowered.diagnostics]);
+            [...diagnostics, ...mk.diagnostics, ...lowered.diagnostics]);
     }
     return {
         document: lowered.document,
         signals,
         handlers: lowered.handlers,
-        diagnostics: [...diagnostics, ...lowered.diagnostics],
+        diagnostics: [
+            ...diagnostics, ...mk.diagnostics, ...lowered.diagnostics,
+        ],
     };
 }

@@ -20,7 +20,7 @@ const mkCtx = (over?: Partial<IntentContext>) => {
         },
         actions: { log: (a) => emitted.push(a) },
         nav: (p, params) => navs.push([p, params]),
-        warn: () => {},
+        warn: () => { },
         ...over,
     };
     return { ctx, signals, calls, emitted, navs };
@@ -30,8 +30,10 @@ describe("sdui intents (ADR-0182)", () => {
     it("module → invoke con mod/cmd/args evaluados; result → set", async () => {
         const { ctx, signals, calls } = mkCtx();
         await runIntents([
-            { module: "location.getCurrentPosition",
-                args: { accuracy: "balanced" } },
+            {
+                module: "location.getCurrentPosition",
+                args: { accuracy: "balanced" }
+            },
             { set: "out", from: "result" },
         ], ctx);
         expect(calls).toEqual([
@@ -61,6 +63,18 @@ describe("sdui intents (ADR-0182)", () => {
         await runIntents([{ nav: "/detalle" }], ctx);
         await runIntents([{ nav: { path: "/d", params: { id: 3 } } }], ctx);
         expect(navs).toEqual([["/detalle", undefined], ["/d", { id: 3 }]]);
+    });
+
+    it("nav con transition → spec custom por nombre (ADR-0165)", async () => {
+        const navs: Array<[string, unknown, unknown]> = [];
+        const { ctx } = mkCtx({
+            nav: (p, params, opts) => navs.push([p, params, opts]),
+        });
+        await runIntents([
+            { nav: { path: "/d", transition: "zoom" } },
+        ], ctx);
+        expect(navs).toEqual([["/d", {},
+            { transition: { kind: "custom", name: "zoom" } }]]);
     });
 
     it("module que falla aborta la secuencia (set no escribe)", async () => {
