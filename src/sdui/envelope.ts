@@ -18,6 +18,9 @@ import { diagnostic, hasErrors, type Diagnostic } from "./diagnostics";
 import { collectRefs, validateExpr, type Expr } from "./expr";
 import type { IntentContext } from "./intents";
 import { lowerDocument, type LoweredDoc, type RichNode } from "./lower";
+import {
+    materializeMachines, validateMachines, type SduiMachine,
+} from "./machines";
 import { checkIntentManifest, type SduiManifest } from "./manifest";
 import { checkSigShape, type SduiSig } from "./sign";
 import { materializeWorklets, type SduiWorkletSpec } from "./worklets";
@@ -43,6 +46,12 @@ export type SduiEnvelope = {
          *  registran en el router al montar (`registerTransition`); el
          *  intent `nav` las referencia con `transition:"nombre"`. */
         transitions?: Record<string, TransitionDef>;
+        /** ADR-0182 §P3b+ — statecharts planos como dato: cada máquina
+         *  materializa una signal homónima con el estado vigente; el
+         *  intent `{send:{machine,event}}` aplica la transición
+         *  (guarda `cond` Expr + `do` encadenado). Sin jerarquía ni
+         *  paralelos — límite declarado del dialecto. */
+        machines?: Record<string, SduiMachine>;
     };
     /** Signals iniciales del documento — materializadas al montar. */
     signals?: Record<string, unknown>;
@@ -91,6 +100,7 @@ function walkRich(
     declared: Set<string>,
     opts?: ValidateOpts,
     worklets?: Set<string>,
+    machines?: Record<string, SduiMachine>,
 ): void {
     if (n === null || typeof n !== "object") {
         diags.push(diagnostic("sdui.node.shape", "schema", "error",
@@ -187,10 +197,10 @@ function walkRich(
 
     if (isWhen) {
         checkExpr(node.when, "when");
-        walkRich(node.then, path + "/then", diags, declared, opts, worklets);
+        walkRich(node.then, path + "/then", diags, declared, opts, worklets, machines);
         if (node.else !== undefined) {
             walkRich(node.else, path + "/else", diags, declared, opts,
-                worklets);
+                worklets, machines);
         }
         return;
     }
@@ -198,11 +208,11 @@ function walkRich(
         checkExpr(node.switch, "switch");
         for (const [k, c] of Object.entries(node.cases ?? {})) {
             walkRich(c, `${path}/case:${k}`, diags, declared, opts,
-                worklets);
+                worklets, machines);
         }
         if (node.default !== undefined) {
             walkRich(node.default, path + "/default", diags, declared, opts,
-                worklets);
+                worklets, machines);
         }
         return;
     }
@@ -230,7 +240,8 @@ function walkRich(
                     continue;
                 }
                 for (const it of list) {
-                    validateIntent(it, diags, declared, nodeId, opts?.manifest);
+                    validateIntent(it, diags, declared, nodeId, opts?.manifest,
+                        machines);
                 }
             } else if (!(spec && typeof spec === "object" &&
                 "handler" in spec)) {
@@ -266,7 +277,8 @@ function walkRich(
             // declarados — sin `fields`, un {ref} de fila cae en
             // sdui.ref.undeclared (declararlos es la forma honesta).
             walkRich(li.renderItem as RichNode, `${path}/row`, diags,
-                new Set([...declared, ...fields]), opts, worklets);
+                new Set([...declared, ...fields]), opts, worklets,
+                machines);
         } else if (typeof li.renderItem !== "string") {
             diags.push(diagnostic("sdui.list.renderItem", "schema",
                 "error", "list sin `renderItem` — template o id de " +
@@ -275,10 +287,10 @@ function walkRich(
     }
     if (node.fallback !== undefined) {
         walkRich(node.fallback, `${path}/fallback`, diags, declared, opts,
-            worklets);
+            worklets, machines);
     }
     node.children?.forEach((c, i) =>
-        walkRich(c, `${path}/c${i}`, diags, declared, opts, worklets));
+        walkRich(c, `${path}/c${i}`, diags, declared, opts, worklets, machines));
 }
 
 function validateIntent(
@@ -287,6 +299,7 @@ function validateIntent(
     declared: Set<string>,
     nodeId?: string,
     manifest?: SduiManifest,
+    machines?: Record<string, SduiMachine>,
 ): void {
     if (it === null || typeof it !== "object") {
         diags.push(diagnostic("sdui.intent.shape", "schema", "error",
@@ -315,6 +328,36 @@ function validateIntent(
         if (typeof o.emit !== "string") {
             diags.push(diagnostic("sdui.intent.emit", "schema", "error",
                 "`emit` exige nombre de acción", { nodeId }));
+        }
+    } else if ("send" in o) {
+        const t = o.send;
+        const ok = t !== null && typeof t === "object" &&
+            typeof (t as { machine?: unknown }).machine === "string" &&
+            typeof (t as { event?: unknown }).event === "string";
+        if (!ok) {
+            diags.push(diagnostic("sdui.intent.send", "schema", "error",
+                "`send` exige {machine, event}", { nodeId }));
+        } else if (machines) {
+            const m = machines[(t as { machine: string }).machine];
+            if (!m) {
+                diags.push(diagnostic("sdui.intent.send", "schema",
+                    "error", `send a máquina no declarada: ` +
+                (t as { machine: string }).machine,
+                    {
+                        nodeId,
+                        hint: "declara la máquina en doc.machines"
+                    }));
+            } else {
+                const ev = (t as { event: string }).event;
+                const handled = Object.values(m.states).some(
+                    (s) => s !== null && typeof s === "object" &&
+                        s.on !== undefined && ev in s.on);
+                if (!handled) {
+                    diags.push(diagnostic("sdui.machine.event", "schema",
+                        "error", `send: evento "${ev}" no manejado por ` +
+                    `ningún estado de "${m.initial}"`, { nodeId }));
+                }
+            }
         }
     } else if ("nav" in o) {
         const t = o.nav;
@@ -437,6 +480,25 @@ export function validateEnvelope(
                 "error", `transición "${name}" no es un TransitionDef`));
         }
     }
+    // Statecharts planos — los nombres de máquina pasan a `declared`
+    // (una máquina ES una signal) y al set que valida los `send`.
+    const machineDefs = e.doc?.machines ?? {};
+    const machineNames = new Set(Object.keys(machineDefs));
+    validateMachines(machineDefs, declared, diags, {
+        expr: (x, where) => {
+            diags.push(...validateExpr(x, undefined));
+            for (const ref of collectRefs(x)) {
+                if (!declared.has(ref) && !machineNames.has(ref) &&
+                    !LOCAL_REFS.has(ref)) {
+                    diags.push(diagnostic("sdui.ref.undeclared", "schema",
+                        "error", `ref no declarada en ${where}: ${ref}`));
+                }
+            }
+        },
+        intent: (it) =>
+            validateIntent(it, diags, declared, undefined,
+                opts?.manifest, machineDefs),
+    });
     if (e.doc?.root === undefined) {
         diags.push(diagnostic("sdui.doc.root", "schema", "error",
             "doc.root ausente"));
@@ -451,7 +513,7 @@ export function validateEnvelope(
                 }));
         }
         walkRich(e.doc.root, "/root", diags, declared, opts,
-            new Set(Object.keys(wkSpecs)));
+            new Set(Object.keys(wkSpecs)), machineDefs);
     }
     return { ok: !hasErrors(diags), diagnostics: diags };
 }
@@ -491,7 +553,11 @@ export function mountEnvelope(
     for (const [name, def] of Object.entries(env.doc?.transitions ?? {})) {
         registerTransition(name, def);
     }
-    const intents: IntentContext = { ...deps, signals };
+    // Statecharts — cada máquina es una signal homónima con el estado
+    // vigente; el intent `send` las conduce. En static también se
+    // materializan: el estado inicial es dato y condiciona el render.
+    const machines = materializeMachines(env.doc?.machines, signals);
+    const intents: IntentContext = { ...deps, signals, machines };
     const lowered = lowerDocument(
         env.doc as { root?: RichNode; handlers?: Record<string, HandlerDescriptor> },
         { signals, intents, mode: opts?.mode, worklets: mk.worklets },

@@ -944,7 +944,14 @@ sigue abierto:
   materializado → spec `kind:"scroll"` en el contexto UI → feed
   `__scroll_<id>` → `opacity` de franja conduce el scroll (pixel
   verificado) + `transition=slide` registrada; etag `home@4`→304.
-  Pendiente: statecharts/A2UI (§P3b+).
+  **Statecharts planos** (misma fecha): `doc.machines` materializa una
+  signal homónima por máquina (`switch`/`when`/`{ref}` la leen) y el
+  intent `{send:{machine,event}}` aplica la transición del estado
+  vigente — `cond` Expr como guarda, `do` encadena intents (cota 16).
+  Fail-closed: `sdui.machine.{initial,target,collision,event,do}`,
+  `sdui.intent.send`, `manifest.machines` opcional. On-device:
+  `observando→midiendo→publicado` con `do` escribiendo otra signal.
+  Pendiente: adaptador A2UI (§P3b+).
 - [x] **Gate doc↔código** → ADR-0153 (2026-10-07): `cli/gen-doc-data.mjs`
   genera `docs/doc-data.json` desde el código (versiones de contrato
   importadas de `src/`, `WIRE_OPS`, capabilities, conteos, divergencias

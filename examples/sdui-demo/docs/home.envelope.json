@@ -53,10 +53,11 @@
     "intents": [
       "set",
       "module",
-      "emit"
+      "emit",
+      "send"
     ]
   },
-  "etag": "home@5",
+  "etag": "home@6",
   "ttl": 300,
   "doc": {
     "root": {
@@ -391,6 +392,67 @@
           ]
         },
         {
+          "type": "button",
+          "props": {},
+          "style": {
+            "backgroundColor": "#7A4E2C",
+            "padding": 12
+          },
+          "events": {
+            "press": {
+              "do": [
+                {
+                  "send": {
+                    "machine": "flujo",
+                    "event": "avanzar"
+                  }
+                }
+              ]
+            }
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Avanzar flujo (statechart)",
+              "style": {
+                "color": "#FFFFFF",
+                "fontSize": 15
+              }
+            }
+          ]
+        },
+        {
+          "switch": {
+            "ref": "flujo"
+          },
+          "cases": {
+            "observando": {
+              "type": "text",
+              "text": "Flujo: observando",
+              "style": {
+                "color": "#9FD4E8",
+                "fontSize": 14
+              }
+            },
+            "midiendo": {
+              "type": "text",
+              "text": "Flujo: midiendo…",
+              "style": {
+                "color": "#FFD166",
+                "fontSize": 14
+              }
+            },
+            "publicado": {
+              "type": "text",
+              "text": "Flujo: publicado (do encadenado → bumps+1)",
+              "style": {
+                "color": "#8DF0A6",
+                "fontSize": 14
+              }
+            }
+          }
+        },
+        {
           "type": "list",
           "id": "lista-puertos",
           "style": {
@@ -447,6 +509,43 @@
         }
       ]
     },
+    "machines": {
+      "flujo": {
+        "initial": "observando",
+        "states": {
+          "observando": {
+            "on": {
+              "avanzar": "midiendo"
+            }
+          },
+          "midiendo": {
+            "on": {
+              "avanzar": {
+                "target": "publicado",
+                "do": [
+                  {
+                    "set": "bumps",
+                    "value": {
+                      "add": [
+                        {
+                          "ref": "bumps"
+                        },
+                        1
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "publicado": {
+            "on": {
+              "avanzar": "observando"
+            }
+          }
+        }
+      }
+    },
     "worklets": {
       "fadeOnScroll": {
         "src": "function(y) { fade.value = y > 240 ? 0 : 1 - y / 240; }",
@@ -481,6 +580,6 @@
   "sig": {
     "alg": "ed25519",
     "key": "XrZB8lxtUTSwnPXmWKZuxu_s69CwjQztyu0SgiLy95Q",
-    "sig": "WUXHWf3ywSTtYoBg7f7M5hULgSJMELHhoukYj4pKJL8CJAbJneS_8Bs52df26lwecB5dm4m_s6_usdu6sle9Dg"
+    "sig": "JOcQi8xRBMiABBjjY54euw0PSTNvL-JaNgWS0kYJ9UAQs7UIm7RCI8Ia_TLJbSrpJk2TvRfYHPyO4ITBv6qqBg"
   }
 }

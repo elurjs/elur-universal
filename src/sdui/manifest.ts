@@ -18,6 +18,9 @@ export type SduiManifest = {
     actions?: Record<string, { args?: Record<string, string> }>;
     /** Rutas admitidas para `nav` (coincidencia exacta). */
     nav?: string[];
+    /** Máquinas a las que el intent `send` puede apuntar (nombres de
+     *  `doc.machines`). Ausente → send sin autorización de manifiesto. */
+    machines?: string[];
 };
 
 /** Genera la parte `modules` del manifiesto desde los defs — el def es
@@ -149,6 +152,16 @@ export function checkIntentManifest(
             diags.push(diagnostic("sdui.intent.nav", "intent-auth",
                 "error", `nav fuera del manifiesto: ${path}`,
                 { nodeId, expected: manifest.nav.join(",") }));
+        }
+    } else if ("send" in it) {
+        const t = it.send;
+        const name = t !== null && typeof t === "object"
+            ? (t as { machine?: unknown }).machine : null;
+        if (manifest?.machines && typeof name === "string" &&
+            !manifest.machines.includes(name)) {
+            diags.push(diagnostic("sdui.intent.send", "intent-auth",
+                "error", `send a máquina fuera del manifiesto: ${name}`,
+                { nodeId, expected: manifest.machines.join(",") }));
         }
     }
 }

@@ -140,7 +140,7 @@ if (sub === "catalog") {
         exprOps: ["lit", "ref", "not", "and", "or", "eq", "neq",
             "lt", "lte", "gt", "gte", "add", "sub", "mul", "div", "mod",
             "concat", "if", "get", "len"],
-        intents: ["module", "set", "emit", "nav"],
+        intents: ["module", "set", "emit", "nav", "send"],
         wrappers: ["when", "switch"],
     };
     console.log(JSON.stringify(vocab, null, asJson ? 0 : 2));

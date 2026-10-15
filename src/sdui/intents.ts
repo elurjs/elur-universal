@@ -7,6 +7,7 @@
 import type { Signal } from "@elurjs/core/signals";
 import type { TransitionSpec } from "../transport/format";
 import { evalExpr, type Expr } from "./expr";
+import type { MachineInstance } from "./machines";
 
 export type Intent =
     | { module: string; args?: Record<string, Expr> }       // "mod.cmd"
@@ -21,11 +22,17 @@ export type Intent =
              *  nombre desconocido → el router cae a system + warn. */
             transition?: string;
         };
-    };
+    }
+    /** Statechart (ADR-0182 §P3b+): dispara `event` sobre la máquina
+     *  `machine` — la signal homónima toma el estado destino si la
+     *  transición existe y su `cond` pasa; `do` encadena intents. */
+    | { send: { machine: string; event: string } };
 
 export type IntentContext = {
     /** Signals materializadas del documento — `set` escribe por nombre. */
     signals: Record<string, Signal<unknown>>;
+    /** Máquinas materializadas de `doc.machines` (mountEnvelope). */
+    machines?: Record<string, MachineInstance>;
     /** Invocación de módulos (`createModuleRuntime().invoke` o fachada). */
     invoke?: (
         module: string, command: string, args: Record<string, unknown>,
@@ -67,6 +74,7 @@ export async function runIntents(
     intents: readonly Intent[],
     ctx: IntentContext,
     event?: unknown,
+    depth?: number,
 ): Promise<void> {
     let result: unknown = null;
     const read = (name: string): unknown => {
@@ -75,6 +83,14 @@ export async function runIntents(
         return ctx.signals[name]?.value ?? null;
     };
 
+    // Cota de encadenamiento: un `do` con `send` puede disparar otra
+    // transición — cadenas autoalimentadas cortan con aviso, no cuelgan.
+    if ((depth ?? 0) > 16) {
+        warnOnce(ctx, "intent.send.depth",
+            "[elur/sdui] send: cadena de transiciones supera la cota " +
+            "(16) — cortada");
+        return;
+    }
     for (const it of intents) {
         if (it === null || typeof it !== "object") {
             warnOnce(ctx, "intent.shape", "[elur/sdui] intent mal formado");
@@ -146,6 +162,46 @@ export async function runIntents(
                 typeof tr === "string"
                     ? { transition: { kind: "custom", name: tr } }
                     : undefined);
+            continue;
+        }
+        if ("send" in it) {
+            const t = it.send;
+            const name = t !== null && typeof t === "object"
+                ? t.machine : undefined;
+            const eventName = t !== null && typeof t === "object"
+                ? t.event : undefined;
+            const inst = typeof name === "string"
+                ? ctx.machines?.[name] : undefined;
+            if (!inst || typeof eventName !== "string") {
+                warnOnce(ctx, "intent.send." + String(name),
+                    `[elur/sdui] send a máquina no materializada: ` +
+                    String(name));
+                continue;
+            }
+            const cur = inst.chart.states[String(inst.state.value)];
+            const tr = cur?.on?.[eventName];
+            if (tr === undefined) {
+                warnOnce(ctx,
+                    "intent.send." + name + "." + eventName,
+                    `[elur/sdui] ${name}: evento "${eventName}" sin ` +
+                    `transición desde "${String(inst.state.value)}"`);
+                continue;
+            }
+            const target = typeof tr === "string" ? tr : tr.target;
+            const cond = typeof tr === "object" ? tr.cond : undefined;
+            if (cond !== undefined && !evalExpr(cond, read)) {
+                warnOnce(ctx,
+                    "intent.send.guard." + name + "." + eventName,
+                    `[elur/sdui] ${name}: guarda de "${eventName}" ` +
+                    "rechazó la transición");
+                continue;
+            }
+            inst.state.value = target;
+            if (typeof tr === "object" && tr.do !== undefined) {
+                await runIntents(
+                    tr.do as readonly Intent[], ctx, event,
+                    (depth ?? 0) + 1);
+            }
             continue;
         }
         warnOnce(ctx, "intent.unknown",

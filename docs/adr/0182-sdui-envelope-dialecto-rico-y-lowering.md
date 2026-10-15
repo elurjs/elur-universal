@@ -352,6 +352,28 @@ diseñada para el wire — `WorkletSpec{src,capture,cesm,release}` y
   `onScrolled` → `opacity` de la franja conduce el scroll sin tocar
   el JsThread (pixel-verificado ~0.85 al offset real).
 
+### Statecharts planos como dato (§P3b+)
+
+`doc.machines`: `Record<nombre, {initial, states:{s:{on:{ev:target|
+{target,cond?,do?}}}}}>` — máquinas de estados FINITAS PLANAS (sin
+jerarquía, paralelos ni historia: el vocabulario cubre flujos de UI
+servidos, no SCXML). Cada máquina materializa una **signal homónima**
+con el estado vigente — `switch`/`when`/`{expr:{ref}}` y `set` la ven
+como cualquier signal del envelope. El intent `{send:{machine,event}}`
+aplica la transición del estado vigente: `cond` es un Expr del dialecto
+(total, acotado) que funciona como guarda; `do` encadena intents del
+mismo evaluador (con cota 16 de encadenamiento — cadenas
+autoalimentadas cortan con aviso). Fallo cerrado en esquema:
+`initial`/destino fuera de `states` → `sdui.machine.{initial,target}`;
+colisión con signal → `sdui.machine.collision`; `send` a máquina no
+declarada → `sdui.intent.send`; evento que ningún estado maneja →
+`sdui.machine.event`; fuera de `manifest.machines` → intent-auth.
+Runtime: `send` a evento sin transición vigente o con guarda falsa →
+warnOnce, sin cambio de estado. Verificado on-device (API 35):
+press → `observando→midiendo→publicado` con `do` encadenado
+escribiendo otra signal — el `switch` sobre la máquina reconduce sin
+remontar.
+
 ### Fuera de alcance (explícito)
 
 `each` **decidido**: el mecanismo de listas del dialecto es
@@ -362,8 +384,8 @@ fila → `sdui.template.wrapper`; factory string se preserva). No hay
 directiva de iteración en el wire — el iterable es la signal + los
 ops `list-*` del contrato (ADR-0138). Verificado on-device:
 `list-update`/`list-splice` vivos por intents `set`.
-Quedan diferidos solo los statecharts y el adaptador A2UI (§P3b+ —
-con consumidor). `Binding.kind:"expression"` **rechazado**: el
+Queda diferido solo el adaptador A2UI (§P3b+ — con consumidor).
+`Binding.kind:"expression"` **rechazado**: el
 lowering emite `kind:"computed"` ya existente; el AST no entra al IR.
 
 ## Alternativas descartadas
@@ -398,6 +420,8 @@ lowering emite `kind:"computed"` ya existente; el AST no entra al IR.
   `isSupported()` no lo registra, negotiate devuelve sentinel
   `capability`, `moduleVerifier`→null, `verifyEnvelopeViaModule`→
   `sdui.sig.unavailable`).
-- Pendiente declarado: nuevos escalones según próximos bumps de IR,
-  cobertura `crypto.verify` en API <33 o Conscrypt sin EdDSA (vía
-  `eddsa`, con consumidor) y statecharts/A2UI (con consumidor).
+- Pendiente declarado: nuevos escalones según próximos bumps de IR y
+  adaptador A2UI (con consumidor). `crypto.verify` en API <33 ya va
+  por `eddsa` (registrado en `ElurCryptoModule` — el probe
+  `isSupported()` decide; emulador API 35 verifica firma de envelope
+  por ese proveedor).
