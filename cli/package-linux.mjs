@@ -1,9 +1,17 @@
 #!/usr/bin/env bun
 // cli/package-linux.mjs — empaqueta el host Linux como AppDir → AppImage
-// (fase 2 de packaging, ADR-0159).
+// (fase 2 de packaging, ADR-0159/0186).
 //
 //   bun cli/package-linux.mjs [--app elurMareas.js] [--name mareas]
 //         [--title Mareas] [--out dist] [--no-appimage]
+//         [--version 1.2.3] [--format appimage|deb|rpm|flatpak|all]
+//
+// Formatos (ADR-0186): `appimage` es el default histórico; `deb` se
+// construye con dpkg-deb (verificable sin root); `rpm` emite
+// <name>.spec + tarball de staging listo para `rpmbuild -ba`; `flatpak`
+// emite el manifest + metainfo para `flatpak-builder`. `--format all`
+// emite los cuatro. rpm/flatpak requieren su toolchain — sin él se
+// generan receta + staging y el aviso lo dice (nunca silencio).
 //
 // El AppDir lleva: binario + toda la pila GTK4/GLib/Pango/libsoup (ldd
 // menos la lista de sistema), loaders de gdk-pixbuf con su cache
@@ -175,6 +183,21 @@ StartupNotify=true
 writeFileSync(join(appDir, `${NAME}.desktop`), desktop);
 writeFileSync(join(appDir, "usr/share/applications", `${NAME}.desktop`), desktop);
 
+// metainfo AppStream — flatpak lo exige; en AppDir es inerte.
+const APP_ID = `com.elur.${TITLE.replace(/[^A-Za-z0-9]/g, "")}`;
+mkdirSync(join(appDir, "usr/share/metainfo"), { recursive: true });
+writeFileSync(join(appDir, `usr/share/metainfo/${APP_ID}.metainfo.xml`),
+    `<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>${APP_ID}</id>
+  <name>${TITLE}</name>
+  <summary>Elur Universal GTK4 host — ${NAME}</summary>
+  <metadata_license>Apache-2.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <launchable type="desktop-id">${NAME}.desktop</launchable>
+</component>
+`);
+
 const appRun = `#!/bin/sh
 # AppRun — entorno autocontenido del AppDir.
 APPDIR="$(cd "$(dirname "$0")" && pwd)"
@@ -242,3 +265,176 @@ echo "${TITLE} instalado en $DEST — entry: $APPS/${NAME}.desktop"
     console.log(`[pkg-linux] tarball → ${tar}`);
 }
 console.log(`[pkg-linux] ${NAME}.AppDir listo — prueba directa: ${appDir}/AppRun`);
+
+// ── Fase 2 (ADR-0186) — paquetes nativos sobre el mismo staging ─────
+//
+// El AppDir es el árbol autocontenido común; cada formato lo coloca en
+// /opt/<name>/ con un wrapper en PATH y el .desktop del sistema. La
+// autoridad de la versión es el argumento --version (el paquete no
+// la inventa del binario).
+const VERSION = opt("version", "1.0.0");
+const FORMATS = (opt("format", "appimage") === "all"
+    ? ["appimage", "deb", "rpm", "flatpak"]
+    : opt("format", "appimage").split(","));
+
+/** Árbol /opt + /usr común a deb/rpm/flatpak — devuelve su raíz. */
+function stagedRoot(tag) {
+    const stage = join(OUT, `${NAME}-${tag}-root`);
+    rmSync(stage, { recursive: true, force: true });
+    for (const d of [
+        `opt/${NAME}`, "usr/bin",
+        "usr/share/applications",
+        "usr/share/icons/hicolor/256x256/apps",
+        `usr/share/metainfo`,
+    ]) mkdirSync(join(stage, d), { recursive: true });
+    cpSync(appDir, join(stage, `opt/${NAME}`), { recursive: true });
+    writeFileSync(join(stage, `usr/bin/${NAME}`), `#!/bin/sh
+# ${TITLE} — wrapper del AppDir instalado (ADR-0186).
+exec /opt/${NAME}/AppRun "$@"
+`);
+    chmodSync(join(stage, `usr/bin/${NAME}`), 0o755);
+    writeFileSync(join(stage, `usr/share/applications/${NAME}.desktop`),
+        `[Desktop Entry]
+Type=Application
+Name=${TITLE}
+Exec=${NAME} %U
+Icon=${NAME}
+Categories=Development;
+Terminal=false
+StartupNotify=true
+`);
+    copyFileSync(iconDst,
+        join(stage, `usr/share/icons/hicolor/256x256/apps/${NAME}.png`));
+    // metainfo del AppDir + bloque <releases> del paquete.
+    writeFileSync(join(stage, `usr/share/metainfo/${APP_ID}.metainfo.xml`),
+        readFileSync(
+            join(appDir, `usr/share/metainfo/${APP_ID}.metainfo.xml`),
+            "utf8")
+            .replace("</component>",
+                `  <releases><release version="${VERSION}" ` +
+                `date="${stamp}"/></releases>\n</component>`));
+    return stage;
+}
+
+// .deb — verificable sin root (dpkg-deb --build / -c / -I).
+if (FORMATS.includes("deb")) {
+    const pkg = join(OUT, `elur-${NAME}_${VERSION}_amd64`);
+    rmSync(pkg, { recursive: true, force: true });
+    const stage = stagedRoot("deb");
+    for (const top of ["opt", "usr"]) cpSync(join(stage, top), join(pkg, top), { recursive: true });
+    rmSync(stage, { recursive: true, force: true });
+    mkdirSync(join(pkg, "DEBIAN"), { recursive: true });
+    writeFileSync(join(pkg, "DEBIAN/control"),
+        `Package: elur-${NAME}
+Version: ${VERSION}
+Section: utils
+Priority: optional
+Architecture: amd64
+Maintainer: Elur Universal <noreply@elur.local>
+Description: ${TITLE} — host GTK4 autocontenido de Elur Universal.
+ Incluye la pila GTK4/GLib/Pango empaquetada; solo exige la glibc y el
+ servidor gráfico del sistema (X11 o Wayland).
+`);
+    writeFileSync(join(pkg, "DEBIAN/postinst"), `#!/bin/sh
+set -e
+update-desktop-database -q 2>/dev/null || true
+gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
+`);
+    chmodSync(join(pkg, "DEBIAN/postinst"), 0o755);
+    const deb = `${pkg}.deb`;
+    const r = spawnSync("dpkg-deb", ["--build", "--root-owner-group", pkg, deb],
+        { encoding: "utf8" });
+    if (r.status === 0 && existsSync(deb)) {
+        console.log(`[pkg-linux] .deb → ${deb}`);
+    } else {
+        console.error(`[pkg-linux] dpkg-deb falló (${r.status}): ${r.stderr ?? ""}`);
+        process.exitCode = 1;
+    }
+}
+
+// .rpm — spec + tarball de staging; la construcción exige rpmbuild
+// (ausente en este entorno → la receta queda con su comando).
+if (FORMATS.includes("rpm")) {
+    const stage = stagedRoot("rpm");
+    const tarName = `elur-${NAME}-${VERSION}-staging.tar.gz`;
+    const tarPath = join(OUT, tarName);
+    execSync(`tar -czf "${tarPath}" -C "${stage}" opt usr`);
+    const spec = join(OUT, `elur-${NAME}.spec`);
+    writeFileSync(spec, `Name:           elur-${NAME}
+Version:        ${VERSION}
+Release:        1%{?dist}
+Summary:        ${TITLE} — host GTK4 autocontenido de Elur Universal
+License:        Apache-2.0
+BuildArch:      x86_64
+Source0:        ${tarName}
+# El staging lleva la pila GTK4 empaquetada — solo exige glibc y el
+# servidor gráfico del sistema.
+AutoReqProv:    no
+
+%description
+${TITLE} — host nativo Linux (GTK4) de Elur Universal, autocontenido.
+
+%prep
+%setup -q -n .
+
+%build
+# nada que compilar — el staging es binario
+
+%install
+mkdir -p %{buildroot}
+cp -a opt usr %{buildroot}/
+
+%files
+/opt/${NAME}
+/usr/bin/${NAME}
+/usr/share/applications/${NAME}.desktop
+/usr/share/icons/hicolor/256x256/apps/${NAME}.png
+/usr/share/metainfo/${APP_ID}.metainfo.xml
+`);
+    console.log(`[pkg-linux] .rpm receta → ${spec} + ${tarPath}`);
+    console.log(`[pkg-linux]   construir: rpmbuild -ba --define "_sourcedir ${OUT}" ${spec}`);
+}
+
+// Flatpak — manifest + metainfo; la construcción exige flatpak-builder
+// (ausente en este entorno → la receta queda con su comando).
+if (FORMATS.includes("flatpak")) {
+    const manifest = join(OUT, `${APP_ID}.json`);
+    writeFileSync(manifest, JSON.stringify({
+        "app-id": APP_ID,
+        runtime: "org.gnome.Platform",
+        "runtime-version": "47",
+        sdk: "org.gnome.Sdk",
+        command: NAME,
+        "finish-args": [
+            "--socket=wayland", "--socket=fallback-x11",
+            "--share=ipc", "--share=network",
+        ],
+        modules: [{
+            name: `elur-${NAME}`,
+            buildsystem: "simple",
+            // El AppDir exige su $APPDIR propio (AppRun calcula rutas
+            // relativas a él) — entra entero en /app/<name>/ y el
+            // comando del sandbox es un wrapper que lo invoca.
+            "build-commands": [
+                `mkdir -p /app/${NAME} && cp -r . /app/${NAME}/`,
+                `install -D -m755 /dev/stdin /app/bin/${NAME} <<'EOF'\n` +
+                `#!/bin/sh\nexec /app/${NAME}/AppRun "$@"\nEOF`,
+                `install -Dm644 ${NAME}.desktop ` +
+                `/app/share/applications/${APP_ID}.desktop`,
+                `sed -i 's|^Exec=.*|Exec=${NAME} %U|' ` +
+                `/app/share/applications/${APP_ID}.desktop`,
+                `install -Dm644 ${NAME}.png ` +
+                `/app/share/icons/hicolor/256x256/apps/${APP_ID}.png`,
+                `install -Dm644 usr/share/metainfo/` +
+                `${APP_ID}.metainfo.xml ` +
+                `/app/share/metainfo/${APP_ID}.metainfo.xml`,
+            ],
+            sources: [{ type: "dir", path: appDir }],
+        }],
+    }, null, 2) + "\n");
+    console.log(`[pkg-linux] flatpak manifest → ${manifest}`);
+    console.log(`[pkg-linux]   construir: flatpak-builder --repo=repo ` +
+        `build-dir ${manifest} && flatpak build-bundle repo ` +
+        `${APP_ID}.flatpak ${APP_ID}`);
+}
+

@@ -1,7 +1,7 @@
 # Elur Universal — framework
 
 Un solo framework: **un IR, un reconciler, backends puros**. Documento maestro:
-`../Elur-Universal-Documento-Arquitectura-v5.12.pdf` (la propuesta v5 vive en
+`../Elur-Universal-Documento-Arquitectura-v5.13.pdf` (la propuesta v5 vive en
 `../planes/PROPUESTA-DOCUMENTO-MAESTRO-v5.md`).
 
 Estado vigente: `docs/ESTADO.md` (fuente viva por commit) · pendientes y

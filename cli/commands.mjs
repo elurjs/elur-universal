@@ -103,8 +103,8 @@ export const CLI_COMMANDS = [
     },
     {
         cmd: "`cli/package-linux.mjs`",
-        fn: "AppDir → AppImage con loaders gdk-pixbuf, módulos GIO, fuentes y `.desktop`",
-        estado: "Implementado (ADR-0177)", scripts: ["package-linux.mjs"],
+        fn: "AppDir → AppImage/.deb/.rpm(receta)/Flatpak(manifest) — loaders gdk-pixbuf, módulos GIO, fuentes, `.desktop`, metainfo",
+        estado: "Implementado (ADR-0177/0186)", scripts: ["package-linux.mjs"],
     },
     {
         cmd: "`cli/run-parity.mjs` / `run-semantics.mjs` / `run-bench.mjs`",

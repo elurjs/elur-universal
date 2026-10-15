@@ -5,7 +5,15 @@ maestro): QuickJS-ng embebido in-process, aplicador GTK4 sobre rects
 de Yoga compartido (`native/yoga`), medida por el propio widget
 (`gtk_widget_measure` → Pango).
 
-## Estado (fase 1 en curso)
+## Estado (fases 1–2 implementadas)
+
+Fase 2 (packaging, ADR-0177/0186): `bun cli/package-linux.mjs
+--format all` emite sobre el mismo AppDir autocontenido —
+AppImage/tarball+install.sh, `.deb` real (`dpkg-deb`, verificado
+arrancando el AppRun extraído en Xorg), receta `.rpm` (spec +
+staging; rpmbuild no existe en el entorno de dev) y manifest
+Flatpak + metainfo (flatpak-builder ausente — receta con comando
+documentado).
 
 Implementado: runtime qjs + `ElurBridge` (flush JSON, flushOps —
 carril preferido sin serialización, requestFrame por tick callback,
