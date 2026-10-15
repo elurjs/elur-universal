@@ -951,7 +951,15 @@ sigue abierto:
   Fail-closed: `sdui.machine.{initial,target,collision,event,do}`,
   `sdui.intent.send`, `manifest.machines` opcional. On-device:
   `observando→midiendo→publicado` con `do` escribiendo otra signal.
-  Pendiente: adaptador A2UI (§P3b+).
+  **Adaptador A2UI v0.9** (2026-10-15): `src/sdui/a2ui.ts` traduce el
+  stream del agente (createSurface/updateComponents/updateDataModel/
+  deleteSurface) a envelopes del mismo pipeline; data model → signals
+  por JSON Pointer, ChildList→`list.{items,fields,renderItem}`,
+  `action.event`→emit `a2ui.action` con contexto resuelto, inputs con
+  two-way binding. Subconjunto del catálogo básico declarado en el
+  JSDoc; sin mapeo → `sdui.a2ui.{component,function}` (fail-loud, no
+  silencio). On-device API 35: surface agente + press → a2ui.action
+  `{"name":"confirmar","surface":"agente","cid":"a-42"}`.
 - [x] **Gate doc↔código** → ADR-0153 (2026-10-07): `cli/gen-doc-data.mjs`
   genera `docs/doc-data.json` desde el código (versiones de contrato
   importadas de `src/`, `WIRE_OPS`, capabilities, conteos, divergencias

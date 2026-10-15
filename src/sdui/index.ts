@@ -50,6 +50,8 @@ export { materializeWorklets } from "./worklets";
 export type { SduiWorkletSpec } from "./worklets";
 export { materializeMachines, validateMachines } from "./machines";
 export type { MachineInstance, SduiMachine, SduiTransition } from "./machines";
+export { a2uiActions, a2uiSignalName, createA2uiRenderer } from "./a2ui";
+export type { A2uiMessage, A2uiRenderer } from "./a2ui";
 // Lookup de la mitad consumidora de `doc.transitions` (ADR-0165) — en
 // bundles multi-módulo el registry vive inlineado por unidad.
 export { resolveTransitionSpec, getTransitionDef } from "../router/transitions";

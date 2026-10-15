@@ -25,6 +25,10 @@ import { manifestFromDefs } from "../../src/sdui/manifest";
 import { profileFromRuntime } from "../../src/sdui/profile";
 import { SDUI_VERSION } from "../../src/sdui/envelope";
 import { fetchServed, materializeServed } from "../../src/sdui/client";
+import {
+    a2uiActions, createA2uiRenderer,
+} from "../../src/sdui/a2ui";
+import { mountEnvelope } from "../../src/sdui/envelope";
 import { resolveTransitionSpec } from "../../src/sdui/index";
 import { HTTP_MODULE, httpTransport } from "../../src/sdui/httpModule";
 import { CRYPTO_MODULE, moduleVerifier } from "../../src/sdui/cryptoModule";
@@ -85,6 +89,14 @@ const actions: Record<string, (args: Record<string, unknown>) => void> = {
         const s = liveSignals["bumps"];
         if (s) s.value = (typeof s.value === "number" ? s.value : 0) + 1;
     },
+    // Superficies A2UI: el agente publica `action.event`; el host lo
+    // recibe con el contexto ya resuelto (paths → valores del model).
+    ...a2uiActions({
+        onAction: (a) =>
+            console.log("[sdui-demo] a2ui.action → " + JSON.stringify(a)),
+        onFunction: (a) =>
+            console.log("[sdui-demo] a2ui.function → " + JSON.stringify(a)),
+    }),
 };
 
 // Registry compartido host↔reconciler (ADR-0002): attach-event emite el
@@ -94,6 +106,95 @@ const registry: Record<string, (e?: unknown) => void> = {};
 const host = createEmbeddedHost(registry, { sdui: SDUI_VERSION });
 const idMap = createIdMap();
 let current: ReconcilerHandle | null = null;
+let a2uiRec: ReconcilerHandle | null = null;
+
+// Stream A2UI embebido (JSONL del agente — transport-agnostic por
+// spec: aquí viaja en el bundle para la demo). Un surface de agente
+// con data model + acción confirmar → a2ui.action al host.
+const A2UI_CAT =
+    "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json";
+const A2UI_STREAM: unknown[] = [
+    {
+        version: "v0.9",
+        createSurface: { surfaceId: "agente", catalogId: A2UI_CAT },
+    },
+    {
+        version: "v0.9",
+        updateComponents: {
+            surfaceId: "agente",
+            components: [
+                { id: "root", component: "Card", child: "col" },
+                {
+                    id: "col", component: "Column",
+                    children: ["hdr", "txt", "btn"],
+                },
+                {
+                    id: "hdr", component: "Text", variant: "h3",
+                    text: {
+                        call: "formatString",
+                        args: { value: "Agente: ${/agente/nombre}" },
+                    },
+                },
+                { id: "txt", component: "Text", text: { path: "/agente/detalle" } },
+                {
+                    id: "btn", component: "Button", child: "bl",
+                    action: {
+                        event: {
+                            name: "confirmar",
+                            context: { cid: { path: "/agente/id" } },
+                        },
+                    },
+                },
+                { id: "bl", component: "Text", text: "Confirmar (a2ui)" },
+            ],
+        },
+    },
+    {
+        version: "v0.9",
+        updateDataModel: {
+            surfaceId: "agente", path: "/agente",
+            value: {
+                nombre: "MeteoBot",
+                detalle: "Panel servido por stream A2UI v0.9 — el data " +
+                    "model es signals y la acción vuelve por emit.",
+                id: "a-42",
+            },
+        },
+    },
+];
+
+/** Monta la superficie A2UI como segunda raíz del contenedor host. */
+function mountA2ui(): void {
+    const r = createA2uiRenderer();
+    const diags = A2UI_STREAM.flatMap((m) => r.apply(m));
+    const env = r.envelope("agente");
+    if (!env) {
+        console.log("[sdui-demo] a2ui: surface sin root — " +
+            JSON.stringify(diags));
+        return;
+    }
+    const mounted = mountEnvelope(env, {
+        actions,
+        warn: (m) => console.log("[sdui-demo] a2ui warn: " + m),
+    });
+    const caps = host.versions().caps;
+    const rec = createReconciler({
+        ir: mounted.document,
+        signals: mounted.signals,
+        emit: host.emit,
+        handlers: registry,
+        idMap,
+        nativeList: caps.nativeList === true,
+    });
+    for (const k in mounted.handlers) registry[k] = mounted.handlers[k];
+    host.emit({
+        op: "insert-child", parentId: 0, childId: rec.rootId, index: 1,
+    });
+    a2uiRec = rec;
+    console.log(`[sdui-demo] a2ui: surface=agente comps=` +
+        `${Object.keys(mounted.signals).length} signals ` +
+        `diags=${mounted.diagnostics.length + diags.length}`);
+}
 
 function mountRoot(doc: IRDocument, signals: Record<string, Signal<unknown>>,
     handlers?: Record<string, (e?: unknown) => void>): void {
@@ -165,6 +266,8 @@ async function boot(): Promise<void> {
         });
         liveSignals = mounted.signals;
         mountRoot(mounted.document, mounted.signals, mounted.handlers);
+        mountA2ui();
+        host.flush();
         // ADR-0165 — doc.transitions se registró en el router al
         // montar; doc.worklets materializó a Worklet y el marcador
         // scrollFx de la lista ya está resuelto (runner según cap

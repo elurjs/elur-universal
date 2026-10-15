@@ -384,7 +384,32 @@ fila → `sdui.template.wrapper`; factory string se preserva). No hay
 directiva de iteración en el wire — el iterable es la signal + los
 ops `list-*` del contrato (ADR-0138). Verificado on-device:
 `list-update`/`list-splice` vivos por intents `set`.
-Queda diferido solo el adaptador A2UI (§P3b+ — con consumidor).
+
+**Adaptador A2UI (§P3b+) — implementado** (`src/sdui/a2ui.ts`,
+consumidor: la propia `sdui-demo`): renderer del protocolo A2UI
+v0.9 (Google) — stream JSONL transport-agnostic que traduce los
+cuatro mensajes server→client (`createSurface`/`updateComponents`/
+`updateDataModel`/`deleteSurface`) a envelopes SDUI del mismo
+pipeline (`validateEnvelope` + `mountEnvelope`), no a un IR paralelo.
+Reglas honestas: el data model se materializa en signals por JSON
+Pointer (RFC 6901, paths relativos en templates = campos de fila);
+`ChildList` con template baja a `list.{items,fields,renderItem}`
+(idem `each` arriba); `action.event` → intent `emit` `a2ui.action`
+con el contexto ya resuelto a valores; `action.functionCall` →
+`a2ui.function` (el host decide si ejecuta — nunca `eval`); inputs
+(TextField/CheckBox/Slider) escriben su signal (two-way del spec).
+Subconjunto soportado del catálogo básico: Text/Image/Icon/Divider/
+Row/Column/Card/Button/CheckBox/TextField/Slider/List. Sin mapeo
+honesto → `sdui.a2ui.component` (Video/AudioPlayer/Tabs/Modal/
+DateTimeInput/ChoicePicker quedan declarados, no silenciados).
+Función del catálogo soportada: `formatString` (interpolación
+`${path}`); el resto → `sdui.a2ui.function`. Root obligatorio id
+`"root"`; updates progresivos por `surfaceId`; `updateDataModel`
+soporta upsert y delete (`value` ausente). Verificado on-device
+(API 35, 2026-10-15): stream embebido → surface `agente` montado
+como segunda raíz → `${/agente/nombre}` interpolado → press →
+`a2ui.action {"name":"confirmar","surface":"agente","cid":"a-42"}`.
+Paridad qjs+hermes 12/12 (`tests/parity/sdui-a2ui.js`).
 `Binding.kind:"expression"` **rechazado**: el
 lowering emite `kind:"computed"` ya existente; el AST no entra al IR.
 
@@ -420,8 +445,8 @@ lowering emite `kind:"computed"` ya existente; el AST no entra al IR.
   `isSupported()` no lo registra, negotiate devuelve sentinel
   `capability`, `moduleVerifier`→null, `verifyEnvelopeViaModule`→
   `sdui.sig.unavailable`).
-- Pendiente declarado: nuevos escalones según próximos bumps de IR y
-  adaptador A2UI (con consumidor). `crypto.verify` en API <33 ya va
+- Pendiente declarado: nuevos escalones según próximos bumps de IR.
+  `crypto.verify` en API <33 ya va
   por `eddsa` (registrado en `ElurCryptoModule` — el probe
   `isSupported()` decide; emulador API 35 verifica firma de envelope
   por ese proveedor).
