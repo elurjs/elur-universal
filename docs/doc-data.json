@@ -1,5 +1,5 @@
 {
-  "generated": "2026-10-13",
+  "generated": "2026-10-15",
   "note": "generado por cli/gen-doc-data.mjs — fuente de los bloques docgen del documento maestro (check-doc-sync.mjs). No editar a mano.",
   "versions": {
     "IR_VERSION": 10,
@@ -12,6 +12,7 @@
     "STATE_SNAPSHOT_MIN_VERSION": 1,
     "EVENT_CONTRACT_VERSION": 5,
     "SEMANTICS_VERSION": 3,
+    "SDUI_VERSION": 1,
     "HBC": 99,
     "hermesPin": "260318099.0.2"
   },
@@ -30,17 +31,17 @@
     "propsCapability": 44,
     "eventsCapability": 17,
     "universalEvents": 16,
-    "unitFiles": 100,
+    "unitFiles": 112,
     "unitTests": 962,
-    "parityLanes": 41,
+    "parityLanes": 51,
     "stressLanes": 1,
     "wireCorpusCases": 12,
     "layoutCorpusCases": 31,
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 181,
-      "count": 169
+      "max": 183,
+      "count": 171
     }
   },
   "hostAbi": {
@@ -1349,6 +1350,17 @@
         "scripts": [
           "hermes-pair.mjs"
         ]
+      },
+      {
+        "cmd": "`elur sdui keygen|sign|verify|lower|gateway|render|inspect|trace|parity|mcp`",
+        "fn": "Toolchain SDUI: claves/firma ed25519 de envelopes, lowering por dialecto, gateway HTTP `{doc,profile}` con downlevel, oráculo Yoga headless, diffs de capacidad y servidor MCP stdio",
+        "estado": "Implementado (ADR-0182)",
+        "sub": [
+          "sdui"
+        ],
+        "scripts": [
+          "sdui.mjs"
+        ]
       }
     ],
     "genScripts": [
@@ -2046,6 +2058,14 @@
     {
       "id": "0181",
       "title": "Linux — platform views, uiWorklet por fallback declarado y gaps certificados en TCK"
+    },
+    {
+      "id": "0182",
+      "title": "SDUI — envelope versionado, dialecto rico y lowering compartido"
+    },
+    {
+      "id": "0183",
+      "title": "Hermes — ES6BlockScoping en el runtime del bridge (source eval correcto)"
     }
   ],
   "wireOps": [

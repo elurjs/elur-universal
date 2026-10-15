@@ -32,6 +32,7 @@ const { IR_VERSION, PROPS_CAPABILITY, EVENTS_CAPABILITY, isDivergentCapability }
 const { SEMANTICS_VERSION, SEMANTIC_PROPS } =
     await import("../src/ir/semantics.ts");
 const { EVENT_CONTRACT_VERSION } = await import("../src/events.ts");
+const { SDUI_VERSION } = await import("../src/sdui/envelope.ts");
 const { DL_ABI_VERSION } = await import("../src/transport/format.ts");
 const { WIRE_OPS } = await import("../src/transport/wireSchema.ts");
 const { NAV_STATE_VERSION, NAV_STATE_MIN_VERSION } =
@@ -158,7 +159,7 @@ const data = {
         IR_VERSION, DL_ABI_VERSION, NATIVE_ABI_VERSION, BRIDGE_ABI_VERSION,
         NAV_STATE_VERSION, NAV_STATE_MIN_VERSION,
         STATE_SNAPSHOT_VERSION, STATE_SNAPSHOT_MIN_VERSION,
-        EVENT_CONTRACT_VERSION, SEMANTICS_VERSION,
+        EVENT_CONTRACT_VERSION, SEMANTICS_VERSION, SDUI_VERSION,
         HBC: hbc, hermesPin: pkg.devDependencies?.["hermes-compiler"]
             ?? pkg.dependencies?.["hermes-compiler"] ?? null,
     },

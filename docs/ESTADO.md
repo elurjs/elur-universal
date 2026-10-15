@@ -236,6 +236,7 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
 | Vocabulario semántico | 3 | `src/ir/semantics.ts` | ADR-0152 (expanded/invalid/required/valueMin-Max-Now-Text/actions/mixed) |
 | Bytecode Hermes | HBC 99 | `cli/gen-hbc.mjs` | ADR-0016 |
 | Bridge host ABI | 1 | `src/backends/native/index.ts` | ADR-0158 |
+| Envelope SDUI | 1 | `src/sdui/envelope.ts` | ADR-0182 (envelope firmado + dialecto rico con lowering; Ap. J) |
 <!-- /docgen:contracts-estado -->
 
 ## Políticas vigentes (las que mandan)
