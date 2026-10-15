@@ -594,7 +594,7 @@ sigue abierto:
     appimage|deb|rpm|flatpak|all` produce sobre el mismo AppDir
     autocontenido (77 libs ldd menos glibc, loaders gdk-pixbuf con
     `loaders.cache` regenerado en runtime, 4 módulos gio +deps, bundle
-    + signals + fonts, `.desktop` + icono + metainfo AppStream):
+    \+ signals + fonts, `.desktop` + icono + metainfo AppStream):
     - AppImage/tarball + `install.sh` (ADR-0177, 2026-10-13 —
       verificado en ventana real X11).
     - `.deb` real vía `dpkg-deb --build --root-owner-group`:
@@ -740,7 +740,7 @@ sigue abierto:
 - [x] **Gate de permisos en plugin add** (CI, 2026-10-13):
   `gen-host-integration.mjs --check` — modo drift-gate: regenera en
   memoria manifest/registrar/sourceSets/proguard/fonts y falla (exit 1
-  + lista de ficheros) si difieren de lo commiteado. Un `bun add` con
+  \+ lista de ficheros) si difieren de lo commiteado. Un `bun add` con
   permisos sin `gen-host-integration`+commit revienta el job
   `assembleDebug` de CI. Verificado: permiso inyectado → DRIFT en
   AndroidManifest.xml, sin escritura.
@@ -1082,7 +1082,7 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   X real (BOOT, A11Y×3, IMG×6, RTL, FONT, I18N, IME, SCROLL con wheel
   XTest, MEM, GEOM, LIFECYCLE, STATE + EV×9: LONGPRESS, PRESS-AFTER-LP,
   PAN, SUBMIT, SHORTCUT-EDITING, KEYBOARD-PASSWORD, KEY-DOM, SHORTCUT,
-  + PV×5: CREATE/MISSING/EVENT/PROPS/TEARDOWN + GAP×3: ACTIONS/SHELL/
+  \+ PV×5: CREATE/MISSING/EVENT/PROPS/TEARDOWN + GAP×3: ACTIONS/SHELL/
   ENTERKEY — ADR-0181,
   SHORTCUT-EXACT — ADR-0179). Cazó bug real: `snprintf("%.4f")`
   con locale es_ES emitía JSON con coma decimal en `scroll`/`pointer` →
