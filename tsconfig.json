@@ -27,6 +27,6 @@
     "packages"
   ],
   "exclude": [
-    "targets/**/build"
+    "targets/**/build*"
   ]
 }

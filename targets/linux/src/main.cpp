@@ -5,10 +5,12 @@
 //              [--title T] [--width W] [--height H] [--now MS] [--trace]
 //              [--rtl] [--deeplink scheme://app/path]
 //
-// Modelo single-thread: el hilo GTK main ES el hilo JS (ADR-0158) —
-// la serialización de eventos la da el main loop; no hay cross-hilo
-// que gobernar en fase 1. El bridge declara platform="linux" y
-// engine="quickjs-ng".
+// Perfil de hilos (ADR-0187): por defecto S — el hilo GTK main ES el
+// hilo JS y la serialización la da el main loop. Con
+// -DELUR_THREAD_MODEL_D=ON el runtime corre en un hilo propio y GTK
+// queda como ejecutor ui; toda entrada host→JS pasa por la cola de
+// elur_host.cpp. El bridge declara platform="linux",
+// engine="quickjs-ng" y el threadModel correspondiente.
 
 #include "elur_applicator.h"
 #include "elur_fonts.h"

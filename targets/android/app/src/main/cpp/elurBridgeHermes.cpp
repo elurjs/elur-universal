@@ -694,6 +694,10 @@ static void register_host_objects(jsi::Runtime &rt) {
                          jsi::String::createFromAscii(rt, "hermes"));
   elurBridge.setProperty(rt, "platform",
                          jsi::String::createFromAscii(rt, "android"));
+  // ADR-0187 — ejecutor `js` (JsThread) distinto del `ui` (main):
+  // perfil D.
+  elurBridge.setProperty(rt, "threadModel",
+                         jsi::String::createFromAscii(rt, "D"));
   elurBridge.setProperty(rt, "bridgeAbi", 1);
   rt.global().setProperty(rt, "ElurBridge", elurBridge);
   rt.global().setProperty(rt, "setImmediate",

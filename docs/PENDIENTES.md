@@ -31,6 +31,11 @@ también el documento afectado en el mismo commit.
   GPU). Detalle: §5.
 - [ ] **macOS / ChromeOS desktop** — declarados pendientes en
   ADR-0180 (tras Windows).
+- [ ] **Endurecimiento SDUI post-0185** — seis frentes abiertos por
+  revisión (2026-10-15): egreso por salto (redirects evaden la
+  allowlist), `lastSeq` durable, grant `worklets`, oráculo doble del
+  form-check, lockdown de intrínsecos, cuota CPU en Linux/desktop.
+  Detalle: §13 + `propuestas/sdui-seguridad-hardening.md`.
 - [x] **Tensión SDUI ↔ rechazo estricto** (§7.5) — resuelta por la
   política implementada (ADR-0182): el cliente conserva rechazo
   estricto fail-closed; la compatibilidad se negocia en el gateway
@@ -1116,3 +1121,68 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   helpers por bundle, exposes `globalThis.*` intactos. qjs no lo veía
   (los `.js` modernos sí llevan IIFE desde gen-bundle) — el bug solo
   existía en el path ES5→HBC.
+
+## 13. Endurecimiento SDUI post-ADR-0185 (revisión 2026-10-15)
+
+Análisis completo, propuestas y criterios de verificación en
+`propuestas/sdui-seguridad-hardening.md` — cada frente aceptado se abre
+con su ADR antes de implementar. Contexto: ADR-0185 cerró los cuatro
+huecos de la auditoría con evidencia negativa+positiva on-device; lo que
+sigue son los límites que el propio ADR declara (§J.6.5/§J.6.6 del
+documento) más los bordes que la revisión encontró en el código.
+
+- [ ] **Egreso por salto** (prioridad 1 — bypass vivo). `httpTransport`
+  chequea la URL *pedida*, pero `ElurHttpModule.kt` nunca llama
+  `setInstanceFollowRedirects(false)`: un 302 del host concedido a otro
+  host se sigue sin re-chequear la allowlist. Re-verificación por salto
+  o redirects off; default-deny de IPs literales y rangos privados
+  (`localhost`, `169.254/16`, `127/8`, `10/8`) salvo grant explícito
+  (el demo usa `10.0.2.2` — la concesión nombrada sigue posible); DNS
+  rebinding declarado o chequeo post-resolución. Propuesta §2.6.
+- [ ] **`lastSeq` durable** (prioridad 2). El anti-replay firmado
+  existe, pero `policy.lastSeq` es responsabilidad del consumidor y el
+  demo lo fija a `0` (`examples/sdui-demo/entry.ts`) — cada cold start
+  reabre la ventana de rollback. Persistencia atómica por (doc,
+  firmante) + regla documentada para restauración/wipe; `notAfter`
+  depende del reloj del dispositivo — `seq` es la defensa real.
+  Propuesta §2.5.
+- [ ] **Grant `worklets` + AST aritmético** (prioridad 3).
+  `SignerGrants` cubre `modules`/`emit`/`send`/`nav`/`hosts` pero no
+  «puede ejecutar JS»: un emisor-agente no puede limitarse a datos.
+  Clase `worklets?: string[] | "*"` con chequeo estático en validación
+  (`sdui.grant.worklet`) + expression-AST gana `min`/`max`/`abs`/
+  `clamp`/`lerp`/`interpolate` para que los fx típicos viajen como
+  datos. Propuesta §2.3.
+- [ ] **Oráculo doble del form-check** (prioridad 4 — verificación, no
+  runtime). `isWorkletSrcLiteral` es un scanner a mano: erra hacia
+  rechazo (correcto) pero es fuente clásica de bypass. Test diferencial
+  contra parser real (`@babel/parser`/`acorn`: si el scanner dice sí, el
+  AST es una sola función) + fuzz `fast-check` con comentarios,
+  templates, regex y escapes unicode; corpus congelado a paridad.
+  Propuesta §2.2.
+- [ ] **Lockdown de intrínsecos** (prioridad 5). Ensombrecer globals no
+  es sandbox: `([]).constructor.constructor('return this')()` alcanza el
+  global dentro de la cuota — y en el contexto UI nativo el `src` ni
+  siquiera va ensombrecido (`__uiwkCompileFn` evalúa con el global real
+  alcanzable: `eval`, `Function`, `__uiwkSet`). Propuesta: neutralizar
+  `.constructor` de Function/AsyncFunction/GeneratorFunction tras el
+  prelude (que compila por `eval`, no por `Function`) + revisar qué
+  natives `__uiwk*` quedan inalcanzables. En main-thread JS no se
+  propone (mutaría intrínsecos del proceso consumidor — ahí mandan
+  firma + form-check + grant). Test negativo: el escape falla en ambos
+  motores y on-device. Propuesta §2.1.
+- [ ] **Cuota CPU en Linux/desktop** (prioridad 6 — espera consumidor).
+  ADR-0181 declaró `uiWorklet` por `MainThreadRunner` («segundo
+  contexto sin delta observable») antes de que el wire trajera worklets
+  firmados: ahora la razón es de seguridad, no de perf. ADR-0187 ya
+  introduce un segundo `JSContext` (`g_pctx`, parse-only) en perfil D —
+  un contexto de worklets en el hilo `ui` con interrupt+memoria+pila
+  reutiliza el diseño de `elurUiWorklet.cpp` (glue JNI no portable, el
+  patrón sí). Pregunta abierta equivalente en web: `Worker` dedicado.
+  Propuesta §2.4.
+- [x] **Registro ADR sincronizado** — `adr/README.md` ya listaba
+  0184–0186; faltaba la fila de ADR-0187 (modelo de hilos, mismo día) —
+  añadida. `docs/doc-data.json` estaba stale en ADR-0183 (generado antes
+  de que los ficheros aterrizaran): regenerado con `gen:doc-data` +
+  `check-doc-sync --write` reinyectó los bloques docgen de `v5-src/` —
+  Ap. C del documento cubre 0184–0187 y el gate vuelve a verde.

@@ -77,6 +77,16 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/generated/module_sources.cmake)
         ${CMAKE_CURRENT_SOURCE_DIR}/generated/elur_module_registrar.cpp)
 endif()
 
+# ADR-0187 — perfil de hilos. OFF (default): perfil S, js = ui = hilo
+# GTK. ON: perfil D, el runtime QuickJS corre en un hilo propio con
+# cola de tareas; las ops cruzan al ui como JSON (boundary de marshal
+# real — flushOps/JSValue no cruzan hilos). Pensado para ejercitar el
+# interleaving que Android ya tiene; combinar con -DCMAKE_BUILD_TYPE=
+# Debug + sanitizers para CI de carreras.
+option(ELUR_THREAD_MODEL_D "Perfil D: hilo JS propio + GTK como ui" OFF)
+# TSan sobre el perfil D: -DELUR_TSAN=ON -DELUR_THREAD_MODEL_D=ON.
+option(ELUR_TSAN "ThreadSanitizer (build de CI para perfil D)" OFF)
+
 add_executable(elur-linux
     src/main.cpp
     src/elur_host.cpp
@@ -97,6 +107,23 @@ target_include_directories(elur-linux PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 target_link_libraries(elur-linux PRIVATE
     elur-quickjs elur-yogacore PkgConfig::GTK4 m dl pthread)
+if(ELUR_THREAD_MODEL_D)
+    target_compile_definitions(elur-linux PRIVATE ELUR_THREAD_MODEL_D=1)
+    message(STATUS "perfil de hilos: D (hilo js propio + ui GTK)")
+else()
+    message(STATUS "perfil de hilos: S (js = ui = GTK)")
+endif()
+if(ELUR_TSAN)
+    target_compile_options(elur-linux PRIVATE -fsanitize=thread -g)
+    target_link_options(elur-linux PRIVATE -fsanitize=thread)
+    # quickjs/yoga también bajo TSan — un .o sin instrumentar deja
+    # huecos en el grafo de happens-before.
+    target_compile_options(elur-quickjs PRIVATE -fsanitize=thread -g)
+    target_compile_options(elur-yogacore PRIVATE -fsanitize=thread -g)
+    target_link_libraries(elur-quickjs PRIVATE -fsanitize=thread)
+    target_link_libraries(elur-yogacore PRIVATE -fsanitize=thread)
+    message(STATUS "TSan habilitado (usar con ELUR_THREAD_MODEL_D=ON)")
+endif()
 if(LIBCRYPTO_FOUND)
     target_link_libraries(elur-linux PRIVATE PkgConfig::LIBCRYPTO)
     target_compile_definitions(elur-linux PRIVATE ELUR_HAVE_CRYPTO)

@@ -195,13 +195,91 @@ const finish = () =>
 // identidad declarada (ADR-0044/0172) y las tres obligaciones de entrega
 // que el resto del contrato presupone. Sin estos checks un host «pasa»
 // la sesión igual que el CLI sin host, sin cumplir nada.
-const hostCarril = (hb: { engine?: unknown; platform?: unknown; bridgeAbi?: unknown }) => {
+// ADR-0187 — carril de interleaving con semilla (loom-lite). Mezcla
+// emit/frame/suspend/resume/cede-turno bajo un PRNG determinista: el
+// seed sale en el log, así un fallo se reproduce con la misma serie.
+// En host D los posts JS↔UI intercalan de verdad entre pasos; en CLI
+// el orden degenera a microtasks — el assert de sesión es el mismo.
+const seededLane = (st: (f: () => void, ms: number) => unknown, done: () => void) => {
+    let seed = 0x0187;
+    const rnd = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+    };
+    let steps = 0;
+    let prevCommits = host2.metrics().commits;
+    let threw = false;
+    let monotonic = true;
+    let stateOk = true;
+    const acts = ["emit", "frame", "suspend", "resume", "yield"] as const;
+    const step = () => {
+        try {
+            const a = acts[Math.floor(rnd() * acts.length)];
+            if (a === "emit")
+                host2.emit({ op: "update-text", id: 900030, value: "s" + steps } as DisplayOp);
+            else if (a === "frame") frame();
+            else if (a === "suspend") {
+                // Suspend REAL con dwell: el timer que siga se parquea
+                // (ADR-0134) — resume no puede venir de un timer (por
+                // diseño). El fodder llega suspendido → se aparca → su
+                // drainJobs corre la microtask que devuelve __elur_resume
+                // (mismo canal que onResume del host real).
+                host2.suspend();
+                st(() => { }, 0);
+                Promise.resolve().then(() => callHandler("__elur_resume"));
+            } else if (a === "resume") callHandler("__elur_resume");
+            // "yield": cede al ejecutor (timer 0) — en D el post JS↔UI
+            // intercala entre pasos de verdad.
+            const c = host2.metrics().commits;
+            if (c < prevCommits) monotonic = false;
+            prevCommits = c;
+            const s = host2.state();
+            if (s !== "active" && s !== "suspended") stateOk = false;
+        } catch {
+            threw = true;
+        }
+        if (++steps < 64 && host2.state() !== "closed") st(step, 0);
+        else {
+            check("sched: commits monótonos bajo interleaving", monotonic);
+            check("sched: estados válidos bajo interleaving", stateOk);
+            check("sched: sesión sin excepciones (seed=0x187)", !threw);
+            // Drenado final: los timers parqueados disparan DENTRO del
+            // resume y pueden emitir, y la contra-presión de acks
+            // (MAX_IN_FLIGHT) puede diferir el flush — la garantía es
+            // drenaje eventual, no síncrono. Poll acotado hasta depth 0.
+            callHandler("__elur_resume");
+            Promise.resolve().then(() => {
+                callHandler("__elur_resume");
+                frame();
+                const t0 = Date.now();
+                const drain = () => {
+                    const m = host2.metrics();
+                    if (m.depth === 0 || Date.now() - t0 > 2000) {
+                        check("sched: cola drenada tras resume final",
+                            m.depth === 0, `depth=${m.depth} deferAck=${m.deferredByAck}`);
+                        done();
+                        return;
+                    }
+                    frame();
+                    st(drain, 16);
+                };
+                drain();
+            });
+        }
+    };
+    st(step, 0);
+};
+
+const hostCarril = (hb: { engine?: unknown; platform?: unknown; bridgeAbi?: unknown; threadModel?: unknown }) => {
     check("host: declara engine",
         typeof hb.engine === "string" && hb.engine !== "", String(hb.engine));
     check("host: declara platform",
         typeof hb.platform === "string" && hb.platform !== "", String(hb.platform));
     check("host: declara bridgeAbi vigente",
         hb.bridgeAbi === BRIDGE_ABI_VERSION, String(hb.bridgeAbi));
+    check("host: declara threadModel S|D",
+        hb.threadModel === "S" || hb.threadModel === "D",
+        String(hb.threadModel));
     const st = (g as { setTimeout?: (f: () => void, ms: number) => unknown }).setTimeout;
     if (typeof st !== "function") {
         check("host: setTimer → __elur_timer", false, "sin setTimer");
@@ -224,7 +302,10 @@ const hostCarril = (hb: { engine?: unknown; platform?: unknown; bridgeAbi?: unkn
                 `commits ${m0.commits}→${m.commits}`);
             check("host: __elur_commit_ack confirma el commit", acked,
                 `acked ${m.acked}/${m.commits}`);
-            finish();
+            // Carril de interleaving (ADR-0187): corre en ambos
+            // perfiles; en D los posts entre ejecutores intercalan
+            // de verdad.
+            seededLane(st, finish);
             return;
         }
         st(poll, 16);
@@ -240,7 +321,10 @@ Promise.resolve().then(() => {
     check("microtask post-sync", order.join(",") === "1,2");
     const hb = g.ElurBridge as Parameters<typeof hostCarril>[0] | undefined;
     if (hb) hostCarril(hb);
-    else finish();
+    else
+        // Sin bridge el scheduler corre síncrono — mismo assert de
+        // sesión, sin interleaving real entre ejecutores.
+        seededLane((f) => { f(); return 0; }, finish);
 });
 
 // Sans bridge el emit cayó al microtask — la verificación de commits

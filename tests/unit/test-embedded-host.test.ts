@@ -410,6 +410,28 @@ describe("R7.3 — superficie de versiones del runtime", () => {
         expect(v.sdui).toBe(SDUI_VERSION);
     });
 
+    it("ADR-0187: threadModel se publica declarado; ausente → 'unknown'", async () => {
+        const { createEmbeddedHost } = await import("../../src/backends/native");
+        expect(createEmbeddedHost({}).versions().threadModel).toBe("unknown");
+        const g = globalThis as {
+            ElurBridge?: { flush(json: string): void; threadModel?: string };
+        };
+        g.ElurBridge = { flush: () => { }, threadModel: "D" };
+        try {
+            expect(createEmbeddedHost({}).versions().threadModel).toBe("D");
+        } finally {
+            delete g.ElurBridge;
+        }
+        // Nunca se infiere del engine — la topología no se deduce.
+        g.ElurBridge = { flush: () => { } };
+        try {
+            expect(createEmbeddedHost({}, { engine: "quickjs-ng" })
+                .versions().threadModel).toBe("unknown");
+        } finally {
+            delete g.ElurBridge;
+        }
+    });
+
     it("V15: engine declarado por el bridge se publica tal cual", async () => {
         const { createEmbeddedHost } = await import("../../src/backends/native");
         const g = globalThis as {

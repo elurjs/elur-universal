@@ -134,6 +134,11 @@ export const HOST_CALLS: readonly HostCall[] = [
         adr: "ADR-0172",
         doc: "Versión de esta superficie que el host implementa. ≠ BRIDGE_ABI_VERSION del bundle → la sesión no arranca (fail-loud); ausente = host previo a la declaración.",
     },
+    {
+        name: "threadModel", sig: "threadModel: \"S\" | \"D\"", cap: "",
+        adr: "ADR-0187",
+        doc: "Topología de ejecutores DECLARADA: \"S\" = js y ui son el mismo hilo (la cola host→JS es el main loop; los callbacks durante un apply se encolan, nunca anidan); \"D\" = hilo js propio y toda entrada host→JS cruza por posteo explícito. Nunca se infiere del engine. Ausente = \"unknown\".",
+    },
 ];
 
 export const HOST_CHANNELS: readonly HostChannel[] = [
@@ -240,10 +245,14 @@ export const JS_GLOBALS: readonly JsGlobal[] = [
 
 /** Obligaciones del host que no son un método — orden y entorno. */
 export const HOST_OBLIGATIONS: readonly string[] = [
-    "Un hilo JS es dueño único del runtime; toda llamada al bundle (eval, `__elurCallHandler*`, `__elurFlush`) ocurre en él. El apply de cada flush corre en el hilo de UI del host, en orden de frame (ADR-0158).",
-    "Antes del bundle: instalar `ElurBridge` (con `engine`, `platform`, `bridgeAbi`) y `console.log/warn/error` hacia el log del host. No instalar `setTimeout`: lo pone el backend sobre `setTimer`.",
+    "El host declara su modelo de ejecutores lógicos (`js` dueño único del runtime, `ui` que aplica frames e input, `bg` de trabajo, y `compositor` de animación delegada como capability opcional) vía `ElurBridge.threadModel`: \"S\" = js y ui son el mismo hilo; \"D\" = hilos distintos con posteo explícito. Nunca se infiere del engine (ADR-0187). El apply de cada flush corre en el ejecutor `ui`, en orden de frame (ADR-0158).",
+    "Solo `js` toca el runtime: toda llamada al bundle (eval, `__elurCallHandler*`, `__elurFlush`) ocurre en él — en perfil D cada entrada se postea a su cola; nada comparte `JSValue`/`JSContext` entre hilos (en Linux-D las ops cruzan como JSON a un contexto parse-only del ui).",
+    "Todo resultado del ejecutor `bg` re-entra por `js` con el epoch de sesión; si el epoch cambió, se descarta (cancelación cooperativa — los módulos responden `cancelled`).",
+    "Ninguna llamada `js`→`ui` bloquea. La medida de texto es pull del propio `ui` durante el layout (hook de Yoga) o usa el motor de texto con instancia propia (`PangoLayout`/`StaticLayout`/`CoreText`/`DirectWrite`) — nunca un latch de widget ni `dispatch_sync` a main.",
+    "Anti-reentrancia: un callback host→JS mientras un `applyFrame` está en curso se encola — nunca se anida un `JS_Call` sobre la pila del apply (en perfil D lo da la cola; en S lo exige el guard explícito).",
+    "Antes del bundle: instalar `ElurBridge` (con `engine`, `platform`, `bridgeAbi`, `threadModel`) y `console.log/warn/error` hacia el log del host. No instalar `setTimeout`: lo pone el backend sobre `setTimer`.",
     "Evaluar el bundle de signals y después el de la app, y drenar la cola de jobs (Promises) tras cada entrada al runtime antes de volver al loop del host.",
     "Strings del wire en UTF-8 sin pérdida en ambas direcciones; números del wire con formato y parseo independientes del locale (ADR-0160). JSON emitido por el host conforme a RFC 8259 (controles escapados).",
-    "Cada callCommand recibe exactamente una respuesta; ninguna llamada JS→host bloquea esperando al hilo de UI salvo la medida de texto, que sigue el patrón collect→drain.",
+    "Cada callCommand recibe exactamente una respuesta; `session_reset`/shutdown cancela lo que está en vuelo.",
     "Tras `__elur_close` nada más se despacha a la sesión; una sesión nueva sobre el mismo contexto vuelve a registrar sus globals.",
 ];

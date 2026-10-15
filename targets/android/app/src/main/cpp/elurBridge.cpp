@@ -742,6 +742,9 @@ static bool setup_runtime(JNIEnv *env, jobject renderer) {
                     JS_NewString(g_ctx, "quickjs-ng"));
   JS_SetPropertyStr(g_ctx, elurBridge, "platform",
                     JS_NewString(g_ctx, "android"));
+  // ADR-0187 — ejecutor `js` (JsThread) distinto del `ui` (main):
+  // perfil D.
+  JS_SetPropertyStr(g_ctx, elurBridge, "threadModel", JS_NewString(g_ctx, "D"));
   JS_SetPropertyStr(g_ctx, elurBridge, "bridgeAbi", JS_NewInt32(g_ctx, 1));
   JS_SetPropertyStr(g_ctx, global_obj, "ElurBridge", elurBridge);
 

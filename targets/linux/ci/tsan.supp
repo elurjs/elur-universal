@@ -1,0 +1,15 @@
+# Supresiones TSan para el host Linux (ADR-0187): carreras INTERNAS de
+# GLib/GTK/Mesa — hilos de worker que glib crea (gdbus, dconf, gallium)
+# sin acceso a QuickJS ni a las globals del host. El objetivo del job
+# es el boundary js↔ui de Elur; todo frame elur_* fuera de estas
+# supresiones sigue reportando.
+race:libglib-2.0
+race:libgobject-2.0
+race:libgio-2.0
+race:libgtk-4
+race:libgallium
+race:libpango
+race:libpangocairo
+race:libfontconfig
+race:libcairo
+race:libgdk

@@ -6,9 +6,16 @@
 #include "elur_host.h"
 #include "elur_applicator.h"
 #include "elur_modules.h"
+#include <atomic>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <functional>
+#include <mutex>
+#include <queue>
+#include <thread>
 #include <unordered_map>
+#include <vector>
 
 // Módulo builtin del host (paridad con MainActivity): state
 // (ADR-0075) — definido en elur_state_module.cpp.
@@ -17,6 +24,12 @@ void elurRegisterTckModule();
 // ADR-0182 — módulo "crypto": verificación ed25519 SDUI sobre OpenSSL
 // EVP. Sin ELUR_HAVE_CRYPTO (libcrypto ausente al build) es no-op.
 void elurRegisterCryptoModule();
+
+// ADR-0187 — perfil de hilos: S (js = ui = hilo GTK) por defecto;
+// D (hilo JS propio + cola de tareas) bajo -DELUR_THREAD_MODEL_D=ON.
+#ifndef ELUR_THREAD_MODEL_D
+#define ELUR_THREAD_MODEL_D 0
+#endif
 
 namespace elur {
 namespace {
@@ -28,6 +41,97 @@ GtkWidget *g_rootFixed = nullptr;
 HostOptions g_opts;
 bool g_frameArmed = false;
 std::unordered_map<int, guint> g_timers;
+
+#if ELUR_THREAD_MODEL_D
+// Ejecutor `js` (perfil D): hilo propio con cola de closures. Toda
+// entrada host→JS (eventos, timers, frame, commit_ack, replies de
+// módulo) se encola aquí — el runtime lo toca un solo hilo
+// (invariante 1). El hilo `ui` (GTK) posee los widgets y un segundo
+// contexto QuickJS parse-only: las ops cruzan como JSON string (el
+// carril flushOps no se instala — JSValue no cruza hilos).
+std::mutex g_jsMu;
+std::condition_variable g_jsCv;
+std::queue<std::function<void()>> g_jsQ;
+std::thread g_jsThread;
+std::thread::id g_jsTid;
+std::atomic<bool> g_jsQuit{false};
+std::atomic<bool> g_jsReady{false};
+
+bool onJsThread() { return std::this_thread::get_id() == g_jsTid; }
+
+// Contexto parse-only del hilo ui: recibe el JSON de ops y lo entrega
+// a applyFrame (que solo lee por el ctx pasado). Nunca evalúa JS.
+JSRuntime *g_prt = nullptr;
+JSContext *g_pctx = nullptr;
+
+void jsPost(std::function<void()> fn) {
+  {
+    std::lock_guard<std::mutex> lk(g_jsMu);
+    g_jsQ.push(std::move(fn));
+  }
+  g_jsCv.notify_one();
+}
+
+void jsLoop() {
+  for (;;) {
+    std::function<void()> fn;
+    {
+      std::unique_lock<std::mutex> lk(g_jsMu);
+      g_jsCv.wait(lk, [] { return g_jsQuit.load() || !g_jsQ.empty(); });
+      if (g_jsQuit.load() && g_jsQ.empty())
+        return;
+      fn = std::move(g_jsQ.front());
+      g_jsQ.pop();
+    }
+    fn();
+  }
+}
+#endif
+
+// ── anti-reentrancia (invariante 4, perfil S): un callback host→JS
+// mientras un applyFrame corre se encola — nunca se anida un JS_Call
+// sobre la pila del apply. En perfil D la cola del hilo js ya es la
+// barrera (los posts no anidan).
+int g_inApply = 0;
+struct PendingCall {
+  std::string name;
+  bool hasValue;
+  std::string value;
+};
+std::vector<PendingCall> g_pendingCalls;
+bool g_drainScheduled = false;
+
+void callHandler0(const char *name);
+void callHandlerStr(const char *name, const char *value);
+
+gboolean drainPendingCalls(gpointer) {
+  g_drainScheduled = false;
+  std::vector<PendingCall> batch;
+  batch.swap(g_pendingCalls);
+  for (auto &p : batch) {
+    if (p.hasValue)
+      callHandlerStr(p.name.c_str(), p.value.c_str());
+    else
+      callHandler0(p.name.c_str());
+  }
+  return G_SOURCE_REMOVE;
+}
+
+void deferCall0(const char *name) {
+  g_pendingCalls.push_back({name, false, {}});
+  if (!g_drainScheduled) {
+    g_drainScheduled = true;
+    g_idle_add(drainPendingCalls, nullptr);
+  }
+}
+
+void deferCallStr(const char *name, const char *value) {
+  g_pendingCalls.push_back({name, true, value ? value : ""});
+  if (!g_drainScheduled) {
+    g_drainScheduled = true;
+    g_idle_add(drainPendingCalls, nullptr);
+  }
+}
 
 // ── helpers JS ─────────────────────────────────────────────────────
 
@@ -59,6 +163,18 @@ JSValue globalFn(const char *name) {
 }
 
 void callHandler0(const char *name) {
+#if ELUR_THREAD_MODEL_D
+  if (!onJsThread()) {
+    if (!g_jsReady.load())
+      return; // js aún no evalúa
+    jsPost([n = std::string(name)] { callHandler0(n.c_str()); });
+    return;
+  }
+#endif
+  if (!ELUR_THREAD_MODEL_D && g_inApply > 0) {
+    deferCall0(name);
+    return;
+  }
   JSValue fn = globalFn("__elurCallHandler");
   if (JS_IsFunction(g_ctx, fn)) {
     JSValue arg = JS_NewString(g_ctx, name);
@@ -73,6 +189,20 @@ void callHandler0(const char *name) {
 }
 
 void callHandlerStr(const char *name, const char *value) {
+#if ELUR_THREAD_MODEL_D
+  if (!onJsThread()) {
+    if (!g_jsReady.load())
+      return;
+    jsPost([n = std::string(name), v = std::string(value ? value : "")] {
+      callHandlerStr(n.c_str(), v.c_str());
+    });
+    return;
+  }
+#endif
+  if (!ELUR_THREAD_MODEL_D && g_inApply > 0) {
+    deferCallStr(name, value);
+    return;
+  }
   JSValue fn = globalFn("__elurCallHandlerWithString");
   if (JS_IsFunction(g_ctx, fn)) {
     if (getenv("ELUR_DEBUG"))
@@ -94,6 +224,42 @@ void callHandlerStr(const char *name, const char *value) {
 
 // ── ElurBridge (JS → host) ─────────────────────────────────────────
 
+#if ELUR_THREAD_MODEL_D
+// Perfil D — boundary de marshal real: las ops cruzan al hilo ui como
+// JSON string (flushOps no se instala → el backend usa este carril).
+// El hilo ui parsea en su propio contexto QuickJS (g_pctx — JSValue
+// no cruza hilos) y aplica; el ack vuelve por la cola de js.
+// La llamada retorna ya — invariante 3: js→ui nunca bloquea.
+void applyJsonOnUi(std::string json) {
+  g_idle_add(
+      [](gpointer data) -> gboolean {
+        std::string *p = static_cast<std::string *>(data);
+        JSValue v = JS_ParseJSON(g_pctx, p->data(), p->size(), "<flush>");
+        delete p;
+        if (JS_IsException(v)) {
+          logJsException(g_pctx, "flush json parse");
+          return G_SOURCE_REMOVE;
+        }
+        g_inApply++;
+        g_app.applyFrame(g_pctx, v);
+        g_inApply--;
+        JS_FreeValue(g_pctx, v);
+        return G_SOURCE_REMOVE;
+      },
+      new std::string(std::move(json)));
+}
+
+JSValue jsFlush(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
+  if (argc < 1)
+    return JS_UNDEFINED;
+  const char *json = JS_ToCString(ctx, argv[0]);
+  if (!json)
+    return JS_UNDEFINED;
+  applyJsonOnUi(json);
+  JS_FreeCString(ctx, json);
+  return JS_UNDEFINED;
+}
+#else
 // flushOps(frame, ops) — carril preferido: el array llega como JSValue
 // vivo del MISMO contexto, cero serialización (en Android exigía
 // JNI+codec). Se envuelve como {frame, ops} para applyFrame — el
@@ -104,7 +270,9 @@ JSValue jsFlushOps(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
   JSValue wrap = JS_NewObject(ctx);
   JS_SetPropertyStr(ctx, wrap, "frame", JS_DupValue(ctx, argv[0]));
   JS_SetPropertyStr(ctx, wrap, "ops", JS_DupValue(ctx, argv[1]));
+  g_inApply++;
   g_app.applyFrame(ctx, wrap);
+  g_inApply--;
   JS_FreeValue(ctx, wrap);
   return JS_UNDEFINED;
 }
@@ -123,12 +291,16 @@ JSValue jsFlush(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
     logJsException(ctx, "flush json parse");
     return JS_UNDEFINED;
   }
+  g_inApply++;
   g_app.applyFrame(ctx, v);
+  g_inApply--;
   JS_FreeValue(ctx, v);
   return JS_UNDEFINED;
 }
+#endif
 
 // requestFrame() — un tick del monitor por petición → __elur_frame.
+// g_frameArmed es estado del hilo ui: en perfil D el armado se postea.
 gboolean onTick(GtkWidget *, GdkFrameClock *, gpointer) {
   g_frameArmed = false;
   callHandler0("__elur_frame");
@@ -136,14 +308,28 @@ gboolean onTick(GtkWidget *, GdkFrameClock *, gpointer) {
 }
 
 JSValue jsRequestFrame(JSContext *, JSValueConst, int, JSValueConst *) {
+#if ELUR_THREAD_MODEL_D
+  g_idle_add(
+      [](gpointer) -> gboolean {
+        if (!g_frameArmed && g_window) {
+          g_frameArmed = true;
+          gtk_widget_add_tick_callback(g_window, onTick, nullptr, nullptr);
+        }
+        return G_SOURCE_REMOVE;
+      },
+      nullptr);
+#else
   if (!g_frameArmed && g_window) {
     g_frameArmed = true;
     gtk_widget_add_tick_callback(g_window, onTick, nullptr, nullptr);
   }
+#endif
   return JS_UNDEFINED;
 }
 
 // setTimer(id,ms)/clearTimer(id) — one-shot (el runtime rearma).
+// En perfil D g_timers vive en el hilo ui: armado/desarmado por
+// g_main_context_invoke (orden de posteo conservado).
 gboolean onTimer(gpointer data) {
   int id = GPOINTER_TO_INT(data);
   g_timers.erase(id);
@@ -153,16 +339,46 @@ gboolean onTimer(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
+#if ELUR_THREAD_MODEL_D
+struct TimerOp {
+  int32_t id;
+  int32_t ms;
+};
+gboolean armTimerOnUi(gpointer data) {
+  TimerOp *op = static_cast<TimerOp *>(data);
+  auto it = g_timers.find(op->id);
+  if (it != g_timers.end())
+    g_source_remove(it->second);
+  g_timers[op->id] = g_timeout_add(op->ms < 0 ? 0 : (guint)op->ms, onTimer,
+                                   GINT_TO_POINTER(op->id));
+  delete op;
+  return G_SOURCE_REMOVE;
+}
+gboolean disarmTimerOnUi(gpointer data) {
+  int32_t id = GPOINTER_TO_INT(data);
+  auto it = g_timers.find(id);
+  if (it != g_timers.end()) {
+    g_source_remove(it->second);
+    g_timers.erase(it);
+  }
+  return G_SOURCE_REMOVE;
+}
+#endif
+
 JSValue jsSetTimer(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
   int32_t id = 0, ms = 0;
   if (argc < 2 || JS_ToInt32(ctx, &id, argv[0]) ||
       JS_ToInt32(ctx, &ms, argv[1]))
     return JS_UNDEFINED;
+#if ELUR_THREAD_MODEL_D
+  g_main_context_invoke(nullptr, armTimerOnUi, new TimerOp{id, ms});
+#else
   auto it = g_timers.find(id);
   if (it != g_timers.end())
     g_source_remove(it->second);
   g_timers[id] =
       g_timeout_add(ms < 0 ? 0 : (guint)ms, onTimer, GINT_TO_POINTER(id));
+#endif
   return JS_UNDEFINED;
 }
 
@@ -171,11 +387,15 @@ JSValue jsClearTimer(JSContext *ctx, JSValueConst, int argc,
   int32_t id = 0;
   if (argc < 1 || JS_ToInt32(ctx, &id, argv[0]))
     return JS_UNDEFINED;
+#if ELUR_THREAD_MODEL_D
+  g_main_context_invoke(nullptr, disarmTimerOnUi, GINT_TO_POINTER(id));
+#else
   auto it = g_timers.find(id);
   if (it != g_timers.end()) {
     g_source_remove(it->second);
     g_timers.erase(it);
   }
+#endif
   return JS_UNDEFINED;
 }
 
@@ -194,12 +414,26 @@ JSValue jsOpenUrl(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
   if (argc < 1)
     return JS_UNDEFINED;
   const char *url = JS_ToCString(ctx, argv[0]);
-  if (url) {
-    GtkUriLauncher *l = gtk_uri_launcher_new(url);
-    gtk_uri_launcher_launch(l, GTK_WINDOW(g_window), nullptr, onUriLaunched,
-                            nullptr);
-    JS_FreeCString(ctx, url);
-  }
+  if (!url)
+    return JS_UNDEFINED;
+#if ELUR_THREAD_MODEL_D
+  g_idle_add(
+      [](gpointer data) -> gboolean {
+        std::string *u = static_cast<std::string *>(data);
+        GtkUriLauncher *l = gtk_uri_launcher_new(u->c_str());
+        gtk_uri_launcher_launch(l, GTK_WINDOW(g_window), nullptr, onUriLaunched,
+                                nullptr);
+        delete u;
+        return G_SOURCE_REMOVE;
+      },
+      new std::string(url));
+  JS_FreeCString(ctx, url);
+#else
+  GtkUriLauncher *l = gtk_uri_launcher_new(url);
+  gtk_uri_launcher_launch(l, GTK_WINDOW(g_window), nullptr, onUriLaunched,
+                          nullptr);
+  JS_FreeCString(ctx, url);
+#endif
   return JS_UNDEFINED;
 }
 
@@ -275,8 +509,12 @@ void installGlobals() {
   JSValue bridge = JS_NewObject(g_ctx);
   JS_SetPropertyStr(g_ctx, bridge, "flush",
                     JS_NewCFunction(g_ctx, jsFlush, "flush", 1));
+#if !ELUR_THREAD_MODEL_D
+  // ADR-0187 — flushOps pasa JSValue vivo: solo existe en perfil S
+  // (mismo hilo). En D las ops cruzan serializadas por `flush`.
   JS_SetPropertyStr(g_ctx, bridge, "flushOps",
                     JS_NewCFunction(g_ctx, jsFlushOps, "flushOps", 2));
+#endif
   JS_SetPropertyStr(g_ctx, bridge, "requestFrame",
                     JS_NewCFunction(g_ctx, jsRequestFrame, "requestFrame", 0));
   JS_SetPropertyStr(g_ctx, bridge, "setTimer",
@@ -298,6 +536,10 @@ void installGlobals() {
   // de superficie que implementa — el runtime no los infiere.
   JS_SetPropertyStr(g_ctx, bridge, "engine", JS_NewString(g_ctx, "quickjs-ng"));
   JS_SetPropertyStr(g_ctx, bridge, "platform", JS_NewString(g_ctx, "linux"));
+  // ADR-0187 — topología de hilos: perfil S (js = ui = hilo GTK) por
+  // defecto; perfil D (hilo JS propio) bajo ELUR_THREAD_MODEL_D.
+  JS_SetPropertyStr(g_ctx, bridge, "threadModel",
+                    JS_NewString(g_ctx, ELUR_THREAD_MODEL_D ? "D" : "S"));
   JS_SetPropertyStr(g_ctx, bridge, "bridgeAbi", JS_NewInt32(g_ctx, 1));
   JS_SetPropertyStr(g_ctx, global, "ElurBridge", bridge);
 
@@ -346,15 +588,75 @@ bool evalFile(const std::string &path, const char *label) {
 
 } // namespace
 
+// Lado js del boot: runtime + globals + evals + deeplink. En perfil S
+// corre inline en hostInit; en D se postea al hilo js (toca g_ctx).
+void jsBoot() {
+  g_rt = JS_NewRuntime();
+  g_ctx = JS_NewContext(g_rt);
+  installGlobals();
+#if ELUR_THREAD_MODEL_D
+  g_jsReady = true;
+#endif
+
+  bool ok = true;
+  std::string sig = g_opts.bundleDir + "/" + g_opts.signals;
+  std::string app = g_opts.bundleDir + "/" + g_opts.app;
+  if (!evalFile(sig, g_opts.signals.c_str()))
+    ok = false;
+  if (!evalFile(app, g_opts.app.c_str()))
+    ok = false;
+  drainJobs();
+  (void)ok;
+
+#if ELUR_THREAD_MODEL_D
+  // Re-emitir viewport/densidad tras el mount — vuelve al hilo ui
+  // (lee el tamaño real de la ventana) que re-despacha los handlers
+  // recién registrados por la cola de js.
+  g_idle_add(
+      [](gpointer) -> gboolean {
+        int vw = 0, vh = 0;
+        gtk_window_get_default_size(GTK_WINDOW(g_window), &vw, &vh);
+        g_app.setViewport(vw > 0 ? vw : g_opts.width,
+                          vh > 0 ? vh : g_opts.height);
+        return G_SOURCE_REMOVE;
+      },
+      nullptr);
+#endif
+
+  // Deeplink inicial (--deeplink, ADR-0022): path+query, el host se
+  // ignora (mismo corte que dispatchDeepLink de Android). Tras el
+  // eval handlers["__elur_deeplink"] ya existe — el restoreGate JS
+  // ordena el push frente al restore.
+  if (!g_opts.deeplink.empty()) {
+    std::string url = g_opts.deeplink;
+    auto p = url.find("://");
+    std::string path = "/";
+    if (p != std::string::npos) {
+      auto slash = url.find('/', p + 3);
+      if (slash != std::string::npos)
+        path = url.substr(slash);
+    } else if (!url.empty() && url.front() == '/')
+      path = url;
+    callHandlerStr("__elur_deeplink", path.c_str());
+    drainJobs();
+  }
+}
+
 bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
               const HostOptions &opts) {
   g_opts = opts;
   g_window = window;
   g_rootFixed = rootFixed;
 
+#if ELUR_THREAD_MODEL_D
+  // Contexto parse-only del hilo ui: recibe el JSON de ops del js.
+  g_prt = JS_NewRuntime();
+  g_pctx = JS_NewContext(g_prt);
+#else
   g_rt = JS_NewRuntime();
   g_ctx = JS_NewContext(g_rt);
   installGlobals();
+#endif
 
   HostCallbacks cbs;
   cbs.callHandler = [](const char *n) { callHandler0(n); };
@@ -389,14 +691,14 @@ bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
     g_app.setRtl(true);
   g_app.setViewport(opts.width, opts.height);
 
-  bool ok = true;
-  std::string sig = opts.bundleDir + "/" + opts.signals;
-  std::string app = opts.bundleDir + "/" + opts.app;
-  if (!evalFile(sig, opts.signals.c_str()))
-    ok = false;
-  if (!evalFile(app, opts.app.c_str()))
-    ok = false;
-  drainJobs();
+#if ELUR_THREAD_MODEL_D
+  g_jsThread = std::thread(jsLoop);
+  // get_id() del objeto thread desde el padre — happens-before por el
+  // propio spawn, sin ventana donde onJsThread() lea un id vacío.
+  g_jsTid = g_jsThread.get_id();
+  jsPost([] { jsBoot(); });
+#else
+  jsBoot();
 
   // Re-emitir viewport/densidad tras el mount — los handlers
   // (onViewportResize/onDensity) se registran al evaluar el bundle;
@@ -413,25 +715,8 @@ bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
         return G_SOURCE_REMOVE;
       },
       nullptr);
-
-  // Deeplink inicial (--deeplink, ADR-0022): path+query, el host se
-  // ignora (mismo corte que dispatchDeepLink de Android). Tras el
-  // eval handlers["__elur_deeplink"] ya existe — el restoreGate JS
-  // ordena el push frente al restore.
-  if (!opts.deeplink.empty()) {
-    std::string url = opts.deeplink;
-    auto p = url.find("://");
-    std::string path = "/";
-    if (p != std::string::npos) {
-      auto slash = url.find('/', p + 3);
-      if (slash != std::string::npos)
-        path = url.substr(slash);
-    } else if (!url.empty() && url.front() == '/')
-      path = url;
-    callHandlerStr("__elur_deeplink", path.c_str());
-    drainJobs();
-  }
-  return ok;
+#endif
+  return true;
 }
 
 void hostShutdown() {
@@ -439,12 +724,48 @@ void hostShutdown() {
     g_source_remove(kv.second);
   g_timers.clear();
   g_app.shutdown();
+#if ELUR_THREAD_MODEL_D
+  // El runtime muere en su hilo dueño (invariante 1): tarea final que
+  // libera ctx/rt; luego quit+join y el contexto parse-only del ui.
+  if (g_jsThread.joinable()) {
+    std::mutex mu;
+    std::condition_variable cv;
+    bool done = false;
+    jsPost([&] {
+      if (g_ctx)
+        JS_FreeContext(g_ctx);
+      if (g_rt)
+        JS_FreeRuntime(g_rt);
+      g_ctx = nullptr;
+      g_rt = nullptr;
+      {
+        std::lock_guard<std::mutex> lk(mu);
+        done = true;
+      }
+      cv.notify_one();
+    });
+    {
+      std::unique_lock<std::mutex> lk(mu);
+      cv.wait(lk, [&] { return done; });
+    }
+    g_jsQuit = true;
+    g_jsCv.notify_one();
+    g_jsThread.join();
+  }
+  if (g_pctx)
+    JS_FreeContext(g_pctx);
+  if (g_prt)
+    JS_FreeRuntime(g_prt);
+  g_pctx = nullptr;
+  g_prt = nullptr;
+#else
   if (g_ctx)
     JS_FreeContext(g_ctx);
   if (g_rt)
     JS_FreeRuntime(g_rt);
   g_ctx = nullptr;
   g_rt = nullptr;
+#endif
 }
 
 void hostCallHandler(const char *name) { callHandler0(name); }
@@ -452,6 +773,19 @@ void hostCallHandlerStr(const char *name, const char *value) {
   callHandlerStr(name, value);
 }
 void hostFlushPending() {
+#if ELUR_THREAD_MODEL_D
+  jsPost([] {
+    JSValue fn = globalFn("__elurFlush");
+    if (JS_IsFunction(g_ctx, fn)) {
+      JSValue ret = JS_Call(g_ctx, fn, JS_UNDEFINED, 0, nullptr);
+      if (JS_IsException(ret))
+        logJsException(g_ctx, "flush error");
+      JS_FreeValue(g_ctx, ret);
+    }
+    JS_FreeValue(g_ctx, fn);
+    drainJobs();
+  });
+#else
   JSValue fn = globalFn("__elurFlush");
   if (JS_IsFunction(g_ctx, fn)) {
     JSValue ret = JS_Call(g_ctx, fn, JS_UNDEFINED, 0, nullptr);
@@ -461,8 +795,15 @@ void hostFlushPending() {
   }
   JS_FreeValue(g_ctx, fn);
   drainJobs();
+#endif
 }
-void hostDrainJobs() { drainJobs(); }
+void hostDrainJobs() {
+#if ELUR_THREAD_MODEL_D
+  jsPost([] { drainJobs(); });
+#else
+  drainJobs();
+#endif
+}
 JSContext *hostCtx() { return g_ctx; }
 
 } // namespace elur

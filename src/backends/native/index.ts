@@ -128,6 +128,11 @@ interface NativeBridge {
     /** ADR-0172: versión de la superficie que el host implementa —
      *  ≠ BRIDGE_ABI_VERSION → createEmbeddedHost lanza (fail-loud). */
     bridgeAbi?: number;
+    /** ADR-0187 — topología de hilos declarada por el host:
+     *  `"S"` = ejecutor `js` y `ui` son el mismo hilo; `"D"` = hilos
+     *  distintos. Identidad declarada (patrón `engine`/`platform`),
+     *  nunca inferida. */
+    threadModel?: string;
 }
 
 declare const ElurBridge: NativeBridge;
@@ -180,6 +185,13 @@ export interface RuntimeDescriptor {
      *  mismo; ausente = cliente IR plano. Lo declara el composition
      *  root (`opts.sdui`), nunca inferido — mismo patrón que `engine`. */
     sdui?: number;
+    /** ADR-0187 — topología de hilos del host: `"S"` = el ejecutor `js`
+     *  y el `ui` son el mismo hilo (perfil S — carril de reentrancia
+     *  del TCK obligatorio); `"D"` = hilos distintos (perfil D —
+     *  carril de orden/interleaving). Identidad declarada por el
+     *  bridge (`ElurBridge.threadModel`), nunca inferida; ausente →
+     *  "unknown". */
+    threadModel?: string;
     caps: HostCapabilities;
 }
 
@@ -863,6 +875,10 @@ export function createEmbeddedHost(
                 ...(opts?.sdui !== undefined ? { sdui: opts.sdui } : {}),
                 bridgeAbi: BRIDGE_ABI_VERSION,
                 hostBridgeAbi: typeof b?.bridgeAbi === "number" ? b.bridgeAbi : null,
+                // ADR-0187 — topología de hilos declarada por el
+                // host; "unknown" honesto si no la declara.
+                threadModel: typeof b?.threadModel === "string"
+                    ? b.threadModel : "unknown",
                 caps: {
                     flushJson: typeof b?.flush === "function",
                     flushBinary: typeof b?.flushBinary === "function",

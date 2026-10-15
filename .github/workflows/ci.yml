@@ -350,3 +350,52 @@ jobs:
           name: tck-linux
           path: /tmp/tck-linux.json
           if-no-files-found: ignore
+
+  # ADR-0187 — segundo host en perfil D: el runtime QuickJS corre en un
+  # hilo propio y GTK queda como ejecutor ui. Es el único carril que
+  # ejerce el interleaving real js↔ui fuera de Android; TSan vigila el
+  # boundary (las carreras internas de GLib/gdbus/dconf se suprimen —
+  # no tocan QuickJS ni las globals del host).
+  linux-threads:
+    name: host linux perfil D — TCK bajo TSan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Install deps
+        run: bun install --frozen-lockfile
+      - name: Deps nativos (GTK4, libsoup, fontconfig, xvfb, tsan gcc)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libsoup-3.0-dev libfontconfig-dev xvfb xauth fonts-dejavu
+      - name: Artefactos linux (signals + modules + fonts + TCK)
+        run: |
+          bun cli/gen-signals.mjs
+          bun cli/gen-host-integration.mjs --target linux \
+            --config examples/mareas/elur.app.json
+          bun cli/gen-bundle.mjs tests/tck/entry.ts generated/elurTck.js
+          bun cli/gen-bundle.mjs tests/tck/modules.ts generated/elurTckModules.js
+      - name: Build perfil D + TSan
+        run: |
+          cmake -B targets/linux/build-tsan -S targets/linux \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DELUR_THREAD_MODEL_D=ON -DELUR_TSAN=ON
+          cmake --build targets/linux/build-tsan -j"$(nproc)"
+      # setarch -R: TSan exige ASLR off en kernels recientes
+      # ("unexpected memory mapping"). TCK completo en perfil D.
+      - name: TCK perfil D bajo TSan (xvfb)
+        run: >
+          TSAN_OPTIONS="halt_on_error=1 report_bugs=1
+          suppressions=targets/linux/ci/tsan.supp"
+          bun cli/run-tck.mjs
+          --host "setarch -R xvfb-run -a targets/linux/build-tsan/elur-linux --dir {dir} --app {name}"
+          --report /tmp/tck-linux-d.json
+          --timeout 120
+
+      - name: Reporte de conformidad Linux perfil D
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tck-linux-d
+          path: /tmp/tck-linux-d.json
+          if-no-files-found: ignore

@@ -111,6 +111,42 @@ delegado `layout`, platform views,
 flushBinary, uiWorklet, save/restore persistente de NavState,
 módulos con platform views / shared memory / hostObjects.
 
+## Perfil de hilos (ADR-0187)
+
+El host declara `threadModel` en el bridge y cumple las invariantes
+de ejecutores del contrato (Apéndice I.4):
+
+- **Perfil S (default)** — js = ui = hilo GTK; los eventos host→JS
+  entran por el main loop y un callback durante un `applyFrame` se
+  encola a idle (`g_inApply` guard + cola `PendingCall`), nunca se
+  anida un `JS_Call` sobre la pila del apply (anti-reentrancia).
+- **Perfil D** (`cmake -DELUR_THREAD_MODEL_D=ON`) — el runtime
+  QuickJS corre en un hilo propio con cola de closures (`jsPost`);
+  GTK queda como ejecutor `ui`. Las ops cruzan al ui **como JSON**
+  (boundary de marshal real — `flushOps` no se instala porque
+  `JSValue` no cruza hilos) y se parsean en un contexto QuickJS
+  parse-only del hilo ui (`g_pctx`). Toda entrada host→JS (eventos,
+  timers, tick, commit_ack, replies de módulo) se postea;
+  js→ui jamás bloquea. La medida de texto sigue siendo pull del
+  propio apply (Pango sobre el hilo ui — sin latch).
+
+Verificación: el TCK completo pasa idéntico en ambos perfiles
+(40/40, incluido el carril de interleaving con semilla) y el build
+`-DELUR_TSAN=ON` corre limpio en código Elur — las únicas carreras
+reportadas son internas de GLib (gdbus/dconf/mesa), suprimidas por
+`ci/tsan.supp`. El job `linux-threads` de CI corre el TCK bajo
+TSan sobre xvfb.
+
+```bash
+# Perfil D con ThreadSanitizer:
+cmake -B build-tsan -DELUR_THREAD_MODEL_D=ON -DELUR_TSAN=ON \
+    -DCMAKE_BUILD_TYPE=Debug
+cmake --build build-tsan -j
+TSAN_OPTIONS="suppressions=ci/tsan.supp halt_on_error=1" \
+    setarch -R ./build-tsan/elur-linux --dir generated --app elurTck.js
+# (setarch -R: TSan exige ASLR off en kernels recientes)
+```
+
 ## Hallazgos de port (lo que se arregló y por qué)
 
 - **Ownership de widgets (crash al navegar)** — los GtkWidgets nacen
