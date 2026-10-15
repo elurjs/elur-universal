@@ -233,7 +233,12 @@ async function boot(): Promise<void> {
         const n = await host.modules.negotiate(declared);
         handles = n.handles as Record<string, ModuleHandle>;
     }
-    const transport = httpTransport(resolveModule(HTTP_MODULE));
+    // ADR-0185 §egreso — el transporte solo puede salir al gateway:
+    // un doc firmado que intente exfiltrar a otro host rechaza antes
+    // de tocar el módulo http (sdui.http.host).
+    const transport = httpTransport(resolveModule(HTTP_MODULE), {
+        allowHosts: ["10.0.2.2:8471"],
+    });
     if (!transport) {
         mountRoot(errorDoc("módulo http no negociado en el host"), {});
         return;
@@ -249,6 +254,26 @@ async function boot(): Promise<void> {
             "perfil no servible: " + JSON.stringify(diagnostics)), {});
         return;
     }
+    // ADR-0185 — política de seguridad del cliente (vive en el
+    // composition root, nunca en el wire): firma obligatoria contra
+    // el keyring pineado por kid, anti-rollback por seq y mínimo
+    // privilegio por firmante para intents.
+    const policy = {
+        requireSig: true,
+        trustedSigners: {
+            "demo": "XrZB8lxtUTSwnPXmWKZuxu_s69CwjQztyu0SgiLy95Q",
+        },
+        lastSeq: 0,
+        grants: {
+            "demo": {
+                modules: ["crypto.*", "http.request"],
+                emit: ["bump"],
+                send: ["flujo"],
+                nav: [],
+                hosts: ["10.0.2.2:8471"],
+            },
+        },
+    };
     try {
         const res = await fetchServed({
             url: GATEWAY,
@@ -257,13 +282,14 @@ async function boot(): Promise<void> {
             transport,
             verify: moduleVerifier(resolveModule(CRYPTO_MODULE)) ??
                 undefined,
+            policy,
         });
         const mounted = materializeServed(res, {
             invoke: (m, c, a) => handles[m]
                 ? handles[m].invoke(c, a)
                 : Promise.reject(new Error("módulo ausente: " + m)),
             actions,
-        });
+        }, undefined, policy);
         liveSignals = mounted.signals;
         mountRoot(mounted.document, mounted.signals, mounted.handlers);
         mountA2ui();
@@ -289,6 +315,7 @@ async function boot(): Promise<void> {
                 profile,
                 transport,
                 etag: res.envelope.etag,
+                policy,
             });
             console.log(`[sdui-demo] revalidación etag ` +
                 `${res.envelope.etag} → ${re.mode}` +

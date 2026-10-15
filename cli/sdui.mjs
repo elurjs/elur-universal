@@ -126,6 +126,11 @@ if (sub === "sign") {
     const sig = cryptoSign(null, Buffer.from(payload, "utf8"), priv)
         .toString("base64url");
     env.sig = { alg: "ed25519", key: pub, sig };
+    // ADR-0185 — kid en sig (rotación/revocación por keyring del
+    // cliente); seq/notAfter quedan cubiertos por la firma (viven en
+    // el envelope, no en sigPayload−sig).
+    const kid = flag("kid");
+    if (kid) env.sig.kid = kid;
     console.log(JSON.stringify(env, null, asJson ? 0 : 2));
     process.exit(0);
 }

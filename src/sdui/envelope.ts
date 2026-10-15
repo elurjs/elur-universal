@@ -23,7 +23,10 @@ import {
 } from "./machines";
 import { checkIntentManifest, type SduiManifest } from "./manifest";
 import { checkSigShape, type SduiSig } from "./sign";
-import { materializeWorklets, type SduiWorkletSpec } from "./worklets";
+import {
+    isWorkletSrcLiteral, materializeWorklets, SDUI_WORKLET_MAX_SRC,
+    type SduiWorkletSpec,
+} from "./worklets";
 
 export const SDUI_VERSION = 1;
 
@@ -69,6 +72,15 @@ export type SduiEnvelope = {
      *  vencida/ausente/0 → revalidar (con `etag` si lo hay). Un
      *  restore jamás monta una copia vencida sin revalidar. */
     ttl?: number;
+    /** ADR-0185 §anti-replay — contador monótono por documento (firma
+     *  lo cubre): el cliente que conoce `lastSeq` rechaza
+     *  `seq <= lastSeq` — un envelope viejo firmado válidamente no
+     *  puede reenviarse (rollback). */
+    seq?: number;
+    /** ADR-0185 §anti-replay — caducidad firmada (epoch ms): el doc
+     *  deja de ser válido en `now > notAfter` aunque la copia esté en
+     *  caché y la firma verifique — `sdui.env.expired`. */
+    notAfter?: number;
     sig?: SduiSig;                     // firma ed25519 (sign.ts §seguridad)
 };
 
@@ -91,6 +103,32 @@ export type ValidateOpts = {
     /** El perfil/política exige `sig` bien formado — la verificación
      *  criptográfica es paso async aparte (`verifyEnvelopeSignature`). */
     requireSig?: boolean;
+    /** ADR-0185 §autorización — concesiones por firmante (política del
+     *  cliente, resuelta por kid tras verificar la firma). Cada clase
+     *  ausente queda sin restricción; `"*"` = todas; array = lista
+     *  cerrada (modules admite comodín `"mod.*"`; nav/hosts por
+     *  prefijo). Viola → `sdui.grant.*`. */
+    grants?: SignerGrants;
+    /** Reloj inyectable para `notAfter` (ms epoch) — determinismo en
+     *  tests/paridad; por defecto `Date.now()`. */
+    nowMs?: number;
+};
+
+/** ADR-0185 — mínimo privilegio por firmante: qué superficie de
+ *  intents puede invocar un envelope emitido por `kid`. La clave es
+ *  del cliente (trust boundary), nunca del documento. */
+export type SignerGrants = {
+    /** comandos `module` permitidos — `"mod.cmd"` exacto o `"mod.*"`. */
+    modules?: string[] | "*";
+    /** nombres `emit` permitidos (acciones locales). */
+    emit?: string[] | "*";
+    /** máquinas `send` permitidas. */
+    send?: string[] | "*";
+    /** prefijos de `nav` permitidos. */
+    nav?: string[] | "*";
+    /** egreso http permitido para `module:http.request` — host o
+     *  `host:port` (sin esquema); `*` = sin restricción de egreso. */
+    hosts?: string[] | "*";
 };
 
 function walkRich(
@@ -241,7 +279,7 @@ function walkRich(
                 }
                 for (const it of list) {
                     validateIntent(it, diags, declared, nodeId, opts?.manifest,
-                        machines);
+                        machines, opts?.grants);
                 }
             } else if (!(spec && typeof spec === "object" &&
                 "handler" in spec)) {
@@ -293,6 +331,29 @@ function walkRich(
         walkRich(c, `${path}/c${i}`, diags, declared, opts, worklets, machines));
 }
 
+/** ¿El grant cubre el nombre? `undefined` = clase no restringida;
+ *  `"*"` = toda; array = lista cerrada. `dotWild` permite "mod.*"
+ *  como comodín de prefijo de comando; `prefixed` casa por prefijo
+ *  (paths nav, hosts http). */
+function grantAllows(
+    list: string[] | "*" | undefined, value: string,
+    opts?: { dotWild?: boolean; prefixed?: boolean },
+): boolean {
+    if (list === undefined || list === "*") return true;
+    return list.some((g) => g === value ||
+        (opts?.dotWild && g.endsWith(".*") &&
+            value.startsWith(g.slice(0, -1))) ||
+        (opts?.prefixed && value.startsWith(g)));
+}
+
+/** Host del url para el grant `hosts` — parseo manual (los motores
+ *  embebidos no garantizan `URL`). */
+function urlHost(u: unknown): string | undefined {
+    if (typeof u !== "string") return undefined;
+    const m = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/([^/?#]+)/.exec(u);
+    return m ? m[1] : undefined;
+}
+
 function validateIntent(
     it: unknown,
     diags: Diagnostic[],
@@ -300,6 +361,7 @@ function validateIntent(
     nodeId?: string,
     manifest?: SduiManifest,
     machines?: Record<string, SduiMachine>,
+    grants?: SignerGrants,
 ): void {
     if (it === null || typeof it !== "object") {
         diags.push(diagnostic("sdui.intent.shape", "schema", "error",
@@ -314,6 +376,19 @@ function validateIntent(
             t.lastIndexOf(".") === t.length - 1) {
             diags.push(diagnostic("sdui.intent.module", "schema", "error",
                 "module intent sin forma `mod.cmd`", { nodeId }));
+        } else if (!grantAllows(
+            grants?.modules, t, { dotWild: true })) {
+            diags.push(diagnostic("sdui.grant.module", "intent-auth",
+                "error", `module "${t}" fuera de la concesión del ` +
+            "firmante", { nodeId }));
+        } else if (t === "http.request" && grants?.hosts !== undefined) {
+            const url = (o.args as { url?: unknown } | undefined)?.url;
+            const host = urlHost(url);
+            if (!host || !grantAllows(grants.hosts, host)) {
+                diags.push(diagnostic("sdui.grant.hosts", "intent-auth",
+                    "error", `egreso http.request a host no concedido: ` +
+                `${String(url)}`, { nodeId }));
+            }
         }
     } else if ("set" in o) {
         if (typeof o.set !== "string") {
@@ -328,6 +403,10 @@ function validateIntent(
         if (typeof o.emit !== "string") {
             diags.push(diagnostic("sdui.intent.emit", "schema", "error",
                 "`emit` exige nombre de acción", { nodeId }));
+        } else if (!grantAllows(grants?.emit, o.emit)) {
+            diags.push(diagnostic("sdui.grant.emit", "intent-auth",
+                "error", `emit "${o.emit}" fuera de la concesión del ` +
+            "firmante", { nodeId }));
         }
     } else if ("send" in o) {
         const t = o.send;
@@ -337,6 +416,11 @@ function validateIntent(
         if (!ok) {
             diags.push(diagnostic("sdui.intent.send", "schema", "error",
                 "`send` exige {machine, event}", { nodeId }));
+        } else if (!grantAllows(
+            grants?.send, (t as { machine: string }).machine)) {
+            diags.push(diagnostic("sdui.grant.send", "intent-auth",
+                "error", `send a máquina fuera de la concesión: ` +
+            (t as { machine: string }).machine, { nodeId }));
         } else if (machines) {
             const m = machines[(t as { machine: string }).machine];
             if (!m) {
@@ -375,6 +459,14 @@ function validateIntent(
             diags.push(diagnostic("sdui.intent.nav", "schema", "error",
                 "`nav.transition` exige nombre de transición",
                 { nodeId }));
+        }
+        const navPath = typeof t === "string" ? t
+            : (t as { path?: string }).path;
+        if (typeof navPath === "string" &&
+            !grantAllows(grants?.nav, navPath, { prefixed: true })) {
+            diags.push(diagnostic("sdui.grant.nav", "intent-auth",
+                "error", `nav "${navPath}" fuera de la concesión del ` +
+            "firmante", { nodeId }));
         }
     } else {
         diags.push(diagnostic("sdui.intent.unknown", "schema", "warn",
@@ -438,6 +530,29 @@ export function validateEnvelope(
             { expected: String(SDUI_VERSION), actual: String(e.sdui) }));
     }
     diags.push(...checkSigShape(e, opts?.requireSig ?? false));
+    // ADR-0185 §anti-replay — forma de los campos temporales y
+    // expiración (la comparación con lastSeq es del cliente, que posee
+    // el estado del canal — validateEnvelope es sin estado).
+    for (const f of ["seq", "notAfter"] as const) {
+        if (e[f] !== undefined &&
+            (typeof e[f] !== "number" || !isFinite(e[f] as number))) {
+            diags.push(diagnostic("sdui.env.shape", "schema", "error",
+                `${f} exige número finito`));
+        }
+    }
+    // `seq` es contador monótono: entero no negativo — una fracción
+    // rompería la comparación con lastSeq por redondeo del emisor.
+    if (typeof e.seq === "number" &&
+        (e.seq < 0 || Math.floor(e.seq) !== e.seq)) {
+        diags.push(diagnostic("sdui.env.shape", "schema", "error",
+            "seq exige entero no negativo (contador monótono)"));
+    }
+    if (typeof e.notAfter === "number" &&
+        (opts?.nowMs ?? Date.now()) > e.notAfter) {
+        diags.push(diagnostic("sdui.env.expired", "intent-auth", "error",
+            "envelope caducado (notAfter vencido) — documento firmado " +
+            "fuera de ventana no monta"));
+    }
     const declared = new Set(Object.keys(e.signals ?? {}));
     for (const name of declared) {
         if (name.startsWith("__sdui_") || LOCAL_REFS.has(name)) {
@@ -460,6 +575,18 @@ export function validateEnvelope(
             diags.push(diagnostic("sdui.worklet.src", "schema", "error",
                 `worklet "${name}" sin \`src\` válido`));
             continue;
+        }
+        if (spec.src.length > SDUI_WORKLET_MAX_SRC) {
+            diags.push(diagnostic("sdui.worklet.size", "schema", "error",
+                `worklet "${name}": src excede ${SDUI_WORKLET_MAX_SRC} ` +
+                `bytes (${spec.src.length})`,
+                { expected: `<= ${SDUI_WORKLET_MAX_SRC}` }));
+        }
+        // ADR-0185 — solo función literal: una expresión con efectos
+        // (IIFE) ejecutaría código del firmante en el materializador.
+        if (!isWorkletSrcLiteral(spec.src)) {
+            diags.push(diagnostic("sdui.worklet.form", "schema", "error",
+                `worklet "${name}": src no es función literal`));
         }
         for (const [local, sig] of Object.entries(spec.capture ?? {})) {
             if (typeof sig !== "string") {
@@ -497,7 +624,7 @@ export function validateEnvelope(
         },
         intent: (it) =>
             validateIntent(it, diags, declared, undefined,
-                opts?.manifest, machineDefs),
+                opts?.manifest, machineDefs, opts?.grants),
     });
     if (e.doc?.root === undefined) {
         diags.push(diagnostic("sdui.doc.root", "schema", "error",

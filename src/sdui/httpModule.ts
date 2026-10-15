@@ -70,12 +70,39 @@ function isHandle(m: ModuleEntry | ModuleHandle): m is ModuleHandle {
 /** Fábrica de transporte SDUI sobre el módulo host. `entry` es la
  *  entrada negociada (`resolveModule(HTTP_MODULE)`); sentinel
  *  `unavailable`/no-handle → null — el cliente compone su fallback
- *  (fetch en web) en vez de llamar a un módulo mudo. */
+ *  (fetch en web) en vez de llamar a un módulo mudo.
+ *
+ *  ADR-0185 §egreso: `opts.allowHosts` cierra el transporte a una
+ *  lista de `host[:port]` (sin esquema, match exacto case-insensitive)
+ *  — una petición fuera de la lista rechaza antes de tocar el módulo,
+ *  con `sdui.http.url` (URL sin autoridad parseable) o
+ *  `sdui.http.host` (host no listado) como prefijo del mensaje.
+ *  Sin `allowHosts` no hay filtro (la autoridad es del composition
+ *  root, nunca del documento — el envelope no puede ampliarla). */
 export function httpTransport(
     entry: ModuleEntry | ModuleHandle | null | undefined,
+    opts?: { allowHosts?: string[] },
 ): ((req: HttpRequest) => Promise<HttpResponse>) | null {
     if (!entry || !isHandle(entry)) return null;
+    const allowed = opts?.allowHosts?.map((h) => h.toLowerCase());
     return async (req: HttpRequest): Promise<HttpResponse> => {
+        if (allowed) {
+            // Sin `URL` en motores embebidos — la autoridad se extrae
+            // por esquema+//; credenciales `u@h` quedan dentro del
+            // grupo y rechazan por no-match (no se normalizan).
+            const m = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/([^/?#]+)/
+                .exec(req.url);
+            if (!m) {
+                throw new Error(
+                    `[elur/sdui] sdui.http.url: URL sin autoridad ` +
+                    `parseable: ${req.url}`);
+            }
+            if (!allowed.includes(m[1].toLowerCase())) {
+                throw new Error(
+                    `[elur/sdui] sdui.http.host: host fuera de la ` +
+                    `allowlist de egreso: ${m[1]}`);
+            }
+        }
         const r = (await entry.invoke("request", {
             method: req.method,
             url: req.url,

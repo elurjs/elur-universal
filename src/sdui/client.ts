@@ -43,7 +43,30 @@ import type { SduiProfile } from "./gateway";
 import type { IntentContext } from "./intents";
 import { verifyEnvelopeSignature } from "./sign";
 import type { VerifyFn } from "./sign";
+import type { SignerGrants } from "./envelope";
 import type { HttpRequest, HttpResponse } from "./httpModule";
+
+/** ADR-0185 — política de seguridad del CLIENTE (vive fuera del wire —
+ *  ningún campo del envelope puede elevar sus propios permisos). */
+export type SduiPolicy = {
+    /** Exige firma — rechaza también `mode:"static"` (el documento
+     *  plano del gateway no viaja firmado: exigir sig cierra el
+     *  downgrade a static como vector de stripping). */
+    requireSig?: boolean;
+    /** Keyring del cliente: `Record<kid, pubkey>` (rotación por kid;
+     *  revocar = borrar la entrada) o lista de pubkeys pineadas. */
+    trustedSigners?: Record<string, string> | string[];
+    /** Anti-rollback: último `seq` aceptado del doc — el envelope debe
+     *  superarlo. Definido ⇒ el doc DEBE traer `seq` firmado. */
+    lastSeq?: number;
+    /** Reloj inyectable (ms epoch) para `notAfter` — default now. */
+    nowMs?: number;
+    /** Mínimo privilegio por firmante — key `kid` (o la `key` cuando el
+     *  sobre no declara kid); sin entrada para el firmante →
+     *  `sdui.grant.scope` (la política existe pero el firmante no tiene
+     *  concesión). */
+    grants?: Record<string, SignerGrants>;
+};
 
 /** Transporte inyectable del cliente — httpTransport(módulo) en nativo,
  *  wrapper de fetch en web. */
@@ -110,6 +133,9 @@ export async function fetchServed(opts: {
      *  exige vía `requireSig` — un mal transporte nunca salta la firma). */
     verify?: VerifyFn;
     requireSig?: boolean;
+    /** ADR-0185 — política completa del cliente; los flags planos de
+     *  arriba quedan como alias (`policy` gana si ambos). */
+    policy?: SduiPolicy;
 }): Promise<ServedResult> {
     let res: HttpResponse;
     try {
@@ -159,9 +185,12 @@ export async function fetchServed(opts: {
         envelope?: unknown;
         document?: unknown;
     };
+    const policy = opts.policy;
+    const requireSig = policy?.requireSig ?? opts.requireSig ?? false;
+    const nowMs = policy?.nowMs ?? Date.now();
     if (b.mode === "live" && isEnvelope(b.envelope)) {
         const envelope = b.envelope;
-        if (opts.requireSig && !envelope.sig) {
+        if (requireSig && !envelope.sig) {
             throw new SduiClientError(
                 "[elur/sdui] client: firma ausente exigida",
                 [diagnostic("sdui.sig.absent", "intent-auth", "error",
@@ -178,15 +207,58 @@ export async function fetchServed(opts: {
                         "pase")]);
             }
             const v = await verifyEnvelopeSignature(
-                envelope, opts.verify);
+                envelope, opts.verify, policy?.trustedSigners);
             if (!v.ok) {
                 throw new SduiClientError(
                     "[elur/sdui] client: firma rechazada", v.diagnostics);
+            }
+        } else if (policy?.trustedSigners) {
+            throw new SduiClientError(
+                "[elur/sdui] client: keyring declarado con envelope " +
+                "sin firma",
+                [diagnostic("sdui.sig.absent", "intent-auth", "error",
+                    "trustedSigners exige envelope firmado — firma " +
+                    "stripped en el camino")]);
+        }
+        // ADR-0185 §anti-replay — caducidad firmada y monotonía: el
+        // chequeo es posterior a la firma (los campos viajan cubiertos).
+        if (typeof envelope.notAfter === "number" &&
+            nowMs > envelope.notAfter) {
+            throw new SduiClientError(
+                "[elur/sdui] client: envelope caducado",
+                [diagnostic("sdui.env.expired", "intent-auth", "error",
+                    `notAfter ${envelope.notAfter} < ahora — doc firmado ` +
+                    "fuera de ventana")]);
+        }
+        if (policy?.lastSeq !== undefined) {
+            if (typeof envelope.seq !== "number") {
+                throw new SduiClientError(
+                    "[elur/sdui] client: política seq sin campo",
+                    [diagnostic("sdui.env.seq", "intent-auth", "error",
+                        "lastSeq activo y el envelope no declara seq — " +
+                        "sin monotonía no hay anti-rollback")]);
+            }
+            if (envelope.seq <= policy.lastSeq) {
+                throw new SduiClientError(
+                    "[elur/sdui] client: rollback rechazado",
+                    [diagnostic("sdui.env.rollback", "intent-auth",
+                        "error",
+                        `seq ${envelope.seq} <= último aceptado ` +
+                        `${policy.lastSeq} — envelope viejo reenviado`,
+                        { expected: `> ${policy.lastSeq}` })]);
             }
         }
         return { mode: "live", envelope, diagnostics: diags };
     }
     if (b.mode === "static" && isIRDocument(b.document)) {
+        if (requireSig || policy?.trustedSigners ||
+            policy?.lastSeq !== undefined) {
+            throw new SduiClientError(
+                "[elur/sdui] client: static bajo política de firma",
+                [diagnostic("sdui.sig.absent", "intent-auth", "error",
+                    "mode:static no transporta firma verificable — la " +
+                    "política la exige (downgrade rechazado)")]);
+        }
         return { mode: "static", document: b.document, diagnostics: diags };
     }
     throw new SduiClientError(
@@ -203,6 +275,7 @@ export function materializeServed(
     res: ServedResult,
     deps?: Omit<IntentContext, "signals">,
     opts?: ValidateOpts,
+    policy?: SduiPolicy,
 ): MountedSdui {
     if (res.mode === "notModified") {
         throw new SduiClientError(
@@ -213,7 +286,25 @@ export function materializeServed(
                 "guardado")]);
     }
     if (res.mode === "live") {
-        return mountEnvelope(res.envelope, deps ?? {}, opts);
+        // ADR-0185 — grants por firmante: kid declarado o key como
+        // fallback. Política con grants y firmante sin entrada → doc
+        // con intents rechazado en validación (grants = {} restringe
+        // nada por clase; la ausencia de entrada es el fail-closed).
+        let vopts = opts;
+        if (policy?.grants) {
+            const s = res.envelope.sig;
+            const who = s?.kid ?? s?.key ?? "";
+            const g = policy.grants[who];
+            if (g === undefined) {
+                throw new SduiClientError(
+                    "[elur/sdui] client: firmante sin concesiones",
+                    [diagnostic("sdui.grant.scope", "intent-auth",
+                        "error", `grants activos sin entrada para ` +
+                    `"${who}" — mínimo privilegio exige declararla`)]);
+            }
+            vopts = { ...opts, grants: g };
+        }
+        return mountEnvelope(res.envelope, deps ?? {}, vopts);
     }
     return {
         document: res.document,
@@ -232,10 +323,11 @@ export async function fetchAndMaterialize(opts: {
     transport: SduiTransport;
     verify?: VerifyFn;
     requireSig?: boolean;
+    policy?: SduiPolicy;
 }, deps?: Omit<IntentContext, "signals">,
     vopts?: ValidateOpts): Promise<MountedSdui> {
     const res = await fetchServed(opts);
-    const mounted = materializeServed(res, deps, vopts);
+    const mounted = materializeServed(res, deps, vopts, opts.policy);
     if (hasErrors(mounted.diagnostics)) {
         throw new SduiClientError(
             "[elur/sdui] client: documento materializado con errores",

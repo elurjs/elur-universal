@@ -1,0 +1,582 @@
+{
+  "sdui": 1,
+  "signals": {
+    "count": 0,
+    "showNote": false,
+    "verified": false,
+    "bumps": 0,
+    "puertos": [
+      {
+        "id": "cor",
+        "nombre": "A Coruña",
+        "marea": "pleamar 14:32"
+      },
+      {
+        "id": "vgo",
+        "nombre": "Vigo",
+        "marea": "pleamar 15:01"
+      },
+      {
+        "id": "fer",
+        "nombre": "Ferrol",
+        "marea": "pleamar 14:47"
+      },
+      {
+        "id": "cad",
+        "nombre": "Cádiz",
+        "marea": "pleamar 16:10"
+      },
+      {
+        "id": "bil",
+        "nombre": "Bilbao",
+        "marea": "bajamar 19:55"
+      },
+      {
+        "id": "gij",
+        "nombre": "Gijón",
+        "marea": "pleamar 15:40"
+      },
+      {
+        "id": "san",
+        "nombre": "Santander",
+        "marea": "bajamar 20:12"
+      },
+      {
+        "id": "ali",
+        "nombre": "Alicante",
+        "marea": "pleamar 16:33"
+      }
+    ],
+    "fade": 1
+  },
+  "requires": {
+    "intents": [
+      "set",
+      "module",
+      "emit",
+      "send"
+    ]
+  },
+  "etag": "home@8-iife",
+  "ttl": 300,
+  "doc": {
+    "root": {
+      "type": "column",
+      "id": "root",
+      "style": {
+        "flex": 1,
+        "backgroundColor": "#0B2239",
+        "padding": 24,
+        "gap": 14
+      },
+      "children": [
+        {
+          "type": "text",
+          "text": "SDUI en vivo",
+          "style": {
+            "color": "#FFFFFF",
+            "fontSize": 26,
+            "fontWeight": "bold"
+          }
+        },
+        {
+          "type": "row",
+          "id": "franja",
+          "style": {
+            "height": 6,
+            "backgroundColor": "#FFD166",
+            "opacity": {
+              "kind": "signal",
+              "signal": "fade"
+            }
+          }
+        },
+        {
+          "type": "text",
+          "text": {
+            "expr": {
+              "concat": [
+                "Servido por el gateway — count = ",
+                {
+                  "ref": "count"
+                }
+              ]
+            }
+          },
+          "style": {
+            "color": "#9FD4E8",
+            "fontSize": 15
+          }
+        },
+        {
+          "type": "button",
+          "props": {},
+          "style": {
+            "backgroundColor": "#1F6F8B",
+            "padding": 14
+          },
+          "events": {
+            "press": {
+              "do": [
+                {
+                  "set": "count",
+                  "value": {
+                    "add": [
+                      {
+                        "ref": "count"
+                      },
+                      1
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Incrementar (intent set)",
+              "style": {
+                "color": "#FFFFFF",
+                "fontSize": 16
+              }
+            }
+          ]
+        },
+        {
+          "type": "button",
+          "props": {},
+          "style": {
+            "backgroundColor": "#355C7D",
+            "padding": 14
+          },
+          "events": {
+            "press": {
+              "do": [
+                {
+                  "set": "showNote",
+                  "value": {
+                    "not": {
+                      "ref": "showNote"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Alternar nota (when)",
+              "style": {
+                "color": "#FFFFFF",
+                "fontSize": 16
+              }
+            }
+          ]
+        },
+        {
+          "when": {
+            "ref": "showNote"
+          },
+          "then": {
+            "type": "text",
+            "text": "Este bloque queda MONTADO y se oculta con display — conserva estado, coste cero al alternar.",
+            "style": {
+              "color": "#FFD166",
+              "fontSize": 14
+            }
+          }
+        },
+        {
+          "type": "button",
+          "props": {},
+          "style": {
+            "backgroundColor": "#3D5A80",
+            "padding": 14
+          },
+          "events": {
+            "press": {
+              "do": [
+                {
+                  "module": "crypto.verify",
+                  "args": {
+                    "payload": {
+                      "lit": "elur-sdui-demo"
+                    },
+                    "sig": {
+                      "lit": "ys0zf6zyBJN89EmYjOiEPOxZ-D46bQ2tFBBDfwNpQBjv3lag-lS1JE1L2VXbd2Q7qlVCz0TbGAx1rJQ1Lg5PDw"
+                    },
+                    "key": {
+                      "lit": "U-PQYRHbrR7y6ouUpi03uRZTIssOv4vpGiLIOorFAO8"
+                    }
+                  }
+                },
+                {
+                  "set": "verified",
+                  "value": {
+                    "get": [
+                      {
+                        "ref": "result"
+                      },
+                      "ok"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Verificar firma on-device (intent module)",
+              "style": {
+                "color": "#FFFFFF",
+                "fontSize": 16
+              }
+            }
+          ]
+        },
+        {
+          "when": {
+            "ref": "verified"
+          },
+          "then": {
+            "type": "text",
+            "text": "crypto.verify → ok:true — módulo host real por el contrato de módulos.",
+            "style": {
+              "color": "#8DF0A6",
+              "fontSize": 14
+            }
+          }
+        },
+        {
+          "type": "button",
+          "props": {},
+          "style": {
+            "backgroundColor": "#5C4A72",
+            "padding": 14
+          },
+          "events": {
+            "press": {
+              "do": [
+                {
+                  "emit": "bump"
+                }
+              ]
+            }
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Acción local (intent emit)",
+              "style": {
+                "color": "#FFFFFF",
+                "fontSize": 16
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": {
+            "expr": {
+              "concat": [
+                "Acciones locales: ",
+                {
+                  "ref": "bumps"
+                }
+              ]
+            }
+          },
+          "style": {
+            "color": "#B8A9C9",
+            "fontSize": 14
+          }
+        },
+        {
+          "type": "button",
+          "props": {},
+          "style": {
+            "backgroundColor": "#1F6F8B",
+            "padding": 12
+          },
+          "events": {
+            "press": {
+              "do": [
+                {
+                  "set": "puertos",
+                  "value": {
+                    "lit": [
+                      {
+                        "id": "cor",
+                        "nombre": "A Coruña",
+                        "marea": "bajamar 20:05"
+                      },
+                      {
+                        "id": "vgo",
+                        "nombre": "Vigo",
+                        "marea": "bajamar 20:31"
+                      },
+                      {
+                        "id": "fer",
+                        "nombre": "Ferrol",
+                        "marea": "pleamar 14:47"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Marea cambia (list-update)",
+              "style": {
+                "color": "#FFFFFF",
+                "fontSize": 15
+              }
+            }
+          ]
+        },
+        {
+          "type": "button",
+          "props": {},
+          "style": {
+            "backgroundColor": "#2C7A5A",
+            "padding": 12
+          },
+          "events": {
+            "press": {
+              "do": [
+                {
+                  "set": "puertos",
+                  "value": {
+                    "lit": [
+                      {
+                        "id": "cor",
+                        "nombre": "A Coruña",
+                        "marea": "pleamar 14:32"
+                      },
+                      {
+                        "id": "vgo",
+                        "nombre": "Vigo",
+                        "marea": "pleamar 15:01"
+                      },
+                      {
+                        "id": "fer",
+                        "nombre": "Ferrol",
+                        "marea": "pleamar 14:47"
+                      },
+                      {
+                        "id": "cad",
+                        "nombre": "Cádiz",
+                        "marea": "pleamar 16:10"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "+1 puerto (list-splice)",
+              "style": {
+                "color": "#FFFFFF",
+                "fontSize": 15
+              }
+            }
+          ]
+        },
+        {
+          "type": "button",
+          "props": {},
+          "style": {
+            "backgroundColor": "#7A4E2C",
+            "padding": 12
+          },
+          "events": {
+            "press": {
+              "do": [
+                {
+                  "send": {
+                    "machine": "flujo",
+                    "event": "avanzar"
+                  }
+                }
+              ]
+            }
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Avanzar flujo (statechart)",
+              "style": {
+                "color": "#FFFFFF",
+                "fontSize": 15
+              }
+            }
+          ]
+        },
+        {
+          "switch": {
+            "ref": "flujo"
+          },
+          "cases": {
+            "observando": {
+              "type": "text",
+              "text": "Flujo: observando",
+              "style": {
+                "color": "#9FD4E8",
+                "fontSize": 14
+              }
+            },
+            "midiendo": {
+              "type": "text",
+              "text": "Flujo: midiendo…",
+              "style": {
+                "color": "#FFD166",
+                "fontSize": 14
+              }
+            },
+            "publicado": {
+              "type": "text",
+              "text": "Flujo: publicado (do encadenado → bumps+1)",
+              "style": {
+                "color": "#8DF0A6",
+                "fontSize": 14
+              }
+            }
+          }
+        },
+        {
+          "type": "list",
+          "id": "lista-puertos",
+          "style": {
+            "height": 180
+          },
+          "list": {
+            "items": {
+              "expr": {
+                "ref": "puertos"
+              }
+            },
+            "fields": [
+              "id",
+              "nombre",
+              "marea"
+            ],
+            "renderItem": {
+              "type": "row",
+              "style": {
+                "padding": 10,
+                "gap": 8
+              },
+              "children": [
+                {
+                  "type": "text",
+                  "text": {
+                    "expr": {
+                      "ref": "nombre"
+                    }
+                  },
+                  "style": {
+                    "color": "#FFFFFF",
+                    "fontSize": 16
+                  }
+                },
+                {
+                  "type": "text",
+                  "text": {
+                    "expr": {
+                      "ref": "marea"
+                    }
+                  },
+                  "style": {
+                    "color": "#9FBFD0",
+                    "fontSize": 13
+                  }
+                }
+              ]
+            },
+            "scrollFx": {
+              "worklet": "fadeOnScroll"
+            }
+          }
+        }
+      ]
+    },
+    "machines": {
+      "flujo": {
+        "initial": "observando",
+        "states": {
+          "observando": {
+            "on": {
+              "avanzar": "midiendo"
+            }
+          },
+          "midiendo": {
+            "on": {
+              "avanzar": {
+                "target": "publicado",
+                "do": [
+                  {
+                    "set": "bumps",
+                    "value": {
+                      "add": [
+                        {
+                          "ref": "bumps"
+                        },
+                        1
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "publicado": {
+            "on": {
+              "avanzar": "observando"
+            }
+          }
+        }
+      }
+    },
+    "worklets": {
+      "fadeOnScroll": {
+        "src": "(function(){ var i = 0; while (true) { i++ } })()",
+        "capture": {
+          "fade": "fade"
+        }
+      }
+    },
+    "transitions": {
+      "slide": {
+        "duration": 280,
+        "easing": "ease-out",
+        "incoming": {
+          "from": {
+            "x": "100%"
+          },
+          "to": {
+            "x": 0
+          }
+        },
+        "outgoing": {
+          "from": {
+            "x": 0
+          },
+          "to": {
+            "x": "-30%"
+          }
+        }
+      }
+    }
+  },
+  "seq": 8,
+  "notAfter": 1799872319779
+}

@@ -23,9 +23,13 @@ import type { SduiEnvelope } from "./envelope";
 /** Firma del envelope — campos base64url (consistencia JWK). */
 export type SduiSig = {
     alg: "ed25519";
-    /** Clave pública esperada (JWK `x`, base64url) — permite keyring
-     *  por kid en el futuro sin cambiar el formato. */
+    /** Clave pública esperada (JWK `x`, base64url). */
     key: string;
+    /** ADR-0185 §seguridad — id de clave para rotación: el cliente la
+     *  resuelve contra su keyring (`trustedSigners[kid]`) y exige que
+     *  coincida con `key`; un kid revocado ausente del keyring falla
+     *  cerrado aunque la firma verifique. */
+    kid?: string;
     /** Firma sobre canonicalJson(envelope − sig). */
     sig: string;
 };
@@ -93,12 +97,43 @@ export function checkSigShape(
     return diags;
 }
 
+/** Chequeo de confianza del firmante (ADR-0185): la verificación
+ *  criptográfica prueba integridad, no autorización — `trustedSigners`
+ *  es la política del CLIENTE (nunca del wire): un envelope que firma
+ *  con una clave fuera del conjunto se rechaza con
+ *  `sdui.sig.untrusted`. Forma `Record<kid, pubkey>`: `sig.kid`
+ *  presente debe resolver a la misma `key` (rotación con pin); como
+ *  array, `key` debe pertenecer a la lista. */
+export function checkTrustedSigner(
+    sig: SduiSig,
+    trusted: Record<string, string> | string[],
+): Diagnostic[] {
+    if (Array.isArray(trusted)) {
+        return trusted.includes(sig.key) ? []
+            : [diagnostic("sdui.sig.untrusted", "intent-auth", "error",
+                "clave firmante fuera del conjunto de confianza")];
+    }
+    if (sig.kid) {
+        const pinned = trusted[sig.kid];
+        if (pinned === sig.key) return [];
+        return [diagnostic("sdui.sig.untrusted", "intent-auth", "error",
+            pinned === undefined
+                ? `kid "${sig.kid}" no está en el keyring (revocada o ` +
+                `desconocida)`
+                : `kid "${sig.kid}" resuelve a otra clave — pin roto`)];
+    }
+    return Object.values(trusted).includes(sig.key) ? []
+        : [diagnostic("sdui.sig.untrusted", "intent-auth", "error",
+            "sin kid y clave no pineada en el keyring")];
+}
+
 /** Verificación criptográfica — async. Devuelve diagnósticos (vacío =
- *  firma válida). El llamador decide exigirla: un documento sin firma
- *  verificada no debe montarse si la política la exige. */
+ *  firma válida). `trusted` (opcional) aplica la política del cliente
+ *  tras verificar: firma válida con firmante no autorizado = rechazo. */
 export async function verifyEnvelopeSignature(
     env: SduiEnvelope,
     verify: VerifyFn,
+    trusted?: Record<string, string> | string[],
 ): Promise<{ ok: boolean; diagnostics: Diagnostic[] }> {
     const diags = checkSigShape(env, true);
     if (diags.length > 0) return { ok: false, diagnostics: diags };
@@ -113,5 +148,8 @@ export async function verifyEnvelopeSignature(
         diags.push(diagnostic("sdui.sig.invalid", "intent-auth", "error",
             "firma no verifica — documento alterado o clave distinta"));
     }
-    return { ok: valid, diagnostics: diags };
+    if (valid && trusted) {
+        diags.push(...checkTrustedSigner(sig, trusted));
+    }
+    return { ok: valid && diags.length === 0, diagnostics: diags };
 }

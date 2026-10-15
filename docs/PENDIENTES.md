@@ -584,17 +584,29 @@ sigue abierto:
     por widget desde el día 1 o se repite el bug del Material button.
     La divergencia real vive en la medida (Pango ≠ Paint Android ≠
     TextKit) — la cubre el harness `ElurTrace` + el presupuesto §9.2.
-  - *Fase 2 — empaquetado e integración* **(hecho AppImage,
-    2026-10-13)**: `cli/package-linux.mjs` produce
-    `dist/<app>.AppDir/` + `.AppImage` (27MB, appimagetool vía
-    `$ELUR_APPIMAGETOOL`/PATH) o tarball + `install.sh` sin él.
-    Empaqueta: 76 libs ldd (menos glibc), loaders gdk-pixbuf con
-    `loaders.cache` regenerado en runtime (~/.cache), 4 módulos gio
-    +deps, bundle + signals + fonts, `.desktop` validado + icono PNG.
-    Verificado: ventana real en X11 con runtime completo. Pendiente
-    residual (no bloquea el target): `.deb`/`.rpm`/Flatpak y módulos
-    nativos como `.so`/in-process (la misma superficie TCK de
-    23 checks es la conformidad).
+  - *Fase 2 — empaquetado e integración* **(hecho,
+    2026-10-15)**: `cli/package-linux.mjs --format
+    appimage|deb|rpm|flatpak|all` produce sobre el mismo AppDir
+    autocontenido (77 libs ldd menos glibc, loaders gdk-pixbuf con
+    `loaders.cache` regenerado en runtime, 4 módulos gio +deps, bundle
+    + signals + fonts, `.desktop` + icono + metainfo AppStream):
+    - AppImage/tarball + `install.sh` (ADR-0177, 2026-10-13 —
+      verificado en ventana real X11).
+    - `.deb` real vía `dpkg-deb --build --root-owner-group`:
+      `/opt/<name>/` + wrapper `usr/bin/<name>` + `.desktop`/icono/
+      metainfo + `postinst` (desktop-db + icon-cache). Verificado sin
+      root: `-I`/`-c` correctos y el `AppRun` extraído arranca el host
+      GTK4 con las libs empaquetadas (Xorg :0, Mint 22.3).
+    - `.rpm` — spec + tarball de staging generados; `rpmbuild`
+      ausente en el entorno → receta con su comando documentado
+      (`rpmbuild -ba --define "_sourcedir dist"`).
+    - Flatpak — `com.elur.<Title>.json` + metainfo generados;
+      `flatpak-builder` ausente → receta con su comando documentado.
+      El AppDir entra entero a `/app/<name>/` (AppRun exige su propio
+      dir; no se re-raíza a `/app/bin`).
+    - Pendiente residual (no bloquea el target): módulos nativos como
+      `.so`/in-process (la misma superficie TCK de 23 checks es la
+      conformidad).
 - [ ] **Spike iOS (tras Linux)**: una sola
   implementación nativa no valida la abstracción — las ops 18–23 son
   forma de RecyclerView, `stateStyle` sigue el orden de
@@ -960,6 +972,24 @@ sigue abierto:
   JSDoc; sin mapeo → `sdui.a2ui.{component,function}` (fail-loud, no
   silencio). On-device API 35: surface agente + press → a2ui.action
   `{"name":"confirmar","surface":"agente","cid":"a-42"}`.
+  **Modelo de seguridad (ADR-0185, 2026-10-15)** — los cuatro huecos
+  de la auditoría cerrados: la política vive en el cliente
+  (`SduiPolicy` — keyring `trustedSigners` por `kid`, `lastSeq`,
+  `nowMs`, `grants`), rechazo por defecto ante stripping/downgrade
+  (`mode:"static"` bajo política → rechazado); anti-replay firmado
+  (`seq` monótono + `notAfter`); mínimo privilegio por firmante
+  (`grants` por clase de intent + `httpTransport` allowlist); cuotas
+  de worklet — `SDUI_WORKLET_MAX_SRC` 8 KiB, **forma literal**
+  (`isWorkletSrcLiteral` — una IIFE ejecutaría en el materializador
+  sin presupuesto; medido on-device), globals ensombrecidos, y en el
+  contexto UI nativo interrupt-handler + heap 8 MiB + pila 256 KiB.
+  El presupuesto se mide en polls del intérprete (~10k saltos — la
+  primera medición los contó como ops y el tope real quedó en 4×10⁹,
+  ANR a los 5 s medido; corregido a `UIWK_POLLS_PER_CALL`/`_FN` y
+  verificado: `while(true)` → `InternalError: interrupted`, worklet
+  removido, app al ~3% CPU). Límites honestos: sin sandbox real
+  (prototipos expuestos); el runner JS main-thread no tiene cuota CPU;
+  keyring local sin CRL/OCSP.
 - [x] **Gate doc↔código** → ADR-0153 (2026-10-07): `cli/gen-doc-data.mjs`
   genera `docs/doc-data.json` desde el código (versiones de contrato
   importadas de `src/`, `WIRE_OPS`, capabilities, conteos, divergencias

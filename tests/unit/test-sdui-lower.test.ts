@@ -416,7 +416,10 @@ describe("sdui worklets como dato (ADR-0165/0182)", () => {
 
     it("src que no evalúa → sdui.worklet.src", () => {
         const d = fxDoc();
-        d.doc.worklets.drag.src = "42";
+        // ADR-0185: "42" ni siquiera es función literal → form; el
+        // diag src cubre el literal que el scanner admite y el parser
+        // del motor rechaza (params con caracteres no-JS como `][`).
+        d.doc.worklets.drag.src = "function(][){}";
         const diags = (() => {
             try {
                 return mountEnvelope(d as never, {}).diagnostics;

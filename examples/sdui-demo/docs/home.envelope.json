@@ -57,7 +57,7 @@
       "send"
     ]
   },
-  "etag": "home@6",
+  "etag": "home@9",
   "ttl": 300,
   "doc": {
     "root": {
@@ -548,7 +548,7 @@
     },
     "worklets": {
       "fadeOnScroll": {
-        "src": "function(y) { fade.value = y > 240 ? 0 : 1 - y / 240; }",
+        "src": "function(y) { fade.value = Math.max(0, Math.min(1, 1 - y / 400)); }",
         "capture": {
           "fade": "fade"
         }
@@ -577,9 +577,12 @@
       }
     }
   },
+  "seq": 9,
+  "notAfter": 1799872319779,
   "sig": {
     "alg": "ed25519",
     "key": "XrZB8lxtUTSwnPXmWKZuxu_s69CwjQztyu0SgiLy95Q",
-    "sig": "JOcQi8xRBMiABBjjY54euw0PSTNvL-JaNgWS0kYJ9UAQs7UIm7RCI8Ia_TLJbSrpJk2TvRfYHPyO4ITBv6qqBg"
+    "sig": "4kDNGmB2Wvyk4sdGBvwXRWZKP-UeTVbbw0LCGVBnxEjSGGhXvcjyHDdW0Fo9IpLATj-HD-Y3gAqs5kNf9dJPCw",
+    "kid": "demo"
   }
 }

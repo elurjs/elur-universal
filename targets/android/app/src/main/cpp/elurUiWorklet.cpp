@@ -65,6 +65,35 @@ static JNIEnv *env() {
 
 // ── Natives expuestos al prelude ────────────────────────────────────
 
+// ADR-0185 §cuotas — el contexto UI evalúa `src` firmado del wire:
+// presupuesto de interrupciones por llamada (bucle infinito → excepción,
+// no congela UI), techo de heap y de pila del runtime. La unidad es el
+// POLL del intérprete: quickjs-ng llama al handler cada
+// JS_INTERRUPT_COUNTER_INIT (10000) saltos hacia atrás — un bucle
+// `while(1)` consume un poll cada ~10k iteraciones. El contador lo
+// rearma __uiwkBudgetReset antes de cada llamada a fn de worklet —
+// cuota por worklet, no por frame: un worklet colgado muere él solo
+// vía excepción, no envenena el frame. Valor desarmado = UINT64_MAX:
+// el handler cuenta hacia atrás y nunca llega a 0 en código del host
+// (prelude eval, dispatch, glue) — solo el armado por worklet cuenta.
+static volatile uint64_t g_ops_budget = UINT64_MAX;
+// ~50M saltos para eval/glue de llamada JNI — compilar 8KB de src está
+// en miles, una IIFE maliciosa con bucle muere en ~0.3-0.5s.
+#define UIWK_POLLS_PER_CALL 5000u
+// ~3M saltos por fn de worklet de usuario — un worklet legítimo es
+// O(vistas); 200 polls ≈ ~20-50ms cortan un bucle infinito en tick.
+#define UIWK_POLLS_PER_FN 200u
+
+static int wk_interrupt_handler(JSContext *, void *) {
+  return --g_ops_budget == 0 ? 1 : 0;
+}
+
+static JSValue js_uiwk_budget_reset(JSContext *, JSValueConst, int,
+                                    JSValueConst *) {
+  g_ops_budget = UIWK_POLLS_PER_FN;
+  return JS_UNDEFINED;
+}
+
 static JSValue js_uiwk_get(JSContext *ctx, JSValueConst, int argc,
                            JSValueConst *argv) {
   if (argc < 1)
@@ -288,6 +317,7 @@ var __uiwkStepTiming = function(st, now, regions) {
   var flip = st.direction === "reverse" ||
     ((st.direction === "alternate" || st.direction === "alternate-reverse") && st.iter % 2 === 1);
   var p = st.direction === "alternate-reverse" ? 1 - raw : raw;
+  __uiwkBudgetReset();
   st.fn(st.ease(flip ? 1 - p : p), regions);
   if (!(raw < 1)) {
     if (st.iterations === -1 || st.iter + 1 < st.iterations) {
@@ -513,6 +543,7 @@ this.__uiwkTick = function(now) {
     if (e.kind === "scroll") {
       if (!e.dirty) continue;
       e.dirty = false;
+      __uiwkBudgetReset();
       try { e.fn(__uiwkGet(e.scroll) || 0, e.regions); }
       catch (es) { can.push(__uiwkFinals(__uiwkRemove(i))); }
       continue;
@@ -522,6 +553,7 @@ this.__uiwkTick = function(now) {
         e.dirty = false;
         var dp = __uiwkGet(e.dp) || 0;
         try {
+          __uiwkBudgetReset();
           e.fn(__uiwkGet(e.dx) || 0, __uiwkGet(e.dy) || 0, dp,
                __uiwkGet(e.vx) || 0, __uiwkGet(e.vy) || 0, e.regions);
         }
@@ -633,6 +665,7 @@ this.__uiwkBindEval = function(listId, pos) {
   for (var i = __uiwkOrder.length - 1; i >= 0; i--) {
     var e = __uiwkActive[__uiwkOrder[i]];
     if (e && e.kind === "bind" && e.list === listId) {
+      __uiwkBudgetReset();
       try { e.fn(pos, __uiwkRow, e.regions); }
       catch (err) { can.push(__uiwkFinals(__uiwkRemove(i))); }
     }
@@ -694,6 +727,9 @@ static void ensure_ctx(JNIEnv *e) {
     return;
   g_ui_thread = pthread_self();
   g_rt = JS_NewRuntime();
+  JS_SetMemoryLimit(g_rt, 8 * 1024 * 1024);
+  JS_SetMaxStackSize(g_rt, 256 * 1024);
+  JS_SetInterruptHandler(g_rt, wk_interrupt_handler, nullptr);
   g_ctx = JS_NewContext(g_rt);
   JS_SetContextOpaque(g_ctx, nullptr);
   JSValue global = JS_GetGlobalObject(g_ctx);
@@ -720,6 +756,9 @@ static void ensure_ctx(JNIEnv *e) {
   JS_SetPropertyStr(
       g_ctx, global, "__uiwkCesmVersion",
       JS_NewCFunction(g_ctx, js_uiwk_cesm_version, "__uiwkCesmVersion", 1));
+  JS_SetPropertyStr(
+      g_ctx, global, "__uiwkBudgetReset",
+      JS_NewCFunction(g_ctx, js_uiwk_budget_reset, "__uiwkBudgetReset", 0));
   JS_FreeValue(g_ctx, global);
 
   jclass local = e->FindClass("com/elur/universal/ElurUiWorklet");
@@ -747,6 +786,7 @@ static bool on_ui_thread() {
 }
 
 static JSValue call_prelude(const char *fn, int argc, JSValueConst *argv) {
+  g_ops_budget = UIWK_POLLS_PER_CALL; // cuota CPU por llamada (ADR-0185)
   JSValue global = JS_GetGlobalObject(g_ctx);
   JSValue f = JS_GetPropertyStr(g_ctx, global, fn);
   JSValue r = JS_IsFunction(g_ctx, f) ? JS_Call(g_ctx, f, global, argc, argv)

@@ -3,7 +3,7 @@
 
 export { SDUI_VERSION, mountEnvelope, validateEnvelope } from "./envelope";
 export type {
-    MountedSdui, SduiEnvelope, SduiError, ValidateOpts,
+    MountedSdui, SduiEnvelope, SduiError, SignerGrants, ValidateOpts,
 } from "./envelope";
 export { checkIntentManifest, checkSpecValue, manifestFromDefs } from "./manifest";
 export type { SduiManifest } from "./manifest";
@@ -18,7 +18,8 @@ export {
 } from "./oracle";
 export type { OracleInput, OracleNode, OracleRect } from "./oracle";
 export {
-    canonicalJson, checkSigShape, sigPayload, verifyEnvelopeSignature,
+    canonicalJson, checkSigShape, checkTrustedSigner, sigPayload,
+    verifyEnvelopeSignature,
 } from "./sign";
 export type { SduiSig, VerifyFn } from "./sign";
 export {
@@ -34,7 +35,7 @@ export {
     envelopeFresh, fetchAndMaterialize, fetchServed, materializeServed,
     SduiClientError,
 } from "./client";
-export type { ServedResult, SduiTransport } from "./client";
+export type { ServedResult, SduiPolicy, SduiTransport } from "./client";
 export {
     HTTP_MAX_BODY, HTTP_MODULE, HTTP_TIMEOUT_MS, httpModuleDef,
     httpTransport,
@@ -46,7 +47,9 @@ export { diagnostic, hasErrors } from "./diagnostics";
 export type {
     Diagnostic, DiagnosticClass, DiagnosticSeverity,
 } from "./diagnostics";
-export { materializeWorklets } from "./worklets";
+export {
+    isWorkletSrcLiteral, materializeWorklets, SDUI_WORKLET_MAX_SRC,
+} from "./worklets";
 export type { SduiWorkletSpec } from "./worklets";
 export { materializeMachines, validateMachines } from "./machines";
 export type { MachineInstance, SduiMachine, SduiTransition } from "./machines";
