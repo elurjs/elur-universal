@@ -189,6 +189,38 @@ function walkRich(
             }
         }
     }
+    const list = node.list;
+    if (list !== null && typeof list === "object") {
+        const li = list as {
+            items?: unknown; fields?: unknown; renderItem?: unknown;
+        };
+        if (li.items !== null && typeof li.items === "object" &&
+            "expr" in li.items) {
+            checkExpr((li.items as { expr: Expr }).expr, "list.items");
+        }
+        if (li.fields !== undefined &&
+            !(Array.isArray(li.fields) &&
+                li.fields.every((f) => typeof f === "string"))) {
+            diags.push(diagnostic("sdui.list.fields", "schema", "error",
+                "`list.fields` exige array de strings", { nodeId }));
+        }
+        const fields = new Set<string>(
+            Array.isArray(li.fields)
+                ? (li.fields as unknown[]).filter(
+                    (f): f is string => typeof f === "string")
+                : []);
+        if (li.renderItem !== null && typeof li.renderItem === "object") {
+            // Las refs del template resuelven contra los campos
+            // declarados — sin `fields`, un {ref} de fila cae en
+            // sdui.ref.undeclared (declararlos es la forma honesta).
+            walkRich(li.renderItem as RichNode, `${path}/row`, diags,
+                new Set([...declared, ...fields]), opts);
+        } else if (typeof li.renderItem !== "string") {
+            diags.push(diagnostic("sdui.list.renderItem", "schema",
+                "error", "list sin `renderItem` — template o id de " +
+            "factory requerido", { nodeId }));
+        }
+    }
     if (node.fallback !== undefined) {
         walkRich(node.fallback, `${path}/fallback`, diags, declared, opts);
     }
@@ -274,6 +306,9 @@ export function hasDoBlocks(n: unknown): boolean {
         if (hasDoBlocks(c)) return true;
     }
     if (node.default && hasDoBlocks(node.default)) return true;
+    const rt = (node.list as { renderItem?: unknown } | undefined)
+        ?.renderItem;
+    if (rt && typeof rt === "object" && hasDoBlocks(rt)) return true;
     return (node.children ?? []).some(hasDoBlocks);
 }
 

@@ -300,10 +300,17 @@ con texto da nombre, no falso positivo), `sdui.a11y.legibility`
 
 ### Fuera de alcance (explícito)
 
-`each` (cubierto por `list.renderItem` + `FieldRef`, ADR-0138),
-statecharts, firma del envelope, servidor gateway, servidor MCP.
-`Binding.kind:"expression"` **rechazado**: el lowering emite
-`kind:"computed"` ya existente; el AST no entra al IR.
+`each` **decidido**: el mecanismo de listas del dialecto es
+`list.{items,fields,renderItem}` — plantilla de fila serializable que
+baja recursiva con contexto de campos (`{expr:{ref:"campo"}}` →
+binding `signal:"campo"` contra `fields` del item; `when`/`switch` en
+fila → `sdui.template.wrapper`; factory string se preserva). No hay
+directiva de iteración en el wire — el iterable es la signal + los
+ops `list-*` del contrato (ADR-0138). Verificado on-device:
+`list-update`/`list-splice` vivos por intents `set`.
+Quedan diferidos solo los statecharts y el adaptador A2UI (§P3b+ —
+con consumidor). `Binding.kind:"expression"` **rechazado**: el
+lowering emite `kind:"computed"` ya existente; el AST no entra al IR.
 
 ## Alternativas descartadas
 

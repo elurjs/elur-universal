@@ -4,7 +4,24 @@
     "count": 0,
     "showNote": false,
     "verified": false,
-    "bumps": 0
+    "bumps": 0,
+    "puertos": [
+      {
+        "id": "cor",
+        "nombre": "A Coruña",
+        "marea": "pleamar 14:32"
+      },
+      {
+        "id": "vgo",
+        "nombre": "Vigo",
+        "marea": "pleamar 15:01"
+      },
+      {
+        "id": "fer",
+        "nombre": "Ferrol",
+        "marea": "pleamar 14:47"
+      }
+    ]
   },
   "requires": {
     "intents": [
@@ -235,6 +252,155 @@
             "color": "#B8A9C9",
             "fontSize": 14
           }
+        },
+        {
+          "type": "button",
+          "props": {},
+          "style": {
+            "backgroundColor": "#1F6F8B",
+            "padding": 12
+          },
+          "events": {
+            "press": {
+              "do": [
+                {
+                  "set": "puertos",
+                  "value": {
+                    "lit": [
+                      {
+                        "id": "cor",
+                        "nombre": "A Coruña",
+                        "marea": "bajamar 20:05"
+                      },
+                      {
+                        "id": "vgo",
+                        "nombre": "Vigo",
+                        "marea": "bajamar 20:31"
+                      },
+                      {
+                        "id": "fer",
+                        "nombre": "Ferrol",
+                        "marea": "pleamar 14:47"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Marea cambia (list-update)",
+              "style": {
+                "color": "#FFFFFF",
+                "fontSize": 15
+              }
+            }
+          ]
+        },
+        {
+          "type": "button",
+          "props": {},
+          "style": {
+            "backgroundColor": "#2C7A5A",
+            "padding": 12
+          },
+          "events": {
+            "press": {
+              "do": [
+                {
+                  "set": "puertos",
+                  "value": {
+                    "lit": [
+                      {
+                        "id": "cor",
+                        "nombre": "A Coruña",
+                        "marea": "pleamar 14:32"
+                      },
+                      {
+                        "id": "vgo",
+                        "nombre": "Vigo",
+                        "marea": "pleamar 15:01"
+                      },
+                      {
+                        "id": "fer",
+                        "nombre": "Ferrol",
+                        "marea": "pleamar 14:47"
+                      },
+                      {
+                        "id": "cad",
+                        "nombre": "Cádiz",
+                        "marea": "pleamar 16:10"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "+1 puerto (list-splice)",
+              "style": {
+                "color": "#FFFFFF",
+                "fontSize": 15
+              }
+            }
+          ]
+        },
+        {
+          "type": "list",
+          "id": "lista-puertos",
+          "style": {
+            "height": 180
+          },
+          "list": {
+            "items": {
+              "expr": {
+                "ref": "puertos"
+              }
+            },
+            "fields": [
+              "id",
+              "nombre",
+              "marea"
+            ],
+            "renderItem": {
+              "type": "row",
+              "style": {
+                "padding": 10,
+                "gap": 8
+              },
+              "children": [
+                {
+                  "type": "text",
+                  "text": {
+                    "expr": {
+                      "ref": "nombre"
+                    }
+                  },
+                  "style": {
+                    "color": "#FFFFFF",
+                    "fontSize": 16
+                  }
+                },
+                {
+                  "type": "text",
+                  "text": {
+                    "expr": {
+                      "ref": "marea"
+                    }
+                  },
+                  "style": {
+                    "color": "#9FBFD0",
+                    "fontSize": 13
+                  }
+                }
+              ]
+            }
+          }
         }
       ]
     }
@@ -242,6 +408,6 @@
   "sig": {
     "alg": "ed25519",
     "key": "XrZB8lxtUTSwnPXmWKZuxu_s69CwjQztyu0SgiLy95Q",
-    "sig": "VEZIpeSWYDIWR-pHQ1Mg_XthI8kJDX8qBoyg_oCrV8-z2zZ4ZdfPNnW9sHJHew-5hdaBtBUEA9JmdKDKFrnQAQ"
+    "sig": "YdxDlpRlBxmc5FLCZLUanplm8YzseFr_nVwJTGE8N_o7Yeg5ExgzWHtv7kUNovqoc-XE2C2ZgI8jOT9ZLQXWCQ"
   }
 }

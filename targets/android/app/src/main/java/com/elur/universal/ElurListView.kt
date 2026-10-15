@@ -717,8 +717,13 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             }
             // Altura contractual de la fila en el nodo raíz del árbol —
             // los hijos miden contra ella (el LP del RecyclerView la
-            // repite en px para el itemView).
-            ElurRowYoga.style(tree, rowPseudoId(seq, t), "height", rowHeightLogical)
+            // repite en px para el itemView). Solo si el contrato virtual
+            // la fija: rowHeight=0 (lista no virtual) debe dejar la
+            // altura Undefined — un height:0 explícito colapsa a las
+            // hijas por alignItems:stretch y la fila queda vacía.
+            if (rowHeightLogical > 0f) {
+                ElurRowYoga.style(tree, rowPseudoId(seq, t), "height", rowHeightLogical)
+            }
             // U17: los ImageViews del holder se registran — si la lista
             // muere (deleteNode del nodo lista), el renderer purga sus
             // waiters de imagen por identidad de vista.

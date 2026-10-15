@@ -31,8 +31,10 @@ también el documento afectado en el mismo commit.
   GPU). Detalle: §5.
 - [ ] **macOS / ChromeOS desktop** — declarados pendientes en
   ADR-0180 (tras Windows).
-- [ ] **Tensión SDUI ↔ rechazo estricto** (§7.5) — decisión de
-  contrato abierta. Detalle: §11.
+- [x] **Tensión SDUI ↔ rechazo estricto** (§7.5) — resuelta por la
+  política implementada (ADR-0182): el cliente conserva rechazo
+  estricto fail-closed; la compatibilidad se negocia en el gateway
+  por `SduiProfile` (live/static/downlevel/4xx). Detalle: §11.
 
 ### Bloqueado por el autor (gobernanza, no técnico)
 
@@ -790,17 +792,23 @@ sigue abierto:
   del host de una app con navegación+i18n+kv; la cifra cambiará cuando
   una app escriba su primer módulo nativo custom (ese es el uso
   documentado, no una afirmación universal).
-- [ ] **Tensión SDUI ↔ rechazo estricto de contratos**: §7.5 rechaza
+- [x] **Tensión SDUI ↔ rechazo estricto de contratos**: §7.5 rechaza
   cualquier mismatch — correcto para bundles dentro del APK, pero la
   Capa 8 (servidor emitiendo IR a clientes de distintas versiones)
-  necesita evolución aditiva + negociación por capabilities. Decisión:
-  política documentada o degradar SDUI/A2UI de "posicionamiento" a
-  "idea". Nota: definir el protocolo sin consumidor contradice la
-  propia regla de congelar especulación — registrar como riesgo, no
-  diseñar aún. Estado del análisis (qué ya está preparado en el
-  diseño y el espacio de opciones, visión agente-compilador
-  ajustada): `SDUI.md` en la raíz del workspace — interno, fuera del
-  repo como `v5-src/`. **Núcleo implementado (ADR-0182, 2026-10-14)**:
+  necesita evolución aditiva + negociación por capabilities.
+  **Política adoptada (ADR-0182, ejecutable)**: el cliente conserva
+  el rechazo estricto íntegro y fail-closed — envelope malformado,
+  firma inválida/ausente con `requireSig`, `sdui`/IR sin soporte →
+  rechazo, nunca degradación silenciosa en dispositivo. La
+  compatibilidad se resuelve **en el servidor**: `POST /serve
+  {doc,profile}` negocia por `SduiProfile` ({platform, ir, sdui?,
+  manifest}) → `live` (perfil vigente) | `static` + downlevel por
+  escalones (`ir` menor) | 409 negociación | 400 política. Nunca
+  evolución por postura del cliente. Estado del análisis (qué ya está
+  preparado en el diseño y el espacio de opciones, visión
+  agente-compilador ajustada): `SDUI.md` en la raíz del workspace —
+  interno, fuera del repo como `v5-src/`. **Núcleo implementado
+  (ADR-0182, 2026-10-14)**:
   envelope `SDUI_VERSION` 1, expression-AST total, `when`/`switch` →
   display por computed, intents `module`/`set`/`emit`/`nav`, lowering
   DOM-free compartido + `elur sdui catalog/validate/lower`.
@@ -855,8 +863,12 @@ sigue abierto:
   certificada**: **4/4 QuickJS + 4/4 Hermes** (emulador API 35):
   negotiate→sentinel capability, ambient→misma entrada,
   moduleVerifier→null, `verifyEnvelopeViaModule`→`sdui.sig.unavailable`.
-  La vía `net.i2p.crypto:eddsa` queda documentada para API<33 o
-  Conscrypt sin EdDSA, cuando haya consumidor.
+  **Fallback eddsa implementado (2026-10-15)**: `net.i2p.crypto:eddsa`
+  registrado tras los providers del sistema (`EdDSA`/`NONEwithEdDSA`,
+  probe real de la ruta completa) — cubre API<33 y Conscrypt sin
+  EdDSA; el emulador API 35 verifica firmas reales por esta vía y el
+  fail-closed con envelope alterado → `sdui.sig.invalid` (doc de
+  error montado, nunca el rechazado).
   **Downlevelers (mismo ADR)**: `downlevelDocument` baja el IR por
   escalones `STEPS[to]` — 10→9 hornéa herencia tipográfica + shorthand
   `flex` (ADR-0127, fuente única `src/style/textInherit.ts`); binding
@@ -874,12 +886,43 @@ sigue abierto:
   `sdui render|inspect|trace|parity` + **`mcp`** — servidor MCP stdio
   (JSON-RPC 2.0, protocolo 2024-11-05, sin deps) con tools
   `sdui_catalog|validate|lower|render|inspect`. **Gateway como
-  proceso**: `sdui gateway --port` — `POST /serve {envelope,profile}`
-  sobre la función pura (verificado: `ir=9` → `mode:static` con
-  `irVersion:9` por la ruta HTTP real; sin perfil → 400). Paridad
-  real dispositivo sigue en `visual-parity.mjs`. Pendiente:
-  cobertura crypto API<33 (eddsa, con consumidor), statecharts/A2UI
-  (con consumidor, §P3b+).
+  proceso**: `sdui gateway --port` — `POST /serve {doc|envelope,
+  profile}` sobre la función pura; con `--dir` el servidor posee el
+  documento (verificado: `ir=9` → `mode:static` con `irVersion:9` por
+  la ruta HTTP real; sin perfil → 400). **Consumidor de referencia
+  (mismo ADR, 2026-10-15)**: `examples/sdui-demo` — embedded host →
+  negotiate `http`+`crypto` → `profileFromRuntime(versions())` →
+  POST al gateway → `verifyEnvelopeViaModule` → `mountEnvelope` →
+  reconciler nativo; error → documento de error visible. Certificado
+  on-device en QuickJS y Hermes (emulador API 35): servido `live`,
+  intents `set`/`when`/`module`/`emit` ejercitados, firma verificada
+  por eddsa, tamper → `sdui.sig.invalid`. **Fix de host que destapó**:
+  el mirror Yoga (`elurYoga.cpp`) trataba el primer nodo como `g_root`
+  y `insert-child(parentId:0)` era no-op — el swap de documento dejaba
+  la raíz nueva fuera del árbol de layout. Ahora `parentId:0` es un
+  container persistente (multi-root real) y `ElurRenderer` lo resuelve
+  al container Kotlin; `prev.destroy()` destruye el árbol anterior
+  postorder. Módulo `http` host nuevo (`src/sdui/httpModule.ts` +
+  `ElurHttpModule.kt`, async por `callCommand`). **Listas en el
+  dialecto** (misma fecha): `list.{items,fields,renderItem}` en la
+  dialecto rico — `renderItem` baja recursivo con contexto de campos de
+  fila (`{expr:{ref:"campo"}}` → binding `signal:"campo"` contra
+  `fields` del item, nunca refs del envelope); `when`/`switch` dentro
+  de fila → `sdui.template.wrapper` (cómputo por fila no serializable —
+  usar campo `visible` del registro); factory `"f<N>"` se conserva para
+  lookup runtime. `each` queda descartado: este es el mecanismo
+  serializable del contrato (ADR-0138). Verificado on-device (API 35):
+  `set-list-template`/`set-list-items` → RecyclerView nativo, filas
+  Yoga por holder con texto literal y binds de campo; intent `set`
+  sobre la signal → `list-update` (rebind parcial por campo) y
+  `list-splice` (alta en vivo). **Segundo fix de host destapado**: la
+  altura de fila siempre se escribía al nodo raíz del árbol de fila —
+  con `rowHeight=0` (lista no virtual, nunca ejercitada antes) el
+  height:0 explícito colapsaba a las hijas por `alignItems:stretch`
+  (filas presentes, contenido 0×h). Ahora solo se fija con
+  `rowHeightLogical>0` (ElurListView.kt). Paridad real
+  dispositivo sigue en `visual-parity.mjs`. Pendiente:
+  statecharts/A2UI (con consumidor, §P3b+).
 - [x] **Gate doc↔código** → ADR-0153 (2026-10-07): `cli/gen-doc-data.mjs`
   genera `docs/doc-data.json` desde el código (versiones de contrato
   importadas de `src/`, `WIRE_OPS`, capabilities, conteos, divergencias

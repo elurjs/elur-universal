@@ -79,6 +79,87 @@ flush().then(function () {
     catch (e) { threw = true; }
     assert(threw, "sdui mismatch → throw antes del reconciler");
 
+    // Lista rica → set-list-template/set-list-items (campos → bindings
+    // signal por nombre de campo; la plantilla baja recursiva).
+    var envList = {
+        sdui: SDUI_VERSION,
+        signals: {
+            puertos: [
+                { id: "cor", nombre: "A Coruña" },
+                { id: "vgo", nombre: "Vigo" },
+            ]
+        },
+        doc: {
+            root: {
+                type: "list",
+                style: { height: 100 },
+                list: {
+                    items: { expr: { ref: "puertos" } },
+                    fields: ["id", "nombre"],
+                    renderItem: {
+                        type: "row", children: [
+                            { type: "text", text: { expr: { ref: "nombre" } } },
+                        ]
+                    },
+                },
+            }
+        },
+    };
+    var mv = validateEnvelope(envList);
+    assert(mv.ok === true, "envelope lista válido (diags=" +
+        JSON.stringify(mv.diagnostics) + ")");
+    var mm = mountEnvelope(envList, {});
+    var lops = [];
+    createReconciler({
+        ir: mm.document,
+        signals: mm.signals,
+        emit: function (op) { lops.push(op); },
+        nativeList: true,
+    });
+    var tpl = lops.filter(function (o) { return o.op === "set-list-template"; });
+    var it = lops.filter(function (o) { return o.op === "set-list-items"; });
+    assert(tpl.length === 1, "set-list-template emitido (" + lops.map(function (o) { return o.op; }).join(",") + ")");
+    assert(it.length === 1 && it[0].items.length === 2, "set-list-items 2 items");
+    if (tpl.length === 1) {
+        var rt = tpl[0].template;
+        assert(rt && rt.type === "row" && rt.children.length === 1,
+            "template row con 1 hijo");
+        var tb = rt && rt.children[0] && rt.children[0].text;
+        assert(tb && tb.binding && tb.binding.signal === "nombre",
+            "campo nombre → binding signal (tiene " + JSON.stringify(tb) + ")");
+    }
+    // ref de campo en el template NO es ref de envelope — el mount no
+    // puede quejarse de `nombre` como señal no declarada.
+    var bad = {
+        sdui: SDUI_VERSION,
+        signals: { items: [] },
+        doc: {
+            root: {
+                type: "list",
+                list: {
+                    items: { expr: { ref: "items" } },
+                    fields: ["x"],
+                    renderItem: {
+                        type: "row", children: [
+                            { type: "text", text: { expr: { ref: "x" } } },
+                            { when: { ref: "x" }, then: { type: "text", text: "no" } },
+                        ]
+                    },
+                },
+            }
+        },
+    };
+    var bv = validateEnvelope(bad);
+    assert(bv.ok === true, "refs de campo no son refs de envelope");
+    var mErr = null;
+    try { mountEnvelope(bad, {}); }
+    catch (e) { mErr = e; }
+    var md = (mErr && mErr.diagnostics) || [];
+    assert(mErr !== null && md.some(function (d) {
+        return d.rule === "sdui.template.wrapper";
+    }), "when dentro de fila → SduiError sdui.template.wrapper (tiene " +
+    JSON.stringify(md.map(function (d) { return d.rule; })) + ")");
+
     console.log("PARITY-END sdui-lower passed=" + passed + " failed=" + failed);
     if (failed > 0) { throw new Error("parity failed"); }
 });

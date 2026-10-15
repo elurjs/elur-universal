@@ -10,7 +10,7 @@ import {
     type IRNode, type IRNodeType,
 } from "../ir/schema";
 import { diagnostic, type Diagnostic } from "./diagnostics";
-import { evalExpr, type Expr } from "./expr";
+import { collectRefs, evalExpr, type Expr } from "./expr";
 import { runIntents, type Intent, type IntentContext } from "./intents";
 
 /** Valor con slot de expresión — `{expr}` baja a `kind:"signal"` (la
@@ -35,7 +35,21 @@ export type RichNode = {
     text?: string | RichValue;
     children?: RichNode[];
     events?: Record<string, RichEvent | EventBinding>;
-    list?: IRNode["list"];
+    /** ADR-0182 §each — lista data-bound sobre el IR nativo. El dialecto
+     *  extiende la forma IR con `fields` (declaración de campos de fila
+     *  para validación) y acepta `{expr:{ref}}` en `items`. El template
+     *  `renderItem` se baja en modo fila: `{expr:{ref:"campo"}}` →
+     *  binding `signal` directo (el host rebinding por campo lo exige,
+     *  U06); cualquier expr compuesta, `when`/`switch` o `do` con refs
+     *  de campo sería código por fila → diagnóstico, nunca silencio.
+     *  `keyFn` ausente/"" → extractor por defecto (`item.id ?? item.key`).
+     *  `renderItem` string = id de factory del cliente (registry del
+     *  composition root — pasa tal cual, igual que `{handler}`). */
+    list?: Omit<NonNullable<IRNode["list"]>, "items" | "keyFn"> & {
+        items?: Binding | { expr: Expr };
+        keyFn?: string;
+        fields?: string[];
+    };
     [k: string]: unknown;
 };
 
@@ -68,7 +82,7 @@ const isExprSlot = (v: unknown): v is { expr: Expr } =>
 
 // Campos estructurales del IR que pasan tal cual (no llevan expr).
 const PASSTHROUGH = [
-    "list", "renderPolicy", "shellKind", "shellId", "activeTab",
+    "renderPolicy", "shellKind", "shellId", "activeTab",
     "module", "view",
 ] as const;
 
@@ -118,15 +132,112 @@ export function lowerDocument(
         };
     }
 
-    function lowerValue(v: RichValue): unknown {
+    /** Referencia desnuda `{ref}` — la única forma expr permitida dentro
+     *  de un template de fila: el host rebinding por campo exige que el
+     *  binding sea una signal con nombre, no una derivada (U06). */
+    const bareRef = (e: Expr): string | null => {
+        if (e !== null && typeof e === "object" && "ref" in e &&
+            typeof (e as { ref: unknown }).ref === "string") {
+            return (e as { ref: string }).ref;
+        }
+        return null;
+    };
+
+    function lowerValue(v: RichValue, rowFields?: Set<string>): unknown {
         if (isExprSlot(v)) {
+            if (rowFields !== undefined) {
+                const f = bareRef(v.expr);
+                if (f === null) {
+                    diags.push(diagnostic("sdui.template.expr", "schema",
+                        "error",
+                        "expr compuesta en template de fila — solo " +
+                        "`{expr:{ref:'campo'}}` (el host re-liga por " +
+                        "campo; una derivada sería cómputo por fila)"));
+                    return undefined;
+                }
+                if (rowFields.size > 0 && !rowFields.has(f) &&
+                    !(f in ctx.signals)) {
+                    diags.push(diagnostic("sdui.template.field", "schema",
+                        "warn",
+                        `ref '${f}' no declarada en list.fields ni en ` +
+                        "signals — leerá undefined si el registro no la " +
+                        "lleva"));
+                }
+                return { kind: "signal", signal: f };
+            }
             if (ctx.mode === "static") return evalExpr(v.expr, read);
             return { kind: "signal", signal: liftExpr(v.expr) };
         }
         return v;
     }
 
-    function lowerNode(n: RichNode, path: string): IRNode | null {
+    /** `list` del dialecto → forma IR: `items` a Binding, `fields`
+     *  consumido por la validación (no cruza al IR — es metadato de
+     *  doc), `renderItem` objeto bajado en modo fila. Worklets
+     *  (`scrollFx`/`rowFx`) son marcadores runtime — un doc que los
+     *  declare recibe aviso y se eliminan (nunca wire, ADR-0087). */
+    function lowerList(
+        l: NonNullable<RichNode["list"]>, path: string, nodeId?: string,
+    ): IRNode["list"] | undefined {
+        const { fields, items, keyFn, renderItem, ...rest } = l;
+        const fieldSet = new Set(fields ?? []);
+        for (const k of ["scrollFx", "rowFx"] as const) {
+            if ((rest as Record<string, unknown>)[k] !== undefined) {
+                diags.push(diagnostic("sdui.list.worklet", "schema", "warn",
+                    `\`${k}\` es un marcador runtime — no viaja en el ` +
+                    "documento; se elimina", { nodeId }));
+                delete (rest as Record<string, unknown>)[k];
+            }
+        }
+        let itemsB: Binding | undefined;
+        if (isExprSlot(items)) {
+            const f = bareRef(items.expr);
+            if (f !== null) {
+                itemsB = { kind: "signal", signal: f };
+            } else if (ctx.mode !== "static") {
+                itemsB = { kind: "signal", signal: liftExpr(items.expr) };
+            } else {
+                diags.push(diagnostic("sdui.list.items", "schema", "error",
+                    "`items` en modo static exige `{expr:{ref:'signal'}}` " +
+                    "o binding signal — una expr compuesta no es signal " +
+                    "observable por la lista", { nodeId }));
+            }
+        } else if (items && typeof items === "object" &&
+            "kind" in (items as Binding)) {
+            itemsB = items as Binding;
+        }
+        if (!itemsB) {
+            diags.push(diagnostic("sdui.list.items", "schema", "error",
+                "list sin `items` — binding a la signal del array " +
+                "requerido", { nodeId }));
+            return undefined;
+        }
+        let rt: string | IRNode | undefined;
+        if (renderItem !== null && typeof renderItem === "object") {
+            const t = lowerNode(renderItem as RichNode, path + "/row",
+                fieldSet);
+            rt = t === null ? undefined : t;
+        } else {
+            rt = renderItem;
+        }
+        if (rt === undefined) {
+            diags.push(diagnostic("sdui.list.renderItem", "schema", "error",
+                "list sin `renderItem` válido — el template es " +
+                "obligatorio (o id de factory del cliente)", { nodeId }));
+            return undefined;
+        }
+        // `keyFn` ausente/"" → extractor por defecto del reconciler
+        // (`item.id ?? item.key`) — los registros llevan la key como dato.
+        return {
+            ...(rest as Omit<NonNullable<IRNode["list"]>,
+                "items" | "keyFn">),
+            items: itemsB,
+            keyFn: keyFn ?? "",
+            renderItem: rt,
+        };
+    }
+
+    function lowerNode(n: RichNode, path: string, rowFields?: Set<string>): IRNode | null {
         if (n === null || typeof n !== "object") {
             diags.push(diagnostic("sdui.node.shape", "schema", "error",
                 `nodo inválido en ${path}`));
@@ -134,6 +245,14 @@ export function lowerDocument(
         }
         const isWhen = n.when !== undefined || n.then !== undefined;
         const isSwitch = n.switch !== undefined || n.cases !== undefined;
+        if ((isWhen || isSwitch) && rowFields !== undefined) {
+            diags.push(diagnostic("sdui.template.wrapper", "schema",
+                "error",
+                "`when`/`switch` dentro de un template de fila — el " +
+                "predicado sería cómputo por fila; usa un campo " +
+                "display/visible del registro", { nodeId: n.id }));
+            return null;
+        }
         if (isWhen && isSwitch) {
             diags.push(diagnostic("sdui.node.wrapper", "schema", "error",
                 "wrappers `when` y `switch` son excluyentes",
@@ -221,19 +340,43 @@ export function lowerDocument(
         if (n.props) {
             out.props = {};
             for (const [k, v] of Object.entries(n.props)) {
-                out.props[k] = lowerValue(v);
+                const lv = lowerValue(v, rowFields);
+                if (lv !== undefined) out.props[k] = lv;
             }
         }
         if (n.style) {
             out.style = {} as IRNode["style"];
             for (const [k, v] of Object.entries(n.style)) {
-                (out.style as Record<string, unknown>)[k] = lowerValue(v);
+                const lv = lowerValue(v, rowFields);
+                if (lv !== undefined) {
+                    (out.style as Record<string, unknown>)[k] = lv;
+                }
             }
         }
         if (typeof n.text === "string") {
             out.text = n.text;
         } else if (isExprSlot(n.text)) {
-            if (ctx.mode === "static") {
+            if (rowFields !== undefined) {
+                const f = bareRef(n.text.expr);
+                if (f === null) {
+                    diags.push(diagnostic("sdui.template.expr", "schema",
+                        "error",
+                        "expr compuesta en text de fila — solo " +
+                        "`{expr:{ref:'campo'}}`", { nodeId: n.id }));
+                } else {
+                    if (rowFields.size > 0 && !rowFields.has(f) &&
+                        !(f in ctx.signals)) {
+                        diags.push(diagnostic("sdui.template.field",
+                            "schema", "warn",
+                            `ref '${f}' no declarada en list.fields ni ` +
+                            "en signals", { nodeId: n.id }));
+                    }
+                    out.text = {
+                        binding: { kind: "signal", signal: f },
+                        initial: "",
+                    };
+                }
+            } else if (ctx.mode === "static") {
                 out.text = String(evalExpr(n.text.expr, read) ?? "");
             } else {
                 const name = liftExpr(n.text.expr);
@@ -251,6 +394,38 @@ export function lowerDocument(
                 if (spec && typeof spec === "object" && "do" in spec) {
                     const hn = fresh("h");
                     const list = (spec as RichEvent).do;
+                    // En fila: refs a campos dentro de args leerían el
+                    // entorno del doc (undefined) — aviso honesto.
+                    if (rowFields !== undefined && rowFields.size > 0) {
+                        for (const it of list) {
+                            const args = (it as { args?: Record<string, Expr> })
+                                .args;
+                            const params = (it as {
+                                nav?: { params?: Record<string, Expr> } | string;
+                            }).nav;
+                            const exprs = [
+                                ...Object.values(args ?? {}),
+                                ...(typeof params === "object"
+                                    ? Object.values(params.params ?? {})
+                                    : []),
+                                (it as { value?: Expr }).value,
+                            ];
+                            for (const ex of exprs) {
+                                if (ex === undefined) continue;
+                                for (const r of collectRefs(ex)) {
+                                    if (rowFields.has(r)) {
+                                        diags.push(diagnostic(
+                                            "sdui.template.field",
+                                            "schema", "warn",
+                                            `intent referencia campo ` +
+                                            `'${r}' — los intents leen ` +
+                                            "signals del doc, no la fila",
+                                            { nodeId: n.id }));
+                                    }
+                                }
+                            }
+                        }
+                    }
                     handlers[hn] = (e?: unknown) => {
                         void runIntents(list, ctx.intents, e);
                     };
@@ -268,10 +443,14 @@ export function lowerDocument(
         if (n.children) {
             const kids: IRNode[] = [];
             n.children.forEach((c, i) => {
-                const l = lowerNode(c, `${path}/c${i}`);
+                const l = lowerNode(c, `${path}/c${i}`, rowFields);
                 if (l) kids.push(l);
             });
             if (kids.length > 0) out.children = kids;
+        }
+        if (n.list !== undefined) {
+            const ll = lowerList(n.list, path, n.id);
+            if (ll) out.list = ll;
         }
         for (const k of PASSTHROUGH) {
             if (n[k] !== undefined) {

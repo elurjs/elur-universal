@@ -98,6 +98,9 @@ function mountRoot(doc: IRDocument, signals: Record<string, Signal<unknown>>,
     handlers?: Record<string, (e?: unknown) => void>): void {
     const prev = current;
     if (handlers) for (const k in handlers) registry[k] = handlers[k];
+    // Las caps las declara el host (native-list, skia) — nunca por
+    // plataforma; el reconciler degrada con aviso si falta.
+    const caps = host.versions().caps;
     const rec = createReconciler({
         ir: doc,
         signals,
@@ -105,6 +108,8 @@ function mountRoot(doc: IRDocument, signals: Record<string, Signal<unknown>>,
         handlers: registry,
         idMap,
         screenRoot: true,
+        nativeList: caps.nativeList === true,
+        skia: caps.skia === true,
     });
     host.emit({ op: "insert-child", parentId: 0, childId: rec.rootId, index: 0 });
     // Swap de documento: destroy() emite delete-node postorder por cada

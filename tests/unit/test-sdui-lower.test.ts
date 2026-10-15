@@ -210,3 +210,138 @@ describe("sdui lower (ADR-0182)", () => {
             .toBe(true);
     });
 });
+
+describe("sdui list — each/listas del dialecto (ADR-0182 §each)", () => {
+    const listDoc = () => ({
+        sdui: SDUI_VERSION,
+        signals: {
+            puertos: [
+                { id: "cor", nombre: "A Coruña", estado: "abierto" },
+                { id: "vgo", nombre: "Vigo", estado: "abierto" },
+            ],
+        },
+        doc: {
+            root: {
+                type: "column" as const,
+                children: [{
+                    type: "list" as const,
+                    list: {
+                        items: { expr: { ref: "puertos" } },
+                        fields: ["id", "nombre", "estado"],
+                        renderItem: {
+                            type: "row" as const,
+                            children: [{
+                                type: "text" as const,
+                                text: { expr: { ref: "nombre" } },
+                            }],
+                        },
+                    },
+                }],
+            },
+        },
+    });
+    const mountDiags = (d: unknown): { rule: string }[] => {
+        try {
+            const r = mountEnvelope(d as never, {});
+            return r.diagnostics;
+        } catch (e) {
+            return (e as { diagnostics?: { rule: string }[] })
+                .diagnostics ?? [];
+        }
+    };
+
+    it("list baja a IR nativo: items binding + template con campos", () => {
+        const { document } = mountEnvelope(listDoc() as never, {});
+        const list = document.root.children![0];
+        expect(list.type).toBe("list");
+        expect(list.list!.items).toEqual({
+            kind: "signal", signal: "puertos",
+        });
+        // keyFn ausente → "" = extractor por defecto (id ?? key)
+        expect(list.list!.keyFn).toBe("");
+        const row = list.list!.renderItem as {
+            children: { text: { binding: { kind: string; signal: string } } }[];
+        };
+        // ref de campo → binding signal directo (rebind por campo, U06)
+        expect(row.children[0].text.binding).toEqual({
+            kind: "signal", signal: "nombre",
+        });
+        // `fields` se consumió — no cruza al IR
+        expect((list.list as Record<string, unknown>).fields)
+            .toBeUndefined();
+    });
+
+    it("la lista monta filas reales por el reconciler (js)", () => {
+        const sink = collect();
+        const { document, signals, handlers } =
+            mountEnvelope(listDoc() as never, {});
+        createReconciler({
+            ir: document, emit: sink.emit, signals, handlers,
+        } as never);
+        const texts = sink.ops.filter((o) =>
+            o.op === "create-node" && (o as { type?: string }).type === "text");
+        expect(texts.length).toBe(2);
+    });
+
+    it("expr compuesta en template → sdui.template.expr", () => {
+        const d = listDoc();
+        (d.doc.root.children![0].list!.renderItem as { children: unknown[] })
+            .children![0] = {
+            type: "text",
+            text: { expr: { concat: [{ ref: "nombre" }, "!"] } },
+        };
+        expect(mountDiags(d).some((x) => x.rule === "sdui.template.expr"))
+            .toBe(true);
+    });
+
+    it("ref no declarada en fields ni signals → sdui.ref.undeclared", () => {
+        const d = listDoc();
+        (d.doc.root.children![0].list!.renderItem as { children: unknown[] })
+            .children![0] = {
+            type: "text",
+            text: { expr: { ref: "inventado" } },
+        };
+        // validateEnvelope corre primero — el campo no declarado es
+        // error de esquema antes de llegar al lowering
+        expect(mountDiags(d).some((x) => x.rule === "sdui.ref.undeclared"))
+            .toBe(true);
+    });
+
+    it("when dentro de template → sdui.template.wrapper", () => {
+        const d = listDoc();
+        d.doc.root.children![0].list!.renderItem = {
+            when: { ref: "estado" },
+            then: { type: "text", text: "on" },
+        } as never;
+        expect(mountDiags(d).some((x) => x.rule === "sdui.template.wrapper"))
+            .toBe(true);
+    });
+
+    it("validateEnvelope: ref de fila sin fields → sdui.ref.undeclared", () => {
+        const d = listDoc();
+        delete (d.doc.root.children![0].list as { fields?: string[] })
+            .fields;
+        const { ok, diagnostics } = validateEnvelope(d as never);
+        expect(ok).toBe(false);
+        expect(diagnostics.some((x) => x.rule === "sdui.ref.undeclared"))
+            .toBe(true);
+    });
+
+    it("validateEnvelope: con fields declarados → refs de fila válidas", () => {
+        const { ok, diagnostics } = validateEnvelope(listDoc() as never);
+        expect(ok).toBe(true);
+        expect(diagnostics.every((x) => x.severity !== "error")).toBe(true);
+    });
+
+    it("list sin items → sdui.list.items; sin renderItem → sdui.list.renderItem", () => {
+        const d = listDoc();
+        delete (d.doc.root.children![0].list as { items?: unknown }).items;
+        expect(mountDiags(d).some((x) => x.rule === "sdui.list.items"))
+            .toBe(true);
+        const d2 = listDoc();
+        delete (d2.doc.root.children![0].list as { renderItem?: unknown })
+            .renderItem;
+        expect(mountDiags(d2).some((x) => x.rule === "sdui.list.renderItem"))
+            .toBe(true);
+    });
+});
