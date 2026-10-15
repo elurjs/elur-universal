@@ -904,23 +904,18 @@ sigue abierto:
   realmente aplicado (antes `2px` inválido lo descartaba) →
   `aspect-ratio-from-width` **convergió** y salió del manifiesto
   (28 divergencias: 6 normativas, 22 aproximación).
-- [ ] **Divergencia `hermes-source` en app pesada** (hallada 2026-10-14,
-  emulador API 35): `--es appAsset` custom corre siempre source-eval
-  (el path `.hbc`/`.qjsc` es solo del bundle `elurApp` de assets,
-  MainActivity.kt). Bajo `engine=hermes` el bundle moderno de Mareas
-  evalúa sin excepción (runtime `ir=10` OK) pero el mount produce
-  ~3 ops y **todas las hojas quedan en rect 0** (59 warnings R4.7,
-  4 reintentos consumidos) → pantalla en blanco; bajo `quickjs` el
-  MISMO asset renderiza completo, y bajo hermes el contador mínimo
-  (`examples/counter`) también renderiza — la divergencia está en algo
-  del bundle grande (rutas async via `Promise.resolve().then(init)`,
-  estado con `persisted()`/i18n, fuentes declaradas) que source-eval
-  ejecuta distinto que el ES5+hbc. El path soportado de Hermes es
-  `.hbc` (verificado: elurStress feed 600 items renderiza entero) —
-  el gap es del fallback dev; lo honesto sería o arreglarlo o que el
-  host avise fail-loud cuando hermes-source evalúa un bundle no-ES5.
-  Repro: `adb shell am start ... --es appAsset elurMareas.js --es
-  engine hermes` → blanco; `--es engine quickjs` → render completo.
+- [x] **Divergencia `hermes-source` en app pesada — RESUELTA**
+  (2026-10-14, emulador API 35; ADR-0183): no era mount ni paint —
+  Hermes trata `let`/`const` como `var` sin `ES6BlockScoping`
+  (upstream facebook/hermes#575/#707/#1550), así que los closures de
+  `createTheme` sobre `for (const k of Object.keys(base))` capturaban
+  la última clave → todos los tokens colapsaban a un color → texto =
+  fondo → pantalla "en blanco" con jerarquía y bounds idénticos a
+  QuickJS (uiautomator lee props, no píxeles). Fix: flag de runtime
+  `withES6BlockScoping(true)` en `elurBridgeHermes.cpp` — solo afecta a
+  source-eval (dev); los `.hbc` traen sus propios compileFlags.
+  Verificado: `elurMareas.js` moderno renderiza con histograma
+  idéntico a QuickJS; `.hbc` sin regresión; TCK crypto 4/4.
 
 ## 12. Estándar de conformidad por terceros (revisión externa, 2026-10-12)
 

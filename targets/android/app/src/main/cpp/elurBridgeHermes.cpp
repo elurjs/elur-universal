@@ -731,7 +731,15 @@ static bool init_runtime(JNIEnv *env, jobject renderer) {
   g_renderer = env->NewGlobalRef(renderer);
   elur::yogaInit(g_jvm, g_renderer);
 
-  g_runtime = facebook::hermes::makeHermesRuntime();
+  // CONTRATO (eval de source): Hermes trata let/const como var salvo que el
+  // runtime lleve ES6BlockScoping (upstream: issues facebook/hermes#575,
+  // #707, #1550). Sin él, un closure sobre variable de loop captura el valor
+  // final (for-of/for-in/for(let) no crean binding por iteración) — los
+  // bundles dev custom se evalúan como source y necesitan la semántica real.
+  // Los .hbc traen su propio compileFlags (HBC.cpp) y no se ven afectados.
+  auto config = ::hermes::vm::RuntimeConfig().rebuild();
+  config.withES6BlockScoping(true);
+  g_runtime = facebook::hermes::makeHermesRuntime(config.build());
   if (!g_runtime) {
     LOGE("Failed to create HermesRuntime");
     return false;
