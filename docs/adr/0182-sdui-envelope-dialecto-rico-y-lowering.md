@@ -305,8 +305,20 @@ con texto da nombre, no falso positivo), `sdui.a11y.legibility`
   en la petición (un perfil inventado serviría el doc a un cliente
   que no lo monta), `--require-sig --pubkey` verifica antes de
   servir; 200 payload | 409 rechazo de negociación | 400
-  envelope/política. Verificado: `ir=9` → `mode:static` con
-  `irVersion:9` por la ruta HTTP real (el downleveler corre).
+  envelope/política | **304 sin cuerpo** cuando `req.etag`
+  coincide con `envelope.etag` (validador condicional — el tag lo
+  emite el documento y viaja firmado; nunca se inventa en la
+  petición). Verificado: `ir=9` → `mode:static` con
+  `irVersion:9` por la ruta HTTP real (el downleveler corre);
+  `etag` vigente → 304, etag viejo → 200 (on-device:
+  `notModified` en la revalidación del consumidor).
+- **Caché `etag`/`ttl`** — `etag` es el validador opaco del
+  documento; `ttl` son los segundos de frescura desde el fetch
+  (`envelopeFresh`). Ausente/≤0 → siempre revalidar. La cache la
+  posee el consumidor: `fetchServed` devuelve `notModified` y
+  `materializeServed` rechaza montarla sin payload — un 304 sin
+  copia es `sdui.client.notModified`, nunca un documento vacío.
+  Restore: copia vencida → revalidar antes de montar.
 
 ### Fuera de alcance (explícito)
 

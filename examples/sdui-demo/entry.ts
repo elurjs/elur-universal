@@ -166,6 +166,21 @@ async function boot(): Promise<void> {
         mountRoot(mounted.document, mounted.signals, mounted.handlers);
         console.log(`[sdui-demo] servido mode=${res.mode} ` +
             `diags=${mounted.diagnostics.length}`);
+        // Validador condicional: segunda petición con el etag del
+        // envelope recibido → 304 notModified (la copia sigue vigente).
+        if (res.mode === "live" && res.envelope.etag) {
+            const re = await fetchServed({
+                url: GATEWAY,
+                doc: DOC,
+                profile,
+                transport,
+                etag: res.envelope.etag,
+            });
+            console.log(`[sdui-demo] revalidación etag ` +
+                `${res.envelope.etag} → ${re.mode}` +
+                (re.mode === "notModified"
+                    ? " (304 — copia vigente)" : " (200 — doc nuevo)"));
+        }
     } catch (e) {
         const diags = (e as { diagnostics?: unknown }).diagnostics;
         mountRoot(errorDoc(

@@ -423,9 +423,13 @@ if (sub === "gateway") {
     // --require-sig exige `sig` bien formado y --pubkey verifica
     // contra la clave esperada antes de servir.
     //
-    //   POST /serve  {doc, profile} | {envelope, profile} →
+    //   POST /serve  {doc, profile, etag?} | {envelope, profile} →
     //     200 {mode:"live", envelope} | {mode:"static", document} +
     //          {diagnostics}
+    //     304 (sin cuerpo)             — req.etag === envelope.etag:
+    //                                    la copia del cliente sigue
+    //                                    vigente (etag emite el doc,
+    //                                    nunca se inventa en la petición)
     //     409 {diagnostics}            — rechazo de negociación
     //     400 {diagnostics}            — envelope ilegible/política
     //
@@ -483,6 +487,15 @@ if (sub === "gateway") {
                         }]
                     });
                 }
+            }
+            // Validador condicional: el etag del cliente contra el del
+            // documento cargado — igual → 304 sin cuerpo (la firma del
+            // envelope cubre etag+ttl: un 304 de un tag firmado no puede
+            // revivir una copia manipulada).
+            if (env && typeof env.etag === "string" &&
+                req0.etag === env.etag) {
+                res.writeHead(304);
+                return res.end();
             }
             if (!env || !profile?.platform) {
                 return send(400, {

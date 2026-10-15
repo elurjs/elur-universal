@@ -35,7 +35,16 @@ export type SduiEnvelope = {
     /** Vocabulario que el documento requiere (nodos, intents). */
     requires?: { nodes?: string[]; intents?: string[] };
     profile?: string;
+    /** Validador opaco del documento (etiqueta del servidor): el
+     *  cliente lo devuelve en `POST /serve {etag}`; el gateway
+     *  responde 304 cuando coincide — la copia cacheada sigue
+     *  vigente. La firma cubre el campo: un etag firmado no puede
+     *  revivir una copia manipulada. */
     etag?: string;
+    /** Frescura en SEGUNDOS desde el fetch del cliente
+     *  (`envelopeFresh`): dentro de la ventana la copia sirve sin red;
+     *  vencida/ausente/0 → revalidar (con `etag` si lo hay). Un
+     *  restore jamás monta una copia vencida sin revalidar. */
     ttl?: number;
     sig?: SduiSig;                     // firma ed25519 (sign.ts §seguridad)
 };

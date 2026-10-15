@@ -4,17 +4,28 @@
 // "http" (httpModule.ts); en web es fetch.
 //
 // CONTRATO del wire (gateway `POST {url}/serve`):
-//   request  { doc: "<id>", profile: SduiProfile } — el documento lo
-//            posee el servidor; el cliente declara su perfil.
+//   request  { doc: "<id>", profile: SduiProfile, etag? } — el
+//            documento lo posee el servidor; el cliente declara su
+//            perfil y, si tiene copia cacheada, su `etag` (validador
+//            condicional — el tag lo emite el envelope, no el cliente).
 //   200      { mode:"live", envelope } | { mode:"static", document }
 //            + diagnostics. live = el cliente baja el dialecto
 //            (mountEnvelope); static = IR plano ya bajado/downleveleado
 //            por el gateway — los events `{handler:"name"}` resuelven
 //            en el registry del cliente (los handlers materializados no
 //            serializan, por eso static nunca lleva do-blocks).
+//   304      cuerpo vacío — el etag enviado sigue vigente: el cliente
+//            reutiliza su copia (la cache la posee el consumidor; el
+//            cliente nunca adivina el payload).
 //   400/409  { diagnostics } — política o negociación rechazada; el
 //            cliente propaga los diagnósticos en el error, nunca monta
 //            un documento rechazado en silencio.
+//
+// Caché: `envelope.etag` es el validador opaco; `envelope.ttl` son los
+// segundos de frescura desde el fetch — `envelopeFresh` decide si la
+// copia sirve sin red. ttl ausente/0 → revalidar siempre (etag si lo
+// hay). Restore: un envelope vencido NUNCA se monta sin revalidar
+// (SDUI.md §ciclo-de-vida 6).
 //
 // Firma: si el envelope live lleva `sig` y el llamador pasa `verify`
 // (p.ej. `moduleVerifier`/`verifyEnvelopeViaModule`), se verifica ANTES
@@ -38,10 +49,30 @@ import type { HttpRequest, HttpResponse } from "./httpModule";
  *  wrapper de fetch en web. */
 export type SduiTransport = (req: HttpRequest) => Promise<HttpResponse>;
 
-/** Resultado del wire ya verificado (firma incluida si se pidió). */
+/** Resultado del wire ya verificado (firma incluida si se pidió).
+ *  `notModified` = el etag enviado sigue vigente — el llamador monta su
+ *  copia cacheada (el cliente no guarda payloads; la cache es del
+ *  consumidor). */
 export type ServedResult =
     | { mode: "live"; envelope: SduiEnvelope; diagnostics: Diagnostic[] }
-    | { mode: "static"; document: IRDocument; diagnostics: Diagnostic[] };
+    | { mode: "static"; document: IRDocument; diagnostics: Diagnostic[] }
+    | { mode: "notModified"; diagnostics: Diagnostic[] };
+
+/** Frescura de una copia cacheada: `fetchedAtMs` es el instante del
+ *  fetch que la trajo (reloj del consumidor). `ttl` del envelope son
+ *  segundos desde ese instante; ausente o ≤0 → nunca fresca — el
+ *  siguiente acceso revalida (con `etag` si el envelope lo trae). */
+export function envelopeFresh(
+    env: SduiEnvelope,
+    fetchedAtMs: number,
+    nowMs: number,
+): boolean {
+    const ttl = env.ttl;
+    if (typeof ttl !== "number" || !isFinite(ttl) || ttl <= 0) {
+        return false;
+    }
+    return nowMs - fetchedAtMs < ttl * 1000;
+}
 
 export class SduiClientError extends Error {
     diagnostics: Diagnostic[];
@@ -72,6 +103,9 @@ export async function fetchServed(opts: {
     doc: string;
     profile: SduiProfile;
     transport: SduiTransport;
+    /** Validador de la copia cacheada — el `etag` del último envelope
+     *  recibido. El gateway responde 304 si sigue vigente. */
+    etag?: string;
     /** Verificación de firma del envelope live (fail-closed si el doc la
      *  exige vía `requireSig` — un mal transporte nunca salta la firma). */
     verify?: VerifyFn;
@@ -83,7 +117,11 @@ export async function fetchServed(opts: {
             method: "POST",
             url: opts.url.replace(/\/+$/, "") + "/serve",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ doc: opts.doc, profile: opts.profile }),
+            body: JSON.stringify({
+                doc: opts.doc,
+                profile: opts.profile,
+                ...(opts.etag ? { etag: opts.etag } : {}),
+            }),
         });
     } catch (e) {
         throw new SduiClientError(
@@ -92,6 +130,10 @@ export async function fetchServed(opts: {
             [diagnostic("sdui.client.transport", "capability", "error",
                 "la petición no llegó al gateway",
                 { actual: e instanceof Error ? e.message : String(e) })]);
+    }
+    // 304 corta antes del parse — cuerpo vacío por contrato.
+    if (res.status === 304) {
+        return { mode: "notModified", diagnostics: [] };
     }
     let body: unknown;
     try {
@@ -162,6 +204,14 @@ export function materializeServed(
     deps?: Omit<IntentContext, "signals">,
     opts?: ValidateOpts,
 ): MountedSdui {
+    if (res.mode === "notModified") {
+        throw new SduiClientError(
+            "[elur/sdui] client: notModified no materializa — " +
+            "monta la copia cacheada del etag enviado",
+            [diagnostic("sdui.client.notModified", "schema", "error",
+                "304 sin copia cacheada — etag enviado sin payload " +
+                "guardado")]);
+    }
     if (res.mode === "live") {
         return mountEnvelope(res.envelope, deps ?? {}, opts);
     }

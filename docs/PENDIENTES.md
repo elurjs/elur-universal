@@ -879,7 +879,13 @@ sigue abierto:
   poolSize/vocab-estilo-v4/props-text-input/renderItem) — cada uno
   transforma o diagnostica (`sdui.downlevel.*`), nunca silencia.
   `serveEnvelope`: `sdui`+`ir` vigente → live; `ir` menor →
-  static+downlevel.
+  static+downlevel. **Caché etag/ttl (mismo ADR, 2026-10-15)**:
+  `envelope.etag` = validador opaco (cubierto por la firma); el
+  gateway responde `304` cuando `req.etag` coincide → cliente
+  `notModified` (la copia es del consumidor — `materializeServed`
+  rechaza montarla sin payload). `envelope.ttl` = segundos de
+  frescura desde el fetch (`envelopeFresh`); ausente/0 → revalidar
+  siempre. Verificado on-device: revalidación → `notModified`.
   **Oráculo + carriles P2 (mismo ADR)**: `src/sdui/oracle.ts` —
   `irToOracleInput` convierte el IRDocument bajado a la entrada del
   `yoga_oracle` host-side (mismo Yoga vendored + `applyStyleProp`,

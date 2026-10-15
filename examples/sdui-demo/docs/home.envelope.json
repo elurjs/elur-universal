@@ -30,6 +30,8 @@
       "emit"
     ]
   },
+  "etag": "home@3",
+  "ttl": 300,
   "doc": {
     "root": {
       "type": "column",
@@ -408,6 +410,6 @@
   "sig": {
     "alg": "ed25519",
     "key": "XrZB8lxtUTSwnPXmWKZuxu_s69CwjQztyu0SgiLy95Q",
-    "sig": "YdxDlpRlBxmc5FLCZLUanplm8YzseFr_nVwJTGE8N_o7Yeg5ExgzWHtv7kUNovqoc-XE2C2ZgI8jOT9ZLQXWCQ"
+    "sig": "pcr5wV9FNeSGoPdQ5ZbEuM-WwXjy8KIMQRtGAJ7JjZio1OYz90s1pcWWFykwBWl3ZGgWsbfFi-xh0GwyUoOkBQ"
   }
 }

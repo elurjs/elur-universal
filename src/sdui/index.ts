@@ -31,7 +31,8 @@ export type { Expr, ExprRead } from "./expr";
 export { lowerDocument } from "./lower";
 export type { LoweredDoc, LowerCtx, RichEvent, RichNode, RichValue } from "./lower";
 export {
-    fetchAndMaterialize, fetchServed, materializeServed, SduiClientError,
+    envelopeFresh, fetchAndMaterialize, fetchServed, materializeServed,
+    SduiClientError,
 } from "./client";
 export type { ServedResult, SduiTransport } from "./client";
 export {
