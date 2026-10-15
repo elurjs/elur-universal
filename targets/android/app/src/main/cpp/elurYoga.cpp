@@ -6,10 +6,10 @@
 
 #include "elurYoga.h"
 #include "yoga/Yoga.h"
-#include <layout/elur_layout_style.h>
 #include <android/log.h>
 #include <array>
 #include <cmath>
+#include <layout/elur_layout_style.h>
 #include <unordered_map>
 #include <vector>
 
@@ -344,6 +344,15 @@ void yogaInit(JavaVM *jvm, jobject renderer) {
 }
 
 void yogaReset() {
+  // El container persistente se desarma primero: sus hijos viven en
+  // g_nodes y se liberan en el loop — un free del padre con hijos
+  // colgando dejaría refs muertas dentro de g_root.
+  if (g_root) {
+    while (YGNodeGetChildCount(g_root) > 0)
+      YGNodeRemoveChild(g_root, YGNodeGetChild(g_root, 0));
+    YGNodeFree(g_root);
+    g_root = nullptr;
+  }
   for (auto &[id, e] : g_nodes)
     YGNodeFree(e.node);
   g_nodes.clear();
@@ -373,6 +382,16 @@ void yogaReset() {
 // Métrica del registro real — JsThread-confined (ver elurYoga.h).
 int yogaNodeCount() { return static_cast<int>(g_nodes.size()); }
 
+// Container persistente: modela el ViewGroup del host (parentId 0 del
+// wire). Vive fuera de g_nodes — no es direccionable ni borrable por
+// stream; solo es padre de las raíces documentales insertadas. Las
+// raíces coexisten (swap de documento, overlays) — antes el primer
+// nodo creado era la raíz y un segundo árbol nunca entraba al layout.
+void ensureRoot() {
+  if (!g_root)
+    g_root = g_config ? YGNodeNewWithConfig(g_config) : YGNodeNew();
+}
+
 void yogaCreateNode(int id, const std::string &type) {
   YGNodeRef node = YGNodeNewWithConfig(g_config);
   if (type == "column")
@@ -389,25 +408,38 @@ void yogaCreateNode(int id, const std::string &type) {
   }
   g_nodes[id] = {node, type};
   YGNodeSetContext(node, reinterpret_cast<void *>(static_cast<intptr_t>(id)));
-  if (g_root == nullptr)
-    g_root = node;
+  ensureRoot();
   g_dirty = true;
 }
 
 void yogaInsertChild(int parentId, int childId, int index) {
-  auto p = g_nodes.find(parentId);
   auto c = g_nodes.find(childId);
-  if (p == g_nodes.end() || c == g_nodes.end())
+  if (c == g_nodes.end())
     return;
-  // button absorbe el hijo text como label (mismo caso que Kotlin):
-  // no entra al árbol; el padre pasa a medirse como hoja.
-  if (p->second.type == "button") {
-    YGNodeSetMeasureFunc(p->second.node, measureLeaf);
-    YGNodeSetBaselineFunc(p->second.node, baselineLeaf);
-    g_absorbedByButton[childId] = parentId;
-    // Pasa a hoja medida: el padding que llegó antes vive ya en la View.
-    clearPadding(p->second.node);
-    return;
+  // parentId 0 = container del host: en el mirror es g_root, el nodo
+  // persistente creado en yogaInit. Antes la raíz era "el primer nodo
+  // creado" y este insert era no-op — un segundo mount (swap de
+  // documento SDUI) quedaba fuera del árbol de layout: vistas creadas
+  // sin rect, invisibles.
+  YGNodeRef parent = nullptr;
+  if (parentId == 0) {
+    ensureRoot();
+    parent = g_root;
+  } else {
+    auto p = g_nodes.find(parentId);
+    if (p == g_nodes.end())
+      return;
+    // button absorbe el hijo text como label (mismo caso que Kotlin):
+    // no entra al árbol; el padre pasa a medirse como hoja.
+    if (p->second.type == "button") {
+      YGNodeSetMeasureFunc(p->second.node, measureLeaf);
+      YGNodeSetBaselineFunc(p->second.node, baselineLeaf);
+      g_absorbedByButton[childId] = parentId;
+      // Pasa a hoja medida: el padding que llegó antes vive ya en la View.
+      clearPadding(p->second.node);
+      return;
+    }
+    parent = p->second.node;
   }
   // Re-parenting/reorder: el reconciler puede re-insertar un hijo ya
   // montado (popPreview del swipe-back, move-child). YGNodeInsertChild
@@ -415,8 +447,8 @@ void yogaInsertChild(int parentId, int childId, int index) {
   if (YGNodeRef owner = YGNodeGetOwner(c->second.node)) {
     YGNodeRemoveChild(owner, c->second.node);
   }
-  uint32_t count = YGNodeGetChildCount(p->second.node);
-  YGNodeInsertChild(p->second.node, c->second.node,
+  uint32_t count = YGNodeGetChildCount(parent);
+  YGNodeInsertChild(parent, c->second.node,
                     static_cast<uint32_t>(index) > count
                         ? count
                         : static_cast<uint32_t>(index));
@@ -424,19 +456,32 @@ void yogaInsertChild(int parentId, int childId, int index) {
 }
 
 void yogaRemoveChild(int parentId, int childId) {
-  auto p = g_nodes.find(parentId);
   auto c = g_nodes.find(childId);
-  if (p == g_nodes.end() || c == g_nodes.end())
+  if (c == g_nodes.end())
     return;
   // Hijo absorbido: nunca se insertó en el árbol — solo limpiar la
   // redirección o un markLeafDirty futuro caería en el padre equivocado.
-  if (g_absorbedByButton.erase(childId) > 0) {
-    if (YGNodeHasMeasureFunc(p->second.node))
+  auto absorbed = g_absorbedByButton.find(childId);
+  if (absorbed != g_absorbedByButton.end() && absorbed->second == parentId) {
+    g_absorbedByButton.erase(absorbed);
+    auto p = g_nodes.find(parentId);
+    if (p != g_nodes.end() && YGNodeHasMeasureFunc(p->second.node))
       YGNodeMarkDirty(p->second.node);
     g_dirty = true;
     return;
   }
-  YGNodeRemoveChild(p->second.node, c->second.node);
+  YGNodeRef parent;
+  if (parentId == 0) {
+    if (!g_root)
+      return;
+    parent = g_root;
+  } else {
+    auto p = g_nodes.find(parentId);
+    if (p == g_nodes.end())
+      return;
+    parent = p->second.node;
+  }
+  YGNodeRemoveChild(parent, c->second.node);
   g_dirty = true;
 }
 
@@ -491,8 +536,6 @@ void yogaDeleteNode(int id) {
   for (auto ab = g_absorbedByButton.begin(); ab != g_absorbedByButton.end();) {
     ab = (ab->second == id) ? g_absorbedByButton.erase(ab) : std::next(ab);
   }
-  if (g_root == node)
-    g_root = nullptr;
   g_dirty = true;
 }
 
@@ -638,9 +681,11 @@ void yogaRowStyleReset(int treeId, int key, const std::string &name) {
   else if (name == "aspectRatio")
     YGNodeStyleSetAspectRatio(node, YGUndefined);
   else if (name.rfind("margin", 0) == 0)
-    YGNodeStyleSetMargin(node, elur::layout::edgeOf(name.substr(6)), YGUndefined);
+    YGNodeStyleSetMargin(node, elur::layout::edgeOf(name.substr(6)),
+                         YGUndefined);
   else if (name.rfind("padding", 0) == 0)
-    YGNodeStyleSetPadding(node, elur::layout::edgeOf(name.substr(7)), YGUndefined);
+    YGNodeStyleSetPadding(node, elur::layout::edgeOf(name.substr(7)),
+                          YGUndefined);
   else if (name == "gap" || name == "rowGap" || name == "columnGap")
     YGNodeStyleSetGap(node, YGGutterAll, YGUndefined);
   else if (name == "position")
@@ -648,7 +693,8 @@ void yogaRowStyleReset(int treeId, int key, const std::string &name) {
   else if (name.rfind("inset", 0) == 0 || name == "left" || name == "top" ||
            name == "right" || name == "bottom" || name == "start" ||
            name == "end")
-    YGNodeStyleSetPosition(node, elur::layout::edgeOf(name.substr(5)), YGUndefined);
+    YGNodeStyleSetPosition(node, elur::layout::edgeOf(name.substr(5)),
+                           YGUndefined);
 }
 
 jintArray yogaRowLayout(JNIEnv *env, int treeId, float wPx) {
@@ -713,6 +759,14 @@ int yogaLayoutIfDirty(DLBuf &out) {
   g_dirty = false;
   YGNodeStyleSetWidth(g_root, g_vpW);
   YGNodeStyleSetHeight(g_root, g_vpH);
+  // Las raíces documentales (hijas del container) llenan el viewport —
+  // mismo forzado que antes se hacía sobre el único root: un segundo
+  // mount coexistiendo (swap SDUI/overlay) recibe el mismo tamaño.
+  for (uint32_t i = 0; i < YGNodeGetChildCount(g_root); i++) {
+    YGNodeRef child = YGNodeGetChild(g_root, i);
+    YGNodeStyleSetWidth(child, g_vpW);
+    YGNodeStyleSetHeight(child, g_vpH);
+  }
   // R4.3/ADR-0085: medición agrupada — rondas collect→drain→re-dirty.
   // En la pasada collect measureNode encola lo no cacheado y devuelve
   // la última medida sin bloquear; drainMeasureBatch mide el lote en

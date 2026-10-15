@@ -30,6 +30,15 @@ export {
 export type { Expr, ExprRead } from "./expr";
 export { lowerDocument } from "./lower";
 export type { LoweredDoc, LowerCtx, RichEvent, RichNode, RichValue } from "./lower";
+export {
+    fetchAndMaterialize, fetchServed, materializeServed, SduiClientError,
+} from "./client";
+export type { ServedResult, SduiTransport } from "./client";
+export {
+    HTTP_MAX_BODY, HTTP_MODULE, HTTP_TIMEOUT_MS, httpModuleDef,
+    httpTransport,
+} from "./httpModule";
+export type { HttpRequest, HttpResponse } from "./httpModule";
 export { runIntents } from "./intents";
 export type { Intent, IntentContext } from "./intents";
 export { diagnostic, hasErrors } from "./diagnostics";

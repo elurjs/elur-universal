@@ -116,4 +116,9 @@ export const CLI_COMMANDS = [
         fn: "Verifica el par hermesc↔libhermesvm (HBC exacto)",
         estado: "Implementado", scripts: ["hermes-pair.mjs"],
     },
+    {
+        cmd: "`elur sdui keygen|sign|verify|lower|gateway|render|inspect|trace|parity|mcp`",
+        fn: "Toolchain SDUI: claves/firma ed25519 de envelopes, lowering por dialecto, gateway HTTP `{doc,profile}` con downlevel, oráculo Yoga headless, diffs de capacidad y servidor MCP stdio",
+        estado: "Implementado (ADR-0182)", sub: ["sdui"], scripts: ["sdui.mjs"],
+    },
 ];

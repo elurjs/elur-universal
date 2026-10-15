@@ -169,6 +169,11 @@ dependencies {
     implementation("io.coil-kt.coil3:coil:3.2.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // EdDSA puro-Java (ADR-0184): Ed25519 para dispositivos sin provider
+    // capaz en el stack JCA — API<33 universal y Conscrypt antiguo (el
+    // emulador API 35 no lo trae). Se registra como provider de reserva
+    // en ElurCryptoModule; isSupported() sigue midiendo la ruta real.
+    implementation("net.i2p.crypto:eddsa:0.3.0")
     // ADR-0054 — RecyclerView: host nativo de `list` con renderPolicy
     // "native" (ventana/recycle/bind a nivel item, cero round-trip JS).
     implementation("androidx.recyclerview:recyclerview:1.4.0")

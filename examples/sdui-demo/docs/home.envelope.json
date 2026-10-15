@@ -1,0 +1,247 @@
+{
+  "sdui": 1,
+  "signals": {
+    "count": 0,
+    "showNote": false,
+    "verified": false,
+    "bumps": 0
+  },
+  "requires": {
+    "intents": [
+      "set",
+      "module",
+      "emit"
+    ]
+  },
+  "doc": {
+    "root": {
+      "type": "column",
+      "id": "root",
+      "style": {
+        "flex": 1,
+        "backgroundColor": "#0B2239",
+        "padding": 24,
+        "gap": 14
+      },
+      "children": [
+        {
+          "type": "text",
+          "text": "SDUI en vivo",
+          "style": {
+            "color": "#FFFFFF",
+            "fontSize": 26,
+            "fontWeight": "bold"
+          }
+        },
+        {
+          "type": "text",
+          "text": {
+            "expr": {
+              "concat": [
+                "Servido por el gateway — count = ",
+                {
+                  "ref": "count"
+                }
+              ]
+            }
+          },
+          "style": {
+            "color": "#9FD4E8",
+            "fontSize": 15
+          }
+        },
+        {
+          "type": "button",
+          "props": {},
+          "style": {
+            "backgroundColor": "#1F6F8B",
+            "padding": 14
+          },
+          "events": {
+            "press": {
+              "do": [
+                {
+                  "set": "count",
+                  "value": {
+                    "add": [
+                      {
+                        "ref": "count"
+                      },
+                      1
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Incrementar (intent set)",
+              "style": {
+                "color": "#FFFFFF",
+                "fontSize": 16
+              }
+            }
+          ]
+        },
+        {
+          "type": "button",
+          "props": {},
+          "style": {
+            "backgroundColor": "#355C7D",
+            "padding": 14
+          },
+          "events": {
+            "press": {
+              "do": [
+                {
+                  "set": "showNote",
+                  "value": {
+                    "not": {
+                      "ref": "showNote"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Alternar nota (when)",
+              "style": {
+                "color": "#FFFFFF",
+                "fontSize": 16
+              }
+            }
+          ]
+        },
+        {
+          "when": {
+            "ref": "showNote"
+          },
+          "then": {
+            "type": "text",
+            "text": "Este bloque queda MONTADO y se oculta con display — conserva estado, coste cero al alternar.",
+            "style": {
+              "color": "#FFD166",
+              "fontSize": 14
+            }
+          }
+        },
+        {
+          "type": "button",
+          "props": {},
+          "style": {
+            "backgroundColor": "#3D5A80",
+            "padding": 14
+          },
+          "events": {
+            "press": {
+              "do": [
+                {
+                  "module": "crypto.verify",
+                  "args": {
+                    "payload": {
+                      "lit": "elur-sdui-demo"
+                    },
+                    "sig": {
+                      "lit": "ys0zf6zyBJN89EmYjOiEPOxZ-D46bQ2tFBBDfwNpQBjv3lag-lS1JE1L2VXbd2Q7qlVCz0TbGAx1rJQ1Lg5PDw"
+                    },
+                    "key": {
+                      "lit": "U-PQYRHbrR7y6ouUpi03uRZTIssOv4vpGiLIOorFAO8"
+                    }
+                  }
+                },
+                {
+                  "set": "verified",
+                  "value": {
+                    "get": [
+                      {
+                        "ref": "result"
+                      },
+                      "ok"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Verificar firma on-device (intent module)",
+              "style": {
+                "color": "#FFFFFF",
+                "fontSize": 16
+              }
+            }
+          ]
+        },
+        {
+          "when": {
+            "ref": "verified"
+          },
+          "then": {
+            "type": "text",
+            "text": "crypto.verify → ok:true — módulo host real por el contrato de módulos.",
+            "style": {
+              "color": "#8DF0A6",
+              "fontSize": 14
+            }
+          }
+        },
+        {
+          "type": "button",
+          "props": {},
+          "style": {
+            "backgroundColor": "#5C4A72",
+            "padding": 14
+          },
+          "events": {
+            "press": {
+              "do": [
+                {
+                  "emit": "bump"
+                }
+              ]
+            }
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Acción local (intent emit)",
+              "style": {
+                "color": "#FFFFFF",
+                "fontSize": 16
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": {
+            "expr": {
+              "concat": [
+                "Acciones locales: ",
+                {
+                  "ref": "bumps"
+                }
+              ]
+            }
+          },
+          "style": {
+            "color": "#B8A9C9",
+            "fontSize": 14
+          }
+        }
+      ]
+    }
+  },
+  "sig": {
+    "alg": "ed25519",
+    "key": "XrZB8lxtUTSwnPXmWKZuxu_s69CwjQztyu0SgiLy95Q",
+    "sig": "VEZIpeSWYDIWR-pHQ1Mg_XthI8kJDX8qBoyg_oCrV8-z2zZ4ZdfPNnW9sHJHew-5hdaBtBUEA9JmdKDKFrnQAQ"
+  }
+}

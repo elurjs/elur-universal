@@ -3923,8 +3923,16 @@ class ElurRenderer(
     }
 
     private fun insertChild(parentId: Int, childId: Int, index: Int) {
-        val parent = views[parentId]
+        // parentId 0 = container del host (sentinel del wire, ADR-0002) —
+        // el segundo mount de un documento (swap SDUI) o un overlay se
+        // adjunta aquí. Sin este alias el insert era no-op: la raíz solo
+        // llegaba al layout por ser g_root, y la vista nunca entraba al
+        // árbol de Views.
+        val parent = if (parentId == 0) container else views[parentId]
         val child = views[childId] ?: return
+        // El doc root inicial ES el container (id=1): insert(0→1) sería
+        // auto-parent — ciclo de Views → StackOverflow en layout.
+        if (child === parent) return
 
         // Button special case: text child becomes button label, not a separate view
         if (parent is Button) {
@@ -4952,7 +4960,8 @@ class ElurRenderer(
     }
 
     private fun removeChild(parentId: Int, childId: Int) {
-        val parent = views[parentId]
+        // parentId 0 = container (mismo alias que insertChild).
+        val parent = if (parentId == 0) container else views[parentId]
         val child = views[childId]
 
         // Hijo absorbido: nunca montó vista — se des-absorbe, el label queda
@@ -5045,7 +5054,8 @@ class ElurRenderer(
     }
 
     private fun moveChild(parentId: Int, childId: Int, index: Int) {
-        val parent = views[parentId]
+        // parentId 0 = container (mismo alias que insertChild).
+        val parent = if (parentId == 0) container else views[parentId]
         val child = views[childId]
 
         childOrder[parentId]?.let { order ->

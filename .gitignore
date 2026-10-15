@@ -33,3 +33,4 @@ targets/android/local.properties
 
 # Credenciales de firma release — nunca en el repo (T-6)
 targets/android/keystore/
+examples/sdui-demo/keys/

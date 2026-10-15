@@ -1,0 +1,195 @@
+// src/sdui/client.ts — cliente SDUI DOM-free (ADR-0184 §consumidor):
+// el ciclo completo fetch → negociación → materialización. El transporte
+// es inyectable — en hosts embebidos es `httpTransport` sobre el módulo
+// "http" (httpModule.ts); en web es fetch.
+//
+// CONTRATO del wire (gateway `POST {url}/serve`):
+//   request  { doc: "<id>", profile: SduiProfile } — el documento lo
+//            posee el servidor; el cliente declara su perfil.
+//   200      { mode:"live", envelope } | { mode:"static", document }
+//            + diagnostics. live = el cliente baja el dialecto
+//            (mountEnvelope); static = IR plano ya bajado/downleveleado
+//            por el gateway — los events `{handler:"name"}` resuelven
+//            en el registry del cliente (los handlers materializados no
+//            serializan, por eso static nunca lleva do-blocks).
+//   400/409  { diagnostics } — política o negociación rechazada; el
+//            cliente propaga los diagnósticos en el error, nunca monta
+//            un documento rechazado en silencio.
+//
+// Firma: si el envelope live lleva `sig` y el llamador pasa `verify`
+// (p.ej. `moduleVerifier`/`verifyEnvelopeViaModule`), se verifica ANTES
+// de materializar; `requireSig` además exige su presencia. Un envelope
+// rechazado produce error con diagnósticos — igual que mountEnvelope.
+
+import type { Diagnostic } from "./diagnostics";
+import { diagnostic, hasErrors } from "./diagnostics";
+import type { IRDocument } from "../ir/schema";
+import {
+    mountEnvelope, validateEnvelope,
+} from "./envelope";
+import type { MountedSdui, SduiEnvelope, ValidateOpts } from "./envelope";
+import type { SduiProfile } from "./gateway";
+import type { IntentContext } from "./intents";
+import { verifyEnvelopeSignature } from "./sign";
+import type { VerifyFn } from "./sign";
+import type { HttpRequest, HttpResponse } from "./httpModule";
+
+/** Transporte inyectable del cliente — httpTransport(módulo) en nativo,
+ *  wrapper de fetch en web. */
+export type SduiTransport = (req: HttpRequest) => Promise<HttpResponse>;
+
+/** Resultado del wire ya verificado (firma incluida si se pidió). */
+export type ServedResult =
+    | { mode: "live"; envelope: SduiEnvelope; diagnostics: Diagnostic[] }
+    | { mode: "static"; document: IRDocument; diagnostics: Diagnostic[] };
+
+export class SduiClientError extends Error {
+    diagnostics: Diagnostic[];
+    constructor(msg: string, diagnostics: Diagnostic[]) {
+        super(msg);
+        this.diagnostics = diagnostics;
+    }
+}
+
+function isEnvelope(v: unknown): v is SduiEnvelope {
+    return typeof v === "object" && v !== null &&
+        typeof (v as SduiEnvelope).sdui === "number" &&
+        typeof (v as SduiEnvelope).doc === "object";
+}
+
+function isIRDocument(v: unknown): v is IRDocument {
+    return typeof v === "object" && v !== null &&
+        typeof (v as IRDocument).irVersion === "number" &&
+        typeof (v as IRDocument).root === "object";
+}
+
+/** `POST {url}/serve {doc,profile}` contra el gateway — parsea la
+ *  respuesta y, en modo live con `verify` presente, verifica la firma
+ *  antes de devolver el envelope. Rechazos HTTP/no-JSON →
+ *  SduiClientError con diagnósticos tipados (sdui.client.*). */
+export async function fetchServed(opts: {
+    url: string;
+    doc: string;
+    profile: SduiProfile;
+    transport: SduiTransport;
+    /** Verificación de firma del envelope live (fail-closed si el doc la
+     *  exige vía `requireSig` — un mal transporte nunca salta la firma). */
+    verify?: VerifyFn;
+    requireSig?: boolean;
+}): Promise<ServedResult> {
+    let res: HttpResponse;
+    try {
+        res = await opts.transport({
+            method: "POST",
+            url: opts.url.replace(/\/+$/, "") + "/serve",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ doc: opts.doc, profile: opts.profile }),
+        });
+    } catch (e) {
+        throw new SduiClientError(
+            "[elur/sdui] client: transporte fallido — " +
+            (e instanceof Error ? e.message : String(e)),
+            [diagnostic("sdui.client.transport", "capability", "error",
+                "la petición no llegó al gateway",
+                { actual: e instanceof Error ? e.message : String(e) })]);
+    }
+    let body: unknown;
+    try {
+        body = JSON.parse(res.body);
+    } catch {
+        throw new SduiClientError(
+            `[elur/sdui] client: respuesta no-JSON (status ${res.status})`,
+            [diagnostic("sdui.client.body", "schema", "error",
+                `status ${res.status} sin JSON parseable`)]);
+    }
+    const diags = ((body as { diagnostics?: Diagnostic[] }).diagnostics ??
+        []) as Diagnostic[];
+    if (res.status !== 200) {
+        throw new SduiClientError(
+            `[elur/sdui] client: gateway rechazó (status ${res.status})`,
+            diags.length
+                ? diags
+                : [diagnostic("sdui.client.status", "schema", "error",
+                    `status ${res.status} sin diagnósticos`)]);
+    }
+    const b = body as {
+        mode?: string;
+        envelope?: unknown;
+        document?: unknown;
+    };
+    if (b.mode === "live" && isEnvelope(b.envelope)) {
+        const envelope = b.envelope;
+        if (opts.requireSig && !envelope.sig) {
+            throw new SduiClientError(
+                "[elur/sdui] client: firma ausente exigida",
+                [diagnostic("sdui.sig.absent", "intent-auth", "error",
+                    "la política exige sig y el envelope no la trae")]);
+        }
+        if (envelope.sig) {
+            if (!opts.verify) {
+                throw new SduiClientError(
+                    "[elur/sdui] client: envelope firmado sin VerifyFn",
+                    [diagnostic("sdui.sig.unavailable", "intent-auth",
+                        "error",
+                        "el documento viene firmado y no hay VerifyFn " +
+                        "inyectado — una firma no verificable no es un " +
+                        "pase")]);
+            }
+            const v = await verifyEnvelopeSignature(
+                envelope, opts.verify);
+            if (!v.ok) {
+                throw new SduiClientError(
+                    "[elur/sdui] client: firma rechazada", v.diagnostics);
+            }
+        }
+        return { mode: "live", envelope, diagnostics: diags };
+    }
+    if (b.mode === "static" && isIRDocument(b.document)) {
+        return { mode: "static", document: b.document, diagnostics: diags };
+    }
+    throw new SduiClientError(
+        "[elur/sdui] client: payload 200 sin forma de servicio",
+        [diagnostic("sdui.client.shape", "schema", "error",
+            "ni mode:live con envelope ni mode:static con document")]);
+}
+
+/** Materializa el resultado del servicio: `live` baja el dialecto con
+ *  mountEnvelope (intents vivos, signals materializadas); `static`
+ *  devuelve el IRDocument ya plano — los handlers son los del caller
+ *  (registry de la app), porque los materializados no viajan por wire. */
+export function materializeServed(
+    res: ServedResult,
+    deps?: Omit<IntentContext, "signals">,
+    opts?: ValidateOpts,
+): MountedSdui {
+    if (res.mode === "live") {
+        return mountEnvelope(res.envelope, deps ?? {}, opts);
+    }
+    return {
+        document: res.document,
+        signals: {},
+        handlers: {},
+        diagnostics: res.diagnostics,
+    };
+}
+
+/** El ciclo completo en una llamada — para consumidores que no necesitan
+ *  intervenir entre fetch y materialización. */
+export async function fetchAndMaterialize(opts: {
+    url: string;
+    doc: string;
+    profile: SduiProfile;
+    transport: SduiTransport;
+    verify?: VerifyFn;
+    requireSig?: boolean;
+}, deps?: Omit<IntentContext, "signals">,
+    vopts?: ValidateOpts): Promise<MountedSdui> {
+    const res = await fetchServed(opts);
+    const mounted = materializeServed(res, deps, vopts);
+    if (hasErrors(mounted.diagnostics)) {
+        throw new SduiClientError(
+            "[elur/sdui] client: documento materializado con errores",
+            mounted.diagnostics);
+    }
+    return mounted;
+}

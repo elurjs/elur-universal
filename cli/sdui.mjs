@@ -50,7 +50,7 @@ const flag = (name) => {
     return i >= 0 ? args[i + 1] : undefined;
 };
 const VALUE_FLAGS = new Set(["manifest", "platform", "profile",
-    "viewport", "platforms", "tol", "out", "key", "pubkey"]);
+    "viewport", "platforms", "tol", "out", "key", "pubkey", "dir"]);
 const file = args.find((a, i) => i > 0 && !a.startsWith("--") &&
     !VALUE_FLAGS.has(args[i - 1]?.slice(2)));
 
@@ -423,12 +423,25 @@ if (sub === "gateway") {
     // --require-sig exige `sig` bien formado y --pubkey verifica
     // contra la clave esperada antes de servir.
     //
-    //   POST /serve  {envelope, profile} →
+    //   POST /serve  {doc, profile} | {envelope, profile} →
     //     200 {mode:"live", envelope} | {mode:"static", document} +
     //          {diagnostics}
     //     409 {diagnostics}            — rechazo de negociación
     //     400 {diagnostics}            — envelope ilegible/política
+    //
+    //   {doc} = id en el almacén `--dir <dir>` — el servidor POSEE el
+    //   documento (un consumidor real nunca manda el envelope que quiere
+    //   recibir; la forma inline {envelope,profile} queda para tooling).
+    //   `<dir>/<doc>.envelope.json`; el id es [A-Za-z0-9_-]+ — sin
+    //   traversal.
     const port = Number(flag("port") ?? "8471");
+    const docsDir = flag("dir");
+    const docIdRe = /^[A-Za-z0-9_-]+$/;
+    const loadDoc = (doc) => {
+        if (!docsDir || !docIdRe.test(doc)) return null;
+        const p = join(resolve(docsDir), doc + ".envelope.json");
+        return existsSync(p) ? JSON.parse(readFileSync(p, "utf-8")) : null;
+    };
     const { createServer } = await import("node:http");
     const srv = createServer(async (req, res) => {
         const send = (code, obj) => {
@@ -436,7 +449,9 @@ if (sub === "gateway") {
             res.end(JSON.stringify(obj));
         };
         if (req.method !== "POST" || req.url !== "/serve") {
-            return send(404, { error: "POST /serve {envelope, profile}" });
+            return send(404, {
+                error: "POST /serve {doc|envelope, profile}"
+            });
         }
         let body = "";
         req.on("data", (c) => { body += c; });
@@ -450,14 +465,33 @@ if (sub === "gateway") {
                     }]
                 });
             }
-            const env = req0?.envelope, profile = req0?.profile;
+            let env = req0?.envelope;
+            const profile = req0?.profile;
+            if (!env && typeof req0?.doc === "string") {
+                try {
+                    env = loadDoc(req0.doc);
+                } catch {
+                    env = null;
+                }
+                if (!env) {
+                    return send(400, {
+                        diagnostics: [{
+                            rule: "sdui.gateway.doc", class: "schema",
+                            severity: "error",
+                            message: `doc "${req0.doc}" no resuelve ` +
+                                "en el almacén (--dir) o id inválido",
+                        }]
+                    });
+                }
+            }
             if (!env || !profile?.platform) {
                 return send(400, {
                     diagnostics: [{
                         rule: "sdui.gateway.profile", class: "schema",
                         severity: "error",
-                        message: "faltan envelope o profile.platform — " +
-                            "el perfil viaja en la petición, no se adivina",
+                        message: "faltan {doc|envelope} o " +
+                            "profile.platform — el perfil viaja en la " +
+                            "petición, no se adivina",
                     }]
                 });
             }
@@ -487,7 +521,8 @@ if (sub === "gateway") {
     });
     srv.listen(port, () => {
         console.error(`[sdui] gateway :${port} — POST /serve ` +
-            `${requireSig ? "(firma exigida)" : "(sin firma)"}`);
+            `${requireSig ? "(firma exigida)" : "(sin firma)"}` +
+            (docsDir ? ` almacén=${resolve(docsDir)}` : " (sin --dir: solo {envelope} inline)"));
     });
 }
 
