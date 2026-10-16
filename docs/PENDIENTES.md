@@ -494,11 +494,15 @@ metadata, `<head>`, enlaces (ADR-0126).
        mientras el sistema seguía saturado → ceros permanentes.
     Fixes aplicados (renderer): guard nullable en `setTextDirection`,
     latch del drain escalado `500+40·N` ms (cap 5 s) y reintentos
-    `pendingZero` 4→8. Fixes aplicados (lane): la detección contaba
-    solo 0×0 estrictos (w&&h=0) pero la firma dominante es h=0 en
-    textos de ancho fijado (~24% < 30% del umbral — el warm restart
-    nunca disparó); ahora `degenerateRatio` cuenta cualquier dimensión
-    a 0, con hasta 2 warm restarts espaciados 20 s. Verificado local:
+    `pendingZero` 4→8. Fixes aplicados (lane): `degenerateRatio` cuenta
+    cualquier dimensión a 0 (la firma dominante es h=0 en textos de
+    ancho fijado — el 0×0 estricto era ~24% < 30% del umbral) y el poll
+    ya no se queda con el primer bloque ≥10 nodos: sigue leyendo hasta
+    un bloque sano (<30% degenerado) o 5 releídas sin mejora, porque
+    las rondas de re-medida emiten `[rect]` sucesivos que convergen —
+    confirmado en el run 38964236267, cuya cola de logcat mostró el
+    bloque post-remeasure con medidas sanas. Más 2 warm restarts con
+    settle 20 s si el arranque no converge solo. Verificado local:
     `divergentes=0` con el renderer modificado.
   - Pendiente: verificación del fix en el emulador CI (el carril no
     gatea PRs — la paridad geométrica web la cubre `visual-parity-web`

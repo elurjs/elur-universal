@@ -273,6 +273,17 @@ function collectAndroid(lane = {}, screen = null) {
             }
             return blocks;
         };
+        // Firma degenerada: hojas con alguna dimensión a 0 (medidas
+        // caídas al latch a main expirado — "measureNode timeout"). La
+        // forma dominante en el emulador CI es h=0: un text con ancho
+        // fijado por el padre colapsa solo en alto, así que contar solo
+        // 0×0 estrictos subestima el fallo.
+        const degenerateRatio = (block) => {
+            const vals = Object.values(block);
+            if (vals.length < 10) return 0;
+            const zeros = vals.filter((v) => v.rect[2] === 0 || v.rect[3] === 0).length;
+            return zeros / vals.length;
+        };
         // Sesión limpia: los extras trace/now solo se leen en onCreate —
         // un am start sobre activity viva caería en onNewIntent sin ellos.
         // `pm clear` borra el estado persistido (kv/tema) — las mediciones
@@ -293,33 +304,31 @@ function collectAndroid(lane = {}, screen = null) {
             if (/\bError\b|does not exist|unable to resolve/i.test(startOut))
                 throw new Error(`am start falló: ${startOut.trim().split("\n").pop()}`);
             spawnSync("sleep", [String(Math.max(2, settleMs / 1000))]);
-            // El último bloque puede ser un frame parcial (shell sin
-            // hijos) si el montaje JS llegó tras el cambio de densidad/
-            // config — se relee el logcat acumulado hasta ver un bloque
-            // "lleno" o agotar los reintentos. Umbral: una app real emite
-            // ≥10 nodos. El cold start en emulador CI (fork + libs + init
-            // motor + eval del bundle + primer frame) supera los ~9 s de
-            // la ventana vieja — 20 releídas × 2 s ≈ 40 s de presupuesto.
+            // Un bloque "lleno" (≥10 nodos) NO implica sano: en el
+            // emulador CI la primera pasada sale con medidas a 0 y las
+            // rondas de re-medida del renderer (pendingZero →
+            // requestLeafRemeasure) emiten bloques [rect] sucesivos que
+            // convergen — hay que seguir leyendo hasta el último
+            // estable, no quedarse con el primero. Presupuesto: 20
+            // releídas × 2 s ≈ 40 s, con salida anticipada si la ratio
+            // degenerada lleva 5 releídas (~10 s) sin mejorar.
             let blocks = dump();
-            for (let t = 0; t < 20 && (blocks.length === 0 || Object.keys(blocks[blocks.length - 1]).length < 10); t++) {
+            let stagnant = 0;
+            let prevRatio = 1;
+            for (let t = 0; t < 20; t++) {
+                const lastBlock = blocks[blocks.length - 1];
+                const full = blocks.length > 0 && Object.keys(lastBlock).length >= 10;
+                const ratio = full ? degenerateRatio(lastBlock) : 1;
+                if (full && ratio < 0.3) break;
+                if (full) {
+                    if (ratio < prevRatio - 0.001) stagnant = 0;
+                    else if (++stagnant >= 5) break;
+                    prevRatio = ratio;
+                }
                 spawnSync("sleep", ["2"]);
                 blocks = dump();
             }
             return blocks;
-        };
-        // Hojas con alguna dimensión a 0 = las medidas cayeron al latch a
-        // main y expiró (ElurRenderer "measureNode timeout") — típico del
-        // cold start en el emulador CI, donde el arranque cae en plena
-        // churn post-boot de la imagen google_apis. La firma dominante es
-        // h=0 (un text con ancho fijado por el padre colapsa solo en alto),
-        // así que contar solo 0×0 estrictos subestima el fallo. Warm
-        // restart (proceso y sistema ya asentados) distingue eso de una
-        // divergencia real.
-        const degenerateRatio = (block) => {
-            const vals = Object.values(block);
-            if (vals.length < 10) return 0;
-            const zeros = vals.filter((v) => v.rect[2] === 0 || v.rect[3] === 0).length;
-            return zeros / vals.length;
         };
         let blocks = launch(true);
         let last = blocks[blocks.length - 1];
