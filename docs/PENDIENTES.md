@@ -463,6 +463,24 @@ metadata, `<head>`, enlaces (ADR-0126).
   estado) cuentan como `flex-fill`/`viewportΔ`, no como divergencias.
 - [x] Runner enganchado a CI — **ADR-0143** (ver §3.16 arriba).
 
+**Estado del carril `android-parity` (nightly/manual)** *(2026-10-16)*
+
+- [x] Disco del runner — el AVD `google_apis` API 34 pedía ~7.4 GB de
+  userdata y `ubuntu-latest` llegaba con ~3 GB: `FATAL | Not enough
+  space to create userdata partition` y timeout de boot (runs del
+  10-14/15/16 — el carril nunca había estado verde). Resuelto: paso de
+  liberación (dotnet/ghc/swift/ndk ≈15 GB) + `disk-size: 3072M` +
+  `cores: 4` + `emulator-boot-timeout: 1200`. Verificado por
+  `workflow_dispatch`: el AVD crea, bootea, `adb install`/`push` OK.
+- [ ] **`[rect] no apareció en logcat`** — siguiente punto de fallo:
+  `visual-parity.mjs` lanza la app con `--ez trace true` y `ElurTrace`
+  no emite ningún bloque `[rect] begin…end` en logcat tras 3 releídas
+  (~6 s). Hipótesis a diagnosticar: extra `trace` no leído en ese path
+  de arranque, el app cae antes del primer frame (engine/asset),
+  o timing del emulador bajo TCG. Pendiente por instrucción del autor;
+  el carril no gatea PRs (la paridad geométrica web la cubre
+  `visual-parity-web` en ci.yml).
+
 ## 9. Riesgos de auditoría externa — solucionar cuanto antes (2026-10-07)
 
 Revisión externa del documento de arquitectura. Dos afirmaciones del
