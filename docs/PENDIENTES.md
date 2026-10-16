@@ -475,11 +475,19 @@ metadata, `<head>`, enlaces (ADR-0126).
 - [ ] **`[rect] no apareció en logcat`** — siguiente punto de fallo:
   `visual-parity.mjs` lanza la app con `--ez trace true` y `ElurTrace`
   no emite ningún bloque `[rect] begin…end` en logcat tras 3 releídas
-  (~6 s). Hipótesis a diagnosticar: extra `trace` no leído en ese path
-  de arranque, el app cae antes del primer frame (engine/asset),
-  o timing del emulador bajo TCG. Pendiente por instrucción del autor;
-  el carril no gatea PRs (la paridad geométrica web la cubre
-  `visual-parity-web` en ci.yml).
+  (~9 s — plausiblemente corto para el cold start del emulador).
+  Mitigado 2026-10-16 (verificación pendiente del próximo run):
+  ventana de releída 3→20 (~40 s), `am start` ya no puede fallar en
+  silencio (output chequeado — `adb()` solo lanzaba en error de spawn),
+  y el error final adjunta la cola del logcat completo para distinguir
+  crash de timing. Además: cache de `~/.android/avd` + `system-images`
+  (la descarga de ~2 GB y el boot sin snapshot eran el grueso de la
+  hora del carril), `force-avd-creation: false` para conservar el
+  snapshot, `timeout` en los comandos adb del script y
+  `timeout-minutes` en job (45) y paso (30). Si sigue fallando, el
+  logcat adjunto dirá por qué (extra `trace` no leído, app caída antes
+  del primer frame, etc.). El carril no gatea PRs (la paridad
+  geométrica web la cubre `visual-parity-web` en ci.yml).
 
 ## 9. Riesgos de auditoría externa — solucionar cuanto antes (2026-10-07)
 

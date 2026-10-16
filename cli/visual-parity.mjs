@@ -124,13 +124,14 @@ if (!url) {
     process.exit(2);
 }
 
-const adb = (a) => {
-    const cmd = ["adb", ...(serial ? ["-s", serial] : []), ...a];
+const adbRaw = (a) => spawnSync("adb", [...(serial ? ["-s", serial] : []), ...a], {
     // timeout: `adb logcat`/`am` ESPERAN dispositivo cuando no hay —
     // sin timeout el runner cuelga en vez de reportar el carril.
-    const r = spawnSync(cmd[0], cmd.slice(1), {
-        encoding: "utf8", maxBuffer: 64 << 20, timeout: 30_000,
-    });
+    encoding: "utf8", maxBuffer: 64 << 20, timeout: 30_000,
+});
+
+const adb = (a) => {
+    const r = adbRaw(a);
     if (r.error) throw r.error;
     return r.stdout ?? "";
 };
@@ -263,7 +264,14 @@ function collectAndroid(lane = {}, screen = null) {
             ? ["shell", "am", "start", "-a", "android.intent.action.VIEW",
                 "-d", `${deepScheme}://app${screen}`, "-n", `${pkg}/${activity}`, ...extras]
             : ["shell", "am", "start", "-n", `${pkg}/${activity}`, ...extras];
-        adb(startArgs);
+        // `am start` reporta "Error type 3" / "does not exist" en su
+        // output y aun así puede salir 0 — sin chequeo el lane cae 40 s
+        // después en "[rect] no apareció" sin la causa real.
+        const start = adbRaw(startArgs);
+        const startOut = `${start.stdout ?? ""}\n${start.stderr ?? ""}`;
+        if (start.error) throw start.error;
+        if (/\bError\b|does not exist|unable to resolve/i.test(startOut))
+            throw new Error(`am start falló: ${startOut.trim().split("\n").pop()}`);
         spawnSync("sleep", [String(Math.max(2, settleMs / 1000))]);
         const dump = () => {
             const log = adb(["logcat", "-d", "-s", "ElurTrace:I"]);
@@ -285,9 +293,12 @@ function collectAndroid(lane = {}, screen = null) {
         // El último bloque puede ser un frame parcial (shell sin hijos)
         // si el montaje JS llegó tras el cambio de densidad/config — se
         // relee el logcat acumulado hasta ver un bloque "lleno" o agotar
-        // los reintentos. Umbral: una app real emite ≥10 nodos.
+        // los reintentos. Umbral: una app real emite ≥10 nodos. El cold
+        // start en emulador CI (fork + libs + init motor + eval del
+        // bundle + primer frame) supera los ~9 s de la ventana vieja —
+        // 20 releídas × 2 s ≈ 40 s de presupuesto.
         let blocks = dump();
-        for (let t = 0; t < 3 && (blocks.length === 0 || Object.keys(blocks[blocks.length - 1]).length < 10); t++) {
+        for (let t = 0; t < 20 && (blocks.length === 0 || Object.keys(blocks[blocks.length - 1]).length < 10); t++) {
             spawnSync("sleep", ["2"]);
             blocks = dump();
         }
@@ -295,7 +306,18 @@ function collectAndroid(lane = {}, screen = null) {
             const png = spawnSync("adb", [...(serial ? ["-s", serial] : []), "exec-out", "screencap", "-p"]);
             if (png.stdout?.length) writeFileSync(resolve(shotsDir, `android${lane.name ? "-" + lane.name : ""}${screen ? "-" + screenTag(screen) : ""}.png`), png.stdout);
         }
-        if (!blocks.length) throw new Error("[rect] no apareció en logcat — ¿app arrancada con -e trace true?");
+        if (!blocks.length) {
+            // Fallo autodiagnóstico: sin el tail del logcat completo un
+            // crash de la app o un extra mal pasado es indistinguible
+            // de "todavía no emitió" — el log de CI es la única fuente.
+            let tail = "";
+            try {
+                tail = adb(["logcat", "-d", "-t", "120"]).split("\n")
+                    .map((l) => `  | ${l}`).join("\n");
+            } catch { /* logcat también roto — el error base basta */ }
+            throw new Error("[rect] no apareció en logcat — ¿app arrancada con -e trace true?" +
+                (tail ? `\n  cola de logcat:\n${tail}` : ""));
+        }
         return blocks[blocks.length - 1];
     } finally {
         undo();

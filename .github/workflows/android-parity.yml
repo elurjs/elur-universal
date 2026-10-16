@@ -18,6 +18,9 @@ jobs:
   parity:
     name: paridad geométrica Mareas (emulador)
     runs-on: ubuntu-latest
+    # Cota exterior ante cuelgues del emulador/adb: un run sano
+    # (cache caliente) son ~15 min; el default de 6 h quemaba runner.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -82,8 +85,23 @@ jobs:
           docker image prune -af 2>/dev/null || true
           df -h /
 
+      # La imagen del sistema (~2 GB) y el AVD se descargaban/creaban en
+      # CADA run — el grueso de la hora del carril (run 38943725879). Se
+      # cachean: sdkmanager ve el paquete instalado y omite la descarga,
+      # y el AVD conserva su snapshot → el boot pasa a segundos. La key
+      # lleva -v1 para invalidación manual si la imagen se corrompe.
+      - name: Cache AVD + imagen de sistema
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+            /usr/local/lib/android/sdk/system-images
+          key: avd-api34-google_apis-x86_64-pixel_7-v1
+
       - name: Emulador API 34 + paridad web↔Android
         uses: reactivecircus/android-emulator-runner@v2
+        timeout-minutes: 30
         with:
           api-level: 34
           target: google_apis
@@ -91,13 +109,18 @@ jobs:
           profile: pixel_7
           cores: 4
           disk-size: 3072M
+          # false: reutiliza el AVD cacheado (con snapshot); el default
+          # true lo recrea vía avdmanager --force y pierde el fast boot.
+          force-avd-creation: false
           emulator-boot-timeout: 1200
           script: |
             bun examples/mareas/serve.ts & SSR_PID=$!
             for i in $(seq 1 30); do curl -sf -o /dev/null http://localhost:3418/ && break; sleep 1; done
-            adb install -r targets/android/app/build/outputs/apk/debug/app-debug.apk
-            adb push generated/elurMareas.js /data/local/tmp/
-            bun cli/visual-parity.mjs --url http://localhost:3418/ \
+            # `adb install` no tiene timeout propio: si PackageManager no
+            # está listo pese a sys.boot_completed=1, cuelga para siempre.
+            timeout 300 adb install -r targets/android/app/build/outputs/apk/debug/app-debug.apk
+            timeout 60 adb push generated/elurMareas.js /data/local/tmp/
+            timeout 900 bun cli/visual-parity.mjs --url http://localhost:3418/ \
               --config examples/mareas/elur.app.json --asset elurMareas.js \
               --now 1700000000000 --viewport 390x844 --shots out/parity
             kill $SSR_PID
