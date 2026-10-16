@@ -31,10 +31,10 @@ también el documento afectado en el mismo commit.
   GPU). Detalle: §5.
 - [ ] **macOS / ChromeOS desktop** — declarados pendientes en
   ADR-0180 (tras Windows).
-- [ ] **Endurecimiento SDUI post-0185** — seis frentes abiertos por
-  revisión (2026-10-15): egreso por salto (redirects evaden la
-  allowlist), `lastSeq` durable, grant `worklets`, oráculo doble del
-  form-check, lockdown de intrínsecos, cuota CPU en Linux/desktop.
+- [x] **Endurecimiento SDUI post-0185** — los seis frentes de la
+  revisión (2026-10-15) quedaron implementados bajo ADR-0188: egreso por
+  salto, `lastSeq` durable, grant `worklets` + AST aritmético, oráculo
+  doble del form-check, lockdown de intrínsecos, cuota CPU en Linux.
   Detalle: §13 + `propuestas/sdui-seguridad-hardening.md`.
 - [x] **Tensión SDUI ↔ rechazo estricto** (§7.5) — resuelta por la
   política implementada (ADR-0182): el cliente conserva rechazo

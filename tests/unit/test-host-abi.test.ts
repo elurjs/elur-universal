@@ -104,8 +104,9 @@ describe("ABI de host normativa (ADR-0172)", () => {
         expect(dead).toEqual([]);
     });
 
-    it("JS_GLOBALS = globals que registra createEmbeddedHost", () => {
-        const src = read("src/backends/native/index.ts");
+    it("JS_GLOBALS = globals que registra createEmbeddedHost (y el runner con cuota)", () => {
+        const src = read("src/backends/native/index.ts")
+            + read("src/animations/runner.ts");
         const regs = [...src.matchAll(/\)\.(__elur[A-Za-z]+) = /g)].map((m) => m[1]);
         expect([...new Set(regs)].sort()).toEqual(JS_GLOBALS.map((g) => g.name).sort());
     });

@@ -251,6 +251,10 @@ export const JS_GLOBALS: readonly JsGlobal[] = [
         name: "__elurFlush", sig: "__elurFlush(): void",
         doc: "Pull: el host pide el commit de las ops pendientes (misma admisión que el frame).",
     },
+    {
+        name: "__elurInterruptRecovery", sig: "__elurInterruptRecovery(): void",
+        doc: "Cap `workletQuota` (ADR-0188): el host la invoca tras un aborto por interrupt — la excepción es uncatchable, así que es este hook quien expulsa la animación in-flight y re-arma el frame. Solo existe si el host declaró `workletArm`/`workletDisarm`.",
+    },
 ];
 
 /** Obligaciones del host que no son un método — orden y entorno. */
