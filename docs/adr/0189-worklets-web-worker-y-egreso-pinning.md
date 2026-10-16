@@ -60,8 +60,8 @@ ejecuta los worklets **elegibles** en un `Worker` dedicado:
   contexto UI nativo la compilación es `JS_Eval`). `onmessage` queda
   como entry point instalado **antes** del lockdown (con el global
   congelado la asignación fallaría).
-- **Elegibilidad** (fail-closed, declarada): `isWorkletSrcLiteral(src)`
-  + `!hasDynamicImport(src)` + `import()` ausente + todos los locales
+- **Elegibilidad** (fail-closed, declarada): `isWorkletSrcLiteral(src)` +
+  `!hasDynamicImport(src)` + `import()` ausente + todos los locales
   de `signals` identificadores válidos + `validateWorkletSrc` sin
   missing. Worklets con capturas por closure (`__mainCaptures`) **no
   cruzan** — su semántica requiere el closure vivo; caen al
