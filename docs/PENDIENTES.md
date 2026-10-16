@@ -472,8 +472,9 @@ metadata, `<head>`, enlaces (ADR-0126).
   liberación (dotnet/ghc/swift/ndk ≈15 GB) + `disk-size: 3072M` +
   `cores: 4` + `emulator-boot-timeout: 1200`. Verificado por
   `workflow_dispatch`: el AVD crea, bootea, `adb install`/`push` OK.
-- [ ] **`[rect]`/medidas en el emulador CI** — dos causas ya
-  intervenidas (2026-10-16, run 38955079744):
+- [x] **`[rect]`/medidas en el emulador CI — VERDE** (run 38971668912,
+  2026-10-16: `divergentes=0` en 11m26s, primera vez del carril).
+  Cadena de causas intervenidas:
   - `[rect] no apareció en logcat`: la ventana era ~9 s tras `am start`
     — el cold start del emulador la supera. Resuelto: 20 releídas ≈40 s,
     `am start` ya no falla en silencio (output chequeado) y el error
@@ -504,11 +505,19 @@ metadata, `<head>`, enlaces (ADR-0126).
     bloque post-remeasure con medidas sanas. Más 2 warm restarts con
     settle 20 s si el arranque no converge solo. Verificado local:
     `divergentes=0` con el renderer modificado.
-  - Pendiente: verificación del fix en el emulador CI (el carril no
-    gatea PRs — la paridad geométrica web la cubre `visual-parity-web`
-    en ci.yml). Si la imagen API 34 sigue rindiendo distinto, los
-    siguientes pasos son dump de `measureTimeouts`/`ElurMetrics` en la
-    traza y evaluar subir el presupuesto del latch por-hoja.
+  - **Verificado en CI**: `divergentes=0` en tres runs seguidos
+    (38966674214, 38969733530 y el run verde completo 38971668912 en
+    11m26s) — la medida converge en el emulador API 34. Los fallos
+    restantes eran del script YAML, no de paridad: la action ejecuta
+    cada línea del `script:` como `sh -c` independiente (la
+    continuación `\` partía el comando → exit 2; `SSR_PID` no
+    persistía entre líneas) y `pkill -f` se auto-matcheaba en la línea
+    compuesta (exit code null — mató a su propio shell tras una
+    paridad verde). Además el teardown interno del action tras
+    `emu kill` quemaba ~10 min por run — resuelto matando el emulador
+    dentro del propio script (`adb emu kill`, preservando el exit
+    code). El carril sigue sin gatear PRs — la paridad geométrica web
+    la cubre `visual-parity-web` en ci.yml.
 
 ## 9. Riesgos de auditoría externa — solucionar cuanto antes (2026-10-07)
 
