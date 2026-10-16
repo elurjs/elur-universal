@@ -36,6 +36,14 @@ jobs:
         run: bun run gen:all
         # gen-hbc falla si hermesc no emite HBC 99 (match exacto del runtime)
 
+      # ADR-0182 P2: test-sdui-oracle spawnea el Yoga real en
+      # native/layout-oracle/build (gitignored) — sin compilarlo el
+      # spawn devuelve status null. Ubuntu-latest ya trae cmake+g++.
+      - name: Build oráculo de layout (yoga_oracle)
+        run: |
+          cmake -S native/layout-oracle -B native/layout-oracle/build
+          cmake --build native/layout-oracle/build -j"$(nproc)"
+
       - name: Unit tests (vitest)
         run: bun run test
 

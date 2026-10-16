@@ -69,6 +69,19 @@ jobs:
       - name: Bundle JS de Mareas para appAsset
         run: bun cli/gen-bundle.mjs examples/mareas/entry.ts generated/elurMareas.js --platform android
 
+      # El AVD con google_apis pide ~7.4 GB de userdata y el runner
+      # llega con ~3 GB libres → el boot moría con "Not enough space to
+      # create userdata partition" (2026-10-15/16). Se liberan los
+      # toolchains que el job no usa y se acota el userdata — nuestra
+      # app ocupa ~100 MB.
+      - name: Liberar disco para el AVD
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /usr/local/share/powershell /usr/share/swift \
+            /usr/local/lib/android/sdk/ndk 2>/dev/null || true
+          docker image prune -af 2>/dev/null || true
+          df -h /
+
       - name: Emulador API 34 + paridad web↔Android
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -76,6 +89,9 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_7
+          cores: 4
+          disk-size: 3072M
+          emulator-boot-timeout: 1200
           script: |
             bun examples/mareas/serve.ts & SSR_PID=$!
             for i in $(seq 1 30); do curl -sf -o /dev/null http://localhost:3418/ && break; sleep 1; done
