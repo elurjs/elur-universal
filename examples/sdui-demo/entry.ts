@@ -32,6 +32,8 @@ import { mountEnvelope } from "../../src/sdui/envelope";
 import { resolveTransitionSpec } from "../../src/sdui/index";
 import { HTTP_MODULE, httpTransport } from "../../src/sdui/httpModule";
 import { CRYPTO_MODULE, moduleVerifier } from "../../src/sdui/cryptoModule";
+import { kvSeqStore } from "../../src/sdui/seqStore";
+import { createKvStore } from "@elurjs/kv";
 import type { IRDocument } from "../../src/ir/schema";
 import type { Signal } from "@elurjs/core/signals";
 
@@ -254,16 +256,26 @@ async function boot(): Promise<void> {
             "perfil no servible: " + JSON.stringify(diagnostics)), {});
         return;
     }
+    // ADR-0188 — piso anti-rollback durable: el seq sobrevive al cold
+    // start en el kv local. Sin kv negociado la política degrada a
+    // piso en sesión (ventana declarada, aviso audible).
+    const kvStore = await createKvStore();
+    if (!kvStore) {
+        console.warn("[sdui-demo] kv no negociado — piso seq solo en " +
+            "sesión: un cold start reabre el rollback window");
+    }
     // ADR-0185 — política de seguridad del cliente (vive en el
     // composition root, nunca en el wire): firma obligatoria contra
     // el keyring pineado por kid, anti-rollback por seq y mínimo
-    // privilegio por firmante para intents.
+    // privilegio por firmante para intents y worklets (ADR-0188:
+    // clase `worklets` con default-deny).
     const policy = {
         requireSig: true,
         trustedSigners: {
             "demo": "XrZB8lxtUTSwnPXmWKZuxu_s69CwjQztyu0SgiLy95Q",
         },
-        lastSeq: 0,
+        seqs: kvStore ? kvSeqStore(kvStore, `sdui.seq.${DOC}:`) : undefined,
+        lastSeq: kvStore ? undefined : 0,
         grants: {
             "demo": {
                 modules: ["crypto.*", "http.request"],
@@ -271,6 +283,7 @@ async function boot(): Promise<void> {
                 send: ["flujo"],
                 nav: [],
                 hosts: ["10.0.2.2:8471"],
+                worklets: ["fadeOnScroll"],
             },
         },
     };

@@ -120,6 +120,16 @@ export const HOST_CALLS: readonly HostCall[] = [
         adr: "ADR-0087", doc: "Teardown del contexto UI de la sesión.",
     },
     {
+        name: "workletArm", sig: "workletArm(polls?: number): void", cap: "workletQuota",
+        adr: "ADR-0188",
+        doc: "Arma la cuota CPU del runtime para la próxima llamada a fn de worklet (polls del interrupt handler; default del host). El aborto llega como excepción uncatchable (ni catch ni finally corren): el handler la desarma al disparar y el host debe invocar `__elurInterruptRecovery` tras el aborto para que el runner expulse la animación in-flight y re-arme el frame.",
+    },
+    {
+        name: "workletDisarm", sig: "workletDisarm(): void", cap: "workletQuota",
+        adr: "ADR-0188",
+        doc: "Desarma la cuota tras la llamada — el runtime vuelve a contar sin tope. Cubre el path normal/catchable; en aborto uncatchable el propio interrupt handler se auto-desarma al disparar.",
+    },
+    {
         name: "engine", sig: "engine: string", cap: "",
         adr: "ADR-0044",
         doc: "Motor DECLARADO por el host (\"quickjs-ng\", \"hermes\", …) — el runtime nunca lo infiere.",

@@ -112,6 +112,16 @@ interface NativeBridge {
     /** Teardown de sesión del contexto UI (cancela todo lo vivo). */
     uiWorkletReset?(): void;
     /**
+     * ADR-0188 — cap "worklet-quota": el host acota la CPU del runtime
+     * por llamada a fn de worklet (interrupt handler en QuickJS). El
+     * runner arma antes de invocar y desarma en finally; un bucle del
+     * firmante corta por InternalError y el worklet se cancela. Ausente,
+     * el runner corre sin cuota (web/hosts legacy — declarado, no
+     * silencio: el contexto UI sí tiene cuota propia siempre).
+     */
+    workletArm?(polls?: number): void;
+    workletDisarm?(): void;
+    /**
      * Identidad del motor DECLARADA por el host al registrar el bridge
      * (ADR-0044): "quickjs-ng" | "hermes" | … El runtime nunca la
      * infiere del global (la heurística HermesInternal informaba
@@ -161,6 +171,8 @@ export interface HostCapabilities {
     uiWorklet: boolean;
     /** ADR-0123 — backend raster Skia para `canvas` renderPolicy:"custom". */
     skia: boolean;
+    /** ADR-0188 — cuota CPU por llamada a worklet en el runtime principal. */
+    workletQuota: boolean;
 }
 
 /**
@@ -889,6 +901,8 @@ export function createEmbeddedHost(
                     uiWorklet: typeof b?.uiWorkletStart === "function",
                     skia: typeof b?.supportsSkia === "function" &&
                         b.supportsSkia() === true,
+                    workletQuota: typeof b?.workletArm === "function" &&
+                        typeof b?.workletDisarm === "function",
                 },
             };
         },
@@ -917,10 +931,16 @@ export function createEmbeddedHost(
     // animate() no-opea.
     const b0 = bridge();
     if (b0?.requestFrame) {
+        // ADR-0188: cuota CPU por llamada a wk.fn si el host la declara
+        // (interrupt handler — Linux); hosts sin la cap corren sin tope.
+        const quota = typeof b0.workletArm === "function" &&
+            typeof b0.workletDisarm === "function"
+            ? { arm: () => b0.workletArm!(), disarm: () => b0.workletDisarm!() }
+            : undefined;
         const main = createMainThreadRunner((cb) => {
             frameCbs.push(cb);
             if (sessionState !== "suspended") b0.requestFrame!();
-        });
+        }, quota);
         // ADR-0087: cap "ui-worklet" — el host (QuickJS-ng) declara el
         // segundo contexto del hilo UI; el runner decide por worklet la
         // elegibilidad (signal capturada + bind compositor) y delega el

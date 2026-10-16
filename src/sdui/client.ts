@@ -44,6 +44,7 @@ import type { IntentContext } from "./intents";
 import { verifyEnvelopeSignature } from "./sign";
 import type { VerifyFn } from "./sign";
 import type { SignerGrants } from "./envelope";
+import type { SeqStore } from "./seqStore";
 import type { HttpRequest, HttpResponse } from "./httpModule";
 
 /** ADR-0185 — política de seguridad del CLIENTE (vive fuera del wire —
@@ -59,6 +60,13 @@ export type SduiPolicy = {
     /** Anti-rollback: último `seq` aceptado del doc — el envelope debe
      *  superarlo. Definido ⇒ el doc DEBE traer `seq` firmado. */
     lastSeq?: number;
+    /** ADR-0188 — anti-rollback durable: piso de `seq` por firmante en
+     *  almacenamiento persistente (`kvSeqStore` sobre el módulo kv).
+     *  El piso efectivo es `max(lastSeq, seqs.read(kid))` — cubre el
+     *  cold start donde `lastSeq` vuelve a su constante. La escritura
+     *  se awaita antes de aceptar; solo se escribe con firma
+     *  verificada (un doc sin firmar nunca eleva el piso). */
+    seqs?: SeqStore;
     /** Reloj inyectable (ms epoch) para `notAfter` — default now. */
     nowMs?: number;
     /** Mínimo privilegio por firmante — key `kid` (o la `key` cuando el
@@ -230,29 +238,54 @@ export async function fetchServed(opts: {
                     `notAfter ${envelope.notAfter} < ahora — doc firmado ` +
                     "fuera de ventana")]);
         }
-        if (policy?.lastSeq !== undefined) {
+        if (policy?.lastSeq !== undefined || policy?.seqs) {
             if (typeof envelope.seq !== "number") {
                 throw new SduiClientError(
                     "[elur/sdui] client: política seq sin campo",
                     [diagnostic("sdui.env.seq", "intent-auth", "error",
-                        "lastSeq activo y el envelope no declara seq — " +
-                        "sin monotonía no hay anti-rollback")]);
+                        "anti-rollback activo y el envelope no declara " +
+                        "seq — sin monotonía no hay anti-rollback")]);
             }
-            if (envelope.seq <= policy.lastSeq) {
+            const who = envelope.sig?.kid ?? envelope.sig?.key ?? "";
+            const stored = policy?.seqs
+                ? await policy.seqs.read(who)
+                : null;
+            const floor = Math.max(policy?.lastSeq ?? -1, stored ?? -1);
+            if (envelope.seq <= floor) {
                 throw new SduiClientError(
                     "[elur/sdui] client: rollback rechazado",
                     [diagnostic("sdui.env.rollback", "intent-auth",
                         "error",
                         `seq ${envelope.seq} <= último aceptado ` +
-                        `${policy.lastSeq} — envelope viejo reenviado`,
-                        { expected: `> ${policy.lastSeq}` })]);
+                        `${floor} — envelope viejo reenviado`,
+                        { expected: `> ${floor}` })]);
+            }
+            // ADR-0188 — el piso se persiste ANTES de aceptar y solo
+            // con firma verificada: un doc sin firmar no puede elevar
+            // el piso (DoS propio). Fallo de escritura → rechazo:
+            // aceptar sin persistir reabre la ventana en el cold start.
+            if (envelope.sig && policy?.seqs) {
+                try {
+                    await policy.seqs.write(who, envelope.seq);
+                } catch (e) {
+                    throw new SduiClientError(
+                        "[elur/sdui] client: piso seq no persistido",
+                        [diagnostic("sdui.env.seq.persist", "intent-auth",
+                            "error",
+                            "el store rechazó la escritura — aceptar " +
+                            "sin persistir reabre el rollback",
+                            {
+                                actual: e instanceof Error
+                                    ? e.message : String(e)
+                            })]);
+                }
             }
         }
         return { mode: "live", envelope, diagnostics: diags };
     }
     if (b.mode === "static" && isIRDocument(b.document)) {
         if (requireSig || policy?.trustedSigners ||
-            policy?.lastSeq !== undefined) {
+            policy?.lastSeq !== undefined || policy?.seqs) {
             throw new SduiClientError(
                 "[elur/sdui] client: static bajo política de firma",
                 [diagnostic("sdui.sig.absent", "intent-auth", "error",

@@ -156,6 +156,51 @@ assert(isWorkletSrcLiteral("function(t){ return t }") &&
     !isWorkletSrcLiteral("((a)=>1)(x)"),
     "form literal acepta fn/arrow, rechaza efectos");
 
+// ADR-0188 §2.2 — corpus congelado del doble-oráculo (vs @babel/parser
+// en el test unitario): cada fila fija el veredicto acordado.
+// Cola coma/semicolon tras `=>` = efecto en el materializador → reject;
+// keyword sin frontera (`asyncfunction`, `functionx`) = llamada → reject;
+// `,`/`;` dentro de parens/braces/strings/comentarios = parte del cuerpo
+// del arrow → accept. Regex literal con `,;` → falso-reject documentado.
+var corpus = [
+    ["x => x, fetch('e')", false],
+    ["x => x; fetch('e')", false],
+    ["(a,b) => a+b, (function(){})()", false],
+    ["x => x, (0).x", false],
+    ["asyncfunction(){}", false],
+    ["functionx(){}", false],
+    ["asyncfn => 1", true],              // ident arrow — `asyncfn` no es keyword
+    ["x => f(a, b)", true],              // coma dentro de parens = args
+    ["x => ({a: 1, b: 2})", true],       // coma dentro de objeto
+    ["x => 'a,b;c'", true],              // ,; dentro de string
+    ["x => { let y = 1; y += x; return y }", true],  // ; dentro del bloque
+    ["x => x // comentario ; , ", false], // // a EOL tragaba el wrapper
+    ["x => x /* , ; */", true],
+    ["x => x /* sin cerrar , ", false],  // comentario sin cerrar
+    ["x => /[,;]/.test(x)", true],       // [ ] del regex = profundidad
+    ["x => /a,b/", false],               // regex con , a tope → falso-reject
+    ["x => {} + f()", false],            // tail-operador tras bloque
+    ["x => {} x", false],
+    ["return=>x", false],                // keyword como param
+    ["x => ({})", true],
+    ["x => {}", true],
+    ["(a => b) => c", false],            // arrow colada como "param"
+    ["x =>", false],                     // body vacío — babel lo rechaza igual
+    ["function f(a,b){ return a+b }", true],
+    ["function f(){ return ','; }", true],
+];
+var cFails = 0;
+for (var ci = 0; ci < corpus.length; ci++) {
+    var got = isWorkletSrcLiteral(corpus[ci][0]);
+    if (got !== corpus[ci][1]) {
+        cFails++;
+        console.log("FAIL corpus[" + ci + "]: " +
+            JSON.stringify(corpus[ci][0]) + " → " + got +
+            " (esperado " + corpus[ci][1] + ")");
+    }
+}
+assert(cFails === 0, "corpus form-checker: " + cFails + " divergencias");
+
 var mw = materializeWorklets({
     probe: {
         src: "function(){ return typeof fetch + '|' + " +

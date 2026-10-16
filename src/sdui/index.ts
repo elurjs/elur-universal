@@ -37,6 +37,10 @@ export {
 } from "./client";
 export type { ServedResult, SduiPolicy, SduiTransport } from "./client";
 export {
+    createMemorySeqStore, kvSeqStore, wipeSeqStore,
+} from "./seqStore";
+export type { SeqKv, SeqStore } from "./seqStore";
+export {
     HTTP_MAX_BODY, HTTP_MODULE, HTTP_TIMEOUT_MS, httpModuleDef,
     httpTransport,
 } from "./httpModule";

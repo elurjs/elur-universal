@@ -23,6 +23,8 @@ import { EVENT_CONTRACT_VERSION } from "../../src/events";
 import {
     SEMANTICS_VERSION, SEMANTIC_PROPS, isSemanticProp, liveRegionValue,
 } from "../../src/ir/semantics";
+import { animate } from "../../src/animations/runner";
+import { worklet } from "../../src/animations/worklet";
 
 const g = globalThis as Record<string, unknown>;
 let passed = 0;
@@ -270,7 +272,47 @@ const seededLane = (st: (f: () => void, ms: number) => unknown, done: () => void
     st(step, 0);
 };
 
-const hostCarril = (hb: { engine?: unknown; platform?: unknown; bridgeAbi?: unknown; threadModel?: unknown }) => {
+// ADR-0188 §cuota — carril de CPU por worklet (solo si el host declara
+// la cap workletQuota = workletArm/workletDisarm): un worklet con bucle
+// infinito corre bajo presupuesto armado — el interrupt handler lo corta
+// (InternalError → cancel) sin congelar el runner: la animación hermana
+// debe resolver en los mismos frames. Hosts sin la cap → skip declarado
+// (Android acota el contexto UI por su propio presupuesto).
+const quotaLane = (hb: { workletArm?: unknown },
+    st: (f: () => void, ms: number) => unknown, done: () => void) => {
+    if (typeof hb.workletArm !== "function") {
+        check("cuota: workletArm declarado", true, "sin cap — skip");
+        done();
+        return;
+    }
+    let badRejected = false;
+    let okResolved = false;
+    const bad = animate(worklet(function () {
+        for (; ;) { /* bucle del firmante — la cuota lo corta */ }
+    }));
+    const good = animate(worklet(function () { }), { duration: 32 });
+    bad?.finished.then(
+        () => { /* resolve sería un bug de la cuota */ },
+        () => { badRejected = true; });
+    good?.finished.then(
+        () => { okResolved = true; },
+        () => { /* reject no cuenta — lo que manda es badRejected */ });
+    const t0 = Date.now();
+    const poll = () => {
+        if ((badRejected && okResolved) || Date.now() - t0 > 3000) {
+            check("cuota: bucle infinito cortado (animación rechazada)",
+                badRejected);
+            check("cuota: animación hermana resuelve tras el corte",
+                okResolved);
+            done();
+            return;
+        }
+        st(poll, 16);
+    };
+    st(poll, 16);
+};
+
+const hostCarril = (hb: { engine?: unknown; platform?: unknown; bridgeAbi?: unknown; threadModel?: unknown; workletArm?: unknown }) => {
     check("host: declara engine",
         typeof hb.engine === "string" && hb.engine !== "", String(hb.engine));
     check("host: declara platform",
@@ -302,10 +344,10 @@ const hostCarril = (hb: { engine?: unknown; platform?: unknown; bridgeAbi?: unkn
                 `commits ${m0.commits}→${m.commits}`);
             check("host: __elur_commit_ack confirma el commit", acked,
                 `acked ${m.acked}/${m.commits}`);
-            // Carril de interleaving (ADR-0187): corre en ambos
-            // perfiles; en D los posts entre ejecutores intercalan
-            // de verdad.
-            seededLane(st, finish);
+            // Carril de cuota CPU (ADR-0188) → interleaving (ADR-0187):
+            // corre en ambos perfiles; en D los posts entre ejecutores
+            // intercalan de verdad.
+            quotaLane(hb, st, () => seededLane(st, finish));
             return;
         }
         st(poll, 16);

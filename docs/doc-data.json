@@ -1,5 +1,5 @@
 {
-  "generated": "2026-10-15",
+  "generated": "2026-10-16",
   "note": "generado por cli/gen-doc-data.mjs — fuente de los bloques docgen del documento maestro (check-doc-sync.mjs). No editar a mano.",
   "versions": {
     "IR_VERSION": 10,
@@ -31,17 +31,17 @@
     "propsCapability": 44,
     "eventsCapability": 17,
     "universalEvents": 16,
-    "unitFiles": 114,
+    "unitFiles": 115,
     "unitTests": 962,
-    "parityLanes": 52,
+    "parityLanes": 53,
     "stressLanes": 1,
     "wireCorpusCases": 12,
     "layoutCorpusCases": 31,
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 187,
-      "count": 175
+      "max": 188,
+      "count": 176
     }
   },
   "hostAbi": {
@@ -164,6 +164,20 @@
         "cap": "uiWorklet",
         "adr": "ADR-0087",
         "doc": "Teardown del contexto UI de la sesión."
+      },
+      {
+        "name": "workletArm",
+        "sig": "workletArm(polls?: number): void",
+        "cap": "workletQuota",
+        "adr": "ADR-0188",
+        "doc": "Arma la cuota CPU del runtime para la próxima llamada a fn de worklet (polls del interrupt handler; default del host). El aborto llega como excepción uncatchable (ni catch ni finally corren): el handler la desarma al disparar y el host debe invocar `__elurInterruptRecovery` tras el aborto para que el runner expulse la animación in-flight y re-arme el frame."
+      },
+      {
+        "name": "workletDisarm",
+        "sig": "workletDisarm(): void",
+        "cap": "workletQuota",
+        "adr": "ADR-0188",
+        "doc": "Desarma la cuota tras la llamada — el runtime vuelve a contar sin tope. Cubre el path normal/catchable; en aborto uncatchable el propio interrupt handler se auto-desarma al disparar."
       },
       {
         "name": "engine",
@@ -2093,6 +2107,10 @@
     {
       "id": "0187",
       "title": "Modelo de hilos — cuatro ejecutores lógicos, invariantes y perfiles de conformidad"
+    },
+    {
+      "id": "0188",
+      "title": "SDUI — endurecimiento del modelo de seguridad (seis frentes)"
     }
   ],
   "wireOps": [

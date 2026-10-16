@@ -4,14 +4,22 @@
 // el host y se invoca por el contrato de módulos (ADR-0076).
 //
 // CONTRATO del comando `request`:
-//   input  { method, url, headers?, body? } — headers es un objeto
-//          JSON plano {nombre: valor} (referencia opaca `HttpHeaders`);
-//          body es texto ya serializado por el cliente.
-//   output { status, body } — status HTTP real (0 si no hubo respuesta);
-//          body crudo como texto. El status >= 400 NO es error del
+//   input  { method, url, headers?, body?, allow?, allowPrivate? } —
+//          headers es un objeto JSON plano {nombre: valor} (referencia
+//          opaca `HttpHeaders`); body es texto ya serializado por el
+//          cliente; `allow` es la lista host[:port] que el transporte
+//          declara para re-chequear CADA salto de redirect en el host
+//          (ADR-0188 — el chequeo JS solo ve la URL inicial; un 302 a
+//          otro host la evadía); `allowPrivate` permite destinos en
+//          rangos reservados (default denegado en saltos).
+//   output { status, body, finalUrl } — status HTTP real (0 si no hubo
+//          respuesta); body crudo como texto; finalUrl = URL tras el
+//          último salto de redirect. El status >= 400 NO es error del
 //          comando: viaja en output y la política la decide el cliente.
 //   error  code "network" — sin respuesta (DNS, TLS, timeout, cleartext
-//          bloqueado por el SO). El módulo nunca lanza por 4xx/5xx.
+//          bloqueado por el SO); "egress_denied" — salto de redirect
+//          fuera de política (ADR-0188); "too_many_redirects" — >5
+//          saltos; "body_too_large" — >4 MiB. Nunca lanza por 4xx/5xx.
 //
 // Límites del contrato (fail-closed): timeout 10 s conecta+lee; body de
 // respuesta acotado a 4 MiB — más grande es "network"/"body_too_large",
@@ -48,8 +56,12 @@ export const httpModuleDef: NativeModuleDef = {
                 url: "string",
                 headers: "HttpHeaders|null",
                 body: "string|null",
+                // El DSL no admite T[]|null — `?` = campo ausente cuando
+                // no hay lista de egreso (el host la aplica por salto).
+                allow: "string[]?",
+                allowPrivate: "boolean|null",
             },
-            output: { status: "number", body: "string" },
+            output: { status: "number", body: "string", finalUrl: "string" },
         },
     },
 };
@@ -103,11 +115,17 @@ export function httpTransport(
                     `allowlist de egreso: ${m[1]}`);
             }
         }
+        // ADR-0188 — la lista de egreso también viaja al módulo: los
+        // redirects se siguen manualmente en el host y cada salto la
+        // re-chequea (el chequeo de arriba solo ve la URL inicial).
         const r = (await entry.invoke("request", {
             method: req.method,
             url: req.url,
             headers: req.headers ?? null,
             body: req.body ?? null,
+            // `?` = ausente sin lista (JSON.stringify omite undefined).
+            allow: opts?.allowHosts,
+            allowPrivate: null,
         })) as { status?: unknown; body?: unknown } | null;
         if (!r || typeof r.status !== "number" || typeof r.body !== "string") {
             throw new Error(

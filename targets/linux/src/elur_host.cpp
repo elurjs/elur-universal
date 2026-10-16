@@ -162,6 +162,22 @@ JSValue globalFn(const char *name) {
   return fn;
 }
 
+// ADR-0188 §cuota — un aborto por interrupt llega al JS_Call como
+// excepción uncatchable: el tick del runner murió a mitad de la
+// iteración y su animación in-flight quedó marcada. Este hook es la
+// entrada que expulsa la animación y re-arma el frame. Contrato de la
+// cap workletQuota: el host la invoca tras todo aborto uncatchable.
+void elurInterruptRecovery() {
+  JSValue rec = globalFn("__elurInterruptRecovery");
+  if (JS_IsFunction(g_ctx, rec)) {
+    JSValue r = JS_Call(g_ctx, rec, JS_UNDEFINED, 0, nullptr);
+    if (JS_IsException(r))
+      logJsException(g_ctx, "recovery error");
+    JS_FreeValue(g_ctx, r);
+  }
+  JS_FreeValue(g_ctx, rec);
+}
+
 void callHandler0(const char *name) {
 #if ELUR_THREAD_MODEL_D
   if (!onJsThread()) {
@@ -175,12 +191,22 @@ void callHandler0(const char *name) {
     deferCall0(name);
     return;
   }
+  // Pre-jsBoot (S) o js no listo (D en hilo js): el runtime aún no
+  // existe — los eventos tempranos se re-emiten tras el mount.
+  if (!g_ctx)
+    return;
   JSValue fn = globalFn("__elurCallHandler");
   if (JS_IsFunction(g_ctx, fn)) {
     JSValue arg = JS_NewString(g_ctx, name);
     JSValue ret = JS_Call(g_ctx, fn, JS_UNDEFINED, 1, &arg);
-    if (JS_IsException(ret))
+    if (JS_IsException(ret)) {
+      JSValue exc = JS_GetException(g_ctx);
+      const bool uncatch = JS_IsUncatchableError(exc);
+      JS_Throw(g_ctx, exc);
       logJsException(g_ctx, "handler error");
+      if (uncatch)
+        elurInterruptRecovery();
+    }
     JS_FreeValue(g_ctx, ret);
     JS_FreeValue(g_ctx, arg);
   }
@@ -203,6 +229,8 @@ void callHandlerStr(const char *name, const char *value) {
     deferCallStr(name, value);
     return;
   }
+  if (!g_ctx)
+    return;
   JSValue fn = globalFn("__elurCallHandlerWithString");
   if (JS_IsFunction(g_ctx, fn)) {
     if (getenv("ELUR_DEBUG"))
@@ -210,8 +238,14 @@ void callHandlerStr(const char *name, const char *value) {
     JSValue args[2] = {JS_NewString(g_ctx, name),
                        JS_NewString(g_ctx, value ? value : "")};
     JSValue ret = JS_Call(g_ctx, fn, JS_UNDEFINED, 2, args);
-    if (JS_IsException(ret))
+    if (JS_IsException(ret)) {
+      JSValue exc = JS_GetException(g_ctx);
+      const bool uncatch = JS_IsUncatchableError(exc);
+      JS_Throw(g_ctx, exc);
       logJsException(g_ctx, "handler error");
+      if (uncatch)
+        elurInterruptRecovery();
+    }
     JS_FreeValue(g_ctx, ret);
     JS_FreeValue(g_ctx, args[0]);
     JS_FreeValue(g_ctx, args[1]);
@@ -483,6 +517,58 @@ JSValue jsCancelCommand(JSContext *ctx, JSValueConst, int argc,
   return JS_UNDEFINED;
 }
 
+// ADR-0188 §cuotas — presupuesto CPU por llamada a fn de worklet en el
+// runtime principal (mismo patrón que el contexto UI de Android):
+// quickjs-ng llama al interrupt handler cada JS_INTERRUPT_COUNTER_INIT
+// (~10k saltos hacia atrás); el runner arma antes de wk.fn y desarma en
+// finally (ElurBridge.workletArm/workletDisarm, cap "workletQuota").
+// UINT64_MAX = desarmado — el handler nunca llega a 0 en código del
+// host; agotado (0) sigue cortando hasta el disarm del finally.
+static std::atomic<uint64_t> g_wkBudget{UINT64_MAX};
+
+// ~3M saltos por llamada a fn — un worklet legítimo es O(vistas);
+// 200 polls ≈ ~20-50ms y cortan un bucle infinito sin congelar el tick.
+#define ELUR_WK_POLLS_PER_FN 200u
+// Heap/pila del runtime principal — paridad con el bridge Android
+// (elurBridge.cpp): 64MB / 2MB. El contexto parse-only del ui (perfil
+// D) recibe el mismo techo: su input es el JSON de ops propio, pero una
+// frame patológica no debe poder agotar la heap del host.
+#define ELUR_RT_HEAP_LIMIT (64u * 1024 * 1024)
+#define ELUR_RT_STACK_LIMIT (2u * 1024 * 1024)
+
+int elurInterruptHandler(JSContext *, void *) {
+  uint64_t b = g_wkBudget.load(std::memory_order_relaxed);
+  if (b == UINT64_MAX)
+    return 0; // desarmado — código del host nunca corta
+  if (b == 0) {
+    // La excepción del interrupt es uncatchable (JS_SetUncatchableError):
+    // ni catch ni finally corren — el src del wire no puede interceptarla
+    // y el disarm del runner tampoco, así que ocurre aquí o todo el JS
+    // posterior moriría en el primer poll. El JS_Call aborta sí o sí.
+    g_wkBudget.store(UINT64_MAX, std::memory_order_relaxed);
+    return 1;
+  }
+  g_wkBudget.store(b - 1, std::memory_order_relaxed);
+  return 0;
+}
+
+JSValue jsWorkletArm(JSContext *ctx, JSValueConst, int argc,
+                     JSValueConst *argv) {
+  uint64_t polls = ELUR_WK_POLLS_PER_FN;
+  if (argc > 0) {
+    int64_t v = 0;
+    if (JS_ToInt64(ctx, &v, argv[0]) == 0 && v > 0)
+      polls = (uint64_t)v;
+  }
+  g_wkBudget.store(polls, std::memory_order_relaxed);
+  return JS_UNDEFINED;
+}
+
+JSValue jsWorkletDisarm(JSContext *, JSValueConst, int, JSValueConst *) {
+  g_wkBudget.store(UINT64_MAX, std::memory_order_relaxed);
+  return JS_UNDEFINED;
+}
+
 // console.* — quickjs no define console; el bundle lo usa
 // ([elur] runtime: … y logs de app).
 JSValue jsConsole(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
@@ -532,6 +618,13 @@ void installGlobals() {
   JS_SetPropertyStr(
       g_ctx, bridge, "cancelCommand",
       JS_NewCFunction(g_ctx, jsCancelCommand, "cancelCommand", 1));
+  // ADR-0188 — cap "workletQuota": armado/desarmado de la cuota CPU
+  // por llamada a fn de worklet (interrupt handler sobre g_rt).
+  JS_SetPropertyStr(g_ctx, bridge, "workletArm",
+                    JS_NewCFunction(g_ctx, jsWorkletArm, "workletArm", 1));
+  JS_SetPropertyStr(
+      g_ctx, bridge, "workletDisarm",
+      JS_NewCFunction(g_ctx, jsWorkletDisarm, "workletDisarm", 0));
   // ADR-0044/0158/0172: el host declara motor, plataforma y la versión
   // de superficie que implementa — el runtime no los infiere.
   JS_SetPropertyStr(g_ctx, bridge, "engine", JS_NewString(g_ctx, "quickjs-ng"));
@@ -592,6 +685,10 @@ bool evalFile(const std::string &path, const char *label) {
 // corre inline en hostInit; en D se postea al hilo js (toca g_ctx).
 void jsBoot() {
   g_rt = JS_NewRuntime();
+  // ADR-0188 — límites del runtime principal + cuota CPU por worklet.
+  JS_SetMemoryLimit(g_rt, ELUR_RT_HEAP_LIMIT);
+  JS_SetMaxStackSize(g_rt, ELUR_RT_STACK_LIMIT);
+  JS_SetInterruptHandler(g_rt, elurInterruptHandler, nullptr);
   g_ctx = JS_NewContext(g_rt);
   installGlobals();
 #if ELUR_THREAD_MODEL_D
@@ -650,12 +747,12 @@ bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
 
 #if ELUR_THREAD_MODEL_D
   // Contexto parse-only del hilo ui: recibe el JSON de ops del js.
+  // Sin interrupt handler (nunca corre código del wire — solo
+  // JS_ParseJSON de ops propias), pero heap/pila acotados igual.
   g_prt = JS_NewRuntime();
+  JS_SetMemoryLimit(g_prt, ELUR_RT_HEAP_LIMIT);
+  JS_SetMaxStackSize(g_prt, ELUR_RT_STACK_LIMIT);
   g_pctx = JS_NewContext(g_prt);
-#else
-  g_rt = JS_NewRuntime();
-  g_ctx = JS_NewContext(g_rt);
-  installGlobals();
 #endif
 
   HostCallbacks cbs;

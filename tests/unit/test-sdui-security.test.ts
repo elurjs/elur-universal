@@ -6,13 +6,14 @@
 
 import { describe, it, expect } from "vitest";
 import {
-    checkTrustedSigner, fetchServed, materializeServed,
-    mountEnvelope, SDUI_WORKLET_MAX_SRC, validateEnvelope,
+    checkTrustedSigner, createMemorySeqStore, fetchServed,
+    kvSeqStore, materializeServed, mountEnvelope, SDUI_WORKLET_MAX_SRC,
+    validateEnvelope, wipeSeqStore,
 } from "../../src/sdui/index";
 import { materializeWorklets } from "../../src/sdui/worklets";
 import { httpTransport } from "../../src/sdui/httpModule";
 import type {
-    SignerGrants, SduiEnvelope, SduiPolicy, SduiTransport,
+    SeqKv, SignerGrants, SduiEnvelope, SduiPolicy, SduiTransport,
 } from "../../src/sdui/index";
 import type { Diagnostic } from "../../src/sdui/diagnostics";
 
@@ -184,6 +185,50 @@ describe("sdui security — política de fetchServed", () => {
         expect(r.mode).toBe("live");
     });
 
+    it("seqs durable: el piso persiste y eleva sobre lastSeq", async () => {
+        const seqs = createMemorySeqStore();
+        const sig = { alg: "ed25519", key: "k1", sig: "x" } as never;
+        // primer envelope firmado seq=9 → aceptado y persistido
+        const r = await fetchEnv(env({ seq: 9, sig }),
+            { lastSeq: 0, seqs }, () => true);
+        expect(r.mode).toBe("live");
+        expect(await seqs.read("k1")).toBe(9);
+        // "cold start": lastSeq vuelve a 0 pero el piso durable manda
+        await expect(fetchEnv(env({ seq: 9, sig }),
+            { lastSeq: 0, seqs }, () => true))
+            .rejects.toMatchObject({
+                diagnostics: [expect.objectContaining({
+                    rule: "sdui.env.rollback",
+                })],
+            });
+        // seq > piso sigue sirviendo y re-eleva
+        const r2 = await fetchEnv(env({ seq: 10, sig }),
+            { lastSeq: 0, seqs }, () => true);
+        expect(r2.mode).toBe("live");
+        expect(await seqs.read("k1")).toBe(10);
+    });
+
+    it("seqs: doc sin firma no eleva el piso (DoS propio)", async () => {
+        const seqs = createMemorySeqStore();
+        await fetchEnv(env({ seq: 99 }), { seqs });
+        expect(await seqs.read("")).toBe(null);
+    });
+
+    it("seqs: escritura rechazada → sdui.env.seq.persist", async () => {
+        const seqs = {
+            read: async () => null,
+            write: async () => { throw new Error("kv lleno"); },
+        };
+        const sig = { alg: "ed25519", key: "k1", sig: "x" } as never;
+        await expect(fetchEnv(env({ seq: 5, sig }),
+            { seqs }, () => true))
+            .rejects.toMatchObject({
+                diagnostics: [expect.objectContaining({
+                    rule: "sdui.env.seq.persist",
+                })],
+            });
+    });
+
     it("mode:static bajo política de firma → downgrade rechazado",
         async () => {
             const t: SduiTransport = async () => ({
@@ -332,6 +377,117 @@ describe("sdui security — grants", () => {
                     })],
                 }));
         });
+});
+
+// ─── Piso seq durable (SeqStore, ADR-0188) ─────────────────────────
+
+describe("sdui security — SeqStore", () => {
+    const fetchEnv = (envelope: unknown, policy?: SduiPolicy,
+        verify?: () => boolean) =>
+        fetchServed({
+            url: "https://gw", doc: "d", profile: PROFILE,
+            transport: serving(envelope),
+            verify, policy,
+        });
+    const memKv = (): SeqKv & { m: Map<string, string> } => {
+        const m = new Map<string, string>();
+        return {
+            m,
+            get: async (k) => m.get(k) ?? null,
+            set: async (k, v) => { m.set(k, v); },
+            del: async (k) => { m.delete(k); },
+            keys: async () => [...m.keys()],
+        };
+    };
+
+    it("kvSeqStore: round-trip y clave prefijada", async () => {
+        const kv = memKv();
+        const s = kvSeqStore(kv, "sdui.seq.home:");
+        expect(await s.read("k1")).toBe(null);
+        await s.write("k1", 42);
+        expect(await s.read("k1")).toBe(42);
+        expect(kv.m.get("sdui.seq.home:k1")).toBe("42");
+        // otro prefijo no ve la clave (scope por documento)
+        const s2 = kvSeqStore(kv, "sdui.seq.otro:");
+        expect(await s2.read("k1")).toBe(null);
+    });
+
+    it("kvSeqStore: valor corrupto → null (degrada, no bloquea)",
+        async () => {
+            const kv = memKv();
+            kv.m.set("sdui.seq.home:k1", "no-numero");
+            kv.m.set("sdui.seq.home:k2", "-3");
+            kv.m.set("sdui.seq.home:k3", "1.5");
+            const s = kvSeqStore(kv, "sdui.seq.home:");
+            expect(await s.read("k1")).toBe(null);
+            expect(await s.read("k2")).toBe(null);
+            expect(await s.read("k3")).toBe(null);
+        });
+
+    it("wipeSeqStore borra solo el prefijo", async () => {
+        const kv = memKv();
+        kv.m.set("sdui.seq.home:k1", "9");
+        kv.m.set("sdui.seq.home:k2", "3");
+        kv.m.set("sdui.seq.otro:k1", "7");
+        kv.m.set("app.prefs", "x");
+        expect(await wipeSeqStore(kv, "sdui.seq.home:")).toBe(2);
+        expect(kv.m.has("sdui.seq.otro:k1")).toBe(true);
+        expect(kv.m.has("app.prefs")).toBe(true);
+    });
+
+    it("piso combinado: max(lastSeq, store)", async () => {
+        const seqs = createMemorySeqStore({ k1: 4 });
+        // store dice 4 pero lastSeq plano dice 8 → el piso es 8
+        await expect(fetchEnv(env({ seq: 6 }), {
+            lastSeq: 8, seqs,
+        })).rejects.toMatchObject({
+            diagnostics: [expect.objectContaining({
+                rule: "sdui.env.rollback",
+            })],
+        });
+    });
+});
+
+// ─── Grant worklets (ADR-0188) ─────────────────────────────────────
+
+describe("sdui security — grant worklets", () => {
+    const envWk = (names: string[]) => env({
+        signals: { s: 0 },
+        doc: {
+            root: { type: "column" },
+            worklets: Object.fromEntries(names.map((n) => [n, {
+                src: "function(t){ o.value = t }",
+                capture: { o: "s" },
+            }])),
+        } as never,
+    });
+
+    it("grants presente sin `worklets` → default-deny por nombre",
+        () => {
+            const r = validateEnvelope(envWk(["fade"]), {
+                grants: { emit: ["*"] },
+            });
+            expect(rules(r.diagnostics))
+                .toContain("sdui.grant.worklet");
+        });
+
+    it("worklet nombrado en la concesión → limpio", () => {
+        const r = validateEnvelope(envWk(["fade"]), {
+            grants: { worklets: ["fade"] },
+        });
+        expect(r.ok).toBe(true);
+    });
+
+    it("comodín concede todos los worklets del doc", () => {
+        const r = validateEnvelope(envWk(["fade", "drag"]), {
+            grants: { worklets: "*" },
+        });
+        expect(r.ok).toBe(true);
+    });
+
+    it("sin grants → sin restricción (política del consumidor)", () => {
+        expect(validateEnvelope(envWk(["fade"])).ok).toBe(true);
+    });
 });
 
 // ─── Validación de campos anti-replay (forma) ──────────────────────

@@ -65,6 +65,52 @@ describe("sdui expr (ADR-0182)", () => {
         expect(evalExpr({ add: [{ ref: "a" }, "str"] }, read)).toBe(null);
     });
 
+    it("interpolación: min/max/abs/clamp/lerp/interpolate (ADR-0188)",
+        () => {
+            const read = ctx({ s: 150, v: -4 });
+            expect(evalExpr({ min: [{ ref: "s" }, 100, 200] }, read))
+                .toBe(100);
+            expect(evalExpr({ max: [{ ref: "s" }, 100, 200] }, read))
+                .toBe(200);
+            expect(evalExpr({ min: [] }, read)).toBe(null);
+            expect(evalExpr({ min: ["x"] }, read)).toBe(null);
+            expect(evalExpr({ abs: { ref: "v" } }, read)).toBe(4);
+            expect(evalExpr({ abs: "no" }, read)).toBe(null);
+            // el scroll-fx canónico como dato, sin worklet
+            const fx = {
+                clamp: [{
+                    div: [{ sub: [{ ref: "s" }, 0] }, 300],
+                }, 0, 1],
+            };
+            expect(evalExpr(fx, read)).toBe(0.5);
+            expect(evalExpr({ clamp: [15, 0, 10] }, read)).toBe(10);
+            expect(evalExpr({ clamp: [-5, 0, 10] }, read)).toBe(0);
+            expect(evalExpr({ lerp: [0, 100, 0.25] }, read)).toBe(25);
+            expect(evalExpr({ lerp: [0, 100, "x"] }, read)).toBe(null);
+            expect(evalExpr(
+                { interpolate: [{ ref: "s" }, 0, 300, 0, 1] }, read))
+                .toBe(0.5);
+            // dominio colapsado → null (total, no lanza)
+            expect(evalExpr(
+                { interpolate: [5, 10, 10, 0, 1] }, read)).toBe(null);
+            expect(evalExpr(
+                { interpolate: [5, 0, 10, 0] }, read)).toBe(null);
+        });
+
+    it("interpolación: validación estática de aridad", () => {
+        expect(validateExpr({ clamp: [1, 2, 3] })).toHaveLength(0);
+        expect(validateExpr({ clamp: [1, 2] })
+            .some((d) => d.rule === "sdui.expr.arity")).toBe(true);
+        expect(validateExpr({ lerp: [1] })
+            .some((d) => d.rule === "sdui.expr.arity")).toBe(true);
+        expect(validateExpr({ interpolate: [1, 2, 3, 4, 5] }))
+            .toHaveLength(0);
+        expect(validateExpr({ interpolate: [1, 2, 3, 4] })
+            .some((d) => d.rule === "sdui.expr.arity")).toBe(true);
+        expect(validateExpr({ min: { not: "array" } })
+            .some((d) => d.rule === "sdui.expr.arity")).toBe(true);
+    });
+
     it("concat/get/len", () => {
         const read = ctx({
             name: "marea", obj: { x: 1 }, list: [1, 2, 3],

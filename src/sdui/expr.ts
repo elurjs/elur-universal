@@ -31,7 +31,13 @@ export type Expr =
     | { concat: Expr[] }
     | { if: [Expr, Expr, Expr] }
     | { get: [Expr, string | number] }
-    | { len: Expr };
+    | { len: Expr }
+    | { min: Expr[] }
+    | { max: Expr[] }
+    | { abs: Expr }
+    | { clamp: [Expr, Expr, Expr] }
+    | { lerp: [Expr, Expr, Expr] }
+    | { interpolate: [Expr, Expr, Expr, Expr, Expr] };
 
 /** Resuelve un nombre a valor — signals por nombre más los locales del
  *  `do`-block (`result`, `event`). */
@@ -41,14 +47,17 @@ function truthy(v: unknown): boolean {
     return v !== null && v !== undefined && v !== false && v !== 0 && v !== "";
 }
 
-function num(v: unknown): number | null {
-    return typeof v === "number" && isFinite(v) ? v : null;
-}
-
 /** Corte interno de profundidad: aborta TODA la evaluación (propagando
  *  null por `not(null)=true` sería un falso verdadero). El wrapper
  *  público lo traduce a null — totalidad conservada. */
 class DepthCut extends Error { }
+
+/** Coerción estricta a número para las ops aritméticas: solo números
+ *  finitos pasan; strings numéricos/booleanos NO coercen (el dialecto
+ *  es total y sin coerciones implícitas — coherente con `eq`). */
+function num(v: unknown): number | null {
+    return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
 
 export function evalExpr(e: Expr | unknown, read: ExprRead): unknown {
     try {
@@ -149,6 +158,59 @@ function evalInner(e: unknown, read: ExprRead, depth: number): unknown {
         if (typeof v === "string" || Array.isArray(v)) return v.length;
         return null;
     }
+    // ADR-0188 §aritmética — ops de interpolación: cubren el scroll-fx
+    // típico (`clamp((scroll-a)/(b-a), 0, 1)`) como DATO, sin tocar
+    // `src`/Function — menos presión sobre el validador de forma y un
+    // firmante puede emitir fx sin grant `worklets`. Todas totales:
+    // entrada no numérica → null, div por cero → null.
+    for (const k of ["min", "max"] as const) {
+        if (k in o) {
+            const xs = o[k];
+            if (!Array.isArray(xs) || xs.length === 0) return null;
+            let acc: number | null = null;
+            for (const x of xs) {
+                const n = num(evalInner(x, read, d));
+                if (n === null) return null;
+                acc = acc === null ? n
+                    : k === "min" ? Math.min(acc, n) : Math.max(acc, n);
+            }
+            return acc;
+        }
+    }
+    if ("abs" in o) {
+        const n = num(evalInner(o.abs, read, d));
+        return n === null ? null : Math.abs(n);
+    }
+    if ("clamp" in o) {
+        const t = o.clamp;
+        if (!Array.isArray(t) || t.length !== 3) return null;
+        const v = num(evalInner(t[0], read, d));
+        const lo = num(evalInner(t[1], read, d));
+        const hi = num(evalInner(t[2], read, d));
+        if (v === null || lo === null || hi === null) return null;
+        return Math.min(Math.max(v, lo), hi);
+    }
+    if ("lerp" in o) {
+        const t = o.lerp;
+        if (!Array.isArray(t) || t.length !== 3) return null;
+        const a = num(evalInner(t[0], read, d));
+        const b = num(evalInner(t[1], read, d));
+        const tt = num(evalInner(t[2], read, d));
+        if (a === null || b === null || tt === null) return null;
+        return a + (b - a) * tt;
+    }
+    if ("interpolate" in o) {
+        const t = o.interpolate;
+        if (!Array.isArray(t) || t.length !== 5) return null;
+        const x = num(evalInner(t[0], read, d));
+        const x0 = num(evalInner(t[1], read, d));
+        const x1 = num(evalInner(t[2], read, d));
+        const y0 = num(evalInner(t[3], read, d));
+        const y1 = num(evalInner(t[4], read, d));
+        if (x === null || x0 === null || x1 === null ||
+            y0 === null || y1 === null || x1 === x0) return null;
+        return y0 + (x - x0) * (y1 - y0) / (x1 - x0);
+    }
     return null;                                            // op desconocida
 }
 
@@ -178,6 +240,7 @@ const KNOWN_OPS = new Set([
     "lit", "ref", "not", "and", "or", "eq", "neq",
     "lt", "lte", "gt", "gte", "add", "sub", "mul", "div", "mod",
     "concat", "if", "get", "len",
+    "min", "max", "abs", "clamp", "lerp", "interpolate",
 ]);
 
 /** Referencias `ref` del AST — para validar contra signals declaradas. */
@@ -219,7 +282,16 @@ export function validateExpr(e: unknown, nodeId?: string): Diagnostic[] {
             diags.push(diagnostic("sdui.expr.arity", "schema", "error",
                 "`if` exige [cond, then, else]", { nodeId }));
         }
-        if (["and", "or", "add", "mul", "concat"].includes(k) &&
+        if (["clamp", "lerp"].includes(k) &&
+            (!Array.isArray(v) || v.length !== 3)) {
+            diags.push(diagnostic("sdui.expr.arity", "schema", "error",
+                `\`${k}\` exige triple [a,b,c]`, { nodeId }));
+        }
+        if (k === "interpolate" && (!Array.isArray(v) || v.length !== 5)) {
+            diags.push(diagnostic("sdui.expr.arity", "schema", "error",
+                "`interpolate` exige [x,x0,x1,y0,y1]", { nodeId }));
+        }
+        if (["and", "or", "add", "mul", "concat", "min", "max"].includes(k) &&
             !Array.isArray(v)) {
             diags.push(diagnostic("sdui.expr.arity", "schema", "error",
                 `\`${k}\` exige array`, { nodeId }));

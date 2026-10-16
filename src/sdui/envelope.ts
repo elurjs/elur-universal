@@ -129,6 +129,12 @@ export type SignerGrants = {
     /** egreso http permitido para `module:http.request` — host o
      *  `host:port` (sin esquema); `*` = sin restricción de egreso. */
     hosts?: string[] | "*";
+    /** ADR-0188 — worklets `src` permitidos, por nombre declarado en
+     *  `doc.worklets`. A DIFERENCIA del resto de clases, con `grants`
+     *  presente el defecto es DENEGAR: un worklet ejecuta código del
+     *  firmante (aunque validado por forma + lockdown), así que la
+     *  clase exige opt-in explícito. `"*"` o lista de nombres. */
+    worklets?: string[] | "*";
 };
 
 function walkRich(
@@ -581,6 +587,19 @@ export function validateEnvelope(
                 `worklet "${name}": src excede ${SDUI_WORKLET_MAX_SRC} ` +
                 `bytes (${spec.src.length})`,
                 { expected: `<= ${SDUI_WORKLET_MAX_SRC}` }));
+        }
+        // ADR-0188 — clase `worklets`: con `grants` presente el defecto
+        // es denegar (`?? []`), porque un worklet es código del
+        // firmante aunque pase el chequeo de forma y el lockdown.
+        if (opts?.grants &&
+            !grantAllows(opts.grants.worklets ?? [], name)) {
+            diags.push(diagnostic("sdui.grant.worklet", "intent-auth",
+                "error", `worklet "${name}" fuera de la concesión ` +
+            "del firmante",
+                {
+                    hint: "concede `worklets` en SignerGrants o migra " +
+                        "el fx al AST aritmético (clamp/lerp/interpolate)"
+                }));
         }
         // ADR-0185 — solo función literal: una expresión con efectos
         // (IIFE) ejecutaría código del firmante en el materializador.

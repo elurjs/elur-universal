@@ -27,6 +27,19 @@ import { emitCaptureWarning, validateWorkletSrc } from "./captureCheck";
 /** Frame source one-shot: la plataforma llama `cb(nowMs)` en el próximo frame. */
 export type FrameSource = (cb: (now: number) => void) => void;
 
+/** ADR-0188 — cuota CPU del host por llamada a `wk.fn` (cap
+ *  "workletQuota": ElurBridge.workletArm/workletDisarm). El runner arma
+ *  antes de invocar y desarma en finally para el path normal; el aborto
+ *  por agotamiento llega como excepción **uncatchable** (ni catch ni
+ *  finally corren) — el disarm lo hace el interrupt handler nativo al
+ *  disparar y la eyección de la animación la hace
+ *  `__elurInterruptRecovery`, que el host invoca tras el aborto
+ *  (contrato de la cap). Ausente = runtime sin cuota (web/hosts legacy). */
+export interface WorkletQuota {
+    arm(): void;
+    disarm(): void;
+}
+
 export interface AnimationHandle {
     cancel(): void;
     /** Resuelve al terminar; rechaza si se cancela. */
@@ -98,6 +111,7 @@ const regionsOf = (wk: Worklet): Record<string, RegionReader> | undefined => {
  */
 export function createMainThreadRunner(
     requestFrame: FrameSource,
+    quota?: WorkletQuota,
 ): WorkletRunner {
     type Active = {
         cancelled: boolean;
@@ -118,12 +132,36 @@ export function createMainThreadRunner(
     const queued: Array<() => void> = [];
     let frameRequested = false;
 
+    // ADR-0188 §cuota — el aborto por interrupt de QuickJS es uncatchable
+    // (JS_SetUncatchableError): ni el catch del tick ni el finally del
+    // step corren — el disarm lo hace el handler nativo al disparar y la
+    // animación in-flight queda marcada aquí. El host invoca entonces
+    // `__elurInterruptRecovery` (contrato de la cap workletQuota), que la
+    // expulsa y re-pide frame para las hermanas.
+    let inFlight: Active | undefined;
+
     const requestIfIdle = () => {
         if (!frameRequested) {
             frameRequested = true;
             requestFrame(tick);
         }
     };
+
+    if (quota) {
+        // El aborto por cuota llega al host como excepción uncatchable —
+        // esta entrada expulsa la animación in-flight y re-arma el frame
+        // para las hermanas. Hosts con workletQuota la invocan tras el
+        // aborto; sin ella la animación quedaría viva para siempre.
+        (globalThis as Record<string, unknown>).__elurInterruptRecovery = () => {
+            const a = inFlight;
+            inFlight = undefined;
+            if (a && !a.cancelled) {
+                active.delete(a);
+                a.reject(new Error("worklet aborted (cpu quota)"));
+            }
+            if (active.size > 0 || queued.length > 0) requestIfIdle();
+        };
+    }
 
     const tick = (t: number) => {
         frameRequested = false;
@@ -136,7 +174,19 @@ export function createMainThreadRunner(
             const dt = a.primed ? t - a.lastT : 0;
             if (!a.primed) { a.primed = true; a.startAt = t; }
             a.lastT = t;
-            if (!a.step(t, dt)) {
+            let alive: boolean;
+            try {
+                alive = a.step(t, dt);
+            } catch (e) {
+                // Fail-closed por worklet (paridad con el contexto UI):
+                // un fn que lanza — p.ej. InternalError por cuota CPU —
+                // cancela su animación, no el frame de las demás.
+                console.error("[elur] worklet:", e);
+                active.delete(a);
+                a.reject(e instanceof Error ? e : new Error(String(e)));
+                continue;
+            }
+            if (!alive) {
                 active.delete(a);
                 a.resolve();
             }
@@ -184,7 +234,17 @@ export function createMainThreadRunner(
                         direction === "reverse" ||
                         ((direction === "alternate" || direction === "alternate-reverse") && a.iter % 2 === 1);
                     const p = direction === "alternate-reverse" ? 1 - raw : raw;
-                    wk.fn(ease(flip ? 1 - p : p), a.regions);
+                    if (quota) inFlight = a;
+                    quota?.arm();
+                    try {
+                        // call(void 0): un member-call `wk.fn()` deja
+                        // `this` = el objeto Worklet — el src del wire
+                        // vería su propio spec (src/signals) por this.
+                        wk.fn.call(void 0, ease(flip ? 1 - p : p), a.regions);
+                    } finally {
+                        quota?.disarm();
+                        inFlight = undefined;
+                    }
                     if (raw < 1) return true;
                     if (iterations === -1 || a.iter + 1 < iterations) {
                         a.iter++;

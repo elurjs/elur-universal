@@ -242,7 +242,26 @@ static JSValue js_uiwk_row_set(JSContext *ctx, JSValueConst, int argc,
 // delay reaplicado por iteración. La paridad visual exige que el mismo
 // spec produzca el mismo eased-t en ambos runners.
 static const char *PRELUDE = R"JS(
+// ADR-0188 §lockdown — el prelude corre dentro de una IIFE: sus `var`
+// quedan locales e inalcanzables para el `src` del wire; los puntos de
+// entrada salen por el objeto de retorno (el host los retiene como
+// JSValue — ninguno se instala en el global). `this` del eval global
+// es el objeto global, capturado como `G` para el lockdown final.
+(function(G) {
 "use strict";
+// Natives → locales: el lockdown los borra del global, pero el prelude
+// los sigue usando por su nombre de siempre.
+var __uiwkGet = G.__uiwkGet;
+var __uiwkSet = G.__uiwkSet;
+var __uiwkSetSeed = G.__uiwkSetSeed;
+var __uiwkBind = G.__uiwkBind;
+var __uiwkBindsClear = G.__uiwkBindsClear;
+var __uiwkRowSet = G.__uiwkRowSet;
+var __uiwkCesmRead = G.__uiwkCesmRead;
+var __uiwkCesmReadAll = G.__uiwkCesmReadAll;
+var __uiwkCesmVersion = G.__uiwkCesmVersion;
+var __uiwkBudgetReset = G.__uiwkBudgetReset;
+var __uiwkCompile = G.__uiwkCompile;
 var __uiwkActive = {};
 var __uiwkOrder = [];
 var __uiwkEASE = {
@@ -318,7 +337,9 @@ var __uiwkStepTiming = function(st, now, regions) {
     ((st.direction === "alternate" || st.direction === "alternate-reverse") && st.iter % 2 === 1);
   var p = st.direction === "alternate-reverse" ? 1 - raw : raw;
   __uiwkBudgetReset();
-  st.fn(st.ease(flip ? 1 - p : p), regions);
+  // call(void 0): un member-call `st.fn()` le regalaría `this` = st —
+  // el src del wire vería el step interno (caps, iter, regions).
+  st.fn.call(void 0, st.ease(flip ? 1 - p : p), regions);
   if (!(raw < 1)) {
     if (st.iterations === -1 || st.iter + 1 < st.iterations) {
       st.iter++;
@@ -345,18 +366,169 @@ var __uiwkStepSpring = function(st, now) {
   __uiwkSet(st.name, settled ? st.to : st.x);
   return settled;
 };
-var __uiwkCompileFn = function(src, locals) {
-  return eval("(function(){" + (locals.length ? "var " + locals.join(",") + ";" : "") +
-              "return (" + src + ");})()");
+// ADR-0188 §lockdown — compila el `src` del wire SIN eval/Function JS:
+// __uiwkCompile (nativo, JS_Eval) evalúa el wrapper; los params-sombra
+// vedan globals e internals por nombre y los proxies de captura entran
+// como argumentos — `__uiwkProxy` es interno y el src ya no lo nombra.
+// En params duplicados sloppy el ÚLTIMO gana: las capturas van tras
+// las sombras, igual que el orden de worklets.ts (SHADOWED_GLOBALS
+// primero, locals después).
+var __uiwkSHADOW = [
+  "eval", "Function", "globalThis", "__uiwkCompile",
+  "__uiwkGet", "__uiwkSet", "__uiwkSetSeed", "__uiwkBind",
+  "__uiwkBindsClear", "__uiwkRowSet", "__uiwkCesmRead",
+  "__uiwkCesmReadAll", "__uiwkCesmVersion", "__uiwkBudgetReset",
+  "__uiwkRegister", "__uiwkTick", "__uiwkCancel", "__uiwkReset",
+  "__uiwkHasActive", "__uiwkSetExternal", "__uiwkBindEval",
+  "print", "std", "os", "console", "Worker", "WebSocket",
+  "XMLHttpRequest", "fetch", "setTimeout", "setInterval",
+  "setImmediate", "queueMicrotask", "Promise", "require", "process",
+  "module", "exports", "SharedArrayBuffer", "Atomics",
+  "importScripts", "postMessage", "ElurBridge", "Proxy", "Reflect"
+];
+var __uiwkSHADOW_ARGS = [];
+for (var __si = 0; __si < __uiwkSHADOW.length; __si++)
+  __uiwkSHADOW_ARGS.push(undefined);
+
+// Form-check del src antes de compilar (ADR-0188 §2.2 — espejo de
+// isWorkletSrcLiteral en worklets.ts): el prelude es la última línea
+// antes de evaluar — aunque el cliente valida upstream, el contexto
+// no confía en la ruta que lo alimentó. Solo forma literal:
+// function(…){…} / ident|params => cuerpo sin `,`/`;` top-level.
+var __uiwkIDCHAR = /^[$\w]$/;
+function __uiwkSkipWs(s, i) {
+  while (i < s.length && /\s/.test(s[i])) i++;
+  return i;
+}
+function __uiwkScanParams(s, i) {
+  if (s[i] !== "(") return -1;
+  var close = s.indexOf(")", i + 1);
+  if (close < 0 || !/^[^(){};=]*$/.test(s.slice(i + 1, close)))
+    return -1;
+  return close + 1;
+}
+function __uiwkScanBlock(s, i) {
+  if (s[i] !== "{") return -1;
+  var depth = 0;
+  for (var j = i; j < s.length; j++) {
+    if (s[j] === "{") depth++;
+    else if (s[j] === "}") {
+      depth--;
+      if (depth === 0) return j + 1;
+    }
+  }
+  return -1;
+}
+function __uiwkSkipString(s, i, q) {
+  for (var j = i + 1; j < s.length; j++) {
+    if (s[j] === "\\") { j++; continue; }
+    if (s[j] === q) return j;
+    if (q !== "`" && (s[j] === "\n" || s[j] === "\r")) return -1;
+  }
+  return -1;
+}
+function __uiwkScanArrowBody(s, i) {
+  var depth = 0, saw = false;
+  for (var j = i; j < s.length; j++) {
+    var c = s[j];
+    if (c === "/" && s[j + 1] === "/") return false; // // traga hasta EOL
+    if (c === "/" && s[j + 1] === "*") {
+      var e2 = s.indexOf("*/", j + 2);
+      if (e2 < 0) return false;
+      j = e2 + 1;
+      continue;
+    }
+    if (c === "'" || c === '"' || c === "`") {
+      j = __uiwkSkipString(s, j, c);
+      if (j < 0) return false;
+      saw = true;
+      continue;
+    }
+    if (/\s/.test(c)) continue;
+    saw = true;
+    if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") {
+      if (--depth < 0) return false;
+    } else if ((c === "," || c === ";") && depth === 0) {
+      return false;
+    }
+  }
+  return depth === 0 && saw;
+}
+var __uiwkRESERVED = {
+  "arguments":1,"await":1,"break":1,"case":1,"catch":1,"class":1,
+  "const":1,"continue":1,"debugger":1,"default":1,"delete":1,"do":1,
+  "else":1,"enum":1,"eval":1,"export":1,"extends":1,"false":1,
+  "finally":1,"for":1,"function":1,"if":1,"implements":1,"import":1,
+  "in":1,"instanceof":1,"interface":1,"let":1,"new":1,"null":1,
+  "package":1,"private":1,"protected":1,"public":1,"return":1,
+  "static":1,"super":1,"switch":1,"this":1,"throw":1,"true":1,"try":1,
+  "typeof":1,"var":1,"void":1,"while":1,"with":1,"yield":1
+};
+function __uiwkSrcIsLiteral(src) {
+  var s = src, i = __uiwkSkipWs(s, 0);
+  if (s.startsWith("async", i) && !__uiwkIDCHAR.test(s[i + 5] || ""))
+    i = __uiwkSkipWs(s, i + 5);
+  if (s.startsWith("function", i) && !__uiwkIDCHAR.test(s[i + 8] || "")) {
+    i = __uiwkSkipWs(s, i + 8);
+    var nm = /^[$\w]+/.exec(s.slice(i));
+    if (nm) i = __uiwkSkipWs(s, i + nm[0].length);
+    var pe = __uiwkScanParams(s, i);
+    if (pe < 0) return false;
+    i = __uiwkSkipWs(s, pe);
+    var be = __uiwkScanBlock(s, i);
+    return be >= 0 && __uiwkSkipWs(s, be) === s.length;
+  }
+  if (s[i] === "(") {
+    var pe2 = __uiwkScanParams(s, i);
+    if (pe2 < 0) return false;
+    i = __uiwkSkipWs(s, pe2);
+  } else {
+    var nm2 = /^[$A-Z_a-z][$\w]*/.exec(s.slice(i));
+    if (!nm2 || __uiwkRESERVED[nm2[0]]) return false;
+    i = __uiwkSkipWs(s, i + nm2[0].length);
+  }
+  if (!s.startsWith("=>", i)) return false;
+  i = __uiwkSkipWs(s, i + 2);
+  // `=> {` es cuerpo bloque: tras `}` solo whitespace — un operador
+  // continuaba la expresión del wrapper (`(x => {} + f())` corre f()).
+  if (s[i] === "{") {
+    var be2 = __uiwkScanBlock(s, i);
+    return be2 >= 0 && __uiwkSkipWs(s, be2) === s.length;
+  }
+  return __uiwkScanArrowBody(s, i);
+}
+
+var __uiwkCompileFn = function(src, capture) {
+  var names = [], proxies = [];
+  for (var local in capture) {
+    names.push(local);
+    proxies.push(__uiwkProxy(capture[local]));
+  }
+  // Re-chequeo de forma en la frontera de eval: un src con cola
+  // (coma/`;` top-level tras `=>`) ejecutaría la cola AL COMPILAR.
+  if (!__uiwkSrcIsLiteral(src)) return null;
+  // El wrapper externo queda sloppy (params duplicados: la captura
+  // gana a la sombra — orden SHADOW→capture, mismo que worklets.ts),
+  // pero el `src` se compila bajo "use strict" en la IIFE interna:
+  // así `this` dentro de la fn del wire es undefined — sloppy le
+  // regalaba el objeto global del contexto (this.JSON, this.Math…).
+  var outer;
+  try {
+    outer = __uiwkCompile(
+      "(function(" + __uiwkSHADOW.concat(names).join(",") +
+      "){return (function(){\"use strict\";return (" + src +
+      ");})();})");
+  } catch (e) { return null; }
+  if (typeof outer !== "function") return null;
+  return outer.apply(null, __uiwkSHADOW_ARGS.concat(proxies));
 };
 
-this.__uiwkRegister = function(specJson) {
+var __uiwkRegister = function(specJson) {
   var s;
   try { s = JSON.parse(specJson); } catch (e) { return JSON.stringify({ok:false}); }
-  var locals = [];
   var caps = [];
   for (var local in s.capture) {
-    locals.push(local + "=__uiwkProxy(" + JSON.stringify(s.capture[local]) + ")");
     caps.push({ local: local, name: s.capture[local] });
   }
   // Aliases CESM → proxies en un bag que viaja como ÚLTIMO arg del fn
@@ -415,11 +587,9 @@ this.__uiwkRegister = function(specJson) {
           lastT: -1, x: 0, v: 0
         });
       } else {
-        var slocals = [];
-        for (var lname in (sst.capture || {}))
-          slocals.push(lname + "=__uiwkProxy(" + JSON.stringify(sst.capture[lname]) + ")");
         var fn2;
-        try { fn2 = __uiwkCompileFn(sst.src, slocals); } catch (e2) { bad = true; break; }
+        try { fn2 = __uiwkCompileFn(sst.src, sst.capture || {}); }
+        catch (e2) { bad = true; break; }
         if (typeof fn2 !== "function") { bad = true; break; }
         var tm2 = sst.timing || {};
         steps.push({
@@ -441,10 +611,9 @@ this.__uiwkRegister = function(specJson) {
     __uiwkOrder.push(s.id);
     return JSON.stringify({ok:true});
   }
-  var decl = "(function(){" + (locals.length ? "var " + locals.join(",") + ";" : "") +
-             "return (" + s.src + ");})()";
   var fn;
-  try { fn = eval(decl); } catch (e2) { return JSON.stringify({ok:false}); }
+  try { fn = __uiwkCompileFn(s.src, s.capture || {}); }
+  catch (e2) { return JSON.stringify({ok:false}); }
   if (typeof fn !== "function") return JSON.stringify({ok:false});
   // kind:"scroll" — driver continuo: el RecyclerView alimenta la signal
   // `s.scroll` ("__scroll_<listId>") directo desde onScrolled sin pasar
@@ -525,7 +694,7 @@ this.__uiwkRegister = function(specJson) {
   return JSON.stringify({ok:true});
 };
 
-this.__uiwkTick = function(now) {
+var __uiwkTick = function(now) {
   var fin = [], can = [];
   for (var i = __uiwkOrder.length - 1; i >= 0; i--) {
     var id = __uiwkOrder[i];
@@ -544,7 +713,7 @@ this.__uiwkTick = function(now) {
       if (!e.dirty) continue;
       e.dirty = false;
       __uiwkBudgetReset();
-      try { e.fn(__uiwkGet(e.scroll) || 0, e.regions); }
+      try { e.fn.call(void 0, __uiwkGet(e.scroll) || 0, e.regions); }
       catch (es) { can.push(__uiwkFinals(__uiwkRemove(i))); }
       continue;
     }
@@ -554,7 +723,7 @@ this.__uiwkTick = function(now) {
         var dp = __uiwkGet(e.dp) || 0;
         try {
           __uiwkBudgetReset();
-          e.fn(__uiwkGet(e.dx) || 0, __uiwkGet(e.dy) || 0, dp,
+          e.fn.call(void 0, __uiwkGet(e.dx) || 0, __uiwkGet(e.dy) || 0, dp,
                __uiwkGet(e.vx) || 0, __uiwkGet(e.vy) || 0, e.regions);
         }
         catch (es) { can.push(__uiwkFinals(__uiwkRemove(i))); continue; }
@@ -625,7 +794,7 @@ this.__uiwkTick = function(now) {
   return JSON.stringify({ finished: fin, cancelled: can });
 };
 
-this.__uiwkCancel = function(id) {
+var __uiwkCancel = function(id) {
   var idx = __uiwkOrder.indexOf(id);
   if (idx < 0) return "{}";
   var e = __uiwkRemove(idx);
@@ -633,7 +802,7 @@ this.__uiwkCancel = function(id) {
   // donde el último write la dejó y el signal debe reflejarlo.
   return JSON.stringify(__uiwkFinals(e));
 };
-this.__uiwkReset = function() {
+var __uiwkReset = function() {
   var ids = [];
   for (var i = 0; i < __uiwkOrder.length; i++) ids.push(__uiwkOrder[i]);
   __uiwkActive = {};
@@ -646,7 +815,7 @@ this.__uiwkReset = function() {
 // externas idle no cuentan — sin este gating el Choreographer
 // repostearía por siempre (dreno de batería sin scroll/drag). El feed
 // nativo despierta el loop vía __uiwkSetExternal al marcar dirty.
-this.__uiwkHasActive = function() {
+var __uiwkHasActive = function() {
   for (var i = 0; i < __uiwkOrder.length; i++) {
     var e = __uiwkActive[__uiwkOrder[i]];
     if (!e) continue;
@@ -660,13 +829,13 @@ this.__uiwkHasActive = function() {
 // Eval síncrono de row-worklets desde onBindViewHolder: fn(pos, row).
 // Errores retiran la entrada como cancelled — un row-worklet roto no
 // rompe el bind de las filas siguientes.
-this.__uiwkBindEval = function(listId, pos) {
+var __uiwkBindEval = function(listId, pos) {
   var can = [];
   for (var i = __uiwkOrder.length - 1; i >= 0; i--) {
     var e = __uiwkActive[__uiwkOrder[i]];
     if (e && e.kind === "bind" && e.list === listId) {
       __uiwkBudgetReset();
-      try { e.fn(pos, __uiwkRow, e.regions); }
+      try { e.fn.call(void 0, pos, __uiwkRow, e.regions); }
       catch (err) { can.push(__uiwkFinals(__uiwkRemove(i))); }
     }
   }
@@ -686,7 +855,7 @@ for (var __ri = 0; __ri < __uiwkRowKeys.length; __ri++) {
 // Sync externo (main→UI por watch, o el feed nativo scroll/drag). Marca
 // dirty a los worklets suscritos a esa signal y devuelve si hay dirty
 // pendiente — Kotlin postea el frame solo cuando es true.
-this.__uiwkSetExternal = function(name, v) {
+var __uiwkSetExternal = function(name, v) {
   __uiwkSetSeed(name, v);
   var dirty = false;
   if (__uiwkExtSubs[name]) {
@@ -699,6 +868,69 @@ this.__uiwkSetExternal = function(name, v) {
   }
   return dirty;
 };
+
+// ── Lockdown (ADR-0188 §lockdown) — corre UNA vez, antes del primer
+// registro. El src del wire corre siempre en este contexto compartido:
+// se vedan eval/Function/globalThis, los internals __uiwk* salen del
+// global, los constructores dinámicos alcanzables por cadena
+// `.constructor` quedan envenenados y los intrínsecos se congelan —
+// la contaminación de prototipos es sabotaje entre worklets. No es un
+// realm: la frontera es de superficie (los residuales — bugs del
+// motor, gadgets exóticos — quedan declarados en el ADR).
+var __uiwkPoison = function() {
+  throw new TypeError("uiwk: construcción dinámica bloqueada");
+};
+try { Function.prototype.constructor = __uiwkPoison; } catch (e0) {}
+try {
+  // AsyncFunction/GeneratorFunction/AsyncGeneratorFunction — solo
+  // alcanzables por cadena de prototipos (nunca por global: los
+  // nombres ni existen). El slot `constructor` de cada proto es
+  // read-only en QuickJS pero configurable → defineProperty, no
+  // asignación (en V8 la asignación bastaría; defineProperty cubre
+  // ambos).
+  var __uiwkCtorProtos = [
+    Object.getPrototypeOf(function*(){}),
+    Object.getPrototypeOf(async function(){}),
+    Object.getPrototypeOf(async function*(){})
+  ];
+  for (var __ci = 0; __ci < __uiwkCtorProtos.length; __ci++) {
+    try {
+      Object.defineProperty(__uiwkCtorProtos[__ci], "constructor", {
+        value: __uiwkPoison, writable: false,
+        enumerable: false, configurable: false
+      });
+    } catch (e1x) {}
+  }
+} catch (e1) {}
+delete G.eval;
+delete G.Function;
+delete G.globalThis;
+for (var __di = 0; __di < __uiwkSHADOW.length; __di++) {
+  try { delete G[__uiwkSHADOW[__di]]; } catch (e2) {}
+}
+var __uiwkGlobals = Object.getOwnPropertyNames(G);
+for (var __gi = 0; __gi < __uiwkGlobals.length; __gi++) {
+  try {
+    var __gv = G[__uiwkGlobals[__gi]];
+    if (__gv && (typeof __gv === "object" || typeof __gv === "function")) {
+      if (__gv.prototype) Object.freeze(__gv.prototype);
+      Object.freeze(__gv);
+    }
+  } catch (e3) {}
+}
+try { Object.freeze(G); } catch (e4) {}
+
+// Los puntos de entrada vuelven al host como valor — jamás en global.
+return {
+  __uiwkRegister: __uiwkRegister,
+  __uiwkTick: __uiwkTick,
+  __uiwkCancel: __uiwkCancel,
+  __uiwkReset: __uiwkReset,
+  __uiwkHasActive: __uiwkHasActive,
+  __uiwkSetExternal: __uiwkSetExternal,
+  __uiwkBindEval: __uiwkBindEval
+};
+})(this);
 )JS";
 
 // __uiwkSetSeed — set sin propaga a views (sync desde el contexto
@@ -721,6 +953,28 @@ static JSValue js_uiwk_binds_clear(JSContext *ctx, JSValueConst, int,
   g_binds.clear();
   return JS_UNDEFINED;
 }
+
+// __uiwkCompile(decl) — ADR-0188 §lockdown: el prelude compila los
+// wrappers de `src` por JS_Eval nativo, no por `eval` de JS — así el
+// global `eval` puede morir en el lockdown. El nativo sale del global
+// tras el prelude (solo el prelude lo captura como local).
+static JSValue js_uiwk_compile(JSContext *ctx, JSValueConst, int argc,
+                               JSValueConst *argv) {
+  if (argc < 1)
+    return JS_UNDEFINED;
+  size_t len = 0;
+  const char *src = JS_ToCStringLen(ctx, &len, argv[0]);
+  if (!src)
+    return JS_ThrowTypeError(ctx, "uiwk compile sin decl");
+  JSValue r = JS_Eval(ctx, src, len, "<uiwk-compile>", JS_EVAL_TYPE_GLOBAL);
+  JS_FreeCString(ctx, src);
+  return r;
+}
+
+// Puntos de entrada del prelude (ADR-0188 §lockdown): el prelude los
+// devuelve como objeto; nunca se instalan en el global — el src del
+// wire no los puede nombrar ni alcanzar por `this`.
+static std::unordered_map<std::string, JSValue> g_fns;
 
 static void ensure_ctx(JNIEnv *e) {
   if (g_ctx)
@@ -759,6 +1013,9 @@ static void ensure_ctx(JNIEnv *e) {
   JS_SetPropertyStr(
       g_ctx, global, "__uiwkBudgetReset",
       JS_NewCFunction(g_ctx, js_uiwk_budget_reset, "__uiwkBudgetReset", 0));
+  JS_SetPropertyStr(
+      g_ctx, global, "__uiwkCompile",
+      JS_NewCFunction(g_ctx, js_uiwk_compile, "__uiwkCompile", 1));
   JS_FreeValue(g_ctx, global);
 
   jclass local = e->FindClass("com/elur/universal/ElurUiWorklet");
@@ -777,6 +1034,22 @@ static void ensure_ctx(JNIEnv *e) {
     LOGE("prelude: %s", err ? err : "?");
     JS_FreeCString(g_ctx, err);
     JS_FreeValue(g_ctx, exc);
+  } else if (JS_IsObject(r)) {
+    // El prelude devuelve sus entry points ya bajo lockdown — el host
+    // los retiene como JSValue, ninguno queda en el global.
+    static const char *const kEntries[] = {
+        "__uiwkRegister",  "__uiwkTick",        "__uiwkCancel",   "__uiwkReset",
+        "__uiwkHasActive", "__uiwkSetExternal", "__uiwkBindEval",
+    };
+    for (const char *k : kEntries) {
+      JSValue f = JS_GetPropertyStr(g_ctx, r, k);
+      if (JS_IsFunction(g_ctx, f)) {
+        g_fns[k] = f;
+      } else {
+        LOGE("prelude sin entry point %s", k);
+        JS_FreeValue(g_ctx, f);
+      }
+    }
   }
   JS_FreeValue(g_ctx, r);
 }
@@ -787,8 +1060,9 @@ static bool on_ui_thread() {
 
 static JSValue call_prelude(const char *fn, int argc, JSValueConst *argv) {
   g_ops_budget = UIWK_POLLS_PER_CALL; // cuota CPU por llamada (ADR-0185)
+  auto it = g_fns.find(fn);
+  JSValue f = it != g_fns.end() ? JS_DupValue(g_ctx, it->second) : JS_UNDEFINED;
   JSValue global = JS_GetGlobalObject(g_ctx);
-  JSValue f = JS_GetPropertyStr(g_ctx, global, fn);
   JSValue r = JS_IsFunction(g_ctx, f) ? JS_Call(g_ctx, f, global, argc, argv)
                                       : JS_EXCEPTION;
   JS_FreeValue(g_ctx, f);

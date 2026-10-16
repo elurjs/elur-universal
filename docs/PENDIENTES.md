@@ -1125,64 +1125,52 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
 ## 13. Endurecimiento SDUI post-ADR-0185 (revisión 2026-10-15)
 
 Análisis completo, propuestas y criterios de verificación en
-`propuestas/sdui-seguridad-hardening.md` — cada frente aceptado se abre
-con su ADR antes de implementar. Contexto: ADR-0185 cerró los cuatro
-huecos de la auditoría con evidencia negativa+positiva on-device; lo que
-sigue son los límites que el propio ADR declara (§J.6.5/§J.6.6 del
-documento) más los bordes que la revisión encontró en el código.
+`propuestas/sdui-seguridad-hardening.md`. **Los seis frentes quedaron
+implementados bajo ADR-0188** (2026-10-15) — incluidos dos bugs que solo
+la medición cazó:
 
-- [ ] **Egreso por salto** (prioridad 1 — bypass vivo). `httpTransport`
-  chequea la URL *pedida*, pero `ElurHttpModule.kt` nunca llama
-  `setInstanceFollowRedirects(false)`: un 302 del host concedido a otro
-  host se sigue sin re-chequear la allowlist. Re-verificación por salto
-  o redirects off; default-deny de IPs literales y rangos privados
-  (`localhost`, `169.254/16`, `127/8`, `10/8`) salvo grant explícito
-  (el demo usa `10.0.2.2` — la concesión nombrada sigue posible); DNS
-  rebinding declarado o chequeo post-resolución. Propuesta §2.6.
-- [ ] **`lastSeq` durable** (prioridad 2). El anti-replay firmado
-  existe, pero `policy.lastSeq` es responsabilidad del consumidor y el
-  demo lo fija a `0` (`examples/sdui-demo/entry.ts`) — cada cold start
-  reabre la ventana de rollback. Persistencia atómica por (doc,
-  firmante) + regla documentada para restauración/wipe; `notAfter`
-  depende del reloj del dispositivo — `seq` es la defensa real.
-  Propuesta §2.5.
-- [ ] **Grant `worklets` + AST aritmético** (prioridad 3).
-  `SignerGrants` cubre `modules`/`emit`/`send`/`nav`/`hosts` pero no
-  «puede ejecutar JS»: un emisor-agente no puede limitarse a datos.
-  Clase `worklets?: string[] | "*"` con chequeo estático en validación
-  (`sdui.grant.worklet`) + expression-AST gana `min`/`max`/`abs`/
-  `clamp`/`lerp`/`interpolate` para que los fx típicos viajen como
-  datos. Propuesta §2.3.
-- [ ] **Oráculo doble del form-check** (prioridad 4 — verificación, no
-  runtime). `isWorkletSrcLiteral` es un scanner a mano: erra hacia
-  rechazo (correcto) pero es fuente clásica de bypass. Test diferencial
-  contra parser real (`@babel/parser`/`acorn`: si el scanner dice sí, el
-  AST es una sola función) + fuzz `fast-check` con comentarios,
-  templates, regex y escapes unicode; corpus congelado a paridad.
-  Propuesta §2.2.
-- [ ] **Lockdown de intrínsecos** (prioridad 5). Ensombrecer globals no
-  es sandbox: `([]).constructor.constructor('return this')()` alcanza el
-  global dentro de la cuota — y en el contexto UI nativo el `src` ni
-  siquiera va ensombrecido (`__uiwkCompileFn` evalúa con el global real
-  alcanzable: `eval`, `Function`, `__uiwkSet`). Propuesta: neutralizar
-  `.constructor` de Function/AsyncFunction/GeneratorFunction tras el
-  prelude (que compila por `eval`, no por `Function`) + revisar qué
-  natives `__uiwk*` quedan inalcanzables. En main-thread JS no se
-  propone (mutaría intrínsecos del proceso consumidor — ahí mandan
-  firma + form-check + grant). Test negativo: el escape falla en ambos
-  motores y on-device. Propuesta §2.1.
-- [ ] **Cuota CPU en Linux/desktop** (prioridad 6 — espera consumidor).
-  ADR-0181 declaró `uiWorklet` por `MainThreadRunner` («segundo
-  contexto sin delta observable») antes de que el wire trajera worklets
-  firmados: ahora la razón es de seguridad, no de perf. ADR-0187 ya
-  introduce un segundo `JSContext` (`g_pctx`, parse-only) en perfil D —
-  un contexto de worklets en el hilo `ui` con interrupt+memoria+pila
-  reutiliza el diseño de `elurUiWorklet.cpp` (glue JNI no portable, el
-  patrón sí). Pregunta abierta equivalente en web: `Worker` dedicado.
-  Propuesta §2.4.
-- [x] **Registro ADR sincronizado** — `adr/README.md` ya listaba
-  0184–0186; faltaba la fila de ADR-0187 (modelo de hilos, mismo día) —
-  añadida. `docs/doc-data.json` estaba stale en ADR-0183 (generado antes
-  de que los ficheros aterrizaran): regenerado con `gen:doc-data` +
-  `check-doc-sync --write` reinyectó los bloques docgen de `v5-src/` —
-  Ap. C del documento cubre 0184–0187 y el gate vuelve a verde.
+- [x] **Egreso por salto** — `ElurHttpModule.kt`: redirects manuales
+  (`setInstanceFollowRedirects(false)` + bucle ≤5) que re-verifican cada
+  `Location` contra la allowlist que el transporte JS baja en el comando
+  (`allow`); rangos reservados default-deny en todos los saltos salvo
+  `allowPrivate` explícito; `finalUrl` en output. DNS rebinding queda
+  como límite declarado (HttpURLConnection no expone pinning de socket).
+  JVM `ElurHttpModuleTest` 11/11 con `ServerSocket` real.
+- [x] **`lastSeq` durable** — `src/sdui/seqStore.ts` (`SeqStore` async,
+  `kvSeqStore`/`createMemorySeqStore`/`wipeSeqStore`): el cliente hace
+  `await` de la persistencia **antes** de aceptar (fallo →
+  `sdui.env.seq.persist`), piso `max(policy.lastSeq, stored)` y solo
+  firmados mueven el durable. Regla restore/wipe documentada en SDUI.md;
+  `examples/sdui-demo` persiste vía `@elurjs/kv`.
+- [x] **Grant `worklets` + AST aritmético** — `SignerGrants.worklets`
+  (default-deny cuando hay `grants`; `sdui.grant.worklet` estático) +
+  `Expr` gana `min`/`max`/`abs`/`clamp`/`lerp`/`interpolate` (estrictas,
+  dentro de `EXPR_MAX_*`).
+- [x] **Oráculo doble del form-check** —
+  `tests/unit/test-sdui-worklet-form.test.ts` vs `@babel/parser` + fuzz
+  fast-check (~40k casos): cazó 3 bypass reales (cola coma tras arrow,
+  keyword-boundary `functionx`, tail-operador `x => {} + f()`).
+  Corpus congelado en `tests/parity/sdui-security.js`.
+- [x] **Lockdown de intrínsecos** — `elurUiWorklet.cpp`: prelude IIFE +
+  compilación nativa `__uiwkCompile` (sin `eval` JS), `"use strict"` en
+  el wrapper, `call(void 0)` en todos los call sites (main+UI),
+  intrínsecos congelados, ctors de Function/Async/Generator envenenados,
+  globales retirados. `tests/parity/sdui-uiwk-lockdown.js`: **54
+  probes** verdes (escapes `.constructor`×4, eval indirecto, mutación de
+  intrínsecos, sabotaje del registro — y los legítimos siguen).
+- [x] **Cuota CPU en Linux/desktop** — cap `workletQuota`
+  (`ElurBridge.workletArm/Disarm`) + `JS_SetMemoryLimit(64MB)` +
+  `JS_SetMaxStackSize(2MB)` en el runtime principal y en `g_pctx`.
+  **Hallazgo de diseño**: el interrupt de QuickJS es *uncatchable*
+  (`JS_SetUncatchableError` — ni catch ni finally corren): el handler se
+  auto-desarma al disparar y el host invoca `__elurInterruptRecovery`
+  (instalado por el runner) para expulsar la animación in-flight. TCK
+  `quotaLane`: 42/42 en perfil S y perfil D con el bucle infinito
+  cortado y la hermana resuelta.
+- [x] **Registro ADR sincronizado** — `adr/README.md` lista
+  0184–0188; `docs/doc-data.json` regenerado; `check-doc-sync` verde.
+
+Límites que siguen declarados (§J.6.5/§J.6.6): sin sandbox real en el
+realm principal del consumidor (la frontera es firma+grant+form-check+
+cuota), sin CRL/OCSP, DNS rebinding declarado no resuelto, y la cuota
+de worklets en web sigue siendo la pregunta abierta (`Worker` dedicado).
