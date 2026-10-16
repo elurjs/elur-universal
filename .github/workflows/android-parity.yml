@@ -113,17 +113,17 @@ jobs:
           # true lo recrea vía avdmanager --force y pierde el fast boot.
           force-avd-creation: false
           emulator-boot-timeout: 1200
+          # OJO: la action corre CADA línea como un `sh -c` independiente —
+          # nada de continuaciones `\` ni variables entre líneas (SSR_PID
+          # no sobrevive; pkill cierra el SSR por patrón).
           script: |
-            bun examples/mareas/serve.ts & SSR_PID=$!
+            bun examples/mareas/serve.ts &
             for i in $(seq 1 30); do curl -sf -o /dev/null http://localhost:3418/ && break; sleep 1; done
-            # `adb install` no tiene timeout propio: si PackageManager no
-            # está listo pese a sys.boot_completed=1, cuelga para siempre.
+            # Todo subproceso va acotado: `adb install` cuelga si
+            # PackageManager no está listo pese a boot_completed=1.
             timeout 300 adb install -r targets/android/app/build/outputs/apk/debug/app-debug.apk
             timeout 60 adb push generated/elurMareas.js /data/local/tmp/
-            timeout 900 bun cli/visual-parity.mjs --url http://localhost:3418/ \
-              --config examples/mareas/elur.app.json --asset elurMareas.js \
-              --now 1700000000000 --viewport 390x844 --shots out/parity
-            kill $SSR_PID
+            timeout 900 bun cli/visual-parity.mjs --url http://localhost:3418/ --config examples/mareas/elur.app.json --asset elurMareas.js --now 1700000000000 --viewport 390x844 --shots out/parity; RC=$?; timeout 60 adb emu kill 2>/dev/null || true; pkill -f 'examples/mareas/serve.ts' 2>/dev/null || true; exit $RC
 
       - uses: actions/upload-artifact@v4
         if: always()
