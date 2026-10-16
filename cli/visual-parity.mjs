@@ -243,14 +243,6 @@ function collectAndroid(lane = {}, screen = null) {
     if (!hasDevice()) throw new Error("sin dispositivo adb conectado");
     const undo = applyAndroidLane(lane);
     try {
-        // Sesión limpia: los extras trace/now solo se leen en onCreate —
-        // un am start sobre activity viva caería en onNewIntent sin ellos.
-        // `pm clear` borra el estado persistido (kv/tema) — las mediciones
-        // deben correr sobre el estado inicial, no sobre lo que dejó el
-        // usuario en la sesión anterior.
-        adb(["shell", "am", "force-stop", pkg]);
-        try { adb(["shell", "pm", "clear", pkg]); } catch { /* perfil sin permiso — continuar */ }
-        adb(["logcat", "-c"]);
         // --ez = boolean, --el = long — `-e` pasa strings (default silencioso)
         // y los cortos -ez/-el mal-parsean en algunos `am` del sistema.
         const extras = ["--es", "appAsset", asset, "--ez", "trace", "true"];
@@ -264,15 +256,6 @@ function collectAndroid(lane = {}, screen = null) {
             ? ["shell", "am", "start", "-a", "android.intent.action.VIEW",
                 "-d", `${deepScheme}://app${screen}`, "-n", `${pkg}/${activity}`, ...extras]
             : ["shell", "am", "start", "-n", `${pkg}/${activity}`, ...extras];
-        // `am start` reporta "Error type 3" / "does not exist" en su
-        // output y aun así puede salir 0 — sin chequeo el lane cae 40 s
-        // después en "[rect] no apareció" sin la causa real.
-        const start = adbRaw(startArgs);
-        const startOut = `${start.stdout ?? ""}\n${start.stderr ?? ""}`;
-        if (start.error) throw start.error;
-        if (/\bError\b|does not exist|unable to resolve/i.test(startOut))
-            throw new Error(`am start falló: ${startOut.trim().split("\n").pop()}`);
-        spawnSync("sleep", [String(Math.max(2, settleMs / 1000))]);
         const dump = () => {
             const log = adb(["logcat", "-d", "-s", "ElurTrace:I"]);
             const blocks = [];
@@ -290,35 +273,77 @@ function collectAndroid(lane = {}, screen = null) {
             }
             return blocks;
         };
-        // El último bloque puede ser un frame parcial (shell sin hijos)
-        // si el montaje JS llegó tras el cambio de densidad/config — se
-        // relee el logcat acumulado hasta ver un bloque "lleno" o agotar
-        // los reintentos. Umbral: una app real emite ≥10 nodos. El cold
-        // start en emulador CI (fork + libs + init motor + eval del
-        // bundle + primer frame) supera los ~9 s de la ventana vieja —
-        // 20 releídas × 2 s ≈ 40 s de presupuesto.
-        let blocks = dump();
-        for (let t = 0; t < 20 && (blocks.length === 0 || Object.keys(blocks[blocks.length - 1]).length < 10); t++) {
-            spawnSync("sleep", ["2"]);
-            blocks = dump();
+        // Sesión limpia: los extras trace/now solo se leen en onCreate —
+        // un am start sobre activity viva caería en onNewIntent sin ellos.
+        // `pm clear` borra el estado persistido (kv/tema) — las mediciones
+        // deben correr sobre el estado inicial, no sobre lo que dejó el
+        // usuario en la sesión anterior (solo el primer arranque del lane).
+        const launch = (clean) => {
+            adb(["shell", "am", "force-stop", pkg]);
+            if (clean) {
+                try { adb(["shell", "pm", "clear", pkg]); } catch { /* perfil sin permiso — continuar */ }
+            }
+            adb(["logcat", "-c"]);
+            // `am start` reporta "Error type 3" / "does not exist" en su
+            // output y aun así puede salir 0 — sin chequeo el lane cae
+            // ~40 s después en "[rect] no apareció" sin la causa real.
+            const start = adbRaw(startArgs);
+            const startOut = `${start.stdout ?? ""}\n${start.stderr ?? ""}`;
+            if (start.error) throw start.error;
+            if (/\bError\b|does not exist|unable to resolve/i.test(startOut))
+                throw new Error(`am start falló: ${startOut.trim().split("\n").pop()}`);
+            spawnSync("sleep", [String(Math.max(2, settleMs / 1000))]);
+            // El último bloque puede ser un frame parcial (shell sin
+            // hijos) si el montaje JS llegó tras el cambio de densidad/
+            // config — se relee el logcat acumulado hasta ver un bloque
+            // "lleno" o agotar los reintentos. Umbral: una app real emite
+            // ≥10 nodos. El cold start en emulador CI (fork + libs + init
+            // motor + eval del bundle + primer frame) supera los ~9 s de
+            // la ventana vieja — 20 releídas × 2 s ≈ 40 s de presupuesto.
+            let blocks = dump();
+            for (let t = 0; t < 20 && (blocks.length === 0 || Object.keys(blocks[blocks.length - 1]).length < 10); t++) {
+                spawnSync("sleep", ["2"]);
+                blocks = dump();
+            }
+            return blocks;
+        };
+        // Hojas a 0×0 = las medidas cayeron al latch a main y expiró
+        // (ElurRenderer "measureNode timeout") — típico del cold start en
+        // el emulador CI, donde el arranque cae en plena churn post-boot
+        // de la imagen google_apis. Un warm restart (proceso y sistema ya
+        // asentados) distingue eso de una divergencia real.
+        const zeroLeafRatio = (block) => {
+            const vals = Object.values(block);
+            if (vals.length < 10) return 0;
+            const zeros = vals.filter((v) => v.rect[2] === 0 && v.rect[3] === 0).length;
+            return zeros / vals.length;
+        };
+        let blocks = launch(true);
+        let last = blocks[blocks.length - 1];
+        if (last && zeroLeafRatio(last) >= 0.3) {
+            console.log(`[parity] ${Math.round(zeroLeafRatio(last) * 100)}% nodos 0×0 tras cold start — warm restart`);
+            blocks = launch(false);
+            last = blocks[blocks.length - 1];
         }
         if (shotsDir) {
             const png = spawnSync("adb", [...(serial ? ["-s", serial] : []), "exec-out", "screencap", "-p"]);
             if (png.stdout?.length) writeFileSync(resolve(shotsDir, `android${lane.name ? "-" + lane.name : ""}${screen ? "-" + screenTag(screen) : ""}.png`), png.stdout);
         }
-        if (!blocks.length) {
+        if (!blocks.length || (last && zeroLeafRatio(last) >= 0.3)) {
             // Fallo autodiagnóstico: sin el tail del logcat completo un
-            // crash de la app o un extra mal pasado es indistinguible
-            // de "todavía no emitió" — el log de CI es la única fuente.
+            // crash de la app, un extra mal pasado o medidas a 0×0 son
+            // indistinguibles — el log de CI es la única fuente.
             let tail = "";
             try {
                 tail = adb(["logcat", "-d", "-t", "120"]).split("\n")
                     .map((l) => `  | ${l}`).join("\n");
             } catch { /* logcat también roto — el error base basta */ }
-            throw new Error("[rect] no apareció en logcat — ¿app arrancada con -e trace true?" +
+            throw new Error((!blocks.length
+                ? "[rect] no apareció en logcat — ¿app arrancada con -e trace true?"
+                : `${Math.round(zeroLeafRatio(last) * 100)}% de nodos a 0×0 tras warm restart — ¿measure latch expirado? (buscar 'measureNode timeout' en la cola)`) +
                 (tail ? `\n  cola de logcat:\n${tail}` : ""));
         }
-        return blocks[blocks.length - 1];
+        return last;
     } finally {
         undo();
     }

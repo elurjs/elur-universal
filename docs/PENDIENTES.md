@@ -472,22 +472,27 @@ metadata, `<head>`, enlaces (ADR-0126).
   liberación (dotnet/ghc/swift/ndk ≈15 GB) + `disk-size: 3072M` +
   `cores: 4` + `emulator-boot-timeout: 1200`. Verificado por
   `workflow_dispatch`: el AVD crea, bootea, `adb install`/`push` OK.
-- [ ] **`[rect] no apareció en logcat`** — siguiente punto de fallo:
-  `visual-parity.mjs` lanza la app con `--ez trace true` y `ElurTrace`
-  no emite ningún bloque `[rect] begin…end` en logcat tras 3 releídas
-  (~9 s — plausiblemente corto para el cold start del emulador).
-  Mitigado 2026-10-16 (verificación pendiente del próximo run):
-  ventana de releída 3→20 (~40 s), `am start` ya no puede fallar en
-  silencio (output chequeado — `adb()` solo lanzaba en error de spawn),
-  y el error final adjunta la cola del logcat completo para distinguir
-  crash de timing. Además: cache de `~/.android/avd` + `system-images`
-  (la descarga de ~2 GB y el boot sin snapshot eran el grueso de la
-  hora del carril), `force-avd-creation: false` para conservar el
-  snapshot, `timeout` en los comandos adb del script y
-  `timeout-minutes` en job (45) y paso (30). Si sigue fallando, el
-  logcat adjunto dirá por qué (extra `trace` no leído, app caída antes
-  del primer frame, etc.). El carril no gatea PRs (la paridad
-  geométrica web la cubre `visual-parity-web` en ci.yml).
+- [ ] **`[rect]`/medidas en el emulador CI** — dos causas ya
+  intervenidas (2026-10-16, run 38955079744):
+  - `[rect] no apareció en logcat`: la ventana era ~9 s tras `am start`
+    — el cold start del emulador la supera. Resuelto: 20 releídas ≈40 s,
+    `am start` ya no falla en silencio (output chequeado) y el error
+    lleva cola de logcat. Verificado: el bloque emitió y la comparación
+    corrió.
+  - **119/168 divergentes — TODOS los `text` a 0×0 en Android** con el
+    mismo APK que da `divergentes=0` en el Pixel_7 local (API 35): las
+    hojas de texto cayeron al latch a main-thread y expiraron
+    (`measureNode timeout … — 0`, ElurRenderer.kt) en plena churn
+    post-boot de la imagen `google_apis`. Sin relayout posterior quedan
+    en 0. Mitigación en `visual-parity.mjs`: si ≥30% de nodos salen
+    0×0 se hace warm restart (force-stop + am start sobre el sistema ya
+    asentado) y si persiste, falla con logcat adjunto. El arreglo de
+    fondo (re-medición diferida tras timeout en el host) queda abierto.
+  - Pendiente: el cancel manual del run impidió guardar el cache de
+    AVD+imagen — la primera corrida tras el arreglo vuelve a descargar
+    (~2 GB) y cachea al terminar; las siguientes heredan boot rápido.
+    El carril no gatea PRs (la paridad geométrica web la cubre
+    `visual-parity-web` en ci.yml).
 
 ## 9. Riesgos de auditoría externa — solucionar cuanto antes (2026-10-07)
 
