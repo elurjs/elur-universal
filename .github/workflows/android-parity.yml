@@ -123,7 +123,7 @@ jobs:
             # PackageManager no está listo pese a boot_completed=1.
             timeout 300 adb install -r targets/android/app/build/outputs/apk/debug/app-debug.apk
             timeout 60 adb push generated/elurMareas.js /data/local/tmp/
-            timeout 900 bun cli/visual-parity.mjs --url http://localhost:3418/ --config examples/mareas/elur.app.json --asset elurMareas.js --now 1700000000000 --viewport 390x844 --shots out/parity; RC=$?; timeout 60 adb emu kill 2>/dev/null || true; pkill -f 'examples/mareas/serve.ts' 2>/dev/null || true; exit $RC
+            timeout 900 bun cli/visual-parity.mjs --url http://localhost:3418/ --config examples/mareas/elur.app.json --asset elurMareas.js --now 1700000000000 --viewport 390x844 --shots out/parity; RC=$?; timeout 60 adb emu kill 2>/dev/null || true; pkill -f '[m]areas/serve[.]ts' 2>/dev/null || true; exit $RC
 
       - uses: actions/upload-artifact@v4
         if: always()
