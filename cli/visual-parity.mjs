@@ -307,21 +307,25 @@ function collectAndroid(lane = {}, screen = null) {
             }
             return blocks;
         };
-        // Hojas a 0×0 = las medidas cayeron al latch a main y expiró
-        // (ElurRenderer "measureNode timeout") — típico del cold start en
-        // el emulador CI, donde el arranque cae en plena churn post-boot
-        // de la imagen google_apis. Un warm restart (proceso y sistema ya
-        // asentados) distingue eso de una divergencia real.
-        const zeroLeafRatio = (block) => {
+        // Hojas con alguna dimensión a 0 = las medidas cayeron al latch a
+        // main y expiró (ElurRenderer "measureNode timeout") — típico del
+        // cold start en el emulador CI, donde el arranque cae en plena
+        // churn post-boot de la imagen google_apis. La firma dominante es
+        // h=0 (un text con ancho fijado por el padre colapsa solo en alto),
+        // así que contar solo 0×0 estrictos subestima el fallo. Warm
+        // restart (proceso y sistema ya asentados) distingue eso de una
+        // divergencia real.
+        const degenerateRatio = (block) => {
             const vals = Object.values(block);
             if (vals.length < 10) return 0;
-            const zeros = vals.filter((v) => v.rect[2] === 0 && v.rect[3] === 0).length;
+            const zeros = vals.filter((v) => v.rect[2] === 0 || v.rect[3] === 0).length;
             return zeros / vals.length;
         };
         let blocks = launch(true);
         let last = blocks[blocks.length - 1];
-        if (last && zeroLeafRatio(last) >= 0.3) {
-            console.log(`[parity] ${Math.round(zeroLeafRatio(last) * 100)}% nodos 0×0 tras cold start — warm restart`);
+        for (let attempt = 0; attempt < 2 && last && degenerateRatio(last) >= 0.3; attempt++) {
+            console.log(`[parity] ${Math.round(degenerateRatio(last) * 100)}% nodos degenerados — warm restart ${attempt + 1}/2 (settle 20s)`);
+            spawnSync("sleep", ["20"]);
             blocks = launch(false);
             last = blocks[blocks.length - 1];
         }
@@ -329,9 +333,9 @@ function collectAndroid(lane = {}, screen = null) {
             const png = spawnSync("adb", [...(serial ? ["-s", serial] : []), "exec-out", "screencap", "-p"]);
             if (png.stdout?.length) writeFileSync(resolve(shotsDir, `android${lane.name ? "-" + lane.name : ""}${screen ? "-" + screenTag(screen) : ""}.png`), png.stdout);
         }
-        if (!blocks.length || (last && zeroLeafRatio(last) >= 0.3)) {
+        if (!blocks.length || (last && degenerateRatio(last) >= 0.3)) {
             // Fallo autodiagnóstico: sin el tail del logcat completo un
-            // crash de la app, un extra mal pasado o medidas a 0×0 son
+            // crash de la app, un extra mal pasado o medidas a 0 son
             // indistinguibles — el log de CI es la única fuente.
             let tail = "";
             try {
@@ -340,7 +344,7 @@ function collectAndroid(lane = {}, screen = null) {
             } catch { /* logcat también roto — el error base basta */ }
             throw new Error((!blocks.length
                 ? "[rect] no apareció en logcat — ¿app arrancada con -e trace true?"
-                : `${Math.round(zeroLeafRatio(last) * 100)}% de nodos a 0×0 tras warm restart — ¿measure latch expirado? (buscar 'measureNode timeout' en la cola)`) +
+                : `${Math.round(degenerateRatio(last) * 100)}% de nodos degenerados tras warm restarts — ¿measure latch expirado? (buscar 'measureNode timeout' en la cola)`) +
                 (tail ? `\n  cola de logcat:\n${tail}` : ""));
         }
         return last;

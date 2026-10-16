@@ -479,20 +479,32 @@ metadata, `<head>`, enlaces (ADR-0126).
     `am start` ya no falla en silencio (output chequeado) y el error
     lleva cola de logcat. Verificado: el bloque emitió y la comparación
     corrió.
-  - **119/168 divergentes — TODOS los `text` a 0×0 en Android** con el
-    mismo APK que da `divergentes=0` en el Pixel_7 local (API 35): las
-    hojas de texto cayeron al latch a main-thread y expiraron
-    (`measureNode timeout … — 0`, ElurRenderer.kt) en plena churn
-    post-boot de la imagen `google_apis`. Sin relayout posterior quedan
-    en 0. Mitigación en `visual-parity.mjs`: si ≥30% de nodos salen
-    0×0 se hace warm restart (force-stop + am start sobre el sistema ya
-    asentado) y si persiste, falla con logcat adjunto. El arreglo de
-    fondo (re-medición diferida tras timeout en el host) queda abierto.
-  - Pendiente: el cancel manual del run impidió guardar el cache de
-    AVD+imagen — la primera corrida tras el arreglo vuelve a descargar
-    (~2 GB) y cachea al terminar; las siguientes heredan boot rápido.
-    El carril no gatea PRs (la paridad geométrica web la cubre
-    `visual-parity-web` en ci.yml).
+  - **119/168 divergentes — TODOS los `text` a 0×0/h=0 en Android** con
+    el mismo APK que da `divergentes=0` en el Pixel_7 local (API 35).
+    Cadena causal refinada (run 38958781815, 2026-10-16):
+    1. `buildOffUiTextLayout` podía devolver `null` en masa:
+       `params.textDirection` llega `@Nullable` (warning de build en
+       ElurRenderer.kt:958) — NPE dentro de `runCatching` → todo texto
+       cae al path de latch en vez de medir off-UI sin main.
+    2. `drainMeasureBatch` tenía un único latch de 500 ms para TODO el
+       lote — ~60 `TextView.measure` (StaticLayout por hoja) en un
+       emulador en churn post-boot exceden ese presupuesto aunque main
+       responda → timeout → fallback por hoja que también expira → 0.
+    3. `pendingZero` reintentaba solo 4 rondas, quemadas en segundos
+       mientras el sistema seguía saturado → ceros permanentes.
+    Fixes aplicados (renderer): guard nullable en `setTextDirection`,
+    latch del drain escalado `500+40·N` ms (cap 5 s) y reintentos
+    `pendingZero` 4→8. Fixes aplicados (lane): la detección contaba
+    solo 0×0 estrictos (w&&h=0) pero la firma dominante es h=0 en
+    textos de ancho fijado (~24% < 30% del umbral — el warm restart
+    nunca disparó); ahora `degenerateRatio` cuenta cualquier dimensión
+    a 0, con hasta 2 warm restarts espaciados 20 s. Verificado local:
+    `divergentes=0` con el renderer modificado.
+  - Pendiente: verificación del fix en el emulador CI (el carril no
+    gatea PRs — la paridad geométrica web la cubre `visual-parity-web`
+    en ci.yml). Si la imagen API 34 sigue rindiendo distinto, los
+    siguientes pasos son dump de `measureTimeouts`/`ElurMetrics` en la
+    traza y evaluar subir el presupuesto del latch por-hoja.
 
 ## 9. Riesgos de auditoría externa — solucionar cuanto antes (2026-10-07)
 

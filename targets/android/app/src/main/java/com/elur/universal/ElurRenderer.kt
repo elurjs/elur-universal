@@ -454,8 +454,8 @@ class ElurRenderer(
      * R4.7 — hojas con rect degenerado pendientes de re-medida. Una hoja medida a 0 queda en 0px de
      * por vida si su respuesta se pierde (el delta-emit no la vuelve a mencionar), así que el id se
      * retiene aquí y se re-verifica tras CADA apply por los bounds reales de la vista — no por los
-     * ops del frame. Un rect sano la retira; un rect aún degenerado consume un reintento (máx 4 por
-     * nodo).
+     * ops del frame. Un rect sano la retira; un rect aún degenerado consume un reintento (máx 8 por
+     * nodo — el cold start de un emulador en churn puede tumbar varias rondas seguidas).
      */
     private val pendingZero = HashMap<Int, Int>()
 
@@ -955,7 +955,13 @@ class ElurRenderer(
                                     .setIncludePad(view.includeFontPadding)
                                     .setEllipsize(view.ellipsize)
                                     .setMaxLines(view.maxLines)
-                                    .setTextDirection(params.textDirection)
+                                    .apply {
+                                        // getTextMetricsParams puede devolver
+                                        // textDirection null (API 34): un NPE
+                                        // aquí cae a getOrNull → TODA la medida
+                                        // de texto iría al latch a main.
+                                        params.textDirection?.let { setTextDirection(it) }
+                                    }
                     if (android.os.Build.VERSION.SDK_INT >= 23) {
                         builder.setBreakStrategy(view.breakStrategy)
                                 .setHyphenationFrequency(view.hyphenationFrequency)
@@ -1115,7 +1121,12 @@ class ElurRenderer(
         } catch (_: RuntimeException) {
             // mainHandler moribundo — la pasada bloqueante resuelve.
         }
-        val ok = posted && latch.await(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        // El lote corre N doMeasure seguidos en main — TextView.measure
+        // construye un StaticLayout por hoja y en un emulador lento (o en
+        // cold start con el sistema en churn) 500 ms no dan para el lote
+        // entero aunque main responda. Presupuesto acotado por tamaño.
+        val budgetMs = (500L + reqs.size * 40L).coerceAtMost(5000L)
+        val ok = posted && latch.await(budgetMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         if (!ok) {
             measureTimeouts++
             ElurMetrics.recordMeasureTimeout()
@@ -1772,10 +1783,10 @@ class ElurRenderer(
                     it.remove()
                     continue
                 }
-                if (e.value < 4) {
+                if (e.value < 8) {
                     e.setValue(e.value + 1)
                     dirtyLeaves.add(e.key)
-                    Log.w("ElurRenderer", "hoja ${e.key} en rect 0 — re-medida ${e.value}/4")
+                    Log.w("ElurRenderer", "hoja ${e.key} en rect 0 — re-medida ${e.value}/8")
                 }
             }
         }
