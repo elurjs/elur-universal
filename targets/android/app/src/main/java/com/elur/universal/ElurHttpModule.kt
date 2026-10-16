@@ -2,7 +2,13 @@ package com.elur.universal
 
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.Socket
 import java.net.URL
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import org.json.JSONObject
 
 // Módulo nativo "http" (ADR-0184 §consumidor): transporte del cliente
@@ -33,10 +39,19 @@ import org.json.JSONObject
 //   · `allow` ausente → en TODO salto el destino se resuelve por DNS
 //     (InetAddress.getAllByName) y se deniega si cualquier IP es
 //     loopback/any-local/link-local/site-local/multicast — el chequeo
-//     es sobre la IP conectada, no sobre el nombre (DNS rebinding);
+//     es sobre la IP conectada, no sobre el nombre;
 //     sin allow no hay destino privado implícito (SSRF de primer hop).
 //   · `allowPrivate:true` desactiva el chequeo de rangos — escape
 //     declarado, nunca implícito.
+// ADR-0189 §pinning — el DNS se resuelve UNA vez por salto y la
+// conexión se fija a la primera IP de ESA respuesta (pinHop): sin pin
+// había una ventana TOCTOU — el chequeo validaba la respuesta A1 y
+// openConnection resolvía de nuevo pudiendo recibir A2 (rebinding).
+// El socket ya no vuelve a consultar DNS; Host header, SNI y la
+// verificación del certificado preservan el hostname original.
+// Coste declarado: se pierde el fallback multi-IP del stack (antes
+// probaba la siguiente IP si la primera moría); una IP pineada caída
+// da err "network".
 // Violación → err "egress_denied"; más de 5 saltos → "too_many_redirects".
 class ElurHttpModule : ElurModule {
     override val name = "http"
@@ -86,9 +101,16 @@ class ElurHttpModule : ElurModule {
         var hops = 0
         try {
             while (true) {
-                checkEgress(current, allow, allowPrivate)
-                val conn = URL(current).openConnection() as HttpURLConnection
+                val target = pinHop(current, allow, allowPrivate)
+                val conn = URL(target.url).openConnection() as HttpURLConnection
                 try {
+                    if (conn is HttpsURLConnection) {
+                        conn.sslSocketFactory = pinningSslFactory(target.host)
+                        conn.hostnameVerifier = HostnameVerifier { _, session ->
+                            HttpsURLConnection.getDefaultHostnameVerifier()
+                                    .verify(target.host, session)
+                        }
+                    }
                     conn.instanceFollowRedirects = false
                     conn.requestMethod = currentMethod
                     conn.connectTimeout = TIMEOUT_MS
@@ -98,6 +120,11 @@ class ElurHttpModule : ElurModule {
                             conn.setRequestProperty(k, headers.optString(k))
                         }
                     }
+                    // El Host header va tras los headers del llamador:
+                    // con la URL pineada a la IP, el servidor necesita
+                    // el hostname original (vhost/TLS) — el pin manda
+                    // sobre cualquier "Host" que viniera en headers.
+                    conn.setRequestProperty("Host", target.authority)
                     if (currentBody != null) {
                         conn.doOutput = true
                         if (!headers?.has("content-type").let { it == true }) {
@@ -165,12 +192,25 @@ class ElurHttpModule : ElurModule {
         }
     }
 
-    /** Re-chequeo por salto — el destino del 30x no hereda la confianza del origen. */
-    private fun checkEgress(
+    /**
+     * Destino pineado de un salto: `url` ya lleva la IP literal validada; `host`/`authority`
+     * preservan el nombre original para SNI, el certificado y el Host header.
+     */
+    private class PinnedTarget(
+            val url: String,
+            val host: String,
+            val authority: String,
+    )
+
+    /**
+     * Re-chequeo + pinning por salto — el destino del 30x no hereda la confianza del origen.
+     * Resuelve UNA vez: la IP que se conecta es exactamente una de las validadas (TOCTOU cerrado).
+     */
+    private fun pinHop(
             url: String,
             allow: List<String>?,
             allowPrivate: Boolean,
-    ) {
+    ): PinnedTarget {
         val u =
                 try {
                     URL(url)
@@ -183,18 +223,24 @@ class ElurHttpModule : ElurModule {
         }
         val host = u.host?.takeIf { it.isNotEmpty() } ?: throw EgressDenied("url sin host: $url")
         val authority = if (u.port >= 0) "$host:${u.port}" else host
-        if (allow != null) {
-            if (allow.none {
-                        it.equals(authority, ignoreCase = true) ||
-                                it.equals(host, ignoreCase = true)
-                    }
-            ) {
-                throw EgressDenied("host fuera de la allowlist de egreso: $authority")
-            }
-            return // declaración explícita — gana al chequeo de rangos
+        if (allow != null &&
+                        allow.none {
+                            it.equals(authority, ignoreCase = true) ||
+                                    it.equals(host, ignoreCase = true)
+                        }
+        ) {
+            throw EgressDenied("host fuera de la allowlist de egreso: $authority")
         }
-        if (!allowPrivate) {
-            for (a in InetAddress.getAllByName(host)) {
+        // Una sola resolución por salto: se valida (sin allow) y se
+        // pinea la primera — openConnection ya no vuelve al resolver.
+        val ips =
+                try {
+                    InetAddress.getAllByName(host)
+                } catch (e: Exception) {
+                    throw EgressDenied("DNS sin respuesta: $host")
+                }
+        if (allow == null && !allowPrivate) {
+            for (a in ips) {
                 if (a.isAnyLocalAddress ||
                                 a.isLoopbackAddress ||
                                 a.isLinkLocalAddress ||
@@ -206,6 +252,48 @@ class ElurHttpModule : ElurModule {
                     )
                 }
             }
+        }
+        val pinned = ips[0].hostAddress.let { if (it.contains(":")) "[$it]" else it }
+        val port = if (u.port >= 0) ":${u.port}" else ""
+        val file = u.file?.takeIf { it.isNotEmpty() } ?: "/"
+        return PinnedTarget("$proto://$pinned$port$file", host, authority)
+    }
+
+    /**
+     * SSLSocketFactory que re-inyecta el SNI del hostname original: la URL pineada lleva una IP
+     * literal y Conscrypt no emitiría SNI (o lo derivaría de la IP) — sin SNI los vhosts TLS sirven
+     * el certificado equivocado. `SNIHostName` rechaza literales IP: en ese caso no hay SNI que
+     * preservar.
+     */
+    private fun pinningSslFactory(sniHost: String): SSLSocketFactory {
+        val delegate = HttpsURLConnection.getDefaultSSLSocketFactory()
+        val sni = runCatching { SNIHostName(sniHost) }.getOrNull()
+        return object : SSLSocketFactory() {
+            private fun tune(s: Socket): Socket {
+                if (sni != null && s is SSLSocket) {
+                    val p = s.sslParameters
+                    p.serverNames = listOf(sni)
+                    s.sslParameters = p
+                }
+                return s
+            }
+
+            override fun getDefaultCipherSuites() = delegate.defaultCipherSuites
+            override fun getSupportedCipherSuites() = delegate.supportedCipherSuites
+            override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean) =
+                    tune(delegate.createSocket(s, host, port, autoClose))
+
+            override fun createSocket(host: String, port: Int) =
+                    tune(delegate.createSocket(host, port))
+
+            override fun createSocket(host: String, port: Int, local: InetAddress, lp: Int) =
+                    tune(delegate.createSocket(host, port, local, lp))
+
+            override fun createSocket(host: InetAddress, port: Int) =
+                    tune(delegate.createSocket(host, port))
+
+            override fun createSocket(a: InetAddress, port: Int, l: InetAddress, lp: Int) =
+                    tune(delegate.createSocket(a, port, l, lp))
         }
     }
 

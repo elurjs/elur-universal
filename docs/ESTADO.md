@@ -254,7 +254,16 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   solo para worklets con signals capturadas ligadas a claves
   compositor (whitelist cerrada `UI_STYLE_KEYS`); spring/schedule y
   worklets no elegibles delegan al `MainThreadRunner` (fallback
-  declarado).
+  declarado). En **web** los worklets elegibles corren en un `Worker`
+  dedicado con watchdog de CPU (`WorkerRunner`, ADR-0189 — instalado
+  por `mountWebApp`/`hydrateUniversal`); sin `Worker` disponible caen
+  al hilo principal con warn declarado.
+- **SDUI seguridad**: modelo de seguridad completo en ADR-0185 +
+  hardening ADR-0188/0189 — keyring firmada en el cliente, `lastSeq`
+  durable (`SeqStore`), grants por firmante (`worklets` default-deny),
+  `src` literal sin `import()` y captures identificador en toda
+  frontera de compilación, egreso por salto con pinning DNS
+  (`pinHop`); residuales declarados en §J.6.5/§J.6.6.
 - **Módulos nativos**: negociación por handshake
   (`services.modules.required|optional` → `__elur_module_ctl`);
   required ausente aborta el mount; optional entrega sentinel

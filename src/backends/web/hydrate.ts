@@ -25,6 +25,7 @@ import { negotiateWebModules } from "../../native/webModule";
 import type { NativeModuleDef } from "../../native/module";
 import { setDebugNow } from "../../app/clock";
 import { installInspector, inspectRequested } from "./inspect";
+import { installWorkerRunner } from "./workerRunner";
 
 export type HydrateOptions = {
     container: HTMLElement;
@@ -70,6 +71,9 @@ export async function hydrateUniversal(opts: HydrateOptions): Promise<void> {
     if (typeof location !== "undefined" && inspectRequested(location)) {
         installInspector(document);
     }
+    // ADR-0189: misma política que mountWebApp — worklets literales al
+    // Worker dedicado con watchdog; el resto al fallback declarado.
+    installWorkerRunner();
     injectBaseCss(document);
     container.setAttribute("data-elur-root", "");
     // ADR-0132/0141: el path de hidratación no pasa por createWebApplier —

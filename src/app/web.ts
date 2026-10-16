@@ -27,6 +27,7 @@ import {
 import type { AppDefinition, HostServices, MountHandle } from "./types";
 import { setDebugNow } from "./clock";
 import { installInspector, inspectRequested } from "../backends/web/inspect";
+import { installWorkerRunner } from "../backends/web/workerRunner";
 
 /** Servicios web: HostServices + ganchos específicos del target DOM. */
 export interface WebAppServices extends HostServices {
@@ -56,6 +57,12 @@ export async function mountWebApp(
     if (typeof location !== "undefined" && inspectRequested(location)) {
         installInspector(document);
     }
+    // ADR-0189: los worklets elegibles (src literal, sin import())
+    // corren en un Worker dedicado con watchdog de CPU — el default
+    // lazy del runner caía al main-thread sin cuota. spring/sequence
+    // y los worklets con capturas por closure quedan en el fallback
+    // interno, declarado.
+    installWorkerRunner();
 
     // ADR-0076 §8.3 + ADR-0082: web tiene registry de variantes —
     // registerWebModule al importar `fallback.web` del paquete. La

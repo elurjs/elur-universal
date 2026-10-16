@@ -31,7 +31,7 @@
     "propsCapability": 44,
     "eventsCapability": 17,
     "universalEvents": 16,
-    "unitFiles": 115,
+    "unitFiles": 116,
     "unitTests": 962,
     "parityLanes": 53,
     "stressLanes": 1,
@@ -40,8 +40,8 @@
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 188,
-      "count": 176
+      "max": 189,
+      "count": 177
     }
   },
   "hostAbi": {
@@ -2116,6 +2116,10 @@
     {
       "id": "0188",
       "title": "SDUI — endurecimiento del modelo de seguridad (seis frentes)"
+    },
+    {
+      "id": "0189",
+      "title": "Worklets web en `Worker` dedicado + pinning de egreso"
     }
   ],
   "wireOps": [

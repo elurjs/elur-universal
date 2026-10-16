@@ -384,7 +384,24 @@ var __uiwkSHADOW = [
   "XMLHttpRequest", "fetch", "setTimeout", "setInterval",
   "setImmediate", "queueMicrotask", "Promise", "require", "process",
   "module", "exports", "SharedArrayBuffer", "Atomics",
-  "importScripts", "postMessage", "ElurBridge", "Proxy", "Reflect"
+  "importScripts", "postMessage", "ElurBridge", "Proxy", "Reflect",
+  "ElurSharedMemory", "__elurCallHandler", "__elurCallHandlerWithString",
+  "__elurFlush", "__elurWorkletArm", "__elurWorkletDisarm",
+  "__elurInterruptRecovery",
+  // ADR-0189 — espejo de SHADOWED_GLOBALS (workletForm.ts): en este
+  // contexto los nombres no existen, pero el vedado es por contrato,
+  // no por casualidad (un día el contexto gana un global nuevo y el
+  // src no debe heredarlo).
+  "EventSource", "WebAssembly", "navigator", "WebTransport",
+  "BroadcastChannel", "MessageChannel", "indexedDB", "localStorage",
+  "sessionStorage", "caches", "FileSystemSyncAccessHandle",
+  "createSyncAccessHandle", "document", "location", "history", "top",
+  "parent", "frames", "opener", "open", "Image", "Audio",
+  "Notification", "customElements", "addEventListener",
+  "removeEventListener", "dispatchEvent", "requestAnimationFrame",
+  "requestIdleCallback", "MutationObserver", "ResizeObserver",
+  "IntersectionObserver", "PerformanceObserver", "window", "self",
+  "global", "close"
 ];
 var __uiwkSHADOW_ARGS = [];
 for (var __si = 0; __si < __uiwkSHADOW.length; __si++)
@@ -499,9 +516,13 @@ function __uiwkSrcIsLiteral(src) {
   return __uiwkScanArrowBody(s, i);
 }
 
+var __uiwkIdent = /^[$A-Z_a-z][$\w]*$/;
 var __uiwkCompileFn = function(src, capture) {
   var names = [], proxies = [];
   for (var local in capture) {
+    // Los locales viajan al param-list del wrapper compilado — un
+    // nombre no-identificador inyectaría sintaxis en la eval.
+    if (!__uiwkIdent.test(local)) return null;
     names.push(local);
     proxies.push(__uiwkProxy(capture[local]));
   }

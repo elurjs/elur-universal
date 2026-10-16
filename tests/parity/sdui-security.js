@@ -204,11 +204,17 @@ assert(cFails === 0, "corpus form-checker: " + cFails + " divergencias");
 var mw = materializeWorklets({
     probe: {
         src: "function(){ return typeof fetch + '|' + " +
-            "typeof require + '|' + typeof globalThis }"
+            "typeof require + '|' + typeof globalThis + '|' + " +
+            "typeof navigator + '|' + typeof document + '|' + " +
+            "typeof indexedDB + '|' + typeof WebAssembly + '|' + " +
+            "typeof addEventListener + '|' + " +
+            "typeof __elurInterruptRecovery }"
     },
 }, {});
 assert(mw.diagnostics.length === 0, "worklet materializa");
-assert(mw.worklets.probe.fn() === "undefined|undefined|undefined",
+assert(mw.worklets.probe.fn() ===
+    "undefined|undefined|undefined|undefined|undefined|undefined|" +
+    "undefined|undefined|undefined",
     "globals ambiente ensombrecidos");
 
 // ── egreso http (async) ──

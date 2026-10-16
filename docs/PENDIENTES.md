@@ -1133,8 +1133,10 @@ la medición cazó:
   (`setInstanceFollowRedirects(false)` + bucle ≤5) que re-verifican cada
   `Location` contra la allowlist que el transporte JS baja en el comando
   (`allow`); rangos reservados default-deny en todos los saltos salvo
-  `allowPrivate` explícito; `finalUrl` en output. DNS rebinding queda
-  como límite declarado (HttpURLConnection no expone pinning de socket).
+  `allowPrivate` explícito; `finalUrl` en output. **ADR-0189 cerró el
+  rebinding**: `pinHop` resuelve una vez por salto y pinea la conexión
+  a la IP validada (Host header + SNI + verify con el hostname
+  original; coste declarado: sin fallback multi-IP).
   JVM `ElurHttpModuleTest` 11/11 con `ServerSocket` real.
 - [x] **`lastSeq` durable** — `src/sdui/seqStore.ts` (`SeqStore` async,
   `kvSeqStore`/`createMemorySeqStore`/`wipeSeqStore`): el cliente hace
@@ -1155,9 +1157,10 @@ la medición cazó:
   compilación nativa `__uiwkCompile` (sin `eval` JS), `"use strict"` en
   el wrapper, `call(void 0)` en todos los call sites (main+UI),
   intrínsecos congelados, ctors de Function/Async/Generator envenenados,
-  globales retirados. `tests/parity/sdui-uiwk-lockdown.js`: **54
+  globales retirados. `tests/parity/sdui-uiwk-lockdown.js`: **78
   probes** verdes (escapes `.constructor`×4, eval indirecto, mutación de
-  intrínsecos, sabotaje del registro — y los legítimos siguen).
+  intrínsecos, sabotaje del registro, vedado por nombre de la
+  superficie DOM/egreso de ADR-0189 — y los legítimos siguen).
 - [x] **Cuota CPU en Linux/desktop** — cap `workletQuota`
   (`ElurBridge.workletArm/Disarm`) + `JS_SetMemoryLimit(64MB)` +
   `JS_SetMaxStackSize(2MB)` en el runtime principal y en `g_pctx`.
@@ -1172,5 +1175,18 @@ la medición cazó:
 
 Límites que siguen declarados (§J.6.5/§J.6.6): sin sandbox real en el
 realm principal del consumidor (la frontera es firma+grant+form-check+
-cuota), sin CRL/OCSP, DNS rebinding declarado no resuelto, y la cuota
-de worklets en web sigue siendo la pregunta abierta (`Worker` dedicado).
+cuota), sin CRL/OCSP. **ADR-0189 cerró los dos residuales**: worklets
+web corren en `Worker` dedicado con watchdog (`workerRunner.ts`, caída
+declarada al main-thread sin Worker) y el egreso pinea DNS por salto
+(`pinHop` — la IP conectada es la validada; sin TOCTOU). En web el
+egreso del propio worker queda a CSP `script-src`/`worker-src` del
+host — recomendación normativa, no enforcement.
+
+Nota TCK-CLI sobre `quotaLane` (veredicto, no pendiente): el carril
+solo corre donde la cap existe — el host Linux real (42/42 S+D). En
+los motores CLI (qjs/hermes stock) no hay API JS alcanzable para armar
+un presupuesto CPU (`JS_SetInterruptHandler` es C-API-only; Hermes no
+expone budget) y un `workletArm` simulado no puede cortar un bucle
+infinito real — colgaría el motor. El skip por capability es el
+comportamiento correcto; instalar la cap en un harness modificado sería
+probar un motor distinto del que se distribuye.

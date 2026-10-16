@@ -24,8 +24,8 @@ import {
 import { checkIntentManifest, type SduiManifest } from "./manifest";
 import { checkSigShape, type SduiSig } from "./sign";
 import {
-    isWorkletSrcLiteral, materializeWorklets, SDUI_WORKLET_MAX_SRC,
-    type SduiWorkletSpec,
+    hasDynamicImport, isWorkletSrcLiteral, materializeWorklets,
+    SDUI_WORKLET_MAX_SRC, type SduiWorkletSpec,
 } from "./worklets";
 
 export const SDUI_VERSION = 1;
@@ -606,6 +606,12 @@ export function validateEnvelope(
         if (!isWorkletSrcLiteral(spec.src)) {
             diags.push(diagnostic("sdui.worklet.form", "schema", "error",
                 `worklet "${name}": src no es función literal`));
+        } else if (hasDynamicImport(spec.src)) {
+            // import() es sintaxis — no lo alcanza el sombreado de
+            // globals; el módulo cargado correría con los globals
+            // reales del contexto (canal de egreso/carga).
+            diags.push(diagnostic("sdui.worklet.src", "schema", "error",
+                `worklet "${name}": src contiene import() dinámico`));
         }
         for (const [local, sig] of Object.entries(spec.capture ?? {})) {
             if (typeof sig !== "string") {

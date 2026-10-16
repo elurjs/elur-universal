@@ -13,6 +13,7 @@ setContinuousWrapper(coalesceContinuous);
 setWorkletDriver((wk, timing) => animate(wk as Worklet, timing as WorkletTiming));
 
 export * from "./worklet";
+export * from "./workletForm";
 export * from "./runner";
 export * from "./compose";
 export * from "./uiBindings";
