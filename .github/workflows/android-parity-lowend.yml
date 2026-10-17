@@ -114,6 +114,9 @@ jobs:
           script: |
             bun examples/mareas/serve.ts &
             for i in $(seq 1 30); do curl -sf -o /dev/null http://localhost:3418/ && break; sleep 1; done
+            # Uninstall previo — AVD cacheado con la app de otra debug
+            # key rechaza el -r (INSTALL_FAILED_UPDATE_INCOMPATIBLE).
+            timeout 60 adb uninstall com.elur.mareas.dev || true
             timeout 300 adb install -r targets/android/app/build/outputs/apk/debug/app-debug.apk
             timeout 60 adb push generated/elurMareas.js /data/local/tmp/
             # Gama baja: timeout de paridad holgado — el camino de
