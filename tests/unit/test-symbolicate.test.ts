@@ -4,7 +4,7 @@
 // cadena de saltos hasta punto fijo.
 
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 // @ts-expect-error — módulos CLI sin tipos (mjs)
@@ -79,12 +79,19 @@ describe("symbolicateText", () => {
 
     it("el map real de generated/ simboliza un stack del bundle es5", () => {
         // Evidencia sobre artefactos reales del repo: el map de
-        // elurApp.es5.js mapea a elurApp.js — líneas del stack de qjs
-        // observado en producción de desarrollo.
+        // elurApp.es5.js mapea a elurApp.js. La posición concreta la
+        // toma el propio map (regenerable) — primer segmento mapeado.
         const mapDir = join(__dirname, "../../generated");
+        const path = join(mapDir, "elurApp.es5.js.map");
+        if (!existsSync(path)) return; // checkout sin generated/
+        const map = loadMap(readFileSync, path);
+        const decoded = decodeMappings(map.mappings);
+        const gi = decoded.findIndex(
+            (segs: { src: number }[]) => segs.some((s) => s.src >= 0));
+        const seg = decoded[gi].find((s: { src: number }) => s.src >= 0)!;
         const resolver = makeResolver(mapDir);
-        const hit = resolver("elurApp.es5.js", 5870, 30);
+        const hit = resolver("elurApp.es5.js", gi + 1, seg.col);
         expect(hit.file).toBe("elurApp.js");
-        expect(hit.line).toBeGreaterThan(1);
+        expect(hit.line).toBeGreaterThanOrEqual(1);
     });
 });

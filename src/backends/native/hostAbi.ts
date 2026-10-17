@@ -130,6 +130,11 @@ export const HOST_CALLS: readonly HostCall[] = [
         doc: "Desarma la cuota tras la llamada — el runtime vuelve a contar sin tope. Cubre el path normal/catchable; en aborto uncatchable el propio interrupt handler se auto-desarma al disparar.",
     },
     {
+        name: "reportError", sig: "reportError(kind: string, json: string): void", cap: "reportError",
+        adr: "ADR-0191",
+        doc: "Canal estructurado de errores de producción (session-overflow/session-close/unhandled-rejection/engine-init/js-stall/prev-exit). Payloads JSON con contadores/ids — nunca payloads de app (sin PII). Best-effort: nunca rompe la sesión.",
+    },
+    {
         name: "engine", sig: "engine: string", cap: "",
         adr: "ADR-0044",
         doc: "Motor DECLARADO por el host (\"quickjs-ng\", \"hermes\", …) — el runtime nunca lo infiere.",

@@ -1,5 +1,5 @@
 {
-  "generated": "2026-10-16",
+  "generated": "2026-10-17",
   "note": "generado por cli/gen-doc-data.mjs — fuente de los bloques docgen del documento maestro (check-doc-sync.mjs). No editar a mano.",
   "versions": {
     "IR_VERSION": 10,
@@ -31,7 +31,7 @@
     "propsCapability": 44,
     "eventsCapability": 17,
     "universalEvents": 16,
-    "unitFiles": 116,
+    "unitFiles": 117,
     "unitTests": 1176,
     "parityLanes": 53,
     "stressLanes": 1,
@@ -40,8 +40,8 @@
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 190,
-      "count": 178
+      "max": 192,
+      "count": 180
     }
   },
   "hostAbi": {
@@ -178,6 +178,13 @@
         "cap": "workletQuota",
         "adr": "ADR-0188",
         "doc": "Desarma la cuota tras la llamada — el runtime vuelve a contar sin tope. Cubre el path normal/catchable; en aborto uncatchable el propio interrupt handler se auto-desarma al disparar."
+      },
+      {
+        "name": "reportError",
+        "sig": "reportError(kind: string, json: string): void",
+        "cap": "reportError",
+        "adr": "ADR-0191",
+        "doc": "Canal estructurado de errores de producción (session-overflow/session-close/unhandled-rejection/engine-init/js-stall/prev-exit). Payloads JSON con contadores/ids — nunca payloads de app (sin PII). Best-effort: nunca rompe la sesión."
       },
       {
         "name": "engine",
@@ -918,7 +925,7 @@
     "actions": {
       "web": "sin equivalente DOM (evento `elur:action` sí enlaza)",
       "android": "nodeInfo.addAction(AccessibilityActionCompat) → performAccessibilityAction → `action`",
-      "linux": "GAction por instancia (muxer del widget) → AT-SPI Action.DoAction → `action` — AT anuncia el id, sin canal para la etiqueta (ADR-0190)"
+      "linux": "GAction por instancia (muxer del widget, grupo 'elur') → AT-SPI Action.DoAction → `action` — AT anuncia 'elur.<id>', sin canal para la etiqueta (ADR-0190)"
     }
   },
   "elements": {
@@ -2124,6 +2131,14 @@
     {
       "id": "0190",
       "title": "`semantics.actions` en Linux vía GtkActionMuxer del widget"
+    },
+    {
+      "id": "0191",
+      "title": "Reporte de errores en producción (canal estructurado)"
+    },
+    {
+      "id": "0192",
+      "title": "Source maps y simbolización de stacks de producción"
     }
   ],
   "wireOps": [
