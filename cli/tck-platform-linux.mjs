@@ -28,7 +28,10 @@ import { writeFileSync, mkdirSync, mkdtempSync, readFileSync, existsSync } from 
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-const HOST_BIN = new URL("../targets/linux/build/elur-linux", import.meta.url).pathname;
+// ELUR_HOST_BIN permite correr la misma suite contra el carril Skia
+// (build-skia/elur-linux + ELUR_RENDERER=skia heredado por el spawn).
+const HOST_BIN = process.env.ELUR_HOST_BIN ??
+    new URL("../targets/linux/build/elur-linux", import.meta.url).pathname;
 const PROBE = "cli/tck-linux-atspi.py";
 const APP_NAME = "elur-linux";
 const PORT = 8377;

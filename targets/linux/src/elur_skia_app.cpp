@@ -24,6 +24,8 @@
 #include <cairo.h>
 #include <cmath>
 #include <cstdlib>
+#include <libsoup/soup.h>
+#include <list>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -60,6 +62,8 @@ public:
   void emitBound(int nodeId, const char *ev, const std::string &data);
   void emitScrollState(int id);
   void loadImage(int id, const std::string &src);
+  void imgDeliver(const std::string &src, sk_sp<SkImage> img, int bytes);
+  void imgDropWaiter(int nodeId);
   void stopFling();
 
   // Estado del gesto en curso — un drag sirve a pan / scroll / slider
@@ -78,6 +82,22 @@ public:
   int flingNode_ = 0;
   float flingVx_ = 0, flingVy_ = 0;
   gint64 flingT_ = 0;
+
+  // Pipeline de imagen (ADR-0071 — mismas cotas que el carril views:
+  // dedup por src, cache LRU por bytes, presión live).
+  SoupSession *soup_ = nullptr;
+  GCancellable *imgCanc_ = nullptr;
+  std::unordered_map<std::string, std::vector<int>> imgInFlight_;
+  struct ImgEnt {
+    sk_sp<SkImage> img;
+    int bytes = 0;
+    std::list<std::string>::iterator lru;
+  };
+  std::unordered_map<std::string, ImgEnt> imgCache_;
+  std::list<std::string> imgLru_;
+  long imgCacheBytes_ = 0, imgLiveBytes_ = 0;
+  std::unordered_map<int, std::string> imgSrc_; // src vigente por nodo
+  std::unordered_map<int, int> imgBytes_;       // live accounting por nodo
 
 private:
   int vpW_ = 0, vpH_ = 0;
@@ -478,41 +498,42 @@ void SkiaApplicator::init(GtkWidget *surface, const HostOptions &opts,
       [](int id, float w, float h) { return g_skia.tree_.baseline(id, w, h); });
 }
 
-void SkiaApplicator::shutdown() { yoga::shutdown(); }
+void SkiaApplicator::shutdown() {
+  if (imgCanc_)
+    g_cancellable_cancel(imgCanc_);
+  // Las respuestas canceladas llegan igualmente al finish — el
+  // shutdown no puede desregistrar callbacks de libsoup ya armados,
+  // así que las estructuras sobreviven hasta el cierre del proceso
+  // (paridad con el carril views, que tampoco drena en shutdown).
+  if (soup_)
+    soup_session_abort(soup_);
+  yoga::shutdown();
+}
 
 void SkiaApplicator::stopFling() { flingNode_ = 0; }
 
 // image src local → GdkTexture (loaders GTK4: PNG/JPEG/WebP) →
 // píxeles RGBA-premul → SkImage raster. Remoto/data: queda al
 // pipeline ImageService (fase 2 — warn explícito, nunca silencio).
-void SkiaApplicator::loadImage(int id, const std::string &src) {
-  if (src.empty())
-    return;
-  if (src.rfind("http", 0) == 0 || src.rfind("data:", 0) == 0) {
-    warnOnce(unknownProps_, "prop", "src remoto/data (pipeline fase 2)");
-    return;
-  }
-  std::string path = src;
-  if (!g_path_is_absolute(path.c_str()) && !bundleDir_.empty())
-    path = bundleDir_ + "/" + src;
-  GFile *f = g_file_new_for_path(path.c_str());
-  GdkTexture *tex = gdk_texture_new_from_file(f, nullptr);
-  g_object_unref(f);
-  if (!tex) {
-    warnOnce(unknownProps_, "image", src);
-    return;
-  }
+// Cotas del pipeline de imagen — mismas constantes que el carril
+// views (ADR-0071): fetch deduplicado por src, cache LRU acotado por
+// bytes, entrega sin cachear cuando la presión live supera el
+// presupuesto. Decode siempre por loaders GTK4 (la lib no enlaza
+// SkCodec) → RGBA premul → bitmap inmutable.
+static constexpr int IMG_MAX_BYTES = 16 * 1024 * 1024;
+static constexpr long IMG_MAX_CACHE = 16L * 1024 * 1024;
+static constexpr long IMG_MAX_LIVE = 64L * 1024 * 1024;
+static constexpr int IMG_MAX_WAITERS = 64;
+
+static sk_sp<SkImage> texToImage(GdkTexture *tex) {
   GdkTextureDownloader *dl = gdk_texture_downloader_new(tex);
   gdk_texture_downloader_set_format(dl, GDK_MEMORY_R8G8B8A8_PREMULTIPLIED);
   gsize stride = 0;
   GBytes *bytes = gdk_texture_downloader_download_bytes(dl, &stride);
   gdk_texture_downloader_free(dl);
   int w = gdk_texture_get_width(tex), h = gdk_texture_get_height(tex);
-  g_object_unref(tex);
-  if (!bytes) {
-    warnOnce(unknownProps_, "image", "download falló: " + src);
-    return;
-  }
+  if (!bytes)
+    return nullptr;
   gsize len = 0;
   const void *px = g_bytes_get_data(bytes, &len);
   SkImageInfo info =
@@ -522,6 +543,9 @@ void SkiaApplicator::loadImage(int id, const std::string &src) {
   // SkImages.h ni de la vida del GBytes.
   SkBitmap bmp;
   bmp.allocPixels(info);
+  if (getenv("ELUR_DEBUG"))
+    g_warning("[image:skia] texToImage %dx%d stride=%zu len=%zu need=%zu", w, h,
+              stride, len, (size_t)h * stride);
   if (stride && (size_t)len >= (size_t)h * stride) {
     for (int r = 0; r < h; r++)
       memcpy((char *)bmp.getPixels() + r * bmp.rowBytes(),
@@ -531,9 +555,221 @@ void SkiaApplicator::loadImage(int id, const std::string &src) {
   }
   bmp.setImmutable();
   g_bytes_unref(bytes);
-  tree_.setImage(id, bmp.asImage());
+  return bmp.asImage();
+}
+
+void SkiaApplicator::imgDropWaiter(int nodeId) {
+  for (auto &kv : imgInFlight_)
+    kv.second.erase(std::remove(kv.second.begin(), kv.second.end(), nodeId),
+                    kv.second.end());
+}
+
+void SkiaApplicator::imgDeliver(const std::string &src, sk_sp<SkImage> img,
+                                int bytes) {
+  std::vector<int> waiters;
+  auto it = imgInFlight_.find(src);
+  if (it != imgInFlight_.end()) {
+    waiters = std::move(it->second);
+    imgInFlight_.erase(it);
+  }
+  if (img && imgLiveBytes_ <= IMG_MAX_LIVE) {
+    auto old = imgCache_.find(src);
+    if (old != imgCache_.end()) {
+      imgCacheBytes_ -= old->second.bytes;
+      imgLru_.erase(old->second.lru);
+      imgCache_.erase(old);
+    }
+    ImgEnt e;
+    e.img = img; // copia — los waiters de abajo reciben el mismo sk_sp
+    e.bytes = bytes;
+    imgLru_.push_front(src);
+    e.lru = imgLru_.begin();
+    imgCache_[src] = e;
+    imgCacheBytes_ += bytes;
+    while (imgCacheBytes_ > IMG_MAX_CACHE && !imgLru_.empty()) {
+      const std::string &k = imgLru_.back();
+      auto eit = imgCache_.find(k);
+      if (eit != imgCache_.end()) {
+        imgCacheBytes_ -= eit->second.bytes;
+        imgCache_.erase(eit);
+      }
+      imgLru_.pop_back();
+    }
+  }
+  for (int id : waiters) {
+    auto si = imgSrc_.find(id);
+    if (si == imgSrc_.end() || si->second != src) {
+      if (getenv("ELUR_DEBUG"))
+        g_warning("[image:skia]   waiter %d caducó (src=%s)", id,
+                  si == imgSrc_.end() ? "-" : si->second.c_str());
+      continue; // rebind/delete supersede — el waiter caducó
+    }
+    auto ni = tree_.nodes.find(id);
+    if (ni == tree_.nodes.end())
+      continue;
+    if (getenv("ELUR_DEBUG"))
+      g_warning("[image:skia]   aplica id=%d type=%s hasRect=%d %gx%g", id,
+                ni->second.type.c_str(), (int)ni->second.hasRect, ni->second.rw,
+                ni->second.rh);
+    imgLiveBytes_ -= imgBytes_[id];
+    imgBytes_[id] = img ? bytes : 0;
+    imgLiveBytes_ += imgBytes_[id];
+    tree_.setImage(id, img);
+    yoga::nodeSetText(id); // el natural de la imagen remide la hoja
+    relayout();
+    gtk_widget_queue_draw(area_);
+  }
+}
+
+struct SkiaImgFetch {
+  std::string src;
+  SoupMessage *msg;
+};
+
+static void skiaOnImgFetched(GObject *, GAsyncResult *res, gpointer d) {
+  SkiaImgFetch *c = static_cast<SkiaImgFetch *>(d);
+  GError *err = nullptr;
+  GBytes *body = soup_session_send_and_read_finish(g_skia.soup_, res, &err);
+  sk_sp<SkImage> img;
+  int bytes = 0;
+  if (!err && body && g_bytes_get_size(body) <= (gsize)IMG_MAX_BYTES &&
+      soup_message_get_status(c->msg) == SOUP_STATUS_OK) {
+    GdkTexture *tex = gdk_texture_new_from_bytes(body, nullptr);
+    if (tex) {
+      img = texToImage(tex);
+      bytes = gdk_texture_get_width(tex) * gdk_texture_get_height(tex) * 4;
+      g_object_unref(tex);
+    } else if (getenv("ELUR_DEBUG"))
+      g_warning("[image:skia] decode falló");
+  } else if (getenv("ELUR_DEBUG"))
+    g_warning("[image:skia] fetch falló: %s (status %u) %s",
+              err ? err->message : "?", soup_message_get_status(c->msg),
+              c->src.c_str());
+  if (getenv("ELUR_DEBUG"))
+    g_warning("[image:skia] deliver %s img=%d bytes=%d", c->src.c_str(),
+              img != nullptr, bytes);
+  g_skia.imgDeliver(c->src, img, bytes);
+  if (body)
+    g_bytes_unref(body);
+  if (err)
+    g_error_free(err);
+  g_object_unref(c->msg);
+  delete c;
+}
+
+void SkiaApplicator::loadImage(int id, const std::string &src) {
+  auto si = imgSrc_.find(id);
+  const std::string prev = si == imgSrc_.end() ? "" : si->second;
+  if (getenv("ELUR_DEBUG"))
+    g_warning("[image:skia] loadImage id=%d prev=%s src=%s", id, prev.c_str(),
+              src.c_str());
+  if (prev == src)
+    return;
+  // Rebind: supersede — fuera de waiters previos y descuenta lo que
+  // el nodo retenía del src anterior.
+  imgDropWaiter(id);
+  imgLiveBytes_ -= imgBytes_[id];
+  imgBytes_[id] = 0;
+  imgSrc_[id] = src;
+  tree_.setImage(id, nullptr);
+  if (src.empty())
+    return;
+
+  if (src.rfind("data:", 0) == 0) {
+    // Estimación previa (3B/4chars base64): un data: enorme se
+    // rechaza sin decodificar un byte (ADR-0071).
+    size_t comma = src.find(',');
+    long est = comma == std::string::npos
+                   ? 0
+                   : (long)((src.size() - comma - 1) * 3 / 4);
+    if (est > 0 && est <= IMG_MAX_BYTES) {
+      gsize outLen = 0;
+      guchar *raw = g_base64_decode(src.c_str() + comma + 1, &outLen);
+      if (raw && outLen <= (gsize)IMG_MAX_BYTES) {
+        GBytes *gb = g_bytes_new_take(raw, outLen);
+        GdkTexture *tex = gdk_texture_new_from_bytes(gb, nullptr);
+        g_bytes_unref(gb);
+        if (tex) {
+          sk_sp<SkImage> img = texToImage(tex);
+          int bytes =
+              gdk_texture_get_width(tex) * gdk_texture_get_height(tex) * 4;
+          g_object_unref(tex);
+          imgBytes_[id] = bytes;
+          imgLiveBytes_ += bytes;
+          tree_.setImage(id, img);
+          yoga::nodeSetText(id);
+          relayout();
+          gtk_widget_queue_draw(area_);
+          return;
+        }
+        g_warning("[image:skia] data: decode falló");
+      } else {
+        g_free(raw);
+      }
+    } else if (est > IMG_MAX_BYTES && getenv("ELUR_DEBUG"))
+      g_warning("[image:skia] data: over %dB", IMG_MAX_BYTES);
+    return;
+  }
+
+  if (src.rfind("http", 0) == 0) {
+    auto ci = imgCache_.find(src);
+    if (ci != imgCache_.end()) {
+      imgLru_.splice(imgLru_.begin(), imgLru_, ci->second.lru);
+      imgBytes_[id] = ci->second.bytes;
+      imgLiveBytes_ += ci->second.bytes;
+      tree_.setImage(id, ci->second.img);
+      yoga::nodeSetText(id);
+      relayout();
+      gtk_widget_queue_draw(area_);
+      return;
+    }
+    auto &waiters = imgInFlight_[src];
+    for (int wid : waiters)
+      if (wid == id)
+        return;
+    if ((int)waiters.size() >= IMG_MAX_WAITERS)
+      return; // overflow — el próximo bind reintenta
+    waiters.push_back(id);
+    if (waiters.size() > 1)
+      return; // fetch ya en vuelo para este src
+    if (!soup_)
+      soup_ = soup_session_new();
+    if (!imgCanc_)
+      imgCanc_ = g_cancellable_new();
+    SoupMessage *msg = soup_message_new("GET", src.c_str());
+    if (!msg) {
+      waiters.pop_back();
+      imgDeliver(src, nullptr, 0);
+      return;
+    }
+    auto *ctx = new SkiaImgFetch{src, msg};
+    soup_session_send_and_read_async(soup_, msg, G_PRIORITY_DEFAULT, imgCanc_,
+                                     skiaOnImgFetched, ctx);
+    return;
+  }
+
+  // Local: CWD-relativo — paridad exacta con gtk_picture_set_filename
+  // del carril views (en Android el mismo src es asset del bundle).
+  GFile *f = g_file_new_for_path(src.c_str());
+  GdkTexture *tex = gdk_texture_new_from_file(f, nullptr);
+  g_object_unref(f);
+  if (!tex) {
+    warnOnce(unknownProps_, "image", src);
+    return;
+  }
+  sk_sp<SkImage> img = texToImage(tex);
+  int bytes = gdk_texture_get_width(tex) * gdk_texture_get_height(tex) * 4;
+  g_object_unref(tex);
+  if (!img) {
+    warnOnce(unknownProps_, "image", "download falló: " + src);
+    return;
+  }
+  imgBytes_[id] = bytes;
+  imgLiveBytes_ += bytes;
+  tree_.setImage(id, img);
   yoga::nodeSetText(id); // el natural de la imagen remide la hoja
   relayout();
+  gtk_widget_queue_draw(area_);
 }
 
 void SkiaApplicator::warnOnce(std::unordered_map<std::string, int> &m,
@@ -698,6 +934,10 @@ void SkiaApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
       tree_.moveChild(parentId, childId, index);
       yoga::nodeMove(parentId, childId, index);
     } else if (name == "delete-node") {
+      imgDropWaiter(id);
+      imgLiveBytes_ -= imgBytes_[id];
+      imgBytes_.erase(id);
+      imgSrc_.erase(id);
       tree_.deleteNode(id);
       yoga::nodeDelete(id);
     } else if (name == "attach-event") {
