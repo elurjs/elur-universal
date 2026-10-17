@@ -1730,7 +1730,7 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
 // roleDescription de Android). checked soporta tristate nativo
 // (GTK_ACCESSIBLE_TRISTATE_MIXED — exacto, donde Android aproxima).
 
-static bool ariaRole(const std::string &s, GtkAccessibleRole &out) {
+bool elurAriaRole(const std::string &s, GtkAccessibleRole &out) {
   struct R {
     const char *aria;
     GtkAccessibleRole role;
@@ -1832,7 +1832,7 @@ void Applicator::applySemantics(int id, JSContext *ctx, JSValueConst op) {
               acc, GTK_ACCESSIBLE_PROPERTY_ROLE_DESCRIPTION);
         } else {
           GtkAccessibleRole r;
-          if (ariaRole(s, r)) {
+          if (elurAriaRole(s, r)) {
             n.roleDecl = r;
             if (!n.a11yHidden)
               g_object_set(n.w, "accessible-role", r, nullptr);

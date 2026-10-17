@@ -306,4 +306,8 @@ private:
 
 extern Applicator g_app;
 
+// ARIA → GtkAccessibleRole (ADR-0117) — compartida con el árbol AT-SPI
+// virtual del carril Skia (elur_skia_a11y).
+bool elurAriaRole(const std::string &aria, GtkAccessibleRole &out);
+
 } // namespace elur

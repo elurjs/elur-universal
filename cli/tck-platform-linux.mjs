@@ -125,7 +125,15 @@ function windowOrigin(title = TITLE) {
     const y = out.match(/Absolute upper-left Y:\s+(-?\d+)/);
     if (x && y) winOrg = [+x[1], +y[1]];
 }
-const nodes = () => probe("dump", APP_NAME);
+const nodes = () => {
+    // Un dump transitorio durante el registro atspi del arranque puede
+    // fallar — reintentar antes de abortar la suite entera.
+    for (let i = 0; i < 3; i++) {
+        const r = probeOk("dump", APP_NAME);
+        if (r) return r;
+    }
+    return probe("dump", APP_NAME);
+};
 const byName = (ns, n) => ns.find((x) => x.name === n);
 const byText = (ns, t) => ns.find((x) => (x.text ?? "") === t);
 // name==text para GtkLabel (GTK4 fuerza el name al texto — ver ADR-0176);
@@ -180,11 +188,20 @@ try {
     // ---- TCK-BOOT ----
     launch();
     let tree = null;
-    for (let i = 0; i < 40 && !tree; i++) {
+    // La ventana se registra en AT-SPI al mapear — antes de que jsBoot
+    // termine. Esperar `runtime:` en el log evita medir un árbol
+    // esqueleto (bajo Skia+portal frío el boot tarda decenas de s).
+    for (let i = 0; i < 240 && !/runtime:/.test(logBuf); i++) {
         await sleep(500);
-        tree = probeOk("dump", APP_NAME);
     }
-    check("TCK-BOOT", !!tree && tree.length > 0 && /runtime:/.test(logBuf),
+    // El árbol AT crece cuando los ops fluyen — un dump temprano da el
+    // esqueleto de widgets (4 nodos): seguir hasta contenido real.
+    for (let i = 0; i < 120 && !(tree && tree.length > 4); i++) {
+        await sleep(500);
+        const t = probeOk("dump", APP_NAME);
+        if (t && (!tree || t.length > tree.length)) tree = t;
+    }
+    check("TCK-BOOT", !!tree && tree.length > 4 && /runtime:/.test(logBuf),
         `nodos AT=${tree?.length ?? 0}`);
     const win = tree?.find((n) => n.role === "frame");
     check("TCK-WIN", !!win?.w, win ? `role=${win.role} ${win.w}x${win.h}` : "sin ventana");
@@ -597,6 +614,9 @@ try {
     spawnSync("rm", ["-f", `${process.env.HOME}/.local/state/elur/elurTckPv/navstate.json`]);
 } finally {
     proc?.kill("SIGKILL");
+    // El log del host es evidencia — queda junto al reporte para
+    // diagnosticar FAILs ambientales (boot stall, crash del proceso).
+    writeFileSync(join(outDir, "tck-platform-linux-host.log"), logBuf);
     writeFileSync(join(outDir, "tck-platform-linux-report.txt"), report.join("\n") + "\n");
     console.log(`[tck-linux] total ${passed} PASS, ${failed} FAIL → ${outDir}/tck-platform-linux-report.txt`);
     process.exit(failed ? 1 : 0);

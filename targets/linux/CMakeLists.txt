@@ -112,6 +112,7 @@ add_executable(elur-linux
     src/elur_host.cpp
     src/elur_applicator.cpp
     src/elur_skia_app.cpp
+    src/elur_skia_a11y.cpp
     src/elur_shot.cpp
     src/elur_yoga.cpp
     ${ELUR_NATIVE_DIR}/layout/elur_layout_style.cpp

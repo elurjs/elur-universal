@@ -11,6 +11,7 @@
 // de alcance → warn-once explícito, nunca silencio.
 
 #include "elur_skia_app.h"
+#include "elur_skia_a11y.h"
 
 #if ELUR_HAS_SKIA
 
@@ -53,6 +54,7 @@ public:
   GtkWidget *area_ = nullptr;
   HostCallbacks cb_;
   skia::SkiaTree tree_;
+  SkiaA11y a11y_; // árbol AT-SPI virtual (fase 2)
   bool trace_ = false;
   std::string bundleDir_;
 
@@ -489,6 +491,7 @@ void SkiaApplicator::init(GtkWidget *surface, const HostOptions &opts,
   g_signal_connect(wh, "scroll", G_CALLBACK(skiaWheelScroll), nullptr);
   gtk_widget_add_controller(area_, wh);
 
+  a11y_.init(area_, &tree_);
   yoga::init();
   yoga::setMeasureHook(
       [](int id, float w, int wMode, float h, int hMode, float &ow, float &oh) {
@@ -499,6 +502,7 @@ void SkiaApplicator::init(GtkWidget *surface, const HostOptions &opts,
 }
 
 void SkiaApplicator::shutdown() {
+  a11y_.shutdown();
   if (imgCanc_)
     g_cancellable_cancel(imgCanc_);
   // Las respuestas canceladas llegan igualmente al finish — el
@@ -833,6 +837,7 @@ void SkiaApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
     if (name == "create-node") {
       std::string type = jsGetStr(ctx, op, "type");
       tree_.createNode(id, type);
+      a11y_.add(id);
       yoga::nodeCreate(id, type);
       // Tipos del vocabulario fuera del set pintado en fase 0-1.
       static const std::unordered_set<std::string> known = {
@@ -843,6 +848,7 @@ void SkiaApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
         warnOnce(unknownTypes_, "tipo", type);
     } else if (name == "update-text") {
       tree_.updateText(id, jsGetStr(ctx, op, "value"));
+      a11y_.textChanged(id);
       yoga::nodeSetText(id);
     } else if (name == "update-style") {
       JSValue st = jsGet(ctx, op, "style");
@@ -905,6 +911,8 @@ void SkiaApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
           }
           if (ks == "value")
             yoga::nodeSetText(id); // value programático remide la hoja
+          if (ks == "as")
+            a11y_.applyAs(id, jsStr(ctx, val));
           if (ks == "src") {
             auto ni = tree_.nodes.find(id);
             if (ni != tree_.nodes.end() && ni->second.type == "image")
@@ -920,11 +928,14 @@ void SkiaApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
       int parentId = jsInt(ctx, op, "parentId");
       int childId = jsInt(ctx, op, "childId");
       int index = jsInt(ctx, op, "index");
+      a11y_.childUnlinked(childId); // reparent: REMOVED del padre previo
       tree_.insertChild(parentId, childId, index);
+      a11y_.childLinked(childId);
       yoga::nodeInsert(parentId, childId, index);
     } else if (name == "remove-child") {
       int parentId = jsInt(ctx, op, "parentId");
       int childId = jsInt(ctx, op, "childId");
+      a11y_.childUnlinked(childId); // REMOVED con el padre aún intacto
       tree_.removeChild(parentId, childId);
       yoga::nodeRemove(parentId, childId);
     } else if (name == "move-child") {
@@ -932,12 +943,14 @@ void SkiaApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
       int childId = jsInt(ctx, op, "childId");
       int index = jsInt(ctx, op, "index");
       tree_.moveChild(parentId, childId, index);
+      a11y_.childLinked(childId);
       yoga::nodeMove(parentId, childId, index);
     } else if (name == "delete-node") {
       imgDropWaiter(id);
       imgLiveBytes_ -= imgBytes_[id];
       imgBytes_.erase(id);
       imgSrc_.erase(id);
+      a11y_.remove(id); // antes de deleteNode — el subárbol aún intacto
       tree_.deleteNode(id);
       yoga::nodeDelete(id);
     } else if (name == "attach-event") {
@@ -949,9 +962,31 @@ void SkiaApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
       tree_.detachEvent(id, jsGetStr(ctx, op, "event"));
     } else if (name == "reset-node") {
       tree_.resetNode(id);
+    } else if (name == "update-semantics") {
+      // Fase 2: materializa en el árbol AT-SPI virtual — mismo
+      // vocabulario que el carril views (ADR-0117).
+      JSValue sem = jsGet(ctx, op, "semantics");
+      JSPropertyEnum *tab = nullptr;
+      uint32_t cnt = 0;
+      if (JS_GetOwnPropertyNames(ctx, &tab, &cnt, sem,
+                                 JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+        for (uint32_t k = 0; k < cnt; k++) {
+          JSValue kv = JS_GetProperty(ctx, sem, tab[k].atom);
+          JSValue kk = JS_AtomToValue(ctx, tab[k].atom);
+          std::string key = jsStr(ctx, kk);
+          bool isNull = JS_IsNull(kv) || JS_IsUndefined(kv);
+          double num = 0;
+          JS_ToFloat64(ctx, &num, kv);
+          a11y_.apply(id, key, isNull, jsStr(ctx, kv), num, JS_ToBool(ctx, kv));
+          JS_FreeValue(ctx, kv);
+          JS_FreeValue(ctx, kk);
+        }
+        JS_FreePropertyEnum(ctx, tab, cnt);
+      }
+      JS_FreeValue(ctx, sem);
     } else {
-      // update-semantics/nav-*/platform-view/list-*/layout — fases
-      // posteriores del carril Skia; warn-once explícito.
+      // nav-*/platform-view/list-*/layout — fases posteriores del
+      // carril Skia; warn-once explícito.
       warnOnce(unknownOps_, "op", name);
     }
     JS_FreeValue(ctx, op);

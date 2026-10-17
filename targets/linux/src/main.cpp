@@ -17,6 +17,7 @@
 #include "elur_host.h"
 #include "elur_renderer.h"
 #include "elur_shot.h"
+#include "elur_skia_a11y.h"
 #include "elur_skia_app.h"
 #include <gtk/gtk.h>
 
@@ -109,7 +110,7 @@ void onActivate(GtkApplication *app, gpointer) {
   // GtkDrawingArea (skia opt-in). Si se pidió skia sin la cap
   // compilada, el warn+fallback lo emite hostInit y aquí cae a fixed.
   bool wantSkia = g_opts.renderer == "skia" && elur::skiaAvailable();
-  g_rootFixed = wantSkia ? gtk_drawing_area_new() : gtk_fixed_new();
+  g_rootFixed = wantSkia ? elur_skia_area_new() : gtk_fixed_new();
   gtk_window_set_child(GTK_WINDOW(g_window), g_rootFixed);
 
   // Fuentes declarativas del bundle (ADR-0135): antes de medir/pintar

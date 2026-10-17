@@ -301,8 +301,9 @@ void SkiaTree::insertChild(int parentId, int childId, int index) {
   }
   SkiaNode &parent = pi->second;
   child.parent = parentId;
-  if (parent.type == "button")
-    child.absorbedBy = parentId; // paridad yoga mirror: absorbe todo hijo
+  // paridad yoga mirror: button absorbe todo hijo; un reparent fuera
+  // del button debe limpiar la absorción previa.
+  child.absorbedBy = parent.type == "button" ? parentId : 0;
   auto &sib = parent.children;
   eraseId(sib, childId);
   sib.insert(sib.begin() + (index <= (int)sib.size() ? index : (int)sib.size()),

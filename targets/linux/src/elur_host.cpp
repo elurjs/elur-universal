@@ -586,6 +586,10 @@ JSValue jsConsole(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
     }
   }
   g_print("\n");
+  // stdout a un pipe queda block-buffered (4KB) — sin flush los
+  // consumidores (harness TCK, `elur dev`) no ven `runtime:` ni logs
+  // hasta que el buffer se llena o el proceso sale.
+  fflush(stdout);
   return JS_UNDEFINED;
 }
 
