@@ -267,7 +267,11 @@ reporte nuevo:
   degradación a views con warn). Verificado on-device: output
   píxel-equivalente al backend views. **Abierto**: renderer del árbol
   completo (hit testing, foco, IME, a11y, texto shaping, GPU) — gate de
-  ~10 condiciones (§7.1 v4.1) sin el cual `custom` no puede ser default.
+  ~10 condiciones (§19.3 v5.16) sin el cual `custom` no puede ser
+  default. **Análisis completo de integración**:
+  `docs/propuestas/skia-renderer-arbol.md` (arquitectura
+  `native/skia-tree` C++ compartido sobre el mismo DL ABI, subsistemas
+  uno a uno, mapeo contra el gate, fases 0–4 con criterios medibles).
 - [x] PoC Taffy (ADR-0124) — evaluación externa completada (taffy
   0.14.0, harness Rust en tests/layout/taffy-poc): paridad con
   GridDelegate verificada; gap real = fr units, spans, tracks mixtos,
