@@ -31,6 +31,11 @@ struct HostOptions {
   bool trace = false;   // ElurTrace rects por id (--trace)
   bool rtl = false;     // dirección ambiente RTL (--rtl)
   std::string deeplink; // url inicial (--deeplink) → __elur_deeplink
+  // "views" (default) | "skia" (opt-in ADR-0123; sin ELUR_HAS_SKIA
+  // compilado el host cae a views con warn explícito).
+  std::string renderer = "views";
+  std::string shot; // --shot PATH: captura PNG tras el boot y sale
+  int shotMs = 900; // --shot-delay
 };
 
 // Inicializa runtime + ElurBridge + evalúa signals/app.

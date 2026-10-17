@@ -87,10 +87,32 @@ option(ELUR_THREAD_MODEL_D "Perfil D: hilo JS propio + GTK como ui" OFF)
 # TSan sobre el perfil D: -DELUR_TSAN=ON -DELUR_THREAD_MODEL_D=ON.
 option(ELUR_TSAN "ThreadSanitizer (build de CI para perfil D)" OFF)
 
+# Carril Skia opt-in (ADR-0123, propuesta skia-renderer-arbol fase 0):
+# libskia.a estática local en targets/linux/skia-libs (gitignored,
+# mismo patrón que skia-libs/<ABI> de Android). Sin la lib el host
+# compila igual — el aplicador queda como stub y renderer=skia cae a
+# views con warn explícito.
+set(ELUR_SKIA_LIBS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/skia-libs)
+if(EXISTS ${ELUR_SKIA_LIBS_DIR}/libskia.a)
+    pkg_check_modules(FREETYPE REQUIRED IMPORTED_TARGET freetype2)
+    add_library(elur-skiatree STATIC
+        ${ELUR_NATIVE_DIR}/skia-tree/elur_skia_tree.cpp)
+    target_include_directories(elur-skiatree PUBLIC
+        ${ELUR_NATIVE_DIR}/skia-tree ${ELUR_SKIA_LIBS_DIR})
+    target_compile_options(elur-skiatree PRIVATE -fexceptions -frtti)
+    set_target_properties(elur-skiatree PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    set(ELUR_SKIA_LIB ${ELUR_SKIA_LIBS_DIR}/libskia.a
+        ${ELUR_SKIA_LIBS_DIR}/libskcms.a)
+    message(STATUS "skia opt-in: ${ELUR_SKIA_LIBS_DIR}/libskia.a")
+endif()
+
 add_executable(elur-linux
     src/main.cpp
     src/elur_host.cpp
     src/elur_applicator.cpp
+    src/elur_skia_app.cpp
+    src/elur_shot.cpp
     src/elur_yoga.cpp
     ${ELUR_NATIVE_DIR}/layout/elur_layout_style.cpp
     src/elur_modules.cpp
@@ -107,6 +129,15 @@ target_include_directories(elur-linux PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 target_link_libraries(elur-linux PRIVATE
     elur-quickjs elur-yogacore PkgConfig::GTK4 m dl pthread)
+if(ELUR_SKIA_LIB)
+    target_include_directories(elur-linux PRIVATE
+        ${ELUR_SKIA_LIBS_DIR})
+    target_compile_definitions(elur-linux PRIVATE ELUR_HAS_SKIA=1)
+    # Skia estático: fontconfig del sistema (ya viene por GTK4) +
+    # freetype (skia_use_system_freetype2 de la build oficial).
+    target_link_libraries(elur-linux PRIVATE elur-skiatree
+        ${ELUR_SKIA_LIB} PkgConfig::FREETYPE fontconfig)
+endif()
 if(ELUR_THREAD_MODEL_D)
     target_compile_definitions(elur-linux PRIVATE ELUR_THREAD_MODEL_D=1)
     message(STATUS "perfil de hilos: D (hilo js propio + ui GTK)")

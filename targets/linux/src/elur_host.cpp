@@ -6,6 +6,7 @@
 #include "elur_host.h"
 #include "elur_applicator.h"
 #include "elur_modules.h"
+#include "elur_skia_app.h"
 #include <atomic>
 #include <condition_variable>
 #include <cstdio>
@@ -32,6 +33,11 @@ void elurRegisterCryptoModule();
 #endif
 
 namespace elur {
+
+// Renderer activo: views por defecto; skia si la opción y la cap lo
+// permiten (hostInit decide). Antes de hostInit apunta al de views.
+HostRenderer *g_rend = &g_app;
+
 namespace {
 
 JSRuntime *g_rt = nullptr;
@@ -275,7 +281,7 @@ void applyJsonOnUi(std::string json) {
           return G_SOURCE_REMOVE;
         }
         g_inApply++;
-        g_app.applyFrame(g_pctx, v);
+        g_rend->applyFrame(g_pctx, v);
         g_inApply--;
         JS_FreeValue(g_pctx, v);
         return G_SOURCE_REMOVE;
@@ -305,7 +311,7 @@ JSValue jsFlushOps(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
   JS_SetPropertyStr(ctx, wrap, "frame", JS_DupValue(ctx, argv[0]));
   JS_SetPropertyStr(ctx, wrap, "ops", JS_DupValue(ctx, argv[1]));
   g_inApply++;
-  g_app.applyFrame(ctx, wrap);
+  g_rend->applyFrame(ctx, wrap);
   g_inApply--;
   JS_FreeValue(ctx, wrap);
   return JS_UNDEFINED;
@@ -326,7 +332,7 @@ JSValue jsFlush(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
     return JS_UNDEFINED;
   }
   g_inApply++;
-  g_app.applyFrame(ctx, v);
+  g_rend->applyFrame(ctx, v);
   g_inApply--;
   JS_FreeValue(ctx, v);
   return JS_UNDEFINED;
@@ -761,8 +767,8 @@ void jsBoot() {
       [](gpointer) -> gboolean {
         int vw = 0, vh = 0;
         gtk_window_get_default_size(GTK_WINDOW(g_window), &vw, &vh);
-        g_app.setViewport(vw > 0 ? vw : g_opts.width,
-                          vh > 0 ? vh : g_opts.height);
+        g_rend->setViewport(vw > 0 ? vw : g_opts.width,
+                            vh > 0 ? vh : g_opts.height);
         return G_SOURCE_REMOVE;
       },
       nullptr);
@@ -803,12 +809,23 @@ bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
   g_pctx = JS_NewContext(g_prt);
 #endif
 
+  // Carril Skia opt-in (ADR-0123): solo si la build lo compiló — sin
+  // la lib hay warn explícito y el default views sigue siendo el path.
+  if (opts.renderer == "skia") {
+    if (HostRenderer *sk = skiaHostRenderer()) {
+      g_rend = sk;
+    } else {
+      g_warning("[elur-linux] renderer=skia solicitado sin soporte "
+                "compilado (targets/linux/skia-libs) — cayendo a views");
+    }
+  }
+
   HostCallbacks cbs;
   cbs.callHandler = [](const char *n) { callHandler0(n); };
   cbs.callHandlerStr = [](const char *n, const char *v) {
     callHandlerStr(n, v);
   };
-  g_app.init(rootFixed, cbs);
+  g_rend->init(rootFixed, cbs);
   // Registry de módulos (ADR-0076): postFn hacia __elur_module_*
   // + registrar generado (bindings.linux del grafo).
   modules::initRegistry(
@@ -831,10 +848,10 @@ bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
   }
   elurRegisterStateModule();
   elurRegisterCryptoModule();
-  g_app.trace = opts.trace;
+  g_rend->setTrace(opts.trace);
   if (opts.rtl)
-    g_app.setRtl(true);
-  g_app.setViewport(opts.width, opts.height);
+    g_rend->setRtl(true);
+  g_rend->setViewport(opts.width, opts.height);
 
 #if ELUR_THREAD_MODEL_D
   g_jsThread = std::thread(jsLoop);
@@ -850,7 +867,7 @@ bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
   // la emisión del init quedó antes de que existieran.
   int vw = 0, vh = 0;
   gtk_window_get_default_size(GTK_WINDOW(g_window), &vw, &vh);
-  g_app.setViewport(vw > 0 ? vw : opts.width, vh > 0 ? vh : opts.height);
+  g_rend->setViewport(vw > 0 ? vw : opts.width, vh > 0 ? vh : opts.height);
 
   // Idle pump de jobs (promises resueltas fuera de entry points
   // síncronos — p.ej. async mount chains).
@@ -868,7 +885,7 @@ void hostShutdown() {
   for (auto &kv : g_timers)
     g_source_remove(kv.second);
   g_timers.clear();
-  g_app.shutdown();
+  g_rend->shutdown();
 #if ELUR_THREAD_MODEL_D
   // El runtime muere en su hilo dueño (invariante 1): tarea final que
   // libera ctx/rt; luego quit+join y el contexto parse-only del ui.

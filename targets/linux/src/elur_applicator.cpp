@@ -6,6 +6,7 @@
 #include "elur_applicator.h"
 #include "elur_clip.h"
 #include "elur_fonts.h"
+#include "elur_js.h"
 #include "elur_yoga.h"
 #include <algorithm>
 #include <cinttypes>
@@ -19,38 +20,7 @@ Applicator g_app;
 
 namespace {
 
-constexpr int EVENT_CONTRACT_V =
-    5; // src/events.ts EVENT_CONTRACT_VERSION (ADR-0179)
-
-gint64 nowMs() { return g_get_monotonic_time() / 1000; }
-
-std::string jsStr(JSContext *ctx, JSValueConst v) {
-  const char *s = JS_ToCString(ctx, v);
-  std::string out = s ? s : "";
-  if (s)
-    JS_FreeCString(ctx, s);
-  return out;
-}
-
-// get + toString + free — evita el leak del JSValue temporal.
-std::string jsGetStr(JSContext *ctx, JSValueConst o, const char *k) {
-  JSValue v = JS_GetPropertyStr(ctx, o, k);
-  std::string out = jsStr(ctx, v);
-  JS_FreeValue(ctx, v);
-  return out;
-}
-
-JSValue jsGet(JSContext *ctx, JSValueConst o, const char *k) {
-  return JS_GetPropertyStr(ctx, o, k);
-}
-
-int jsInt(JSContext *ctx, JSValueConst o, const char *k, int dflt = 0) {
-  JSValue v = jsGet(ctx, o, k);
-  int32_t out = dflt;
-  JS_ToInt32(ctx, &out, v);
-  JS_FreeValue(ctx, v);
-  return out;
-}
+gint64 nowMs() { return hostNowMs(); }
 
 std::string nodeClass(int id) { return "elur-n" + std::to_string(id); }
 
@@ -976,23 +946,7 @@ void Applicator::ensureHotkeyController() {
 void Applicator::emitEvent(AppNode &n, const char *event, const char *origin,
                            const std::string &dataJson, const EventBind &bind) {
   (void)n;
-  // Merge del payload del attach ({"key":…} de filas template) en
-  // data — mismo algoritmo que Kotlin callEventHandler.
-  std::string data = dataJson;
-  if (bind.payload.size() > 2 && bind.payload.front() == '{' && !data.empty() &&
-      data.back() == '}') {
-    std::string inner = bind.payload.substr(1, bind.payload.size() - 2);
-    data.pop_back();
-    if (data.back() != '{')
-      data += ',';
-    data += inner + "}";
-  }
-  char ts[32];
-  snprintf(ts, sizeof(ts), "%" PRId64, nowMs());
-  std::string env = "{\"v\":" + std::to_string(EVENT_CONTRACT_V) +
-                    ",\"event\":\"" + event + "\",\"origin\":\"" + origin +
-                    "\",\"ts\":" + ts + ",\"data\":" + data + "}";
-  cb_.callHandlerStr(bind.handler.c_str(), env.c_str());
+  emitHostEvent(cb_, bind, event, origin, dataJson);
 }
 
 void Applicator::attachEvent(int id, const std::string &event,

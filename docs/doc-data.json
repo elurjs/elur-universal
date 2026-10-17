@@ -40,8 +40,8 @@
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 192,
-      "count": 180
+      "max": 193,
+      "count": 181
     }
   },
   "hostAbi": {
@@ -2139,6 +2139,10 @@
     {
       "id": "0192",
       "title": "Source maps y simbolización de stacks de producción"
+    },
+    {
+      "id": "0193",
+      "title": "Renderer Skia opt-in en Linux (fase 0 de `skia-renderer-arbol`)"
     }
   ],
   "wireOps": [

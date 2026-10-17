@@ -1,0 +1,3 @@
+# Skia prebuilt local (ADR-0123, carril opt-in fase 0) — libskia.a +
+# headers copiados del build fuente (no se comitean por tamaño)
+skia-libs/

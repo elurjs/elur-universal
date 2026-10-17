@@ -15,6 +15,9 @@
 #include "elur_applicator.h"
 #include "elur_fonts.h"
 #include "elur_host.h"
+#include "elur_renderer.h"
+#include "elur_shot.h"
+#include "elur_skia_app.h"
 #include <gtk/gtk.h>
 
 namespace {
@@ -60,7 +63,7 @@ void onSizeChanged(GtkWidget *w, gpointer) {
   int width = 0, height = 0;
   gtk_window_get_default_size(GTK_WINDOW(w), &width, &height);
   if (width > 0 && height > 0)
-    elur::g_app.setViewport(width, height);
+    elur::g_rend->setViewport(width, height);
 }
 
 // Alt+Left → __elur_back (ADR-0159 — desktop back mapping).
@@ -102,7 +105,11 @@ void onActivate(GtkApplication *app, gpointer) {
   gtk_window_set_default_size(GTK_WINDOW(g_window), g_opts.width,
                               g_opts.height);
 
-  g_rootFixed = gtk_fixed_new();
+  // Superficie raíz por renderer: GtkFixed (views, default) o
+  // GtkDrawingArea (skia opt-in). Si se pidió skia sin la cap
+  // compilada, el warn+fallback lo emite hostInit y aquí cae a fixed.
+  bool wantSkia = g_opts.renderer == "skia" && elur::skiaAvailable();
+  g_rootFixed = wantSkia ? gtk_drawing_area_new() : gtk_fixed_new();
   gtk_window_set_child(GTK_WINDOW(g_window), g_rootFixed);
 
   // Fuentes declarativas del bundle (ADR-0135): antes de medir/pintar
@@ -120,6 +127,9 @@ void onActivate(GtkApplication *app, gpointer) {
                    nullptr);
 
   gtk_window_present(GTK_WINDOW(g_window));
+
+  if (!g_opts.shot.empty())
+    elur::scheduleShot(g_window, g_opts.shot, g_opts.shotMs);
 
   // Boot del JS tras presentar: medida y tick necesitan widget real.
   g_idle_add(
@@ -166,6 +176,12 @@ int main(int argc, char **argv) {
       g_opts.rtl = true;
     else if (a == "--deeplink")
       next(g_opts.deeplink);
+    else if (a == "--renderer")
+      next(g_opts.renderer);
+    else if (a == "--shot")
+      next(g_opts.shot);
+    else if (a == "--shot-delay")
+      g_opts.shotMs = atoi(argv[++i]);
     else if (a == "--help" || a == "-h") {
       g_print("elur-linux — host Elur GTK4\n"
               "  --dir DIR        directorio de bundles (default generated)\n"
@@ -176,10 +192,19 @@ int main(int argc, char **argv) {
               "  --now MS         reloj determinista (debugNow)\n"
               "  --rtl            dirección ambiente RTL\n"
               "  --deeplink URL   deeplink inicial (scheme://app/path)\n"
+              "  --renderer R     views (default) | skia (opt-in, requiere\n"
+              "                   skia-libs compilado; env ELUR_RENDERER)\n"
+              "  --shot FILE      PNG de la ventana tras el boot y sale\n"
+              "  --shot-delay MS  espera antes del shot (default 900)\n"
               "  --trace          rects por id (ElurTrace)\n");
       return 0;
     }
   }
+  // Env como default cuando no hay flag — misma semántica que
+  // ELUR_FONT_SCALE/ELUR_DEBUG del host.
+  if (g_opts.renderer == "views")
+    if (const char *r = getenv("ELUR_RENDERER"))
+      g_opts.renderer = r;
 
   GtkApplication *app =
       // NON_UNIQUE: instancias paralelas (paridad multi-carril, apps

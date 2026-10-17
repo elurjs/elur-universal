@@ -12,7 +12,9 @@
 // `button` absorbe sus hijos como label (paridad con Android).
 #pragma once
 
+#include "elur_events.h"
 #include "elur_modules.h"
+#include "elur_renderer.h"
 #include <functional>
 #include <gtk/gtk.h>
 #include <libsoup/soup.h>
@@ -24,12 +26,6 @@
 #include <vector>
 
 namespace elur {
-
-struct EventBind {
-  std::string handler;
-  bool continuous = false;
-  std::string payload; // JSON objeto — se mergea en data del envelope
-};
 
 struct AppNode {
   int id = 0;
@@ -148,21 +144,16 @@ struct AppNode {
   std::string a11yExpanded;
 };
 
-// Callbacks que el host registra (call into JS).
-struct HostCallbacks {
-  std::function<void(const char *name)> callHandler;
-  std::function<void(const char *name, const char *value)> callHandlerStr;
-};
-
-class Applicator {
+class Applicator : public HostRenderer {
 public:
-  void init(GtkWidget *rootFixed, HostCallbacks cb);
-  void shutdown();
+  void init(GtkWidget *rootFixed, HostCallbacks cb) override;
+  void shutdown() override;
 
   // Aplica un frame: `v` es el JSValue parseado {frame,ops} (flush JSON).
-  void applyFrame(JSContext *ctx, JSValueConst v);
-  void setViewport(int w, int h);
-  void setRtl(bool rtl);
+  void applyFrame(JSContext *ctx, JSValueConst v) override;
+  void setViewport(int w, int h) override;
+  void setRtl(bool rtl) override;
+  void setTrace(bool on) override { trace = on; }
 
   // Público para los callbacks C de GTK (usan g_app).
   std::unordered_map<int, AppNode> nodes_;
