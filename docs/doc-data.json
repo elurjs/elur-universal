@@ -2142,7 +2142,7 @@
     },
     {
       "id": "0193",
-      "title": "Renderer Skia opt-in en Linux (fase 0 de `skia-renderer-arbol`)"
+      "title": "Renderer Skia opt-in en Linux (fases 0-1 de `skia-renderer-arbol`)"
     }
   ],
   "wireOps": [
