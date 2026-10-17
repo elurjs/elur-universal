@@ -1,9 +1,7 @@
 // elur_applicator.cpp — ver header.
 //
 // Pendiente declarado (warn-once por op/clave, nunca silencio):
-// action a11y (semantics.actions — GTK4 no expone acciones AT-SPI
-// custom por instancia), delegado `layout`,
-// platform views, flushBinary, uiWorklet.
+// delegado `layout`, flushBinary, uiWorklet.
 
 #include "elur_applicator.h"
 #include "elur_clip.h"
@@ -297,6 +295,26 @@ static void onPressReleased(GtkGestureClick *, int, double, double,
 
 static void onButtonClicked(GtkButton *, gpointer userData) {
   firePress(GPOINTER_TO_INT(userData));
+}
+
+// ADR-0190 — AT-SPI DoAction → GtkActionMuxer → activate del GAction.
+// Despacho paridad Android: evento `action` con {action:<id declarado>};
+// sin handler `action` cae al `press` del nodo.
+static void onA11yAction(GSimpleAction *act, GVariant *, gpointer userData) {
+  int id = GPOINTER_TO_INT(userData);
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end())
+    return;
+  AppNode &n = it->second;
+  std::string gname = g_action_get_name(G_ACTION(act));
+  auto m = n.a11yActionMap.find(gname);
+  const std::string &decl = m != n.a11yActionMap.end() ? m->second : gname;
+  std::string data = "{\"action\":\"" + jsonEscape(decl) + "\"}";
+  auto eb = n.events.find("action");
+  if (eb != n.events.end())
+    g_app.emitEvent(n, "action", "user", data, eb->second);
+  else if (auto pb = n.events.find("press"); pb != n.events.end())
+    g_app.emitEvent(n, "press", "user", "{}", pb->second);
 }
 
 static void onEntryChanged(GtkEditable *e, gpointer userData) {
@@ -1150,12 +1168,15 @@ void Applicator::attachEvent(int id, const std::string &event,
     dropHotkeys(id);
     hotkeys_.push_back({id, combo});
     ensureHotkeyController();
+  } else if (event == "action") {
+    // ADR-0190 — el bind queda en n.events; la invocación llega por
+    // AT-SPI DoAction → muxer del widget → activate → onA11yAction.
+    // No hay controller GTK que instalar.
   } else if (n.type == "platform-view") {
     // ADR-0181 — el evento pertenece al vocabulario del módulo: el
     // bind ya quedó en n.events y pvEmit lo enruta cuando la factory
     // emite. No hay controller GTK que instalar.
   } else {
-    // action (AT-SPI no expone acciones custom por instancia).
     warnOnce(unknownProps_, "event-pendiente", event);
   }
 }
@@ -1177,6 +1198,78 @@ void Applicator::dropHotkeys(int id) {
   hotkeys_.erase(std::remove_if(hotkeys_.begin(), hotkeys_.end(),
                                 [id](const Hotkey &h) { return h.id == id; }),
                  hotkeys_.end());
+}
+
+// ADR-0190 — `semantics.actions`/`expanded` materializan GActions por
+// instancia: gtk_widget_insert_action_group mete el grupo en el muxer
+// del widget y la vtable genérica de gtkatspiaction lo exporta como
+// org.a11y.atspi.Action (mismo mecanismo por el que GtkEntry expone
+// "clipboard.cut"). Grupo "elur" → el AT ve "elur.<id>".
+
+void Applicator::ensureA11yGroup(AppNode &n) {
+  if (n.a11yGroup)
+    return;
+  n.a11yGroup = g_simple_action_group_new();
+  // GTK exige nombre de grupo (name != NULL) — "elur" es el prefijo
+  // que el AT anuncia como "elur.<id>" (sin nombre: assert GTK y el
+  // grupo nunca entra al muxer — bug observado en TCK-ACTIONS).
+  gtk_widget_insert_action_group(n.w, "elur", G_ACTION_GROUP(n.a11yGroup));
+}
+
+// Nombre GAction válido (alnum + '.-'; no vacío, no empieza por '.').
+// El id declarado se conserva en a11yActionMap para el payload.
+static std::string gActionName(const std::string &id) {
+  std::string out;
+  for (char c : id) {
+    if (g_ascii_isalnum(c) || c == '.' || c == '-')
+      out += c;
+    else
+      out += '-';
+  }
+  while (!out.empty() && out.front() == '.')
+    out.erase(out.begin());
+  if (out.empty() || !g_action_name_is_valid(out.c_str()))
+    out = "act-" + std::to_string(std::hash<std::string>{}(id) & 0xffff);
+  return out;
+}
+
+void Applicator::addA11yAction(AppNode &n, const std::string &declId,
+                               const std::string &gname) {
+  ensureA11yGroup(n);
+  // Último escritor gana (un CSV puede nombrar "expand" sobre el
+  // derivado de `expanded` y viceversa).
+  if (n.a11yActionMap.count(gname))
+    g_action_map_remove_action(G_ACTION_MAP(n.a11yGroup), gname.c_str());
+  n.a11yActionMap[gname] = declId;
+  GSimpleAction *a = g_simple_action_new(gname.c_str(), nullptr);
+  g_signal_connect(a, "activate", G_CALLBACK(onA11yAction),
+                   GINT_TO_POINTER(n.id));
+  g_action_map_add_action(G_ACTION_MAP(n.a11yGroup), G_ACTION(a));
+  g_object_unref(a);
+}
+
+void Applicator::applyA11yActions(AppNode &n, const std::string &csv) {
+  // Reemplazo total (paridad Android: el CSV nuevo sustituye al set).
+  // La acción derivada de `expanded` se preserva — no es del CSV.
+  if (n.a11yGroup) {
+    for (const auto &kv : n.a11yActionMap)
+      if (kv.first != n.a11yExpanded)
+        g_action_map_remove_action(G_ACTION_MAP(n.a11yGroup), kv.first.c_str());
+  }
+  n.a11yActionMap.clear();
+  if (!n.a11yExpanded.empty())
+    n.a11yActionMap[n.a11yExpanded] = n.a11yExpanded;
+  for (size_t p = 0; !csv.empty();) {
+    size_t comma = csv.find(',', p);
+    std::string ent =
+        csv.substr(p, comma == std::string::npos ? comma : comma - p);
+    p = comma == std::string::npos ? csv.size() : comma + 1;
+    std::string id = ent.substr(0, ent.find('|'));
+    if (!id.empty())
+      addA11yAction(n, id, gActionName(id));
+    if (comma == std::string::npos)
+      break;
+  }
 }
 
 // ── Spans (ADR-0147) — rangos inline sobre nodos `text` ────────────
@@ -1854,6 +1947,19 @@ void Applicator::applySemantics(int id, JSContext *ctx, JSValueConst op) {
         else
           gtk_accessible_update_state(acc, GTK_ACCESSIBLE_STATE_EXPANDED,
                                       b ? TRUE : FALSE, -1);
+        // ADR-0190: el estado deriva la acción invocable (paridad
+        // Android: m.expanded → ACTION_EXPAND/COLLAPSE).
+        const char *want = isNull ? "" : (b ? "collapse" : "expand");
+        if (n.a11yExpanded != want) {
+          if (n.a11yGroup && !n.a11yExpanded.empty()) {
+            g_action_map_remove_action(G_ACTION_MAP(n.a11yGroup),
+                                       n.a11yExpanded.c_str());
+            n.a11yActionMap.erase(n.a11yExpanded);
+          }
+          n.a11yExpanded = want;
+          if (*want)
+            addA11yAction(n, want, want);
+        }
       } else if (key == "invalid") {
         GtkAccessibleInvalidState inv =
             isNull            ? GTK_ACCESSIBLE_INVALID_FALSE
@@ -1885,10 +1991,10 @@ void Applicator::applySemantics(int id, JSContext *ctx, JSValueConst op) {
           gtk_accessible_update_property(
               acc, GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT, s.c_str(), -1);
       } else if (key == "actions") {
-        // ADR-0152: acciones a11y invocables — GtkAccessible no expone
-        // acciones arbitrarias en widgets genéricos (necesitaría un
-        // AtspiObject propio por nodo). Declarado como gap.
-        warnOnce(unknownProps_, "semantics", "actions→AT-SPI");
+        // ADR-0190: acciones por instancia vía GtkActionMuxer →
+        // org.a11y.atspi.Action. La etiqueta (id|Label) no tiene canal
+        // AT-SPI — el AT anuncia el id (approx).
+        applyA11yActions(n, isNull ? "" : s);
       } else {
         warnOnce(unknownProps_, "semantics", key);
       }
@@ -2641,6 +2747,11 @@ void Applicator::destroyAppNode(AppNode &n) {
     g_object_unref(n.meas);
   if (n.im)
     g_object_unref(n.im);
+  if (n.a11yGroup) {
+    gtk_widget_insert_action_group(n.w, nullptr, nullptr);
+    g_object_unref(n.a11yGroup);
+    n.a11yGroup = nullptr;
+  }
   GtkWidget *par = gtk_widget_get_parent(n.w);
   if (par && GTK_IS_FIXED(par))
     gtk_fixed_remove(GTK_FIXED(par), n.w);

@@ -147,7 +147,8 @@ let semOk3 = SEMANTIC_PROPS.expanded.web.length > 0 &&
     SEMANTIC_PROPS.valueMax.web.length > 0 &&
     SEMANTIC_PROPS.valueNow.android.length > 0 &&
     SEMANTIC_PROPS.valueText.web.length > 0 &&
-    SEMANTIC_PROPS.actions.android.length > 0;
+    SEMANTIC_PROPS.actions.android.length > 0 &&
+    SEMANTIC_PROPS.actions.linux.length > 0;
 check("T4 tabla v3 (formularios/rango/acciones)", semOk3);
 check("T4 isSemanticProp cubre el set",
     isSemanticProp("label") && isSemanticProp("accessible") &&

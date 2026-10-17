@@ -14,6 +14,7 @@ import type { ScreenCtx } from "../../src/router/screen-host";
 import type { AppDefinition } from "../../src/app/types";
 
 export const tapStatus = signal("tap:0");
+export const actStatus = signal("act:");
 export const pvDisabled = signal(false);
 let taps = 0;
 
@@ -27,8 +28,12 @@ export function createPvTckApp(): AppDefinition {
             <button style=${{ height: 80 }} @press=${() => { void ctx.router.push("/pv"); }}>
                 <text>pv →</text>
             </button>
-            <column role="group" actions=${["archivar"]}
+            <column role="group" label="tck-actions" actions=${["archivar"]}
+                @action=${(e: { data: { action: string } }) => {
+                actStatus.value = `act:${e.data.action}`;
+            }}
                 style=${{ width: 40, height: 30 }} />
+            <text style=${{ height: 30 }}>${actStatus}</text>
             <column role="group" shell=${"main"}
                 style=${{ width: 40, height: 30 }} />
         </column>`;

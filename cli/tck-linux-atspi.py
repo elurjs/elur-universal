@@ -16,6 +16,7 @@
 #                                              (keysyms X: Control_L+k, Return, Left)
 #   tck-linux-atspi.py longpress <x> <y> <ms> → b1 mantenido ms milisegundos
 #   tck-linux-atspi.py drag <x1> <y1> <x2> <y2> <pasos> → b1 + movimiento real
+#   tck-linux-atspi.py doaction <app> <name> <i> → Action.doAction(i) en el nodo
 #
 # Todo emite JSON por stdout; errores a stderr + exit 1.
 
@@ -69,6 +70,13 @@ def node_info(acc, depth=0):
             info["attrs"] = dict(attrs)
     except Exception:
         pass
+    try:
+        act = acc.queryAction()
+        n_act = act.nActions
+        if n_act:
+            info["actions"] = [act.getName(i) for i in range(n_act)]
+    except Exception:
+        pass
     return info
 
 
@@ -118,6 +126,14 @@ def cmd_focus(app, name):
     except Exception:
         pass
     print(json.dumps({"focused": name}))
+
+
+def cmd_doaction(app, name, idx):
+    acc = find_named(app, name)
+    if not acc:
+        sys.exit("nodo no encontrado: " + name)
+    acc.queryAction().doAction(int(idx))
+    print(json.dumps({"done": int(idx)}))
 
 
 def cmd_type(app, name, text):
@@ -264,6 +280,8 @@ def main():
         return cmd_dump(app, sys.argv[3:])
     if cmd == "focus":
         return cmd_focus(app, sys.argv[3])
+    if cmd == "doaction":
+        return cmd_doaction(app, sys.argv[3], sys.argv[4])
     if cmd == "type":
         return cmd_type(app, sys.argv[3], sys.argv[4])
     if cmd == "resize":

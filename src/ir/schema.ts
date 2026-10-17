@@ -780,10 +780,12 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // Acciones a11y personalizadas — DOM no expone acciones invocables
     // por lector de pantalla; web enlaza el evento `action` vía
     // CustomEvent `elur:action` pero nada las anuncia ni las invoca.
+    // Linux: GtkActionMuxer del widget → org.a11y.atspi.Action; el AT
+    // anuncia/invoca el id — la etiqueta (id|Label) no tiene canal.
     actions: {
-        web: "no", android: "exact", linux: "no",
-        note: "web: sin API DOM de acciones SR — CustomEvent programático sí despacha; linux: GtkAccessible sin acciones por instancia (ADR-0177)",
-        divergence: { class: "normativa", adr: "ADR-0152" },
+        web: "no", android: "exact", linux: "approx",
+        note: "web: sin API DOM de acciones SR — CustomEvent programático sí despacha; linux: GAction por instancia vía muxer del widget — AT ve el id, sin canal para la etiqueta (ADR-0190)",
+        divergence: { class: "aproximacion", adr: "ADR-0190" },
     },
     dir: { web: "exact", android: "exact", linux: "exact" },
     href: {
@@ -918,11 +920,12 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     },
     // ADR-0152: invocación de acción a11y — Android la dispara desde
     // performAccessibilityAction; web despacha el CustomEvent
-    // `elur:action` (invocación programática, sin SR nativo).
+    // `elur:action` (invocación programática, sin SR nativo); Linux la
+    // dispara desde AT-SPI DoAction → GAction del muxer del widget.
     action: {
-        web: "exact", android: "exact", linux: "no",
-        note: "linux: AT-SPI no expone acciones custom por instancia en GTK4 (ADR-0177)",
-        divergence: { class: "normativa", adr: "ADR-0177" },
+        web: "exact", android: "exact", linux: "approx",
+        note: "linux: solo invocable por AT (DoAction) — sin disparo programático equivalente a elur:action (ADR-0190)",
+        divergence: { class: "aproximacion", adr: "ADR-0190" },
     },
     // ADR-0159 — entrada desktop; ADR-0179 la despacha también Android
     // cuando el SO la entrega (mouse/lápiz/teclado físico).

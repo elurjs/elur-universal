@@ -136,6 +136,16 @@ struct AppNode {
   // el texto fijado en su frame de montaje — paridad ARIA, donde solo
   // las mutaciones posteriores a la región ya presente se anuncian.
   int bornCycle = -1;
+  // ADR-0190 — `semantics.actions` por instancia: el GtkActionMuxer del
+  // widget alimenta org.a11y.atspi.Action (vtable genérica de
+  // gtkatspiaction para GTK_IS_WIDGET). El grupo se inserta sin
+  // prefijo → el AT ve el id declarado. a11yActionMap mapea nombre
+  // GAction (saneado: [a-zA-Z0-9.-]) → id declarado del contrato.
+  // a11yExpanded = "expand"|"collapse"|"" — acción derivada del estado
+  // `expanded` (paridad ACTION_EXPAND/COLLAPSE de Android).
+  GSimpleActionGroup *a11yGroup = nullptr;
+  std::unordered_map<std::string, std::string> a11yActionMap;
+  std::string a11yExpanded;
 };
 
 // Callbacks que el host registra (call into JS).
@@ -266,6 +276,11 @@ private:
   void attachEvent(int id, const std::string &event, const std::string &handler,
                    bool continuous, const std::string &payload);
   void detachEvent(int id, const std::string &event);
+  // ADR-0190 — acciones a11y invocables vía muxer del widget.
+  void ensureA11yGroup(AppNode &n);
+  void addA11yAction(AppNode &n, const std::string &declId,
+                     const std::string &gname);
+  void applyA11yActions(AppNode &n, const std::string &csv);
   void updateText(AppNode &n, const std::string &value);
 
   void relayout();

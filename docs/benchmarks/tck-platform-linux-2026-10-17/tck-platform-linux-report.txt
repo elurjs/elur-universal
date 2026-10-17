@@ -1,0 +1,41 @@
+[tck-linux] TCK-BOOT FAIL — nodos AT=59
+[tck-linux] TCK-WIN PASS — role=frame 420x900
+[tck-linux] TCK-A11Y PASS — labels→accessible-name + text→name propio
+[tck-linux] TCK-A11Y-AS PASS — role heading = sí
+[tck-linux] TCK-A11Y-LABEL-TEXT INFO — GTK4: el accessible-name de un text es su propio texto — `label` no lo sobrescribe (gap de plataforma documentado)
+[tck-linux] TCK-A11Y-HIDDEN PASS — accessible=false fuera del árbol AT
+[tck-linux] TCK-IMG-REMOTE PASS — [20,160,70]
+[tck-linux] TCK-IMG-DATA PASS — [250,123,124]
+[tck-linux] TCK-IMG-ASSET PASS — [20,90,220]
+[tck-linux] TCK-IMG-ERROR PASS — [221,221,238]
+[tck-linux] TCK-IMG-SLOW-PENDING PASS — [221,221,238]
+[tck-linux] TCK-IMG-SLOW PASS — [20,160,70]
+[tck-linux] TCK-RTL PASS — inkX ltr=88 rtl=192
+[tck-linux] TCK-FONT PASS — serif+mono presentes (typeface = evidencia visual)
+[tck-linux] TCK-I18N PASS — locale=en-US num="1,234,567.891" dir=ltr
+[tck-linux] TCK-IME PASS — texto="tckhola"
+[tck-linux] TCK-SCROLL PASS — max fila 5→27
+[tck-linux] TCK-MEM INFO — VmRSS before=200412KB after=207308KB delta=6896KB
+[tck-linux] TCK-MEM PASS — delta<150MB
+[tck-linux] TCK-GEOM PASS — w 420→560
+[tck-linux] TCK-LIFECYCLE PASS — re-init tras kill
+[tck-linux] TCK-STATE PASS — stack + app-state restaurados
+[tck-linux] TCK-EV-LONGPRESS PASS — lp:110,35 · press:0 (el long-press no es press)
+[tck-linux] TCK-EV-PRESS-AFTER-LP PASS — press:1 (un tap normal vuelve a ser press)
+[tck-linux] TCK-EV-PAN PASS — pan:start>end n=15 dx=160 dy=10
+[tck-linux] TCK-EV-SUBMIT FAIL — submit:none
+[tck-linux] TCK-EV-SHORTCUT-EDITING PASS — sc:ctrl+k n=1
+[tck-linux] TCK-EV-KEYBOARD-PASSWORD PASS — tinta normal=6 clave=1 (mismo texto, render distinto)
+[tck-linux] TCK-EV-KEY-DOM FAIL — key:Enter≠key:none key:ArrowLeft≠key:none key:A+shift≠key:none key:Backspace≠key:none
+[tck-linux] TCK-EV-SHORTCUT PASS — sc:ctrl+k n=2
+[tck-linux] TCK-EV-SHORTCUT-EXACT PASS — sc:ctrl+k n=2
+[tck-linux] TCK-PV-CREATE PASS — role=push button
+[tck-linux] TCK-PV-MISSING PASS — vista no declarada → warn + nodo ausente
+[tck-linux] TCK-PV-EVENT PASS — tap:1 (probeTap → handler JS vía pvEmit)
+[tck-linux] TCK-PV-PROPS PASS — sensitive true→false (disabled por update-platform-view-props)
+[tck-linux] TCK-GAP-ACTIONS PASS — actions implementado (muxer→AT-SPI Action) — warn de gap ausente
+[tck-linux] TCK-GAP-SHELL PASS — prop shell avisa, no se traga
+[tck-linux] TCK-GAP-ENTERKEY INFO — enterkey=approx declarado: aceptada sin portador (GTK4 sin teclado virtual); Enter=submit ya certificado en TCK-EV-SUBMIT
+[tck-linux] TCK-PV-TEARDOWN PASS — pop → platform views fuera del árbol AT
+[tck-linux] TCK-ACTIONS-LIST PASS — actions=["elur.archivar"]
+[tck-linux] TCK-ACTIONS-DO PASS — act:archivar

@@ -40,8 +40,8 @@
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 189,
-      "count": 177
+      "max": 190,
+      "count": 178
     }
   },
   "hostAbi": {
@@ -588,11 +588,11 @@
       "actions": {
         "web": "no",
         "android": "exact",
-        "linux": "no",
-        "note": "web: sin API DOM de acciones SR — CustomEvent programático sí despacha; linux: GtkAccessible sin acciones por instancia (ADR-0177)",
+        "linux": "approx",
+        "note": "web: sin API DOM de acciones SR — CustomEvent programático sí despacha; linux: GAction por instancia vía muxer del widget — AT ve el id, sin canal para la etiqueta (ADR-0190)",
         "divergence": {
-          "class": "normativa",
-          "adr": "ADR-0152"
+          "class": "aproximacion",
+          "adr": "ADR-0190"
         }
       },
       "dir": {
@@ -790,11 +790,11 @@
       "action": {
         "web": "exact",
         "android": "exact",
-        "linux": "no",
-        "note": "linux: AT-SPI no expone acciones custom por instancia en GTK4 (ADR-0177)",
+        "linux": "approx",
+        "note": "linux: solo invocable por AT (DoAction) — sin disparo programático equivalente a elur:action (ADR-0190)",
         "divergence": {
-          "class": "normativa",
-          "adr": "ADR-0177"
+          "class": "aproximacion",
+          "adr": "ADR-0190"
         }
       },
       "pointer": {
@@ -918,7 +918,7 @@
     "actions": {
       "web": "sin equivalente DOM (evento `elur:action` sí enlaza)",
       "android": "nodeInfo.addAction(AccessibilityActionCompat) → performAccessibilityAction → `action`",
-      "linux": "sin equivalente — GtkAccessible no expone acciones por instancia (ADR-0177)"
+      "linux": "GAction por instancia (muxer del widget) → AT-SPI Action.DoAction → `action` — AT anuncia el id, sin canal para la etiqueta (ADR-0190)"
     }
   },
   "elements": {
@@ -2120,6 +2120,10 @@
     {
       "id": "0189",
       "title": "Worklets web en `Worker` dedicado + pinning de egreso"
+    },
+    {
+      "id": "0190",
+      "title": "`semantics.actions` en Linux vía GtkActionMuxer del widget"
     }
   ],
   "wireOps": [
@@ -2390,12 +2394,12 @@
     "geo": 6,
     "capability": 22,
     "structural": 6,
-    "normativa": 11,
-    "aproximacion": 23,
+    "normativa": 9,
+    "aproximacion": 25,
     "bug-aceptado": 0,
     "budget": {
       "normativa": null,
-      "aproximacion": 23,
+      "aproximacion": 25,
       "bug-aceptado": 0
     }
   },

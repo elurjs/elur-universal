@@ -172,7 +172,7 @@ export const SEMANTIC_PROPS: Readonly<Record<SemanticKey, {
     actions: {
         web: "sin equivalente DOM (evento `elur:action` sí enlaza)",
         android: "nodeInfo.addAction(AccessibilityActionCompat) → performAccessibilityAction → `action`",
-        linux: "sin equivalente — GtkAccessible no expone acciones por instancia (ADR-0177)",
+        linux: "GAction por instancia (muxer del widget, grupo 'elur') → AT-SPI Action.DoAction → `action` — AT anuncia 'elur.<id>', sin canal para la etiqueta (ADR-0190)",
     },
 };
 

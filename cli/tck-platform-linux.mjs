@@ -547,12 +547,12 @@ try {
 
     // Gaps GTK4 sin equivalente — el contrato exige señal observable,
     // no silencio (warnOnce a stderr es el canal documentado):
-    //   semantics.actions — GtkAccessible no expone acciones por
-    //     instancia (custom AtspiObject por nodo = spike, ADR-0177).
     //   shell — barra de tabs/cromo móvil sin equivalente desktop.
+    //   actions ya no es gap (ADR-0190): regresión = reaparición del warn.
     check("TCK-GAP-ACTIONS",
-        /semantics sin soporte aún: actions/.test(logBuf),
-        "actions→AT-SPI avisa, no se traga");
+        !/semantics sin soporte aún: actions|event-pendiente sin soporte aún: action/
+            .test(logBuf),
+        "actions implementado (muxer→AT-SPI Action) — warn de gap ausente");
     check("TCK-GAP-SHELL",
         /prop-pendiente sin soporte aún: shell@/.test(logBuf),
         "prop shell avisa, no se traga");
@@ -573,6 +573,23 @@ try {
             !!post.find((n) => n.name === "pv →") &&
             !post.some((n) => n.name === "tck-pv-probe"),
             "pop → platform views fuera del árbol AT");
+
+        // TCK-ACTIONS (ADR-0190): de vuelta en home, el nodo con
+        // `actions` lista sus GActions por org.a11y.atspi.Action y
+        // DoAction despacha el evento `action` → {action:"archivar"}.
+        const actNode = post.find((n) => n.name === "tck-actions");
+        const actIdx = (actNode?.actions ?? []).findIndex(
+            (a) => a === "archivar" || a.endsWith(".archivar"));
+        check("TCK-ACTIONS-LIST", actIdx >= 0,
+            `actions=${JSON.stringify(actNode?.actions ?? null)}`);
+        if (actIdx >= 0) {
+            probe("doaction", APP_NAME, "tck-actions", actIdx);
+            await sleep(700);
+            const t = nodes().find(
+                (n) => (n.text ?? "").startsWith("act:"))?.text ?? "";
+            check("TCK-ACTIONS-DO", t === "act:archivar",
+                t || "sin evento action tras DoAction");
+        }
     } else check("TCK-PV-TEARDOWN", false, "botón atrás no encontrado");
     spawnSync("rm", ["-f", `${process.env.HOME}/.local/state/elur/elurTckPv/navstate.json`]);
 } finally {

@@ -56,9 +56,8 @@ Materialización directa clave→API en `Applicator::applySemantics`:
   2. El texto del frame de montaje **no** anuncia (`bornCycle` del
      nodo == ciclo de applyFrame) — paridad ARIA: solo mutaciones
      posteriores a la región ya presente anuncian.
-- `actions`→gap declarado (warnOnce): `GtkAccessible` no expone
-  acciones arbitrarias en widgets genéricos — requeriría un
-  `AtspiObject`/interfaz propia por nodo.
+- `actions`→implementado en ADR-0190 (el muxer del widget alimenta
+  `org.a11y.atspi.Action` — no hacía falta `AtspiObject` propio).
 
 ## Verificación
 
@@ -78,4 +77,4 @@ emite nada.
 Sin cambio de contrato ni bump de versión: la op y el vocabulario ya
 existían; esto es materialización de host. La app de referencia (y
 toda app con `label`/`role`) se vuelve navegable por Orca en Linux.
-`actions` queda en la lista de pendientes declarados del applicator.
+`actions` quedó pendiente aquí y se cierra en ADR-0190.
