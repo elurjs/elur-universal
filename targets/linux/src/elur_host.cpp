@@ -825,7 +825,7 @@ bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
   cbs.callHandlerStr = [](const char *n, const char *v) {
     callHandlerStr(n, v);
   };
-  g_rend->init(rootFixed, cbs);
+  g_rend->init(rootFixed, opts, cbs);
   // Registry de módulos (ADR-0076): postFn hacia __elur_module_*
   // + registrar generado (bindings.linux del grafo).
   modules::initRegistry(

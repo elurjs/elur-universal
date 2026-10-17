@@ -1,29 +1,35 @@
-// elur_skia_app.cpp — aplicador del carril Skia opt-in (Linux, fase 0
-// de docs/propuestas/skia-renderer-arbol.md): DisplayOp → SkiaTree
+// elur_skia_app.cpp — aplicador del carril Skia opt-in (Linux, fases
+// 0-1 de docs/propuestas/skia-renderer-arbol.md): DisplayOp → SkiaTree
 // compartido (native/skia-tree) + espejo Yoga + GtkDrawingArea.
 //
-// Alcance fase 0 (declarado): pinta el árbol completo a un surface
-// raster por draw_func; press por hit-test; medida de texto por
-// SkFont+FreeType/fontconfig. Sin GPU (raster CPU), sin input/scroll
-// gestual, sin IME ni árbol AT-SPI virtual — fases 1-3 del documento.
-// Ops fuera de alcance → warn-once explícito, nunca silencio.
+// Alcance (declarado): pinta el árbol completo a un surface raster
+// por draw_func; press/longPress/pan por hit-test; scroll gestual
+// host-side (drag + fling exponencial + rueda) con clamp al extent;
+// switch/slider pintados e interactivos; image local vía loaders
+// GTK4. Sin GPU (raster CPU), sin IME ni árbol AT-SPI virtual, sin
+// pipeline remoto de imágenes — fases 2-3 del documento. Ops fuera
+// de alcance → warn-once explícito, nunca silencio.
 
 #include "elur_skia_app.h"
 
 #if ELUR_HAS_SKIA
 
 #include "elur_fonts.h"
+#include "elur_host.h"
 #include "elur_js.h"
 #include "elur_yoga.h"
 #include "native/skia-tree/elur_skia_tree.h"
 
+#include <algorithm>
 #include <cairo.h>
+#include <cmath>
 #include <cstdlib>
 #include <unordered_map>
 #include <unordered_set>
 
 #include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
+#include "include/core/SkImage.h"
 #include "include/ports/SkFontMgr_fontconfig.h"
 #include "include/ports/SkFontScanner_FreeType.h"
 
@@ -33,22 +39,45 @@ namespace {
 
 class SkiaApplicator : public HostRenderer {
 public:
-  void init(GtkWidget *surface, HostCallbacks cb) override;
+  void init(GtkWidget *surface, const HostOptions &opts,
+            HostCallbacks cb) override;
   void shutdown() override;
   void applyFrame(JSContext *ctx, JSValueConst v) override;
   void setViewport(int w, int h) override;
   void setRtl(bool rtl) override;
   void setTrace(bool on) override { trace_ = on; }
 
-  // Públicos: el draw_func y la gesture son callbacks C de GTK.
+  // Públicos: el draw_func y las gesture son callbacks C de GTK.
   GtkWidget *area_ = nullptr;
   HostCallbacks cb_;
   skia::SkiaTree tree_;
   bool trace_ = false;
+  std::string bundleDir_;
 
   void relayout();
   void warnOnce(std::unordered_map<std::string, int> &m, const char *kind,
                 const std::string &what);
+  void emitBound(int nodeId, const char *ev, const std::string &data);
+  void emitScrollState(int id);
+  void loadImage(int id, const std::string &src);
+  void stopFling();
+
+  // Estado del gesto en curso — un drag sirve a pan / scroll / slider
+  // (decisión en drag-begin por hit-test; parity fase BUBBLE de GTK).
+  struct {
+    int mode = 0; // 0 idle · 1 scroll · 2 pan · 3 slider
+    int target = 0;
+    double ox0 = 0, oy0 = 0; // punto del begin (coords del área)
+    float lx = 0, ly = 0;    // últimos offsets acumulados
+    float vx = 0, vy = 0;    // velocidad px/s (EMA)
+    gint64 lastT = 0;
+    bool panStarted = false;
+    bool consumed = false; // control/longpress ya respondió al gesto
+  } drag_;
+  // Fling en curso (tick callback del frame clock).
+  int flingNode_ = 0;
+  float flingVx_ = 0, flingVy_ = 0;
+  gint64 flingT_ = 0;
 
 private:
   int vpW_ = 0, vpH_ = 0;
@@ -61,6 +90,37 @@ private:
 };
 
 SkiaApplicator g_skia;
+
+static std::string xyJson(double x, double y) {
+  char b1[24], b2[24];
+  return std::string("{\"x\":") + g_ascii_dtostr(b1, sizeof(b1), x) +
+         ",\"y\":" + g_ascii_dtostr(b2, sizeof(b2), y) + "}";
+}
+
+void SkiaApplicator::emitBound(int nodeId, const char *ev,
+                               const std::string &data) {
+  auto it = tree_.nodes.find(nodeId);
+  if (it == tree_.nodes.end())
+    return;
+  auto eb = it->second.events.find(ev);
+  if (eb == it->second.events.end())
+    return;
+  emitHostEvent(
+      cb_,
+      EventBind{eb->second.handler, eb->second.continuous, eb->second.payload},
+      ev, "user", data);
+}
+
+void SkiaApplicator::emitScrollState(int id) {
+  auto it = tree_.nodes.find(id);
+  if (it == tree_.nodes.end())
+    return;
+  char b1[24], b2[24], buf[160];
+  snprintf(buf, sizeof(buf), "{\"y\":%s,\"vh\":%s,\"node\":%d}",
+           g_ascii_dtostr(b1, sizeof(b1), (double)it->second.scrollY),
+           g_ascii_dtostr(b2, sizeof(b2), (double)it->second.rh), id);
+  emitBound(id, "scroll", buf);
+}
 
 void skiaDrawFunc(GtkDrawingArea *, cairo_t *cr, int w, int h, gpointer) {
   if (w <= 0 || h <= 0)
@@ -86,25 +146,272 @@ void skiaDrawFunc(GtkDrawingArea *, cairo_t *cr, int w, int h, gpointer) {
 }
 
 void skiaPressReleased(GtkGestureClick *, int, double x, double y, gpointer) {
+  if (g_skia.drag_.consumed) {
+    g_skia.drag_.consumed = false;
+    return; // longPress/control ya respondió — el click no es press
+  }
+  int hit = g_skia.tree_.nodeAt((float)x, (float)y);
+  if (hit) {
+    auto it = g_skia.tree_.nodes.find(hit);
+    if (it != g_skia.tree_.nodes.end()) {
+      if (it->second.type == "switch") {
+        bool on = g_skia.tree_.switchToggle(hit);
+        g_skia.emitBound(hit, "change",
+                         std::string("{\"checked\":") +
+                             (on ? "true}" : "false}"));
+        gtk_widget_queue_draw(g_skia.area_);
+        return;
+      }
+      if (it->second.type == "slider") {
+        float lx = 0, ly = 0;
+        g_skia.tree_.pointInNode(hit, (float)x, (float)y, lx, ly);
+        float v = g_skia.tree_.sliderSetAt(hit, lx);
+        char b1[24], b2[24], buf[160];
+        snprintf(buf, sizeof(buf),
+                 "{\"progress\":%s,\"text\":\"%s\",\"composing\":false}",
+                 g_ascii_dtostr(b1, sizeof(b1), (double)v),
+                 g_ascii_dtostr(b2, sizeof(b2), (double)v));
+        g_skia.emitBound(hit, "input", buf);
+        gtk_widget_queue_draw(g_skia.area_);
+        return;
+      }
+    }
+  }
   int id = g_skia.tree_.hitTest((float)x, (float)y, "press");
   if (!id)
     return;
-  auto it = g_skia.tree_.nodes.find(id);
-  if (it == g_skia.tree_.nodes.end())
+  g_skia.emitBound(id, "press", "{}");
+}
+
+// ── Gestos fase 1: scroll físico / pan / longPress ────────────────
+// Un GtkGestureDrag único sobre el área decide en drag-begin qué
+// reclama el gesto: pan bindado > slider > scrollable ancestro —
+// paridad con la captura por widget del carril views (la gesture del
+// nodo con handler gana; el scroll nativo cede en slop).
+
+static double panSlop() {
+  int t = 8;
+  g_object_get(gtk_settings_get_default(), "gtk-dnd-drag-threshold", &t,
+               nullptr);
+  return t;
+}
+
+void skiaDragBegin(GtkGestureDrag *, double x, double y, gpointer) {
+  auto &d = g_skia.drag_;
+  d = {};
+  d.ox0 = x;
+  d.oy0 = y;
+  d.lastT = g_get_monotonic_time();
+  int pan = g_skia.tree_.hitTest((float)x, (float)y, "pan");
+  if (pan) {
+    d.mode = 2;
+    d.target = pan;
+  } else {
+    int hit = g_skia.tree_.nodeAt((float)x, (float)y);
+    if (hit) {
+      auto it = g_skia.tree_.nodes.find(hit);
+      if (it != g_skia.tree_.nodes.end() && it->second.type == "slider") {
+        d.mode = 3;
+        d.target = hit;
+        d.consumed = true;
+        float lx = 0, ly = 0;
+        g_skia.tree_.pointInNode(hit, (float)x, (float)y, lx, ly);
+        float v = g_skia.tree_.sliderSetAt(hit, lx);
+        char b1[24], b2[24], buf[160];
+        snprintf(buf, sizeof(buf),
+                 "{\"progress\":%s,\"text\":\"%s\",\"composing\":false}",
+                 g_ascii_dtostr(b1, sizeof(b1), (double)v),
+                 g_ascii_dtostr(b2, sizeof(b2), (double)v));
+        g_skia.emitBound(hit, "input", buf);
+        gtk_widget_queue_draw(g_skia.area_);
+      }
+    }
+    if (!d.mode) {
+      int sc = g_skia.tree_.scrollableAt((float)x, (float)y);
+      if (sc) {
+        d.mode = 1;
+        d.target = sc;
+        g_skia.stopFling(); // agarrar el contenido corta el fling
+      }
+    }
+  }
+  if (getenv("ELUR_DEBUG"))
+    g_warning("[drag:skia] begin x=%.0f y=%.0f mode=%d target=%d", x, y, d.mode,
+              d.target);
+}
+
+void skiaDragUpdate(GtkGestureDrag *, double ox, double oy, gpointer) {
+  auto &d = g_skia.drag_;
+  if (!d.mode)
     return;
-  auto be = it->second.events.find("press");
-  if (be == it->second.events.end())
+  double px = d.ox0 + ox, py = d.oy0 + oy;
+  if (d.mode == 2) {
+    // Slop + fases start/move — paridad onPanUpdate del carril views.
+    if (!d.panStarted) {
+      if (std::hypot(ox, oy) <= panSlop())
+        return;
+      d.panStarted = true;
+      d.consumed = true;
+      char b[4][24];
+      std::string s = std::string("{\"phase\":\"start\",\"x\":") +
+                      g_ascii_dtostr(b[0], 24, px) +
+                      ",\"y\":" + g_ascii_dtostr(b[1], 24, py) +
+                      ",\"dx\":" + g_ascii_dtostr(b[2], 24, ox) +
+                      ",\"dy\":" + g_ascii_dtostr(b[3], 24, oy) + "}";
+      g_skia.emitBound(d.target, "pan", s);
+    }
+    char b[4][24];
+    std::string m = std::string("{\"phase\":\"move\",\"x\":") +
+                    g_ascii_dtostr(b[0], 24, px) +
+                    ",\"y\":" + g_ascii_dtostr(b[1], 24, py) +
+                    ",\"dx\":" + g_ascii_dtostr(b[2], 24, ox) +
+                    ",\"dy\":" + g_ascii_dtostr(b[3], 24, oy) + "}";
+    g_skia.emitBound(d.target, "pan", m);
     return;
-  const skia::SkiaBind &b = be->second;
-  emitHostEvent(g_skia.cb_, EventBind{b.handler, b.continuous, b.payload},
-                "press", "native", "{}");
+  }
+  if (d.mode == 3) {
+    float lx = 0, ly = 0;
+    g_skia.tree_.pointInNode(d.target, (float)px, (float)py, lx, ly);
+    float v = g_skia.tree_.sliderSetAt(d.target, lx);
+    char b1[24], b2[24], buf[160];
+    snprintf(buf, sizeof(buf),
+             "{\"progress\":%s,\"text\":\"%s\",\"composing\":false}",
+             g_ascii_dtostr(b1, sizeof(b1), (double)v),
+             g_ascii_dtostr(b2, sizeof(b2), (double)v));
+    g_skia.emitBound(d.target, "input", buf);
+    gtk_widget_queue_draw(g_skia.area_);
+    return;
+  }
+  // Scroll por arrastre (touch-style): el offset del gesto se resta —
+  // arrastrar hacia arriba baja el contenido (scrollY crece).
+  float incX = (float)ox - d.lx, incY = (float)oy - d.ly;
+  d.lx = (float)ox;
+  d.ly = (float)oy;
+  gint64 now = g_get_monotonic_time();
+  double dt = (now - d.lastT) / 1e6;
+  d.lastT = now;
+  if (dt > 0) {
+    // EMA de velocidad para el fling (px/s).
+    float ivx = -incX / (float)dt, ivy = -incY / (float)dt;
+    d.vx = d.vx * 0.5f + ivx * 0.5f;
+    d.vy = d.vy * 0.5f + ivy * 0.5f;
+  }
+  bool moved = g_skia.tree_.scrollBy(d.target, -incX, -incY);
+  if (getenv("ELUR_DEBUG"))
+    g_warning("[drag:skia] upd inc=%.0f,%.0f moved=%d maxY=%.0f", incX, incY,
+              moved, g_skia.tree_.maxScrollY(d.target));
+  if (moved) {
+    d.consumed = true;
+    g_skia.emitScrollState(d.target);
+    gtk_widget_queue_draw(g_skia.area_);
+  }
+}
+
+gboolean skiaFlingTick(GtkWidget *, GdkFrameClock *clock, gpointer) {
+  gint64 now = gdk_frame_clock_get_frame_time(clock);
+  double dt = (now - g_skia.flingT_) / 1e6;
+  g_skia.flingT_ = now;
+  if (dt <= 0 || dt > 0.1)
+    dt = 0.016;
+  // Fricción exponencial (~OverScroller/DecelerateInterpolator).
+  float k = (float)std::exp(-4.0 * dt);
+  g_skia.flingVx_ *= k;
+  g_skia.flingVy_ *= k;
+  if (std::fabs(g_skia.flingVx_) < 12 && std::fabs(g_skia.flingVy_) < 12) {
+    g_skia.flingNode_ = 0;
+    return G_SOURCE_REMOVE;
+  }
+  if (!g_skia.tree_.scrollBy(g_skia.flingNode_, g_skia.flingVx_ * (float)dt,
+                             g_skia.flingVy_ * (float)dt)) {
+    g_skia.flingNode_ = 0; // topó el límite — termina
+    return G_SOURCE_REMOVE;
+  }
+  g_skia.emitScrollState(g_skia.flingNode_);
+  gtk_widget_queue_draw(g_skia.area_);
+  return G_SOURCE_CONTINUE;
+}
+
+void skiaDragEnd(GtkGestureDrag *, double ox, double oy, gpointer) {
+  auto &d = g_skia.drag_;
+  if (d.mode == 2 && d.panStarted) {
+    char b[4][24];
+    std::string s = std::string("{\"phase\":\"end\",\"x\":") +
+                    g_ascii_dtostr(b[0], 24, d.ox0 + ox) +
+                    ",\"y\":" + g_ascii_dtostr(b[1], 24, d.oy0 + oy) +
+                    ",\"dx\":" + g_ascii_dtostr(b[2], 24, ox) +
+                    ",\"dy\":" + g_ascii_dtostr(b[3], 24, oy) + "}";
+    g_skia.emitBound(d.target, "pan", s);
+  } else if (d.mode == 1) {
+    // Fling si queda velocidad al soltar (umbral ~ OverScroller).
+    float v = std::hypot(d.vx, d.vy);
+    if (v > 120.f && d.target) {
+      g_skia.flingNode_ = d.target;
+      g_skia.flingVx_ = d.vx;
+      g_skia.flingVy_ = d.vy;
+      g_skia.flingT_ = g_get_monotonic_time();
+      gtk_widget_add_tick_callback(g_skia.area_, skiaFlingTick, nullptr,
+                                   nullptr);
+    }
+  }
+  d.mode = 0;
+  d.target = 0;
+}
+
+void skiaDragCancel(GtkGestureDrag *, GdkEventSequence *, gpointer) {
+  auto &d = g_skia.drag_;
+  if (d.mode == 2 && d.panStarted) {
+    // GTK emite cancel y luego end: cancel cierra el pan (end ignora).
+    char b[4][24];
+    std::string s = std::string("{\"phase\":\"end\",\"x\":") +
+                    g_ascii_dtostr(b[0], 24, d.ox0 + d.lx) +
+                    ",\"y\":" + g_ascii_dtostr(b[1], 24, d.oy0 + d.ly) +
+                    ",\"dx\":" + g_ascii_dtostr(b[2], 24, (double)d.lx) +
+                    ",\"dy\":" + g_ascii_dtostr(b[3], 24, (double)d.ly) + "}";
+    g_skia.emitBound(d.target, "pan", s);
+  }
+  d.mode = 0;
+  d.target = 0;
+}
+
+void skiaLongPressed(GtkGestureLongPress *g, double x, double y, gpointer) {
+  int id = g_skia.tree_.hitTest((float)x, (float)y, "longPress");
+  if (!id)
+    return;
+  g_skia.drag_.consumed = true; // el release posterior no es press
+  gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+  g_skia.emitBound(id, "longPress", xyJson(x, y));
+}
+
+gboolean skiaWheelScroll(GtkEventControllerScroll *c, double dx, double dy,
+                         gpointer) {
+  GdkEvent *ev =
+      gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(c));
+  if (!ev)
+    return FALSE;
+  double px = 0, py = 0;
+  gdk_event_get_position(ev, &px, &py);
+  int id = g_skia.tree_.scrollableAt((float)px, (float)py);
+  if (!id)
+    return FALSE;
+  // Unidad GdkScroll = detent de rueda ≈ 3 líneas del widget (GTK usa
+  // ~potencia de 2 del unit; 40px/detent = ~3×13px de línea GTK).
+  g_skia.stopFling();
+  if (g_skia.tree_.scrollBy(id, (float)dx * 40.f, (float)dy * 40.f)) {
+    g_skia.emitScrollState(id);
+    gtk_widget_queue_draw(g_skia.area_);
+  }
+  return TRUE;
 }
 
 } // namespace
 
-void SkiaApplicator::init(GtkWidget *surface, HostCallbacks cb) {
+void SkiaApplicator::init(GtkWidget *surface, const HostOptions &opts,
+                          HostCallbacks cb) {
   area_ = surface;
   cb_ = std::move(cb);
+  bundleDir_ = opts.bundleDir;
+  if (const char *d = getenv("ELUR_BUNDLE_DIR"))
+    bundleDir_ = d; // escape de depuración
   // fontconfig del proceso ya lleva las fuentes del bundle
   // (registerBundleFonts corrió en activate) — el scanner FreeType
   // debe usar el MISMO FcConfig, no uno nuevo: con nullptr Skia crea
@@ -118,11 +425,49 @@ void SkiaApplicator::init(GtkWidget *surface, HostCallbacks cb) {
   if (const char *s = getenv("ELUR_FONT_SCALE"))
     tree_.setFontScale(atof(s));
 
+  // Intrínsecos de switch/slider medidos de widgets GTK reales
+  // (unrealized — measure resuelve estilo sin realization). Paridad
+  // exacta con lo que el carril views informa, sin constantes.
+  {
+    GtkWidget *sw = gtk_switch_new();
+    GtkWidget *sl = gtk_scale_new(GTK_ORIENTATION_HORIZONTAL, nullptr);
+    int mn, nw, nh;
+    gtk_widget_measure(sw, GTK_ORIENTATION_HORIZONTAL, -1, &mn, &nw, nullptr,
+                       nullptr);
+    gtk_widget_measure(sw, GTK_ORIENTATION_VERTICAL, -1, &mn, &nh, nullptr,
+                       nullptr);
+    int lw, lh;
+    gtk_widget_measure(sl, GTK_ORIENTATION_HORIZONTAL, -1, &mn, &lw, nullptr,
+                       nullptr);
+    gtk_widget_measure(sl, GTK_ORIENTATION_VERTICAL, -1, &mn, &lh, nullptr,
+                       nullptr);
+    tree_.setIntrinsics((float)nw, (float)nh, (float)lw, (float)lh);
+    // Widgets toplevel = floating ref: sink antes del unref.
+    g_object_ref_sink(sw);
+    g_object_unref(sw);
+    g_object_ref_sink(sl);
+    g_object_unref(sl);
+  }
+
   gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area_), skiaDrawFunc, nullptr,
                                  nullptr);
   GtkGesture *g = gtk_gesture_click_new();
+  gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(g), 0);
   g_signal_connect(g, "released", G_CALLBACK(skiaPressReleased), nullptr);
   gtk_widget_add_controller(area_, GTK_EVENT_CONTROLLER(g));
+  GtkGesture *dg = gtk_gesture_drag_new();
+  g_signal_connect(dg, "drag-begin", G_CALLBACK(skiaDragBegin), nullptr);
+  g_signal_connect(dg, "drag-update", G_CALLBACK(skiaDragUpdate), nullptr);
+  g_signal_connect(dg, "drag-end", G_CALLBACK(skiaDragEnd), nullptr);
+  g_signal_connect(dg, "cancel", G_CALLBACK(skiaDragCancel), nullptr);
+  gtk_widget_add_controller(area_, GTK_EVENT_CONTROLLER(dg));
+  GtkGesture *lp = gtk_gesture_long_press_new();
+  g_signal_connect(lp, "pressed", G_CALLBACK(skiaLongPressed), nullptr);
+  gtk_widget_add_controller(area_, GTK_EVENT_CONTROLLER(lp));
+  GtkEventController *wh =
+      gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+  g_signal_connect(wh, "scroll", G_CALLBACK(skiaWheelScroll), nullptr);
+  gtk_widget_add_controller(area_, wh);
 
   yoga::init();
   yoga::setMeasureHook(
@@ -134,6 +479,62 @@ void SkiaApplicator::init(GtkWidget *surface, HostCallbacks cb) {
 }
 
 void SkiaApplicator::shutdown() { yoga::shutdown(); }
+
+void SkiaApplicator::stopFling() { flingNode_ = 0; }
+
+// image src local → GdkTexture (loaders GTK4: PNG/JPEG/WebP) →
+// píxeles RGBA-premul → SkImage raster. Remoto/data: queda al
+// pipeline ImageService (fase 2 — warn explícito, nunca silencio).
+void SkiaApplicator::loadImage(int id, const std::string &src) {
+  if (src.empty())
+    return;
+  if (src.rfind("http", 0) == 0 || src.rfind("data:", 0) == 0) {
+    warnOnce(unknownProps_, "prop", "src remoto/data (pipeline fase 2)");
+    return;
+  }
+  std::string path = src;
+  if (!g_path_is_absolute(path.c_str()) && !bundleDir_.empty())
+    path = bundleDir_ + "/" + src;
+  GFile *f = g_file_new_for_path(path.c_str());
+  GdkTexture *tex = gdk_texture_new_from_file(f, nullptr);
+  g_object_unref(f);
+  if (!tex) {
+    warnOnce(unknownProps_, "image", src);
+    return;
+  }
+  GdkTextureDownloader *dl = gdk_texture_downloader_new(tex);
+  gdk_texture_downloader_set_format(dl, GDK_MEMORY_R8G8B8A8_PREMULTIPLIED);
+  gsize stride = 0;
+  GBytes *bytes = gdk_texture_downloader_download_bytes(dl, &stride);
+  gdk_texture_downloader_free(dl);
+  int w = gdk_texture_get_width(tex), h = gdk_texture_get_height(tex);
+  g_object_unref(tex);
+  if (!bytes) {
+    warnOnce(unknownProps_, "image", "download falló: " + src);
+    return;
+  }
+  gsize len = 0;
+  const void *px = g_bytes_get_data(bytes, &len);
+  SkImageInfo info =
+      SkImageInfo::Make(w, h, kRGBA_8888_SkColorType, kPremul_SkAlphaType);
+  // El bitmap posee su buffer (allocPixels copia por filas — respeta
+  // el stride del downloader) — asImage comparte sin depender de
+  // SkImages.h ni de la vida del GBytes.
+  SkBitmap bmp;
+  bmp.allocPixels(info);
+  if (stride && (size_t)len >= (size_t)h * stride) {
+    for (int r = 0; r < h; r++)
+      memcpy((char *)bmp.getPixels() + r * bmp.rowBytes(),
+             (const char *)px + r * stride, (size_t)w * 4);
+  } else {
+    bmp.eraseColor(SK_ColorTRANSPARENT);
+  }
+  bmp.setImmutable();
+  g_bytes_unref(bytes);
+  tree_.setImage(id, bmp.asImage());
+  yoga::nodeSetText(id); // el natural de la imagen remide la hoja
+  relayout();
+}
 
 void SkiaApplicator::warnOnce(std::unordered_map<std::string, int> &m,
                               const char *kind, const std::string &what) {
@@ -197,10 +598,11 @@ void SkiaApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
       std::string type = jsGetStr(ctx, op, "type");
       tree_.createNode(id, type);
       yoga::nodeCreate(id, type);
-      // Tipos del vocabulario fuera del set pintado en fase 0.
+      // Tipos del vocabulario fuera del set pintado en fase 0-1.
       static const std::unordered_set<std::string> known = {
-          "view",   "column",      "row",   "text",   "button",    "image",
-          "scroll", "scroll-view", "shell", "screen", "text-input"};
+          "view",       "column", "row",         "text",  "button",
+          "image",      "scroll", "scroll-view", "shell", "screen",
+          "text-input", "switch", "slider"};
       if (!known.count(type))
         warnOnce(unknownTypes_, "tipo", type);
     } else if (name == "update-text") {
@@ -267,6 +669,11 @@ void SkiaApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
           }
           if (ks == "value")
             yoga::nodeSetText(id); // value programático remide la hoja
+          if (ks == "src") {
+            auto ni = tree_.nodes.find(id);
+            if (ni != tree_.nodes.end() && ni->second.type == "image")
+              loadImage(id, jsStr(ctx, val));
+          }
           JS_FreeValue(ctx, val);
           JS_FreeValue(ctx, key);
         }

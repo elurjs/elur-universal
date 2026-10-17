@@ -1,6 +1,6 @@
-# ADR-0193 — Renderer Skia opt-in en Linux (fase 0 de `skia-renderer-arbol`)
+# ADR-0193 — Renderer Skia opt-in en Linux (fases 0-1 de `skia-renderer-arbol`)
 
-Fecha: 2026-10-17 · Estado: aceptado
+Fecha: 2026-10-17 · Estado: aceptado (fase 0) · actualizado a fase 1: 2026-10-17
 
 ## Contexto
 
@@ -98,6 +98,38 @@ declarada, no un bug: la métrica fina llega con SkShaper en fase 1.
   `find` no localizaba el id corrompía `_M_finish` del vector
   (UB → SIGSEGV en el insert siguiente). Corregido con
   erase-if-present en `SkiaTree`.
+
+## Ampliación — fase 1 (input + scroll + controles, 2026-10-17)
+
+- **Scroll host-side**: `GtkGestureDrag` + `GtkEventControllerScroll`
+  (rueda) en el `GtkDrawingArea`. El árbol gana `scrollableAt`/
+  `scrollBy`/`setScroll`/`maxScrollX/Y` con clamp al extent de
+  contenido; el fling es un `gtk_widget_add_tick_callback` con
+  decaimiento exponencial — la física es una línea de código, no un
+  `OverScroller` (Linux no la exige; Android decidirá en su glue).
+- **Rivalidad de gestos** resuelta en `drag-begin`: bind `pan` >
+  slider con binding > scrollable ancestro > nada. `longPress` por
+  `GtkGestureLongPress`. Los payloads son **byte-idénticos** al
+  carril views (`{y,vh,node}` scroll, `xyJson` longPress, pan con
+  `phase/start|move|end`).
+- **Fix de paridad real**: el walk del hit-test emitía en orden de
+  captura (raíz→hoja) pero los bindings de gesto se resuelven
+  *bubble* (hoja→raíz) como GTK — un pressable anidado ya no cede el
+  gesto al ancestro.
+- **Controles**: `switch`/`slider` pintados con la paleta GNOME del
+  carril views (accent `#3584e4`) e interactivos (toggle/drag); sus
+  intrínsecos se **miden de los widgets GTK reales** al inicio
+  (`GtkSwitch`/`GtkScale` offscreen → `setIntrinsics`) — cero
+  dimensiones adivinadas. `progress` no existe como tipo (error del
+  checklist original).
+- **`image`**: la lib carece de decodificadores (`SkPngDecoder` sin
+  enlazar — externals libpng/zlib no sincronizados). Se decodifica
+  con los loaders GTK4 (`gdk_texture_new_from_file` → RGBA premul →
+  `SkBitmap::asImage`), `objectFit` cover/contain/fill; `src`
+  remoto/data queda warn explícito hasta el pipeline ImageService.
+- Verificación: scroll + controles + fling con driver standalone del
+  `SkiaTree` (máximo/exactitud de pintura por píxel), drag real bajo
+  XTest en Mareas (`moved=1`, extent=1380), TCK 42/42 sin cambios.
 
 ## Consecuencias
 

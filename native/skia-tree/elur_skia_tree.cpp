@@ -162,7 +162,8 @@ void SkiaTree::updateText(int id, const std::string &value) {
 // erase(end()) es UB (corrompe _M_finish en libstdc++ ≥13).
 static void eraseId(std::vector<int> &v, int id) {
   auto it = std::find(v.begin(), v.end(), id);
-  if (it != v.end()) v.erase(it);
+  if (it != v.end())
+    v.erase(it);
 }
 
 static bool isTransformKey(const std::string &k) {
@@ -275,6 +276,12 @@ void SkiaTree::setProp(int id, const std::string &key,
     it->second.props.erase(key);
   else
     it->second.props[key] = flat;
+  // scrollTop/scrollLeft programáticos — paridad adjustment del host
+  // views (suppressSignal: el setter no re-emite `scroll`).
+  if (key == "scrollTop" && !flat.empty())
+    setScroll(id, it->second.scrollX, strtof(flat.c_str(), nullptr));
+  else if (key == "scrollLeft" && !flat.empty())
+    setScroll(id, strtof(flat.c_str(), nullptr), it->second.scrollY);
 }
 
 void SkiaTree::insertChild(int parentId, int childId, int index) {
@@ -538,6 +545,27 @@ void SkiaTree::measure(int id, float w, int wMode, float h, int hMode,
     oh = (hMode == 1) ? h : 0;
     return;
   }
+  // Controles sin texto: intrínsecos del host real (setIntrinsics) +
+  // padding — la caja la manda el layout si viene fija.
+  if (n.type == "switch") {
+    ow = (wMode == 1) ? w : swW_ + n.padL + n.padR;
+    oh = (hMode == 1) ? h : swH_ + n.padT + n.padB;
+    return;
+  }
+  if (n.type == "slider") {
+    ow = (wMode == 1) ? w : slW_ + n.padL + n.padR;
+    oh = (hMode == 1) ? h : slH_ + n.padT + n.padB;
+    return;
+  }
+  if (n.type == "image") {
+    // Natural de la imagen si ya se decodificó (paridad GtkPicture);
+    // sin imagen la caja la da el layout/estilo.
+    float iw = n.image ? (float)n.image->width() : 0;
+    float ih = n.image ? (float)n.image->height() : 0;
+    ow = (wMode == 1) ? w : (iw ? iw : 0) + n.padL + n.padR;
+    oh = (hMode == 1) ? h : (ih ? ih : 0) + n.padT + n.padB;
+    return;
+  }
   std::string txt = n.type == "button" ? n.absorbedText : n.text;
   if (n.type == "text-input") {
     if (txt.empty())
@@ -664,6 +692,11 @@ void SkiaTree::paintNode(SkCanvas &c, SkiaNode &n, float absX, float absY,
       (n.type == "text" || n.type == "button" || n.type == "text-input"))
     paintTextBlock(c, n, txt, x, y, w, h, alpha);
 
+  if (n.type == "switch" || n.type == "slider")
+    paintControl(c, n, x, y, alpha);
+  if (n.type == "image" && n.image)
+    paintImage(c, n, x, y, alpha);
+
   bool clip = n.overflowClip || n.type == "scroll" || n.type == "scroll-view";
   if (clip) {
     if (brd > 0)
@@ -776,14 +809,100 @@ void SkiaTree::paintTextBlock(SkCanvas &c, SkiaNode &n, const std::string &txt,
   }
 }
 
+// Controles — paridad visual GTK4 simplificada (fase 1): switch =
+// track redondeado + knob; slider = track + fill + knob. El gesto lo
+// resuelve el glue (toggle / setAt), los valores viven en props
+// (checked / progress / min / max) — mismas claves del aplicador
+// views, sin op nueva.
+void SkiaTree::paintControl(SkCanvas &c, SkiaNode &n, float x, float y,
+                            double alpha) {
+  float w = n.rw, h = n.rh;
+  SkPaint p;
+  p.setAntiAlias(true);
+  SkColor accent = SkColorSetRGB(0x35, 0x84, 0xe4); // accent GNOME
+  if (n.type == "switch") {
+    bool on = false;
+    if (auto it = n.props.find("checked"); it != n.props.end())
+      on = it->second == "true" || it->second == "1";
+    float r = h / 2;
+    p.setColor(SkColorSetA(on ? accent : SkColorSetRGB(0x77, 0x76, 0x7b),
+                           (unsigned)(255 * alpha)));
+    c.drawRRect(SkRRect::MakeRectXY(SkRect::MakeXYWH(x, y, w, h), r, r), p);
+    float kr = std::max(1.f, r - 2.f);
+    float kx = on ? x + w - r : x + r;
+    p.setColor(SkColorSetA(SK_ColorWHITE, (unsigned)(255 * alpha)));
+    c.drawCircle(kx, y + r, kr, p);
+    return;
+  }
+  // slider: track 4px centrado; fill [0..t] accent; knob blanco.
+  float lo = 0, hi = 100, v = 0;
+  if (auto it = n.props.find("min"); it != n.props.end())
+    lo = strtof(it->second.c_str(), nullptr);
+  if (auto it = n.props.find("max"); it != n.props.end())
+    hi = strtof(it->second.c_str(), nullptr);
+  if (auto it = n.props.find("progress"); it != n.props.end())
+    v = strtof(it->second.c_str(), nullptr);
+  if (hi <= lo)
+    hi = lo + 1;
+  float t = std::clamp((v - lo) / (hi - lo), 0.f, 1.f);
+  float cy = y + h / 2;
+  float th = std::min(4.f, h / 3);
+  p.setColor(
+      SkColorSetA(SkColorSetRGB(0x9a, 0x99, 0x96), (unsigned)(255 * alpha)));
+  c.drawRRect(SkRRect::MakeRectXY(SkRect::MakeXYWH(x, cy - th / 2, w, th),
+                                  th / 2, th / 2),
+              p);
+  p.setColor(SkColorSetA(accent, (unsigned)(255 * alpha)));
+  c.drawRRect(SkRRect::MakeRectXY(SkRect::MakeXYWH(x, cy - th / 2, t * w, th),
+                                  th / 2, th / 2),
+              p);
+  float kr = std::min(h / 2 - 1, 10.f);
+  p.setColor(SkColorSetA(SK_ColorWHITE, (unsigned)(255 * alpha)));
+  c.drawCircle(x + t * w, cy, std::max(2.f, kr), p);
+}
+
+void SkiaTree::paintImage(SkCanvas &c, SkiaNode &n, float x, float y,
+                          double alpha) {
+  if (!n.image)
+    return;
+  float w = n.rw - n.padL - n.padR, h = n.rh - n.padT - n.padB;
+  if (w <= 0 || h <= 0)
+    return;
+  x += n.padL;
+  y += n.padT;
+  float iw = (float)n.image->width(), ih = (float)n.image->height();
+  std::string fit = "cover"; // content-fit default del host views
+  if (auto it = n.visual.find("objectFit"); it != n.visual.end())
+    fit = it->second;
+  SkRect dst = SkRect::MakeXYWH(x, y, w, h), src = SkRect::MakeIWH(iw, ih);
+  if (fit == "contain" || fit == "cover") {
+    float s =
+        fit == "contain" ? std::min(w / iw, h / ih) : std::max(w / iw, h / ih);
+    float dw = iw * s, dh = ih * s;
+    dst = SkRect::MakeXYWH(x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    if (fit == "cover") {
+      // Recorta el exceso del box — paridad CONTENT_FIT_COVER.
+      c.save();
+      c.clipRect(SkRect::MakeXYWH(x, y, w, h), true);
+      c.drawImageRect(n.image.get(), src, dst, SkSamplingOptions(), nullptr,
+                      SkCanvas::kFast_SrcRectConstraint);
+      c.restore();
+      return;
+    }
+  }
+  SkPaint p;
+  p.setAlphaf((float)alpha);
+  c.drawImageRect(n.image.get(), src, dst, SkSamplingOptions(), &p,
+                  SkCanvas::kFast_SrcRectConstraint);
+}
+
 // ── Hit-test ─────────────────────────────────────────────────────
 
-int SkiaTree::hitTest(float x, float y, const std::string &event) {
-  // DFS top-down (hijos en z inverso); `path` acumula la cadena de
-  // contención raíz→hoja. El bind lo busca la burbuja: primero la hoja
-  // y subiendo por ancestros — paridad con la propagación de eventos
-  // GTK (la gesture del ancestro captura si el hijo no tiene handler).
-  std::vector<int> path;
+// El walk compartido: devuelve la cadena raíz→hoja invertida (path
+// [hoja…raíz]) del punto, igual que hitTest pero sin filtro de evento.
+static bool walkHit(std::unordered_map<int, SkiaNode> &nodes,
+                    const std::vector<int> &roots, float x, float y,
+                    std::vector<int> &path) {
   std::function<bool(int, float, float)> walk = [&](int id, float ox,
                                                     float oy) {
     auto it = nodes.find(id);
@@ -794,7 +913,6 @@ int SkiaTree::hitTest(float x, float y, const std::string &event) {
       return false;
     float ax = ox + n.rx, ay = oy + n.ry;
     bool inside = x >= ax && y >= ay && x < ax + n.rw && y < ay + n.rh;
-    // overflowClip: fuera de la caja el sub-árbol entero queda fuera.
     if (n.overflowClip && !inside)
       return false;
     if (inside) {
@@ -806,7 +924,6 @@ int SkiaTree::hitTest(float x, float y, const std::string &event) {
       path.push_back(id);
       return true;
     }
-    // Sin clip el punto puede caer en un hijo que sobresale de la caja.
     for (auto ri = n.children.rbegin(); ri != n.children.rend(); ++ri)
       if (walk(*ri, ax - n.scrollX, ay - n.scrollY)) {
         path.push_back(id);
@@ -816,13 +933,182 @@ int SkiaTree::hitTest(float x, float y, const std::string &event) {
   };
   for (auto ri = roots.rbegin(); ri != roots.rend(); ++ri)
     if (walk(*ri, 0, 0))
-      break;
-  for (auto pi = path.rbegin(); pi != path.rend(); ++pi) {
-    auto it = nodes.find(*pi);
+      return true;
+  return false;
+}
+
+int SkiaTree::hitTest(float x, float y, const std::string &event) {
+  // DFS top-down (hijos en z inverso) vía walkHit; `path` = cadena
+  // [hoja…raíz]. El bind lo busca la burbuja desde lo más profundo —
+  // paridad con la propagación BUBBLE de GtkGesture (la gesture del
+  // ancestro captura solo si el hijo no tiene handler).
+  std::vector<int> path;
+  if (!walkHit(nodes, roots, x, y, path))
+    return 0;
+  for (int pi : path) {
+    auto it = nodes.find(pi);
     if (it != nodes.end() && it->second.events.count(event))
-      return *pi;
+      return pi;
   }
   return 0;
+}
+
+int SkiaTree::nodeAt(float x, float y) {
+  std::vector<int> path;
+  if (!walkHit(nodes, roots, x, y, path))
+    return 0;
+  return path.front(); // [hoja…raíz]
+}
+
+bool SkiaTree::pointInNode(int id, float x, float y, float &lx,
+                           float &ly) const {
+  // Posición absoluta del nodo = suma de rects de su cadena menos el
+  // scroll de cada ancestro scrollable.
+  float ax = 0, ay = 0;
+  if (!absPos(id, ax, ay))
+    return false;
+  lx = x - ax;
+  ly = y - ay;
+  return true;
+}
+
+int SkiaTree::scrollableAt(float x, float y) {
+  std::vector<int> path;
+  if (!walkHit(nodes, roots, x, y, path))
+    return 0;
+  for (int id : path) {
+    auto it = nodes.find(id);
+    if (it != nodes.end() &&
+        (it->second.type == "scroll" || it->second.type == "scroll-view"))
+      return id;
+  }
+  return 0;
+}
+
+bool SkiaTree::absPos(int id, float &ax, float &ay) const {
+  // Cadena raíz→id por parent — rects padre-relativos + scroll de cada
+  // ancestro (el scroll propio NO mueve la caja del nodo, sí a hijos).
+  ax = ay = 0;
+  std::vector<int> chain;
+  int cur = id;
+  while (cur) {
+    auto it = nodes.find(cur);
+    if (it == nodes.end())
+      return false;
+    chain.push_back(cur);
+    cur = it->second.parent;
+  }
+  for (auto ri = chain.rbegin(); ri != chain.rend(); ++ri) {
+    const SkiaNode &n = nodes.at(*ri);
+    ax += n.rx;
+    ay += n.ry;
+    if (n.parent) {
+      auto p = nodes.find(n.parent);
+      if (p != nodes.end() &&
+          (p->second.type == "scroll" || p->second.type == "scroll-view")) {
+        ax -= p->second.scrollX;
+        ay -= p->second.scrollY;
+      }
+    }
+  }
+  return nodes.at(id).hasRect;
+}
+
+void SkiaTree::extentWalk(const SkiaNode &n, float ox, float oy, bool vertical,
+                          float &ext) const {
+  for (int cid : n.children) {
+    auto ci = nodes.find(cid);
+    if (ci == nodes.end() || ci->second.displayNone || ci->second.absorbedBy)
+      continue;
+    const SkiaNode &c = ci->second;
+    float ax = ox + c.rx, ay = oy + c.ry;
+    ext = std::max(ext, vertical ? ay + c.rh : ax + c.rw);
+    // Scroll anidado aporta su caja, no su contenido (scrollea dentro).
+    if (c.type != "scroll" && c.type != "scroll-view")
+      extentWalk(c, ax, ay, vertical, ext);
+  }
+}
+
+float SkiaTree::contentExtent(int id, bool vertical) const {
+  // Mayor borde de descendientes en el espacio del nodo (offsets
+  // padre-relativos acumulados).
+  auto it = nodes.find(id);
+  if (it == nodes.end())
+    return 0;
+  float ext = 0;
+  extentWalk(it->second, 0, 0, vertical, ext);
+  return ext;
+}
+
+float SkiaTree::maxScrollY(int id) const {
+  auto it = nodes.find(id);
+  if (it == nodes.end())
+    return 0;
+  return std::max(0.f, contentExtent(id, true) - it->second.rh);
+}
+
+float SkiaTree::maxScrollX(int id) const {
+  auto it = nodes.find(id);
+  if (it == nodes.end())
+    return 0;
+  return std::max(0.f, contentExtent(id, false) - it->second.rw);
+}
+
+void SkiaTree::setScroll(int id, float x, float y) {
+  auto it = nodes.find(id);
+  if (it == nodes.end())
+    return;
+  SkiaNode &n = it->second;
+  n.scrollX = std::clamp(x, 0.f, maxScrollX(id));
+  n.scrollY = std::clamp(y, 0.f, maxScrollY(id));
+}
+
+bool SkiaTree::scrollBy(int id, float dx, float dy) {
+  auto it = nodes.find(id);
+  if (it == nodes.end())
+    return false;
+  SkiaNode &n = it->second;
+  float nx = std::clamp(n.scrollX + dx, 0.f, maxScrollX(id));
+  float ny = std::clamp(n.scrollY + dy, 0.f, maxScrollY(id));
+  bool moved = nx != n.scrollX || ny != n.scrollY;
+  n.scrollX = nx;
+  n.scrollY = ny;
+  return moved;
+}
+
+void SkiaTree::setImage(int id, sk_sp<SkImage> img) {
+  auto it = nodes.find(id);
+  if (it != nodes.end())
+    it->second.image = std::move(img);
+}
+
+bool SkiaTree::switchToggle(int id) {
+  auto it = nodes.find(id);
+  if (it == nodes.end() || it->second.type != "switch")
+    return false;
+  bool on = it->second.props["checked"] == "true";
+  it->second.props["checked"] = on ? "false" : "true";
+  return !on;
+}
+
+float SkiaTree::sliderSetAt(int id, float localX) {
+  auto it = nodes.find(id);
+  if (it == nodes.end() || it->second.type != "slider")
+    return 0;
+  SkiaNode &n = it->second;
+  float lo = 0, hi = 100;
+  if (auto p = n.props.find("min"); p != n.props.end())
+    lo = strtof(p->second.c_str(), nullptr);
+  if (auto p = n.props.find("max"); p != n.props.end())
+    hi = strtof(p->second.c_str(), nullptr);
+  if (hi <= lo)
+    hi = lo + 1;
+  float t = n.rw > 0 ? std::clamp(localX / n.rw, 0.f, 1.f) : 0.f;
+  float v = lo + t * (hi - lo);
+  char b[40];
+  snprintf(b, sizeof(b), "%.10g", (double)v);
+  n.props["progress"] = b;
+  return v;
 }
 
 } // namespace elur::skia

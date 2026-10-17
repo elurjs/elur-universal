@@ -16,12 +16,17 @@
 
 namespace elur {
 
+struct HostOptions;
+
 class HostRenderer {
 public:
   virtual ~HostRenderer() = default;
   // `surface` = widget raíz de la ventana: GtkFixed (views) o
   // GtkDrawingArea (skia) — lo crea main.cpp según la elección.
-  virtual void init(GtkWidget *surface, HostCallbacks cb) = 0;
+  // `opts` expone bundleDir & cía al aplicador (el carril Skia resuelve
+  // assets de imagen contra bundleDir; views lo ignora por ahora).
+  virtual void init(GtkWidget *surface, const HostOptions &opts,
+                    HostCallbacks cb) = 0;
   virtual void shutdown() = 0;
   virtual void applyFrame(JSContext *ctx, JSValueConst v) = 0;
   virtual void setViewport(int w, int h) = 0;

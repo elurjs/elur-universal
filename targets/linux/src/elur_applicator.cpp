@@ -3918,7 +3918,8 @@ void Applicator::imageLoad(AppNode &n, const std::string &src) {
                                    onImgFetched, ctx);
 }
 
-void Applicator::init(GtkWidget *rootFixed, HostCallbacks cb) {
+void Applicator::init(GtkWidget *rootFixed, const HostOptions &,
+                      HostCallbacks cb) {
   rootFixed_ = rootFixed;
   cb_ = std::move(cb);
   initFontScale();

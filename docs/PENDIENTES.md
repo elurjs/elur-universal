@@ -272,15 +272,18 @@ reporte nuevo:
   `docs/propuestas/skia-renderer-arbol.md` (arquitectura
   `native/skia-tree` C++ compartido sobre el mismo DL ABI, subsistemas
   uno a uno, mapeo contra el gate, fases 0–4 con criterios medibles).
-  **Fase 0 implementada en Linux (ADR-0193)**: `SkiaTree` +
+  **Fases 0-1 implementadas en Linux (ADR-0193)**: `SkiaTree` +
   `SkiaApplicator` + `GtkDrawingArea` raster, `--renderer skia`/
   `ELUR_RENDERER` con cap por presencia de `skia-libs/libskia.a`
   (warn+fallback a views — el default Platform Views intacto),
-  `--shot` compartido. TCK 42/42 bajo skia; Mareas pinta pixel-parity
-  visual salvo wrap de titular por ausencia de SkShaper (fase 1).
-  Siguiente: fases 1–3 del documento (controles, AT-SPI virtual por
-  la vía del muxer GAction, GPU/SkShaper) y carril Android para la
-  medida del gate.
+  `--shot` compartido. Fase 1: scroll gestual host-side (drag+fling+
+  rueda con clamp al extent), longPress/pan por hit-test con umbral
+  del SO, `switch`/`slider` pintados e interactivos, `image` local
+  vía loaders GTK4, `scrollTop`/`scrollLeft` programáticos.
+  TCK 42/42 bajo skia; Mareas pinta pixel-parity visual salvo wrap
+  de titular por ausencia de SkShaper (fase 3). Siguiente: fases 2–4
+  (AT-SPI virtual por la vía del muxer GAction, foco+IME, SkShaper,
+  GPU) y carril Android para la medida del gate.
 - [x] PoC Taffy (ADR-0124) — evaluación externa completada (taffy
   0.14.0, harness Rust en tests/layout/taffy-poc): paridad con
   GridDelegate verificada; gap real = fr units, spans, tracks mixtos,

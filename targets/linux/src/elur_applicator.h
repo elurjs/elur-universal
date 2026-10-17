@@ -146,7 +146,8 @@ struct AppNode {
 
 class Applicator : public HostRenderer {
 public:
-  void init(GtkWidget *rootFixed, HostCallbacks cb) override;
+  void init(GtkWidget *rootFixed, const HostOptions &opts,
+            HostCallbacks cb) override;
   void shutdown() override;
 
   // Aplica un frame: `v` es el JSValue parseado {frame,ops} (flush JSON).
