@@ -35,6 +35,18 @@ object ElurMetrics {
     const val COMMIT_RING = 128
     const val REPORT_EVERY = 600
     private const val LOGCAT_MAX = 3600
+    private const val ERROR_RING = 32
+
+    /**
+     * ADR-0191 — evento de error de producción, acotado y sin PII: `kind` del vocabulario cerrado
+     * (session-overflow, session-close, unhandled-rejection, js-stall, prev-exit, engine-init),
+     * `detail` JSON con contadores/ids solamente (nunca payloads de app).
+     */
+    class ErrorRec(val t: Long, val kind: String, val detail: String) {
+        fun toJson(): JSONObject = JSONObject().put("t", t).put("kind", kind).put("detail", detail)
+    }
+
+    private val errors = ArrayDeque<ErrorRec>()
 
     /**
      * Un commit aplicado en el hilo main. `applyEndMs` es uptime (mismo reloj que
@@ -94,6 +106,10 @@ object ElurMetrics {
     var staleCommits = 0L
         private set
 
+    /** Errores reportados en la sesión (ring en `errors`; total aquí). */
+    var errorsTotal = 0L
+        private set
+
     /** Provenance del build/medición — lo fija MainActivity al boot. */
     @JvmField var engine: String = ""
     @JvmField var buildFp: String = ""
@@ -131,6 +147,8 @@ object ElurMetrics {
         remeasureRequests = 0
         remeasuredLeaves = 0
         staleCommits = 0
+        errors.clear()
+        errorsTotal = 0
     }
 
     /**
@@ -195,6 +213,20 @@ object ElurMetrics {
         staleCommits++
     }
 
+    /**
+     * ADR-0191 — error de producción estructurado. Llamadores: bridge JNI
+     * (ElurRenderer.reportError), watchdog de JsThread (js-stall), ApplicationExitInfo del proceso
+     * previo (prev-exit), fallo de init del engine (engine-init). Ring acotado — un burst de
+     * rechazos no desplaza el resto del estado.
+     */
+    @Synchronized
+    fun recordError(kind: String, detail: String) {
+        errors.addLast(ErrorRec(System.currentTimeMillis(), kind, detail))
+        while (errors.size > ERROR_RING) errors.removeFirst()
+        errorsTotal++
+        onReport?.invoke("[metrics-host] error kind=$kind $detail")
+    }
+
     /** Resumen de una línea para el push cadenciado (sin heaps — eso va en dump). */
     @Synchronized
     fun summaryLine(): String =
@@ -213,6 +245,8 @@ object ElurMetrics {
     fun dump(): String {
         val recent = JSONArray()
         for (c in commits) recent.put(c.toJson())
+        val errs = JSONArray()
+        for (e in errors) errs.put(e.toJson())
         return JSONObject()
                 .put("gen", sessionGen)
                 .put("engine", engine)
@@ -245,6 +279,7 @@ object ElurMetrics {
                                 .put("maxDepth", JsThread.queueDepthMax)
                 )
                 .put("mem", memJson())
+                .put("errors", JSONObject().put("n", errorsTotal).put("recent", errs))
                 .put("recentCommits", recent)
                 .toString()
     }

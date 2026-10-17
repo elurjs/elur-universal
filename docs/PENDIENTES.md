@@ -832,16 +832,35 @@ sigue abierto:
   NY nov-2006 en estándar, Madrid 1940). `ZONE_RULES_VERSION` bump a 2.
   `bun run gen:zones` regenera; `--check` detecta drift.
 - [~] **Huecos de producción a documentar/cubrir**: ~~matriz de API
-  Android soportada en el documento~~ RESUELTO (2026-10-07) — tabla
-  `docgen` en §15.3 generada de `build.gradle.kts` (compileSdk 36 /
-  minSdk 24 / targetSdk 36) con guards detectados en el código
-  (API 23+ breakStrategy, API 29+ PrecomputedText). Queda: source
-  maps/símbolos para stacks sobre HBC +
-  debugger JS; reporte de crashes/ANR/errores de bridge en producción
-  (`overflowFailed`, sesión → `closing`); dispositivo de gama baja en
-  la matriz de pruebas (charoite es gama media-alta); arranque en frío
-  ~960 ms con solo ~12 ms de init JS — el costo está fuera del motor:
-  traza de Perfetto + Baseline Profile antes de optimizar más JS.
+  Android soportada~~ RESUELTO (2026-10-07, tabla docgen §15.3);
+  ~~source maps/símbolos para stacks sobre HBC~~ RESUELTO
+  (2026-10-17, ADR-0192 — `.es5.js.map` + `.hbc.map` por bundle,
+  `qjsc -s` conserva líneas, `cli/symbolicate.mjs` resuelve la
+  cadena hbc→es5→fuente; debugger JS queda como spike honesto —
+  CDP/DAP real exige protocolo sobre el bridge, no solo símbolos);
+  ~~reporte de crashes/ANR/errores de bridge~~ RESUELTO (2026-10-17,
+  ADR-0191 — `ElurBridge.reportError` cap en ambos bridges JNI +
+  Linux, ring `ElurMetrics.errors`, watchdog `js-stall`, `prev-exit`
+  por ApplicationExitInfo; verificado E2E en Linux, carril Android
+  on-device pendiente de hardware);
+  ~~dispositivo gama baja~~ RESUELTO (2026-10-17,
+  `android-parity-lowend.yml` — carril manual workflow_dispatch,
+  pixel_3a API 30 / 2 cores / 2 GB; receta local equivalente en el
+  propio workflow);
+  ~~arranque en frío sin fases~~ PARCIAL (2026-10-17, ADR-0191
+  §arranque — stamps `[boot]` de proceso→first-content en logcat;
+  falta la medida real sobre dispositivo + traza Perfetto +
+  Baseline Profile: receta abajo).
+  Receta cold-start (cuando haya dispositivo):
+  `adb shell am force-stop <pkg>` → arranque →
+  `adb logcat -s ElurBridge | grep '\[boot\]'` da la descomposición
+  por fase; para scheduling/I/O/binder:
+  `adb shell perfetto -o /data/misc/perfetto-traces/trace.pftrace -t 10s \
+    sched freq idle am rs` durante el arranque;
+  Baseline Profile = módulo `baselineprofile` de Gradle
+  (Macrobenchmark) sobre `MainActivity` cold start — `ProfileVerifier`
+  ya reporta `profileInstallResultCode` en dev (línea
+  `baseline-profile compile=…` en logcat).
 - [x] **Vocabulario semántico para formularios reales** → ADR-0152
   (2026-10-07): `SEMANTICS_VERSION` 2→3 con `expanded`, `invalid`,
   `required`, rango `valueMin/valueMax/valueNow`/`valueText`, acciones
@@ -1177,6 +1196,12 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   helpers por bundle, exposes `globalThis.*` intactos. qjs no lo veía
   (los `.js` modernos sí llevan IIFE desde gen-bundle) — el bug solo
   existía en el path ES5→HBC.
+- [ ] **Vocabulario normativo RFC 2119/8174 en la spec** — propuesta en
+  `docs/propuestas/palabras-clave-normativas.md`: cada exigencia del
+  documento lleva MUST/SHOULD/MAY + ID (`I.4-R4`) para que spec y TCK
+  se citen mutuamente (MUST = test que falla, SHOULD = advertencia
+  registrada, MAY = no se prueba). Barrido acotado: Apéndice I
+  (`hostAbi.ts`) y §J.6 primero; no reescribir las 132 páginas.
 
 ## 13. Endurecimiento SDUI post-ADR-0185 (revisión 2026-10-15)
 

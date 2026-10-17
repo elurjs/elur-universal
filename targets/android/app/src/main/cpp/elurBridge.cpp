@@ -102,6 +102,47 @@ static void log_js_exception(JSContext *ctx, JSValueConst val,
   JS_FreeValue(ctx, val);
 }
 
+// Escapa lo mínimo para meter un string arbitrario en un JSON
+// {"m":"…"} — el detalle se trunca en el receptor (ElurMetrics 512).
+static std::string json_escape_min(const char *s) {
+  std::string out;
+  if (!s)
+    return out;
+  for (const char *p = s; *p && out.size() < 500; ++p) {
+    char c = *p;
+    if (c == '"' || c == '\\')
+      out += '\\', out += c;
+    else if (c == '\n' || c == '\r' || c == '\t')
+      out += ' ';
+    else
+      out += c;
+  }
+  return out;
+}
+
+// reportError al host — best-effort: nunca lanza ni aborta el tracker.
+static void report_error_to_host(const char *kind, const std::string &detail) {
+  if (!g_renderer || !g_jvm)
+    return;
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "reportError",
+                                   "(Ljava/lang/String;Ljava/lang/String;)V");
+  if (mid) {
+    jstring jk = env->NewStringUTF(kind);
+    jstring jj = env->NewStringUTF(detail.c_str());
+    env->CallVoidMethod(g_renderer, mid, jk, jj);
+    env->DeleteLocalRef(jk);
+    env->DeleteLocalRef(jj);
+    if (env->ExceptionCheck())
+      env->ExceptionClear();
+  }
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+}
+
 // U13: promise rechazada sin handler (void main(), fire-and-forget). Sin
 // tracker QuickJS la descarta muda — la sesión queda viva pero parada y
 // el fallo es invisible. is_handled=1 es el re-disparo cuando un handler
@@ -113,6 +154,9 @@ static void promise_rejection_tracker(JSContext *ctx, JSValueConst promise,
     return;
   const char *err = JS_ToCString(ctx, reason);
   LOGE("unhandled rejection: %s", err ? err : "unknown");
+  // ADR-0191: el mismo rechazo entra al canal estructurado del host.
+  report_error_to_host("unhandled-rejection",
+                       "{\"m\":\"" + json_escape_min(err) + "\"}");
   JS_FreeCString(ctx, err);
   if (JS_IsObject(reason)) {
     JSValue stack = JS_GetPropertyStr(ctx, reason, "stack");
@@ -606,6 +650,38 @@ static JSValue js_elur_cancel_command(JSContext *ctx, JSValueConst this_val,
   return JS_UNDEFINED;
 }
 
+// ElurBridge.reportError(kind, json) — ADR-0191: canal acotado de
+// errores de producción → ring de ElurMetrics + logcat.
+static JSValue js_elur_report_error(JSContext *ctx, JSValueConst this_val,
+                                    int argc, JSValueConst *argv) {
+  if (argc < 2 || !g_renderer || !g_jvm)
+    return JS_UNDEFINED;
+  const char *kind = JS_ToCString(ctx, argv[0]);
+  const char *json = JS_ToCString(ctx, argv[1]);
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "reportError",
+                                   "(Ljava/lang/String;Ljava/lang/String;)V");
+  if (mid && kind && json) {
+    jstring jk = env->NewStringUTF(kind);
+    jstring jj = env->NewStringUTF(json);
+    env->CallVoidMethod(g_renderer, mid, jk, jj);
+    env->DeleteLocalRef(jk);
+    env->DeleteLocalRef(jj);
+    if (env->ExceptionCheck())
+      env->ExceptionClear();
+  }
+  env->DeleteLocalRef(cls);
+  if (kind)
+    JS_FreeCString(ctx, kind);
+  if (json)
+    JS_FreeCString(ctx, json);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return JS_UNDEFINED;
+}
+
 // Teardown del runtime vivo. Llamado por nativeDestroy y defensivamente por
 // nativeInit: dos MainActivity pueden coexistir (una segunda task deja la
 // activity vieja viva sin onDestroy) y comparten estos globals del .so —
@@ -714,6 +790,9 @@ static bool setup_runtime(JNIEnv *env, jobject renderer) {
   JS_SetPropertyStr(
       g_ctx, elurBridge, "cancelCommand",
       JS_NewCFunction(g_ctx, js_elur_cancel_command, "cancelCommand", 1));
+  JS_SetPropertyStr(
+      g_ctx, elurBridge, "reportError",
+      JS_NewCFunction(g_ctx, js_elur_report_error, "reportError", 2));
   // ADR-0054: cap "native-list" declarada por el host (Kotlin decide).
   JS_SetPropertyStr(
       g_ctx, elurBridge, "supportsNativeList",

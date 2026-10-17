@@ -42,8 +42,17 @@ if (hbcVersion !== EXPECTED_HBC) {
 function compile(jsPath) {
     const hbcPath = jsPath.replace(/\.js$/, ".hbc");
     const jsSize = statSync(jsPath).size;
-    execFileSync(HERMESC, ["-emit-binary", "-O", "-out", hbcPath, jsPath], {
-        encoding: "utf8", stdio: ["pipe", "pipe", "pipe"],
+    // ADR-0192 — -output-source-map emite <out>.map: posiciones de debug
+    // que el HBC reporta en stacks → posiciones del .es5.js de entrada
+    // (los sources del map son el es5 — verificado: -source-map existe
+    // pero no compone con el map del paso es5). El segundo salto
+    // es5→source original lo hace cli/symbolicate.mjs por el
+    // <es5>.js.map — cadena de dos saltos.
+    // cwd + basename: el path del input se graba en el HBC como
+    // sourceURL — un path absoluto del builder acabaría en los stacks
+    // de producción y en los artefactos publicados.
+    execFileSync(HERMESC, ["-emit-binary", "-O", "-output-source-map", "-out", hbcPath, basename(jsPath)], {
+        encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], cwd: dirname(jsPath),
     });
     const hbcSize = statSync(hbcPath).size;
     console.log(`[gen-hbc] OK ${basename(jsPath)} → ${basename(hbcPath)} (${jsSize} → ${hbcSize} B, ${(hbcSize / jsSize * 100).toFixed(1)}%)`);

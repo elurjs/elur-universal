@@ -98,6 +98,15 @@ interface NativeBridge {
     /** Petición de cancelación cooperativa (el host puede ignorarla). */
     cancelCommand?(callId: number): void;
     /**
+     * ADR-0191: canal de errores de producción JS→host. `kind` del
+     * vocabulario cerrado ("session-overflow" | "session-close" |
+     * "unhandled-rejection" | "js-stall" | "prev-exit" | "engine-init");
+     * `json` lleva solo contadores/ids — nunca payloads de app (sin PII
+     * por diseño). Opcional: sin el método la sesión corre igual, los
+     * eventos solo quedan en [metrics-js].
+     */
+    reportError?(kind: string, json: string): void;
+    /**
      * ADR-0087/R6.2 — cap "ui-worklet": segundo contexto QuickJS-ng en
      * el hilo de UI. Su presencia instala el UIThreadRunner; ausente
      * (host legacy) el MainThreadRunner queda como fallback declarado.
@@ -173,6 +182,8 @@ export interface HostCapabilities {
     skia: boolean;
     /** ADR-0188 — cuota CPU por llamada a worklet en el runtime principal. */
     workletQuota: boolean;
+    /** ADR-0191 — canal de errores de producción JS→host. */
+    reportError: boolean;
 }
 
 /**
@@ -515,6 +526,14 @@ export function createEmbeddedHost(
     const bridge = (): NativeBridge | undefined =>
         (globalThis as { ElurBridge?: NativeBridge }).ElurBridge;
 
+    // ADR-0191 — reporte al host: best-effort (un bridge que lance no
+    // puede romper la sesión; el error ya quedó en console.error).
+    const reportErr = (kind: string, detail: Record<string, unknown>) => {
+        try {
+            bridge()?.reportError?.(kind, JSON.stringify(detail));
+        } catch { /* reporting nunca propaga */ }
+    };
+
     // Frame source: con requestFrame nativo postea un callback de
     // Choreographer (__elur_frame); sin él (bridge legacy o test) cae
     // al microtask. Un solo frame en vuelo — flushScheduled lo garantiza.
@@ -598,6 +617,12 @@ export function createEmbeddedHost(
                     "[elur] outbound lane overflow — sesión cerrada " +
                     "(productor excedió la cota con consumidor detenido)",
                 );
+                // ADR-0191: la transición a closing es evento de
+                // producción — el host la necesita aunque el operador
+                // no esté mirando logcat.
+                reportErr("session-overflow", {
+                    commits: frame, opsSent, acked: lastAcked,
+                });
                 return;
             }
             // CONTRATO F02: el commit ocurre en la frontera de frame —
@@ -811,6 +836,16 @@ export function createEmbeddedHost(
             if (sessionState === "closing" || sessionState === "closed") return;
             sessionState = "closing";
             pushEvent("close");
+            // ADR-0191: un close con contadores sucios (overflow,
+            // trabajo tardío, JSON host inválido) se reporta — el close
+            // limpio normal no genera registro de error.
+            if (overflowFailed > 0 || droppedAfterClose > 0 ||
+                hostProtocolErrors > 0) {
+                reportErr("session-close", {
+                    commits: frame, overflowFailed, droppedAfterClose,
+                    hostProtocolErrors,
+                });
+            }
             // R4.1: exportación al terminar — snapshot final a logcat
             // antes de desarmar la sesión.
             reportMetrics();
@@ -903,6 +938,7 @@ export function createEmbeddedHost(
                         b.supportsSkia() === true,
                     workletQuota: typeof b?.workletArm === "function" &&
                         typeof b?.workletDisarm === "function",
+                    reportError: typeof b?.reportError === "function",
                 },
             };
         },

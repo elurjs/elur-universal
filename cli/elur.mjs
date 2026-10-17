@@ -257,8 +257,9 @@ if (target === "web" && args.includes("--ssr")) {
     }
 
     // 3b. QJSC para el engine QuickJS (ADR-0157): el mismo .es5.js que
-    //    alimenta hermesc → bytecode BC 28 vía qjsc -b -C -s -s del clone
-    //    de referencia (mismo árbol que el vendored — ADR-0156). Misma
+    //    alimenta hermesc → bytecode BC 28 vía qjsc -b -C -s del clone
+    //    de referencia (-s único: conserva debug info para stacks de
+    //    producción — ADR-0192; mismo árbol que el vendored — ADR-0156). Misma
     //    política que hbc: fallo con --require-qjsc aborta; sin él,
     //    warning y purge — el APK nunca mezcla builds.
     let qjscOk = true;

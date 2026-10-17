@@ -583,6 +583,49 @@ JSValue jsConsole(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) {
   return JS_UNDEFINED;
 }
 
+// ADR-0191 — ElurBridge.reportError(kind, json): canal de errores de
+// producción JS→host. En desktop el sink es stderr etiquetado (el
+// journal/la terminal lo capturan); mismo vocabulario cerrado que el
+// ring de ElurMetrics en Android.
+JSValue jsReportError(JSContext *ctx, JSValueConst, int argc,
+                      JSValueConst *argv) {
+  if (argc < 2)
+    return JS_UNDEFINED;
+  const char *kind = JS_ToCString(ctx, argv[0]);
+  const char *json = JS_ToCString(ctx, argv[1]);
+  g_printerr("[elur-error] %s %s\n", kind ? kind : "unknown",
+             json ? json : "{}");
+  if (kind)
+    JS_FreeCString(ctx, kind);
+  if (json)
+    JS_FreeCString(ctx, json);
+  return JS_UNDEFINED;
+}
+
+// ADR-0191 — rechazo sin handler (paridad con el tracker de Android):
+// is_handled=1 es re-disparo tardío, no fallo. Reporta por el canal
+// estructurado además del log.
+void elurPromiseRejection(JSContext *ctx, JSValueConst, JSValueConst reason,
+                          bool is_handled, void *) {
+  if (is_handled)
+    return;
+  const char *err = JS_ToCString(ctx, reason);
+  g_printerr("[elur] unhandled rejection: %s\n", err ? err : "unknown");
+  if (err) {
+    // JSON mínimo escapado — el detalle completo va al stderr de arriba.
+    std::string esc;
+    for (const char *p = err; *p && esc.size() < 480; p++) {
+      char c = *p;
+      if (c == '"' || c == '\\')
+        esc += '\\';
+      esc += (c == '\n' || c == '\r' || c == '\t') ? ' ' : c;
+    }
+    g_printerr("[elur-error] unhandled-rejection {\"m\":\"%s\"}\n",
+               esc.c_str());
+    JS_FreeCString(ctx, err);
+  }
+}
+
 void installGlobals() {
   JSValue global = JS_GetGlobalObject(g_ctx);
 
@@ -625,6 +668,10 @@ void installGlobals() {
   JS_SetPropertyStr(
       g_ctx, bridge, "workletDisarm",
       JS_NewCFunction(g_ctx, jsWorkletDisarm, "workletDisarm", 0));
+  // ADR-0191 — cap "reportError": errores de producción JS→stderr
+  // etiquetado ([elur-error] kind json).
+  JS_SetPropertyStr(g_ctx, bridge, "reportError",
+                    JS_NewCFunction(g_ctx, jsReportError, "reportError", 2));
   // ADR-0044/0158/0172: el host declara motor, plataforma y la versión
   // de superficie que implementa — el runtime no los infiere.
   JS_SetPropertyStr(g_ctx, bridge, "engine", JS_NewString(g_ctx, "quickjs-ng"));
@@ -689,6 +736,7 @@ void jsBoot() {
   JS_SetMemoryLimit(g_rt, ELUR_RT_HEAP_LIMIT);
   JS_SetMaxStackSize(g_rt, ELUR_RT_STACK_LIMIT);
   JS_SetInterruptHandler(g_rt, elurInterruptHandler, nullptr);
+  JS_SetHostPromiseRejectionTracker(g_rt, elurPromiseRejection, nullptr);
   g_ctx = JS_NewContext(g_rt);
   installGlobals();
 #if ELUR_THREAD_MODEL_D

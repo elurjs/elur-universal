@@ -419,6 +419,9 @@ class ElurRenderer(
     private val shellDepth = HashMap<String, Int>()
     private val shellStacks = HashMap<String, List<String>>()
     var onNavDepthChanged: ((Int) -> Unit)? = null
+    /** ADR-0191 §arranque — primera tanda de ops con contenido (TTFD). */
+    var onFirstApply: (() -> Unit)? = null
+    private var firstApplySeen = false
 
     /**
      * R2.3 — surfaceEpoch: commits posteados antes de destroy() que aterrizan después se descartan
@@ -510,6 +513,7 @@ class ElurRenderer(
      * el fallo en vez de una pantalla en blanco muda (la sesión sigue viva para logs/diagnóstico).
      */
     fun onEngineFailed() {
+        ElurMetrics.recordError("engine-init", "{\"source\":\"nativeInit\"}")
         container.post {
             if (destroyed) return@post
             val tv = android.widget.TextView(container.context)
@@ -518,6 +522,17 @@ class ElurRenderer(
             tv.setPadding(32, 96, 32, 32)
             container.addView(tv)
         }
+    }
+
+    /**
+     * ADR-0191 — ElurBridge.reportError(kind, json): canal de errores de producción JS→host. El
+     * JS-side reporta transiciones anómalas de sesión (overflow→closing, close con contadores
+     * sucios) y el host reporta js-stall/prev-exit. Todo aterriza en el ring de [ElurMetrics] —
+     * exportable en el dump, loggeado al instante. Llamado desde el hilo JS vía JNI — nunca lanza
+     * hacia el engine.
+     */
+    fun reportError(kind: String, json: String) {
+        runCatching { ElurMetrics.recordError(kind, json) }
     }
 
     fun destroy() {
@@ -1880,6 +1895,10 @@ class ElurRenderer(
 
     private fun applyOps(ops: org.json.JSONArray) {
 
+        if (!firstApplySeen && ops.length() > 0) {
+            firstApplySeen = true
+            onFirstApply?.invoke()
+        }
         val dirtyLeaves = HashSet<Int>()
         Trace.beginSection("Elur.applyOps")
         for (i in 0 until ops.length()) {

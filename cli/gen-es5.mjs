@@ -6,7 +6,7 @@
 //      bun cli/gen-es5.mjs --dir generated/    (todos los .js)
 
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
-import { resolve, dirname, join, extname } from "node:path";
+import { resolve, dirname, join, extname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -20,6 +20,8 @@ async function transform(inPath, outPath) {
     const result = babel.transformSync(src, {
         presets: [["@babel/preset-env", { targets: "ie 11", modules: false }]],
         filename: inPath,
+        sourceMaps: true,
+        sourceFileName: basename(inPath),
     });
     // Babel inyecta sus helpers (var _excluded, _objectWithoutProperties,
     // regenerator) a nivel top del archivo — sin IIFE colisionan entre
@@ -27,7 +29,15 @@ async function transform(inPath, outPath) {
     // anterior). Envolver preserva la semántica: los exposes siguen
     // siendo globalThis.X explícitos.
     writeFileSync(outPath,
-        "(function () {\n" + result.code + "\n})();\n", "utf-8");
+        "(function () {\n" + result.code + "\n})();\n//# sourceMappingURL=" + basename(outPath) + ".map\n", "utf-8");
+    // ADR-0192 — mapa es5→source original. El wrapper IIFE desplaza el
+    // código una línea: un ";" prefijo en mappings añade una línea
+    // generada vacía al inicio — las posiciones del mapa quedan en las
+    // coordenadas del archivo emitido (las que viajan en los stacks).
+    if (result.map) {
+        result.map.mappings = ";" + result.map.mappings;
+        writeFileSync(outPath + ".map", JSON.stringify(result.map), "utf-8");
+    }
     console.log(`[gen-es5] ${inPath} → ${outPath} (${src.length} → ${result.code.length + 25} bytes)`);
 }
 

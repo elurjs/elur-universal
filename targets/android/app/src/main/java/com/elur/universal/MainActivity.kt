@@ -61,6 +61,17 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
     private var navDepth = 0
+    // ADR-0191 §arranque — fases de cold start atribuibles en logcat
+    // (`adb logcat -s ElurBridge | grep '\[boot\]'`). t0 es el arranque
+    // del proceso reportado por AMS (cubre dex/AOT + Application +
+    // ContentProviders), no el entry de onCreate — minSdk 24 ya lo tiene.
+    private val bootT0 = android.os.Process.getStartElapsedRealtime()
+    private fun bootLog(stage: String) {
+        android.util.Log.i(
+                "ElurBridge",
+                "[boot] $stage +${android.os.SystemClock.elapsedRealtime() - bootT0}ms"
+        )
+    }
     private var stateModule: ElurStateModule? = null
     private var currentAsset = "elurApp.js"
     private var currentEngine = "quickjs"
@@ -144,6 +155,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        bootLog("onCreate")
         SoLoader.init(this, false) // requerido por Yoga antes de crear nodos
 
         // Edge-to-edge: el contenido dibuja bajo status/nav bar; los insets
@@ -327,6 +339,19 @@ class MainActivity : ComponentActivity() {
         container = ElurShellView(this)
         if (forceRtl) container.layoutDirection = android.view.View.LAYOUT_DIRECTION_RTL
         setContentView(container)
+        bootLog("views")
+        // Último stamp de la cadena: el primer traversal real del árbol
+        // (measure+layout+draw). TTID de amortiguador — en debug loguea
+        // lo que reportFullyDrawn reportaría al sistema.
+        container.viewTreeObserver.addOnPreDrawListener(
+                object : android.view.ViewTreeObserver.OnPreDrawListener {
+                    override fun onPreDraw(): Boolean {
+                        container.viewTreeObserver.removeOnPreDrawListener(this)
+                        bootLog("first-frame")
+                        return true
+                    }
+                }
+        )
 
         // androidx.window: viewport inicial eager — computeCurrentWindowMetrics
         // da los bounds de la ventana en onCreate, antes del primer layout
@@ -367,6 +392,20 @@ class MainActivity : ComponentActivity() {
         // logging por frame en mediciones). Ej: -e benchmark true
         renderer = ElurRenderer(container, bridge!!.jsBridge, benchmark)
         container.swipeDriver = renderer
+        // TTFD real: primer batch aplicado → el traversal que lo pinta.
+        // first-frame (ventana) suele preceder — el delta entre ambos es
+        // el costo engine→píxel visible.
+        renderer.onFirstApply = {
+            container.viewTreeObserver.addOnPreDrawListener(
+                    object : android.view.ViewTreeObserver.OnPreDrawListener {
+                        override fun onPreDraw(): Boolean {
+                            container.viewTreeObserver.removeOnPreDrawListener(this)
+                            bootLog("first-content")
+                            return true
+                        }
+                    }
+            )
+        }
         // Overlay de inspección (docs §3.16): `-e inspect true` dibuja
         // cajas+ids sobre la app — equivalente a `?__inspect=1` en web.
         renderer!!.setInspectEnabled(dev && intent.getBooleanExtra("inspect", false))
@@ -451,6 +490,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     assets.open(appAsset).bufferedReader().use { it.readText() }
                 }
+        bootLog("assets")
 
         // U13: manifiesto verificado antes de init — sha256 de los assets
         // cargados + dlAbi del decoder. Release exige manifiesto válido;
@@ -495,12 +535,18 @@ class MainActivity : ComponentActivity() {
                     android.util.Log.w("ElurBridge", "[elur] sin elur-manifest.json (dev loop)")
                     null
                 }
+        bootLog("manifest")
 
         // R4.1/ADR-0084: provenance + sink del push cadenciado — el dump
         // completo sale en onPause (frontera de lifecycle), no por frame.
         ElurMetrics.engine = engine
         ElurMetrics.buildFp = manifestFp ?: "dev"
         ElurMetrics.onReport = { android.util.Log.i("ElurMetrics", it) }
+        // ADR-0191 — watchdog del hilo JS: un JS detenido (bucle del
+        // firmante, deadlock) no produce ANR de main — sin latido la app
+        // queda viva y muda sin señal. El stall se reporta una vez por
+        // episodio al ring de errores (dump en onPause).
+        JsThread.startHeartbeat { ms -> ElurMetrics.recordError("js-stall", "{\"ms\":$ms}") }
         // ADR-0112: conteo honesto de g_nodes — muestreo async por
         // reporte (JsThread-confined), una lectura directa es data race.
         renderer.installYogaCountSampler()
@@ -536,6 +582,7 @@ class MainActivity : ComponentActivity() {
         // handlers — visible en vez de pantalla en blanco muda).
         bridgeSession =
                 bridge!!.init(renderer, signalsSource, appSource) { ok ->
+                    bootLog("engine-ready")
                     android.util.Log.i(
                             "ElurBridge",
                             "[elur] engine ${if (ok) "ready" else "FAILED"} " +
@@ -543,7 +590,42 @@ class MainActivity : ComponentActivity() {
                     )
                     if (!ok) renderer.onEngineFailed()
                 }
+        bootLog("init-posted")
+        reportPrevProcessExit()
         dispatchDeepLink(intent)
+    }
+
+    /**
+     * ADR-0191 — causa de muerte del proceso previo (API 30+): `getHistoricalProcessExitReasons`
+     * reporta CRASH/ANR nativos que el canal reportError no puede ver (el proceso murió sin llegar
+     * al dump). Corre tras init — beginSession ya limpió el ring — así un crash previo queda
+     * visible en el primer dump de la sesión nueva. Solo metadata del sistema (reason/timestamp),
+     * nunca payloads.
+     */
+    private fun reportPrevProcessExit() {
+        if (android.os.Build.VERSION.SDK_INT < 30) return
+        runCatching {
+            val am = getSystemService(android.app.ActivityManager::class.java)
+            val exits = am?.getHistoricalProcessExitReasons(packageName, 0, 4) ?: return
+            for (info in exits) {
+                val reason =
+                        when (info.reason) {
+                            android.app.ApplicationExitInfo.REASON_CRASH -> "crash"
+                            android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "crash-native"
+                            android.app.ApplicationExitInfo.REASON_ANR -> "anr"
+                            android.app.ApplicationExitInfo.REASON_SIGNALED -> "signaled"
+                            android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "lowmem-kill"
+                            android.app.ApplicationExitInfo.REASON_OTHER -> "other:${info.reason}"
+                            else -> continue
+                        }
+                ElurMetrics.recordError(
+                        "prev-exit",
+                        "{\"reason\":\"$reason\",\"t\":${info.timestamp}," +
+                                "\"importance\":${info.importance},\"pss\":${info.pss}," +
+                                "\"rss\":${info.rss}}"
+                )
+            }
+        }
     }
 
     /**

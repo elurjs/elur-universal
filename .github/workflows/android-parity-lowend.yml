@@ -1,0 +1,128 @@
+name: android-parity-lowend
+
+# Paridad geométrica web↔Android de Mareas en un AVD de GAMA BAJA
+# (ADR-0191 §matriz). El carril certificado (android-parity.yml) corre
+# pixel_7 API 34 — media-alta; esta línea cubre el extremo opuesto:
+# pixel_3a API 30, 2 cores, 2 GB RAM — el perfil donde los latches de
+# medida y la cadena de medida off-UI se estresan de verdad.
+#
+# SOLO MANUAL (workflow_dispatch): un emulador gama baja tarda bastante
+# más en boot + paridad que el pixel_7 y los minutos de runner son
+# presupuesto del usuario — no corre ni por push ni por schedule.
+#
+# Equivalente local (mismo perfil, sin runner):
+#   avdmanager create avd -n low-end -d "pixel_3a" \
+#     -k "system-images;android-30;google_apis;x86_64"
+#   emulator -avd low-end -cores 2 -memory 2048 &
+#   bun examples/mareas/serve.ts &
+#   bun cli/visual-parity.mjs --url http://localhost:3418/ \
+#     --config examples/mareas/elur.app.json --asset elurMareas.js \
+#     --now 1700000000000 --viewport 390x844 --shots out/parity-low
+
+on:
+  workflow_dispatch:
+
+env:
+  # Mismo pin que ci.yml y los hosts (ADR-0156, BC 28).
+  QJS_COMMIT: 60984dc07cbb6b7885303b9542944b114203e918
+
+jobs:
+  parity:
+    name: paridad geométrica Mareas (emulador gama baja)
+    runs-on: ubuntu-latest
+    # Gama baja: boot + medida más lentos — cota exterior 60 min.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install deps
+        run: bun install --frozen-lockfile
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Cache qjs
+        id: cache-qjs
+        uses: actions/cache@v4
+        with:
+          path: /tmp/quickjs-ng/build/qjs
+          key: qjs-${{ env.QJS_COMMIT }}-${{ runner.os }}
+
+      - name: Build qjs (upstream @${{ env.QJS_COMMIT }})
+        if: steps.cache-qjs.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/quickjs-ng
+          curl -sfL https://github.com/quickjs-ng/quickjs/archive/${{ env.QJS_COMMIT }}.tar.gz \
+            | tar xz --strip-components=1 -C /tmp/quickjs-ng
+          cmake -S /tmp/quickjs-ng -B /tmp/quickjs-ng/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/quickjs-ng/build --target qjs_exe -j"$(nproc)"
+
+      - name: Build APK dev de Mareas (assets + host-integration)
+        run: |
+          QJS_BIN=/tmp/quickjs-ng/build/qjs bun cli/elur.mjs build --target android --apk \
+            --app examples/mareas/entry.ts --config examples/mareas/elur.app.json
+
+      - name: Bundle JS de Mareas para appAsset
+        run: bun cli/gen-bundle.mjs examples/mareas/entry.ts generated/elurMareas.js --platform android
+
+      - name: Liberar disco para el AVD
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /usr/local/share/powershell /usr/share/swift \
+            /usr/local/lib/android/sdk/ndk 2>/dev/null || true
+          docker image prune -af 2>/dev/null || true
+          df -h /
+
+      - name: Cache AVD + imagen de sistema (API 30 pixel_3a)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+            /usr/local/lib/android/sdk/system-images
+          key: avd-api30-google_apis-x86_64-pixel_3a-v1
+
+      - name: Emulador API 30 gama baja + paridad web↔Android
+        uses: reactivecircus/android-emulator-runner@v2
+        timeout-minutes: 45
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_3a
+          cores: 2
+          ram-size: 2048M
+          heap-size: 256M
+          disk-size: 3072M
+          force-avd-creation: false
+          emulator-boot-timeout: 1800
+          # OJO: la action corre CADA línea como un `sh -c` independiente —
+          # nada de continuaciones `\` ni variables entre líneas.
+          script: |
+            bun examples/mareas/serve.ts &
+            for i in $(seq 1 30); do curl -sf -o /dev/null http://localhost:3418/ && break; sleep 1; done
+            timeout 300 adb install -r targets/android/app/build/outputs/apk/debug/app-debug.apk
+            timeout 60 adb push generated/elurMareas.js /data/local/tmp/
+            # Gama baja: timeout de paridad holgado — el camino de
+            # medida con latch puede tardar mucho más que en pixel_7.
+            timeout 1500 bun cli/visual-parity.mjs --url http://localhost:3418/ --config examples/mareas/elur.app.json --asset elurMareas.js --now 1700000000000 --viewport 390x844 --shots out/parity-low; RC=$?; timeout 60 adb emu kill 2>/dev/null || true; pkill -f '[m]areas/serve[.]ts' 2>/dev/null || true; exit $RC
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parity-lowend
+          path: out/parity-low
+          if-no-files-found: ignore

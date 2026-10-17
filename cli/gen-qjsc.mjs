@@ -9,10 +9,12 @@
 //
 // Flags: -b (blob crudo, no C array), -C (script clásico — como módulo
 // los errores top-level caen en una promise y JS_EvalFunction no los
-// vería como excepción; el host evalúa como GLOBAL), -s -s (sin strip
-// el blob embebe source + debug info → ~3.3× el source; con doble -s
-// el app queda ~−30% vs .hbc. Las líneas en stacks dejarían de mapear
-// — mismo caveat que .hbc, source maps es deuda aparte).
+// vería como excepción; el host evalúa como GLOBAL), -s único (ADR-0192:
+// -s quita el source embebido pero CONSERVA el debug info — pc2line +
+// nombres → los stacks de producción llegan como file.es5.js:L:C y
+// simbolizan offline por el .map del paso es5. Doble -s ahorraba otro
+// ~12% pero dejaba stacks sin líneas — irrecuperable offline porque el
+// blob stripped no lleva posiciones que mapear).
 //
 // Uso:
 //   bun cli/gen-qjsc.mjs generated/elurSignals.es5.js
@@ -37,7 +39,7 @@ if (!existsSync(QJSC)) {
 function compile(jsPath) {
     const qjscPath = jsPath.replace(/\.js$/, ".qjsc");
     const jsSize = statSync(jsPath).size;
-    execFileSync(QJSC, ["-b", "-C", "-s", "-s", "-o", qjscPath, jsPath], {
+    execFileSync(QJSC, ["-b", "-C", "-s", "-o", qjscPath, jsPath], {
         encoding: "utf8", stdio: ["pipe", "pipe", "pipe"],
     });
     // Byte 0 del blob = BC_VERSION (bc_put_u8(s, BC_VERSION) en

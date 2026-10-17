@@ -47,14 +47,16 @@ object JsThread {
         if (d > queueDepthMax) queueDepthMax = d
     }
 
-    /** ADR-0134 — bloque diferido en el looper JS, cancelable por token;
-     *  descartado si la sesión cambió de generación entretanto. */
+    /**
+     * ADR-0134 — bloque diferido en el looper JS, cancelable por token; descartado si la sesión
+     * cambió de generación entretanto.
+     */
     fun postDelayed(token: Any, delayMs: Long, block: () -> Unit) {
         val gen = generation
         handler.postAtTime(
-            { if (gen == generation) block() },
-            token,
-            android.os.SystemClock.uptimeMillis() + delayMs
+                { if (gen == generation) block() },
+                token,
+                android.os.SystemClock.uptimeMillis() + delayMs
         )
     }
 
@@ -110,6 +112,7 @@ object JsThread {
         synchronized(this) { gen = ++generation }
         coalescedBlocks.clear()
         coalescedQueued.clear()
+        ElurMetrics.beginSession(gen)
         return gen
     }
 
@@ -128,5 +131,59 @@ object JsThread {
             pendingDepth.decrementAndGet()
             onClosed?.invoke()
         }
+    }
+
+    // ADR-0191 — heartbeat del hilo JS: un ANR del hilo main lo reporta
+    // el SO, pero un JS detenido (bucle del firmante, deadlock) deja la
+    // app "viva" y muda sin señal alguna. Un latido posteado cada
+    // HEARTBEAT_MS actualiza lastBeat al ejecutarse; el watchdog (hilo
+    // propio) la vigila — si el hilo JS no drena en STALL_MS se reporta
+    // UNA vez por episodio y se rearma al recuperar.
+    private const val HEARTBEAT_MS = 2000L
+    private const val STALL_MS = 6000L
+
+    @Volatile private var lastBeatMs = 0L
+    @Volatile private var stallReported = false
+    @Volatile private var heartbeatOn = false
+    private var watchdogThread: HandlerThread? = null
+
+    fun startHeartbeat(onStall: (stalledMs: Long) -> Unit) {
+        if (heartbeatOn) return
+        heartbeatOn = true
+        lastBeatMs = android.os.SystemClock.uptimeMillis()
+        val wt = HandlerThread("elur-js-watchdog").apply { start() }
+        watchdogThread = wt
+        val wd = Handler(wt.looper)
+        // El latido NO pasa por trackEnqueue: es instrumentación, no
+        // trabajo de sesión — queueDepth no lo cuenta.
+        val beat =
+                object : Runnable {
+                    override fun run() {
+                        if (!heartbeatOn) return
+                        lastBeatMs = android.os.SystemClock.uptimeMillis()
+                        if (stallReported) stallReported = false
+                        handler.postDelayed(this, HEARTBEAT_MS)
+                    }
+                }
+        val check =
+                object : Runnable {
+                    override fun run() {
+                        if (!heartbeatOn) return
+                        val silent = android.os.SystemClock.uptimeMillis() - lastBeatMs
+                        if (silent > STALL_MS && !stallReported) {
+                            stallReported = true
+                            onStall(silent)
+                        }
+                        wd.postDelayed(this, HEARTBEAT_MS)
+                    }
+                }
+        handler.postDelayed(beat, HEARTBEAT_MS)
+        wd.postDelayed(check, HEARTBEAT_MS)
+    }
+
+    fun stopHeartbeat() {
+        heartbeatOn = false
+        watchdogThread?.quitSafely()
+        watchdogThread = null
     }
 }

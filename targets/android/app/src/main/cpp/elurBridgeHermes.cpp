@@ -519,6 +519,35 @@ static jsi::Value js_elur_cancel_command(jsi::Runtime &rt,
   return jsi::Value::undefined();
 }
 
+// ElurBridge.reportError(kind, json) — ADR-0191: canal acotado de
+// errores de producción → ring de ElurMetrics + logcat.
+static jsi::Value js_elur_report_error(jsi::Runtime &rt,
+                                       const jsi::Value &thisVal,
+                                       const jsi::Value *args, size_t count) {
+  if (count < 2 || !g_renderer || !g_jvm)
+    return jsi::Value::undefined();
+  std::string kind = args[0].asString(rt).utf8(rt);
+  std::string json = args[1].asString(rt).utf8(rt);
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "reportError",
+                                   "(Ljava/lang/String;Ljava/lang/String;)V");
+  if (mid) {
+    jstring jk = env->NewStringUTF(kind.c_str());
+    jstring jj = env->NewStringUTF(json.c_str());
+    env->CallVoidMethod(g_renderer, mid, jk, jj);
+    env->DeleteLocalRef(jk);
+    env->DeleteLocalRef(jj);
+    if (env->ExceptionCheck())
+      env->ExceptionClear();
+  }
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return jsi::Value::undefined();
+}
+
 // setImmediate(fn) — encola; se ejecuta en drain_jobs() tras la entrada JNI
 static jsi::Value js_set_immediate(jsi::Runtime &rt, const jsi::Value &thisVal,
                                    const jsi::Value *args, size_t count) {
@@ -653,6 +682,11 @@ static void register_host_objects(jsi::Runtime &rt) {
                          jsi::Function::createFromHostFunction(
                              rt, jsi::PropNameID::forAscii(rt, "cancelCommand"),
                              1, js_elur_cancel_command));
+  // ADR-0191: canal de errores de producción (ring host + logcat).
+  elurBridge.setProperty(rt, "reportError",
+                         jsi::Function::createFromHostFunction(
+                             rt, jsi::PropNameID::forAscii(rt, "reportError"),
+                             2, js_elur_report_error));
   // ADR-0054: cap "native-list" declarada por el host (Kotlin decide).
   elurBridge.setProperty(
       rt, "supportsNativeList",
@@ -749,6 +783,23 @@ static bool init_runtime(JNIEnv *env, jobject renderer) {
     return false;
   }
   register_host_objects(*g_runtime);
+  // ADR-0191 — tracker de rechazos sin handler (paridad con el tracker
+  // nativo de QuickJS): onUnhandled reporta por ElurBridge.reportError.
+  // El setTimeout interno del tracker resuelve tardío — el backend lo
+  // instala al cargar signals, antes de cualquier rechazo de la app.
+  static const char *kRejectionTracker =
+      "try{HermesInternal.enablePromiseRejectionTracker({allRejections:true,"
+      "onUnhandled:function(id,e){try{ElurBridge.reportError("
+      "'unhandled-rejection',JSON.stringify({i:id,"
+      "m:String((e&&e.stack)||e).slice(0,500)}))}catch(_){}},"
+      "onHandled:function(){}})}catch(_){}";
+  try {
+    g_runtime->evaluateJavaScript(
+        std::make_shared<jsi::StringBuffer>(kRejectionTracker),
+        "rejection-tracker.js");
+  } catch (const std::exception &e) {
+    LOGW("rejection tracker no instalado: %s", e.what());
+  }
   return true;
 }
 
