@@ -498,6 +498,48 @@ static JSValue js_supports_skia(JSContext *ctx, JSValueConst this_val, int argc,
   return JS_NewBool(ctx, ok == JNI_TRUE);
 }
 
+// ElurBridge.supportsSkiaTree() — ADR-0194: cap "skia-tree"
+// (libelur-skiatree.so cargada; surface "custom" pinta el árbol por
+// Skia). Kotlin decide — sin el método la cap es false.
+static JSValue js_supports_skia_tree(JSContext *ctx, JSValueConst this_val,
+                                     int argc, JSValueConst *argv) {
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "supportsSkiaTree", "()Z");
+  jboolean ok = mid ? env->CallBooleanMethod(g_renderer, mid) : JNI_FALSE;
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return JS_NewBool(ctx, ok == JNI_TRUE);
+}
+
+// ElurBridge.skiaBackend() — ADR-0194: descriptor del backend del
+// carril Skia-árbol ("raster"|"gl"|"vulkan"; "" = sin lib). No es un
+// gate — informa al RuntimeDescriptor.
+static JSValue js_skia_backend(JSContext *ctx, JSValueConst this_val, int argc,
+                               JSValueConst *argv) {
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "skiaBackend", "()Ljava/lang/String;");
+  jstring s = mid ? (jstring)env->CallObjectMethod(g_renderer, mid) : nullptr;
+  JSValue out = JS_UNDEFINED;
+  if (s) {
+    const char *utf = env->GetStringUTFChars(s, nullptr);
+    out = JS_NewString(ctx, utf ? utf : "");
+    if (utf)
+      env->ReleaseStringUTFChars(s, utf);
+    env->DeleteLocalRef(s);
+  } else {
+    out = JS_NewString(ctx, "");
+  }
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return out;
+}
+
 // ElurBridge.uiWorkletStart(specJson) — ADR-0087/R6.2: registra un spec
 // serializable en el segundo contexto QuickJS del hilo UI (ElurUiWorklet).
 // Resultados por __elur_uiwk: {id, status:"done|cancelled", finals}.
@@ -800,6 +842,12 @@ static bool setup_runtime(JNIEnv *env, jobject renderer) {
   JS_SetPropertyStr(
       g_ctx, elurBridge, "supportsSkia",
       JS_NewCFunction(g_ctx, js_supports_skia, "supportsSkia", 0));
+  // ADR-0194: cap "skia-tree" + descriptor de backend (Kotlin decide).
+  JS_SetPropertyStr(
+      g_ctx, elurBridge, "supportsSkiaTree",
+      JS_NewCFunction(g_ctx, js_supports_skia_tree, "supportsSkiaTree", 0));
+  JS_SetPropertyStr(g_ctx, elurBridge, "skiaBackend",
+                    JS_NewCFunction(g_ctx, js_skia_backend, "skiaBackend", 0));
   // ADR-0087: cap "ui-worklet" — su presencia declara el segundo
   // contexto QuickJS en el hilo UI. Ausente (p.ej. Hermes) → el runner
   // JS cae al MainThreadRunner declarado.

@@ -6,7 +6,7 @@ import android.app.Activity
 /** Registrant de módulos de paquetes (ADR-0103): una entrada por
  *  bindings.android.class de los elur.plugin.json del grafo. */
 object ElurModuleRegistrar {
-    fun registerAll(renderer: ElurRenderer, activity: Activity) {
+    fun registerAll(renderer: ElurHostRenderer, activity: Activity) {
         renderer.registerModule(com.elurjs.i18n.ElurI18nModule(activity))
         renderer.registerModule(com.elurjs.kv.ElurKvModule(activity))
         renderer.registerModule(com.elurjs.location.ElurLocationModule(activity))

@@ -372,6 +372,47 @@ static jsi::Value js_supports_skia(jsi::Runtime &rt, const jsi::Value &thisVal,
   return jsi::Value(ok == JNI_TRUE);
 }
 
+// ElurBridge.supportsSkiaTree() — ADR-0194: cap "skia-tree"
+// (libelur-skiatree.so cargada; surface "custom" pinta el árbol por
+// Skia). Kotlin decide — sin el método la cap es false.
+static jsi::Value js_supports_skia_tree(jsi::Runtime &rt,
+                                        const jsi::Value &thisVal,
+                                        const jsi::Value *args, size_t count) {
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "supportsSkiaTree", "()Z");
+  jboolean ok = mid ? env->CallBooleanMethod(g_renderer, mid) : JNI_FALSE;
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return jsi::Value(ok == JNI_TRUE);
+}
+
+// ElurBridge.skiaBackend() — ADR-0194: descriptor del backend del
+// carril Skia-árbol ("raster"|"gl"|"vulkan"; "" = sin lib).
+static jsi::Value js_skia_backend(jsi::Runtime &rt, const jsi::Value &thisVal,
+                                  const jsi::Value *args, size_t count) {
+  bool attached;
+  JNIEnv *env = get_env(attached);
+  jclass cls = env->GetObjectClass(g_renderer);
+  jmethodID mid = env->GetMethodID(cls, "skiaBackend", "()Ljava/lang/String;");
+  jstring s = mid ? (jstring)env->CallObjectMethod(g_renderer, mid) : nullptr;
+  std::string out;
+  if (s) {
+    const char *utf = env->GetStringUTFChars(s, nullptr);
+    if (utf) {
+      out = utf;
+      env->ReleaseStringUTFChars(s, utf);
+    }
+    env->DeleteLocalRef(s);
+  }
+  env->DeleteLocalRef(cls);
+  if (attached)
+    g_jvm->DetachCurrentThread();
+  return jsi::Value(jsi::String::createFromUtf8(rt, out));
+}
+
 // ElurBridge.uiWorkletStart(specJson) — ADR-0087/0088: mismo contrato que
 // el bridge QuickJS. El contexto UI es QuickJS siempre (ElurUiWorklet) —
 // este método solo reenvía el specJson al renderer; nada del payload
@@ -698,6 +739,16 @@ static void register_host_objects(jsi::Runtime &rt) {
                          jsi::Function::createFromHostFunction(
                              rt, jsi::PropNameID::forAscii(rt, "supportsSkia"),
                              0, js_supports_skia));
+  // ADR-0194: cap "skia-tree" + descriptor de backend (Kotlin decide).
+  elurBridge.setProperty(rt, "supportsSkiaTree",
+                         jsi::Function::createFromHostFunction(
+                             rt,
+                             jsi::PropNameID::forAscii(rt, "supportsSkiaTree"),
+                             0, js_supports_skia_tree));
+  elurBridge.setProperty(rt, "skiaBackend",
+                         jsi::Function::createFromHostFunction(
+                             rt, jsi::PropNameID::forAscii(rt, "skiaBackend"),
+                             0, js_skia_backend));
   // ADR-0087: cap "ui-worklet" — los métodos declarados bastan para que el
   // backend instale el UiThreadRunner (detección por presencia). El contexto
   // UI es QuickJS y los resultados vuelven por __elur_uiwk (callHandlerWith-

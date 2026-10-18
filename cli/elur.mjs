@@ -141,6 +141,13 @@ if (isRelease && engineArg !== "quickjs" && engineArg !== "hermes") {
     process.exit(1);
 }
 const requireHbc = args.includes("--require-hbc") || (isRelease && engineArg === "hermes");
+// ADR-0194: elur.app.json.surface fija la superficie declarada —
+// "native" (default) | "custom" (Skia-árbol opt-in) | "auto".
+const surfaceArg = appCfg?.surface ?? null;
+if (surfaceArg !== null && !["native", "custom", "auto"].includes(surfaceArg)) {
+    console.error(`[elur] surface desconocida: ${surfaceArg} (native|custom|auto)`);
+    process.exit(1);
+}
 // ADR-0157: .qjsc es el bytecode del lane quickjs — misma política:
 // en release+quickjs el fallo de gen-qjsc aborta el build (mejor que
 // un APK que hard-falla en boot por asset bytecode ausente).
@@ -295,7 +302,8 @@ if (target === "web" && args.includes("--ssr")) {
     // 5. Manifiesto de la combinación declarada (V16): versiones +
     //    sha256 de cada asset — un checkout limpio debe reproducirlo.
     run("bun", "cli/gen-manifest.mjs", "--dir", assets,
-        ...(engineArg ? ["--engine", engineArg] : []));
+        ...(engineArg ? ["--engine", engineArg] : []),
+        ...(surfaceArg ? ["--surface", surfaceArg] : []));
 
     // 6. opcional: compilar el APK/AAB (T-6: --aab → bundleRelease para
     //    Play; --splits/-Pelur.splits → APK por ABI + universal;

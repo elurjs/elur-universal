@@ -187,6 +187,19 @@ bool SkiaTree::setStyle(int id, const std::string &key, bool isNum, double num,
     return true;
   SkiaNode &n = it->second;
 
+  // Texto absorbido por un button: su tipografía y color pintan en el
+  // label del padre (paridad forwardTextStyle del carril views —
+  // BUTTON_TEXT_KEYS). El resto de keys quedan en el hijo.
+  if (n.absorbedBy) {
+    static const char *TEXT_KEYS[] = {
+        "color",     "fontSize",      "fontWeight",     "fontFamily",
+        "fontStyle", "letterSpacing", "textDecoration", "lineHeight",
+    };
+    for (const char *k : TEXT_KEYS)
+      if (key == k)
+        return setStyle(n.absorbedBy, key, isNum, num, str);
+  }
+
   if (key.rfind("padding", 0) == 0) {
     if (isNum)
       n.padVals[key] = (float)num;
@@ -856,9 +869,10 @@ void SkiaTree::paintNode(SkCanvas &c, SkiaNode &n, float absX, float absY,
       c.clipRRect(rr, true);
     else
       c.clipRect(SkRect::MakeXYWH(x, y, w, h), true);
+    // Solo el translate del canvas: los hijos pintan en su rect de
+    // contenido y el desplazamiento lo da la matriz — sumar el scroll
+    // además a (x,y) lo cancelaría (bug: scroll visual = 0).
     c.translate(-n.scrollX, -n.scrollY);
-    x += n.scrollX;
-    y += n.scrollY;
   }
   for (int cid : n.children) {
     auto it = nodes.find(cid);

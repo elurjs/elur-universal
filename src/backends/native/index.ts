@@ -87,6 +87,18 @@ interface NativeBridge {
      */
     supportsSkia?(): boolean;
     /**
+     * ADR-0194: cap "skia-tree" — el host puede pintar el árbol de
+     * render completo vía `native/skia-tree` (surface "custom").
+     * Sin el método, esa superficie degrada a Platform Views con warn.
+     */
+    supportsSkiaTree?(): boolean;
+    /**
+     * ADR-0194 — backend del carril Skia-árbol que el host usaría
+     * ("raster" | "gl" | "vulkan"); "" = sin lib. Descriptor
+     * declarativo, no gate — la selección de superficie es del host.
+     */
+    skiaBackend?(): string;
+    /**
      * ADR-0043/0051/0076: invoca un comando de módulo nativo. El host
      * responde por `__elur_module_result` con
      * `{callId,ok,data|error}` — asíncrono, nunca bloquea el hilo JS.
@@ -180,6 +192,8 @@ export interface HostCapabilities {
     uiWorklet: boolean;
     /** ADR-0123 — backend raster Skia para `canvas` renderPolicy:"custom". */
     skia: boolean;
+    /** ADR-0194 — render-tree completo vía native/skia-tree (surface "custom"). */
+    skiaTree: boolean;
     /** ADR-0188 — cuota CPU por llamada a worklet en el runtime principal. */
     workletQuota: boolean;
     /** ADR-0191 — canal de errores de producción JS→host. */
@@ -215,6 +229,10 @@ export interface RuntimeDescriptor {
      *  bridge (`ElurBridge.threadModel`), nunca inferida; ausente →
      *  "unknown". */
     threadModel?: string;
+    /** ADR-0194 — backend del carril Skia-árbol que declara el host
+     *  ("raster" | "gl" | "vulkan"); ausente = sin lib o sin
+     *  declaración. No es un booleano de caps: es descriptor. */
+    skiaBackend?: string;
     caps: HostCapabilities;
 }
 
@@ -926,6 +944,10 @@ export function createEmbeddedHost(
                 // host; "unknown" honesto si no la declara.
                 threadModel: typeof b?.threadModel === "string"
                     ? b.threadModel : "unknown",
+                // ADR-0194 — descriptor del backend Skia-árbol; ""
+                // del host se normaliza a ausente.
+                skiaBackend: typeof b?.skiaBackend === "function"
+                    ? b.skiaBackend() || undefined : undefined,
                 caps: {
                     flushJson: typeof b?.flush === "function",
                     flushBinary: typeof b?.flushBinary === "function",
@@ -936,6 +958,8 @@ export function createEmbeddedHost(
                     uiWorklet: typeof b?.uiWorkletStart === "function",
                     skia: typeof b?.supportsSkia === "function" &&
                         b.supportsSkia() === true,
+                    skiaTree: typeof b?.supportsSkiaTree === "function" &&
+                        b.supportsSkiaTree() === true,
                     workletQuota: typeof b?.workletArm === "function" &&
                         typeof b?.workletDisarm === "function",
                     reportError: typeof b?.reportError === "function",

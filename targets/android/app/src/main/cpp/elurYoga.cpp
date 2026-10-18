@@ -323,12 +323,21 @@ void yogaInit(JavaVM *jvm, jobject renderer) {
   jclass cls = env->GetObjectClass(g_renderer);
   g_measureMid = env->GetMethodID(cls, "measureNode", "(IFIFI)J");
   g_baselineMid = env->GetMethodID(cls, "baselineNode", "(IFF)F");
-  g_deferMid = env->GetMethodID(cls, "setMeasureDefer", "(Z)V");
-  g_drainMid = env->GetMethodID(cls, "drainMeasureBatch", "()[I");
+  // Sondas opcionales (defer/drain/ADR-0122): un renderer sin el
+  // método (ElurSkiaTreeRenderer) deja NoSuchMethodError pendiente y
+  // la SIGUIENTE llamada JNI aborta — cada sonda limpia al salir.
+  auto optMid = [&](const char *n, const char *sig) {
+    jmethodID m = env->GetMethodID(cls, n, sig);
+    if (env->ExceptionCheck())
+      env->ExceptionClear();
+    return m;
+  };
+  g_deferMid = optMid("setMeasureDefer", "(Z)V");
+  g_drainMid = optMid("drainMeasureBatch", "()[I");
   // ADR-0122: delegados de layout — dims auto (customMeasure) y rects
   // de hijos (customLayout) resueltos por el registro de Kotlin.
-  g_customMeasureMid = env->GetMethodID(cls, "customMeasure", "(IFF)J");
-  g_customLayoutMid = env->GetMethodID(cls, "customLayout", "(IFF)[I");
+  g_customMeasureMid = optMid("customMeasure", "(IFF)J");
+  g_customLayoutMid = optMid("customLayout", "(IFF)[I");
   env->DeleteLocalRef(cls);
   if (attached)
     g_jvm->DetachCurrentThread();

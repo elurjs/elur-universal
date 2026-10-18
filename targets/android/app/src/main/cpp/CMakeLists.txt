@@ -65,8 +65,24 @@ if(EXISTS "${SKIA_LIBS_DIR}/libskia.a")
     target_link_libraries(elur-skia PRIVATE skia jnigraphics log)
     target_link_options(elur-skia PRIVATE -Wl,-z,max-page-size=16384)
     message(STATUS "Skia prebuilt found for ${ANDROID_ABI} — building elur-skia")
+
+    # Carril Skia de árbol completo (propuesta skia-renderer-arbol, fase
+    # 4 — surface:"custom" en elur.app.json / -e surface custom en dev).
+    # Monta native/skia-tree compartido; el glue aquí es solo superficie
+    # ANativeWindow raster + ops/input/medida por JNI. Sin prebuilt la
+    # cap `skiaTree` reporta false y el host cae a views con warn.
+    add_library(elur-skiatree SHARED
+        elurSkiaTree.cpp
+        ${ELUR_NATIVE_DIR}/skia-tree/elur_skia_tree.cpp)
+    target_include_directories(elur-skiatree PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/skia-libs
+        ${ELUR_NATIVE_DIR})
+    target_compile_options(elur-skiatree PRIVATE -fexceptions -frtti)
+    set_target_properties(elur-skiatree PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+    target_link_libraries(elur-skiatree PRIVATE skia android log)
+    target_link_options(elur-skiatree PRIVATE -Wl,-z,max-page-size=16384)
 else()
-    message(STATUS "Skia prebuilt not found for ${ANDROID_ABI} — canvas 'custom' degradará a views")
+    message(STATUS "Skia prebuilt not found for ${ANDROID_ABI} — canvas 'custom' y surface 'custom' degradarán a views")
 endif()
 
 # Hermes V1 (libhermesvm.so, HBC 99 — matchea hermesc 260318099.0.2) vendorizado

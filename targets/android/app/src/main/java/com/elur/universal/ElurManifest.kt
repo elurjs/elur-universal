@@ -32,6 +32,22 @@ object ElurManifest {
     }
 
     /**
+     * ADR-0194 — superficie declarada en el manifiesto: "native" (default) = Platform Views;
+     * "custom" = renderer Skia del árbol (opt-in, cae a views si la cap no está); "auto" = el
+     * framework decide (hoy ≡ native). Mismo nivel declarativo que `engine` — en release fija el
+     * carril, los extras no existen.
+     */
+    fun surfaceOf(manifestJson: String): String? {
+        val s =
+                try {
+                    JSONObject(manifestJson).optString("surface", "")
+                } catch (x: Exception) {
+                    ""
+                }
+        return s.takeIf { it == "native" || it == "custom" || it == "auto" }
+    }
+
+    /**
      * Devuelve el fingerprint `build` (8 chars) si todo verifica. `requireEngine` (release): el
      * manifiesto debe declarar `engine` — "quickjs"/"hermes" — y con hermes los .hbc del par deben
      * estar declarados (bytecode declarado, no presente = build incompleto).

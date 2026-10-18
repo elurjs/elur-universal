@@ -33,7 +33,7 @@ ADR-0078).
   `__ELUR_PLATFORM__`).
 - **`cli/`** = toolchain (gen-*, elur build). `examples/` = apps compartidas —
   cada ejemplo lleva su `elur.app.json` (identidad T-2: name/applicationId/
-  scheme/engine/version*); un ejemplo nuevo sin él queda incompleto.
+  scheme/engine/version*/surface (ADR-0194: native|custom|auto)); un ejemplo nuevo sin él queda incompleto.
 - **`packages/<lib>/`** = librerías de dominio sobre el contrato de
   módulos (ADR-0076/0077): `src/` DOM-free + `<plataforma>/` con el
   binding host + `elur.plugin.json` en la raíz (generado del def,
@@ -72,7 +72,7 @@ bun cli/elur.mjs plugin create <dir> --name @s/x --module x [--class FQN]
 bun cli/elur.mjs plugin add <spec>             # bun add + re-integración de host
 # signing release: targets/android/keystore/release.properties (gitignored)
 # o env ELUR_STORE_FILE/ELUR_STORE_PASSWORD/ELUR_KEY_ALIAS/ELUR_KEY_PASSWORD
-# elur.app.json (raíz de cada example/): name/applicationId/scheme/engine/version*
+# elur.app.json (raíz de cada example/): name/applicationId/scheme/engine/version*/surface
 # build de un ejemplo: --app examples/<app>/entry.ts --config examples/<app>/elur.app.json
 ```
 

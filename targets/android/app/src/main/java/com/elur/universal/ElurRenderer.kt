@@ -26,7 +26,7 @@ class ElurRenderer(
         private val container: FrameLayout,
         private val bridge: JsBridge = ElurBridge,
         private val benchmarkMode: Boolean = false
-) {
+) : ElurHostRenderer {
     /**
      * Registry de platform views: "module:view" → factory. Los módulos nativos registran sus
      * factories aquí (§6.2).
@@ -376,7 +376,7 @@ class ElurRenderer(
      * combo canónico coincide con un `shortcut` de un nodo vivo (gana el último adjuntado) se
      * consume y se despacha con el payload del attach ({combo}).
      */
-    fun onHotkey(ev: android.view.KeyEvent, focus: View?): Boolean {
+    override fun onHotkey(ev: android.view.KeyEvent, focus: View?): Boolean {
         if (hotkeys.isEmpty() ||
                         ev.action != android.view.KeyEvent.ACTION_DOWN ||
                         ev.repeatCount > 0
@@ -418,9 +418,9 @@ class ElurRenderer(
      */
     private val shellDepth = HashMap<String, Int>()
     private val shellStacks = HashMap<String, List<String>>()
-    var onNavDepthChanged: ((Int) -> Unit)? = null
+    override var onNavDepthChanged: ((Int) -> Unit)? = null
     /** ADR-0191 §arranque — primera tanda de ops con contenido (TTFD). */
-    var onFirstApply: (() -> Unit)? = null
+    override var onFirstApply: (() -> Unit)? = null
     private var firstApplySeen = false
 
     /**
@@ -497,7 +497,7 @@ class ElurRenderer(
      * como dirty (Yoga recalcula con la config nueva) y forzar relayout. El viewport nuevo lo
      * reporta la Activity (setViewport) antes de esta llamada.
      */
-    fun onConfigurationChanged() {
+    override fun onConfigurationChanged() {
         // R4.7: re-aplicar los sp declarados ANTES de la re-medida —
         // view.textSize guarda px resueltos con la fontScale vieja.
         ElurFontScale.reapplyAll(container)
@@ -512,7 +512,7 @@ class ElurRenderer(
      * U11: init reportó failed — la sesión JS no registró handlers y nunca aplicará ops. Se muestra
      * el fallo en vez de una pantalla en blanco muda (la sesión sigue viva para logs/diagnóstico).
      */
-    fun onEngineFailed() {
+    override fun onEngineFailed() {
         ElurMetrics.recordError("engine-init", "{\"source\":\"nativeInit\"}")
         container.post {
             if (destroyed) return@post
@@ -535,7 +535,7 @@ class ElurRenderer(
         runCatching { ElurMetrics.recordError(kind, json) }
     }
 
-    fun destroy() {
+    override fun destroy() {
         destroyed = true
         // R5.5/V11: el executor muere con el renderer (sus posts a main
         // comprueban `destroyed`); inFlight se purga y el cache se libera
@@ -627,7 +627,7 @@ class ElurRenderer(
             )
 
     /** Registro público del host — MainActivity/plugins instalan módulos. */
-    fun registerModule(module: ElurModule) = moduleRegistry.register(module)
+    override fun registerModule(module: ElurModule) = moduleRegistry.register(module)
 
     // ADR-0087 (R6.2): UIThreadRunner — JS llama ElurBridge.uiWorklet*
     // vía JNI (hilo JS); ElurUiWorklet postea al hilo UI donde vive el
@@ -1379,7 +1379,7 @@ class ElurRenderer(
      * `-e inspect true` (dev): dibuja los rects de cada vista con su id del Display List sobre el
      * container — el mismo overlay que web pinta con `?__inspect=1`.
      */
-    fun setInspectEnabled(on: Boolean) {
+    override fun setInspectEnabled(on: Boolean) {
         if (on && inspectDrawable == null) {
             val d = InspectDrawable()
             d.setBounds(0, 0, container.width, container.height)
@@ -1496,7 +1496,7 @@ class ElurRenderer(
     private var swipePrev: View? = null
     private var swiping = false
 
-    fun onSwipeBegin() {
+    override fun onSwipeBegin() {
         if (swiping) return
         swiping = true
         swipePrev = null
@@ -1515,7 +1515,7 @@ class ElurRenderer(
         captureSwipePrev()
     }
 
-    fun onSwipeMove(dx: Float) {
+    override fun onSwipeMove(dx: Float) {
         if (!swiping) return
         captureSwipePrev()
         val w = container.width.toFloat().coerceAtLeast(1f)
@@ -1525,9 +1525,9 @@ class ElurRenderer(
     }
 
     /** ¿Hay un gesto de back reversible en vuelo? (OnBackAnimationCallback). */
-    fun swipeActive(): Boolean = swiping
+    override fun swipeActive(): Boolean = swiping
 
-    fun onSwipeEnd(dx: Float, velocityX: Float, cancelled: Boolean) {
+    override fun onSwipeEnd(dx: Float, velocityX: Float, cancelled: Boolean) {
         if (!swiping) return
         // U21: el back predictivo del sistema puede commitear sin un
         // solo progress event (fling instantáneo) — el insert-child del
@@ -1635,7 +1635,7 @@ class ElurRenderer(
     // elurYoga.cpp (JsThread). La lectura se postea generation-guarded
     // y aterriza por callback; `yogaCountSampler` dispara una muestra
     // por reporte cadenciado (ElurMetrics).
-    fun installYogaCountSampler() {
+    override fun installYogaCountSampler() {
         ElurMetrics.yogaCountSampler = {
             bridge.yogaNodeCount { n -> ElurMetrics.yogaNodeCount = n }
         }
@@ -4092,7 +4092,7 @@ class ElurRenderer(
     // y JS resuelve los slots. Sin CESM habilitado → mismo JSON de
     // siempre (fallback obligatorio §6.4.10). Región por canal
     // ("ev:<handler>:<event>") creada al primer tick y liberada en destroy.
-    @Volatile var cesmEnabled = false
+    @Volatile override var cesmEnabled = false
     private val eventRegions = HashMap<String, Long>()
 
     private fun cesmRegionFor(key: String, slots: Int): Long {
@@ -4736,11 +4736,20 @@ class ElurRenderer(
      * Declaración de la cap para el bridge JS (versions().caps). El toggle existe para A/B de
      * estrés: `false` antes de init → el reconciler cae al path JS de ventana+pool con el mismo IR.
      */
-    @Volatile var nativeListEnabled = true
+    @Volatile override var nativeListEnabled = true
     fun supportsNativeList(): Boolean = nativeListEnabled
 
     /** Cap `skia` (ADR-0123): true si libelur-skia.so cargó — canvas `custom` usa raster Skia. */
     fun supportsSkia(): Boolean = ElurSkiaCanvasView.isAvailable
+
+    /**
+     * Cap `skiaTree` (ADR-0194): libelur-skiatree.so presente — la superficie "custom" podría
+     * correr este carril (la selección viva es de arranque, MainActivity).
+     */
+    fun supportsSkiaTree(): Boolean = ElurSkiaTreeRenderer.isAvailable
+
+    /** ADR-0194 — backend que usaría el carril Skia-árbol; hoy solo raster ANativeWindow. */
+    fun skiaBackend(): String = if (ElurSkiaTreeRenderer.isAvailable) "raster" else ""
 
     private fun setListTemplate(id: Int, template: JSONObject, rowHeight: Double) {
         val host = views[id] as? ViewGroup ?: return

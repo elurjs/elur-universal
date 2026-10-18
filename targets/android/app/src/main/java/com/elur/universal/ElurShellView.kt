@@ -22,8 +22,11 @@ import kotlin.math.abs
 
 class ElurShellView(context: Context) : FrameLayout(context) {
 
-    /** El renderer conduce las views; MainActivity lo inyecta. */
-    var swipeDriver: ElurRenderer? = null
+    /**
+     * El renderer conduce las views; MainActivity lo inyecta — duck-typed sobre ElurSwipeDriver
+     * (views o skia-tree).
+     */
+    var swipeDriver: ElurSwipeDriver? = null
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val edgeSize = 24 * resources.displayMetrics.density

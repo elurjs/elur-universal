@@ -62,6 +62,17 @@ if (engine !== null && engine !== "quickjs" && engine !== "hermes") {
     process.exit(1);
 }
 
+// ADR-0194: superficie declarada del perfil — "native" (default,
+// ausente) | "custom" (Skia-árbol opt-in) | "auto" (el framework
+// decide; hoy ≡ native). En release el manifiesto fija el carril.
+const surface = args.includes("--surface")
+    ? args[args.indexOf("--surface") + 1]
+    : null;
+if (surface !== null && !["native", "custom", "auto"].includes(surface)) {
+    console.error(`[manifest] surface desconocida: ${surface} (native|custom|auto)`);
+    process.exit(1);
+}
+
 const manifest = {
     ir: IR_VERSION,
     dlAbi: DL_ABI_VERSION,
@@ -69,6 +80,7 @@ const manifest = {
     hbc: 99,
     qjsBc: 28,
     ...(engine ? { engine } : {}),
+    ...(surface ? { surface } : {}),
     build,
     git,
     files,

@@ -6,6 +6,7 @@
     "versionCode": 1,
     "lang": "es",
     "schemeCookie": "mareas.scheme",
+    "surface": "native",
     "fonts": [
         {
             "family": "Mareas Serif",

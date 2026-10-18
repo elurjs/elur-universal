@@ -491,6 +491,21 @@ JSValue jsDebugNow(JSContext *ctx, JSValueConst, int, JSValueConst *) {
   return JS_NewFloat64(ctx, g_opts.debugNow);
 }
 
+#if ELUR_HAS_SKIA
+// ADR-0194 — cap "skia-tree": el render-tree compartido está
+// compilado (ELUR_HAS_SKIA). El carril activo lo decide --renderer;
+// la cap solo declara que la superficie "custom" existe.
+JSValue jsSupportsSkiaTree(JSContext *ctx, JSValueConst, int, JSValueConst *) {
+  return JS_NewBool(ctx, 1);
+}
+
+// ADR-0194 — descriptor del backend del carril ("raster"|"gl" según
+// --skia-backend / ELUR_SKIA_BACKEND). Informativo, no gate.
+JSValue jsSkiaBackend(JSContext *ctx, JSValueConst, int, JSValueConst *) {
+  return JS_NewString(ctx, g_opts.skiaBackend.c_str());
+}
+#endif
+
 // callCommand(callId, module, command, argsJson) — ADR-0076 §11:
 // dispatch al registry; la respuesta vuelve por
 // __elur_module_result (async, nunca bloquea).
@@ -682,6 +697,16 @@ void installGlobals() {
   // etiquetado ([elur-error] kind json).
   JS_SetPropertyStr(g_ctx, bridge, "reportError",
                     JS_NewCFunction(g_ctx, jsReportError, "reportError", 2));
+#if ELUR_HAS_SKIA
+  // ADR-0194 — cap "skia-tree" + descriptor de backend: solo se
+  // declaran cuando el árbol Skia está compilado (mismo patrón de
+  // cap-por-presencia que el resto de supports*).
+  JS_SetPropertyStr(
+      g_ctx, bridge, "supportsSkiaTree",
+      JS_NewCFunction(g_ctx, jsSupportsSkiaTree, "supportsSkiaTree", 0));
+  JS_SetPropertyStr(g_ctx, bridge, "skiaBackend",
+                    JS_NewCFunction(g_ctx, jsSkiaBackend, "skiaBackend", 0));
+#endif
   // ADR-0044/0158/0172: el host declara motor, plataforma y la versión
   // de superficie que implementa — el runtime no los infiere.
   JS_SetPropertyStr(g_ctx, bridge, "engine", JS_NewString(g_ctx, "quickjs-ng"));

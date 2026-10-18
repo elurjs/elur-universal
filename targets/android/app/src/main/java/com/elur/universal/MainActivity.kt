@@ -12,7 +12,7 @@ import com.facebook.soloader.SoLoader
  * Mismo JsBridge contract en ambos.
  */
 class MainActivity : ComponentActivity() {
-    private lateinit var renderer: ElurRenderer
+    private lateinit var renderer: ElurHostRenderer
     private lateinit var container: ElurShellView
     private var bridge: EngineBridge? = null
     // androidx.activity (ADR-0114): UN callback cubre los tres carriles
@@ -182,6 +182,16 @@ class MainActivity : ComponentActivity() {
                     null
                 }
         val declaredEngine = manifestJson?.let { ElurManifest.engineOf(it) }
+        // ADR-0194 — superficie declarada: "native" (default, Platform
+        // Views) | "custom" (renderer Skia del árbol, opt-in) | "auto"
+        // (el framework decide — hoy ≡ native). Dev la pide por extra
+        // `-e surface custom`; release la fija el manifiesto.
+        val declaredSurface = manifestJson?.let { ElurManifest.surfaceOf(it) }
+        val surface =
+                if (dev)
+                        intent.getStringExtra("surface")
+                                ?: prefs.getString("surface", null) ?: declaredSurface ?: "native"
+                else declaredSurface ?: "native"
         if (!dev && declaredEngine == null) {
             val tv = android.widget.TextView(this)
             tv.text = "elur: release sin engine declarado en el manifiesto"
@@ -232,12 +242,14 @@ class MainActivity : ComponentActivity() {
         if (dev &&
                         (intent.hasExtra("appAsset") ||
                                 intent.hasExtra("engine") ||
+                                intent.hasExtra("surface") ||
                                 intent.hasExtra("nativeList") ||
                                 intent.hasExtra("cesm"))
         ) {
             prefs.edit()
                     .putString("engine", engine)
                     .putString("appAsset", appAsset)
+                    .putString("surface", surface)
                     .putBoolean("benchmark", benchmark)
                     .putBoolean("nativeList", nativeList)
                     .putBoolean("cesm", cesm)
@@ -339,7 +351,19 @@ class MainActivity : ComponentActivity() {
         container = ElurShellView(this)
         if (forceRtl) container.layoutDirection = android.view.View.LAYOUT_DIRECTION_RTL
         setContentView(container)
-        bootLog("views")
+        // ADR-0194: renderer por superficie — "custom" exige la lib
+        // nativa (libelur-skiatree.so); sin ella warn + views, misma
+        // regla de degradación que el renderer=skia sin ELUR_HAS_SKIA
+        // en Linux.
+        val wantSkia = surface == "custom"
+        if (wantSkia && !ElurSkiaTreeRenderer.isAvailable) {
+            android.util.Log.w(
+                    "ElurBridge",
+                    "[elur] surface=custom sin libelur-skiatree — cayendo a views"
+            )
+        }
+        val skiaLane = wantSkia && ElurSkiaTreeRenderer.isAvailable
+        bootLog(if (skiaLane) "skia-tree" else "views")
         // Último stamp de la cadena: el primer traversal real del árbol
         // (measure+layout+draw). TTID de amortiguador — en debug loguea
         // lo que reportFullyDrawn reportaría al sistema.
@@ -390,7 +414,9 @@ class MainActivity : ComponentActivity() {
 
         // benchmark extra → silencia [binary-perf] por batch (DoD: sin
         // logging por frame en mediciones). Ej: -e benchmark true
-        renderer = ElurRenderer(container, bridge!!.jsBridge, benchmark)
+        renderer =
+                if (skiaLane) ElurSkiaTreeRenderer(container, bridge!!.jsBridge, benchmark)
+                else ElurRenderer(container, bridge!!.jsBridge, benchmark)
         container.swipeDriver = renderer
         // TTFD real: primer batch aplicado → el traversal que lo pinta.
         // first-frame (ventana) suele preceder — el delta entre ambos es

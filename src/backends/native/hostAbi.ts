@@ -93,6 +93,16 @@ export const HOST_CALLS: readonly HostCall[] = [
         doc: "true = `canvas` con renderPolicy \"custom\" se pinta en el host; ausente, degrada a vistas con warn.",
     },
     {
+        name: "supportsSkiaTree", sig: "supportsSkiaTree(): boolean", cap: "skiaTree",
+        adr: "ADR-0194",
+        doc: "true = el host puede pintar el árbol completo vía native/skia-tree (surface \"custom\"); ausente, esa superficie degrada a Platform Views con warn.",
+    },
+    {
+        name: "skiaBackend", sig: "skiaBackend(): string", cap: "skiaTree",
+        adr: "ADR-0194",
+        doc: "Backend del carril Skia-árbol declarado por el host: \"raster\" | \"gl\" | \"vulkan\"; \"\" = sin lib. Descriptor, no gate.",
+    },
+    {
         name: "callCommand", sig: "callCommand(callId: number, module: string, command: string, argsJson: string): void", cap: "modules",
         adr: "ADR-0076",
         doc: "Invoca un comando de módulo; responde exactamente una vez por `__elur_module_result`, nunca bloquea. `module = \"__elur_module_ctl\"` es el canal de control (handshake/subscribe/unsubscribe/release-all/cesm.*) que atiende el registry del host (Apéndice F).",

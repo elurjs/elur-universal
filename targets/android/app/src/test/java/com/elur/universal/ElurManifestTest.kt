@@ -197,4 +197,21 @@ class ElurManifestTest {
         assertEquals("abababab", fp)
         assertEquals("hermes", ElurManifest.engineOf(manifest(fs, engine = "hermes")))
     }
+
+    @Test
+    fun `ADR-0194 surface — vocabulario native|custom|auto, ausente o inválido → null`() {
+        val fs = mapOf("elurSignals.js" to sig, "elurApp.js" to app)
+        fun withSurface(v: String?) =
+                JSONObject(manifest(fs)).apply { if (v != null) put("surface", v) }.toString()
+        assertEquals("native", ElurManifest.surfaceOf(withSurface("native")))
+        assertEquals("custom", ElurManifest.surfaceOf(withSurface("custom")))
+        assertEquals("auto", ElurManifest.surfaceOf(withSurface("auto")))
+        // Ausente → null (el caller cae a "native"); fuera del
+        // vocabulario → null (un valor desconocido nunca selecciona
+        // un carril que el host no sabe pintar).
+        assertEquals(null, ElurManifest.surfaceOf(withSurface(null)))
+        assertEquals(null, ElurManifest.surfaceOf(withSurface("skia")))
+        assertEquals(null, ElurManifest.surfaceOf(withSurface("")))
+        assertEquals(null, ElurManifest.surfaceOf("{no json"))
+    }
 }
