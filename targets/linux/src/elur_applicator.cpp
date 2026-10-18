@@ -3673,7 +3673,7 @@ static float baselineOf(AppNode &n, float w, float h) {
 
 // ELUR_FONT_SCALE: override dev/paridad — gana sobre el setting del
 // escritorio. Devuelve ≤0 si no hay override válido.
-static double envFontScale() {
+double elurEnvFontScale() {
   const char *e = getenv("ELUR_FONT_SCALE");
   if (!e || !*e)
     return -1;
@@ -3687,7 +3687,7 @@ static double envFontScale() {
 // Sin override la fuente es text-scaling-factor de GNOME, con watch =
 // equivalente a onConfigurationChanged + ElurFontScale.reapplyAll.
 void Applicator::initFontScale() {
-  double s = envFontScale();
+  double s = elurEnvFontScale();
   if (s <= 0) {
     GSettingsSchemaSource *src = g_settings_schema_source_get_default();
     GSettingsSchema *sc = src ? g_settings_schema_source_lookup(

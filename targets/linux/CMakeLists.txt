@@ -105,6 +105,20 @@ if(EXISTS ${ELUR_SKIA_LIBS_DIR}/libskia.a)
     set(ELUR_SKIA_LIB ${ELUR_SKIA_LIBS_DIR}/libskia.a
         ${ELUR_SKIA_LIBS_DIR}/libskcms.a)
     message(STATUS "skia opt-in: ${ELUR_SKIA_LIBS_DIR}/libskia.a")
+    # Fase 3 — módulos de texto (rebuild con harfbuzz+icu bundled,
+    # args del PoC/skia out/linux-text): paragraph+shaper+unicode.
+    # Sin libskparagraph.a el árbol cae al path measureText/drawString
+    # (ELUR_SKIA_TEXT=1 marca el path completo — PUBLIC: la cabecera
+    # cambia de layout y el flag debe llegar a todo consumidor).
+    if(EXISTS ${ELUR_SKIA_LIBS_DIR}/libskparagraph.a)
+        target_compile_definitions(elur-skiatree PUBLIC ELUR_SKIA_TEXT=1)
+        foreach(m skparagraph skshaper skunicode_icu skunicode_core
+                  icu harfbuzz)
+            if(EXISTS ${ELUR_SKIA_LIBS_DIR}/lib${m}.a)
+                list(APPEND ELUR_SKIA_LIB ${ELUR_SKIA_LIBS_DIR}/lib${m}.a)
+            endif()
+        endforeach()
+    endif()
 endif()
 
 add_executable(elur-linux

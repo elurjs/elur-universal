@@ -9,8 +9,17 @@
 #include "include/core/SkFontMetrics.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkTypeface.h"
+#if ELUR_SKIA_TEXT
+#include "modules/skparagraph/include/ParagraphBuilder.h"
+#include "modules/skparagraph/include/ParagraphStyle.h"
+#include "modules/skparagraph/include/TextStyle.h"
+#include "modules/skunicode/include/SkUnicode_icu.h"
+#endif
 
 namespace elur::skia {
+#if ELUR_SKIA_TEXT
+namespace tl = ::skia::textlayout;
+#endif
 
 // ── Colores ──────────────────────────────────────────────────────
 // El wire trae cadenas CSS ("#rrggbb[aa]", "rgb()", "rgba()",
@@ -459,6 +468,99 @@ float SkiaTree::lineHeightPx(const SkiaNode &n, const SkFont &f) const {
   return fm.fDescent - fm.fAscent + fm.fLeading;
 }
 
+#if ELUR_SKIA_TEXT
+// Fase 3 — el bloque de texto completo pasa por SkParagraph: shaping
+// harfbuzz (kerning/ligaduras), wrap UAX#14 + bidi reales via
+// SkUnicodes::ICU (el provider Bidi tiene los flags UTF-8 sin
+// implementar → abort en el shaper), align/dirección/maxLines del
+// ParagraphStyle. La font resolution es la misma fontconfig que
+// fontFor — la primera familia del stack CSS.
+std::unique_ptr<tl::Paragraph> SkiaTree::paragraphFor(const SkiaNode &n,
+                                                      const std::string &txt,
+                                                      float layoutW,
+                                                      double alpha) {
+  if (!fontCol_) {
+    fontCol_ = sk_make_sp<tl::FontCollection>();
+    if (fontMgr_)
+      fontCol_->setDefaultFontManager(fontMgr_);
+    fontCol_->enableFontFallback();
+  }
+  tl::ParagraphStyle ps;
+  auto di = n.props.find("dir");
+  ps.setTextDirection(di != n.props.end() && di->second == "rtl"
+                          ? tl::TextDirection::kRtl
+                          : tl::TextDirection::kLtr);
+  // textAlign explícito gana; sin él kStart — el lado lo resuelve dir
+  // (paridad views: justify sin textAlign explícito).
+  const std::string &al = n.textAlign;
+  ps.setTextAlign(al == "center"    ? tl::TextAlign::kCenter
+                  : al == "right"   ? tl::TextAlign::kRight
+                  : al == "end"     ? tl::TextAlign::kEnd
+                  : al == "left"    ? tl::TextAlign::kLeft
+                  : al == "justify" ? tl::TextAlign::kJustify
+                                    : tl::TextAlign::kStart);
+  int maxLines = 0;
+  if (auto it = n.props.find("numberOfLines"); it != n.props.end())
+    maxLines = atoi(it->second.c_str());
+  if (maxLines > 0) {
+    ps.setMaxLines((size_t)maxLines);
+    ps.setEllipsis(SkString("\xe2\x80\xa6")); // U+2026 — paridad "…" de Pango
+  }
+  tl::TextStyle ts;
+  float fs = n.fontSizePx > 0 ? n.fontSizePx : 14.f;
+  ts.setFontSize(fs * (float)fontScale_);
+  int weight = 400;
+  if (auto it = n.visual.find("fontWeight"); it != n.visual.end()) {
+    const std::string &w = it->second;
+    weight = w == "bold"     ? 700
+             : w == "normal" ? 400
+                             : (int)strtol(w.c_str(), nullptr, 10);
+    if (weight <= 0)
+      weight = 400;
+  }
+  bool italic = false;
+  if (auto it = n.visual.find("fontStyle"); it != n.visual.end())
+    italic = it->second == "italic";
+  ts.setFontStyle(SkFontStyle(weight, SkFontStyle::kNormal_Width,
+                              italic ? SkFontStyle::kItalic_Slant
+                                     : SkFontStyle::kUpright_Slant));
+  if (auto it = n.visual.find("fontFamily"); it != n.visual.end()) {
+    std::string fam = it->second.substr(0, it->second.find(','));
+    while (!fam.empty() &&
+           (fam.front() == ' ' || fam.front() == '\'' || fam.front() == '"'))
+      fam.erase(fam.begin());
+    while (!fam.empty() &&
+           (fam.back() == ' ' || fam.back() == '\'' || fam.back() == '"'))
+      fam.pop_back();
+    if (!fam.empty())
+      ts.setFontFamilies({SkString(fam.c_str())});
+  }
+  SkColor col = 0xff111111; // color base del host (#111, BASE_CSS)
+  if (auto it = n.visual.find("color"); it != n.visual.end())
+    parseColor(it->second, col);
+  ts.setColor(SkColorSetA(col, SkColorGetA(col) * alpha));
+  int deco = tl::TextDecoration::kNoDecoration;
+  if (auto it = n.visual.find("textDecoration"); it != n.visual.end()) {
+    if (it->second.find("underline") != std::string::npos)
+      deco |= tl::TextDecoration::kUnderline;
+    if (it->second.find("line-through") != std::string::npos)
+      deco |= tl::TextDecoration::kLineThrough;
+  }
+  ts.setDecoration((tl::TextDecoration)deco);
+  if (n.lineHeight > 0) {
+    ts.setHeight(n.lineHeight); // multiplicador unitless ADR-0140
+    ts.setHeightOverride(true);
+  }
+  ps.setTextStyle(ts);
+  static sk_sp<SkUnicode> uni = SkUnicodes::ICU::Make();
+  auto b = tl::ParagraphBuilder::make(ps, fontCol_, uni);
+  b->addText(txt.c_str(), txt.size());
+  auto p = b->Build();
+  p->layout(layoutW > 0 ? layoutW : SK_ScalarInfinity);
+  return p;
+}
+#endif // ELUR_SKIA_TEXT
+
 std::vector<std::string>
 SkiaTree::wrapLines(const SkiaNode &n, const std::string &txt, float maxW) {
   // Wrap por palabras (paridad PANGO_WRAP_WORD_CHAR). maxW ≤ 0 = sin
@@ -584,6 +686,11 @@ void SkiaTree::measure(int id, float w, int wMode, float h, int hMode,
     return;
   }
   float availW = (wMode == 0) ? -1.f : w - n.padL - n.padR;
+#if ELUR_SKIA_TEXT
+  auto para = paragraphFor(n, txt, availW);
+  float fh = para->getHeight() + n.padT + n.padB;
+  ow = (wMode == 1) ? w : para->getLongestLine() + n.padL + n.padR;
+#else
   std::vector<std::string> lines = wrapLines(n, txt, availW);
   SkFont f = fontFor(n);
   float lw = 0;
@@ -595,9 +702,12 @@ void SkiaTree::measure(int id, float w, int wMode, float h, int hMode,
   float lh = lineHeightPx(n, f);
   float fh = lines.size() * lh;
   ow = (wMode == 1) ? w : lw + n.padL + n.padR;
+#endif
   if (wMode == 2 && ow > w)
     ow = w;
+#if !ELUR_SKIA_TEXT
   fh += n.padT + n.padB;
+#endif
   oh = (hMode == 1) ? h : (hMode == 2 && fh > h) ? h : fh;
 }
 
@@ -609,6 +719,12 @@ float SkiaTree::baseline(int id, float w, float h) {
   SkiaNode &n = it->second;
   if (!isMeasuredLeaf(id))
     return h;
+#if ELUR_SKIA_TEXT
+  auto para = paragraphFor(n, n.text, n.rw - n.padL - n.padR);
+  float block = para->getHeight();
+  float top = n.padT + (h - n.padT - n.padB - block) / 2;
+  return top + para->getAlphabeticBaseline();
+#else
   SkFont f = fontFor(n);
   SkFontMetrics fm;
   f.getMetrics(&fm);
@@ -617,6 +733,7 @@ float SkiaTree::baseline(int id, float w, float h) {
   float block = lines.size() * lh;
   float top = n.padT + (h - n.padT - n.padB - block) / 2;
   return top + (lh - (fm.fDescent - fm.fAscent)) / 2 - fm.fAscent;
+#endif
 }
 
 // ── Paint ────────────────────────────────────────────────────────
@@ -801,8 +918,14 @@ void SkiaTree::paintBox(SkCanvas &c, SkiaNode &n, float x, float y,
 void SkiaTree::paintTextBlock(SkCanvas &c, SkiaNode &n, const std::string &txt,
                               float x, float y, float w, float h,
                               double alpha) {
-  SkFont f = fontFor(n);
   float innerW = w - n.padL - n.padR;
+#if ELUR_SKIA_TEXT
+  auto para = paragraphFor(n, txt, innerW, alpha);
+  float block = para->getHeight();
+  float top = y + n.padT + (h - n.padT - n.padB - block) / 2; // valign center
+  para->paint(&c, x + n.padL, top);
+#else
+  SkFont f = fontFor(n);
   std::vector<std::string> lines = wrapLines(n, txt, innerW);
   if (lines.empty())
     return;
@@ -848,6 +971,7 @@ void SkiaTree::paintTextBlock(SkCanvas &c, SkiaNode &n, const std::string &txt,
       c.drawLine(lx, ly, lx + lw, ly, dp);
     }
   }
+#endif
 }
 
 // Controles — paridad visual GTK4 simplificada (fase 1): switch =

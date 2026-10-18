@@ -32,6 +32,10 @@
 #include "include/core/SkFontStyle.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkRRect.h"
+#if ELUR_SKIA_TEXT
+#include "modules/skparagraph/include/FontCollection.h"
+#include "modules/skparagraph/include/Paragraph.h"
+#endif
 
 namespace elur::skia {
 
@@ -188,6 +192,9 @@ public:
 
 private:
   sk_sp<SkFontMgr> fontMgr_;
+#if ELUR_SKIA_TEXT
+  sk_sp<::skia::textlayout::FontCollection> fontCol_; // perezosa de fontMgr_
+#endif
   double fontScale_ = 1.0;
   bool rtl_ = false;
   // Intrínsecos inyectados por el glue (0 = sin medir — fallback
@@ -200,6 +207,15 @@ private:
   void paintTextBlock(SkCanvas &c, SkiaNode &n, const std::string &txt, float x,
                       float y, float w, float h, double alpha);
   SkFont fontFor(const SkiaNode &n) const;
+#if ELUR_SKIA_TEXT
+  // SkParagraph (fase 3): shaping+wrap+bidi reales — el layoutW es el
+  // ancho interno ya restado de padding; ≤0 = sin wrap. La font
+  // collection se construye perezosa del fontMgr inyectado. Sin la
+  // lib (ELUR_SKIA_TEXT ausente) el path es fontFor+wrapLines.
+  std::unique_ptr<::skia::textlayout::Paragraph>
+  paragraphFor(const SkiaNode &n, const std::string &txt, float layoutW,
+               double alpha = 1.0);
+#endif
   // Wrap por palabras a maxW (PANGO_WRAP_WORD_CHAR) — devuelve las
   // líneas ya cortadas a numberOfLines si la prop existe.
   std::vector<std::string> wrapLines(const SkiaNode &n, const std::string &txt,

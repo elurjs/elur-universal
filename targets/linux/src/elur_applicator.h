@@ -318,6 +318,9 @@ bool elurAriaRole(const std::string &aria, GtkAccessibleRole &out);
 // keysym GDK → nombre DOM del evento `key` — compartido con el
 // controller de teclado del carril Skia (elur_skia_app).
 std::string elurDomKeyName(guint kv);
+// ELUR_FONT_SCALE override (≤0 = sin override) — compartido con el
+// carril Skia, que resuelve el mismo origen de fontScale.
+double elurEnvFontScale();
 // Combo canónico `ctrl+alt+shift+meta+tecla` (src/ir/shortcut.ts,
 // ADR-0179) y el filtro "dispara editando" — compartidos con el
 // registro de atajos del carril Skia.

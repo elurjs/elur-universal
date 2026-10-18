@@ -116,6 +116,12 @@ public:
   GtkWidget *pvLayer_ = nullptr;
   std::unordered_map<int, GtkWidget *> pvWidgets_;
 
+  // fontScale (§1.4, espejo sp): mismo origen que el carril views —
+  // ELUR_FONT_SCALE o text-scaling-factor de GNOME, con watch.
+  GSettings *fontScaleSettings_ = nullptr;
+  void initFontScale();
+  void applyFontScale(double s);
+
   // Pipeline de imagen (ADR-0071 — mismas cotas que el carril views:
   // dedup por src, cache LRU por bytes, presión live).
   SoupSession *soup_ = nullptr;
@@ -851,8 +857,7 @@ void SkiaApplicator::init(GtkWidget *surface, const HostOptions &opts,
   if (fc)
     FcConfigReference(fc);
   tree_.setFontMgr(SkFontMgr_New_FontConfig(fc, SkFontScanner_Make_FreeType()));
-  if (const char *s = getenv("ELUR_FONT_SCALE"))
-    tree_.setFontScale(atof(s));
+  initFontScale();
 
   // Intrínsecos de switch/slider medidos de widgets GTK reales
   // (unrealized — measure resuelve estilo sin realization). Paridad
@@ -946,6 +951,10 @@ void SkiaApplicator::shutdown() {
     g_object_unref(im_);
     im_ = nullptr;
   }
+  if (fontScaleSettings_) {
+    g_object_unref(fontScaleSettings_);
+    fontScaleSettings_ = nullptr;
+  }
   if (imgCanc_)
     g_cancellable_cancel(imgCanc_);
   // Las respuestas canceladas llegan igualmente al finish — el
@@ -955,6 +964,45 @@ void SkiaApplicator::shutdown() {
   if (soup_)
     soup_session_abort(soup_);
   yoga::shutdown();
+}
+
+// fontScale (§1.4 — espejo del contrato sp de Android): el fontSize
+// declarado se multiplica por el factor vigente. Mismo origen que el
+// carril views: ELUR_FONT_SCALE (dev) → text-scaling-factor de GNOME
+// con watch → 1.0. Sin esto el carril medía distinto que views en el
+// mismo escritorio (row wrap falso).
+void SkiaApplicator::initFontScale() {
+  double s = elurEnvFontScale();
+  if (s <= 0) {
+    GSettingsSchemaSource *src = g_settings_schema_source_get_default();
+    GSettingsSchema *sc = src ? g_settings_schema_source_lookup(
+                                    src, "org.gnome.desktop.interface", TRUE)
+                              : nullptr;
+    if (sc) {
+      fontScaleSettings_ = g_settings_new("org.gnome.desktop.interface");
+      g_settings_schema_unref(sc);
+      s = g_settings_get_double(fontScaleSettings_, "text-scaling-factor");
+      g_signal_connect(fontScaleSettings_, "changed::text-scaling-factor",
+                       G_CALLBACK(+[](GSettings *gs, const char *, gpointer) {
+                         double v =
+                             g_settings_get_double(gs, "text-scaling-factor");
+                         if (v > 0)
+                           g_skia.applyFontScale(v);
+                       }),
+                       nullptr);
+    }
+  }
+  tree_.setFontScale(s > 0 ? s : 1.0);
+}
+
+// Re-aplica un factor nuevo: las hojas remiden con la fuente escalada
+// y relayout — mismo efecto que Applicator::applyFontScale en views.
+void SkiaApplicator::applyFontScale(double s) {
+  if (s <= 0)
+    return;
+  tree_.setFontScale(s);
+  yoga::markAllLeavesDirty();
+  relayout();
 }
 
 void SkiaApplicator::stopFling() { flingNode_ = 0; }
