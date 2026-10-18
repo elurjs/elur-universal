@@ -39,6 +39,11 @@
 // falso ahí, así que el área ni se usa).
 GtkWidget *elur_skia_area_new(void);
 
+// ElurSkiaGlArea — la misma injerta accesible pero sobre GtkGLArea
+// para el backend GPU opt-in (fase 4). Mismo layout de instancia:
+// mgr al final, igual que ElurSkiaArea.
+GtkWidget *elur_skia_glarea_new(void);
+
 // Solo existe contenido cuando el carril Skia compila (lib presente)
 // — el manager es un TU vacío en el build stub, igual que
 // elur_skia_app.cpp.

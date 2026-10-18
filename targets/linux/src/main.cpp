@@ -110,7 +110,21 @@ void onActivate(GtkApplication *app, gpointer) {
   // GtkDrawingArea (skia opt-in). Si se pidió skia sin la cap
   // compilada, el warn+fallback lo emite hostInit y aquí cae a fixed.
   bool wantSkia = g_opts.renderer == "skia" && elur::skiaAvailable();
-  g_rootFixed = wantSkia ? elur_skia_area_new() : gtk_fixed_new();
+  // Superficie Skia: raster por GtkDrawingArea (default) o GPU por
+  // GtkGLArea cuando el backend es "gl" (fase 4, opt-in — con fallback
+  // a raster si el contexto GL no arranca). Sin ELUR_SKIA_GL compilado
+  // la petición gl cae a raster con warn.
+  bool wantGl = g_opts.skiaBackend == "gl";
+#if !ELUR_SKIA_GL
+  if (wantSkia && wantGl) {
+    g_warning("[elur-linux] skia-backend=gl sin soporte GPU compilado "
+              "(libskia raster) — cayendo a raster");
+    wantGl = false;
+  }
+#endif
+  g_rootFixed = !wantSkia ? gtk_fixed_new()
+                : wantGl  ? elur_skia_glarea_new()
+                          : elur_skia_area_new();
   if (wantSkia) {
     // ADR-0181 — platform views bajo el carril árbol: el árbol se
     // pinta en el área pero las vistas nativas declaran widgets GTK
@@ -191,6 +205,8 @@ int main(int argc, char **argv) {
       next(g_opts.deeplink);
     else if (a == "--renderer")
       next(g_opts.renderer);
+    else if (a == "--skia-backend")
+      next(g_opts.skiaBackend);
     else if (a == "--shot")
       next(g_opts.shot);
     else if (a == "--shot-delay")
@@ -218,6 +234,8 @@ int main(int argc, char **argv) {
   if (g_opts.renderer == "views")
     if (const char *r = getenv("ELUR_RENDERER"))
       g_opts.renderer = r;
+  if (const char *b = getenv("ELUR_SKIA_BACKEND"))
+    g_opts.skiaBackend = b;
 
   GtkApplication *app =
       // NON_UNIQUE: instancias paralelas (paridad multi-carril, apps

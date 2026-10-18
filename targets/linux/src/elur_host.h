@@ -34,6 +34,10 @@ struct HostOptions {
   // "views" (default) | "skia" (opt-in ADR-0123; sin ELUR_HAS_SKIA
   // compilado el host cae a views con warn explícito).
   std::string renderer = "views";
+  // Backend de superficie del carril Skia (fase 4): "raster" (default)
+  // | "gl" (Ganesh sobre GtkGLArea, opt-in; si el contexto GL falla
+  // cae a raster con warn).
+  std::string skiaBackend = "raster";
   std::string shot; // --shot PATH: captura PNG tras el boot y sale
   int shotMs = 900; // --shot-delay
 };

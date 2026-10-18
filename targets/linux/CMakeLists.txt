@@ -106,7 +106,7 @@ if(EXISTS ${ELUR_SKIA_LIBS_DIR}/libskia.a)
         ${ELUR_SKIA_LIBS_DIR}/libskcms.a)
     message(STATUS "skia opt-in: ${ELUR_SKIA_LIBS_DIR}/libskia.a")
     # Fase 3 — módulos de texto (rebuild con harfbuzz+icu bundled,
-    # args del PoC/skia out/linux-text): paragraph+shaper+unicode.
+    # args del vendor/skia out/linux-text): paragraph+shaper+unicode.
     # Sin libskparagraph.a el árbol cae al path measureText/drawString
     # (ELUR_SKIA_TEXT=1 marca el path completo — PUBLIC: la cabecera
     # cambia de layout y el flag debe llegar a todo consumidor).
@@ -118,6 +118,20 @@ if(EXISTS ${ELUR_SKIA_LIBS_DIR}/libskia.a)
                 list(APPEND ELUR_SKIA_LIB ${ELUR_SKIA_LIBS_DIR}/lib${m}.a)
             endif()
         endforeach()
+    endif()
+    # Fase 4 — backend GPU opt-in: si la libskia trae Ganesh GL
+    # (rebuild con skia_use_gl/egl/epoxy_egl) expone ELUR_SKIA_GL y
+    # enlaza epoxy; sin esos símbolos backend=gl cae a raster con warn.
+    find_program(NM_EXECUTABLE nm)
+    if(NM_EXECUTABLE)
+        execute_process(COMMAND ${NM_EXECUTABLE} ${ELUR_SKIA_LIBS_DIR}/libskia.a
+            OUTPUT_VARIABLE ELUR_SKIA_SYMS ERROR_QUIET)
+        if(ELUR_SKIA_SYMS MATCHES "GrDirectContexts6MakeGL")
+            target_compile_definitions(elur-skiatree PUBLIC ELUR_SKIA_GL=1)
+            pkg_check_modules(EPOXY REQUIRED IMPORTED_TARGET epoxy)
+            list(APPEND ELUR_SKIA_LIB PkgConfig::EPOXY)
+            message(STATUS "skia gpu: backend gl disponible (--skia-backend gl)")
+        endif()
     endif()
 endif()
 

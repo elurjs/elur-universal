@@ -324,8 +324,53 @@ GtkWidget *elur_skia_area_new(void) {
   return GTK_WIDGET(g_object_new(elur_skia_area_get_type(), nullptr));
 }
 
+// ── ElurSkiaGlArea — mismo injerto accesible sobre GtkGLArea ──────
+// Backend GPU opt-in (fase 4). Idéntico layout {parent, mgr} para que
+// set_a11y/shutdown sirvan a cualquiera de las dos superficies.
+typedef struct _ElurSkiaGlArea ElurSkiaGlArea;
+typedef struct {
+  GtkGLAreaClass parent_class;
+} ElurSkiaGlAreaClass;
+struct _ElurSkiaGlArea {
+  GtkGLArea parent_instance;
+  elur::SkiaA11y *mgr;
+};
+
+#define ELUR_TYPE_SKIA_GLAREA (elur_skia_glarea_get_type())
+#define ELUR_SKIA_GLAREA(o)                                                    \
+  (G_TYPE_CHECK_INSTANCE_CAST((o), ELUR_TYPE_SKIA_GLAREA, ElurSkiaGlArea))
+GType elur_skia_glarea_get_type(void);
+
+static void skiaGlAreaAccessibleInit(GtkAccessibleInterface *iface);
+
+G_DEFINE_TYPE_WITH_CODE(ElurSkiaGlArea, elur_skia_glarea, GTK_TYPE_GL_AREA,
+                        G_IMPLEMENT_INTERFACE(GTK_TYPE_ACCESSIBLE,
+                                              skiaGlAreaAccessibleInit))
+
+static void elur_skia_glarea_class_init(ElurSkiaGlAreaClass *) {}
+static void elur_skia_glarea_init(ElurSkiaGlArea *self) { self->mgr = nullptr; }
+
+static GtkAccessible *skiaGlAreaFirstChild(GtkAccessible *acc) {
+  ElurSkiaGlArea *self = ELUR_SKIA_GLAREA(acc);
+  if (!self->mgr)
+    return nullptr;
+  void *c = self->mgr->firstRootAcc();
+  return c ? GTK_ACCESSIBLE(g_object_ref(G_OBJECT(c))) : nullptr;
+}
+
+static void skiaGlAreaAccessibleInit(GtkAccessibleInterface *iface) {
+  iface->get_first_accessible_child = skiaGlAreaFirstChild;
+}
+
+GtkWidget *elur_skia_glarea_new(void) {
+  return GTK_WIDGET(g_object_new(elur_skia_glarea_get_type(), nullptr));
+}
+
 void elur_skia_area_set_a11y(GtkWidget *area, elur::SkiaA11y *mgr) {
-  ELUR_SKIA_AREA(area)->mgr = mgr;
+  if (G_TYPE_CHECK_INSTANCE_TYPE(G_OBJECT(area), ELUR_TYPE_SKIA_GLAREA))
+    ELUR_SKIA_GLAREA(area)->mgr = mgr;
+  else
+    ELUR_SKIA_AREA(area)->mgr = mgr;
 }
 
 namespace elur {
@@ -347,7 +392,7 @@ void SkiaA11y::shutdown() {
   // El widget sobrevive al manager en el teardown — su vfunc de
   // first_child desreferencia mgr si queda colgando.
   if (area_)
-    ELUR_SKIA_AREA(area_)->mgr = nullptr;
+    elur_skia_area_set_a11y(area_, nullptr);
   for (auto &kv : accs_)
     g_object_unref(kv.second);
   accs_.clear();
@@ -938,4 +983,5 @@ void SkiaA11y::apply(int id, const std::string &key, bool isNull,
 // Build stub — el símbolo existe para que main.cpp compile; wantSkia
 // es falso sin la lib así que el área retornada no llega a usarse.
 GtkWidget *elur_skia_area_new(void) { return gtk_drawing_area_new(); }
+GtkWidget *elur_skia_glarea_new(void) { return gtk_drawing_area_new(); }
 #endif // ELUR_HAS_SKIA

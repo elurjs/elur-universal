@@ -27,6 +27,7 @@
 #include <cairo.h>
 #include <cmath>
 #include <cstdlib>
+#include <epoxy/gl.h>
 #include <libsoup/soup.h>
 #include <list>
 #include <unordered_map>
@@ -34,7 +35,17 @@
 
 #include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
+#include "include/core/SkColorSpace.h"
 #include "include/core/SkImage.h"
+#if ELUR_SKIA_GL
+#include "include/gpu/ganesh/GrBackendSurface.h"
+#include "include/gpu/ganesh/GrDirectContext.h"
+#include "include/gpu/ganesh/SkSurfaceGanesh.h"
+#include "include/gpu/ganesh/gl/GrGLBackendSurface.h"
+#include "include/gpu/ganesh/gl/GrGLDirectContext.h"
+#include "include/gpu/ganesh/gl/GrGLInterface.h"
+#include "include/gpu/ganesh/gl/epoxy/GrGLMakeEpoxyEGLInterface.h"
+#endif
 #include "include/ports/SkFontMgr_fontconfig.h"
 #include "include/ports/SkFontScanner_FreeType.h"
 
@@ -121,6 +132,35 @@ public:
   GSettings *fontScaleSettings_ = nullptr;
   void initFontScale();
   void applyFontScale(double s);
+
+  // Backend GPU opt-in (fase 4): Ganesh sobre GtkGLArea. raster por
+  // default — si MakeGL falla, fallbackToRaster cambia el widget.
+  bool glBackend_ = false;
+#if ELUR_SKIA_GL
+  struct {
+    sk_sp<const GrGLInterface> iface;
+    sk_sp<GrDirectContext> ctx;
+    // Surface cacheada por (w,h,fbo) — crear rt+surface por frame es el
+    // coste dominante bajo rasterizadores por software (llvmpipe).
+    sk_sp<SkSurface> surface;
+    int w = 0, h = 0;
+    unsigned fbo = 0;
+    bool failed = false;
+  } gl_;
+#endif
+  void wireSurface();
+  void fallbackToRaster();
+  // Repintado: en GLArea con auto_render=FALSE el "render" solo se
+  // emite si se pidió explícitamente — queue_draw solo marca dirty.
+  void repaint() {
+#if ELUR_SKIA_GL
+    if (glBackend_ && GTK_IS_GL_AREA(area_)) {
+      gtk_gl_area_queue_render(GTK_GL_AREA(area_));
+      return;
+    }
+#endif
+    gtk_widget_queue_draw(area_);
+  }
 
   // Pipeline de imagen (ADR-0071 — mismas cotas que el carril views:
   // dedup por src, cache LRU por bytes, presión live).
@@ -330,7 +370,7 @@ void SkiaApplicator::setFocus(int id) {
       imCursor();
     }
   }
-  gtk_widget_queue_draw(area_);
+  repaint();
 }
 
 void SkiaApplicator::focusStep(int dir) {
@@ -386,7 +426,7 @@ void SkiaApplicator::setValueEmit(int id, const std::string &v) {
                   std::string("\",\"composing\":") +
                   (imComposing_ ? "true}" : "false}");
   emitBound(id, "input", d);
-  gtk_widget_queue_draw(area_);
+  repaint();
 }
 
 // Popup de candidatas IBus: esquina inferior del input en coords del
@@ -427,6 +467,100 @@ void skiaDrawFunc(GtkDrawingArea *, cairo_t *cr, int w, int h, gpointer) {
   cairo_surface_destroy(img);
 }
 
+#if ELUR_SKIA_GL
+// Backend GPU (fase 4): dentro del signal "render" el contexto GL del
+// GtkGLArea ya es current — Ganesh envuelve el FBO que GTK tiene bound
+// (puede ser un FBO intermedio, no el 0) y el árbol pinta igual que el
+// raster. Si el contexto/interfaz no existe, una vez warn + swap del
+// widget al área raster (fallback real, no silencio).
+gboolean skiaGlRender(GtkGLArea *area, GdkGLContext *, gpointer) {
+  if (g_skia.gl_.failed)
+    return TRUE;
+  if (!g_skia.gl_.ctx) {
+    g_skia.gl_.iface = GrGLInterfaces::MakeEpoxyEGL();
+    if (g_skia.gl_.iface)
+      g_skia.gl_.ctx = GrDirectContexts::MakeGL(g_skia.gl_.iface);
+    if (!g_skia.gl_.ctx) {
+      g_skia.gl_.failed = true;
+      g_warning("[skia] backend gl: sin GrDirectContext — cayendo a raster");
+      g_idle_add(
+          +[](gpointer) -> gboolean {
+            g_skia.fallbackToRaster();
+            return G_SOURCE_REMOVE;
+          },
+          nullptr);
+      return TRUE;
+    }
+    g_message("[skia] backend gl activo (Ganesh via epoxy)");
+  }
+  int scale = gtk_widget_get_scale_factor(GTK_WIDGET(area));
+  int w = gtk_widget_get_width(GTK_WIDGET(area)) * scale;
+  int h = gtk_widget_get_height(GTK_WIDGET(area)) * scale;
+  if (w <= 0 || h <= 0)
+    return TRUE;
+  GLint fbo = 0;
+  glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
+  if (!g_skia.gl_.surface || g_skia.gl_.w != w || g_skia.gl_.h != h ||
+      g_skia.gl_.fbo != (unsigned)fbo) {
+    GrGLFramebufferInfo fboInfo;
+    fboInfo.fFBOID = (GrGLuint)fbo;
+    fboInfo.fFormat = GL_RGBA8;
+    auto rt = GrBackendRenderTargets::MakeGL(w, h, 0, 0, fboInfo);
+    g_skia.gl_.surface = SkSurfaces::WrapBackendRenderTarget(
+        g_skia.gl_.ctx.get(), rt, kBottomLeft_GrSurfaceOrigin,
+        kRGBA_8888_SkColorType, nullptr, nullptr);
+    g_skia.gl_.w = w;
+    g_skia.gl_.h = h;
+    g_skia.gl_.fbo = (unsigned)fbo;
+    if (!g_skia.gl_.surface) {
+      g_warning("[skia] backend gl: WrapBackendRenderTarget falló");
+      return TRUE;
+    }
+  }
+  g_skia.gl_.surface->getCanvas()->clear(SK_ColorWHITE);
+  g_skia.tree_.paint(*g_skia.gl_.surface->getCanvas());
+  g_skia.gl_.ctx->flushAndSubmit();
+  return TRUE;
+}
+
+// El contexto muere con el widget — los objetos Ganesh deben soltarse
+// mientras un contexto GL sigue existiendo (unrealize del GLArea).
+void skiaGlUnrealize(GtkWidget *, gpointer) {
+  g_skia.gl_.surface.reset();
+  g_skia.gl_.w = g_skia.gl_.h = 0;
+  g_skia.gl_.fbo = 0;
+  g_skia.gl_.ctx.reset();
+  g_skia.gl_.iface.reset();
+}
+
+// Si el GLArea no pudo crear su contexto, "render" no se emite jamás —
+// el fallback debe dispararse aquí, no en render. El error se asienta
+// perezoso (realize o primer snapshot): se relee a los 300 ms, tiempo
+// suficiente para el primer frame y sin tocar el path de éxito (si el
+// ctx Ganesh ya existe no hay nada que mirar).
+void skiaGlRealize(GtkWidget *area, gpointer) {
+  g_object_ref(area);
+  g_timeout_add(
+      300,
+      +[](gpointer p) -> gboolean {
+        GtkWidget *w = GTK_WIDGET(p);
+        if (!g_skia.gl_.ctx) {
+          const GError *err = gtk_gl_area_get_error(GTK_GL_AREA(w));
+          if (err) {
+            g_warning(
+                "[skia] backend gl: contexto GL no disponible (%s) — raster",
+                err->message);
+            g_skia.gl_.failed = true;
+            g_skia.fallbackToRaster();
+          }
+        }
+        g_object_unref(w);
+        return G_SOURCE_REMOVE;
+      },
+      area);
+}
+#endif // ELUR_SKIA_GL
+
 void skiaPressReleased(GtkGestureClick *, int, double x, double y, gpointer) {
   if (g_skia.drag_.consumed) {
     g_skia.drag_.consumed = false;
@@ -442,7 +576,7 @@ void skiaPressReleased(GtkGestureClick *, int, double x, double y, gpointer) {
         g_skia.emitBound(hit, "change",
                          std::string("{\"checked\":") +
                              (on ? "true}" : "false}"));
-        gtk_widget_queue_draw(g_skia.area_);
+        g_skia.repaint();
         return;
       }
       if (it->second.type == "slider") {
@@ -455,7 +589,7 @@ void skiaPressReleased(GtkGestureClick *, int, double x, double y, gpointer) {
                  g_ascii_dtostr(b1, sizeof(b1), (double)v),
                  g_ascii_dtostr(b2, sizeof(b2), (double)v));
         g_skia.emitBound(hit, "input", buf);
-        gtk_widget_queue_draw(g_skia.area_);
+        g_skia.repaint();
         return;
       }
     }
@@ -644,7 +778,7 @@ void skiaDragBegin(GtkGestureDrag *, double x, double y, gpointer) {
                  g_ascii_dtostr(b1, sizeof(b1), (double)v),
                  g_ascii_dtostr(b2, sizeof(b2), (double)v));
         g_skia.emitBound(hit, "input", buf);
-        gtk_widget_queue_draw(g_skia.area_);
+        g_skia.repaint();
       }
     }
     if (!d.mode) {
@@ -700,7 +834,7 @@ void skiaDragUpdate(GtkGestureDrag *, double ox, double oy, gpointer) {
              g_ascii_dtostr(b1, sizeof(b1), (double)v),
              g_ascii_dtostr(b2, sizeof(b2), (double)v));
     g_skia.emitBound(d.target, "input", buf);
-    gtk_widget_queue_draw(g_skia.area_);
+    g_skia.repaint();
     return;
   }
   // Scroll por arrastre (touch-style): el offset del gesto se resta —
@@ -724,7 +858,7 @@ void skiaDragUpdate(GtkGestureDrag *, double ox, double oy, gpointer) {
   if (moved) {
     d.consumed = true;
     g_skia.emitScrollState(d.target);
-    gtk_widget_queue_draw(g_skia.area_);
+    g_skia.repaint();
   }
 }
 
@@ -748,7 +882,7 @@ gboolean skiaFlingTick(GtkWidget *, GdkFrameClock *clock, gpointer) {
     return G_SOURCE_REMOVE;
   }
   g_skia.emitScrollState(g_skia.flingNode_);
-  gtk_widget_queue_draw(g_skia.area_);
+  g_skia.repaint();
   return G_SOURCE_CONTINUE;
 }
 
@@ -833,7 +967,7 @@ gboolean skiaWheelScroll(GtkEventControllerScroll *c, double dx, double dy,
   g_skia.stopFling();
   if (g_skia.tree_.scrollBy(id, (float)dx * 40.f, (float)dy * 40.f)) {
     g_skia.emitScrollState(id);
-    gtk_widget_queue_draw(g_skia.area_);
+    g_skia.repaint();
   }
   return TRUE;
 }
@@ -883,8 +1017,36 @@ void SkiaApplicator::init(GtkWidget *surface, const HostOptions &opts,
     g_object_unref(sl);
   }
 
-  gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area_), skiaDrawFunc, nullptr,
-                                 nullptr);
+  glBackend_ = opts.skiaBackend == "gl" && GTK_IS_GL_AREA(surface);
+  wireSurface();
+  yoga::init();
+  yoga::setMeasureHook(
+      [](int id, float w, int wMode, float h, int hMode, float &ow, float &oh) {
+        g_skia.tree_.measure(id, w, wMode, h, hMode, ow, oh);
+      });
+  yoga::setBaselineHook(
+      [](int id, float w, float h) { return g_skia.tree_.baseline(id, w, h); });
+}
+
+// Cableado común de la superficie — se usa en init y en el fallback
+// GPU→raster (mismo wiring para GtkDrawingArea y GtkGLArea: gestos,
+// teclado, IM, a11y y la capa overlay de platform views).
+void SkiaApplicator::wireSurface() {
+#if ELUR_SKIA_GL
+  if (glBackend_) {
+    gtk_gl_area_set_auto_render(GTK_GL_AREA(area_), FALSE);
+    g_signal_connect(area_, "render", G_CALLBACK(skiaGlRender), nullptr);
+    g_signal_connect(area_, "unrealize", G_CALLBACK(skiaGlUnrealize), nullptr);
+    g_signal_connect_after(area_, "realize", G_CALLBACK(skiaGlRealize),
+                           nullptr);
+    // init corre en idle tras gtk_window_present — si el widget ya está
+    // realized el signal no volverá a emitirse: el check se agenda ya.
+    if (gtk_widget_get_realized(area_))
+      skiaGlRealize(area_, nullptr);
+  } else
+#endif
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area_), skiaDrawFunc,
+                                   nullptr, nullptr);
   GtkGesture *g = gtk_gesture_click_new();
   gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(g), 0);
   g_signal_connect(g, "released", G_CALLBACK(skiaPressReleased), nullptr);
@@ -918,14 +1080,16 @@ void SkiaApplicator::init(GtkWidget *surface, const HostOptions &opts,
   gtk_widget_add_controller(area_, kc);
   g_signal_connect_swapped(area_, "map", G_CALLBACK(gtk_widget_grab_focus),
                            area_);
-  im_ = gtk_im_multicontext_new();
+  if (!im_) {
+    im_ = gtk_im_multicontext_new();
+    g_signal_connect(im_, "commit", G_CALLBACK(skiaImCommit), nullptr);
+    g_signal_connect(im_, "preedit-start", G_CALLBACK(skiaImPreeditStart),
+                     nullptr);
+    g_signal_connect(im_, "preedit-changed", G_CALLBACK(skiaImPreeditChanged),
+                     nullptr);
+    g_signal_connect(im_, "preedit-end", G_CALLBACK(skiaImPreeditEnd), nullptr);
+  }
   gtk_im_context_set_client_widget(im_, area_);
-  g_signal_connect(im_, "commit", G_CALLBACK(skiaImCommit), nullptr);
-  g_signal_connect(im_, "preedit-start", G_CALLBACK(skiaImPreeditStart),
-                   nullptr);
-  g_signal_connect(im_, "preedit-changed", G_CALLBACK(skiaImPreeditChanged),
-                   nullptr);
-  g_signal_connect(im_, "preedit-end", G_CALLBACK(skiaImPreeditEnd), nullptr);
 
   a11y_.init(area_, &tree_);
   // Capa de platform views: el GtkOverlay que envuelve el área (las
@@ -935,13 +1099,23 @@ void SkiaApplicator::init(GtkWidget *surface, const HostOptions &opts,
   // sin factory).
   if (GtkWidget *par = gtk_widget_get_parent(area_); par && GTK_IS_OVERLAY(par))
     pvLayer_ = par;
-  yoga::init();
-  yoga::setMeasureHook(
-      [](int id, float w, int wMode, float h, int hMode, float &ow, float &oh) {
-        g_skia.tree_.measure(id, w, wMode, h, hMode, ow, oh);
-      });
-  yoga::setBaselineHook(
-      [](int id, float w, float h) { return g_skia.tree_.baseline(id, w, h); });
+}
+
+// Fallback GPU→raster: el GLArea quedó vivo pero sin contexto Ganesh
+// válido — lo cambio por un ElurSkiaArea dentro del mismo overlay y
+// re-cableo todo (gestos/teclado/IM/a11y). Los widgets PV del overlay
+// no se tocan.
+void SkiaApplicator::fallbackToRaster() {
+  glBackend_ = false;
+  GtkWidget *overlay = gtk_widget_get_parent(area_);
+  GtkWidget *newArea = elur_skia_area_new();
+  if (overlay && GTK_IS_OVERLAY(overlay)) {
+    gtk_overlay_set_child(GTK_OVERLAY(overlay), newArea);
+  }
+  area_ = newArea;
+  focused_ = 0;
+  wireSurface();
+  repaint();
 }
 
 void SkiaApplicator::shutdown() {
@@ -1112,7 +1286,7 @@ void SkiaApplicator::imgDeliver(const std::string &src, sk_sp<SkImage> img,
     tree_.setImage(id, img);
     yoga::nodeSetText(id); // el natural de la imagen remide la hoja
     relayout();
-    gtk_widget_queue_draw(area_);
+    repaint();
   }
 }
 
@@ -1194,7 +1368,7 @@ void SkiaApplicator::loadImage(int id, const std::string &src) {
           tree_.setImage(id, img);
           yoga::nodeSetText(id);
           relayout();
-          gtk_widget_queue_draw(area_);
+          repaint();
           return;
         }
         g_warning("[image:skia] data: decode falló");
@@ -1215,7 +1389,7 @@ void SkiaApplicator::loadImage(int id, const std::string &src) {
       tree_.setImage(id, ci->second.img);
       yoga::nodeSetText(id);
       relayout();
-      gtk_widget_queue_draw(area_);
+      repaint();
       return;
     }
     auto &waiters = imgInFlight_[src];
@@ -1264,7 +1438,7 @@ void SkiaApplicator::loadImage(int id, const std::string &src) {
   tree_.setImage(id, img);
   yoga::nodeSetText(id); // el natural de la imagen remide la hoja
   relayout();
-  gtk_widget_queue_draw(area_);
+  repaint();
 }
 
 void SkiaApplicator::warnOnce(std::unordered_map<std::string, int> &m,
@@ -1302,7 +1476,7 @@ void SkiaApplicator::relayout() {
     g_skia.tree_.setRect(id, x, y, w, h);
   });
   if (n > 0 && area_)
-    gtk_widget_queue_draw(area_);
+    repaint();
   if (n > 0)
     syncPv();
   if (n > 0 && focused_)
@@ -1575,6 +1749,16 @@ HostRenderer *skiaHostRenderer() { return &g_skia; }
 bool skiaAvailable() { return true; }
 
 } // namespace elur
+
+#if ELUR_SKIA_GL
+// Con skia_use_epoxy_egl la lib no compila un GrGLMakeNativeInterface
+// — GrGLGpu lo referencia igualmente (MakeGL sin iface). Se define a
+// nivel global (linkage externo) delegando a epoxy: resuelve EGL/GLX
+// según el contexto vigente en el thread.
+sk_sp<const GrGLInterface> GrGLMakeNativeInterface() {
+  return GrGLInterfaces::MakeEpoxyEGL();
+}
+#endif
 
 #else // !ELUR_HAS_SKIA
 
