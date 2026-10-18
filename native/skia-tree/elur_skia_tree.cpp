@@ -689,6 +689,26 @@ void SkiaTree::paintNode(SkCanvas &c, SkiaNode &n, float absX, float absY,
       if (auto p = n.props.find("placeholder"); p != n.props.end())
         txt = p->second;
   }
+  // keyboard=password → máscara de bullets (paridad
+  // gtk_entry_set_visibility(false) del carril views) — solo el
+  // value real; el placeholder se muestra en claro.
+  if (n.type == "text-input" && !txt.empty()) {
+    auto k = n.props.find("keyboard");
+    if (k == n.props.end())
+      k = n.props.find("keyboardType");
+    auto vp = n.props.find("value");
+    if (k != n.props.end() && k->second == "password" && vp != n.props.end() &&
+        vp->second == txt) {
+      std::string mask;
+      for (const char *p = txt.c_str(); *p;) {
+        mask += "\xe2\x80\xa2"; // U+2022 BULLET por code point
+        ++p;
+        while ((*p & 0xc0) == 0x80)
+          ++p; // continuación UTF-8
+      }
+      txt = mask;
+    }
+  }
   if (!txt.empty() &&
       (n.type == "text" || n.type == "button" || n.type == "text-input"))
     paintTextBlock(c, n, txt, x, y, w, h, alpha);
@@ -697,6 +717,21 @@ void SkiaTree::paintNode(SkCanvas &c, SkiaNode &n, float absX, float absY,
     paintControl(c, n, x, y, alpha);
   if (n.type == "image" && n.image)
     paintImage(c, n, x, y, alpha);
+
+  // Anillo de foco virtual (fase 2) — GTK4 dibuja un outline
+  // accent-alpha a 1.5px del borde; el foco real lo lleva el glue.
+  if (n.id == focusedId) {
+    SkPaint fp;
+    fp.setStyle(SkPaint::kStroke_Style);
+    fp.setStrokeWidth(2);
+    fp.setColor(0xcc3584e4); // accent Adwaita con alpha
+    fp.setAntiAlias(true);
+    c.drawRRect(
+        SkRRect::MakeRectXY(SkRect::MakeXYWH(x - 1.5f, y - 1.5f, w + 3, h + 3),
+                            brd > 0 ? (float)brd + 1.5f : 2.0f,
+                            brd > 0 ? (float)brd + 1.5f : 2.0f),
+        fp);
+  }
 
   bool clip = n.overflowClip || n.type == "scroll" || n.type == "scroll-view";
   if (clip) {
@@ -788,13 +823,18 @@ void SkiaTree::paintTextBlock(SkCanvas &c, SkiaNode &n, const std::string &txt,
     strike = it->second.find("line-through") != std::string::npos;
   }
   float baseTop = top + (lh - (fm.fDescent - fm.fAscent)) / 2 - fm.fAscent;
+  // CSS dir ≈ text-align:start — el ink se alinea al borde start
+  // (justify del carril views; un textAlign explícito gana).
+  auto di = n.props.find("dir");
+  const bool rtl = di != n.props.end() && di->second == "rtl";
   for (size_t i = 0; i < lines.size(); i++) {
     const std::string &l = lines[i];
     float lw = f.measureText(l.data(), l.size(), SkTextEncoding::kUTF8);
     float lx = x + n.padL;
     if (n.textAlign == "center")
       lx += (innerW - lw) / 2;
-    else if (n.textAlign == "right" || n.textAlign == "end")
+    else if (n.textAlign == "right" || n.textAlign == "end" ||
+             (n.textAlign.empty() && rtl))
       lx += innerW - lw;
     float baseline = baseTop + i * lh;
     c.drawString(l.c_str(), lx, baseline, f, p);

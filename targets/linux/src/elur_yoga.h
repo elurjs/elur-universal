@@ -53,6 +53,9 @@ void nodeSetStyle(int id, const std::string &key, bool isNum, double num,
                   const std::string &str);
 // Texto de hoja (update-text) — marca dirty para re-medida.
 void nodeSetText(int id);
+// Prop `dir` — dirección de layout del subárbol (paridad
+// gtk_widget_set_direction: hereda por descendencia Yoga).
+void nodeSetDir(int id, bool rtl);
 
 // Hijos text absorbidos por un button (label): su update-text redirige
 // el dirty al button — el hijo queda fuera del árbol visual.

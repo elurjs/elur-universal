@@ -308,7 +308,12 @@ try {
 
     // ---- TCK-SCROLL: wheel real → filas nuevas en el árbol AT ----
     const memBefore = vmRss(proc.pid);
-    const scrollN = tree.find((n) => n.role === "scroll pane");
+    // Bajo skia no hay GtkScrolledWindow real → rol "scroll pane" no
+    // existe en AT-SPI (ARIA no lo define; GTK lo emite solo para el
+    // widget). El wheel sobre una fila scrollea el contenedor igual
+    // (hit-test sube al ancestro scrollable, paridad propagación GTK).
+    const scrollN = tree.find((n) => n.role === "scroll pane") ??
+        tree.find((n) => (n.text ?? n.name ?? "") === "fila 2");
     const filaNum = (n) => +(n.text ?? n.name ?? "").match(/^fila (\d+)/)?.[1] || -1;
     const maxPre = Math.max(...tree.map(filaNum));
     if (scrollN?.w) {
@@ -600,15 +605,25 @@ try {
         const actNode = post.find((n) => n.name === "tck-actions");
         const actIdx = (actNode?.actions ?? []).findIndex(
             (a) => a === "archivar" || a.endsWith(".archivar"));
-        check("TCK-ACTIONS-LIST", actIdx >= 0,
-            `actions=${JSON.stringify(actNode?.actions ?? null)}`);
-        if (actIdx >= 0) {
-            probe("doaction", APP_NAME, "tck-actions", actIdx);
-            await sleep(700);
-            const t = nodes().find(
-                (n) => (n.text ?? "").startsWith("act:"))?.text ?? "";
-            check("TCK-ACTIONS-DO", t === "act:archivar",
-                t || "sin evento action tras DoAction");
+        if (process.env.ELUR_RENDERER === "skia" && actIdx < 0) {
+            // Gap de plataforma (documentado, misma clase que
+            // EditableText): gtkatspiaction.c solo registra la iface
+            // Action para GTK_IS_WIDGET — los accessibles virtuales
+            // del árbol Skia no pueden listar acciones por API
+            // pública de GTK4 (ADR-0190, fase posterior del carril).
+            note("TCK-ACTIONS-LIST",
+                "AT-SPI Action requiere widget GTK real — el accessible virtual del carril Skia no lo exporta (gap de plataforma documentado)");
+        } else {
+            check("TCK-ACTIONS-LIST", actIdx >= 0,
+                `actions=${JSON.stringify(actNode?.actions ?? null)}`);
+            if (actIdx >= 0) {
+                probe("doaction", APP_NAME, "tck-actions", actIdx);
+                await sleep(700);
+                const t = nodes().find(
+                    (n) => (n.text ?? "").startsWith("act:"))?.text ?? "";
+                check("TCK-ACTIONS-DO", t === "act:archivar",
+                    t || "sin evento action tras DoAction");
+            }
         }
     } else check("TCK-PV-TEARDOWN", false, "botón atrás no encontrado");
     spawnSync("rm", ["-f", `${process.env.HOME}/.local/state/elur/elurTckPv/navstate.json`]);

@@ -175,17 +175,23 @@ void Applicator::pvEmit(int id, const std::string &event,
   emitEvent(n, event.c_str(), "user", dataJson, eb->second);
 }
 
-void Applicator::createPlatformView(int id, const std::string &module,
-                                    const std::string &view, JSContext *ctx,
-                                    JSValueConst props) {
-  // Contract-first (ADR-0080 §13): la factory declarada por el módulo
-  // registrado gana; el registry ad-hoc queda como escape hatch.
+Applicator::PvFactory Applicator::resolvePlatformView(const std::string &module,
+                                                      const std::string &view) {
   PvFactory f = modules::registry().platformViewFactory(module, view);
   if (!f) {
     auto it = pvFactories().find(module + ":" + view);
     if (it != pvFactories().end())
       f = it->second;
   }
+  return f;
+}
+
+void Applicator::createPlatformView(int id, const std::string &module,
+                                    const std::string &view, JSContext *ctx,
+                                    JSValueConst props) {
+  // Contract-first (ADR-0080 §13): la factory declarada por el módulo
+  // registrado gana; el registry ad-hoc queda como escape hatch.
+  PvFactory f = resolvePlatformView(module, view);
   if (!f) {
     warnOnce(unknownOps_, "platform-view", module + ":" + view);
     return;
@@ -638,7 +644,7 @@ static void onSecondaryPressed(GtkGestureClick *, gint, gdouble x, gdouble y,
 // ("Return" → "Enter", "Left" → "ArrowLeft", "BackSpace" →
 // "Backspace"). Imprimibles: el carácter del keyval (shift ya aplicado
 // por GDK; ctrl no lo altera). "" = sin nombre DOM (no se emite).
-static std::string domKeyName(guint kv) {
+std::string elurDomKeyName(guint kv) {
   switch (kv) {
   case GDK_KEY_Return:
   case GDK_KEY_KP_Enter:
@@ -730,7 +736,7 @@ static std::string keyToken(const std::string &k) {
   return s;
 }
 
-static std::string comboOf(const std::string &key, GdkModifierType st) {
+std::string elurComboOf(const std::string &key, GdkModifierType st) {
   std::string c;
   if (st & GDK_CONTROL_MASK)
     c += "ctrl+";
@@ -743,7 +749,7 @@ static std::string comboOf(const std::string &key, GdkModifierType st) {
   return c + keyToken(key);
 }
 
-static bool firesWhileEditing(const std::string &combo) {
+bool elurFiresWhileEditing(const std::string &combo) {
   if (combo.rfind("ctrl+", 0) == 0 || combo.rfind("alt+", 0) == 0 ||
       combo.find("meta+") != std::string::npos)
     return true;
@@ -767,7 +773,7 @@ static gboolean onKeyPressedCb(GtkEventControllerKey *, guint keyval, guint,
   auto eb = it->second.events.find("key");
   if (eb == it->second.events.end())
     return FALSE;
-  std::string name = domKeyName(keyval);
+  std::string name = elurDomKeyName(keyval);
   if (name.empty())
     return FALSE;
   std::string d = "{\"key\":\"" + jsonEscape(name) + "\"";
@@ -906,14 +912,14 @@ static void onHotkeyReleased(GtkEventControllerKey *, guint, guint keycode,
 bool Applicator::onHotkey(guint keyval, guint keycode, GdkModifierType state) {
   if (!keysDown_.insert(keycode).second || hotkeys_.empty())
     return false; // autorepeat o sin atajos
-  std::string name = domKeyName(keyval);
+  std::string name = elurDomKeyName(keyval);
   if (name.empty())
     return false;
-  std::string combo = comboOf(name, state);
+  std::string combo = elurComboOf(name, state);
   GtkRoot *root = rootFixed_ ? gtk_widget_get_root(rootFixed_) : nullptr;
   GtkWidget *focus = root ? gtk_root_get_focus(root) : nullptr;
   bool editing = focus && (GTK_IS_TEXT(focus) || GTK_IS_TEXT_VIEW(focus));
-  if (editing && !firesWhileEditing(combo))
+  if (editing && !elurFiresWhileEditing(combo))
     return false;
   for (auto h = hotkeys_.rbegin(); h != hotkeys_.rend(); ++h) {
     if (h->combo != combo)

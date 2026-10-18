@@ -111,7 +111,19 @@ void onActivate(GtkApplication *app, gpointer) {
   // compilada, el warn+fallback lo emite hostInit y aquí cae a fixed.
   bool wantSkia = g_opts.renderer == "skia" && elur::skiaAvailable();
   g_rootFixed = wantSkia ? elur_skia_area_new() : gtk_fixed_new();
-  gtk_window_set_child(GTK_WINDOW(g_window), g_rootFixed);
+  if (wantSkia) {
+    // ADR-0181 — platform views bajo el carril árbol: el árbol se
+    // pinta en el área pero las vistas nativas declaran widgets GTK
+    // reales (su AT, sus eventos y sus props son gratis); viven como
+    // hijos overlay posicionados por halign/margins al rect Yoga del
+    // nodo — el espacio vacío del overlay no es pickable y el gesto
+    // cae al canvas.
+    GtkWidget *overlay = gtk_overlay_new();
+    gtk_overlay_set_child(GTK_OVERLAY(overlay), g_rootFixed);
+    gtk_window_set_child(GTK_WINDOW(g_window), overlay);
+  } else {
+    gtk_window_set_child(GTK_WINDOW(g_window), g_rootFixed);
+  }
 
   // Fuentes declarativas del bundle (ADR-0135): antes de medir/pintar
   // — fontconfig del proceso queda con las caras + alias de familia.

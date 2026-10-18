@@ -15,9 +15,11 @@
 
 #if ELUR_HAS_SKIA
 
+#include "elur_applicator.h" // elurDomKeyName compartido (evento key)
 #include "elur_fonts.h"
 #include "elur_host.h"
 #include "elur_js.h"
+#include "elur_modules.h" // jsonEscape compartido (payloads)
 #include "elur_yoga.h"
 #include "native/skia-tree/elur_skia_tree.h"
 
@@ -63,10 +65,21 @@ public:
                 const std::string &what);
   void emitBound(int nodeId, const char *ev, const std::string &data);
   void emitScrollState(int id);
+  bool focusable(int id);
+  void focusChain(std::vector<int> &out);
+  void setFocus(int id);
+  void focusStep(int dir);
+  void focusAt(float x, float y);
+  void setValueEmit(int id, const std::string &v);
+  void imCursor();
   void loadImage(int id, const std::string &src);
   void imgDeliver(const std::string &src, sk_sp<SkImage> img, int bytes);
   void imgDropWaiter(int nodeId);
   void stopFling();
+  void createPlatformView(int id, const std::string &module,
+                          const std::string &view, JSContext *ctx,
+                          JSValueConst props);
+  void syncPv();
 
   // Estado del gesto en curso — un drag sirve a pan / scroll / slider
   // (decisión en drag-begin por hit-test; parity fase BUBBLE de GTK).
@@ -84,6 +97,24 @@ public:
   int flingNode_ = 0;
   float flingVx_ = 0, flingVy_ = 0;
   gint64 flingT_ = 0;
+
+  // Foco virtual + IME (fase 2 — el árbol no tiene widgets: la
+  // cadena Tab, los eventos focus/blur y el GtkIMContext son del host).
+  int focused_ = 0;
+  GtkIMContext *im_ = nullptr;
+  bool imComposing_ = false;
+  // Atajos globales (ADR-0179) — combo canónico por attach-event
+  // "shortcut"; la dedup de autorepeat es por keycode.
+  std::vector<std::pair<int, std::string>> hotkeys_;
+  std::unordered_set<guint> keysDown_;
+
+  // Platform views (ADR-0181): el widget real de la factory vive como
+  // hijo del GtkOverlay que envuelve el canvas (pvLayer_), posicionado
+  // al rect absoluto del nodo por margins en cada relayout/scroll. Su
+  // AT-SPI y eventos son los del widget; el nodo del árbol no
+  // materializa accesible propio.
+  GtkWidget *pvLayer_ = nullptr;
+  std::unordered_map<int, GtkWidget *> pvWidgets_;
 
   // Pipeline de imagen (ADR-0071 — mismas cotas que el carril views:
   // dedup por src, cache LRU por bytes, presión live).
@@ -142,6 +173,229 @@ void SkiaApplicator::emitScrollState(int id) {
            g_ascii_dtostr(b1, sizeof(b1), (double)it->second.scrollY),
            g_ascii_dtostr(b2, sizeof(b2), (double)it->second.rh), id);
   emitBound(id, "scroll", buf);
+  syncPv(); // el scroll mueve los rects absolutos de las PV también
+}
+
+// ── Platform views (ADR-0181) ───────────────────────────────────
+// Mismo contrato que el carril views: la factory "module:view" del
+// registry crea el widget real; bajo el carril árbol entra como hijo
+// del GtkOverlay (pvLayer_) y syncPv lo alinea al rect absoluto del
+// nodo en cada relayout/scroll. El accessible del AT es el del
+// widget — el nodo virtual no materializa accesible (a11y_.add se
+// salta para platform-view, evita duplicados).
+void SkiaApplicator::createPlatformView(int id, const std::string &module,
+                                        const std::string &view, JSContext *ctx,
+                                        JSValueConst props) {
+  modules::PvFactory f = Applicator::resolvePlatformView(module, view);
+  if (!f || !pvLayer_) {
+    warnOnce(unknownOps_, "platform-view", module + ":" + view);
+    return;
+  }
+  modules::PvEmit emit = [](int nid, const char *ev, const char *d) {
+    g_skia.emitBound(nid, ev, d ? d : "{}");
+  };
+  GtkWidget *w = f(id, emit);
+  if (!w) {
+    warnOnce(unknownOps_, "platform-view-null", module + ":" + view);
+    return;
+  }
+  g_object_ref_sink(w);
+  pvWidgets_[id] = w;
+  // Hijo overlay directo: posición por alignment+margins (el hueco
+  // del overlay no absorbe eventos — el gesto cae al canvas).
+  gtk_widget_set_halign(w, GTK_ALIGN_START);
+  gtk_widget_set_valign(w, GTK_ALIGN_START);
+  gtk_overlay_add_overlay(GTK_OVERLAY(pvLayer_), w);
+  // Oculto hasta insert-child — paridad con el carril views, donde
+  // el widget no se ve hasta que entra a la jerarquía.
+  gtk_widget_set_visible(w, FALSE);
+  // El nodo entra al árbol para layout/props/eventos; al AT virtual
+  // no — su accessible lo aporta el widget real (evita duplicados).
+  tree_.createNode(id, "platform-view");
+  yoga::nodeCreate(id, "platform-view");
+  if (!JS_IsUndefined(props) && !JS_IsNull(props)) {
+    JSPropertyEnum *tab = nullptr;
+    uint32_t cnt = 0;
+    if (JS_GetOwnPropertyNames(ctx, &tab, &cnt, props,
+                               JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+      for (uint32_t k = 0; k < cnt; k++) {
+        JSValue key = JS_AtomToValue(ctx, tab[k].atom);
+        JSValue val = JS_GetProperty(ctx, props, tab[k].atom);
+        std::string ks = jsStr(ctx, key);
+        if (ks == "enabled")
+          gtk_widget_set_sensitive(w, JS_ToBool(ctx, val));
+        else if (ks == "disabled")
+          gtk_widget_set_sensitive(w, !JS_ToBool(ctx, val));
+        JS_FreeValue(ctx, val);
+        JS_FreeValue(ctx, key);
+      }
+      JS_FreePropertyEnum(ctx, tab, cnt);
+    }
+  }
+  syncPv();
+}
+
+void SkiaApplicator::syncPv() {
+  // Posición = rect absoluto del nodo (scroll y reparent entran por
+  // absPos) materializado en margins del hijo overlay; el tamaño lo
+  // fija el size-request — mismo efecto observable que el move/
+  // resize del GtkFixed en el carril views.
+  for (auto &[id, w] : pvWidgets_) {
+    float ax = 0, ay = 0;
+    auto it = tree_.nodes.find(id);
+    if (it == tree_.nodes.end() || !tree_.absPos(id, ax, ay))
+      continue;
+    const skia::SkiaNode &n = it->second;
+    gtk_widget_set_margin_start(w, (int)ax);
+    gtk_widget_set_margin_top(w, (int)ay);
+    gtk_widget_set_size_request(w, (int)(n.rw + 0.5f), (int)(n.rh + 0.5f));
+  }
+}
+
+// ── Foco virtual + IME (fase 2) ─────────────────────────────────
+// Cadena de foco propia (los nodos no son widgets): foco por clic
+// (ancestro focusable más profundo del hit) y Tab/Shift-Tab en orden
+// de documento; anillo en el painter (tree_.focusedId) y eventos
+// focus/blur por emitBound. Focusable = prop `focusable` explícita,
+// tipos interactivos (paridad con los defaults del a11y) o evento
+// `key` ligado (paridad views: attach key → focusable).
+//
+// IME: un GtkIMMulticontext propio del host — el árbol no tiene
+// GtkEditable interno, así que el commit sí escribe: inserta en
+// props["value"] del text-input enfocado (caret al final — el cursor
+// real es gap declarado de ADR-0109), remide por Yoga, repinta y
+// emite `input` {text,composing}. Los preedit se re-emiten como
+// `composition` (misma fase/vocabulario del carril views).
+
+bool SkiaApplicator::focusable(int id) {
+  auto it = tree_.nodes.find(id);
+  if (it == tree_.nodes.end() || it->second.displayNone ||
+      !it->second.hasRect || it->second.absorbedBy)
+    return false;
+  const skia::SkiaNode &n = it->second;
+  auto p = n.props.find("focusable");
+  if (p != n.props.end())
+    return p->second == "true";
+  const std::string &t = n.type;
+  if (t == "text-input" || t == "button" || t == "switch" || t == "slider")
+    return true;
+  return n.events.count("key") > 0;
+}
+
+static void focusChainInto(const skia::SkiaTree &tree,
+                           const std::vector<int> &ids, SkiaApplicator &app,
+                           std::vector<int> &out) {
+  for (int id : ids) {
+    auto it = tree.nodes.find(id);
+    if (it == tree.nodes.end())
+      continue;
+    if (app.focusable(id))
+      out.push_back(id);
+    focusChainInto(tree, it->second.children, app, out);
+  }
+}
+
+void SkiaApplicator::focusChain(std::vector<int> &out) {
+  focusChainInto(tree_, tree_.roots, *this, out);
+}
+
+void SkiaApplicator::setFocus(int id) {
+  if (id == focused_ || (id && !focusable(id)))
+    return;
+  int old = focused_;
+  focused_ = id;
+  tree_.focusedId = id;
+  if (old) {
+    a11y_.setFocused(old, false);
+    emitBound(old, "blur", "{}");
+    auto oi = tree_.nodes.find(old);
+    if (im_ && oi != tree_.nodes.end() && oi->second.type == "text-input") {
+      gtk_im_context_focus_out(im_);
+      gtk_im_context_reset(im_);
+      imComposing_ = false;
+    }
+  }
+  if (id) {
+    a11y_.setFocused(id, true);
+    emitBound(id, "focus", "{}");
+    auto ni = tree_.nodes.find(id);
+    if (im_ && ni != tree_.nodes.end() && ni->second.type == "text-input") {
+      gtk_im_context_focus_in(im_);
+      imCursor();
+    }
+  }
+  gtk_widget_queue_draw(area_);
+}
+
+void SkiaApplicator::focusStep(int dir) {
+  std::vector<int> chain;
+  focusChain(chain);
+  if (chain.empty()) {
+    setFocus(0);
+    return;
+  }
+  if (!focused_) {
+    setFocus(dir > 0 ? chain.front() : chain.back());
+    return;
+  }
+  int idx = -1;
+  for (size_t i = 0; i < chain.size(); i++)
+    if (chain[i] == focused_) {
+      idx = (int)i;
+      break;
+    }
+  // El nodo enfocado salió de la cadena (borrado/hidden) → reinicia
+  // desde el borde en la dirección del paso.
+  int next = idx < 0 ? (dir > 0 ? 0 : (int)chain.size() - 1)
+                     : (idx + dir + (int)chain.size()) % (int)chain.size();
+  setFocus(chain[next]);
+}
+
+// Clic → el foco cae al ancestro focusable más profundo del path
+// (paridad GTK: el widget bajo el puntero reclama el foco, no el
+// contenedor). Clic en zona sin focusable → desenfoca.
+void SkiaApplicator::focusAt(float x, float y) {
+  gtk_widget_grab_focus(area_);
+  int cur = tree_.nodeAt(x, y);
+  while (cur && !focusable(cur)) {
+    auto it = tree_.nodes.find(cur);
+    cur = it == tree_.nodes.end() ? 0 : it->second.parent;
+  }
+  setFocus(cur);
+}
+
+// value programático ↔ IME: muta props["value"], remide la hoja,
+// repinta y emite input con el vocabulario views
+// ({"text","composing"}). También refresca el accesible (textContent
+// lee value para text-input).
+void SkiaApplicator::setValueEmit(int id, const std::string &v) {
+  auto it = tree_.nodes.find(id);
+  if (it == tree_.nodes.end())
+    return;
+  tree_.setProp(id, "value", v);
+  yoga::nodeSetText(id);
+  relayout();
+  a11y_.textChanged(id);
+  std::string d = "{\"text\":\"" + modules::jsonEscape(v) +
+                  std::string("\",\"composing\":") +
+                  (imComposing_ ? "true}" : "false}");
+  emitBound(id, "input", d);
+  gtk_widget_queue_draw(area_);
+}
+
+// Popup de candidatas IBus: esquina inferior del input en coords del
+// área — la misma aproximación declarada del carril views.
+void SkiaApplicator::imCursor() {
+  if (!im_ || !focused_)
+    return;
+  float ax = 0, ay = 0;
+  GdkRectangle r{0, 0, 1, 1};
+  if (tree_.absPos(focused_, ax, ay)) {
+    auto it = tree_.nodes.find(focused_);
+    r.x = (int)ax;
+    r.y = (int)(ay + (it != tree_.nodes.end() ? it->second.rh : 0));
+  }
+  gtk_im_context_set_cursor_location(im_, &r);
 }
 
 void skiaDrawFunc(GtkDrawingArea *, cairo_t *cr, int w, int h, gpointer) {
@@ -172,6 +426,7 @@ void skiaPressReleased(GtkGestureClick *, int, double x, double y, gpointer) {
     g_skia.drag_.consumed = false;
     return; // longPress/control ya respondió — el click no es press
   }
+  g_skia.focusAt((float)x, (float)y); // el foco sigue al puntero
   int hit = g_skia.tree_.nodeAt((float)x, (float)y);
   if (hit) {
     auto it = g_skia.tree_.nodes.find(hit);
@@ -203,6 +458,144 @@ void skiaPressReleased(GtkGestureClick *, int, double x, double y, gpointer) {
   if (!id)
     return;
   g_skia.emitBound(id, "press", "{}");
+}
+
+// ── Teclado + IME (fase 2) ──────────────────────────────────────
+// Orden por tecla sobre el text-input enfocado: IM filter primero
+// (IBus puede consumirla para la candidata), luego Tab a la cadena,
+// `key` ligado, Enter→submit y edición directa (caret al final —
+// gap ADR-0109: sin navegación de cursor en esta fase).
+
+static void skiaImCommit(GtkIMContext *, const char *str, gpointer) {
+  if (!str || !*str || !g_skia.focused_)
+    return;
+  auto it = g_skia.tree_.nodes.find(g_skia.focused_);
+  if (it == g_skia.tree_.nodes.end() || it->second.type != "text-input")
+    return;
+  std::string v;
+  if (auto p = it->second.props.find("value"); p != it->second.props.end())
+    v = p->second;
+  g_skia.setValueEmit(g_skia.focused_, v + str);
+}
+
+static void skiaEmitComp(const char *phase, const std::string &text) {
+  if (!g_skia.focused_)
+    return;
+  std::string d = "{\"phase\":\"";
+  d += phase;
+  d += "\",\"text\":\"" + modules::jsonEscape(text) + "\"}";
+  g_skia.emitBound(g_skia.focused_, "composition", d);
+}
+
+static void skiaImPreeditStart(GtkIMContext *, gpointer) {
+  g_skia.imComposing_ = true;
+  skiaEmitComp("start", "");
+}
+
+static void skiaImPreeditChanged(GtkIMContext *im, gpointer) {
+  char *pre = nullptr;
+  gtk_im_context_get_preedit_string(im, &pre, nullptr, nullptr);
+  skiaEmitComp("update", pre ? pre : "");
+  g_free(pre);
+}
+
+static void skiaImPreeditEnd(GtkIMContext *, gpointer) {
+  g_skia.imComposing_ = false;
+  skiaEmitComp("end", "");
+}
+
+static gboolean skiaKeyPressed(GtkEventControllerKey *kc, guint keyval,
+                               guint keycode, GdkModifierType state, gpointer) {
+  int fid = g_skia.focused_;
+  auto fi = g_skia.tree_.nodes.find(fid);
+  bool isText =
+      fid && fi != g_skia.tree_.nodes.end() && fi->second.type == "text-input";
+
+  // 0. Atajo global (ADR-0179) — capture-parity del carril views: ve
+  //    la tecla antes que IM/key del nodo; editando solo disparan
+  //    combos ctrl/alt/meta/F*/escape (el resto es texto del usuario).
+  if (!g_skia.hotkeys_.empty() && g_skia.keysDown_.insert(keycode).second) {
+    std::string key = elurDomKeyName(keyval);
+    if (!key.empty()) {
+      std::string combo = elurComboOf(key, state);
+      if (!isText || elurFiresWhileEditing(combo)) {
+        for (auto h = g_skia.hotkeys_.rbegin(); h != g_skia.hotkeys_.rend();
+             ++h) {
+          if (h->second == combo && g_skia.tree_.nodes.count(h->first)) {
+            g_skia.emitBound(h->first, "shortcut", "{}");
+            return TRUE;
+          }
+        }
+      }
+    }
+  }
+
+  // 1. IM primero — la candidata puede consumir la tecla (Enter
+  //    confirma preedit, nunca llega a submit).
+  if (isText && g_skia.im_) {
+    GdkEvent *ev =
+        gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(kc));
+    if (ev && gtk_im_context_filter_keypress(g_skia.im_, ev))
+      return TRUE;
+  }
+  // 2. Cadena de foco — Tab/Shift-Tab (ISO_Left_Tab = shift-tab real).
+  if (keyval == GDK_KEY_Tab || keyval == GDK_KEY_KP_Tab ||
+      keyval == GDK_KEY_ISO_Left_Tab) {
+    g_skia.focusStep((state & GDK_SHIFT_MASK) ? -1 : 1);
+    return TRUE;
+  }
+  if (!fid)
+    return FALSE;
+  // 3. `key` ligado al nodo — mismo payload que el carril views.
+  if (fi->second.events.count("key")) {
+    std::string name = elur::elurDomKeyName(keyval);
+    if (!name.empty()) {
+      std::string d = "{\"key\":\"" + modules::jsonEscape(name) + "\"";
+      if (state & GDK_CONTROL_MASK)
+        d += ",\"ctrl\":true";
+      if (state & GDK_ALT_MASK)
+        d += ",\"alt\":true";
+      if (state & GDK_SHIFT_MASK)
+        d += ",\"shift\":true";
+      if (state & (GDK_SUPER_MASK | GDK_META_MASK))
+        d += ",\"meta\":true";
+      d += "}";
+      g_skia.emitBound(fid, "key", d);
+      return TRUE;
+    }
+  }
+  if (!isText)
+    return FALSE;
+  // 4. Enter → submit (paridad GtkEntry::activate del carril views).
+  if (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter ||
+      keyval == GDK_KEY_ISO_Enter) {
+    std::string v;
+    if (auto p = fi->second.props.find("value"); p != fi->second.props.end())
+      v = p->second;
+    g_skia.emitBound(fid, "submit",
+                     "{\"text\":\"" + modules::jsonEscape(v) + "\"}");
+    return TRUE;
+  }
+  // 5. Edición al final del buffer (caret fijo — gap ADR-0109).
+  if (keyval == GDK_KEY_BackSpace) {
+    std::string v;
+    if (auto p = fi->second.props.find("value"); p != fi->second.props.end())
+      v = p->second;
+    if (v.empty())
+      return TRUE;
+    // Borra el último carácter UTF-8 completo.
+    const gchar *end = v.c_str() + v.size();
+    const gchar *prev = g_utf8_find_prev_char(v.c_str(), end);
+    g_skia.setValueEmit(fid, std::string(v.c_str(), prev - v.c_str()));
+    return TRUE;
+  }
+  if (keyval == GDK_KEY_Delete || keyval == GDK_KEY_KP_Delete ||
+      keyval == GDK_KEY_Left || keyval == GDK_KEY_KP_Left ||
+      keyval == GDK_KEY_Right || keyval == GDK_KEY_KP_Right ||
+      keyval == GDK_KEY_Home || keyval == GDK_KEY_KP_Home ||
+      keyval == GDK_KEY_End || keyval == GDK_KEY_KP_End)
+    return TRUE; // el input consume las teclas de caret (fijas al final)
+  return FALSE;
 }
 
 // ── Gestos fase 1: scroll físico / pan / longPress ────────────────
@@ -412,6 +805,20 @@ gboolean skiaWheelScroll(GtkEventControllerScroll *c, double dx, double dy,
     return FALSE;
   double px = 0, py = 0;
   gdk_event_get_position(ev, &px, &py);
+  if (std::isnan(px) || std::isnan(py)) {
+    // La rueda sintética (botón X11 4-7 → scroll) viaja sin posición;
+    // el puntero real la tiene — el área llena la ventana, así que
+    // coords de superficie == coords de área. Se consulta el master
+    // pointer del seat: el device del evento es el esclavo XTest y
+    // XIQueryPointer sobre él devuelve XI_BadDevice.
+    GdkSeat *seat =
+        gdk_display_get_default_seat(gtk_widget_get_display(g_skia.area_));
+    GdkDevice *dev = seat ? gdk_seat_get_pointer(seat) : nullptr;
+    GdkSurface *s = gtk_native_get_surface(gtk_widget_get_native(g_skia.area_));
+    GdkModifierType mask;
+    if (dev && s)
+      gdk_surface_get_device_position(s, dev, &px, &py, &mask);
+  }
   int id = g_skia.tree_.scrollableAt((float)px, (float)py);
   if (!id)
     return FALSE;
@@ -491,7 +898,38 @@ void SkiaApplicator::init(GtkWidget *surface, const HostOptions &opts,
   g_signal_connect(wh, "scroll", G_CALLBACK(skiaWheelScroll), nullptr);
   gtk_widget_add_controller(area_, wh);
 
+  // Teclado + IM (fase 2): el área es la única superficie de teclas —
+  // la cadena Tab y los eventos del nodo enfocado corren por el
+  // controller; el IMContext propio escribe sobre props["value"].
+  gtk_widget_set_focusable(area_, TRUE);
+  GtkEventController *kc = gtk_event_controller_key_new();
+  g_signal_connect(kc, "key-pressed", G_CALLBACK(skiaKeyPressed), nullptr);
+  g_signal_connect(kc, "key-released",
+                   G_CALLBACK(+[](GtkEventControllerKey *, guint, guint keycode,
+                                  GdkModifierType, gpointer) {
+                     g_skia.keysDown_.erase(keycode);
+                   }),
+                   nullptr);
+  gtk_widget_add_controller(area_, kc);
+  g_signal_connect_swapped(area_, "map", G_CALLBACK(gtk_widget_grab_focus),
+                           area_);
+  im_ = gtk_im_multicontext_new();
+  gtk_im_context_set_client_widget(im_, area_);
+  g_signal_connect(im_, "commit", G_CALLBACK(skiaImCommit), nullptr);
+  g_signal_connect(im_, "preedit-start", G_CALLBACK(skiaImPreeditStart),
+                   nullptr);
+  g_signal_connect(im_, "preedit-changed", G_CALLBACK(skiaImPreeditChanged),
+                   nullptr);
+  g_signal_connect(im_, "preedit-end", G_CALLBACK(skiaImPreeditEnd), nullptr);
+
   a11y_.init(area_, &tree_);
+  // Capa de platform views: el GtkOverlay que envuelve el área (las
+  // PV son hijos overlay directos, posicionados por margins — sin
+  // contenedor que absorba el picking). Sin overlay las PV se
+  // declaran gap (warn, nodo ausente — mismo observable que views
+  // sin factory).
+  if (GtkWidget *par = gtk_widget_get_parent(area_); par && GTK_IS_OVERLAY(par))
+    pvLayer_ = par;
   yoga::init();
   yoga::setMeasureHook(
       [](int id, float w, int wMode, float h, int hMode, float &ow, float &oh) {
@@ -503,6 +941,11 @@ void SkiaApplicator::init(GtkWidget *surface, const HostOptions &opts,
 
 void SkiaApplicator::shutdown() {
   a11y_.shutdown();
+  if (im_) {
+    gtk_im_context_set_client_widget(im_, nullptr);
+    g_object_unref(im_);
+    im_ = nullptr;
+  }
   if (imgCanc_)
     g_cancellable_cancel(imgCanc_);
   // Las respuestas canceladas llegan igualmente al finish — el
@@ -812,6 +1255,10 @@ void SkiaApplicator::relayout() {
   });
   if (n > 0 && area_)
     gtk_widget_queue_draw(area_);
+  if (n > 0)
+    syncPv();
+  if (n > 0 && focused_)
+    imCursor(); // el rect del input movió — el popup lo sigue
   if (trace_ && n > 0)
     yoga::dumpRects(stderr);
 }
@@ -892,6 +1339,20 @@ void SkiaApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
           JSValue key = JS_AtomToValue(ctx, tab[k].atom);
           JSValue val = JS_GetProperty(ctx, pr, tab[k].atom);
           std::string ks = jsStr(ctx, key);
+          if (auto pw = pvWidgets_.find(id);
+              pw != pvWidgets_.end() && (ks == "enabled" || ks == "disabled")) {
+            gtk_widget_set_sensitive(pw->second, ks == "enabled"
+                                                     ? JS_ToBool(ctx, val)
+                                                     : !JS_ToBool(ctx, val));
+          }
+          if (ks == "shell" || ks == "activeTab") {
+            // Cromo móvil sin equivalente desktop (ADR-0177) — warn
+            // explícito como el carril views, no tragar en silencio.
+            auto ti = tree_.nodes.find(id);
+            warnOnce(unknownProps_, "prop-pendiente",
+                     ks + "@" +
+                         (ti != tree_.nodes.end() ? ti->second.type : "?"));
+          }
           if (JS_IsString(val)) {
             tree_.setProp(id, ks, jsStr(ctx, val));
           } else if (JS_IsNumber(val)) {
@@ -911,6 +1372,11 @@ void SkiaApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
           }
           if (ks == "value")
             yoga::nodeSetText(id); // value programático remide la hoja
+          if (ks == "dir") {
+            auto ni = tree_.nodes.find(id);
+            yoga::nodeSetDir(id, ni != tree_.nodes.end() &&
+                                     ni->second.props["dir"] == "rtl");
+          }
           if (ks == "as")
             a11y_.applyAs(id, jsStr(ctx, val));
           if (ks == "src") {
@@ -932,12 +1398,16 @@ void SkiaApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
       tree_.insertChild(parentId, childId, index);
       a11y_.childLinked(childId);
       yoga::nodeInsert(parentId, childId, index);
+      if (auto pw = pvWidgets_.find(childId); pw != pvWidgets_.end())
+        gtk_widget_set_visible(pw->second, TRUE);
     } else if (name == "remove-child") {
       int parentId = jsInt(ctx, op, "parentId");
       int childId = jsInt(ctx, op, "childId");
       a11y_.childUnlinked(childId); // REMOVED con el padre aún intacto
       tree_.removeChild(parentId, childId);
       yoga::nodeRemove(parentId, childId);
+      if (auto pw = pvWidgets_.find(childId); pw != pvWidgets_.end())
+        gtk_widget_set_visible(pw->second, FALSE);
     } else if (name == "move-child") {
       int parentId = jsInt(ctx, op, "parentId");
       int childId = jsInt(ctx, op, "childId");
@@ -950,18 +1420,70 @@ void SkiaApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
       imgLiveBytes_ -= imgBytes_[id];
       imgBytes_.erase(id);
       imgSrc_.erase(id);
+      if (auto pw = pvWidgets_.find(id); pw != pvWidgets_.end()) {
+        gtk_widget_unparent(pw->second);
+        g_object_unref(pw->second);
+        pvWidgets_.erase(pw);
+      }
       a11y_.remove(id); // antes de deleteNode — el subárbol aún intacto
       tree_.deleteNode(id);
+      if (focused_ && !tree_.nodes.count(focused_)) {
+        // El foco muere con el subárbol — no hay blur (el bind se fue).
+        focused_ = 0;
+        tree_.focusedId = 0;
+        if (im_) {
+          gtk_im_context_focus_out(im_);
+          gtk_im_context_reset(im_);
+          imComposing_ = false;
+        }
+      }
       yoga::nodeDelete(id);
     } else if (name == "attach-event") {
-      tree_.attachEvent(id, jsGetStr(ctx, op, "event"),
-                        jsGetStr(ctx, op, "handler"),
+      std::string evName = jsGetStr(ctx, op, "event");
+      tree_.attachEvent(id, evName, jsGetStr(ctx, op, "handler"),
                         jsGetStr(ctx, op, "class") == "continuous",
                         jsGetStr(ctx, op, "payload"));
+      if (evName == "shortcut") {
+        // El combo canónico viaja en el payload del attach (ADR-0179).
+        modules::Json p;
+        const modules::Json *c =
+            modules::jsonParse(jsGetStr(ctx, op, "payload"), p) ? p.get("combo")
+                                                                : nullptr;
+        std::string combo = c ? c->asStr() : "";
+        if (!combo.empty()) {
+          hotkeys_.erase(
+              std::remove_if(hotkeys_.begin(), hotkeys_.end(),
+                             [id](auto &h) { return h.first == id; }),
+              hotkeys_.end());
+          hotkeys_.push_back({id, combo});
+        }
+      }
     } else if (name == "detach-event") {
-      tree_.detachEvent(id, jsGetStr(ctx, op, "event"));
+      std::string evName = jsGetStr(ctx, op, "event");
+      tree_.detachEvent(id, evName);
+      if (evName == "shortcut")
+        hotkeys_.erase(std::remove_if(hotkeys_.begin(), hotkeys_.end(),
+                                      [id](auto &h) { return h.first == id; }),
+                       hotkeys_.end());
     } else if (name == "reset-node") {
       tree_.resetNode(id);
+    } else if (name == "nav-push" || name == "nav-pop" ||
+               name == "nav-replace") {
+      // Sin animación de transición bajo el carril árbol (fase
+      // posterior): el contenido llega igual por create/insert/delete
+      // — la op nav-* solo declara la navegación.
+    } else if (name == "create-platform-view") {
+      JSValue props = jsGet(ctx, op, "props");
+      createPlatformView(id, jsGetStr(ctx, op, "module"),
+                         jsGetStr(ctx, op, "view"), ctx, props);
+      JS_FreeValue(ctx, props);
+    } else if (name == "set-platform-view-visible") {
+      auto it = pvWidgets_.find(id);
+      if (it != pvWidgets_.end()) {
+        JSValue vis = jsGet(ctx, op, "visible");
+        gtk_widget_set_visible(it->second, JS_ToBool(ctx, vis));
+        JS_FreeValue(ctx, vis);
+      }
     } else if (name == "update-semantics") {
       // Fase 2: materializa en el árbol AT-SPI virtual — mismo
       // vocabulario que el carril views (ADR-0117).
@@ -985,8 +1507,8 @@ void SkiaApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
       }
       JS_FreeValue(ctx, sem);
     } else {
-      // nav-*/platform-view/list-*/layout — fases posteriores del
-      // carril Skia; warn-once explícito.
+      // list-*/layout/batch-update — fases posteriores del carril
+      // Skia; warn-once explícito.
       warnOnce(unknownOps_, "op", name);
     }
     JS_FreeValue(ctx, op);

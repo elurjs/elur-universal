@@ -90,6 +90,9 @@ public:
   // update-text: anuncia live regions (gtk_accessible_announce) y
   // refresca el name del nodo text (paridad GtkLabel: name = texto).
   void textChanged(int id);
+  // Foco virtual (fase 2): el acc lee FOCUSED bajo demanda desde este
+  // flag — platform_changed no tiene emit público en GTK4.
+  void setFocused(int id, bool f);
 
   // Contenido textual del nodo para la iface GtkAccessibleText:
   // text → n.text, text-input → props["value"], resto → vacío.
@@ -114,6 +117,7 @@ public:
 private:
   GtkWidget *area_ = nullptr; // ElurSkiaArea del carril
   skia::SkiaTree *tree_ = nullptr;
+  int focusedId_ = 0;                    // foco virtual — ensure lo hereda
   std::unordered_map<int, void *> accs_; // id → ElurSkiaA11y* (owned)
   // Nodos injertados cuyo ADDED aún no se confirmó emitido — el
   // flap es no-op mientras el ctx propio no esté realizado, y la

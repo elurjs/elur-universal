@@ -6,9 +6,9 @@
 // y delegado `layout` (pendiente).
 
 #include "elur_yoga.h"
-#include <layout/elur_layout_style.h>
 #include <cstdio>
 #include <functional>
+#include <layout/elur_layout_style.h>
 #include <unordered_map>
 #include <vector>
 
@@ -311,6 +311,15 @@ void nodeSetStyle(int id, const std::string &key, bool isNum, double num,
 }
 
 void nodeSetText(int id) { markLeafDirty(id); }
+
+void nodeSetDir(int id, bool rtl) {
+  auto it = g_nodes.find(id);
+  if (it == g_nodes.end())
+    return;
+  YGNodeStyleSetDirection(it->second.node,
+                          rtl ? YGDirectionRTL : YGDirectionLTR);
+  g_dirty = true;
+}
 
 void absorbIntoButton(int textId, int buttonId) {
   g_absorbedByButton[textId] = buttonId;

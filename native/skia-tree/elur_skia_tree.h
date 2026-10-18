@@ -92,6 +92,10 @@ public:
   std::unordered_map<int, SkiaNode> nodes;
   std::vector<int> roots; // ids cuyo parent no existe (raíz del DL)
 
+  // Id del nodo con foco virtual (fase 2) — el painter dibuja el
+  // anillo de foco alrededor de su rect. Lo mantiene el glue.
+  int focusedId = 0;
+
   // FontMgr de plataforma (inyectado por el glue — fontconfig en
   // Linux). Sin él el texto no mide ni pinta (warn vía sink del host).
   void setFontMgr(sk_sp<SkFontMgr> fm);
@@ -169,6 +173,9 @@ public:
   bool scrollBy(int id, float dx, float dy);
   // Absolute content-space offsets for children paint (interno).
   float scrollOffsetX(const SkiaNode &n) const { return n.scrollX; }
+  // Posición absoluta del nodo (cadena de rects − scroll ancestros) —
+  // bounds a11y, rect del cursor IME.
+  bool absPos(int id, float &ax, float &ay) const;
 
   // Imagen — el glue decodifica y la inyecta ya raster.
   void setImage(int id, sk_sp<SkImage> img);
@@ -200,8 +207,6 @@ private:
   float lineHeightPx(const SkiaNode &n, const SkFont &f) const;
   void paintControl(SkCanvas &c, SkiaNode &n, float x, float y, double alpha);
   void paintImage(SkCanvas &c, SkiaNode &n, float x, float y, double alpha);
-  // Posición absoluta del nodo (cadena de rects − scroll ancestros).
-  bool absPos(int id, float &ax, float &ay) const;
   float contentExtent(int id, bool vertical) const;
   void extentWalk(const SkiaNode &n, float ox, float oy, bool vertical,
                   float &ext) const;

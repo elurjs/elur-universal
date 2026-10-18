@@ -236,6 +236,11 @@ public:
                                    const std::string &view, PvFactory factory);
   // Entrega de un evento de platform-view a su handler JS attachado.
   void pvEmit(int id, const std::string &event, const std::string &dataJson);
+  // Resolver contract-first compartido con el carril Skia: registry
+  // de módulos primero, escape ad-hoc después (misma precedencia que
+  // createPlatformView).
+  static PvFactory resolvePlatformView(const std::string &module,
+                                       const std::string &view);
 
 private:
   static std::unordered_map<std::string, PvFactory> &pvFactories();
@@ -309,5 +314,14 @@ extern Applicator g_app;
 // ARIA → GtkAccessibleRole (ADR-0117) — compartida con el árbol AT-SPI
 // virtual del carril Skia (elur_skia_a11y).
 bool elurAriaRole(const std::string &aria, GtkAccessibleRole &out);
+
+// keysym GDK → nombre DOM del evento `key` — compartido con el
+// controller de teclado del carril Skia (elur_skia_app).
+std::string elurDomKeyName(guint kv);
+// Combo canónico `ctrl+alt+shift+meta+tecla` (src/ir/shortcut.ts,
+// ADR-0179) y el filtro "dispara editando" — compartidos con el
+// registro de atajos del carril Skia.
+std::string elurComboOf(const std::string &key, GdkModifierType st);
+bool elurFiresWhileEditing(const std::string &combo);
 
 } // namespace elur

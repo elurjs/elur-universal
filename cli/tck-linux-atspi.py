@@ -113,18 +113,98 @@ def cmd_dump(app, _rest):
     print(json.dumps(out))
 
 
+def _active_window(d, X):
+    """La ventana toplevel activa (_NET_ACTIVE_WINDOW); cae al foco X
+    si el WM no lo reporta (id 0 cuenta como ausencia)."""
+    root = d.screen().root
+    try:
+        aw = root.get_full_property(
+            d.intern_atom("_NET_ACTIVE_WINDOW"), X.AnyPropertyType)
+        if aw and aw.value and int(aw.value[0]):
+            return d.create_resource_object("window", int(aw.value[0]))
+    except Exception:
+        pass
+    fw = d.get_input_focus().focus
+    return None if fw == X.NONE else fw
+
+
+def _root_origin(d, w):
+    """Origen de w en coords de raíz sumando offsets por la cadena de
+    padres — soporta reparenting del WM sin TranslateCoords."""
+    x = y = 0
+    root_id = d.screen().root.id
+    while True:
+        g = w.get_geometry()
+        x += g.x
+        y += g.y
+        parent = w.query_tree().parent
+        pid = parent.id if hasattr(parent, "id") else parent
+        if not pid or pid == root_id:
+            return x, y
+        w = parent
+
+
+def _xclick_center(acc):
+    """Fallback para accessibles sin GrabFocus/Action (árbol virtual
+    skia): XTest clic real en el centro del nodo — ejerce la cadena
+    hit→foco del host en lugar de una llamada AT inexistente."""
+    X, _XK, xtest, d = _xtest()
+    comp = acc.queryComponent()
+    x, y, w, h = comp.getExtents(pyatspi.XY_WINDOW)
+    fw = _active_window(d, X)
+    if fw is None:
+        sys.exit("sin ventana activa")
+    ox, oy = _root_origin(d, fw)
+    cx, cy = int(ox + x + w / 2), int(oy + y + h / 2)
+    xtest.fake_input(d, X.MotionNotify, x=cx, y=cy)
+    d.sync()
+    time.sleep(0.05)
+    xtest.fake_input(d, X.ButtonPress, 1)
+    d.sync()
+    time.sleep(0.03)
+    xtest.fake_input(d, X.ButtonRelease, 1)
+    d.sync()
+    time.sleep(0.1)
+
+
+def _xtype(text):
+    X, XK, xtest, d = _xtest()
+    for ch in text:
+        sym = XK.string_to_keysym(ch)
+        code = d.keysym_to_keycode(sym)
+        if not code:
+            continue
+        shifted = ch.isupper() or ch in "!@#$%^&*()_+{}|:\"<>?~"
+        if shifted:
+            xtest.fake_input(d, X.KeyPress, d.keysym_to_keycode(XK.XK_Shift_L))
+        xtest.fake_input(d, X.KeyPress, code)
+        d.sync()
+        time.sleep(0.03)
+        xtest.fake_input(d, X.KeyRelease, code)
+        if shifted:
+            xtest.fake_input(d, X.KeyRelease, d.keysym_to_keycode(XK.XK_Shift_L))
+        d.sync()
+        time.sleep(0.03)
+
+
 def cmd_focus(app, name):
     acc = find_named(app, name)
     if not acc:
         sys.exit("nodo no encontrado: " + name)
+    ok = False
     try:
         acc.queryComponent().grabFocus()
+        ok = True
     except Exception:
         pass
-    try:
-        acc.queryAction().doAction(0)
-    except Exception:
-        pass
+    if not ok:
+        try:
+            acc.queryAction().doAction(0)
+            ok = True
+        except Exception:
+            pass
+    if not ok:
+        _xclick_center(acc)
     print(json.dumps({"focused": name}))
 
 
@@ -144,7 +224,23 @@ def cmd_type(app, name, text):
         acc.queryComponent().grabFocus()
     except Exception:
         pass
-    ed = acc.queryEditableText()
+    try:
+        ed = acc.queryEditableText()
+    except Exception:
+        ed = None
+    if ed is None:
+        # Sin EditableText (árbol virtual skia — el iface exige
+        # GTK_IS_EDITABLE): foco por clic real + teclas XTest — ejerce
+        # la cadena foco→IM→commit del host completa.
+        _xclick_center(acc)
+        _xtype(text)
+        n = -1
+        try:
+            n = acc.queryText().characterCount
+        except Exception:
+            pass
+        print(json.dumps({"typed": text, "offset": n}))
+        return
     n = 0
     try:
         n = acc.queryText().characterCount

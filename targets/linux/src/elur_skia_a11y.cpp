@@ -344,12 +344,26 @@ void SkiaA11y::shutdown() {
     drainSrc_ = 0;
   }
   pending_.clear();
+  // El widget sobrevive al manager en el teardown — su vfunc de
+  // first_child desreferencia mgr si queda colgando.
+  if (area_)
+    ELUR_SKIA_AREA(area_)->mgr = nullptr;
   for (auto &kv : accs_)
     g_object_unref(kv.second);
   accs_.clear();
 }
 
 void SkiaA11y::announced(int id) { pending_.erase(id); }
+
+void SkiaA11y::setFocused(int id, bool f) {
+  if (f)
+    focusedId_ = id;
+  else if (focusedId_ == id)
+    focusedId_ = 0;
+  auto it = accs_.find(id);
+  if (it != accs_.end())
+    ELUR_SKIA_A11Y(it->second)->focused = f;
+}
 
 static gboolean skiaA11yDrainTick(gpointer ud) {
   static_cast<SkiaA11y *>(ud)->drainPending();
@@ -418,6 +432,7 @@ void *SkiaA11y::ensure(int id) {
   const std::string &t = ni->second.type;
   a->focusable =
       t == "button" || t == "text-input" || t == "switch" || t == "slider";
+  a->focused = id == focusedId_; // puede materializar tras el foco
   accs_[id] = a;
   // Paridad GtkLabel: el name de un text es su propio texto desde la
   // materialización (el acc puede nacer tras un set-text anterior).
@@ -696,6 +711,10 @@ std::string SkiaA11y::textContent(int id) const {
     auto it = n->props.find("value");
     return it != n->props.end() ? it->second : std::string();
   }
+  // Paridad GtkButton: su AccessibleText reporta el label — en el
+  // árbol ese texto vive absorbido del hijo text.
+  if (n->type == "button")
+    return n->absorbedText;
   return n->type == "text" ? n->text : std::string();
 }
 
