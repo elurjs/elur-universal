@@ -243,7 +243,7 @@ function ensureOracle() {
     if (existsSync(ORACLE_BIN)) return;
     console.error("[sdui] compilando yoga_oracle (vendored, host-side)…");
     execFileSync("cmake", ["-B", "build", "-S", ORACLE_DIR],
-        { stdio: "inherit" });
+        { cwd: ORACLE_DIR, stdio: "inherit" });
     execFileSync("cmake", ["--build", "build"],
         { cwd: ORACLE_DIR, stdio: "inherit" });
 }

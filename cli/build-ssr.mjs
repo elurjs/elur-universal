@@ -27,20 +27,21 @@ import { copyFontLicenses } from "./font-license.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
+const project = process.cwd();
 const args = process.argv.slice(2);
 const arg = (name) => {
     const i = args.indexOf(name);
     return i >= 0 ? args[i + 1] : undefined;
 };
 
-const appDir = resolve(root, arg("--app") ?? "src/app");
+const appDir = resolve(project, arg("--app") ?? "src/app");
 const appRoot = dirname(appDir);
 const configPath = resolve(arg("--config") ?? join(appRoot, "elur.app.json"));
 const config = existsSync(configPath)
     ? JSON.parse(readFileSync(configPath, "utf8"))
     : {};
 const configDir = dirname(configPath);
-const outDir = resolve(root, arg("--out") ?? join(appRoot, "dist", "ssr"));
+const outDir = resolve(project, arg("--out") ?? join(appRoot, "dist", "ssr"));
 const port = Number(arg("--port") ?? "8080");
 const schemeCookie = arg("--scheme-cookie") ?? config.schemeCookie;
 
@@ -70,7 +71,7 @@ for (const perPage of Object.values(actions)) {
 // de la app vale). Embebido como import estático del server.
 const shellsPath = arg("--shells");
 const shellsKey = shellsPath
-    ? relative(root, resolve(root, shellsPath)).replaceAll(sep, "/")
+    ? relative(project, resolve(project, shellsPath)).replaceAll(sep, "/")
     : null;
 if (shellsKey) modulePaths.add(shellsKey);
 
@@ -78,17 +79,17 @@ if (shellsKey) modulePaths.add(shellsKey);
 // headLinks/headScripts/htmlAttributes — --head lo sobreescribe. Se
 // embebe como otro módulo del bundle.
 const headPath = arg("--head")
-    ? resolve(root, arg("--head"))
+    ? resolve(project, arg("--head"))
     : join(appRoot, "head.ts");
 const headKey = existsSync(headPath)
-    ? relative(root, headPath).replaceAll(sep, "/")
+    ? relative(project, headPath).replaceAll(sep, "/")
     : null;
 if (headKey) modulePaths.add(headKey);
 
 const tmpDir = join(appRoot, ".ssr-build");
 mkdirSync(tmpDir, { recursive: true });
 const toSpec = (p) => {
-    const rel = relative(tmpDir, resolve(root, p)).replaceAll(sep, "/");
+    const rel = relative(tmpDir, resolve(project, p)).replaceAll(sep, "/");
     return (rel.startsWith(".") ? rel : "./" + rel).replace(/\.ts$/, "");
 };
 
@@ -103,7 +104,7 @@ const impEntries = [...modulePaths]
     .join("\n");
 
 const serverGen = `// Generado por elur build --ssr — no editar.
-import { createUniversalSsrHandler } from ${JSON.stringify(toSpec("src/adapters/kit-ssr.ts"))};
+import { createUniversalSsrHandler } from ${JSON.stringify(toSpec(resolve(root, "src/adapters/kit-ssr.ts")))};
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 

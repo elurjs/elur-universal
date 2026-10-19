@@ -15,10 +15,14 @@ const root = resolve(__dirname, "..");
 const project = process.cwd();
 
 // @elurjs/core puede vivir hoisted en node_modules del proyecto o nested
-// en el del paquete — createRequire resuelve por exports ("./signals").
+// en el del paquete — createRequire.resolve("@elurjs/core/signals") cae
+// en la condición "require" (.cjs); reemplazamos .cjs→.js para leer el
+// artefacto ESM que contiene la línea `export { ... };`.
 let srcPath;
 try {
-    srcPath = createRequire(import.meta.url).resolve("@elurjs/core/signals");
+    srcPath = createRequire(import.meta.url)
+        .resolve("@elurjs/core/signals")
+        .replace(/\.cjs$/, ".js");
 } catch {
     srcPath = [
         join(root, "node_modules/@elurjs/core/dist/lib/signals.js"),

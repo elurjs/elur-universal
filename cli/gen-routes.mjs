@@ -32,6 +32,7 @@ import { scanRoutes } from "@elurjs/kit";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
+const project = process.cwd();
 const args = process.argv.slice(2);
 
 const arg = (name) => {
@@ -39,16 +40,16 @@ const arg = (name) => {
     return i >= 0 ? args[i + 1] : undefined;
 };
 
-const appDir = resolve(root, arg("--app") ?? "src/app");
+const appDir = resolve(project, arg("--app") ?? "src/app");
 const outPath = resolve(
-    root,
+    project,
     arg("--out") ?? resolve(appDir, "../routes.gen.ts"),
 );
 const framework = arg("--framework");
 const outDir = dirname(outPath);
 
 const toSpec = (p) => {
-    let rel = relative(outDir, resolve(root, p)).replaceAll("\\", "/");
+    let rel = relative(outDir, resolve(project, p)).replaceAll("\\", "/");
     if (!rel.startsWith(".")) rel = "./" + rel;
     return rel.replace(/\.ts$/, "");
 };
@@ -66,8 +67,8 @@ const routeEntries = pages.map((p) => {
     const component = p.layouts.length === 0
         ? `component: () => import(${JSON.stringify(toSpec(p.pagePath))}),`
         : `component: () => Promise.all([\n` +
-          imports.map((i) => `                import(${JSON.stringify(toSpec(i))}),`).join("\n") +
-          `\n            ]).then(([m, ...ls]) => withLayouts(m, ls)),`;
+        imports.map((i) => `                import(${JSON.stringify(toSpec(i))}),`).join("\n") +
+        `\n            ]).then(([m, ...ls]) => withLayouts(m, ls)),`;
     const meta = p.dataPath
         ? `\n        meta: { hasLoader: true },`
         : "";

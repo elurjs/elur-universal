@@ -16,9 +16,13 @@ const [, , input, output] = process.argv;
 
 async function transform(inPath, outPath) {
     const babel = await import("@babel/core");
+    const presetMod = await import("@babel/preset-env");
+    const presetEnv = presetMod.default ?? presetMod;
     const src = readFileSync(inPath, "utf-8");
     const result = babel.transformSync(src, {
-        presets: [["@babel/preset-env", { targets: "ie 11", modules: false }]],
+        configFile: false,
+        babelrc: false,
+        presets: [[presetEnv, { targets: "ie 11", modules: false }]],
         filename: inPath,
         sourceMaps: true,
         sourceFileName: basename(inPath),

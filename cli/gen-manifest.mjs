@@ -47,7 +47,11 @@ const build = createHash("sha256")
     .digest("hex");
 let git = null;
 try {
-    git = execSync("git rev-parse --short HEAD", { cwd: root, encoding: "utf8" }).trim() || null;
+    git = execSync("git rev-parse --short HEAD", {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+    }).trim() || null;
 } catch { /* checkout sin git — build id basta */ }
 
 // ADR-0083: --engine <quickjs|hermes> declara el motor del perfil.

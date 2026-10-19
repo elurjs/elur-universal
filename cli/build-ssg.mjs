@@ -27,20 +27,21 @@ import { copyFontLicenses } from "./font-license.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
+const project = process.cwd();
 const args = process.argv.slice(2);
 const arg = (name) => {
     const i = args.indexOf(name);
     return i >= 0 ? args[i + 1] : undefined;
 };
 
-const appDir = resolve(root, arg("--app") ?? "src/app");
+const appDir = resolve(project, arg("--app") ?? "src/app");
 const appRoot = dirname(appDir);
 const configPath = resolve(
     arg("--config") ?? join(appRoot, "elur.app.json"));
 const config = existsSync(configPath)
     ? JSON.parse(readFileSync(configPath, "utf8"))
     : {};
-const outDir = resolve(root, arg("--out") ?? join(appRoot, "dist"));
+const outDir = resolve(project, arg("--out") ?? join(appRoot, "dist"));
 const site = arg("--site") ?? config.site;
 // ADR-0135: src relativo al dir del elur.app.json — mismo contrato que
 // gen-host-integration. (Las fuentes aportadas por plugins se resuelven
@@ -54,7 +55,7 @@ const publicDir = join(appRoot, "public");
 let shells;
 const shellsPath = arg("--shells");
 if (shellsPath) {
-    const mod = await import(resolve(root, shellsPath));
+    const mod = await import(resolve(project, shellsPath));
     shells = mod.shells;
 }
 
@@ -64,7 +65,7 @@ const clientEntry = "/_elur/hydrate.js";
 const result = await buildUniversalStatic({
     pages: scanned.pages,
     shells,
-    importer: (p) => import(resolve(root, p)),
+    importer: (p) => import(resolve(project, p)),
     title: arg("--title") ?? config.name,
     lang: arg("--lang") ?? config.lang,
     fonts,

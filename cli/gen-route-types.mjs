@@ -17,16 +17,15 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { scanRoutes } from "@elurjs/kit";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const root = resolve(__dirname, "..");
+const project = process.cwd();
 const args = process.argv.slice(2);
 
 const appIdx = args.indexOf("--app");
 const outIdx = args.indexOf("--out");
-const appDir = appIdx >= 0 ? resolve(root, args[appIdx + 1]) : resolve(root, "src/app");
+const appDir = appIdx >= 0 ? resolve(project, args[appIdx + 1]) : resolve(project, "src/app");
 const outPath = outIdx >= 0
-    ? resolve(root, args[outIdx + 1])
-    : resolve(root, ".elur/routes.d.ts");
+    ? resolve(project, args[outIdx + 1])
+    : resolve(project, ".elur/routes.d.ts");
 
 function paramsType(path, params, optionalCatchAll) {
     if (!params || params.length === 0) return "Record<string, never>";

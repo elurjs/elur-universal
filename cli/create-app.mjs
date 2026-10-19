@@ -14,6 +14,7 @@
 import {
     cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { resolve, dirname, join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -158,7 +159,34 @@ writeFileSync(cmakePath, readFileSync(cmakePath, "utf8")
         "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../node_modules/" +
         "@elurjs/universal/native"));
 
-// local.properties nunca se copia — el SDK lo fija el entorno.
+// local.properties nunca se copia del template — si el entorno de quien
+// ejecuta `elur create` tiene SDK Android local, se genera apuntando a
+// su ruta y queda cubierto por .gitignore.
+const sdkCandidate = [
+    process.env.ANDROID_HOME,
+    process.env.ANDROID_SDK_ROOT,
+    join(homedir(), "Android/Sdk"),
+    join(homedir(), "Library/Android/sdk"),
+].find((p) => p && existsSync(p));
+if (sdkCandidate) {
+    writeFileSync(
+        join(out, "local.properties"),
+        `sdk.dir=${sdkCandidate.replace(/\\/g, "\\\\")}\n`,
+    );
+}
+
+writeFileSync(join(dest, ".gitignore"), `node_modules/
+generated/
+dist/
+targets/web/dist/
+targets/android/.gradle/
+targets/android/**/build/
+targets/android/app/.cxx/
+targets/android/local.properties
+targets/android/keystore/
+targets/android/app/src/main/assets/elur*
+`);
+
 writeFileSync(join(dest, "README.md"), `# ${appName}
 
 App Elur Universal — generada por \`elur create\` (ADR-0103).
