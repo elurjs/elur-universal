@@ -9,8 +9,8 @@ import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { resolve, dirname, join, extname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const root = resolve(__dirname, "..");
+// in/out son rutas del invocador → cwd (proyecto consumidor o repo).
+const project = process.cwd();
 
 const [, , input, output] = process.argv;
 
@@ -42,14 +42,14 @@ async function transform(inPath, outPath) {
 }
 
 if (input === "--dir") {
-    const dir = resolve(root, output);
+    const dir = resolve(project, output);
     for (const f of readdirSync(dir)) {
         if (extname(f) === ".js" && !f.endsWith(".es5.js")) {
             await transform(join(dir, f), join(dir, f.replace(/\.js$/, ".es5.js")));
         }
     }
 } else if (input && output) {
-    await transform(resolve(root, input), resolve(root, output));
+    await transform(resolve(project, input), resolve(project, output));
 } else {
     console.error("uso: bun cli/gen-es5.mjs <in.js> <out.js>  |  --dir generated/");
     process.exit(1);

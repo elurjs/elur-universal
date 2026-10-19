@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
+const project = process.cwd();
 
 const QJSC = process.env.QJSC_BIN ?? resolve(root, "../quickjs-ng/build/qjsc");
 const EXPECTED_BC = parseInt(process.env.ELUR_QJS_BC_VERSION ?? "28", 10);
@@ -56,7 +57,7 @@ const [, , input, ...rest] = process.argv;
 let failed = 0, compiled = 0;
 
 if (input === "--dir") {
-    const dir = resolve(root, rest[0] ?? "generated");
+    const dir = resolve(project, rest[0] ?? "generated");
     for (const f of readdirSync(dir)) {
         if (f.endsWith(".es5.js")) {
             try { compile(join(dir, f)); compiled++; }
@@ -64,7 +65,7 @@ if (input === "--dir") {
         }
     }
 } else if (input) {
-    const p = resolve(root, input);
+    const p = resolve(project, input);
     try { compile(p); compiled++; }
     catch (e) { console.error(`[gen-qjsc] FAIL ${basename(p)}: ${e.message}`); failed++; }
 } else {

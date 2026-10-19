@@ -31,7 +31,9 @@ const opt = (n) => {
 };
 
 const target = opt("--target") ?? "android";
-const appEntry = opt("--app") ?? "examples/entry.ts";
+const appEntry = opt("--app") ??
+    (existsSync(join(process.cwd(), "src/entry.ts"))
+        ? "src/entry.ts" : "examples/entry.ts");
 const engineExtra = opt("--engine");
 const full = args.includes("--full");
 const jsonLogs = args.includes("--json");
@@ -42,12 +44,12 @@ const ssrPort = opt("--port") ?? "3418";
 let ssrProc = null;
 const ssrOutDir = () =>
     opt("--out") ?? join(
-        dirname(resolve(root, appEntry)), "dist", "ssr");
+        dirname(resolve(process.cwd(), appEntry)), "dist", "ssr");
 function restartSsrServer() {
     ssrProc?.kill("SIGTERM");
     const serverJs = join(ssrOutDir(), "server.js");
     ssrProc = spawn("bun", [serverJs], {
-        cwd: root,
+        cwd: process.cwd(),
         env: { ...process.env, PORT: ssrPort },
         stdio: jsonLogs ? ["ignore", 2, 2] : "inherit",
     });
@@ -72,9 +74,10 @@ function log(ev, fields = {}) {
     }
 }
 
+// cwd = proyecto del invocador; root solo para recursos del paquete.
 const run = (cmd, ...a) =>
     execFileSync(cmd, a.filter(Boolean), {
-        cwd: root,
+        cwd: process.cwd(),
         stdio: jsonLogs ? ["ignore", 2, 2] : "inherit",
     });
 const tryRun = (cmd, ...a) => {
@@ -94,12 +97,16 @@ function debugAppId() {
             if (cfg.applicationId) return cfg.applicationId + ".dev";
         }
     }
-    try {
-        const kts = readFileSync(
-            join(root, "targets/android/app/build.gradle.kts"), "utf8");
-        const m = kts.match(/applicationId = "([^"]+)"/);
-        return m ? m[1] + ".dev" : null;
-    } catch { return null; }
+    for (const p of [
+        join(process.cwd(), "targets/android/app/build.gradle.kts"),
+        join(root, "targets/android/app/build.gradle.kts")]) {
+        try {
+            const kts = readFileSync(p, "utf8");
+            const m = kts.match(/applicationId = "([^"]+)"/);
+            return m ? m[1] + ".dev" : null;
+        } catch { }
+    }
+    return null;
 }
 
 function deviceOnline() {
@@ -122,7 +129,7 @@ function rebuild() {
                     const v = opt(f);
                     if (v) ssrArgs.push(f, v);
                 }
-                run("bun", "cli/elur.mjs", ...ssrArgs);
+                run("bun", join(__dirname, "elur.mjs"), ...ssrArgs);
                 restartSsrServer();
                 log("dev.build.end", {
                     ok: true, ms: Date.now() - t0,
@@ -131,7 +138,7 @@ function rebuild() {
                 });
                 return;
             }
-            run("bun", "cli/elur.mjs", "build", "--target", "web",
+            run("bun", join(__dirname, "elur.mjs"), "build", "--target", "web",
                 "--app", appEntry);
             log("dev.build.end", {
                 ok: true, ms: Date.now() - t0,
@@ -140,11 +147,11 @@ function rebuild() {
             return;
         }
         if (full) {
-            run("bun", "cli/elur.mjs", "build", "--target", "android",
+            run("bun", join(__dirname, "elur.mjs"), "build", "--target", "android",
                 "--app", appEntry, "--apk",
                 ...(engineExtra ? ["--engine", engineExtra] : []));
             if (deviceOnline()) {
-                const apk = join(root,
+                const apk = join(process.cwd(),
                     "targets/android/app/build/outputs/apk/debug/app-debug.apk");
                 tryRun("adb", "install", "-r", apk);
                 const id = debugAppId();
@@ -159,7 +166,7 @@ function rebuild() {
         }
         // Path caliente: rebuild JS → push a /data/local/tmp → relaunch con
         // -e appAsset — sin gradle ni install (U13 dev path).
-        run("bun", "cli/elur.mjs", "build", "--target", "android",
+        run("bun", join(__dirname, "elur.mjs"), "build", "--target", "android",
             "--app", appEntry,
             ...(engineExtra ? ["--engine", engineExtra] : []));
         if (!deviceOnline()) {
@@ -172,7 +179,7 @@ function rebuild() {
         }
         const devAsset = "elurApp.dev.js";
         tryRun("adb", "push",
-            join(root, "generated/elurApp.js"), `/data/local/tmp/${devAsset}`);
+            join(process.cwd(), "generated/elurApp.js"), `/data/local/tmp/${devAsset}`);
         const id = debugAppId();
         if (id) {
             // ADR-0111: devSeq único por rebuild — onNewIntent lo usa de
@@ -208,7 +215,8 @@ function watchDirs() {
     const seeds = [
         join(root, "src"),
         join(root, "packages"),
-        resolve(appEntry.startsWith("/") ? appEntry : join(root, appEntry))
+        resolve(appEntry.startsWith("/")
+            ? appEntry : join(process.cwd(), appEntry))
             .replace(/[/\\][^/\\]+$/, ""),
         join(process.cwd(), "src"),
     ];

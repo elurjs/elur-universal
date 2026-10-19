@@ -5,15 +5,31 @@
 // Uso: bun cli/gen-signals.mjs
 // Salida: generated/elurSignals.js
 
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { resolve, dirname } from "node:path";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
+const project = process.cwd();
 
-const srcPath = resolve(root, "node_modules/@elurjs/core/dist/lib/signals.js");
-const outDir = resolve(root, "generated");
+// @elurjs/core puede vivir hoisted en node_modules del proyecto o nested
+// en el del paquete — createRequire resuelve por exports ("./signals").
+let srcPath;
+try {
+    srcPath = createRequire(import.meta.url).resolve("@elurjs/core/signals");
+} catch {
+    srcPath = [
+        join(root, "node_modules/@elurjs/core/dist/lib/signals.js"),
+        join(project, "node_modules/@elurjs/core/dist/lib/signals.js"),
+    ].find((p) => existsSync(p));
+}
+if (!srcPath) {
+    console.error("[gen-signals] @elurjs/core no resolvible — ¿bun install hecho?");
+    process.exit(1);
+}
+const outDir = resolve(project, "generated");
 const outPath = resolve(outDir, "elurSignals.js");
 
 const src = readFileSync(srcPath, "utf-8");

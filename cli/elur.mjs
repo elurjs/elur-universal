@@ -12,82 +12,88 @@ import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+// root = el paquete (repo framework o node_modules/@elurjs/universal);
+// project = cwd del invocador (la app consumidora). Dentro del repo
+// coinciden; instalado desde npm todo path de usuario resuelve contra
+// project y todo recurso del toolchain contra root.
 const root = resolve(__dirname, "..");
+const project = process.cwd();
 const args = process.argv.slice(2);
 
 const cmd = args[0];
 
+const pkg = (p) => join(root, p);
 const run = (cmd, ...a) =>
-    execFileSync(cmd, a.filter(Boolean), { cwd: root, stdio: "inherit" });
+    execFileSync(cmd, a.filter(Boolean), { cwd: project, stdio: "inherit" });
 
 if (cmd === "gen-route-types") {
     // --app <dir> (src/app default) --out <file> (.elur/routes.d.ts)
-    run("bun", "cli/gen-route-types.mjs", ...args.slice(1));
+    run("bun", pkg("cli/gen-route-types.mjs"), ...args.slice(1));
     process.exit(0);
 }
 
 if (cmd === "gen-ssr-client") {
     // --app <dir> --out <file> (default <app>/../client.gen.ts)
-    run("bun", "cli/gen-ssr-client.mjs", ...args.slice(1));
+    run("bun", pkg("cli/gen-ssr-client.mjs"), ...args.slice(1));
     process.exit(0);
 }
 
 if (cmd === "gen-routes") {
     // ADR-0133 — tabla RouteRecord[] desde app/ (fuente única).
     // --app <dir> --out <file> (default <app>/../routes.gen.ts)
-    run("bun", "cli/gen-routes.mjs", ...args.slice(1));
+    run("bun", pkg("cli/gen-routes.mjs"), ...args.slice(1));
     process.exit(0);
 }
 
 if (cmd === "plugin") {
     // ADR-0077 — elur.plugin.json: gen | check | sync
-    run("bun", "cli/plugin-manifest.mjs", ...args.slice(1));
+    run("bun", pkg("cli/plugin-manifest.mjs"), ...args.slice(1));
     process.exit(0);
 }
 
 if (cmd === "create") {
     // ADR-0103 — scaffold de app consumidora (ownership híbrido):
     //   elur create <dir> [--name "Mi App"] [--id com.x.app] [--scheme miapp]
-    run("bun", "cli/create-app.mjs", ...args.slice(1));
+    run("bun", pkg("cli/create-app.mjs"), ...args.slice(1));
     process.exit(0);
 }
 
 if (cmd === "doctor") {
     // ADR-0103 — diagnóstico de toolchain del entorno.
-    run("bun", "cli/doctor.mjs", ...args.slice(1));
+    run("bun", pkg("cli/doctor.mjs"), ...args.slice(1));
     process.exit(0);
 }
 
 if (cmd === "dev") {
     // Loop de desarrollo (T-8): watch → rebuild → install/relaunch.
     // --json → logs NDJSON (ADR-0106).
-    run("bun", "cli/dev.mjs", ...args.slice(1));
+    run("bun", pkg("cli/dev.mjs"), ...args.slice(1));
     process.exit(0);
 }
 
 if (cmd === "debug") {
     // ADR-0106 — inspección del tráfico de módulos vía logcat.
-    run("bun", "cli/debug.mjs", ...args.slice(1));
+    run("bun", pkg("cli/debug.mjs"), ...args.slice(1));
     process.exit(0);
 }
 
 if (cmd === "inspect") {
     // Docs §3.16 — overlay de cajas+ids: `?__inspect=1` en web,
     // `-e inspect true` en Android.
-    run("bun", "cli/inspect.mjs", ...args.slice(1));
+    run("bun", pkg("cli/inspect.mjs"), ...args.slice(1));
     process.exit(0);
 }
 
 if (cmd === "sdui") {
     // ADR-0182 — herramientas del dialecto SDUI:
     //   catalog (vocabulario del agente) · validate · lower
-    run("bun", "cli/sdui.mjs", ...args.slice(1));
+    run("bun", pkg("cli/sdui.mjs"), ...args.slice(1));
     process.exit(0);
 }
 
 if (cmd === "visual-parity") {
     // Docs §3.16 — paridad geométrica web↔Android por data-elur-id.
-    run("bun", "cli/visual-parity.mjs", ...args.slice(1));
+    run("bun", pkg("cli/visual-parity.mjs"), ...args.slice(1));
     process.exit(0);
 }
 
@@ -116,6 +122,10 @@ const withMinify = args.includes("--minify");
 const appEntry = args.includes("--app")
     ? args[args.indexOf("--app") + 1]
     : null;
+// Default de composition root: el scaffold de `elur create` lo pone en
+// src/entry.ts (consumidor); el repo del framework usa examples/entry.ts.
+const defaultAppEntry =
+    existsSync(join(project, "src/entry.ts")) ? "src/entry.ts" : "examples/entry.ts";
 // T-2: identidad de la app — elur.app.json en el cwd (raíz de la app
 // consumidora) o --config <path>. El repo del framework no lo tiene:
 // allí la config no aplica y engine queda por flag.
@@ -168,7 +178,7 @@ if (target === "web" && args.includes("--ssr")) {
         const i = args.indexOf(f);
         if (i >= 0 && args[i + 1]) ssrArgs.push(f, args[i + 1]);
     }
-    run("bun", "cli/build-ssr.mjs", ...ssrArgs);
+    run("bun", pkg("cli/build-ssr.mjs"), ...ssrArgs);
 } else if (target === "web" && args.includes("--ssg")) {
     // ADR-0137: SSG universal — --shells/--site/--out/--lang/--title
     // pasan tal cual a build-ssg.
@@ -179,16 +189,16 @@ if (target === "web" && args.includes("--ssr")) {
         const i = args.indexOf(f);
         if (i >= 0 && args[i + 1]) ssgArgs.push(f, args[i + 1]);
     }
-    run("bun", "cli/build-ssg.mjs", ...ssgArgs);
+    run("bun", pkg("cli/build-ssg.mjs"), ...ssgArgs);
 } else if (target === "web") {
-    const dist = join(root, "targets/web/dist");
+    const dist = join(project, "targets/web/dist");
     mkdirSync(dist, { recursive: true });
     // ADR-0101: el bundle web lleva resolución X.web.ts + define
     // __ELUR_PLATFORM__="web" — mismo pipeline que los nativos.
     const { platformResolvePlugin, platformDefines } =
         await import("./platform-plugin.ts");
     const result = await Bun.build({
-        entrypoints: [resolve(root, appEntry ?? "examples/entry.ts")],
+        entrypoints: [resolve(project, appEntry ?? defaultAppEntry)],
         target: "browser",
         format: "iife",
         plugins: [platformResolvePlugin("web")],
@@ -202,30 +212,36 @@ if (target === "web" && args.includes("--ssr")) {
     copyFileSync(join(root, "targets/web/index.html"), join(dist, "index.html"));
     console.log(`[elur] web → ${dist}  (abre dist/index.html o sirve con un server)`);
 } else if (target === "android") {
-    const assets = join(root, "targets/android/app/src/main/assets");
+    const assets = join(project, "targets/android/app/src/main/assets");
     mkdirSync(assets, { recursive: true });
 
     // ADR-0102/0103: integración de paquetes con el host — merge de
     // permisos al AndroidManifest + ElurModuleRegistrar.kt generado +
     // keep-rules + identidad de app (elur.app.json, T-2).
-    run("bun", "cli/gen-host-integration.mjs",
+    run("bun", pkg("cli/gen-host-integration.mjs"), "--root", project,
         ...(appCfg ? ["--config", configPath] : []));
 
     // 1. signals + app bundle (reconciler + ui + host + counter en un solo IIFE)
-    run("bun", "cli/gen-signals.mjs");
-    run("bun", "cli/gen-bundle.mjs",
-        appEntry ?? "examples/entry.ts", "generated/elurApp.js",
+    run("bun", pkg("cli/gen-signals.mjs"));
+    run("bun", pkg("cli/gen-bundle.mjs"),
+        appEntry ?? defaultAppEntry, "generated/elurApp.js",
         "--platform", "android");
     // bundle de verificación on-device (P1-ENC): se carga con
     // am start -e appAsset elurEncParity.js
-    run("bun", "cli/gen-bundle.mjs",
-        "tests/device/enc-parity.ts", "generated/elurEncParity.js",
-        "--platform", "android");
+    const encParitySrc = join(root, "tests/device/enc-parity.ts");
+    if (existsSync(encParitySrc)) {
+        run("bun", pkg("cli/gen-bundle.mjs"),
+            encParitySrc, "generated/elurEncParity.js",
+            "--platform", "android");
+    }
     // suite de estrés on-device (ui`` end-to-end):
     // am start -e appAsset elurStress.js -e benchmark true
-    run("bun", "cli/gen-bundle.mjs",
-        "tests/device/stress.ts", "generated/elurStress.js",
-        "--platform", "android");
+    const stressSrc = join(root, "tests/device/stress.ts");
+    if (existsSync(stressSrc)) {
+        run("bun", pkg("cli/gen-bundle.mjs"),
+            stressSrc, "generated/elurStress.js",
+            "--platform", "android");
+    }
 
     // 2. copiar a assets vía staging (V16): los archivos se escriben a
     //    assets/.staging/ y se renombran — rename mismo-fs es atómico,
@@ -236,7 +252,8 @@ if (target === "web" && args.includes("--ssr")) {
     rmSync(staging, { recursive: true, force: true });
     mkdirSync(staging, { recursive: true });
     for (const f of ["elurSignals.js", "elurApp.js", "elurEncParity.js", "elurStress.js"]) {
-        copyFileSync(join(root, "generated", f), join(staging, f));
+        const src = join(project, "generated", f);
+        if (existsSync(src)) copyFileSync(src, join(staging, f));
     }
 
     // 3. HBC para el engine Hermes (ADR-0016): ES5 → bytecode v99.
@@ -246,9 +263,9 @@ if (target === "web" && args.includes("--ssr")) {
     let hbcOk = true;
     try {
         for (const b of ["elurSignals", "elurApp"]) {
-            run("bun", "cli/gen-es5.mjs", `generated/${b}.js`, `generated/${b}.es5.js`);
-            run("bun", "cli/gen-hbc.mjs", `generated/${b}.es5.js`);
-            copyFileSync(join(root, "generated", `${b}.es5.hbc`), join(staging, `${b}.hbc`));
+            run("bun", pkg("cli/gen-es5.mjs"), `generated/${b}.js`, `generated/${b}.es5.js`);
+            run("bun", pkg("cli/gen-hbc.mjs"), `generated/${b}.es5.js`);
+            copyFileSync(join(project, "generated", `${b}.es5.hbc`), join(staging, `${b}.hbc`));
         }
     } catch (e) {
         hbcOk = false;
@@ -272,8 +289,8 @@ if (target === "web" && args.includes("--ssr")) {
     let qjscOk = true;
     try {
         for (const b of ["elurSignals", "elurApp"]) {
-            run("bun", "cli/gen-qjsc.mjs", `generated/${b}.es5.js`);
-            copyFileSync(join(root, "generated", `${b}.es5.qjsc`), join(staging, `${b}.qjsc`));
+            run("bun", pkg("cli/gen-qjsc.mjs"), `generated/${b}.es5.js`);
+            copyFileSync(join(project, "generated", `${b}.es5.qjsc`), join(staging, `${b}.qjsc`));
         }
     } catch (e) {
         qjscOk = false;
@@ -301,7 +318,7 @@ if (target === "web" && args.includes("--ssr")) {
 
     // 5. Manifiesto de la combinación declarada (V16): versiones +
     //    sha256 de cada asset — un checkout limpio debe reproducirlo.
-    run("bun", "cli/gen-manifest.mjs", "--dir", assets,
+    run("bun", pkg("cli/gen-manifest.mjs"), "--dir", assets,
         ...(engineArg ? ["--engine", engineArg] : []),
         ...(surfaceArg ? ["--surface", surfaceArg] : []));
 
@@ -318,7 +335,7 @@ if (target === "web" && args.includes("--ssr")) {
             withMinify ? "-Pelur.minify=true" : null,
         ].filter(Boolean).join(" ");
         execSync(`./gradlew ${props ? props + " " : ""}${task}`,
-            { cwd: join(root, "targets/android"), stdio: "inherit" });
+            { cwd: join(project, "targets/android"), stdio: "inherit" });
     }
 } else if (target === "linux" || target === "ios" || target === "windows") {
     // Targets nativos (propuesta targets-nativos-nuevos): el bundle
@@ -326,15 +343,16 @@ if (target === "web" && args.includes("--ssr")) {
     // → base). Linux además integra bindings.linux de los paquetes
     // (ADR-0103 port) → targets/linux/generated/{registrar,sources}.
     if (target === "linux") {
-        run("bun", "cli/gen-host-integration.mjs", "--target", "linux");
+        run("bun", pkg("cli/gen-host-integration.mjs"), "--target", "linux",
+            "--root", project);
     }
-    run("bun", "cli/gen-signals.mjs");
-    run("bun", "cli/gen-bundle.mjs",
-        appEntry ?? "examples/entry.ts", "generated/elurApp.js",
+    run("bun", pkg("cli/gen-signals.mjs"));
+    run("bun", pkg("cli/gen-bundle.mjs"),
+        appEntry ?? defaultAppEntry, "generated/elurApp.js",
         "--platform", target);
-    run("bun", "cli/gen-es5.mjs",
+    run("bun", pkg("cli/gen-es5.mjs"),
         "generated/elurApp.js", "generated/elurApp.es5.js");
-    run("bun", "cli/gen-qjsc.mjs", "generated/elurApp.es5.js");
+    run("bun", pkg("cli/gen-qjsc.mjs"), "generated/elurApp.es5.js");
     console.log(`[elur] ${target} → generated/elurApp.{js,es5.qjsc} ` +
         `(host targets/${target} pendiente — fase 1)`);
 } else {

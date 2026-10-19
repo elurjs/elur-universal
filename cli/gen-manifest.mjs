@@ -20,7 +20,7 @@ import { NAV_STATE_VERSION } from "../src/router/types.ts";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
 const args = process.argv.slice(2);
-const dir = resolve(root, args[args.indexOf("--dir") + 1]);
+const dir = resolve(process.cwd(), args[args.indexOf("--dir") + 1]);
 
 if (!existsSync(dir)) {
     console.error(`[manifest] dir inexistente: ${dir}`);

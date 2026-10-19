@@ -19,7 +19,9 @@ import { injectWorkletSrc } from "./gen-worklet-src.mjs";
 import { platformDefines, platformResolvePlugin } from "./platform-plugin.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const root = resolve(__dirname, "..");
+// entry/out son rutas del invocador (la app) → cwd; recursos del
+// toolchain (platform-plugin, helpers) resuelven por import/relative.
+const project = process.cwd();
 
 const [, , entry, out, ...rest] = process.argv;
 if (!entry || !out) {
@@ -39,8 +41,8 @@ const exposes = exposeIdx === -1
 const platformIdx = rest.indexOf("--platform");
 const platform = platformIdx === -1 ? null : rest[platformIdx + 1];
 
-const entryPath = resolve(root, entry);
-const outPath = resolve(root, out);
+const entryPath = resolve(project, entry);
+const outPath = resolve(project, out);
 const tmpOut = outPath + ".tmp.js";
 
 // API de signals que los bundles toman de globalThis

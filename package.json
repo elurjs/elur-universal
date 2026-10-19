@@ -2,24 +2,53 @@
   "name": "@elurjs/universal",
   "version": "0.0.1",
   "license": "Apache-2.0",
-  "private": true,
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
+  "bin": {
+    "elur": "./cli/elur.mjs"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./native": "./src/native/index.ts",
     "./platform": "./src/platform.ts",
     "./app/mount": "./src/app/mount.ts",
     "./web": "./src/web.ts",
+    "./sdui": "./src/sdui/index.ts",
     "./package.json": "./package.json"
   },
   "files": [
     "src",
     "cli",
     "docs",
+    "examples",
+    "native",
+    "targets/web",
+    "targets/android/app/src/main/AndroidManifest.xml",
+    "targets/android/app/src/main/java",
+    "targets/android/app/src/main/res",
+    "targets/android/app/src/main/cpp",
+    "targets/android/app/build.gradle.kts",
+    "targets/android/app/proguard-rules.pro",
+    "targets/android/app/proguard-rules-elur.pro",
+    "targets/android/build.gradle.kts",
+    "targets/android/settings.gradle.kts",
+    "targets/android/gradle.properties",
+    "targets/android/gradle",
+    "targets/android/gradlew",
+    "targets/android/gradlew.bat",
     "NOTICE",
-    "THIRD_PARTY_NOTICES.md"
+    "THIRD_PARTY_NOTICES.md",
+    "!docs/benchmarks",
+    "!**/client.gen.ts",
+    "!**/local.properties",
+    "!examples/**/dist",
+    "!examples/sdui-demo/keys",
+    "!native/cesm/tests/build",
+    "!native/layout-oracle/build",
+    "!targets/web/dist",
+    "!targets/android/app/src/main/cpp/skia-libs",
+    "!targets/android/app/src/main/cpp/compile_commands.json"
   ],
   "description": "Elur Universal — un IR, un reconciler, backends puros. Web, Android (Platform Views / Skia opt-in), SSR. Futuro: iOS, desktop, embebidos.",
   "scripts": {
@@ -53,24 +82,26 @@
     "bench:diff": "bun tests/bench/keyed-diff.ts"
   },
   "dependencies": {
-    "@elurjs/core": "^3.6.2",
-    "@elurjs/kit": "^2.5.1",
-    "@elurjs/i18n": "workspace:*",
-    "@elurjs/kv": "workspace:*",
-    "@elurjs/location": "workspace:*"
-  },
-  "devDependencies": {
-    "@babel/cli": "^7.29.7",
     "@babel/core": "^8.0.5",
     "@babel/parser": "8.0.5",
     "@babel/preset-env": "^8.0.5",
+    "@elurjs/core": "^3.6.2",
+    "@elurjs/kit": "^2.5.1",
+    "@elurjs/i18n": "^0.1.0",
+    "@elurjs/kv": "^0.1.0",
+    "@elurjs/location": "^0.1.0"
+  },
+  "optionalDependencies": {
+    "hermes-compiler": "260318099.0.2"
+  },
+  "devDependencies": {
+    "@babel/cli": "^7.29.7",
     "@playwright/test": "^1.62.1",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^26.4.1",
     "axe-core": "^4.13.0",
     "bun-types": "^1.4.2",
     "fast-check": "^4.10.2",
-    "hermes-compiler": "260318099.0.2",
     "jsdom": "^29.1.1",
     "typescript": "^7.0.2",
     "vite": "8.3.0",

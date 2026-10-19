@@ -18,12 +18,17 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
+const project = process.cwd();
 
-const HERMESC = join(root, "node_modules", "hermes-compiler", "hermesc", "linux64-bin", "hermesc");
+// hermesc puede estar nested en el paquete o hoisted en el proyecto.
+const HERMESC = [
+    join(root, "node_modules", "hermes-compiler", "hermesc", "linux64-bin", "hermesc"),
+    join(project, "node_modules", "hermes-compiler", "hermesc", "linux64-bin", "hermesc"),
+].find((p) => existsSync(p));
 const EXPECTED_HBC = parseInt(process.env.ELUR_HBC_VERSION ?? "99", 10);
 
-if (!existsSync(HERMESC)) {
-    console.error(`[gen-hbc] hermesc no encontrado en ${HERMESC}`);
+if (!HERMESC) {
+    console.error("[gen-hbc] hermesc no encontrado — instala hermes-compiler");
     process.exit(1);
 }
 
@@ -62,7 +67,7 @@ const [, , input, ...rest] = process.argv;
 let failed = 0, compiled = 0;
 
 if (input === "--dir") {
-    const dir = resolve(root, rest[0] ?? "generated");
+    const dir = resolve(project, rest[0] ?? "generated");
     for (const f of readdirSync(dir)) {
         if (f.endsWith(".es5.js")) {
             try { compile(join(dir, f)); compiled++; }
@@ -70,7 +75,7 @@ if (input === "--dir") {
         }
     }
 } else if (input) {
-    const p = resolve(root, input);
+    const p = resolve(project, input);
     try { compile(p); compiled++; }
     catch (e) { console.error(`[gen-hbc] FAIL ${basename(p)}: ${e.message}`); failed++; }
 } else {
