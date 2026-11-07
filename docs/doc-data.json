@@ -1,5 +1,5 @@
 {
-  "generated": "2026-10-17",
+  "generated": "2026-11-07",
   "note": "generado por cli/gen-doc-data.mjs — fuente de los bloques docgen del documento maestro (check-doc-sync.mjs). No editar a mano.",
   "versions": {
     "IR_VERSION": 10,
@@ -14,7 +14,7 @@
     "SEMANTICS_VERSION": 3,
     "SDUI_VERSION": 1,
     "HBC": 99,
-    "hermesPin": "260318099.0.2"
+    "hermesPin": null
   },
   "android": {
     "compileSdk": 36,
@@ -40,8 +40,8 @@
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 193,
-      "count": 181
+      "max": 194,
+      "count": 182
     }
   },
   "hostAbi": {
@@ -122,6 +122,20 @@
         "cap": "skia",
         "adr": "ADR-0123",
         "doc": "true = `canvas` con renderPolicy \"custom\" se pinta en el host; ausente, degrada a vistas con warn."
+      },
+      {
+        "name": "supportsSkiaTree",
+        "sig": "supportsSkiaTree(): boolean",
+        "cap": "skiaTree",
+        "adr": "ADR-0194",
+        "doc": "true = el host puede pintar el árbol completo vía native/skia-tree (surface \"custom\"); ausente, esa superficie degrada a Platform Views con warn."
+      },
+      {
+        "name": "skiaBackend",
+        "sig": "skiaBackend(): string",
+        "cap": "skiaTree",
+        "adr": "ADR-0194",
+        "doc": "Backend del carril Skia-árbol declarado por el host: \"raster\" | \"gl\" | \"vulkan\"; \"\" = sin lib. Descriptor, no gate."
       },
       {
         "name": "callCommand",
@@ -2143,6 +2157,10 @@
     {
       "id": "0193",
       "title": "Renderer Skia opt-in en Linux (fases 0-1 de `skia-renderer-arbol`)"
+    },
+    {
+      "id": "0194",
+      "title": "Superficie declarada (`surface`) y carril Skia-árbol en Android"
     }
   ],
   "wireOps": [
