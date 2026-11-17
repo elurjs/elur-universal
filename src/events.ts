@@ -40,7 +40,7 @@ export interface EventDataMap {
      *  fuera de fling (sentinela host -1 filtrada). `node` identifica el
      *  scroll-view emisor cuando varios comparten handler (host Android;
      *  web no lo envía). */
-    scroll: { y: number; vh: number; ty?: number; node?: number };
+    scroll: { y: number; x?: number; vh: number; vw?: number; ch?: number; cw?: number; ty?: number; node?: number };
     select: { start: number; end: number };
     focus: Record<string, never>;
     blur: Record<string, never>;
@@ -80,6 +80,15 @@ export interface EventDataMap {
     /** ADR-0179 — combo de la prop `shortcut` pulsado (ámbito ventana,
      *  src/ir/shortcut.ts). `combo` en forma canónica ("ctrl+s"). */
     shortcut: { combo: string };
+    refresh: Record<string, never>;
+    endReached: { y?: number; ch?: number; distanceFromEnd?: number };
+    /** ADR-0204 — carga exitosa de imagen. `fallback` indica que el
+     *  recurso mostrado es `fallbackSrc` (el primario falló). */
+    load: { width?: number; height?: number; fallback?: boolean };
+    /** ADR-0204 — fallo definitivo de imagen (sin fallback o fallback
+     *  también falló). `fallback` distingue el segundo caso. */
+    error: { message?: string; fallback?: boolean };
+    pinch: { phase: "start" | "move" | "end" | "cancel"; scale: number; focalX: number; focalY: number };
 }
 
 export type EventName = keyof EventDataMap;

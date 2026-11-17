@@ -29,3 +29,13 @@ export type {
     TransitionDef, TransitionEasing, TransitionKeyframes, TransitionProps,
 } from "./transitions";
 export { NAV_STATE_MIN_VERSION, NAV_STATE_VERSION } from "./types";
+export type { RouteLoaderCtx } from "./types";
+export {
+    onMount,
+    onEnter,
+    onLeave,
+    appState,
+    setAppState,
+    onScreenOrAppFocus,
+} from "./lifecycle";
+export type { AppLifecycleState, ScreenLifecycleHook } from "./lifecycle";

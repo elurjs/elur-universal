@@ -9,6 +9,8 @@ export type { Theme, ThemeSpec, ColorScheme } from "../style/theme";
 export type { AppDefinition, HostServices, MountHandle, AppStateContract } from "./types";
 export { mountEmbeddedApp } from "./embedded";
 export type { EmbeddedMountHandle } from "./embedded";
+export { defaultEmbeddedLoadData } from "./load-data";
+export type { DefaultLoadDataArgs } from "./load-data";
 export {
     STATE_SNAPSHOT_VERSION,
     STATE_SNAPSHOT_MIN_VERSION,

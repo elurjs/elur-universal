@@ -1,64 +1,75 @@
 package com.elur.universal
 
 import android.content.Context
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.OverScroller
+import android.widget.ProgressBar
 import android.widget.ScrollView
+import kotlin.math.roundToInt
 
 /**
- * ScrollView que conoce el destino del fling (ADR-0033).
- *
- * `ScrollView.fling()` corre sobre un OverScroller INTERNO privado — no se puede leer su `finalY`.
- * En su lugar se replica la misma llamada sobre un OverScroller propio con los mismos parámetros:
- * el resultado es la posición de reposo exacta del fling en curso. El evento `scroll` la reporta
- * como `ty` (unidades lógicas) — la lista virtual puede materializar la ventana del DESTINO de una
- * vez, mientras el fling vuela encima. Un drag lento no pasa por fling() → ty=-1 → el reconciler
- * usa prefetch por velocidad.
+ * ScrollView vertical que conoce el destino del fling (ADR-0033) y soporta
+ * paging, inverted y pull-to-refresh (P1.1).
  */
 class ElurScrollView(context: Context) : ScrollView(context) {
 
-    /** Destino del fling en px físicos, -1 si no hay fling en curso. */
     var flingTargetY: Int = -1
         private set
 
-    /**
-     * Scroll PROPIO del widget (U08): el renderer lo cablea por nodo.
-     * `ViewTreeObserver.addOnScrollChangedListener` no sirve — dispara por el scroll de CUALQUIER
-     * vista del árbol (un RecyclerView hijo hacía que el scroll-view reportara y=0 encima del feed
-     * real).
-     */
     var onOwnScroll: (() -> Unit)? = null
+    var onRefreshTrigger: (() -> Unit)? = null
+    var pagingEnabled: Boolean = false
+    var invertedEnabled: Boolean = false
+    var isRefreshing: Boolean = false
+        set(value) {
+            field = value
+            refreshSpinner?.visibility = if (value) View.VISIBLE else View.GONE
+        }
 
-    /**
-     * ADR-0150: hijos sticky registrados por el renderer — vista → umbral en px físicos.
-     * WeakHashMap: un hijo removido del árbol sale del conjunto sin unregister explícito.
-     */
+    private var refreshSpinner: ProgressBar? = null
+    private var pullStartY = -1f
+    private var pullArmed = false
+
     val stickyViews = java.util.WeakHashMap<View, Float>()
+
+    fun ensureRefreshSpinner() {
+        if (refreshSpinner != null) return
+        val parentGroup = parent as? FrameLayout ?: return
+        val size = (28 * resources.displayMetrics.density).toInt()
+        val pb = ProgressBar(context).apply {
+            isIndeterminate = true
+            visibility = if (isRefreshing) View.VISIBLE else View.GONE
+        }
+        val lp = FrameLayout.LayoutParams(size, size).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            topMargin = (8 * resources.displayMetrics.density).toInt()
+        }
+        parentGroup.addView(pb, lp)
+        refreshSpinner = pb
+    }
 
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
         super.onScrollChanged(l, t, oldl, oldt)
-        if (t != oldt) {
+        if (t != oldt || l != oldl) {
             onOwnScroll?.invoke()
             applySticky()
         }
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val wasZero = scrollY == 0
         super.onLayout(changed, l, t, r, b)
-        // Re-pin tras relayout: un hijo attachado con scrollY>0 debe
-        // aterrizar pineado, no en su posición natural.
+        if (invertedEnabled && wasZero) {
+            val maxY = maxOf(0, computeVerticalScrollRange() - height)
+            if (maxY > 0) scrollTo(scrollX, maxY)
+        }
         if (stickyViews.isNotEmpty()) applySticky()
     }
 
-    /**
-     * ADR-0150: ajuste visual post-layout de los hijos sticky (igual que transform: no mueve
-     * siblings ni entra a Yoga). El top relativo al contenido se obtiene sumando `top` por la
-     * cadena de padres — los margins ya están dentro de top y translationY no lo altera. El clamp
-     * superior es la caja del padre directo, igual que el containing block de CSS sticky; para un
-     * hijo directo la caja es el rango total del contenido. Pinned sube translationZ para pintar
-     * sobre los siblings que lo cubrirían (sticky crea stacking context en CSS).
-     */
     internal fun applySticky() {
         if (stickyViews.isEmpty()) return
         for ((v, thrPx) in stickyViews) {
@@ -68,7 +79,7 @@ class ElurScrollView(context: Context) : ScrollView(context) {
                 top += n.top
                 n = n.parent as? View
             }
-            if (n !== this) continue // removida o re-parentada fuera
+            if (n !== this) continue
             val p = v.parent as? View ?: continue
             val parentH = if (p === this) computeVerticalScrollRange() else p.height
             val maxOff = (parentH - v.top - v.height).coerceAtLeast(0)
@@ -82,6 +93,20 @@ class ElurScrollView(context: Context) : ScrollView(context) {
     private val probeScroller = OverScroller(context)
 
     override fun fling(velocityY: Int) {
+        if (pagingEnabled && height > 0) {
+            val page = height
+            val curPage = scrollY.toFloat() / page
+            val targetPage = when {
+                velocityY > 300 -> kotlin.math.ceil(curPage).toInt()
+                velocityY < -300 -> kotlin.math.floor(curPage).toInt()
+                else -> curPage.roundToInt()
+            }
+            val maxY = maxOf(0, computeVerticalScrollRange() - height)
+            val targetY = (targetPage * page).coerceIn(0, maxY)
+            flingTargetY = targetY
+            smoothScrollTo(scrollX, targetY)
+            return
+        }
         super.fling(velocityY)
         val maxY = maxOf(0, computeVerticalScrollRange() - height)
         probeScroller.fling(0, scrollY, 0, velocityY, 0, 0, 0, maxY, 0, height / 2)
@@ -89,38 +114,127 @@ class ElurScrollView(context: Context) : ScrollView(context) {
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
-        // Un dedo nuevo invalida el destino — el usuario tomó el control.
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) flingTargetY = -1
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                flingTargetY = -1
+                if (onRefreshTrigger != null && !canScrollVertically(-1)) {
+                    pullStartY = ev.y
+                    pullArmed = false
+                } else {
+                    pullStartY = -1f
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (pullStartY >= 0f) {
+                    if (canScrollVertically(-1)) {
+                        pullStartY = -1f
+                        pullArmed = false
+                    } else {
+                        val dy = ev.y - pullStartY
+                        pullArmed = dy >= 56f * resources.displayMetrics.density
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                if (pullArmed) {
+                    pullArmed = false
+                    pullStartY = -1f
+                    onRefreshTrigger?.invoke()
+                }
+                val handled = super.onTouchEvent(ev)
+                if (pagingEnabled && flingTargetY < 0 && height > 0) {
+                    val maxY = maxOf(0, computeVerticalScrollRange() - height)
+                    val snapped = ((scrollY.toFloat() / height).roundToInt() * height).coerceIn(0, maxY)
+                    smoothScrollTo(scrollX, snapped)
+                }
+                return handled
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                pullStartY = -1f
+                pullArmed = false
+            }
+        }
         return super.onTouchEvent(ev)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val child = if (childCount > 0) getChildAt(0) else null
         if (child?.tag === NATIVE_LIST_CHILD) {
-            // ADR-0054: el hijo aloja una lista nativa (RecyclerView) —
-            // ella es la scroller real. Un ScrollView mediría a su hijo
-            // con alto indeterminado (el RecyclerView querría el alto
-            // completo del contenido y perdería la virtualización), así
-            // que se mide con el alto EXACTO del viewport: el rango de
-            // scroll externo queda en 0, el gesto lo consume la lista.
             child.measure(
-                    widthMeasureSpec,
-                    MeasureSpec.makeMeasureSpec(
-                            MeasureSpec.getSize(heightMeasureSpec),
-                            MeasureSpec.EXACTLY
-                    )
+                widthMeasureSpec,
+                MeasureSpec.makeMeasureSpec(
+                    MeasureSpec.getSize(heightMeasureSpec),
+                    MeasureSpec.EXACTLY,
+                ),
             )
             setMeasuredDimension(
-                    MeasureSpec.getSize(widthMeasureSpec),
-                    MeasureSpec.getSize(heightMeasureSpec)
+                MeasureSpec.getSize(widthMeasureSpec),
+                MeasureSpec.getSize(heightMeasureSpec),
             )
             return
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
+    fun contentHeightPx(): Int = computeVerticalScrollRange()
+    fun contentWidthPx(): Int = computeHorizontalScrollRange()
+
     companion object {
-        /** Tag del nodo vista que aloja una lista nativa (lo pone ElurRenderer). */
         const val NATIVE_LIST_CHILD = "elur:native-list-child"
     }
+}
+
+/**
+ * Contrapartida horizontal de [ElurScrollView] cuando `horizontal=true`.
+ */
+class ElurHorizontalScrollView(context: Context) : HorizontalScrollView(context) {
+
+    var onOwnScroll: (() -> Unit)? = null
+    var pagingEnabled: Boolean = false
+    var invertedEnabled: Boolean = false
+
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        if (l != oldl || t != oldt) {
+            onOwnScroll?.invoke()
+        }
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val wasZero = scrollX == 0
+        super.onLayout(changed, l, t, r, b)
+        if (invertedEnabled && wasZero) {
+            val maxX = maxOf(0, computeHorizontalScrollRange() - width)
+            if (maxX > 0) scrollTo(maxX, scrollY)
+        }
+    }
+
+    override fun fling(velocityX: Int) {
+        if (pagingEnabled && width > 0) {
+            val page = width
+            val curPage = scrollX.toFloat() / page
+            val targetPage = when {
+                velocityX > 300 -> kotlin.math.ceil(curPage).toInt()
+                velocityX < -300 -> kotlin.math.floor(curPage).toInt()
+                else -> curPage.roundToInt()
+            }
+            val maxX = maxOf(0, computeHorizontalScrollRange() - width)
+            smoothScrollTo((targetPage * page).coerceIn(0, maxX), scrollY)
+            return
+        }
+        super.fling(velocityX)
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        val handled = super.onTouchEvent(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_UP && pagingEnabled && width > 0) {
+            val maxX = maxOf(0, computeHorizontalScrollRange() - width)
+            val snapped = ((scrollX.toFloat() / width).roundToInt() * width).coerceIn(0, maxX)
+            smoothScrollTo(snapped, scrollY)
+        }
+        return handled
+    }
+
+    fun contentHeightPx(): Int = computeVerticalScrollRange()
+    fun contentWidthPx(): Int = computeHorizontalScrollRange()
 }

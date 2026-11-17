@@ -1,0 +1,8 @@
+{
+    "name": "Masonry",
+    "applicationId": "com.elur.masonry",
+    "bundleId": "com.elur.masonry",
+    "scheme": "masonry",
+    "versionName": "1.0.0",
+    "versionCode": 1
+}

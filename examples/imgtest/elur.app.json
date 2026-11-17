@@ -1,0 +1,8 @@
+{
+    "name": "Imgtest",
+    "applicationId": "com.elur.imgtest",
+    "bundleId": "com.elur.imgtest",
+    "scheme": "imgtest",
+    "versionName": "1.0.0",
+    "versionCode": 1
+}

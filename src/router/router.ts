@@ -62,6 +62,9 @@ export type Router = {
     // Adaptadores
     connect(adapter: HistoryAdapter): void;
     setExecutor(executor: NavExecutor): void;
+    /** Stacks aparcados por tab (para snapshot/restore tras muerte de proceso). */
+    detachedTabs(): ReadonlyMap<string, RouteEntry[]>;
+    restoreDetachedTabs(tabs: Record<string, RouteEntry[]>, activeTab?: string | null): void;
     dispose(): void;
 };
 
@@ -448,6 +451,25 @@ export function createRouter(config: RouterConfig): Router {
         }
     }
 
+    function detachedTabs(): ReadonlyMap<string, RouteEntry[]> {
+        return detachedByTab;
+    }
+
+    function restoreDetachedTabs(
+        tabs: Record<string, RouteEntry[]>,
+        activeTab?: string | null,
+    ): void {
+        detachedByTab.clear();
+        for (const [tabId, entries] of Object.entries(tabs)) {
+            if (Array.isArray(entries) && entries.length > 0) {
+                detachedByTab.set(tabId, entries);
+            }
+        }
+        if (activeTab !== undefined) {
+            state.activeTab.value = activeTab;
+        }
+    }
+
     function dispose(): void {
         adapter?.dispose();
         adapter = null;
@@ -476,6 +498,8 @@ export function createRouter(config: RouterConfig): Router {
         beforeEach,
         connect,
         setExecutor,
+        detachedTabs,
+        restoreDetachedTabs,
         dispose,
     };
 }

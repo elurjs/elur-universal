@@ -14,8 +14,14 @@ const ROOT = join(__dirname, "..", "..");
 const IMPORT_RE =
     /(?:import|export)[^\n]*?from\s+["'](@elurjs\/core[^"']*)["']|require\(\s*["'](@elurjs\/core[^"']*)["']\s*\)/g;
 
-/** Subpaths de core permitidos en código embebido. */
-const ALLOWED = new Set(["@elurjs/core/signals"]);
+/** Subpaths DOM-free de core permitidos en código embebido. */
+const ALLOWED = new Set([
+    "@elurjs/core/signals",
+    "@elurjs/core/form",
+    "@elurjs/core/store",
+    "@elurjs/core/plugins",
+    "@elurjs/core/context",
+]);
 
 function* walk(dir: string): Generator<string> {
     for (const name of readdirSync(dir)) {
@@ -91,6 +97,33 @@ describe("Límite @elurjs/core en el grafo universal (ADR-0091)", () => {
             const src = readFileSync(join(genDir, f), "utf8");
             for (const marker of ["popstate", "pushState", "RouterView"]) {
                 if (src.includes(marker)) leaks.push(`${f}: ${marker}`);
+            }
+        }
+        expect(leaks).toEqual([]);
+    });
+
+    it("los bundles generados no dejan __require de subpaths de core", () => {
+        // ADR-0195: si Bun no bundlea un subpath, el shim de signals lo
+        // resuelve como si fuera `@elurjs/core/signals` y la primera
+        // llamada (context/form/store) revienta en qjs/Hermes. El gate
+        // vive aquí además del fail-closed de gen-bundle.
+        const genDir = join(ROOT, "generated");
+        let files: string[] = [];
+        try {
+            files = readdirSync(genDir).filter(
+                (f) => f.endsWith(".js") && !f.endsWith(".es5.js"),
+            );
+        } catch {
+            return;
+        }
+        if (!files.length) return;
+        const leaks: string[] = [];
+        for (const f of files) {
+            const src = readFileSync(join(genDir, f), "utf8");
+            for (const m of src.matchAll(
+                /__require\(["'](@elurjs\/core\/[^"']+)["']\)/g,
+            )) {
+                leaks.push(`${f}: ${m[1]}`);
             }
         }
         expect(leaks).toEqual([]);

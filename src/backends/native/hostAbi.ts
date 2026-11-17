@@ -184,6 +184,22 @@ export const HOST_CHANNELS: readonly HostChannel[] = [
         when: "Cambia el esquema de color del SO en vivo.", adr: "ADR-0132",
     },
     {
+        name: "__elur_viewport", payload: "JSON {width,height,fontScale?} (lógicas)",
+        when: "Cambia el viewport lógico (resize/rotación/split-screen).",
+        adr: "ADR-0197",
+    },
+    {
+        name: "__elur_insets",
+        payload: "JSON {top,right,bottom,left,imeBottom} (lógicas)",
+        when: "Cambian los insets de sistema o el IME.",
+        adr: "ADR-0197",
+    },
+    {
+        name: "__elur_reduced_motion", payload: "\"1\" | \"0\"",
+        when: "Cambia la preferencia de movimiento reducido del SO.",
+        adr: "ADR-0197",
+    },
+    {
         name: "__elur_suspend", payload: "—",
         when: "La superficie pasa a background (sin equivalente en desktop, ADR-0159).", adr: "ADR-0048",
     },
@@ -280,6 +296,7 @@ export const HOST_OBLIGATIONS: readonly string[] = [
     "Ninguna llamada `js`→`ui` bloquea. La medida de texto es pull del propio `ui` durante el layout (hook de Yoga) o usa el motor de texto con instancia propia (`PangoLayout`/`StaticLayout`/`CoreText`/`DirectWrite`) — nunca un latch de widget ni `dispatch_sync` a main.",
     "Anti-reentrancia: un callback host→JS mientras un `applyFrame` está en curso se encola — nunca se anida un `JS_Call` sobre la pila del apply (en perfil D lo da la cola; en S lo exige el guard explícito).",
     "Antes del bundle: instalar `ElurBridge` (con `engine`, `platform`, `bridgeAbi`, `threadModel`) y `console.log/warn/error` hacia el log del host. No instalar `setTimeout`: lo pone el backend sobre `setTimer`.",
+    "Instalar `__elurRandom(len) → ArrayBuffer|TypedArray` antes del bundle: CSPRNG síncrono del SO (/dev/urandom en Linux/Android; SecureRandom en Android). Sin él, `crypto.getRandomValues`/`randomUUID` fallan cerrados (ADR-0198) — nunca bytes débiles.",
     "Evaluar el bundle de signals y después el de la app, y drenar la cola de jobs (Promises) tras cada entrada al runtime antes de volver al loop del host.",
     "Strings del wire en UTF-8 sin pérdida en ambas direcciones; números del wire con formato y parseo independientes del locale (ADR-0160). JSON emitido por el host conforme a RFC 8259 (controles escapados).",
     "Cada callCommand recibe exactamente una respuesta; `session_reset`/shutdown cancela lo que está en vuelo.",

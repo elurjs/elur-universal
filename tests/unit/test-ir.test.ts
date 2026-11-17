@@ -179,7 +179,7 @@ describe("strictStyles (R4.6)", () => {
                         style: {
                             width: "12em",          // unidad fuera del contrato (num|%|auto)
                             height: "50%",          // portable ✓
-                            flexDirection: "row-reverse", // Yoga no lo mapea — no portable
+                            flexDirection: "diagonal", // valor fuera de ENUMS.flexDirection
                             gap: 8,                 // ✓
                             opacity: "mucho",       // num requerido
                             rotate: 45,             // ✓
@@ -196,7 +196,7 @@ describe("strictStyles (R4.6)", () => {
         const styleOp = ops.find((op) => op.op === "update-style");
         expect(styleOp?.style).toEqual({ height: "50%", gap: 8, rotate: 45 });
         expect(warns.filter((w) => w.includes("12em"))).toHaveLength(1);
-        expect(warns.filter((w) => w.includes("row-reverse"))).toHaveLength(1);
+        expect(warns.filter((w) => w.includes("diagonal"))).toHaveLength(1);
         expect(warns.filter((w) => w.includes("mucho"))).toHaveLength(1);
     });
 });

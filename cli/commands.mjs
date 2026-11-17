@@ -27,9 +27,9 @@ export const CLI_COMMANDS = [
         estado: "Implementado (ADR-0137)", sub: ["build"], scripts: ["build-ssg.mjs"],
     },
     {
-        cmd: "`elur dev --target web|android [--json] [--ssr]`",
-        fn: "Watch → rebuild → push assets; preserva estado por `devSeq`+snapshot; `--ssr` reinicia el server generado; eventos NDJSON",
-        estado: "Implementado (ADR-0111/0141)", sub: ["dev"],
+        cmd: "`elur dev --target web|android|linux [--json] [--ssr] [--dev-fast] [--no-serve]`",
+        fn: "Watch → rebuild → push/relaunch (web SSE reload, Android `/data/local/tmp`, Linux GTK4); `--ssr` reinicia el server generado; `--dev-fast` omite HBC/QJSC y regenera `routes.gen.ts`; eventos NDJSON",
+        estado: "Implementado (ADR-0111/0141/0213/0214)", sub: ["dev"],
     },
     {
         cmd: "`elur doctor`",
@@ -37,9 +37,9 @@ export const CLI_COMMANDS = [
         estado: "Implementado", sub: ["doctor"],
     },
     {
-        cmd: "`elur create <dir>`",
-        fn: "Scaffold de app consumidora (composition root, `elur.app.json`)",
-        estado: "Implementado", sub: ["create"],
+        cmd: "`elur create <dir> [--template default|sdui]`",
+        fn: "Scaffold de app consumidora (composition root, `elur.app.json`; `--template sdui` genera llaves ed25519, `.gemini/settings.json`/`.mcp.json` y cliente live A2UI+SDUI)",
+        estado: "Implementado (ADR-0103/0218)", sub: ["create"],
     },
     {
         cmd: "`elur engines`",
@@ -117,8 +117,8 @@ export const CLI_COMMANDS = [
         estado: "Implementado", scripts: ["hermes-pair.mjs"],
     },
     {
-        cmd: "`elur sdui keygen|sign|verify|lower|gateway|render|inspect|trace|parity|mcp`",
-        fn: "Toolchain SDUI: claves/firma ed25519 de envelopes, lowering por dialecto, gateway HTTP `{doc,profile}` con downlevel, oráculo Yoga headless, diffs de capacidad y servidor MCP stdio",
-        estado: "Implementado (ADR-0182)", sub: ["sdui"], scripts: ["sdui.mjs"],
+        cmd: "`elur sdui keygen|sign|validate|lower|serve|gateway|render|inspect|trace|parity|mcp`",
+        fn: "Toolchain SDUI/A2UI: claves/firma ed25519, lowering, gateway HTTP (`POST /serve`, `/publish`, `/action`, SSE `/stream`, `/poll`) con CORS, oráculo Yoga headless (con fallback sin CMake) y servidor MCP stdio (9 tools SDUI+A2UI)",
+        estado: "Implementado (ADR-0182/0218)", sub: ["sdui"], scripts: ["sdui.mjs"],
     },
 ];

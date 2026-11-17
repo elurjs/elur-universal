@@ -32,6 +32,11 @@ export type RichNode = {
     id?: string;
     type?: IRNodeType;
     props?: Record<string, RichValue>;
+    /** Alias de comodidad para autores/adaptadores: las claves
+     *  semánticas (`label`, `role`, `hint`…) se fusionan en `props`
+     *  antes de bajar al IR. El IR solo conoce `props` (el reconciler
+     *  separa las claves semánticas con `isSemanticProp`). */
+    semantics?: Record<string, RichValue>;
     style?: Record<string, RichValue>;
     text?: string | RichValue;
     children?: RichNode[];
@@ -104,6 +109,12 @@ const PASSTHROUGH = [
     "module", "view",
 ] as const;
 
+/** Prefijo monótono para montajes live — evita colisiones de nombres de
+ *  handlers en el registry compartido de `ScreenHost` cuando una ruta
+ *  reemplaza un envelope SDUI/A2UI por otro o coexisten varios overlays.
+ *  En `mode:"static"` (gateway) permanece vacío para salida determinista. */
+let liveLowerSeq = 0;
+
 export function lowerDocument(
     doc: { root?: RichNode; handlers?: Record<string, { kind: string }> },
     ctx: LowerCtx,
@@ -114,12 +125,13 @@ export function lowerDocument(
         ...(doc.handlers ?? {}),
     };
     let counter = 0;
-    const fresh = (p: string): string => `__sdui_${p}${counter++}`;
+    const scope = ctx.mode === "static" ? "" : `${liveLowerSeq++}_`;
+    const fresh = (p: string): string => `__sdui_${scope}${p}${counter++}`;
     const read = (name: string): unknown => ctx.signals[name]?.value;
 
     function liftExpr(e: Expr): string {
         const name = fresh("e");
-        ctx.signals[name] = computed(() => evalExpr(e, read));
+        ctx.signals[name] = computed(() => evalExpr(e, read, ctx.intents.format));
         return name;
     }
 
@@ -134,7 +146,7 @@ export function lowerDocument(
             if (orig === undefined || orig === null) return "flex";
             if (typeof orig === "string") return orig;
             if (isExprSlot(orig)) {
-                const v = evalExpr(orig.expr, read);
+                const v = evalExpr(orig.expr, read, ctx.intents.format);
                 return typeof v === "string" ? v : "flex";
             }
             const b = orig as Binding;
@@ -183,7 +195,7 @@ export function lowerDocument(
                 }
                 return { kind: "signal", signal: f };
             }
-            if (ctx.mode === "static") return evalExpr(v.expr, read);
+            if (ctx.mode === "static") return evalExpr(v.expr, read, ctx.intents.format);
             return { kind: "signal", signal: liftExpr(v.expr) };
         }
         return v;
@@ -341,7 +353,7 @@ export function lowerDocument(
             if (ctx.mode === "static") {
                 // Gateway: evalúa una vez, emite la rama ganadora — el
                 // cliente recibe IR plano (ADR-0182).
-                const on = truthy(evalExpr(n.when, read));
+                const on = truthy(evalExpr(n.when, read, ctx.intents.format));
                 const picked = on ? n.then : n.else;
                 return picked === undefined
                     ? { type: "column", id: n.id } as IRNode
@@ -349,11 +361,11 @@ export function lowerDocument(
             }
             const thenN = lowerNode(n.then, path + "/then");
             if (!thenN) return null;
-            bindDisplay(thenN, () => truthy(evalExpr(n.when, read)));
+            bindDisplay(thenN, () => truthy(evalExpr(n.when, read, ctx.intents.format)));
             if (n.else !== undefined) {
                 const elseN = lowerNode(n.else, path + "/else");
                 if (!elseN) return null;
-                bindDisplay(elseN, () => !truthy(evalExpr(n.when, read)));
+                bindDisplay(elseN, () => !truthy(evalExpr(n.when, read, ctx.intents.format)));
                 // Wrapper `column` transparente: Yoga ignora display:none,
                 // solo una rama es visible a la vez (ADR-0182).
                 return {
@@ -367,7 +379,7 @@ export function lowerDocument(
             const cases = n.cases ?? {};
             const keys = Object.keys(cases);
             if (ctx.mode === "static") {
-                const v = String(evalExpr(n.switch, read));
+                const v = String(evalExpr(n.switch, read, ctx.intents.format));
                 const picked = keys.includes(v) ? cases[v] : n.default;
                 return picked === undefined
                     ? { type: "column", id: n.id } as IRNode
@@ -378,7 +390,7 @@ export function lowerDocument(
                 const c = lowerNode(cases[key], `${path}/case:${key}`);
                 if (c) {
                     bindDisplay(c, () =>
-                        String(evalExpr(n.switch, read)) === key);
+                        String(evalExpr(n.switch, read, ctx.intents.format)) === key);
                     kids.push(c);
                 }
             }
@@ -386,7 +398,7 @@ export function lowerDocument(
                 const d = lowerNode(n.default, path + "/default");
                 if (d) {
                     bindDisplay(d, () =>
-                        !keys.includes(String(evalExpr(n.switch, read))));
+                        !keys.includes(String(evalExpr(n.switch, read, ctx.intents.format))));
                     kids.push(d);
                 }
             }
@@ -407,6 +419,16 @@ export function lowerDocument(
         if (n.props) {
             out.props = {};
             for (const [k, v] of Object.entries(n.props)) {
+                const lv = lowerValue(v, rowFields);
+                if (lv !== undefined) out.props[k] = lv;
+            }
+        }
+        if (n.semantics) {
+            // `props` gana ante colisión: el alias nunca pisa un valor
+            // explícito del autor.
+            out.props = out.props ?? {};
+            for (const [k, v] of Object.entries(n.semantics)) {
+                if (out.props[k] !== undefined) continue;
                 const lv = lowerValue(v, rowFields);
                 if (lv !== undefined) out.props[k] = lv;
             }
@@ -444,12 +466,12 @@ export function lowerDocument(
                     };
                 }
             } else if (ctx.mode === "static") {
-                out.text = String(evalExpr(n.text.expr, read) ?? "");
+                out.text = String(evalExpr(n.text.expr, read, ctx.intents.format) ?? "");
             } else {
                 const name = liftExpr(n.text.expr);
                 out.text = {
                     binding: { kind: "signal", signal: name },
-                    initial: String(evalExpr(n.text.expr, read) ?? ""),
+                    initial: String(evalExpr(n.text.expr, read, ctx.intents.format) ?? ""),
                 };
             }
         } else if (n.text !== undefined) {

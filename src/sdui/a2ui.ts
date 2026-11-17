@@ -22,9 +22,12 @@
 //   el host registra ambas en IntentContext.actions (a2uiActions()).
 // - Two-way: TextField/CheckBox/Slider/DateTimeInput escriben la signal
 //   ligada vía events input/change → {set: path}.
-// - Componentes sin materialización honesta (Tabs, Modal, Video,
-//   AudioPlayer, ChoicePicker, Icon) → sdui.a2ui.component + nodo text
-//   visible con el nombre — nunca silencio.
+// - Catálogo básico materializado (ADR-0206): Tabs (tablist/tab/panels
+//   con estado local), Modal (trigger + dialog en flujo), ChoicePicker
+//   (radiogroup/checkbox con binding al data model, multi-selección vía
+//   `includes`/`concat`) e Icon (glifos Unicode / switch dinámico).
+//   Video y AudioPlayer siguen sin materialización honesta → fallback
+//   visible con diagnóstico, nunca silencio.
 
 import { diagnostic, type Diagnostic } from "./diagnostics";
 import type { Expr } from "./expr";
@@ -63,6 +66,8 @@ type A2uiSurface = {
     sendDataModel: boolean;
     components: Record<string, A2uiComponent>;
     model: Record<string, unknown>;
+    /** ADR-0207 — signal plana → JSON Pointer de los bindings two-way. */
+    boundPaths: Record<string, string>;
     diags: Diagnostic[];
 };
 
@@ -73,13 +78,37 @@ export type A2uiRenderer = {
     envelope(surfaceId: string): SduiEnvelope | null;
     /** Snapshot del data model de la superficie (sendDataModel). */
     model(surfaceId: string): Record<string, unknown> | null;
+    /** ADR-0207 — signals planas del model, sin re-traducir componentes.
+     *  Es la fuente para el parcheo O(1) de `updateDataModel`. */
+    dataSignals(surfaceId: string): Record<string, unknown> | null;
+    /** ADR-0207 — bindings two-way: signal plana → JSON Pointer. */
+    boundPaths(surfaceId: string): Record<string, string>;
+    /** `createSurface.sendDataModel` (contrato de vuelta al agente). */
+    sendDataModel(surfaceId: string): boolean;
+    /** ADR-0207 — escribe en el model los valores ligados; devuelve el
+     *  snapshot resultante (lo usa `mountA2uiSurface` en acciones). */
+    syncModel(
+        surfaceId: string,
+        read: (signal: string) => unknown,
+    ): Record<string, unknown> | null;
+    /** Diagnósticos de la última traducción de la superficie (componentes
+     *  sin materialización, refs rotas, etc.) — no se descartan. */
+    envelopeDiagnostics(surfaceId: string): Diagnostic[];
     surfaces(): string[];
     dispose(surfaceId: string): void;
 };
 
-const SUPPORTED_VERSIONS = new Set(["v0.9", "v0.9.1", "v1.0"]);
-const BASIC_CATALOG =
+export const A2UI_VERSIONS = ["v0.9", "v0.9.1", "v1.0"] as const;
+export const A2UI_BASIC_CATALOG =
     "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json";
+export const A2UI_COMPONENTS = [
+    "Text", "Row", "Column", "Card", "Button", "Image", "Divider",
+    "List", "CheckBox", "TextField", "Slider", "DateTimeInput",
+    "Tabs", "Modal", "ChoicePicker", "Icon",
+] as const;
+
+const SUPPORTED_VERSIONS = new Set<string>(A2UI_VERSIONS);
+const BASIC_CATALOG = A2UI_BASIC_CATALOG;
 
 /** Acciones que el host debe registrar en `IntentContext.actions` —
  *  `a2ui.action` recibe `{name, surface, ...contexto resuelto}`;
@@ -187,6 +216,11 @@ type TranslateCtx = {
     diags: Diagnostic[];
     rowFields: Set<string> | null;
     depth: number;
+    /** ADR-0206 — signals locales del renderer (tabs/modales/query).
+     *  `envelope()` las declara solo si el data model no las aporta. */
+    locals: Record<string, unknown>;
+    /** ADR-0207 — bindings two-way descubiertos en esta traducción. */
+    boundPaths: Map<string, string>;
 };
 
 function interpFormatString(
@@ -261,6 +295,119 @@ function dynToExpr(
                 };
             case "not":
                 return { not: dynToExpr(args.value, ctx, where) as Expr };
+            case "required":
+                return {
+                    required: dynToExpr(args.value, ctx, where) as Expr,
+                };
+            case "numeric":
+                return {
+                    numeric: dynToExpr(args.value, ctx, where) as Expr,
+                };
+            case "email":
+                return {
+                    email: dynToExpr(args.value, ctx, where) as Expr,
+                };
+            case "regex": {
+                if (typeof args.pattern !== "string") {
+                    ctx.diags.push(diagnostic("sdui.a2ui.func",
+                        "schema", "warn",
+                        `regex sin patrón string (${where})`));
+                }
+                return {
+                    regex: [
+                        dynToExpr(args.value, ctx, where) as Expr,
+                        typeof args.pattern === "string" ? args.pattern : "",
+                    ],
+                };
+            }
+            case "length": {
+                const out: {
+                    value: Expr; min?: number; max?: number;
+                } = {
+                    value: dynToExpr(args.value, ctx, where) as Expr,
+                };
+                if (typeof args.min === "number") out.min = args.min;
+                if (typeof args.max === "number") out.max = args.max;
+                return { length: out };
+            }
+            case "formatNumber": {
+                const out: {
+                    value: Expr; decimals?: number; grouping?: boolean;
+                } = {
+                    value: dynToExpr(args.value, ctx, where) as Expr,
+                };
+                if (typeof args.decimals === "number") {
+                    out.decimals = args.decimals;
+                } else if (args.decimals !== undefined) {
+                    ctx.diags.push(diagnostic("sdui.a2ui.func",
+                        "capability", "warn",
+                        `formatNumber.decimals dinámico no soportado ` +
+                        `(${where}) — se ignora`));
+                }
+                if (typeof args.grouping === "boolean") {
+                    out.grouping = args.grouping;
+                }
+                return { formatNumber: out };
+            }
+            case "formatCurrency": {
+                const currency = typeof args.currency === "string"
+                    ? args.currency : "";
+                if (typeof args.currency !== "string") {
+                    ctx.diags.push(diagnostic("sdui.a2ui.func",
+                        "capability", "warn",
+                        `formatCurrency.currency dinámico no soportado ` +
+                        `(${where}) — se usa string vacío`));
+                }
+                const out: {
+                    value: Expr; currency: string;
+                    decimals?: number; grouping?: boolean;
+                } = {
+                    value: dynToExpr(args.value, ctx, where) as Expr,
+                    currency,
+                };
+                if (typeof args.decimals === "number") {
+                    out.decimals = args.decimals;
+                }
+                if (typeof args.grouping === "boolean") {
+                    out.grouping = args.grouping;
+                }
+                return { formatCurrency: out };
+            }
+            case "formatDate": {
+                const format = typeof args.format === "string"
+                    ? args.format : "yyyy-MM-dd";
+                if (typeof args.format !== "string" &&
+                    args.format !== undefined) {
+                    ctx.diags.push(diagnostic("sdui.a2ui.func",
+                        "capability", "warn",
+                        `formatDate.format dinámico no soportado ` +
+                        `(${where}) — se usa yyyy-MM-dd`));
+                }
+                return {
+                    formatDate: {
+                        value: dynToExpr(args.value, ctx, where) as Expr,
+                        format,
+                    },
+                };
+            }
+            case "pluralize": {
+                const forms: Record<string, Expr> = {};
+                for (const key of [
+                    "zero", "one", "two", "few", "many", "other",
+                ]) {
+                    if (args[key] !== undefined) {
+                        forms[key] = (dynToExpr(
+                            args[key], ctx, `${where}.${key}`,
+                        ) ?? "") as Expr;
+                    }
+                }
+                return {
+                    pluralize: {
+                        value: dynToExpr(args.value, ctx, where) as Expr,
+                        forms,
+                    },
+                };
+            }
             case "formatString":
                 return interpFormatString(String(args.value ?? ""), ctx);
             default:
@@ -342,7 +489,8 @@ function dynProp(
 
 /** Two-way binding A2UI → props ligadas + evento que escribe la signal.
  *  input (TextField/Slider) lleva `text`/`progress`; change (CheckBox)
- *  lleva `checked` — vocabulario src/events.ts. */
+ *  lleva `checked` — vocabulario src/events.ts. `{ref:"event"}` resuelve
+ *  al EventEnvelope completo: el payload va bajo `data`. */
 function bindValue(
     node: RichNode, valuePath: string | undefined,
     evName: "input" | "change", evField: "text" | "checked" | "progress",
@@ -350,12 +498,103 @@ function bindValue(
 ): void {
     if (valuePath === undefined || !valuePath.startsWith("/")) return;
     const sig = a2uiSignalName(valuePath);
+    ctx.boundPaths.set(sig, valuePath);
     node.props = { ...node.props, value: { expr: { ref: sig } } };
     node.events = {
         ...node.events,
         [evName]: {
-            do: [{ set: sig, value: { get: [{ ref: "event" }, evField] } }],
+            do: [{
+                set: sig,
+                value: {
+                    get: [{ get: [{ ref: "event" }, "data"] }, evField],
+                },
+            }],
         },
+    };
+}
+
+/**
+ * ADR-0208 — `checks` A2UI → `invalid` semántico + mensaje del primer
+ * fallo. `invalid` ya se materializa como aria-invalid / isContentInvalid
+ * / GTK invalid en los tres hosts. El wrapper mueve el `flex` del campo
+ * para que el peso de layout no se duplique.
+ */
+function withChecks(
+    root: RichNode,
+    invalidTarget: RichNode,
+    checks: unknown,
+    ctx: TranslateCtx,
+    where: string,
+): RichNode {
+    if (!Array.isArray(checks) || checks.length === 0) return root;
+    const exprs: Array<Expr | null> = [];
+    const messages: string[] = [];
+    for (const raw of checks) {
+        if (raw === null || typeof raw !== "object") {
+            exprs.push(null);
+            messages.push("");
+            continue;
+        }
+        const c = raw as {
+            call?: unknown; args?: unknown; message?: unknown;
+        };
+        let expr: Expr | null = null;
+        if (typeof c.call === "string") {
+            const e = dynToExpr(
+                { call: c.call, args: c.args }, ctx,
+                `${where}.${c.call}`,
+            );
+            if (e !== null && typeof e === "object") expr = e as Expr;
+        }
+        if (expr === null) {
+            ctx.diags.push(diagnostic("sdui.a2ui.check", "schema",
+                "warn", `check no soportado en ${where}: ` +
+                `${String(c.call)} — ignorado`));
+            exprs.push(null);
+            messages.push("");
+            continue;
+        }
+        exprs.push(expr);
+        messages.push(typeof c.message === "string"
+            ? c.message : "Valor inválido");
+    }
+    const valid = exprs.filter((e): e is Expr => e !== null);
+    if (valid.length === 0) return root;
+    const invalid: Expr = valid.length === 1
+        ? { not: valid[0] }
+        : { or: valid.map((e) => ({ not: e })) };
+    invalidTarget.props = {
+        ...(invalidTarget.props ?? {}),
+        invalid: { expr: invalid },
+    };
+
+    let message: RichNode = { type: "text", text: "" };
+    for (let i = exprs.length - 1; i >= 0; i--) {
+        const expr = exprs[i];
+        if (expr === null) continue;
+        message = {
+            when: { not: expr },
+            then: {
+                type: "text",
+                text: messages[i],
+                props: { live: "polite" } as never,
+                style: { color: "#b00020", fontSize: 12 },
+            },
+            else: message,
+        };
+    }
+
+    const style = { ...(root.style ?? {}) };
+    const flex = style.flex;
+    if (typeof flex === "number") delete style.flex;
+    root.style = style;
+    return {
+        type: "column",
+        style: {
+            gap: 4,
+            ...(typeof flex === "number" ? { flex } : {}),
+        },
+        children: [root, message],
     };
 }
 
@@ -367,6 +606,56 @@ function unsupported(
         `(${id}) — fallback a text`));
     return { type: "text", text: `[${kind}: no soportado]`, id };
 }
+
+/** ADR-0206 — nombre de signal seguro para estado local del renderer. */
+function safeSignalId(id: string): string {
+    return id.replace(/[^A-Za-z0-9_]/g, "_");
+}
+
+/** Declara un estado local por superficie; el data model tiene prioridad
+ *  si ya trae la misma clave (dos-way binding). */
+function localSignal(
+    ctx: TranslateCtx, name: string, initial: unknown,
+): string {
+    if (!(name in ctx.locals)) ctx.locals[name] = initial;
+    return name;
+}
+
+/** Antepone un intent al handler `press` de un nodo interactivo.
+ *  Un wrapper `when`/`switch` no es interactivo por sí mismo: se deja
+ *  intacto y el llamador decide el fallback. */
+function addIntent(
+    node: RichNode, event: string, intent: Intent,
+): boolean {
+    if (node.type === undefined) return false;
+    const cur = node.events?.[event];
+    if (cur !== undefined && !("do" in cur)) return false;
+    const doBlock = cur !== undefined && "do" in cur ? cur.do : [];
+    node.events = {
+        ...(node.events ?? {}),
+        [event]: { do: [intent, ...doBlock] },
+    };
+    return true;
+}
+
+/** Glifos del catálogo básico A2UI. Sin fuente de iconos embebida:
+ *  Unicode del sistema, con `role=img` + label para lectores. */
+const ICON_GLYPHS: Record<string, string> = {
+    accountCircle: "👤", add: "＋", arrowBack: "←", arrowForward: "→",
+    attachFile: "📎", calendarToday: "📅", call: "📞", camera: "📷",
+    check: "✓", close: "✕", delete: "🗑", download: "↓", edit: "✏",
+    event: "📅", error: "⚠", fastForward: "⏩", favorite: "♥",
+    favoriteOff: "♡", folder: "📁", help: "?", home: "⌂", info: "ℹ",
+    locationOn: "📍", lock: "🔒", lockOpen: "🔓", mail: "✉",
+    menu: "☰", moreVert: "⋮", moreHoriz: "…", notificationsOff: "🔕",
+    notifications: "🔔", pause: "⏸", payment: "💳", person: "👤",
+    phone: "☎", photo: "🖼", play: "▶", print: "🖨", refresh: "↻",
+    rewind: "⏪", search: "🔍", send: "➤", settings: "⚙", share: "↗",
+    shoppingCart: "🛒", skipNext: "⏭", skipPrevious: "⏮",
+    star: "★", starHalf: "◐", starOff: "☆", stop: "⏹", upload: "↑",
+    visibility: "👁", visibilityOff: "🚫", volumeDown: "🔉",
+    volumeMute: "🔇", volumeOff: "🔇", volumeUp: "🔊", warning: "⚠",
+};
 
 /** Recoge los paths relativos que un template de lista usa como campos
  *  de fila (primera pasada — el translate real los re-registra). */
@@ -514,7 +803,9 @@ function nodeFor(
         case "Image": {
             node.type = "image";
             const u = dynToExpr(c.url, ctx, `${id}.url`);
-            node.props = { url: dynProp(u) as never };
+            // La prop portable de <image> es `src` (PROPS_CAPABILITY);
+            // `url` solo aplica a WebView en Android y no pinta en web/Linux.
+            node.props = { src: dynProp(u) as never };
             const fit = String(c.fit ?? "");
             node.style = {
                 objectFit: fit === "scaleDown" ? "scale-down" : fit,
@@ -522,7 +813,10 @@ function nodeFor(
             };
             const desc = dynToExpr(c.description, ctx, `${id}.description`);
             if (desc !== null) {
-                node.semantics = { label: dynProp(desc) } as never;
+                // `label` es una clave semántica dentro de props (el
+                // reconciler la separa y emite update-semantics).
+                (node.props as Record<string, unknown>).label =
+                    dynProp(desc);
             }
             break;
         }
@@ -549,18 +843,29 @@ function nodeFor(
         }
         case "CheckBox": {
             node.type = "row";
-            const sw: RichNode = { type: "switch", style: weight };
+            // `variant` convierte el switch en casilla nativa (web,
+            // Android y Linux la materializan desde ADR-0195/P1).
+            const sw: RichNode = {
+                type: "switch", style: weight,
+                props: { variant: "checkbox" },
+            };
             const vp = typeof c.value === "object" && c.value !== null
                 ? (c.value as { path?: unknown }).path : undefined;
             if (typeof vp === "string") {
+                const sig = a2uiSignalName(vp);
+                ctx.boundPaths.set(sig, vp);
                 sw.props = {
-                    checked: { expr: { ref: a2uiSignalName(vp) } },
+                    ...sw.props,
+                    checked: { expr: { ref: sig } },
                 };
                 sw.events = {
                     change: {
                         do: [{
-                            set: a2uiSignalName(vp),
-                            value: { get: [{ ref: "event" }, "checked"] },
+                            set: sig,
+                            value: {
+                                get: [{ get: [{ ref: "event" }, "data"] },
+                                    "checked"],
+                            },
                         }],
                     },
                 };
@@ -571,7 +876,7 @@ function nodeFor(
             };
             node.children = [sw, lbl];
             node.style = { alignItems: "center", gap: 8, ...weight };
-            break;
+            return withChecks(node, sw, c.checks, ctx, id);
         }
         case "TextField": {
             node.type = "text-input";
@@ -582,18 +887,19 @@ function nodeFor(
             const v = String(c.variant ?? "shortText");
             if (v === "number") node.props.keyboard = "number";
             if (v === "obscured") node.props.keyboard = "password";
+            if (v === "longText") {
+                node.props.multiline = true;
+                if (typeof c.rows === "number" && c.rows > 0) {
+                    node.props.rows = c.rows;
+                }
+            }
             const vp = typeof c.value === "object" && c.value !== null
                 ? (c.value as { path?: unknown }).path : undefined;
             bindValue(node,
                 typeof vp === "string" ? vp : undefined,
                 "input", "text", ctx);
-            if (Array.isArray(c.checks) && c.checks.length > 0) {
-                ctx.diags.push(diagnostic("sdui.a2ui.checks", "schema",
-                    "info", `TextField ${id}: checks A2UI no se ` +
-                    "ejecutan en el renderer — validación del host"));
-            }
             node.style = weight;
-            break;
+            return withChecks(node, node, c.checks, ctx, id);
         }
         case "Slider": {
             node.type = "slider";
@@ -609,16 +915,23 @@ function nodeFor(
                 typeof vp === "string" ? vp : undefined,
                 "input", "progress", ctx);
             node.style = weight;
-            break;
+            return withChecks(node, node, c.checks, ctx, id);
         }
         case "DateTimeInput": {
-            ctx.diags.push(diagnostic("sdui.a2ui.component", "capability",
-                "warn", `DateTimeInput ${id} → text-input (sin widget ` +
-                "de fecha nativo en el catálogo IR)"));
+            // `keyboard: date|time|datetime` es el contrato portable del
+            // text-input; web lo materializa como <input type=...>, los
+            // hosts nativos abren su picker (P1). Sin warning de
+            // "no soportado": la intención viaja y el backend decide.
+            const rawKind = String(c.type ?? c.mode ?? "date").toLowerCase();
+            const keyboard = rawKind.includes("datetime") ||
+                rawKind.includes("date_time")
+                ? "datetime"
+                : rawKind.includes("time") ? "time" : "date";
             node.type = "text-input";
             node.props = {
                 placeholder: dynProp(
                     dynToExpr(c.label, ctx, `${id}.label`)) as never,
+                keyboard,
             };
             const vp = typeof c.value === "object" && c.value !== null
                 ? (c.value as { path?: unknown }).path : undefined;
@@ -626,7 +939,341 @@ function nodeFor(
                 typeof vp === "string" ? vp : undefined,
                 "input", "text", ctx);
             node.style = weight;
+            return withChecks(node, node, c.checks, ctx, id);
+        }
+        case "Tabs": {
+            const tabs = Array.isArray(c.tabs)
+                ? c.tabs as Array<Record<string, unknown>> : [];
+            if (tabs.length === 0) {
+                ctx.diags.push(diagnostic("sdui.a2ui.tabs", "schema",
+                    "warn", `Tabs ${id} sin pestañas — vacío`));
+            }
+            const state = localSignal(
+                ctx, `__a2ui_tab_${safeSignalId(id)}`, 0,
+            );
+            const headers: RichNode[] = [];
+            const panels: RichNode[] = [];
+            tabs.forEach((t, i) => {
+                const titleExpr = dynToExpr(
+                    t.title, ctx, `${id}.tabs.${i}.title`);
+                const title = dynProp(titleExpr);
+                headers.push({
+                    type: "button",
+                    id: `${id}:tab:${i}`,
+                    props: {
+                        role: "tab",
+                        label: title,
+                        selected: { expr: { eq: [{ ref: state }, i] } },
+                    },
+                    events: {
+                        press: { do: [{ set: state, value: { lit: i } }] },
+                    },
+                    children: [{ type: "text", text: title }],
+                    style: { padding: 8 },
+                });
+                const cid = typeof t.child === "string" ? t.child : "";
+                const child = cid ? nodeFor(cid, ctx, depth + 1) : null;
+                if (!child) {
+                    if (cid) {
+                        ctx.diags.push(diagnostic("sdui.a2ui.tabs",
+                            "schema", "warn",
+                            `Tabs ${id}: hijo ${cid} inexistente`));
+                    }
+                    return;
+                }
+                panels.push({
+                    when: { eq: [{ ref: state }, i] },
+                    then: {
+                        type: "column",
+                        props: { role: "tabpanel", label: title },
+                        children: [child],
+                        style: { gap: 6 },
+                    },
+                });
+            });
+            node.type = "column";
+            node.style = { gap: 8, ...weight };
+            node.children = [
+                {
+                    type: "row",
+                    props: { role: "tablist" },
+                    style: { gap: 4 },
+                    children: headers,
+                },
+                ...panels,
+            ];
             break;
+        }
+        case "Modal": {
+            const state = localSignal(
+                ctx, `__a2ui_modal_${safeSignalId(id)}`, 0,
+            );
+            const triggerId =
+                typeof c.trigger === "string" ? c.trigger : "";
+            const contentId =
+                typeof c.content === "string" ? c.content : "";
+            const trigger = triggerId
+                ? nodeFor(triggerId, ctx, depth + 1) : null;
+            const content = contentId
+                ? nodeFor(contentId, ctx, depth + 1) : null;
+            if (!trigger || !content) {
+                ctx.diags.push(diagnostic("sdui.a2ui.modal", "schema",
+                    "warn", `Modal ${id}: trigger/content inválido`));
+                node.type = "text";
+                node.text = "[Modal: trigger/content inválido]";
+                break;
+            }
+            if (!addIntent(trigger, "press",
+                { set: state, value: { lit: 1 } })) {
+                ctx.diags.push(diagnostic("sdui.a2ui.modal", "capability",
+                    "warn", `Modal ${id}: trigger ${triggerId} no ` +
+                    "interactivo (wrapper) — el diálogo no se abre"));
+            }
+            const close: RichNode = {
+                type: "button",
+                props: { role: "button", label: "Cerrar" },
+                events: {
+                    press: { do: [{ set: state, value: { lit: 0 } }] },
+                },
+                children: [{ type: "text", text: "×" }],
+                style: { padding: 8 },
+            };
+            node.type = "column";
+            node.style = weight;
+            node.children = [
+                trigger,
+                {
+                    when: { eq: [{ ref: state }, { lit: 1 }] },
+                    then: {
+                        type: "column",
+                        props: { role: "dialog", label: "Modal" },
+                        style: {
+                            padding: 16,
+                            gap: 8,
+                            backgroundColor: "#ffffff",
+                            borderColor: "#999999",
+                            borderWidth: 1,
+                            borderRadius: 8,
+                        },
+                        children: [
+                            {
+                                type: "row",
+                                style: { justifyContent: "flex-end" },
+                                children: [close],
+                            },
+                            content,
+                        ],
+                    },
+                },
+            ];
+            break;
+        }
+        case "ChoicePicker": {
+            const opts = Array.isArray(c.options)
+                ? c.options as Array<Record<string, unknown>> : [];
+            const multiple = String(c.variant ?? "mutuallyExclusive") ===
+                "multipleSelection";
+            const valueObj = c.value !== null &&
+                typeof c.value === "object"
+                ? c.value as { path?: unknown } : null;
+            const vp = typeof valueObj?.path === "string"
+                ? valueObj.path : undefined;
+            let state: string;
+            if (vp !== undefined && vp.startsWith("/")) {
+                state = a2uiSignalName(vp);
+                localSignal(ctx, state, []);
+                ctx.boundPaths.set(state, vp);
+            } else {
+                const init = Array.isArray(c.value) ? c.value : [];
+                state = localSignal(
+                    ctx, `__a2ui_choice_${safeSignalId(id)}`, init);
+            }
+            const groupLabel = dynProp(dynToExpr(
+                c.label, ctx, `${id}.label`));
+            const checkedExpr = (value: string): Expr => multiple
+                ? { includes: [{ ref: state }, { lit: value }] }
+                : {
+                    or: [
+                        {
+                            eq: [
+                                { get: [{ ref: state }, 0] },
+                                { lit: value },
+                            ],
+                        },
+                        { eq: [{ ref: state }, { lit: value }] },
+                    ],
+                };
+            const nextValue = (pressed: string): Expr => {
+                if (!multiple) return { lit: [pressed] };
+                const keep: Expr[] = opts
+                    .filter((o) => String(o.value ?? "") !== pressed)
+                    .map((o) => {
+                        const v = String(o.value ?? "");
+                        return {
+                            if: [
+                                {
+                                    includes: [
+                                        { ref: state }, { lit: v },
+                                    ],
+                                },
+                                { lit: [v] },
+                                { lit: [] },
+                            ],
+                        };
+                    });
+                const toggle: Expr = {
+                    if: [
+                        { includes: [{ ref: state }, { lit: pressed }] },
+                        { lit: [] },
+                        { lit: [pressed] },
+                    ],
+                };
+                return { arrayConcat: [...keep, toggle] };
+            };
+            const rawLabels: Expr[] = [];
+            const optionNodes: RichNode[] = opts.map((o, i) => {
+                const value = String(o.value ?? "");
+                const raw = dynToExpr(
+                    o.label, ctx, `${id}.options.${i}.label`);
+                rawLabels.push(raw === null ? "" : raw);
+                const label = dynProp(raw);
+                return {
+                    type: "button",
+                    id: `${id}:opt:${i}`,
+                    props: {
+                        role: multiple ? "checkbox" : "radio",
+                        label,
+                        checked: { expr: checkedExpr(value) },
+                    },
+                    events: {
+                        press: {
+                            do: [{
+                                set: state,
+                                value: nextValue(value),
+                            }],
+                        },
+                    },
+                    children: [{ type: "text", text: label }],
+                    style: { padding: 8 },
+                };
+            });
+            const chips = String(c.displayStyle ?? "checkbox") === "chips";
+            let list: RichNode = chips
+                ? {
+                    type: "row",
+                    style: { flexWrap: "wrap", gap: 6 },
+                    children: optionNodes,
+                }
+                : {
+                    type: "column",
+                    style: { gap: 4 },
+                    children: optionNodes,
+                };
+            const groupChildren: RichNode[] = [];
+            if (c.filterable === true) {
+                const query = localSignal(
+                    ctx, `__a2ui_query_${safeSignalId(id)}`, "");
+                groupChildren.push({
+                    type: "text-input",
+                    props: {
+                        placeholder: "Buscar",
+                        value: { expr: { ref: query } },
+                    },
+                    events: {
+                        input: {
+                            do: [{
+                                set: query,
+                                value: {
+                                    get: [{ get: [{ ref: "event" }, "data"] },
+                                        "text"],
+                                },
+                            }],
+                        },
+                    },
+                    style: { height: 36 },
+                });
+                // Filtro declarativo (substring, sin lower): cada opción
+                // se oculta si la query no aparece en su label.
+                const wrapped: RichNode[] = optionNodes.map((n, i) => ({
+                    when: {
+                        or: [
+                            { eq: [{ ref: query }, { lit: "" }] },
+                            { includes: [{ ref: query }, rawLabels[i]] },
+                        ],
+                    },
+                    then: n,
+                }));
+                list = chips
+                    ? {
+                        type: "row",
+                        style: { flexWrap: "wrap", gap: 6 },
+                        children: wrapped,
+                    }
+                    : {
+                        type: "column",
+                        style: { gap: 4 },
+                        children: wrapped,
+                    };
+            }
+            groupChildren.push(list);
+            node.type = "column";
+            node.props = {
+                role: multiple ? "group" : "radiogroup",
+                label: groupLabel,
+            };
+            node.style = { gap: 6, ...weight };
+            node.children = groupChildren;
+            break;
+        }
+        case "Icon": {
+            const rawName = c.name;
+            const iconNode = (
+                text: unknown, label: unknown, idSuffix?: string,
+            ): RichNode => ({
+                type: "text",
+                id: idSuffix ? `${id}:${idSuffix}` : `${id}:icon`,
+                text: text as never,
+                props: { role: "img", label } as never,
+                style: { fontSize: 20, ...weight },
+            });
+            if (typeof rawName === "string") {
+                node.type = "text";
+                node.text = (ICON_GLYPHS[rawName] ?? "■") as never;
+                node.props = { role: "img", label: rawName } as never;
+                node.style = { fontSize: 20, ...weight };
+                if (!(rawName in ICON_GLYPHS)) {
+                    ctx.diags.push(diagnostic("sdui.a2ui.icon",
+                        "capability", "warn",
+                        `Icon ${id}: nombre "${rawName}" fuera del ` +
+                        "catálogo — glifo genérico"));
+                }
+                break;
+            }
+            if (rawName !== null && typeof rawName === "object" &&
+                "svgPath" in (rawName as object)) {
+                ctx.diags.push(diagnostic("sdui.a2ui.icon",
+                    "capability", "warn",
+                    `Icon ${id}: svgPath no portable aún — glifo genérico`));
+                node.type = "text";
+                node.text = "◆";
+                node.props = { role: "img", label: "icon" } as never;
+                node.style = { fontSize: 20, ...weight };
+                break;
+            }
+            const ex = dynToExpr(rawName, ctx, `${id}.name`);
+            if (ex === null || typeof ex !== "object") {
+                return iconNode("■", "icon");
+            }
+            const cases: Record<string, RichNode> = {};
+            for (const [name, glyph] of Object.entries(ICON_GLYPHS)) {
+                cases[name] = iconNode(glyph, name, name);
+            }
+            return {
+                id,
+                switch: ex as Expr,
+                cases,
+                default: iconNode({ expr: ex } as never, "icon", "name"),
+            } as RichNode;
         }
         default:
             return unsupported(ctx, String(kind), id);
@@ -672,6 +1319,7 @@ export function createA2uiRenderer(): A2uiRenderer {
                 sendDataModel: cs.sendDataModel === true,
                 components: {},
                 model: {},
+                boundPaths: {},
                 diags: [],
             };
             return diags;
@@ -721,40 +1369,64 @@ export function createA2uiRenderer(): A2uiRenderer {
         const s = surfaces[surfaceId];
         if (!s) return null;
         const diags: Diagnostic[] = [];
+        const locals: Record<string, unknown> = {};
+        const boundPaths = new Map<string, string>();
         const ctx: TranslateCtx = {
-            surface: s, diags, rowFields: null, depth: 0,
+            surface: s, diags, rowFields: null, depth: 0, locals,
+            boundPaths,
         };
         const root = s.components.root !== undefined
             ? nodeFor("root", ctx, 0) : null;
+        // La traducción puede emitir avisos (refs rotas, componentes sin
+        // materialización) — quedan consultables, nunca se descartan.
+        s.diags = diags;
         if (!root) {
             return null;
         }
         const signals = flattenModel(s.model);
+        // ADR-0206 — estado local del renderer (tab/modal/query/choice)
+        // solo si el data model no aporta la misma clave.
+        for (const [k, v] of Object.entries(locals)) {
+            if (!(k in signals)) signals[k] = v;
+        }
         // Refs ligadas sin dato aún → declaradas a null (spec: el
         // renderer trata undefined con gracia durante el streaming).
         const declared = new Set(Object.keys(signals));
         const scan = (n: RichNode): void => {
+            const scanExpr = (e: unknown): void => {
+                if (e === null || typeof e !== "object") return;
+                for (const r of collectRefsOf(e as Expr)) {
+                    if (!declared.has(r)) {
+                        signals[r] = null;
+                        declared.add(r);
+                    }
+                }
+            };
             const text = n.text;
             if (text !== null && typeof text === "object" &&
                 "expr" in text) {
-                for (const r of collectRefsOf((text as { expr: Expr }).expr)) {
-                    if (!declared.has(r)) signals[r] = null;
-                }
+                scanExpr((text as { expr: Expr }).expr);
             }
             for (const map of [n.props, n.style]) {
                 for (const v of Object.values(map ?? {})) {
                     if (v !== null && typeof v === "object" &&
                         "expr" in (v as object)) {
-                        for (const r of collectRefsOf(
-                            (v as { expr: Expr }).expr)) {
-                            if (!declared.has(r)) signals[r] = null;
-                        }
+                        scanExpr((v as { expr: Expr }).expr);
                     }
                 }
             }
+            // ADR-0206 — condiciones de Tabs/ChoicePicker y switch de
+            // Icon también pueden referenciar paths del data model.
+            scanExpr(n.when);
+            scanExpr(n.switch);
             (n.children ?? []).forEach(scan);
+            if (n.then !== undefined) scan(n.then);
+            if (n.else !== undefined) scan(n.else);
+            if (n.default !== undefined) scan(n.default);
+            for (const c of Object.values(n.cases ?? {})) scan(c);
         };
         scan(root);
+        s.boundPaths = Object.fromEntries(boundPaths);
         return {
             sdui: 1,
             signals,
@@ -767,6 +1439,23 @@ export function createA2uiRenderer(): A2uiRenderer {
         apply,
         envelope,
         model: (id) => surfaces[id]?.model ?? null,
+        dataSignals: (id) => {
+            const s = surfaces[id];
+            return s ? flattenModel(s.model) : null;
+        },
+        boundPaths: (id) => ({
+            ...(surfaces[id]?.boundPaths ?? {}),
+        }),
+        sendDataModel: (id) => surfaces[id]?.sendDataModel === true,
+        syncModel: (id, read) => {
+            const s = surfaces[id];
+            if (!s) return null;
+            for (const [sig, pointer] of Object.entries(s.boundPaths)) {
+                modelPatch(s.model, pointer, read(sig));
+            }
+            return s.model;
+        },
+        envelopeDiagnostics: (id) => [...(surfaces[id]?.diags ?? [])],
         surfaces: () => Object.keys(surfaces),
         dispose: (id) => { delete surfaces[id]; },
     };

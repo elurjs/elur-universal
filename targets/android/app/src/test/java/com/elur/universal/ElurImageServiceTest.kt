@@ -22,11 +22,19 @@ class ElurImageServiceTest {
         val decodedWith = mutableListOf<Int>()
         val alive = mutableSetOf<FakeView>()
         val remeasured = mutableListOf<Int>()
+        val settled = mutableListOf<FakeBmp?>()
         var failFetch = false
+        var rejectSubmit = false
 
         val svc =
                 ElurImageService<FakeView, FakeBmp>(
-                        submit = { tasks.addLast(it) },
+                        submit = {
+                            if (rejectSubmit)
+                                    throw java.util.concurrent.RejectedExecutionException(
+                                            "queue full"
+                                    )
+                            tasks.addLast(it)
+                        },
                         postMain = { main.addLast(it) },
                         fetchRemote = { src ->
                             if (failFetch) throw java.io.IOException("net fail")
@@ -44,7 +52,10 @@ class ElurImageServiceTest {
                         byteCountOf = { it.bytes },
                         decodeBase64 = { java.util.Base64.getDecoder().decode(it) },
                         log = { _, _ -> },
-                        onDelivered = { id, _ -> remeasured += id },
+                        onDelivered = { id, _, bmp ->
+                            remeasured += id
+                            settled += bmp
+                        },
                 )
 
         fun runTasks() {
@@ -167,6 +178,25 @@ class ElurImageServiceTest {
     }
 
     @Test
+    fun `cola llena liquida data-URI y local con null`() {
+        val e = env()
+        e.rejectSubmit = true
+        val data = "data:image/png;base64,AAAA"
+        val local = "assets/logo.png"
+        val v1 = view(e, data)
+        val v2 = view(e, local)
+        e.svc.load(1, v1, data, 100)
+        e.svc.load(2, v2, local, 100)
+        e.runMain()
+        // ADR-0204: sin entrega fantasma, pero con resultado null para
+        // que el renderer aplique fallback/`error`.
+        assertEquals(2, e.delivered.size)
+        assertTrue(e.delivered.all { it.second == null })
+        assertEquals(2, e.settled.size)
+        assertTrue(e.settled.all { it == null })
+    }
+
+    @Test
     fun `data-URI pequeño decodifica y entrega`() {
         val e = env()
         val b64 = java.util.Base64.getEncoder().encodeToString("abc".toByteArray())
@@ -189,6 +219,10 @@ class ElurImageServiceTest {
         e.pump()
         assertEquals(2, e.delivered.size)
         assertTrue(e.delivered.all { it.second == null })
+        // ADR-0204: el renderer recibe el resultado (null = fallo) y
+        // decide fallback/`error`; antes solo sabía que "algo" llegó.
+        assertEquals(2, e.settled.size)
+        assertTrue(e.settled.all { it == null })
         assertEquals(0, e.svc.stats()["inFlight"])
     }
 

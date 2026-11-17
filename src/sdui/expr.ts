@@ -29,8 +29,24 @@ export type Expr =
     | { div: [Expr, Expr] }
     | { mod: [Expr, Expr] }
     | { concat: Expr[] }
+    /** ADR-0206 — concat de arrays (los escalares se anexan). */
+    | { arrayConcat: Expr[] }
     | { if: [Expr, Expr, Expr] }
     | { get: [Expr, string | number] }
+    /** ADR-0208 — validación A2UI (pura y total). */
+    | { required: Expr }
+    | { numeric: Expr }
+    | { email: Expr }
+    | { regex: [Expr, string] }
+    | { length: { value: Expr; min?: number; max?: number } }
+    /** ADR-0211 — formato A2UI; delega en el `format` inyectado en
+     *  `evalExpr`/`mountEnvelope`, con fallback determinista si no hay. */
+    | { formatNumber: { value: Expr; decimals?: number; grouping?: boolean } }
+    | { formatCurrency: { value: Expr; currency: string; decimals?: number; grouping?: boolean } }
+    | { formatDate: { value: Expr; format: string } }
+    | { pluralize: { value: Expr; forms: Record<string, Expr> } }
+    /** ADR-0206 — pertenencia: array (=== estricto) o substring string. */
+    | { includes: [Expr, Expr] }
     | { len: Expr }
     | { min: Expr[] }
     | { max: Expr[] }
@@ -43,8 +59,101 @@ export type Expr =
  *  `do`-block (`result`, `event`). */
 export type ExprRead = (name: string) => unknown;
 
+/**
+ * ADR-0211 — formatters opcionales para las funciones A2UI. El core no
+ * depende de `@elurjs/i18n`: la app registra aquí sus funciones (por
+ * ejemplo `formatNumber`/`formatDate`/`selectPlural` del paquete i18n)
+ * y todos los `evalExpr` del proceso las usan. Sin registro, el fallback
+ * es determinista y sin locale.
+ */
+export interface ExprFormatters {
+    number?(
+        value: number,
+        opts: { decimals?: number; grouping?: boolean },
+    ): string;
+    currency?(
+        value: number,
+        opts: {
+            currency: string; decimals?: number; grouping?: boolean;
+        },
+    ): string;
+    date?(value: unknown, format: string): string;
+    plural?(
+        value: number,
+        forms: Record<string, string>,
+    ): string;
+}
+
+/** El formato se inyecta por evaluación (mount), nunca por estado
+ *  global del proceso: mismo patrón que `actions`/`invoke`/`nav`. */
+type FormattedRead = ExprRead & { __format?: ExprFormatters };
+
+function numberValue(v: unknown): number | null {
+    if (typeof v === "number") return Number.isFinite(v) ? v : null;
+    if (typeof v === "string" && v.trim() !== "") {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
+    }
+    return null;
+}
+
+function groupDigits(
+    int: string, sep: string, minGroup: number,
+): string {
+    if (int.length < 4 || int.length < 3 + minGroup) return int;
+    let out = "";
+    for (let i = 0; i < int.length; i++) {
+        if (i > 0 && (int.length - i) % 3 === 0) out += sep;
+        out += int[i];
+    }
+    return out;
+}
+
+/** Fallback determinista en-US-ish: punto decimal, coma de miles. */
+export function fallbackFormatNumber(
+    value: number, opts: { decimals?: number; grouping?: boolean } = {},
+): string {
+    const decimals = typeof opts.decimals === "number"
+        ? Math.max(0, Math.floor(opts.decimals)) : undefined;
+    const fixed = decimals === undefined
+        ? String(value)
+        : value.toFixed(decimals);
+    if (opts.grouping === false) return fixed;
+    const neg = fixed.startsWith("-");
+    const body = neg ? fixed.slice(1) : fixed;
+    const dot = body.indexOf(".");
+    const int = dot < 0 ? body : body.slice(0, dot);
+    const frac = dot < 0 ? "" : body.slice(dot);
+    return (neg ? "-" : "") + groupDigits(int, ",", 1) + frac;
+}
+
 function truthy(v: unknown): boolean {
     return v !== null && v !== undefined && v !== false && v !== 0 && v !== "";
+}
+
+// ADR-0208 — regex acotada: patrón/entrada con tope y sin construcciones
+// propensas a ReDoS (backrefs, lookaround, grupos cuantificados anidados).
+const REGEX_MAX_PATTERN = 256;
+const REGEX_MAX_INPUT = 4096;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function safeRegexTest(value: unknown, pattern: unknown): boolean {
+    if (typeof value !== "string" || typeof pattern !== "string") {
+        return false;
+    }
+    if (pattern.length === 0 || pattern.length > REGEX_MAX_PATTERN ||
+        value.length > REGEX_MAX_INPUT) {
+        return false;
+    }
+    if (/\(\?[=!<]/.test(pattern) || /\\[1-9]/.test(pattern) ||
+        /\([^)]*[+*][^)]*\)\s*[+*{]/.test(pattern)) {
+        return false;
+    }
+    try {
+        return new RegExp(pattern).test(value);
+    } catch {
+        return false;
+    }
 }
 
 /** Corte interno de profundidad: aborta TODA la evaluación (propagando
@@ -59,9 +168,17 @@ function num(v: unknown): number | null {
     return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
-export function evalExpr(e: Expr | unknown, read: ExprRead): unknown {
+export function evalExpr(
+    e: Expr | unknown,
+    read: ExprRead,
+    format?: ExprFormatters | null,
+): unknown {
+    const r: ExprRead = format
+        ? Object.assign((name: string) => read(name),
+            { __format: format })
+        : read;
     try {
-        return evalInner(e, read, 0);
+        return evalInner(e, r, 0);
     } catch (err) {
         if (err instanceof DepthCut) return null;
         throw err;
@@ -136,12 +253,165 @@ function evalInner(e: unknown, read: ExprRead, depth: number): unknown {
         }
         return out;
     }
+    if ("arrayConcat" in o && Array.isArray(o.arrayConcat)) {
+        const out: unknown[] = [];
+        for (const x of o.arrayConcat) {
+            const v = evalInner(x, read, d);
+            if (v === null || v === undefined) continue;
+            if (Array.isArray(v)) out.push(...v);
+            else out.push(v);
+        }
+        return out;
+    }
     if ("if" in o) {
         const t = o["if"];
         if (!Array.isArray(t) || t.length !== 3) return null;
         return truthy(evalInner(t[0], read, d))
             ? evalInner(t[1], read, d)
             : evalInner(t[2], read, d);
+    }
+    if ("required" in o) {
+        const v = evalInner(o.required, read, d);
+        if (v === null || v === undefined) return false;
+        if (typeof v === "string") return v.trim().length > 0;
+        if (Array.isArray(v)) return v.length > 0;
+        return true;
+    }
+    if ("numeric" in o) {
+        const v = evalInner(o.numeric, read, d);
+        if (typeof v === "number") return Number.isFinite(v);
+        if (typeof v !== "string" || v.trim() === "") return false;
+        return Number.isFinite(Number(v));
+    }
+    if ("email" in o) {
+        const v = evalInner(o.email, read, d);
+        return typeof v === "string" && v.length <= 254 &&
+            EMAIL_RE.test(v);
+    }
+    if ("regex" in o) {
+        const pair = o.regex;
+        if (!Array.isArray(pair) || pair.length !== 2) return false;
+        return safeRegexTest(
+            evalInner(pair[0], read, d), pair[1]);
+    }
+    if ("length" in o) {
+        const cfg = o.length;
+        if (cfg === null || typeof cfg !== "object") return false;
+        const c = cfg as { value?: Expr; min?: unknown; max?: unknown };
+        const v = evalInner(c.value, read, d);
+        const n = typeof v === "string" || Array.isArray(v)
+            ? v.length : null;
+        if (n === null) return false;
+        if (typeof c.min === "number" && n < c.min) return false;
+        if (typeof c.max === "number" && n > c.max) return false;
+        return true;
+    }
+    if ("formatNumber" in o) {
+        const cfg = o.formatNumber as {
+            value?: Expr; decimals?: number; grouping?: boolean;
+        } | null;
+        const raw = evalInner(cfg?.value, read, d);
+        const n = numberValue(raw);
+        if (n === null) return String(raw ?? "");
+        const opts = {
+            ...(typeof cfg?.decimals === "number"
+                ? { decimals: cfg.decimals } : {}),
+            ...(typeof cfg?.grouping === "boolean"
+                ? { grouping: cfg.grouping } : {}),
+        };
+        try {
+            const fmt = (read as FormattedRead).__format;
+            if (fmt?.number) return fmt.number(n, opts);
+        } catch {
+            // fallback determinista
+        }
+        return fallbackFormatNumber(n, opts);
+    }
+    if ("formatCurrency" in o) {
+        const cfg = o.formatCurrency as {
+            value?: Expr; currency?: string;
+            decimals?: number; grouping?: boolean;
+        } | null;
+        const raw = evalInner(cfg?.value, read, d);
+        const n = numberValue(raw);
+        if (n === null) return String(raw ?? "");
+        const currency = typeof cfg?.currency === "string"
+            ? cfg.currency : "";
+        const opts = {
+            ...(typeof cfg?.decimals === "number"
+                ? { decimals: cfg.decimals } : {}),
+            ...(typeof cfg?.grouping === "boolean"
+                ? { grouping: cfg.grouping } : {}),
+        };
+        try {
+            const fmt = (read as FormattedRead).__format;
+            if (fmt?.currency) {
+                return fmt.currency(n, { currency, ...opts });
+            }
+        } catch {
+            // fallback
+        }
+        const body = fallbackFormatNumber(n, opts);
+        return currency ? `${body} ${currency}` : body;
+    }
+    if ("formatDate" in o) {
+        const cfg = o.formatDate as {
+            value?: Expr; format?: string;
+        } | null;
+        const raw = evalInner(cfg?.value, read, d);
+        try {
+            const fmt = (read as FormattedRead).__format;
+            if (fmt?.date) {
+                return fmt.date(
+                    raw, typeof cfg?.format === "string"
+                        ? cfg.format : "yyyy-MM-dd");
+            }
+        } catch {
+            // fallback
+        }
+        if (typeof raw === "number" && Number.isFinite(raw)) {
+            const dte = new Date(raw);
+            if (!Number.isNaN(dte.getTime())) {
+                return dte.toISOString().slice(0, 10);
+            }
+        }
+        return String(raw ?? "");
+    }
+    if ("pluralize" in o) {
+        const cfg = o.pluralize as {
+            value?: Expr; forms?: Record<string, Expr>;
+        } | null;
+        const raw = evalInner(cfg?.value, read, d);
+        const n = numberValue(raw);
+        if (n === null) return String(raw ?? "");
+        const forms = cfg?.forms ?? {};
+        const resolved: Record<string, string> = {};
+        for (const [k, v] of Object.entries(forms)) {
+            const x = evalInner(v, read, d);
+            resolved[k] = x === null || x === undefined ? "" : String(x);
+        }
+        try {
+            const fmt = (read as FormattedRead).__format;
+            if (fmt?.plural) return fmt.plural(n, resolved);
+        } catch {
+            // fallback
+        }
+        if (n === 0 && "zero" in resolved) return resolved.zero;
+        if (n === 1 && "one" in resolved) return resolved.one;
+        return resolved.other ?? resolved.one ?? String(n);
+    }
+    if ("includes" in o) {
+        const pair = o.includes;
+        if (!Array.isArray(pair) || pair.length !== 2) return null;
+        const haystack = evalInner(pair[0], read, d);
+        const needle = evalInner(pair[1], read, d);
+        if (Array.isArray(haystack)) {
+            return haystack.some((x) => x === needle);
+        }
+        if (typeof haystack === "string") {
+            return typeof needle === "string" && haystack.includes(needle);
+        }
+        return false;
     }
     if ("get" in o) {
         const t = o.get;
@@ -227,6 +497,24 @@ function walkExpr(
     visit(e);
     const o = e as Record<string, unknown>;
     if ("lit" in o || depth >= EXPR_MAX_DEPTH) return;
+    // Las ops con config ({value,…}) no son nodos Expr en su interior:
+    // se recorre el `value` (y las `forms` de pluralize), no la config.
+    const cfgOp = ["length", "formatNumber", "formatCurrency",
+        "formatDate", "pluralize"].find((k) => k in o);
+    if (cfgOp !== undefined && o[cfgOp] !== null &&
+        typeof o[cfgOp] === "object" && !Array.isArray(o[cfgOp])) {
+        const cfg = o[cfgOp] as Record<string, unknown>;
+        if (cfg.value !== undefined) {
+            walkExpr(cfg.value, depth + 1, count, visit);
+        }
+        if (cfgOp === "pluralize" && cfg.forms !== null &&
+            typeof cfg.forms === "object") {
+            for (const v of Object.values(cfg.forms)) {
+                walkExpr(v, depth + 1, count, visit);
+            }
+        }
+        return;
+    }
     for (const v of Object.values(o)) {
         if (Array.isArray(v)) {
             for (const x of v) walkExpr(x, depth + 1, count, visit);
@@ -236,12 +524,18 @@ function walkExpr(
     }
 }
 
-const KNOWN_OPS = new Set([
+/** Operaciones admitidas en el AST `Expr` — fuente única para `validateExpr`
+ *  y `sdui catalog` / `sdui_catalog` (MCP). */
+export const EXPR_OPS = [
     "lit", "ref", "not", "and", "or", "eq", "neq",
     "lt", "lte", "gt", "gte", "add", "sub", "mul", "div", "mod",
-    "concat", "if", "get", "len",
+    "concat", "arrayConcat", "if", "get", "includes", "len",
+    "required", "numeric", "email", "regex", "length",
+    "formatNumber", "formatCurrency", "formatDate", "pluralize",
     "min", "max", "abs", "clamp", "lerp", "interpolate",
-]);
+] as const;
+
+const KNOWN_OPS = new Set<string>(EXPR_OPS);
 
 /** Referencias `ref` del AST — para validar contra signals declaradas. */
 export function collectRefs(e: unknown): string[] {
@@ -273,7 +567,8 @@ export function validateExpr(e: unknown, nodeId?: string): Diagnostic[] {
             diags.push(diagnostic("sdui.expr.ref", "schema", "error",
                 "`ref` exige string", { nodeId, actual: typeof v }));
         }
-        if (["eq", "neq", "lt", "lte", "gt", "gte", "sub", "div", "mod", "get"]
+        if (["eq", "neq", "lt", "lte", "gt", "gte", "sub", "div", "mod",
+            "get", "includes"]
             .includes(k) && (!Array.isArray(v) || v.length !== 2)) {
             diags.push(diagnostic("sdui.expr.arity", "schema", "error",
                 `\`${k}\` exige par [a,b]`, { nodeId }));
@@ -291,8 +586,45 @@ export function validateExpr(e: unknown, nodeId?: string): Diagnostic[] {
             diags.push(diagnostic("sdui.expr.arity", "schema", "error",
                 "`interpolate` exige [x,x0,x1,y0,y1]", { nodeId }));
         }
-        if (["and", "or", "add", "mul", "concat", "min", "max"].includes(k) &&
-            !Array.isArray(v)) {
+        if (k === "regex" &&
+            (!Array.isArray(v) || v.length !== 2 ||
+                typeof v[1] !== "string")) {
+            diags.push(diagnostic("sdui.expr.arity", "schema", "error",
+                "`regex` exige [valor, patrón:string]", { nodeId }));
+        }
+        if (k === "length" &&
+            (v === null || typeof v !== "object" ||
+                !("value" in (v as object)))) {
+            diags.push(diagnostic("sdui.expr.arity", "schema", "error",
+                "`length` exige {value,min?,max?}", { nodeId }));
+        }
+        if (["formatNumber", "formatCurrency", "formatDate", "pluralize"]
+            .includes(k) && (v === null || typeof v !== "object" ||
+                !("value" in (v as object)))) {
+            diags.push(diagnostic("sdui.expr.arity", "schema", "error",
+                `\`${k}\` exige {value,…}`, { nodeId }));
+        }
+        if (k === "formatCurrency" &&
+            (v === null || typeof v !== "object" ||
+                typeof (v as { currency?: unknown }).currency !== "string")) {
+            diags.push(diagnostic("sdui.expr.arity", "schema", "error",
+                "`formatCurrency` exige currency:string", { nodeId }));
+        }
+        if (k === "formatDate" &&
+            (v === null || typeof v !== "object" ||
+                typeof (v as { format?: unknown }).format !== "string")) {
+            diags.push(diagnostic("sdui.expr.arity", "schema", "error",
+                "`formatDate` exige format:string", { nodeId }));
+        }
+        if (k === "pluralize" &&
+            (v === null || typeof v !== "object" ||
+                (v as { forms?: unknown }).forms === null ||
+                typeof (v as { forms?: unknown }).forms !== "object")) {
+            diags.push(diagnostic("sdui.expr.arity", "schema", "error",
+                "`pluralize` exige forms:objeto", { nodeId }));
+        }
+        if (["and", "or", "add", "mul", "concat", "arrayConcat",
+            "min", "max"].includes(k) && !Array.isArray(v)) {
             diags.push(diagnostic("sdui.expr.arity", "schema", "error",
                 `\`${k}\` exige array`, { nodeId }));
         }

@@ -38,7 +38,12 @@ class ElurImageService<V : Any, B : Any>(
         private val byteCountOf: (bmp: B) -> Int,
         private val decodeBase64: (payload: String) -> ByteArray,
         private val log: (msg: String, err: Throwable?) -> Unit,
-        private val onDelivered: (holderId: Int, view: V) -> Unit = { _, _ -> },
+        /**
+         * ADR-0204: entrega final con el bitmap (o null si falló). El renderer
+         * decide fallback/`load`/`error` — el servicio no conoce eventos ni
+         * props, solo el resultado de la materialización.
+         */
+        private val onDelivered: (holderId: Int, view: V, bmp: B?) -> Unit = { _, _, _ -> },
         /**
          * ADR-0115: fetch+decode remoto delegado (Coil). Cuando se provee, `loadRemote` lo usa en
          * vez del par fetchRemote+decode — la identidad de request (src+bucket), waiters, budgets y
@@ -158,9 +163,11 @@ class ElurImageService<V : Any, B : Any>(
                 flushWaiters(key, src, bmp)
             }
         } catch (e: java.util.concurrent.RejectedExecutionException) {
-            // Cola llena: la entrada sale — el próximo load reintenta.
-            // Los waiters conservan su tag → sin entrega fantasma.
-            synchronized(inFlight) { inFlight.remove(key) }
+            // Cola llena: la entrada sale y los waiters se liquidan con
+            // null (fallback/`error`), sin entrega fantasma — antes se
+            // descartaban en silencio y la vista quedaba sin evento.
+            log("image queue full: $src", e)
+            flushWaiters(key, src, null)
         }
     }
 
@@ -168,35 +175,50 @@ class ElurImageService<V : Any, B : Any>(
         if (estimateDataUriBytes(src) > MAX_IMAGE_BYTES) {
             log("data: image over ${MAX_IMAGE_BYTES}B", null)
             // Mismo guard que deliver: una vista rebindeada no se limpia.
-            postMain { if (!destroyed && tagOf(view) == src) setImage(view, null) }
+            // Pasa por deliverLater para que el renderer reciba el fallo
+            // (fallback/`error`) — antes se limpiaba la vista en silencio.
+            deliverLater(holderId, view, src, null)
             return
         }
-        submit {
-            var bmp: B? = null
-            try {
-                val bytes = decodeBase64(src.substringAfter(","))
-                if (bytes.size <= MAX_IMAGE_BYTES) {
-                    bmp = decode(bytes, destBucket(targetPx))
-                } else {
-                    log("data: image over ${MAX_IMAGE_BYTES}B", null)
+        try {
+            submit {
+                var bmp: B? = null
+                try {
+                    val bytes = decodeBase64(src.substringAfter(","))
+                    if (bytes.size <= MAX_IMAGE_BYTES) {
+                        bmp = decode(bytes, destBucket(targetPx))
+                    } else {
+                        log("data: image over ${MAX_IMAGE_BYTES}B", null)
+                    }
+                } catch (e: Exception) {
+                    log("data: image decode failed", e)
                 }
-            } catch (e: Exception) {
-                log("data: image decode failed", e)
+                deliverLater(holderId, view, src, bmp)
             }
-            deliverLater(holderId, view, src, bmp)
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            // ADR-0204: la cola acotada rechaza también data:/local;
+            // el resultado null dispara fallback/`error` en vez de dejar
+            // la vista colgada sin evento.
+            log("image queue full: data uri", e)
+            deliverLater(holderId, view, src, null)
         }
     }
 
     private fun loadLocal(holderId: Int, view: V, src: String, targetPx: Int) {
-        submit {
-            var bmp: B? = null
-            try {
-                val bytes = fetchLocal(src)
-                bmp = decode(bytes, destBucket(targetPx))
-            } catch (e: Exception) {
-                log("local image failed: $src", e)
+        try {
+            submit {
+                var bmp: B? = null
+                try {
+                    val bytes = fetchLocal(src)
+                    bmp = decode(bytes, destBucket(targetPx))
+                } catch (e: Exception) {
+                    log("local image failed: $src", e)
+                }
+                deliverLater(holderId, view, src, bmp)
             }
-            deliverLater(holderId, view, src, bmp)
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            log("image queue full: $src", e)
+            deliverLater(holderId, view, src, null)
         }
     }
 
@@ -244,7 +266,7 @@ class ElurImageService<V : Any, B : Any>(
         val prev = deliveredBytes.put(view, bmp?.let(byteCountOf) ?: 0)
         liveBytesTotal.addAndGet((bmp?.let(byteCountOf) ?: 0) - (prev ?: 0))
         setImage(view, bmp)
-        onDelivered(holderId, view)
+        onDelivered(holderId, view, bmp)
     }
 
     /** Purga waiters de una vista concreta (delete-node de imagen). */

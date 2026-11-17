@@ -17,9 +17,21 @@ export type GuardResult = true | false | { redirect: string; query?: Record<stri
 
 export type Guard = (ctx: { to: RouteMatch; from: RouteMatch | null }) => GuardResult | Promise<GuardResult>;
 
+export type RouteLoaderCtx = {
+    url: string;
+    params: Record<string, string | string[]>;
+    query: Record<string, string>;
+};
+
 export type RouteRecord = {
     path: string;                                   // '/', '/items/:id', '*', '/blog/:slug*'
     component?: () => Promise<ScreenModule>;         // lazy, siempre
+    /** Loader universal (`page.data.ts`): corre en SSR, Web SPA y nativo. */
+    loader?: (ctx: RouteLoaderCtx) => unknown | Promise<unknown>;
+    /** Pantalla skeleton opcional mostrada mientras resuelve el loader. */
+    loading?: (ctx: any) => unknown;
+    /** Error boundary por ruta cuando falla el loader o la factory. */
+    error?: (ctx: any) => unknown;
     shell?: string;                                 // id de shell
     parent?: string;                                // para stack sintético (deep links)
     beforeEnter?: Guard;

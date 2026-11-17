@@ -44,15 +44,19 @@ export const STATE_SNAPSHOT_VERSION = 1;
  */
 export const STATE_SNAPSHOT_MIN_VERSION = 1;
 
+export type NavStackEntrySnapshot = {
+    url: string;
+    state?: unknown;
+    /** ADR-0148 — id de autoría del scrolleable → y lógica. */
+    scroll?: Record<string, number>;
+    /** ADR-0149 — id de autoría del último nodo enfocado. */
+    focus?: string;
+};
+
 export type NavStackSnapshot = {
-    stack: Array<{
-        url: string;
-        state?: unknown;
-        /** ADR-0148 — id de autoría del scrolleable → y lógica. */
-        scroll?: Record<string, number>;
-        /** ADR-0149 — id de autoría del último nodo enfocado. */
-        focus?: string;
-    }>;
+    stack: Array<NavStackEntrySnapshot>;
+    activeTab?: string;
+    detachedByTab?: Record<string, Array<NavStackEntrySnapshot>>;
 };
 
 export type StateSnapshot = {
@@ -76,23 +80,37 @@ export const stateModuleDef: NativeModuleDef = {
     },
 };
 
-/** Serializa el stack activo — orden parent→top, url concreta por entry. */
+function serializeEntry(e: Router["stack"]["value"][number]): NavStackEntrySnapshot {
+    const entry: NavStackEntrySnapshot = { url: e.match.url };
+    if (e.stateSnapshot !== undefined) entry.state = e.stateSnapshot;
+    if (e.scrollPositions && Object.keys(e.scrollPositions).length > 0) {
+        entry.scroll = { ...e.scrollPositions };
+    }
+    if (e.focusSlot?.nodeId !== undefined) entry.focus = e.focusSlot.nodeId;
+    return entry;
+}
+
+/** Serializa el stack activo (y stacks detached de tabs si existen) — orden parent→top. */
 export function snapshotNavStack(router: Router): NavStackSnapshot {
     const stack: NavStackSnapshot["stack"] = [];
     for (const e of router.stack.value) {
-        const entry: NavStackSnapshot["stack"][number] = { url: e.match.url };
-        if (e.stateSnapshot !== undefined) entry.state = e.stateSnapshot;
-        // ADR-0148: copia — el mapa vivo del entry sigue mutando con el
-        // scroll del usuario; el snapshot debe quedar congelado.
-        if (e.scrollPositions && Object.keys(e.scrollPositions).length > 0) {
-            entry.scroll = { ...e.scrollPositions };
-        }
-        // ADR-0149: el foco recordado viaja como string (el id de
-        // autoría es la única clave que sobrevive al remount).
-        if (e.focusSlot?.nodeId !== undefined) entry.focus = e.focusSlot.nodeId;
-        stack.push(entry);
+        stack.push(serializeEntry(e));
     }
-    return { stack };
+    const out: NavStackSnapshot = { stack };
+    const detachedMap = typeof router.detachedTabs === "function" ? router.detachedTabs() : undefined;
+    if (detachedMap && detachedMap.size > 0) {
+        const detachedByTab: Record<string, Array<NavStackEntrySnapshot>> = {};
+        for (const [tabId, entries] of detachedMap.entries()) {
+            if (entries.length > 0) {
+                detachedByTab[tabId] = entries.map(serializeEntry);
+            }
+        }
+        if (Object.keys(detachedByTab).length > 0) {
+            out.detachedByTab = detachedByTab;
+            if (router.activeTab.value) out.activeTab = router.activeTab.value;
+        }
+    }
+    return out;
 }
 
 export function snapshotState(
@@ -137,6 +155,27 @@ export function restoreNavStack(
         });
     }
     return p.then((ok) => {
+        if (ok && nav.detachedByTab && typeof router.restoreDetachedTabs === "function") {
+            const rebuilt: Record<string, Router["stack"]["value"]> = {};
+            for (const [tabId, savedEntries] of Object.entries(nav.detachedByTab)) {
+                const tabEntries: Router["stack"]["value"] = [];
+                for (let i = 0; i < savedEntries.length; i++) {
+                    const s = savedEntries[i];
+                    const resolved = router.resolve(s.url);
+                    if (resolved) {
+                        tabEntries.push({
+                            id: `restored-${tabId}-${i}`,
+                            match: resolved,
+                            ...(s.state !== undefined ? { stateSnapshot: s.state } : {}),
+                            ...(s.scroll !== undefined ? { scrollPositions: { ...s.scroll } } : {}),
+                            ...(s.focus !== undefined ? { focusSlot: { nodeId: s.focus } } : {}),
+                        });
+                    }
+                }
+                if (tabEntries.length > 0) rebuilt[tabId] = tabEntries;
+            }
+            router.restoreDetachedTabs(rebuilt, nav.activeTab);
+        }
         if (ok && nav.stack.length > 0) {
             const top = router.stack.value[router.stack.value.length - 1];
             router.restoredState.value = top ? top.stateSnapshot : null;

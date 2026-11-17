@@ -102,6 +102,24 @@ Promise.all(fns.map(function (fn) { return fn({}); })).then(function () {
         "press → emit a2ui.action con contexto resuelto: " +
         JSON.stringify(emitted));
 
+    // two-way binding: el handler `input` recibe el EventEnvelope
+    // completo — el payload va bajo `data` (src/events.ts).
+    var inputHandler = null;
+    (function dfs(n) {
+        if (!n || typeof n !== "object") return;
+        if (n.events && n.events.input && n.events.input.handler) {
+            inputHandler = n.events.input.handler;
+        }
+        (n.children || []).forEach(dfs);
+    })(m.document.root);
+    assert(inputHandler !== null, "TextField lleva handler input");
+    m.handlers[inputHandler]({
+        v: 5, event: "input", origin: "user", ts: 0,
+        data: { text: "Ada Lovelace" },
+    });
+    assert(m.signals["contact.name"].value === "Ada Lovelace",
+        "input EventEnvelope → set signal vía event.data.text");
+
     // ChildList template → list nativo
     var r2 = createA2uiRenderer();
     r2.apply({ version: "v0.9", createSurface: { surfaceId: "l", catalogId: CAT } });
@@ -135,6 +153,252 @@ Promise.all(fns.map(function (fn) { return fn({}); })).then(function () {
     assert(tpl.indexOf('"ref":"name"') >= 0 &&
         tpl.indexOf('"ref":"company"') >= 0,
         "template: relativo→campo, absoluto→signal");
+
+    // ADR-0206 — catálogo: Tabs/Modal/ChoicePicker/Icon materializados.
+    function findNode(n, pred) {
+        if (n === null || typeof n !== "object") return null;
+        if (pred(n)) return n;
+        var ch = n.children || [];
+        for (var i = 0; i < ch.length; i++) {
+            var hit = findNode(ch[i], pred);
+            if (hit) return hit;
+        }
+        return null;
+    }
+
+    var r3 = createA2uiRenderer();
+    r3.apply({ version: "v0.9", createSurface: { surfaceId: "cat", catalogId: CAT } });
+    r3.apply({
+        version: "v0.9",
+        updateComponents: {
+            surfaceId: "cat",
+            components: [
+                { id: "root", component: "Column", children: ["tabs", "many", "ic"] },
+                {
+                    id: "tabs", component: "Tabs",
+                    tabs: [
+                        { title: "Uno", child: "p1" },
+                        { title: "Dos", child: "p2" },
+                    ],
+                },
+                { id: "p1", component: "Text", text: "Panel A" },
+                { id: "p2", component: "Text", text: "Panel B" },
+                {
+                    id: "many", component: "ChoicePicker",
+                    variant: "multipleSelection", label: "Extras",
+                    options: [
+                        { label: "Uno", value: "a" },
+                        { label: "Dos", value: "b" },
+                        { label: "Tres", value: "c" },
+                    ],
+                    value: { path: "/tags" },
+                },
+                { id: "ic", component: "Icon", name: "search" },
+            ],
+        },
+    });
+    r3.apply({
+        version: "v0.9",
+        updateDataModel: { surfaceId: "cat", path: "/tags", value: ["a"] },
+    });
+    var env3 = r3.envelope("cat");
+    assert(env3 !== null, "catálogo: envelope materializado");
+    assert(JSON.stringify(env3.doc).indexOf("no soportado") < 0,
+        "catálogo: sin fallback [no soportado]");
+    var v3 = validateEnvelope(env3);
+    assert(v3.diagnostics.filter(function (d) { return d.severity === "error"; }).length === 0,
+        "catálogo: envelope válido (Tabs/ChoicePicker/Icon)");
+    var m3 = mountEnvelope(env3, { warn: function () { } });
+
+    var tabDos = findNode(m3.document.root, function (n) {
+        return n.props && n.props.role === "tab" && n.props.label === "Dos";
+    });
+    assert(tabDos !== null, "Tabs: pestaña Dos presente");
+    m3.handlers[tabDos.events.press.handler]();
+    assert(m3.signals["__a2ui_tab_tabs"].value === 1,
+        "Tabs: press escribe el estado local");
+
+    var optTres = findNode(m3.document.root, function (n) {
+        return n.props && n.props.role === "checkbox" && n.props.label === "Tres";
+    });
+    assert(optTres !== null, "ChoicePicker: opción Tres presente");
+    m3.handlers[optTres.events.press.handler]();
+    assert(JSON.stringify(m3.signals["tags"].value) === '["a","c"]',
+        "ChoicePicker múltiple: arrayConcat/includes → [a,c]");
+
+    assert(JSON.stringify(env3.doc).indexOf("\ud83d\udd0d") >= 0 ||
+        JSON.stringify(env3.doc).indexOf("🔍") >= 0,
+        "Icon: glifo search materializado");
+
+    // ADR-0207 — superficie viva: updateDataModel no remonta; action
+    // con sendDataModel adjunta el model sincronizado.
+    var liveActions = [];
+    var live = createA2uiSurface("live", {
+        mount: function () { },
+        actions: a2uiActions({
+            onAction: function (a) { liveActions.push(a); },
+        }),
+        warn: function () { },
+    });
+    live.apply({
+        version: "v0.9",
+        createSurface: {
+            surfaceId: "live", catalogId: CAT, sendDataModel: true,
+        },
+    });
+    live.apply({
+        version: "v0.9",
+        updateComponents: {
+            surfaceId: "live",
+            components: [
+                { id: "root", component: "Column", children: ["tf", "btn"] },
+                {
+                    id: "tf", component: "TextField",
+                    label: "Nombre", value: { path: "/form/name" },
+                },
+                {
+                    id: "btn", component: "Button", child: "lbl",
+                    action: { event: { name: "submit" } },
+                },
+                { id: "lbl", component: "Text", text: "Enviar" },
+            ],
+        },
+    });
+    live.apply({
+        version: "v0.9",
+        updateDataModel: {
+            surfaceId: "live", path: "/form", value: { name: "Ada" },
+        },
+    });
+    var lm = live.mounted();
+    assert(lm !== null, "live: superficie montada");
+    var before = lm;
+    live.apply({
+        version: "v0.9",
+        updateDataModel: {
+            surfaceId: "live", path: "/form/name", value: "Grace",
+        },
+    });
+    assert(live.mounted() === before,
+        "live: updateDataModel no remonta el árbol");
+    assert(lm.signals["form.name"].value === "Grace",
+        "live: signal parcheada O(1)");
+
+    var liveBtn = findNode(lm.document.root, function (n) {
+        return n.type === "button";
+    });
+    lm.signals["form.name"].value = "Grace";
+    lm.handlers[liveBtn.events.press.handler]({});
+    assert(liveActions.length === 1 &&
+        liveActions[0].dataModel &&
+        liveActions[0].dataModel.form.name === "Grace",
+        "live: sendDataModel adjunta el model: " +
+        JSON.stringify(liveActions));
+
+    // ADR-0208 — checks de validación → invalid + mensaje.
+    var r4 = createA2uiRenderer();
+    r4.apply({ version: "v0.9", createSurface: { surfaceId: "checks", catalogId: CAT } });
+    r4.apply({
+        version: "v0.9",
+        updateComponents: {
+            surfaceId: "checks",
+            components: [
+                { id: "root", component: "Column", children: ["email"] },
+                {
+                    id: "email", component: "TextField",
+                    label: "Correo", value: { path: "/form/email" },
+                    checks: [
+                        {
+                            call: "required",
+                            args: { value: { path: "/form/email" } },
+                            message: "Obligatorio",
+                        },
+                        {
+                            call: "email",
+                            args: { value: { path: "/form/email" } },
+                            message: "Email inválido",
+                        },
+                    ],
+                },
+            ],
+        },
+    });
+    var env4 = r4.envelope("checks");
+    var v4 = validateEnvelope(env4);
+    assert(v4.diagnostics.filter(function (d) { return d.severity === "error"; }).length === 0,
+        "checks: envelope válido");
+    assert(r4.envelopeDiagnostics("checks").filter(function (d) {
+        return d.rule === "sdui.a2ui.func";
+    }).length === 0, "checks: required/email sin fallback de función");
+    var m4 = mountEnvelope(env4, { warn: function () { } });
+    var field4 = findNode(env4.doc.root, function (n) {
+        return n.type === "text-input";
+    });
+    assert(field4 !== null && field4.props.invalid &&
+        field4.props.invalid.expr, "checks: invalid en el field");
+    var read4 = function (name) {
+        return m4.signals[name] ? m4.signals[name].value : null;
+    };
+    m4.signals["form.email"].value = "ada@example.com";
+    assert(evalExpr(field4.props.invalid.expr, read4) === false,
+        "checks: email válido → invalid false");
+    m4.signals["form.email"].value = "no-es-email";
+    assert(evalExpr(field4.props.invalid.expr, read4) === true,
+        "checks: email inválido → invalid true");
+
+    // ADR-0211 — formato A2UI (fallback determinista sin i18n).
+    var r5 = createA2uiRenderer();
+    r5.apply({ version: "v0.9", createSurface: { surfaceId: "fmt", catalogId: CAT } });
+    r5.apply({
+        version: "v0.9",
+        updateComponents: {
+            surfaceId: "fmt",
+            components: [
+                { id: "root", component: "Column", children: ["n", "p"] },
+                {
+                    id: "n", component: "Text",
+                    text: {
+                        call: "formatNumber",
+                        args: { value: { path: "/n" }, decimals: 1 },
+                    },
+                },
+                {
+                    id: "p", component: "Text",
+                    text: {
+                        call: "pluralize",
+                        args: {
+                            value: { path: "/count" },
+                            one: "un elemento",
+                            other: "elementos",
+                        },
+                    },
+                },
+            ],
+        },
+    });
+    r5.apply({
+        version: "v0.9",
+        updateDataModel: {
+            surfaceId: "fmt", path: "/", value: { n: 1234.5, count: 2 },
+        },
+    });
+    var env5 = r5.envelope("fmt");
+    assert(r5.envelopeDiagnostics("fmt").filter(function (d) {
+        return d.rule === "sdui.a2ui.func";
+    }).length === 0, "formato: sin fallback sdui.a2ui.func");
+    var m5 = mountEnvelope(env5, { warn: function () { } });
+    var read5 = function (name) {
+        return m5.signals[name] ? m5.signals[name].value : null;
+    };
+    var nNode = findNode(env5.doc.root, function (n) { return n.id === "n"; });
+    var pNode = findNode(env5.doc.root, function (n) { return n.id === "p"; });
+    assert(nNode !== null && nNode.text && nNode.text.expr,
+        "formato: nodo de número presente");
+    assert(evalExpr(nNode.text.expr, read5) === "1,234.5",
+        "formato: formatNumber fallback agrupa y decimaliza");
+    var plural = evalExpr(pNode.text.expr, read5);
+    assert(plural === "elementos",
+        "formato: pluralize elige other: " + plural);
 
     // fail-loud
     var d = r.apply({

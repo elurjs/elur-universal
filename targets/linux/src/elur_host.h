@@ -60,5 +60,7 @@ void hostFlushPending();
 void hostDrainJobs();
 
 JSContext *hostCtx();
+void hostSetBackIntercept(bool active);
+bool hostBackInterceptActive();
 
 } // namespace elur

@@ -36,6 +36,9 @@ class ElurSkiaTreeRenderer(
         }
         private const val EVENT_CONTRACT_VERSION_HOST = 5
         private const val LONG_PRESS_MS = 400L
+        private const val FLING_MIN_DP_S = 250f
+        private const val FLING_END_DP_S = 30f
+        private const val FLING_TAU_S = 0.25
 
         private val LEAF_TYPES = setOf("text", "text-input", "button", "image", "switch", "slider")
         private val TEXT_MEASURE_KEYS =
@@ -87,11 +90,22 @@ class ElurSkiaTreeRenderer(
     private var scrollTarget = 0
     private var lastTouchX = 0f
     private var lastTouchY = 0f
+    private var downX = 0f
+    private var downY = 0f
+    private var beyondSlop = false
+    private var velY = 0f // dp/s — EMA del último tramo del gesto
+    private var lastMoveT = 0L
+    private var flingTarget = 0
+    private var flingRunning = false
+    private val touchSlopPx by lazy {
+        android.view.ViewConfiguration.get(container.context).scaledTouchSlop.toFloat()
+    }
     private var renderPosted = false
     private var longPressFired = false
     private var navDepthLocal = 0
 
     override var onNavDepthChanged: ((Int) -> Unit)? = null
+    override var onBackInterceptChanged: ((Boolean) -> Unit)? = null
     override var onFirstApply: (() -> Unit)? = null
     override var nativeListEnabled = false
     override var cesmEnabled = false
@@ -206,12 +220,34 @@ class ElurSkiaTreeRenderer(
         surfaceView.setOnTouchListener { _, ev -> onTouch(ev) }
     }
 
+    private var statFrames = 0
+    private var statJanky = 0
+    private var statTotalNs = 0L
+    private var statMaxNs = 0L
+
     private fun postRender() {
         if (renderPosted || destroyed) return
         renderPosted = true
         mainHandler.post {
             renderPosted = false
-            if (!destroyed) nativeRender()
+            if (destroyed) return@post
+            val t0 = System.nanoTime()
+            nativeRender()
+            // La SurfaceView no pasa por el pipeline View/FrameTimeline:
+            // el jank del carril solo se puede medir aquí (lock→unlock).
+            val dt = System.nanoTime() - t0
+            statFrames++
+            statTotalNs += dt
+            if (dt > statMaxNs) statMaxNs = dt
+            if (dt > 16_700_000) statJanky++
+            if (benchmarkMode && statFrames % 32 == 0) {
+                Log.i(
+                        "ElurSkiaTree",
+                        "[skiatree-render] frames=$statFrames jank=$statJanky " +
+                                "avgMs=${statTotalNs / statFrames / 1000000.0} " +
+                                "maxMs=${statMaxNs / 1000000.0}"
+                )
+            }
         }
     }
 
@@ -222,13 +258,17 @@ class ElurSkiaTreeRenderer(
      * (applyDisplayListBinary).
      */
     fun applyDisplayListBinary(data: ByteArray) {
+        val postedAt = System.nanoTime()
         container.post {
             if (destroyed) return@post
+            val t0 = System.nanoTime()
+            val queueWaitMs = (t0 - postedAt) / 1_000_000.0
             val decoded = DlDecoder.decode(data)
             // R4.4/ADR-0085 — frames host-initiated (id<0 = -seq): solo se
             // descarta un replay fuera de orden (paridad con views).
             val f = decoded.frame
             if (f < 0 && -f in 1 until 1_000_000 && -f <= lastAppliedLayoutSeq) {
+                ElurMetrics.recordStale()
                 return@post
             }
             if (f < 0 && -f in 1 until 1_000_000) lastAppliedLayoutSeq = -f
@@ -270,6 +310,14 @@ class ElurSkiaTreeRenderer(
                         remeasureSeq.incrementAndGet()
                 )
             }
+            ElurMetrics.recordCommit(
+                    decoded.frame.toLong(),
+                    decoded.ops.size,
+                    data.size,
+                    (System.nanoTime() - t0) / 1_000_000.0,
+                    queueWaitMs,
+                    dirtyLeaves.size
+            )
             postRender()
             onFirstApply?.invoke()
         }
@@ -474,8 +522,14 @@ class ElurSkiaTreeRenderer(
             MotionEvent.ACTION_DOWN -> {
                 lastTouchX = x
                 lastTouchY = y
+                downX = x
+                downY = y
+                beyondSlop = false
+                flingRunning = false
                 pressTarget = nativeHitTest(x / density, y / density, "press")
                 scrollTarget = nativeScrollableAt(x / density, y / density)
+                velY = 0f
+                lastMoveT = ev.eventTime
                 longPressFired = false
                 mainHandler.postDelayed(longPressRunnable, LONG_PRESS_MS)
                 val id = nativeNodeAt(x / density, y / density)
@@ -483,14 +537,21 @@ class ElurSkiaTreeRenderer(
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                val dtMs = ev.eventTime - lastMoveT
+                if (dtMs > 0) {
+                    val inst = (y - lastTouchY) / density / dtMs * 1000f
+                    velY = velY * 0.7f + inst * 0.3f
+                    lastMoveT = ev.eventTime
+                }
                 val dx = (x - lastTouchX) / density
                 val dy = (y - lastTouchY) / density
                 lastTouchX = x
                 lastTouchY = y
-                if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+                if (Math.hypot((x - downX).toDouble(), (y - downY).toDouble()) > touchSlopPx) {
+                    beyondSlop = true
                     mainHandler.removeCallbacks(longPressRunnable)
                 }
-                if (scrollTarget != 0 && nativeScrollBy(scrollTarget, -dx, -dy)) {
+                if (beyondSlop && scrollTarget != 0 && nativeScrollBy(scrollTarget, -dx, -dy)) {
                     emitScroll(scrollTarget)
                     postRender()
                 }
@@ -499,7 +560,7 @@ class ElurSkiaTreeRenderer(
             MotionEvent.ACTION_UP -> {
                 mainHandler.removeCallbacks(longPressRunnable)
                 val id = nativeHitTest(x / density, y / density, "press")
-                if (!longPressFired && id != 0 && id == pressTarget) {
+                if (!longPressFired && !beyondSlop && id != 0 && id == pressTarget) {
                     val type = nativeNodeType(id)
                     if (type == "switch") {
                         emitBound(id, "change", "{\"checked\":${nativeSwitchToggle(id)}}")
@@ -510,6 +571,17 @@ class ElurSkiaTreeRenderer(
                         postRender()
                     } else {
                         emitBound(id, "press", jsonXY(x / density, y / density))
+                    }
+                }
+                // Fling: dedo levantado con velocidad residual — el gesto
+                // sigue con decaimiento exponencial (mismo modelo que el
+                // glue Linux; el offset sigue viviendo en el árbol).
+                if (beyondSlop && scrollTarget != 0 && Math.abs(velY) > FLING_MIN_DP_S) {
+                    flingTarget = scrollTarget
+                    if (!flingRunning) {
+                        flingRunning = true
+                        flingLastT = 0L
+                        android.view.Choreographer.getInstance().postFrameCallback(flingCallback)
                     }
                 }
                 pressTarget = 0
@@ -525,6 +597,31 @@ class ElurSkiaTreeRenderer(
         }
         return false
     }
+
+    private var flingLastT = 0L
+    private val flingCallback =
+            object : android.view.Choreographer.FrameCallback {
+                override fun doFrame(frameTimeNanos: Long) {
+                    if (destroyed || !flingRunning || flingTarget == 0) {
+                        flingRunning = false
+                        return
+                    }
+                    val dtS =
+                            if (flingLastT == 0L) 0.016f
+                            else ((frameTimeNanos - flingLastT) / 1e9).toFloat()
+                    flingLastT = frameTimeNanos
+                    val step = -velY * dtS
+                    velY *= Math.exp(-dtS.toDouble() / FLING_TAU_S).toFloat()
+                    val settled = Math.abs(velY) < FLING_END_DP_S
+                    if (!nativeScrollBy(flingTarget, 0f, step) || settled) {
+                        flingRunning = false
+                        return
+                    }
+                    emitScroll(flingTarget)
+                    postRender()
+                    android.view.Choreographer.getInstance().postFrameCallback(this)
+                }
+            }
 
     private fun emitScroll(id: Int) {
         emitBound(
@@ -754,6 +851,7 @@ class ElurSkiaTreeRenderer(
     override fun destroy() {
         if (destroyed) return
         destroyed = true
+        flingRunning = false
         mainHandler.removeCallbacksAndMessages(null)
         // ADR-0087: el contexto UI muere con la sesión (mismo teardown
         // que views — los emits posteriores caen en el guard).

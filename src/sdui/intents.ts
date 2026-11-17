@@ -6,7 +6,7 @@
 
 import type { Signal } from "@elurjs/core/signals";
 import type { TransitionSpec } from "../transport/format";
-import { evalExpr, type Expr } from "./expr";
+import { evalExpr, type Expr, type ExprFormatters } from "./expr";
 import type { MachineInstance } from "./machines";
 
 export type Intent =
@@ -47,6 +47,9 @@ export type IntentContext = {
     ) => void;
     /** Sink de avisos — default console.warn si existe. */
     warn?: (msg: string) => void;
+    /** Formatters inyectados por el consumidor (ADR-0211); sin ellos,
+     *  `evalExpr` usa el fallback determinista. */
+    format?: ExprFormatters;
 };
 
 const warned = new Set<string>();
@@ -60,16 +63,20 @@ function warnOnce(ctx: IntentContext, key: string, msg: string): void {
 function evalArgs(
     args: Record<string, Expr> | undefined,
     read: (name: string) => unknown,
+    format?: ExprFormatters,
 ): Record<string, unknown> {
     const out: Record<string, unknown> = {};
     if (!args) return out;
-    for (const [k, v] of Object.entries(args)) out[k] = evalExpr(v, read);
+    for (const [k, v] of Object.entries(args)) {
+        out[k] = evalExpr(v, read, format);
+    }
     return out;
 }
 
 /** Ejecuta un `do`-block secuencialmente. `result`/`event` son refs
  *  locales del bloque: `result` = último retorno de `module`, `event`
- *  = payload del evento que disparó el handler. */
+ *  = EventEnvelope del disparo (`{v,event,origin,ts,data}` — el payload
+ *  va bajo `data`, p.ej. `{get:[{get:[{ref:"event"},"data"]},"text"]}`). */
 export async function runIntents(
     intents: readonly Intent[],
     ctx: IntentContext,
@@ -112,7 +119,7 @@ export async function runIntents(
                 result = await ctx.invoke(
                     it.module.slice(0, dot),
                     it.module.slice(dot + 1),
-                    evalArgs(it.args, read),
+                    evalArgs(it.args, read, ctx.format),
                 );
             } catch (e) {
                 warnOnce(ctx, "intent.module.fail." + it.module,
@@ -131,7 +138,7 @@ export async function runIntents(
             }
             sig.value = it.from === "result"
                 ? result
-                : evalExpr(it.value ?? null, read);
+                : evalExpr(it.value ?? null, read, ctx.format);
             continue;
         }
         if ("emit" in it && typeof it.emit === "string") {
@@ -141,7 +148,7 @@ export async function runIntents(
                     `[elur/sdui] emit sin acción registrada: ${it.emit}`);
                 continue;
             }
-            fn(evalArgs(it.args, read));
+            fn(evalArgs(it.args, read, ctx.format));
             continue;
         }
         if ("nav" in it) {
@@ -155,7 +162,7 @@ export async function runIntents(
                 continue;
             }
             const params = typeof t === "object" && t !== null
-                ? evalArgs(t.params, read) : undefined;
+                ? evalArgs(t.params, read, ctx.format) : undefined;
             const tr = typeof t === "object" && t !== null
                 ? t.transition : undefined;
             ctx.nav(path, params,
@@ -189,7 +196,7 @@ export async function runIntents(
             }
             const target = typeof tr === "string" ? tr : tr.target;
             const cond = typeof tr === "object" ? tr.cond : undefined;
-            if (cond !== undefined && !evalExpr(cond, read)) {
+            if (cond !== undefined && !evalExpr(cond, read, ctx.format)) {
                 warnOnce(ctx,
                     "intent.send.guard." + name + "." + eventName,
                     `[elur/sdui] ${name}: guarda de "${eventName}" ` +

@@ -1,0 +1,8 @@
+{
+    "name": "Skiacanvas",
+    "applicationId": "com.elur.skiacanvas",
+    "bundleId": "com.elur.skiacanvas",
+    "scheme": "skiacanvas",
+    "versionName": "1.0.0",
+    "versionCode": 1
+}

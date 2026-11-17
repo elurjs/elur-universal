@@ -1,11 +1,16 @@
 package com.elur.universal
 
+import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.PagerSnapHelper
 import androidx.recyclerview.widget.RecyclerView
 import org.json.JSONArray
 import org.json.JSONObject
@@ -75,10 +80,23 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
     private val liveTrees = mutableSetOf<ElurRowYoga.RowTree>()
     /** Último {y,vh} reportado — dedup del layout listener (ver init). */
     private var lastReportedY = -1f
+    private var lastReportedX = -1f
     private var lastReportedVh = -1f
+    private var lastReportedVw = -1f
+    private var isHorizontal = false
+    private var isInverted = false
+    private var columnCount = 1
+    private var isPaging = false
+    private var snapHelper: PagerSnapHelper? = null
+    private var refreshSpinner: ProgressBar? = null
+    private var pullStartY = -1f
+    private var pullArmed = false
 
-    /** attach-event "scroll" del nodo lista → reporte {y,vh} en unidades lógicas. */
-    var onScrollReport: ((y: Float, vh: Float) -> Unit)? = null
+    /** attach-event "scroll" del nodo lista → reporte {y,x,vh,vw,ch,cw} en unidades lógicas. */
+    var onScrollReport: ((y: Float, x: Float, vh: Float, vw: Float, ch: Float, cw: Float) -> Unit)? = null
+
+    /** attach-event "refresh" del nodo lista → gesto pull-to-refresh en borde inicial. */
+    var onRefreshTrigger: (() -> Unit)? = null
 
     /**
      * ADR-0087 §scroll — reporte directo al contexto UI de worklets: el offset alimenta el signal
@@ -118,27 +136,133 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
                 object : RecyclerView.OnScrollListener() {
                     override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
                         val y = rv.computeVerticalScrollOffset() / d
-                        onScrollReport?.invoke(y, rv.height / d)
-                        uiScrollReport?.invoke(y)
+                        val x = rv.computeHorizontalScrollOffset() / d
+                        val vh = rv.height / d
+                        val vw = rv.width / d
+                        val ch = rv.computeVerticalScrollRange() / d
+                        val cw = rv.computeHorizontalScrollRange() / d
+                        onScrollReport?.invoke(y, x, vh, vw, ch, cw)
+                        uiScrollReport?.invoke(if (isHorizontal) x else y)
                     }
                 }
         )
-        // Primer reporte: vh>0 llega cuando el widget mide (mismo contrato
-        // que el scroll-view del path JS). onGlobalLayout corre por CADA
-        // relayout — un update-style/text de fila lo dispara sin scroll
-        // real; sin dedup cada relayout envía el mismo {y,vh} a JS
-        // (evento espurio + commit extra — medido ~1 por frame en
-        // feedstress con LIVE on, duplicando el commit rate).
         recycler.viewTreeObserver.addOnGlobalLayoutListener {
-            if (recycler.height > 0) {
+            if (recycler.height > 0 || recycler.width > 0) {
                 val y = recycler.computeVerticalScrollOffset() / d
+                val x = recycler.computeHorizontalScrollOffset() / d
                 val vh = recycler.height / d
-                if (y != lastReportedY || vh != lastReportedVh) {
+                val vw = recycler.width / d
+                if (y != lastReportedY || x != lastReportedX ||
+                        vh != lastReportedVh || vw != lastReportedVw) {
                     lastReportedY = y
+                    lastReportedX = x
                     lastReportedVh = vh
-                    onScrollReport?.invoke(y, vh)
+                    lastReportedVw = vw
+                    val ch = recycler.computeVerticalScrollRange() / d
+                    val cw = recycler.computeHorizontalScrollRange() / d
+                    onScrollReport?.invoke(y, x, vh, vw, ch, cw)
                 }
             }
+        }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (onRefreshTrigger != null && !isHorizontal) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (!recycler.canScrollVertically(-1)) {
+                        pullStartY = ev.y
+                        pullArmed = false
+                    } else {
+                        pullStartY = -1f
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (pullStartY >= 0f) {
+                        if (recycler.canScrollVertically(-1)) {
+                            pullStartY = -1f
+                            pullArmed = false
+                        } else {
+                            pullArmed = (ev.y - pullStartY) >= 56f * density
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (pullArmed) {
+                        pullArmed = false
+                        pullStartY = -1f
+                        onRefreshTrigger?.invoke()
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    pullStartY = -1f
+                    pullArmed = false
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    fun applyListConfig(horizontal: Boolean, inverted: Boolean, columns: Int, paging: Boolean) {
+        val cols = columns.coerceAtLeast(1)
+        val layoutChanged =
+                horizontal != isHorizontal || inverted != isInverted || cols != columnCount
+        isHorizontal = horizontal
+        isInverted = inverted
+        columnCount = cols
+        if (layoutChanged) {
+            val orientation = if (horizontal) RecyclerView.HORIZONTAL else RecyclerView.VERTICAL
+            recycler.layoutManager =
+                    if (cols > 1) {
+                        GridLayoutManager(context, cols, orientation, inverted)
+                    } else {
+                        LinearLayoutManager(context, orientation, inverted).apply {
+                            stackFromEnd = inverted
+                        }
+                    }
+            adapter.templateVersion++
+            adapter.notifyDataSetChanged()
+        }
+        if (paging != isPaging) {
+            isPaging = paging
+            if (paging) {
+                if (snapHelper == null) snapHelper = PagerSnapHelper()
+                snapHelper?.attachToRecyclerView(recycler)
+            } else {
+                snapHelper?.attachToRecyclerView(null)
+            }
+        }
+    }
+
+    fun setRefreshing(refreshing: Boolean) {
+        if (refreshing && refreshSpinner == null) {
+            val size = (28 * density).toInt()
+            val pb = ProgressBar(context).apply { isIndeterminate = true }
+            val lp = LayoutParams(size, size).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                topMargin = (8 * density).toInt()
+            }
+            addView(pb, lp)
+            refreshSpinner = pb
+        }
+        refreshSpinner?.visibility = if (refreshing) View.VISIBLE else View.GONE
+    }
+
+    fun scrollToLogicalX(x: Float) {
+        val lm = recycler.layoutManager as? LinearLayoutManager ?: return
+        if (isHorizontal && rowHeightLogical > 0f) {
+            val count = adapter.itemCount
+            if (count == 0) return
+            val pos =
+                    kotlin.math
+                            .floor((x / rowHeightLogical).toDouble())
+                            .toInt()
+                            .coerceIn(0, count - 1)
+            val offsetPx = -((x - pos * rowHeightLogical) * density).toInt()
+            lm.scrollToPositionWithOffset(pos, offsetPx)
+        } else {
+            val targetPx = (x * density).toInt()
+            recycler.scrollBy(targetPx - recycler.computeHorizontalScrollOffset(), 0)
         }
     }
 
@@ -361,6 +485,12 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
                                 rowTree = tree
                                 nodeKey = pid
                             }
+                    "switch" -> {
+                        val v = t.props["variant"]?.toString()
+                        val rowType =
+                                if (v == "checkbox" || v == "radio") "switch:$v" else "switch"
+                        host.createRowView(rowType, pid)
+                    }
                     else -> host.createRowView(t.type, pid)
                 }
         ElurRowYoga.node(tree, pid, parentKey, t.type)
@@ -713,26 +843,29 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             val root = inflateRow(t, keyRef, binds, guard, seq, tree, 0)
             (root as? YogaRowScope)?.apply {
                 isTreeRoot = true
-                fixedHeightPx = rowHeightPx
+                fixedHeightPx = if (!isHorizontal) rowHeightPx else 0
             }
-            // Altura contractual de la fila en el nodo raíz del árbol —
-            // los hijos miden contra ella (el LP del RecyclerView la
-            // repite en px para el itemView). Solo si el contrato virtual
-            // la fija: rowHeight=0 (lista no virtual) debe dejar la
-            // altura Undefined — un height:0 explícito colapsa a las
-            // hijas por alignItems:stretch y la fila queda vacía.
             if (rowHeightLogical > 0f) {
-                ElurRowYoga.style(tree, rowPseudoId(seq, t), "height", rowHeightLogical)
+                ElurRowYoga.style(
+                        tree,
+                        rowPseudoId(seq, t),
+                        if (isHorizontal) "width" else "height",
+                        rowHeightLogical,
+                )
             }
-            // U17: los ImageViews del holder se registran — si la lista
-            // muere (deleteNode del nodo lista), el renderer purga sus
-            // waiters de imagen por identidad de vista.
             collectImageViews(root)
             root.layoutParams =
-                    RecyclerView.LayoutParams(
-                            LayoutParams.MATCH_PARENT,
-                            if (rowHeightPx > 0) rowHeightPx else LayoutParams.WRAP_CONTENT
-                    )
+                    if (isHorizontal) {
+                        RecyclerView.LayoutParams(
+                                if (rowHeightPx > 0) rowHeightPx else LayoutParams.WRAP_CONTENT,
+                                LayoutParams.MATCH_PARENT,
+                        )
+                    } else {
+                        RecyclerView.LayoutParams(
+                                LayoutParams.MATCH_PARENT,
+                                if (rowHeightPx > 0) rowHeightPx else LayoutParams.WRAP_CONTENT,
+                        )
+                    }
             return RowVH(root, keyRef, binds, guard)
         }
 

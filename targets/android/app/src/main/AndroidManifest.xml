@@ -60,7 +60,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="mareas" android:host="app" />
+                <data android:scheme="natprobe" android:host="app" />
             </intent-filter>
             <!-- App Links verificados (https): requieren dominio real +
                  assetlinks.json en el host — añadir <data android:scheme=

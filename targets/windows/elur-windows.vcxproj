@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UNVERIFIED (ADR-0220): primer compilado en la VM Windows 11 ajustará
+     props/imports. Modelo: WindowsAppSDK-Samples cpp-winui-unpackaged. -->
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{B7D9A2E1-4C3F-4E8A-9D6B-1F2A3C4E5D6F}</ProjectGuid>
+    <RootNamespace>elur_windows</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0.22621.0</WindowsTargetPlatformVersion>
+    <WindowsTargetPlatformMinVersion>10.0.17763.0</WindowsTargetPlatformMinVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <ImportGroup Label="ExtensionSettings">
+    <Import Project="packages\Microsoft.Windows.CppWinRT.2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.props"
+            Condition="Exists('packages\Microsoft.Windows.CppWinRT.2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.props')" />
+    <Import Project="packages\Microsoft.WindowsAppSDK.1.6.250402001\build\Microsoft.WindowsAppSDK.Common.props"
+            Condition="Exists('packages\Microsoft.WindowsAppSDK.1.6.250402001\build\Microsoft.WindowsAppSDK.Common.props')" />
+    <Import Project="packages\Microsoft.WindowsAppSDK.1.6.250402001\build\Microsoft.WinUI.props"
+            Condition="Exists('packages\Microsoft.WindowsAppSDK.1.6.250402001\build\Microsoft.WinUI.props')" />
+    <Import Project="packages\Microsoft.WindowsAppSDK.1.6.250402001\build\native\WindowsAppSDK-Nuget-Native.WinRt.props"
+            Condition="Exists('packages\Microsoft.WindowsAppSDK.1.6.250402001\build\native\WindowsAppSDK-Nuget-Native.WinRt.props')" />
+  </ImportGroup>
+  <PropertyGroup>
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <!-- Unpackaged + WinAppSDK embebido: xcopy-deployable -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <WindowsAppSdkUndockedRegFreeWinRTInitialize>true</WindowsAppSdkUndockedRegFreeWinRTInitialize>
+    <!-- C++ no-UAP: expone el winmd de WebView2 a cppwinrt (IWebView2
+         referenciado desde Microsoft.UI.Xaml.winmd) -->
+    <WebView2UseWinRT>true</WebView2UseWinRT>
+    <!-- MRT tooling es flujo .NET; C++ toma MRM.dll del MsixContent -->
+    <EnableCoreMrtTooling>false</EnableCoreMrtTooling>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <SDLCheck>true</SDLCheck>
+      <ConformanceMode>true</ConformanceMode>
+      <Optimization>MaxSpeed</Optimization>
+      <AdditionalIncludeDirectories>
+        $(ProjectDir)..\..\native;%(AdditionalIncludeDirectories)
+      </AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>qjs.lib;qjs-libc.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>C:\elur\src\quickjs-ng\build\Release;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <AppxManifest Include="Package.appxmanifest" />
+    <ClCompile Include="src\main.cpp" />
+    <!-- TODO(ADR-0220): src\elur_win_applicator.cpp,
+         src\elur_http_module_win.cpp, src\elur_crypto_module_win.cpp,
+         native\css\*.cpp, native\layout\*.cpp -->
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+    <Import Project="packages\Microsoft.Windows.CppWinRT.2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.targets"
+            Condition="Exists('packages\Microsoft.Windows.CppWinRT.2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.targets')" />
+    <Import Project="packages\Microsoft.WindowsAppSDK.1.6.250402001\build\native\Microsoft.WindowsAppSDK.targets"
+            Condition="Exists('packages\Microsoft.WindowsAppSDK.1.6.250402001\build\native\Microsoft.WindowsAppSDK.targets')" />
+    <Import Project="packages\Microsoft.Web.WebView2.1.0.4314.35\build\native\Microsoft.Web.WebView2.targets"
+            Condition="Exists('packages\Microsoft.Web.WebView2.1.0.4314.35\build\native\Microsoft.Web.WebView2.targets')" />
+  </ImportGroup>
+</Project>

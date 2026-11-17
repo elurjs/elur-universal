@@ -69,6 +69,14 @@ describe("ADR-0134 — persisted()", () => {
         await vi.waitFor(() => expect(again.value).toEqual(["a", "b"]));
     });
 
+    it("ready/hydrated resuelven tras la primera hidratación", async () => {
+        await negotiateWebModules({ required: [kvModuleDef] });
+        const s = persisted(signal(7), "test.ready");
+        expect(s.hydrated.value).toBe(false);
+        await s.ready;
+        expect(s.hydrated.value).toBe(true);
+    });
+
     it("valor corrupto en store: conserva el default y lo sobrescribe", async () => {
         await negotiateWebModules({ required: [kvModuleDef] });
         const entry = await whenModule(KV_MODULE);

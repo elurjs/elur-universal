@@ -44,6 +44,27 @@ class ElurRenderer(
     private val views = java.util.concurrent.ConcurrentHashMap<Int, View>()
     private val handlers = mutableMapOf<Int, String>()
     /**
+     * ADR-0204 — canales `load`/`error` de imagen. La entrega es async
+     * (ElurImageService): el attach guarda el canal y el renderer lo
+     * despacha cuando el bitmap/null llega. `imageFallback` es
+     * `fallbackSrc`; `imageUsingFallback` evita bucles y distingue el
+     * error definitivo (fallback también falló) del primario.
+     */
+    private val imageEvents = mutableMapOf<Int, MutableMap<String, InputChannel>>()
+    private val imageFallback = mutableMapOf<Int, String>()
+    private val imageUsingFallback = mutableSetOf<Int>()
+    private data class ScrollListCfg(
+            var horizontal: Boolean = false,
+            var inverted: Boolean = false,
+            var paging: Boolean = false,
+            var columns: Int = 1,
+            var refreshing: Boolean = false,
+            var scrollLeft: Float? = null,
+    )
+    private val scrollListConfigs = mutableMapOf<Int, ScrollListCfg>()
+    private val refreshChannels = mutableMapOf<Int, InputChannel>()
+    private val changeChannels = mutableMapOf<Int, InputChannel>()
+    /**
      * Nodos que son platform-view — sus attach-event caen en pvHandlers ("$id:$event" → handler +
      * continuous), no en el when estándar.
      */
@@ -133,7 +154,7 @@ class ElurRenderer(
                         android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
                     },
                     log = { msg, err -> Log.e("ElurImageService", msg, err) },
-                    onDelivered = { id, _ ->
+                    onDelivered = { id, view, bmp ->
                         // El bitmap llega async — cambia la medida intrínseca de la
                         // hoja. Pseudo-ids negativos (filas nativas) no existen en
                         // Yoga — un remeasure sería un post+JNI a nodo inexistente.
@@ -141,6 +162,8 @@ class ElurRenderer(
                             ElurMetrics.recordRemeasure(1)
                             requestRemeasure(intArrayOf(id))
                         }
+                        // ADR-0204 — fallback + eventos load/error.
+                        imageSettled(id, view, bmp)
                     },
             )
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -419,6 +442,7 @@ class ElurRenderer(
     private val shellDepth = HashMap<String, Int>()
     private val shellStacks = HashMap<String, List<String>>()
     override var onNavDepthChanged: ((Int) -> Unit)? = null
+    override var onBackInterceptChanged: ((Boolean) -> Unit)? = null
     /** ADR-0191 §arranque — primera tanda de ops con contenido (TTFD). */
     override var onFirstApply: (() -> Unit)? = null
     private var firstApplySeen = false
@@ -452,6 +476,9 @@ class ElurRenderer(
      * re-medida marca dirty al PADRE (eso ya lo redirige C++ en yogaMarkLeafDirty).
      */
     private val absorbedByButton = mutableMapOf<Int, Int>()
+    /** ADR-0201 — KeyListener original de un EditText readOnly (restore). */
+    private val readOnlyKeyListeners =
+            mutableMapOf<Int, android.text.method.KeyListener?>()
 
     /**
      * R4.7 — hojas con rect degenerado pendientes de re-medida. Una hoja medida a 0 queda en 0px de
@@ -501,11 +528,34 @@ class ElurRenderer(
         // R4.7: re-aplicar los sp declarados ANTES de la re-medida —
         // view.textSize guarda px resueltos con la fontScale vieja.
         ElurFontScale.reapplyAll(container)
+        emitReducedMotion()
         if (measuredIds.isNotEmpty()) {
             ElurMetrics.recordRemeasure(measuredIds.size)
             requestRemeasure(measuredIds.toIntArray())
         }
         container.requestLayout()
+    }
+
+    override fun measureNodeInWindow(id: Int): FloatArray? {
+        val target = absorbedByButton[id]?.let { views[it] } ?: views[id] ?: return null
+        val d = container.resources.displayMetrics.density.coerceAtLeast(0.001f)
+        val vLoc = IntArray(2)
+        val cLoc = IntArray(2)
+        target.getLocationInWindow(vLoc)
+        container.getLocationInWindow(cLoc)
+        return floatArrayOf(
+                (vLoc[0] - cLoc[0]) / d,
+                (vLoc[1] - cLoc[1]) / d,
+                target.width / d,
+                target.height / d,
+        )
+    }
+
+    private fun emitReducedMotion() {
+        val reduced =
+                android.os.Build.VERSION.SDK_INT >= 26 &&
+                        !android.animation.ValueAnimator.areAnimatorsEnabled()
+        bridge.callHandlerWithString("__elur_reduced_motion", if (reduced) "1" else "0")
     }
 
     /**
@@ -726,12 +776,24 @@ class ElurRenderer(
             val w = container.width
             val h = container.height
             if (w > 0 && h > 0) {
+                val density = container.resources.displayMetrics.density
+                val fontScale = container.resources.configuration.fontScale
                 bridge.setViewport(
                         w.toFloat(),
                         h.toFloat(),
-                        container.resources.displayMetrics.density,
+                        density,
                         container.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
                 )
+                // ADR-0197: la señal JS `viewport` usa unidades lógicas.
+                bridge.callHandlerWithString(
+                        "__elur_viewport",
+                        org.json.JSONObject()
+                                .put("width", w.toDouble() / density)
+                                .put("height", h.toDouble() / density)
+                                .put("fontScale", fontScale.toDouble())
+                                .toString()
+                )
+                emitReducedMotion()
             }
         }
         container.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> reportViewport() }
@@ -748,6 +810,18 @@ class ElurRenderer(
             val bottom =
                     if (ime.bottom > 0) ime.bottom else if (shellBottomInset == 0) sys.bottom else 0
             v.setPadding(0, sys.top, 0, bottom)
+            // ADR-0197: insets lógicos para safeArea/keyboardAvoiding.
+            val density = v.resources.displayMetrics.density
+            bridge.callHandlerWithString(
+                    "__elur_insets",
+                    org.json.JSONObject()
+                            .put("top", sys.top.toDouble() / density)
+                            .put("right", sys.right.toDouble() / density)
+                            .put("bottom", sys.bottom.toDouble() / density)
+                            .put("left", sys.left.toDouble() / density)
+                            .put("imeBottom", ime.bottom.toDouble() / density)
+                            .toString()
+            )
             insets
         }
     }
@@ -913,7 +987,9 @@ class ElurRenderer(
                     // la tipografía (R4.5).
                     "${(view as? TextView)?.lineSpacingExtra}|" +
                     "${(view as? TextView)?.lineSpacingMultiplier}|" +
-                    "${(view as? TextView)?.includeFontPadding}"
+                    "${(view as? TextView)?.includeFontPadding}|" +
+                    "${(view as? TextView)?.maxLines}|" +
+                    "${(view as? TextView)?.ellipsize}"
 
     private fun spec(v: Float, m: Int): Int =
             when (m) {
@@ -1175,7 +1251,11 @@ class ElurRenderer(
         // actual — misma matemática que el TextView (ADR-0140 hace que
         // el line-height CSS cuadre en inputs también). Si la plataforma
         // falla (Editable raro, IME en curso) cae al path de latch.
-        if (view is TextView) {
+        // CompoundButton (switch/checkbox/radio) también es TextView pero
+        // su tamaño intrínseco viene del drawable, no del texto — con
+        // label vacío el path off-UI devolvería 0×0 y la hoja quedaría
+        // invisible. Mide por el path real (latch a main).
+        if (view is TextView && view !is android.widget.CompoundButton) {
             tryMeasureTextOffUi(view, id, cacheKey, w, wMode, h, hMode)?.let {
                 return it
             }
@@ -1785,7 +1865,19 @@ class ElurRenderer(
             }
             val v = views[l.id]
             // display:none da rect 0 legítimo — no es una medida perdida.
-            if (v is TextView && v.text.isNotEmpty() && v.visibility == View.VISIBLE) {
+            // CompoundButton/SeekBar tienen tamaño intrínseco sin texto
+            // (el thumb del switch, la barra del slider); sin ellos en
+            // la lista un control medido a 0 antes de existir su View
+            // jamás se re-mide.
+            val hasIntrinsic = when {
+                v is android.widget.CompoundButton ||
+                    v is android.widget.SeekBar ||
+                    v is android.widget.ProgressBar ||
+                    v is ElurEditText -> true
+                v is TextView -> v.text.isNotEmpty()
+                else -> false
+            }
+            if (hasIntrinsic && v?.visibility == View.VISIBLE) {
                 pendingZero.putIfAbsent(l.id, 0)
             }
         }
@@ -2405,7 +2497,9 @@ class ElurRenderer(
                                 // no queremos re-disparar onInput
                                 tag = "elur-text-input"
                             }
-                    "switch" -> android.widget.Switch(container.context)
+                    "switch" -> androidx.appcompat.widget.SwitchCompat(container.context)
+                    "switch:checkbox" -> android.widget.CheckBox(container.context)
+                    "switch:radio" -> android.widget.RadioButton(container.context)
                     "slider" -> android.widget.SeekBar(container.context)
                     "image" -> android.widget.ImageView(container.context)
                     "list" ->
@@ -2431,25 +2525,24 @@ class ElurRenderer(
                                 // completo de una vez; -1/ausente = sin fling.
                                 fun reportScroll() {
                                     val h = scrollHandlers[id] ?: return
-                                    // U08 — un solo dueño del feed: con una
-                                    // lista nativa dentro el scroll propio
-                                    // es 0 estructural; reportarlo pisaría
-                                    // el y real del RecyclerView.
                                     val c = if (childCount > 0) getChildAt(0) else null
                                     if (c?.tag === ElurScrollView.NATIVE_LIST_CHILD) return
                                     val ty = flingTargetY
-                                    // CESM: [y, vh, ty] — ty solo viaja en
-                                    // ticks de fling (sentinela -1 fuera).
+                                    val yL = (scrollY / density).toDouble()
+                                    val xL = (scrollX / density).toDouble()
+                                    val vhL = (height / density).toDouble()
+                                    val vwL = (width / density).toDouble()
+                                    val chL = (contentHeightPx() / density).toDouble()
+                                    val cwL = (contentWidthPx() / density).toDouble()
                                     if (ty >= 0) {
                                         callEventHandlerSlots(
                                                 h,
                                                 "scroll",
                                                 "user",
-                                                arrayOf("y", "vh", "ty"),
+                                                arrayOf("y", "x", "vh", "vw", "ch", "cw", "ty"),
                                                 doubleArrayOf(
-                                                        (scrollY / density).toDouble(),
-                                                        (height / density).toDouble(),
-                                                        (ty / density).toDouble()
+                                                        yL, xL, vhL, vwL, chL, cwL,
+                                                        (ty / density).toDouble(),
                                                 ),
                                                 "{\"node\":$id}",
                                                 "scroll:$id"
@@ -2459,11 +2552,8 @@ class ElurRenderer(
                                                 h,
                                                 "scroll",
                                                 "user",
-                                                arrayOf("y", "vh"),
-                                                doubleArrayOf(
-                                                        (scrollY / density).toDouble(),
-                                                        (height / density).toDouble()
-                                                ),
+                                                arrayOf("y", "x", "vh", "vw", "ch", "cw"),
+                                                doubleArrayOf(yL, xL, vhL, vwL, chL, cwL),
                                                 "{\"node\":$id}",
                                                 "scroll:$id"
                                         )
@@ -2984,13 +3074,27 @@ class ElurRenderer(
                             value.toString().toFloatOrNull()?.toInt() ?: return
                 }
                 "checked" ->
-                        (view as? android.widget.Switch)?.isChecked = value.toString() == "true"
+                        (view as? android.widget.CompoundButton)?.isChecked = value.toString() == "true"
                 "min" ->
                         (view as? android.widget.SeekBar)?.min = value.toString().toIntOrNull() ?: 0
                 "max" ->
                         (view as? android.widget.SeekBar)?.max =
                                 value.toString().toIntOrNull() ?: 100
-                "src" -> loadImage(id, view as? android.widget.ImageView, value.toString())
+                "src" -> {
+                    // ADR-0204: un src nuevo re-arma el fallback.
+                    imageUsingFallback.remove(id)
+                    loadImage(id, view as? android.widget.ImageView, value.toString())
+                }
+                "fallbackSrc" -> {
+                    val fb =
+                            if (value === org.json.JSONObject.NULL) ""
+                            else value.toString()
+                    if (fb.isEmpty()) imageFallback.remove(id)
+                    else imageFallback[id] = fb
+                    // El fallback se re-arma con cada actualización; si la
+                    // imagen ya falló, el próximo src/rebind lo usa.
+                    imageUsingFallback.remove(id)
+                }
                 "url" -> (view as? android.webkit.WebView)?.loadUrl(value.toString())
                 "draw" ->
                         (view as? ElurCanvasView)?.let {
@@ -3021,6 +3125,63 @@ class ElurRenderer(
                             val d = sv.context.resources.displayMetrics.density
                             sv.post { sv.scrollTo(sv.scrollX, (yLogical * d).toInt()) }
                         }
+                    }
+                }
+                "scrollLeft" -> {
+                    val xLogical =
+                            ((value as? Number)?.toDouble()
+                                    ?: value.toString().toDoubleOrNull() ?: 0.0).toFloat()
+                    scrollListConfigs.getOrPut(id) { ScrollListCfg() }.scrollLeft = xLogical
+                    val lv = nativeLists[id]
+                    if (lv != null) {
+                        lv.scrollToLogicalX(xLogical)
+                    } else {
+                        val d = view.context.resources.displayMetrics.density
+                        when (view) {
+                            is android.widget.HorizontalScrollView ->
+                                    view.post { view.scrollTo((xLogical * d).toInt(), view.scrollY) }
+                            is android.widget.ScrollView ->
+                                    view.post { view.scrollTo((xLogical * d).toInt(), view.scrollY) }
+                        }
+                    }
+                }
+                "horizontal", "inverted", "paging", "columns", "refreshing" -> {
+                    val cfg = scrollListConfigs.getOrPut(id) { ScrollListCfg() }
+                    val boolVal = value == true || value.toString() == "true"
+                    when (key) {
+                        "horizontal" -> cfg.horizontal = boolVal
+                        "inverted" -> cfg.inverted = boolVal
+                        "paging" -> cfg.paging = boolVal
+                        "columns" -> cfg.columns = (value.toString().toIntOrNull() ?: 1).coerceAtLeast(1)
+                        "refreshing" -> cfg.refreshing = boolVal
+                    }
+                    if (key == "horizontal" && id > 0) {
+                        swapScrollOrientationIfNeeded(id, view, cfg.horizontal)
+                    }
+                    val curView = if (id > 0) views[id] ?: view else view
+                    when (curView) {
+                        is ElurScrollView -> {
+                            curView.pagingEnabled = cfg.paging
+                            curView.invertedEnabled = cfg.inverted
+                            curView.isRefreshing = cfg.refreshing
+                            if (cfg.refreshing) curView.post { curView.ensureRefreshSpinner() }
+                        }
+                        is ElurHorizontalScrollView -> {
+                            curView.pagingEnabled = cfg.paging
+                            curView.invertedEnabled = cfg.inverted
+                        }
+                    }
+                    nativeLists[id]?.let { lv ->
+                        lv.applyListConfig(cfg.horizontal, cfg.inverted, cfg.columns, cfg.paging)
+                        lv.setRefreshing(cfg.refreshing)
+                    }
+                }
+                "endReachedThreshold" -> {
+                    // Consumido por el reconciler (auto-wire sobre `scroll`).
+                }
+                "variant" -> {
+                    if (view is android.widget.CompoundButton && id > 0) {
+                        swapSwitchVariantIfNeeded(id, view, value.toString())
                     }
                 }
                 // ADR-0150: `sticky` — pin al borde top del scroll-view
@@ -3133,6 +3294,85 @@ class ElurRenderer(
                                 )
                             }
                         }
+                // ADR-0201 — props de texto/input portables (fase 1).
+                "maxLines" -> (view as? TextView)?.let { tv ->
+                    val n = value.toString().toIntOrNull() ?: -1
+                    tv.maxLines = if (n > 0) n else Int.MAX_VALUE
+                }
+                "textOverflow" -> (view as? TextView)?.let { tv ->
+                    tv.ellipsize = when (value.toString()) {
+                        "ellipsis" -> android.text.TextUtils.TruncateAt.END
+                        "middle" -> android.text.TextUtils.TruncateAt.MIDDLE
+                        "start" -> android.text.TextUtils.TruncateAt.START
+                        else -> null   // "clip" / null
+                    }
+                }
+                "selectable" -> (view as? TextView)?.let { tv ->
+                    if (tv !is EditText) {
+                        tv.setTextIsSelectable(
+                                value == true || value.toString() == "true")
+                    }
+                }
+                "multiline" -> (view as? EditText)?.let { et ->
+                    val on = value == true || value.toString() == "true"
+                    if (on) {
+                        et.setSingleLine(false)
+                        et.inputType = et.inputType or
+                                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                        et.gravity = android.view.Gravity.TOP or
+                                android.view.Gravity.START
+                        et.setHorizontallyScrolling(false)
+                    } else {
+                        et.setSingleLine(true)
+                        et.inputType = et.inputType and
+                                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE.inv()
+                    }
+                }
+                "rows" -> (view as? EditText)?.let { et ->
+                    val n = value.toString().toIntOrNull() ?: 1
+                    et.setMinLines(if (n > 0) n else 1)
+                }
+                "readOnly" -> (view as? EditText)?.let { et ->
+                    val ro = value == true || value.toString() == "true"
+                    if (ro) {
+                        if (!readOnlyKeyListeners.containsKey(id)) {
+                            readOnlyKeyListeners[id] = et.keyListener
+                        }
+                        et.keyListener = null
+                        et.isCursorVisible = false
+                    } else {
+                        if (readOnlyKeyListeners.containsKey(id)) {
+                            et.keyListener = readOnlyKeyListeners.remove(id)
+                        }
+                        et.isCursorVisible = true
+                    }
+                }
+                "autoCapitalize" -> (view as? EditText)?.let { et ->
+                    val clear = (android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+                            android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS or
+                            android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS).inv()
+                    var t = et.inputType and clear
+                    t = t or when (value.toString()) {
+                        "sentences" ->
+                            android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                        "words" ->
+                            android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS
+                        "characters" ->
+                            android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                        else -> 0
+                    }
+                    et.inputType = t
+                }
+                "spellcheck" -> (view as? EditText)?.let { et ->
+                    val noSuggest =
+                            android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    et.inputType = if (value == false ||
+                            value.toString() == "false") {
+                        et.inputType or noSuggest
+                    } else {
+                        et.inputType and noSuggest.inv()
+                    }
+                }
                 "label" -> {
                     // §1.4 accesibilidad → contentDescription (TalkBack)
                     view.contentDescription = value.toString()
@@ -3415,6 +3655,11 @@ class ElurRenderer(
                     }
                 }
                 "borderRadius",
+                "borderTopLeftRadius",
+                "borderTopRightRadius",
+                "borderBottomRightRadius",
+                "borderBottomLeftRadius",
+                "backgroundGradient",
                 "borderWidth",
                 "borderColor",
                 // ADR-0131: bordes por lado (Yoga ya reservó el espacio).
@@ -3496,6 +3741,8 @@ class ElurRenderer(
                                 "cover" -> android.widget.ImageView.ScaleType.CENTER_CROP
                                 "contain" -> android.widget.ImageView.ScaleType.FIT_CENTER
                                 "fill" -> android.widget.ImageView.ScaleType.FIT_XY
+                                "scale-down" -> android.widget.ImageView.ScaleType.CENTER_INSIDE
+                                "none" -> android.widget.ImageView.ScaleType.CENTER
                                 else -> android.widget.ImageView.ScaleType.FIT_CENTER
                             }
                 }
@@ -3809,6 +4056,87 @@ class ElurRenderer(
         return (style["borderWidth"] as? Number)?.toFloat() ?: 0f
     }
 
+    private fun parseLinearGradientSpec(raw: Any?): LinearGradientSpec? {
+        val s = raw?.toString()?.trim() ?: return null
+        if (!s.startsWith("linear-gradient(", ignoreCase = true) || !s.endsWith(")")) return null
+        val inner = s.substring(s.indexOf('(') + 1, s.length - 1).trim()
+        val parts = ArrayList<String>()
+        var depth = 0
+        var start = 0
+        for (i in inner.indices) {
+            when (inner[i]) {
+                '(' -> depth++
+                ')' -> if (depth > 0) depth--
+                ',' -> if (depth == 0) {
+                    parts.add(inner.substring(start, i).trim())
+                    start = i + 1
+                }
+            }
+        }
+        parts.add(inner.substring(start).trim())
+        if (parts.isEmpty()) return null
+        var angleDeg = 180f
+        var idx = 0
+        val first = parts[0].lowercase()
+        when {
+            first.endsWith("deg") -> {
+                angleDeg = first.removeSuffix("deg").trim().toFloatOrNull() ?: 180f
+                idx = 1
+            }
+            first.startsWith("to ") -> {
+                val dir = first.removePrefix("to ").trim()
+                angleDeg = when (dir) {
+                    "top" -> 0f
+                    "right" -> 90f
+                    "bottom" -> 180f
+                    "left" -> 270f
+                    "top right", "right top" -> 45f
+                    "bottom right", "right bottom" -> 135f
+                    "bottom left", "left bottom" -> 225f
+                    "top left", "left top" -> 315f
+                    else -> 180f
+                }
+                idx = 1
+            }
+        }
+        val stopTokens = parts.subList(idx, parts.size)
+        if (stopTokens.size < 2) return null
+        val colors = IntArray(stopTokens.size)
+        val positions = FloatArray(stopTokens.size)
+        var anyExplicitPos = false
+        for (i in stopTokens.indices) {
+            val tok = stopTokens[i]
+            // Separar el último espacio fuera de paréntesis si termina en '%'.
+            var splitAt = -1
+            var pDepth = 0
+            for (j in tok.indices.reversed()) {
+                when (tok[j]) {
+                    ')' -> pDepth++
+                    '(' -> if (pDepth > 0) pDepth--
+                    ' ', '\t' -> if (pDepth == 0) {
+                        splitAt = j
+                        break
+                    }
+                }
+            }
+            if (splitAt > 0 && tok.substring(splitAt + 1).trim().endsWith("%")) {
+                val colorStr = tok.substring(0, splitAt).trim()
+                val pct = tok.substring(splitAt + 1).trim().removeSuffix("%").toFloatOrNull()
+                colors[i] = parseElurColor(colorStr, 0)
+                if (pct != null) {
+                    positions[i] = (pct / 100f).coerceIn(0f, 1f)
+                    anyExplicitPos = true
+                } else {
+                    positions[i] = i.toFloat() / (stopTokens.size - 1)
+                }
+            } else {
+                colors[i] = parseElurColor(tok, 0)
+                positions[i] = i.toFloat() / (stopTokens.size - 1)
+            }
+        }
+        return LinearGradientSpec(angleDeg, colors, if (anyExplicitPos) positions else null)
+    }
+
     private fun boxDrawable(style: Map<String, Any>, density: Float, view: View): ElurBoxDrawable {
         val rtl = view.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
         val inlineStart = (style["borderInlineStartWidth"] as? Number)?.toFloat()
@@ -3820,9 +4148,24 @@ class ElurRenderer(
                 (style["borderRightWidth"] as? Number)?.toFloat()
                         ?: if (rtl) inlineStart else inlineEnd
         val bColor = parseElurColor(style["borderColor"], 0)
+        val baseRad = ((style["borderRadius"] as? Number)?.toFloat() ?: 0f) * density
+        val tl = (style["borderTopLeftRadius"] as? Number)?.let { it.toFloat() * density }
+        val tr = (style["borderTopRightRadius"] as? Number)?.let { it.toFloat() * density }
+        val br = (style["borderBottomRightRadius"] as? Number)?.let { it.toFloat() * density }
+        val bl = (style["borderBottomLeftRadius"] as? Number)?.let { it.toFloat() * density }
+        val radii =
+                if (tl != null || tr != null || br != null || bl != null) {
+                    val rtlPx = tl ?: baseRad
+                    val rtrPx = tr ?: baseRad
+                    val rbrPx = br ?: baseRad
+                    val rblPx = bl ?: baseRad
+                    floatArrayOf(rtlPx, rtlPx, rtrPx, rtrPx, rbrPx, rbrPx, rblPx, rblPx)
+                } else null
         return ElurBoxDrawable(
                 fill = parseElurColor(style["backgroundColor"], 0),
-                radiusPx = ((style["borderRadius"] as? Number)?.toFloat() ?: 0f) * density,
+                radiusPx = baseRad,
+                cornerRadii = radii,
+                gradient = parseLinearGradientSpec(style["backgroundGradient"]),
                 borderW =
                         floatArrayOf(
                                 borderSideWidth(style, "Top") * density,
@@ -3990,12 +4333,19 @@ class ElurRenderer(
         // para mantener el árbol de Views en sync con Yoga.
         (child.parent as? ViewGroup)?.removeView(child)
 
-        // ScrollView special case: add child with LayoutParams height
+        // ScrollView / HorizontalScrollView special case
         if (group is android.widget.ScrollView) {
             val lp =
                     android.widget.FrameLayout.LayoutParams(
                             android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                             60000
+                    )
+            group.addView(child, lp)
+        } else if (group is android.widget.HorizontalScrollView) {
+            val lp =
+                    android.widget.FrameLayout.LayoutParams(
+                            60000,
+                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT
                     )
             group.addView(child, lp)
         } else {
@@ -4023,6 +4373,61 @@ class ElurRenderer(
         if (view == null) return
         view.tag = src
         imageService.load(id, view, src, maxOf(view.width, view.height))
+    }
+
+    /**
+     * ADR-0204 — resultado final de una carga de imagen. Un fallo con
+     * `fallbackSrc` reintenta una vez con el fallback; el evento `error`
+     * solo sale cuando no hay fallback o el fallback también falló.
+     * `load` lleva las dimensiones del bitmap y `fallback=true` cuando el
+     * recurso mostrado es el alternativo.
+     */
+    private fun imageSettled(
+            id: Int,
+            view: android.widget.ImageView,
+            bmp: android.graphics.Bitmap?
+    ) {
+        if (bmp != null) {
+            val isFallback = imageUsingFallback.contains(id)
+            val data =
+                    "{\"width\":${bmp.width},\"height\":${bmp.height}" +
+                            (if (isFallback) ",\"fallback\":true" else "") +
+                            "}"
+            imageUsingFallback.remove(id)
+            dispatchImageEvent(id, "load", data)
+            return
+        }
+        val fallback = imageFallback[id]
+        if (!fallback.isNullOrEmpty() && !imageUsingFallback.contains(id) &&
+                view.tag != fallback) {
+            imageUsingFallback.add(id)
+            view.tag = fallback
+            imageService.load(id, view, fallback, maxOf(view.width, view.height))
+            return
+        }
+        val wasFallback = imageUsingFallback.contains(id)
+        imageUsingFallback.remove(id)
+        dispatchImageEvent(
+                id,
+                "error",
+                "{\"message\":\"image load failed\"" +
+                        (if (wasFallback) ",\"fallback\":true" else "") +
+                        "}"
+        )
+    }
+
+    private fun dispatchImageEvent(id: Int, event: String, dataJson: String) {
+        val channel = imageEvents[id]?.get(event) ?: return
+        callEventHandler(
+                channel.handler,
+                event,
+                "program",
+                dataJson,
+                channel.continuous,
+                channel.payload,
+                "image:$id"
+        )
+        scheduleFrameCallback()
     }
 
     /**
@@ -4266,19 +4671,10 @@ class ElurRenderer(
                 ensureInputWatcher(id, et)
             }
             "change" -> {
-                val sw = views[id] as? android.widget.Switch ?: return
-                sw.setOnCheckedChangeListener { _, isChecked ->
-                    callEventHandler(
-                            handler,
-                            "change",
-                            "user",
-                            "{\"checked\":$isChecked}",
-                            continuous,
-                            payload,
-                            "node:$id"
-                    )
-                    scheduleFrameCallback()
-                }
+                val ch = InputChannel(handler, continuous, payload)
+                changeChannels[id] = ch
+                val sw = views[id] as? android.widget.CompoundButton ?: return
+                wireCompoundChange(id, sw, ch)
             }
             "select" -> {
                 // ADR-0021/0047: selección de texto → data {start,end}
@@ -4374,19 +4770,52 @@ class ElurRenderer(
                     wireListScroll(id, lv)
                     return
                 }
-                val sv = views[id] as? android.widget.ScrollView
-                if (sv != null && sv.height > 0) {
+                val sv = views[id]
+                if (sv is ElurScrollView && sv.height > 0) {
                     val d = sv.context.resources.displayMetrics.density
                     callEventHandlerSlots(
                             handler,
                             "scroll",
                             "user",
-                            arrayOf("y", "vh"),
-                            doubleArrayOf((sv.scrollY / d).toDouble(), (sv.height / d).toDouble()),
+                            arrayOf("y", "x", "vh", "vw", "ch", "cw"),
+                            doubleArrayOf(
+                                    (sv.scrollY / d).toDouble(),
+                                    (sv.scrollX / d).toDouble(),
+                                    (sv.height / d).toDouble(),
+                                    (sv.width / d).toDouble(),
+                                    (sv.contentHeightPx() / d).toDouble(),
+                                    (sv.contentWidthPx() / d).toDouble(),
+                            ),
+                            "{\"node\":$id}",
+                            "scroll:$id"
+                    )
+                } else if (sv is ElurHorizontalScrollView && sv.width > 0) {
+                    val d = sv.context.resources.displayMetrics.density
+                    callEventHandlerSlots(
+                            handler,
+                            "scroll",
+                            "user",
+                            arrayOf("y", "x", "vh", "vw", "ch", "cw"),
+                            doubleArrayOf(
+                                    (sv.scrollY / d).toDouble(),
+                                    (sv.scrollX / d).toDouble(),
+                                    (sv.height / d).toDouble(),
+                                    (sv.width / d).toDouble(),
+                                    (sv.contentHeightPx() / d).toDouble(),
+                                    (sv.contentWidthPx() / d).toDouble(),
+                            ),
                             "{\"node\":$id}",
                             "scroll:$id"
                     )
                 }
+            }
+            "refresh" -> {
+                val ch = InputChannel(handler, continuous, payload)
+                refreshChannels[id] = ch
+                wireRefreshTarget(id)
+            }
+            "endReached" -> {
+                // Sintetizado por el reconciler sobre `scroll`.
             }
             "longPress", "pan", "hover", "pointer", "contextMenu", "contextmenu" -> {
                 val view = views[id] ?: return
@@ -4471,6 +4900,12 @@ class ElurRenderer(
                 hotkeys.removeAll { it.id == id }
                 hotkeys.add(Hotkey(id, combo, InputChannel(handler, continuous, payload)))
             }
+            "load", "error" -> {
+                // ADR-0204: la entrega es async — el canal se guarda y
+                // imageSettled lo despacha al llegar el bitmap/null.
+                imageEvents.getOrPut(id) { mutableMapOf() }[event] =
+                        InputChannel(handler, continuous, payload)
+            }
             else -> {
                 // ADR-0080 §13: evento de platform-view — el attach va
                 // a pvHandlers y el emit del factory lo despacha con la
@@ -4505,7 +4940,7 @@ class ElurRenderer(
         compositionChannels.remove(id)
         pendingProgramValues.remove(id)
         (view as? android.widget.SeekBar)?.setOnSeekBarChangeListener(null)
-        (view as? android.widget.Switch)?.setOnCheckedChangeListener(null)
+        (view as? android.widget.CompoundButton)?.setOnCheckedChangeListener(null)
         (view as? ElurEditText)?.onSelect = null
         view.setOnFocusChangeListener(null)
         focusHandlers.remove(id)
@@ -4527,11 +4962,15 @@ class ElurRenderer(
             it.setText("")
             it.setSelection(0)
         }
-        (view as? android.widget.Switch)?.isChecked = false
+        (view as? android.widget.CompoundButton)?.isChecked = false
         // ADR-0147: spans/texto fuente son estado del item — un holder
         // reciclado no puede heredar los del item saliente.
         textSpans.remove(id)
         textRaw.remove(id)
+        readOnlyKeyListeners.remove(id)
+        imageEvents.remove(id)?.clear()
+        imageFallback.remove(id)
+        imageUsingFallback.remove(id)
         (view as? TextView)?.movementMethod = null
     }
 
@@ -4651,7 +5090,10 @@ class ElurRenderer(
                     }
                 }
             }
-            "change" -> (views[id] as? android.widget.Switch)?.setOnCheckedChangeListener(null)
+            "change" -> {
+                changeChannels.remove(id)
+                (views[id] as? android.widget.CompoundButton)?.setOnCheckedChangeListener(null)
+            }
             "select" -> (views[id] as? ElurEditText)?.onSelect = null
             "focus", "blur" -> {
                 val pair = focusHandlers[id]
@@ -4665,10 +5107,14 @@ class ElurRenderer(
             }
             "scroll" -> {
                 scrollHandlers.remove(id)
-                // Detach real (U08): el RecyclerView seguiría reportando
-                // a un handler desconectado si solo se retira el mapa.
                 nativeLists[id]?.onScrollReport = null
             }
+            "refresh" -> {
+                refreshChannels.remove(id)
+                nativeLists[id]?.onRefreshTrigger = null
+                (views[id] as? ElurScrollView)?.onRefreshTrigger = null
+            }
+            "endReached" -> {}
             "longPress", "pan", "hover", "pointer", "contextMenu", "contextmenu" -> {
                 val g = gestures[id] ?: return
                 when (event) {
@@ -4689,6 +5135,11 @@ class ElurRenderer(
             }
             "submit" -> (views[id] as? EditText)?.setOnEditorActionListener(null)
             "shortcut" -> hotkeys.removeAll { it.id == id }
+            "load", "error" -> {
+                val map = imageEvents[id] ?: return
+                map.remove(event)
+                if (map.isEmpty()) imageEvents.remove(id)
+            }
             // ADR-0087 §scroll — el detach del canal UI corre cuando el
             // nodo lista muere (deleteNode → remove de nativeLists).
             else -> {
@@ -4705,15 +5156,167 @@ class ElurRenderer(
      * desde attachEvent "scroll" y desde setListTemplate — el attach puede llegar ANTES de que la
      * lista exista en `nativeLists` (sin reconexión el feed quedaba muerto).
      */
+    private fun wireCompoundChange(
+            id: Int,
+            sw: android.widget.CompoundButton,
+            ch: InputChannel
+    ) {
+        sw.setOnCheckedChangeListener { _, isChecked ->
+            callEventHandler(
+                    ch.handler,
+                    "change",
+                    "user",
+                    "{\"checked\":$isChecked}",
+                    ch.continuous,
+                    ch.payload,
+                    "node:$id"
+            )
+            scheduleFrameCallback()
+        }
+    }
+
+    private fun swapSwitchVariantIfNeeded(
+            id: Int,
+            oldView: android.widget.CompoundButton,
+            variant: String
+    ) {
+        val wantCheck = variant == "checkbox"
+        val wantRadio = variant == "radio"
+        val matches =
+                (wantCheck && oldView is android.widget.CheckBox) ||
+                        (wantRadio && oldView is android.widget.RadioButton) ||
+                        (!wantCheck && !wantRadio && oldView is androidx.appcompat.widget.SwitchCompat)
+        if (matches) return
+        val nw: android.widget.CompoundButton =
+                when {
+                    wantCheck -> android.widget.CheckBox(oldView.context)
+                    wantRadio -> android.widget.RadioButton(oldView.context)
+                    else -> androidx.appcompat.widget.SwitchCompat(oldView.context)
+                }
+        nw.isChecked = oldView.isChecked
+        nw.isEnabled = oldView.isEnabled
+        nw.visibility = oldView.visibility
+        nw.alpha = oldView.alpha
+        nw.contentDescription = oldView.contentDescription
+        // El update-props puede llegar antes del insert-child del mismo
+        // frame → la vista vieja aún no tiene params (setLayoutParams(null)
+        // es NPE). El insert posterior le asigna los suyos.
+        oldView.layoutParams?.let { nw.layoutParams = it }
+        val parent = oldView.parent as? ViewGroup
+        if (parent != null) {
+            val idx = parent.indexOfChild(oldView)
+            parent.removeViewAt(idx)
+            parent.addView(nw, idx)
+        }
+        views[id] = nw
+        styleStates[id]?.let { applyStyleOnView(nw, it, id) }
+        changeChannels[id]?.let { wireCompoundChange(id, nw, it) }
+    }
+
+    private fun swapScrollOrientationIfNeeded(id: Int, oldView: View, horizontal: Boolean) {
+        val needSwap =
+                (horizontal && oldView is ElurScrollView) ||
+                        (!horizontal && oldView is ElurHorizontalScrollView)
+        if (!needSwap) return
+        val ctx = oldView.context
+        val d = ctx.resources.displayMetrics.density
+        val newScroller: FrameLayout =
+                if (horizontal) {
+                    ElurHorizontalScrollView(ctx).apply {
+                        isFillViewport = true
+                        val cfg = scrollListConfigs[id]
+                        if (cfg != null) {
+                            pagingEnabled = cfg.paging
+                            invertedEnabled = cfg.inverted
+                        }
+                        onOwnScroll = {
+                            val h = scrollHandlers[id]
+                            if (h != null) {
+                                callEventHandlerSlots(
+                                        h,
+                                        "scroll",
+                                        "user",
+                                        arrayOf("y", "x", "vh", "vw", "ch", "cw"),
+                                        doubleArrayOf(
+                                                (scrollY / d).toDouble(),
+                                                (scrollX / d).toDouble(),
+                                                (height / d).toDouble(),
+                                                (width / d).toDouble(),
+                                                (contentHeightPx() / d).toDouble(),
+                                                (contentWidthPx() / d).toDouble(),
+                                        ),
+                                        "{\"node\":$id}",
+                                        "scroll:$id"
+                                )
+                            }
+                            scheduleFrameCallback()
+                        }
+                    }
+                } else {
+                    createViewOfType("scroll-view", id) as FrameLayout
+                }
+        oldView.layoutParams?.let { newScroller.layoutParams = it }
+        newScroller.visibility = oldView.visibility
+        if (oldView is ViewGroup && oldView.childCount > 0) {
+            val child = oldView.getChildAt(0)
+            oldView.removeView(child)
+            val lp =
+                    if (horizontal) {
+                        FrameLayout.LayoutParams(60000, FrameLayout.LayoutParams.MATCH_PARENT)
+                    } else {
+                        FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, 60000)
+                    }
+            newScroller.addView(child, lp)
+        }
+        val parent = oldView.parent as? ViewGroup
+        if (parent != null) {
+            val idx = parent.indexOfChild(oldView)
+            parent.removeViewAt(idx)
+            parent.addView(newScroller, idx)
+        }
+        views[id] = newScroller
+        styleStates[id]?.let { applyStyleOnView(newScroller, it, id) }
+        wireRefreshTarget(id)
+    }
+
+    private fun wireRefreshTarget(id: Int) {
+        val ch = refreshChannels[id] ?: return
+        val fire = {
+            callEventHandler(
+                    ch.handler,
+                    "refresh",
+                    "user",
+                    "{}",
+                    ch.continuous,
+                    ch.payload,
+                    "node:$id"
+            )
+            scheduleFrameCallback()
+        }
+        val lv = nativeLists[id]
+        if (lv != null) {
+            lv.onRefreshTrigger = fire
+            return
+        }
+        (views[id] as? ElurScrollView)?.onRefreshTrigger = fire
+    }
+
     private fun wireListScroll(id: Int, lv: ElurListView) {
         val handler = scrollHandlers[id] ?: return
-        lv.onScrollReport = { y, vh ->
+        lv.onScrollReport = { y, x, vh, vw, ch, cw ->
             callEventHandlerSlots(
                     handler,
                     "scroll",
                     "user",
-                    arrayOf("y", "vh"),
-                    doubleArrayOf(y.toDouble(), vh.toDouble()),
+                    arrayOf("y", "x", "vh", "vw", "ch", "cw"),
+                    doubleArrayOf(
+                            y.toDouble(),
+                            x.toDouble(),
+                            vh.toDouble(),
+                            vw.toDouble(),
+                            ch.toDouble(),
+                            cw.toDouble(),
+                    ),
                     "{\"node\":$id}",
                     "scroll:$id"
             )
@@ -4826,9 +5429,13 @@ class ElurRenderer(
                             }
                 }
         lv.setTemplate(template, rowHeight)
-        // El attach-event "scroll" pudo llegar antes de crear la lista
-        // (U08) — reconectar el reporte con el handler ya registrado.
+        scrollListConfigs[id]?.let { cfg ->
+            lv.applyListConfig(cfg.horizontal, cfg.inverted, cfg.columns, cfg.paging)
+            lv.setRefreshing(cfg.refreshing)
+            cfg.scrollLeft?.let { lv.scrollToLogicalX(it) }
+        }
         wireListScroll(id, lv)
+        wireRefreshTarget(id)
         // ADR-0087 §scroll — feed directo al contexto UI: el offset del
         // RecyclerView alimenta "__scroll_<id>" sin tocar el JsThread.
         // Si ningún scroll-worklet lo suscribe es un map-set barato.
@@ -4910,6 +5517,10 @@ class ElurRenderer(
         textTransforms.remove(id)
         textSpans.remove(id)
         textRaw.remove(id)
+        readOnlyKeyListeners.remove(id)
+        imageEvents.remove(id)
+        imageFallback.remove(id)
+        imageUsingFallback.remove(id)
         styleStates.remove(id)
         stateStyles.remove(id)
         // ADR-0122: estado del delegado de layout del nodo muerto.
@@ -5125,7 +5736,6 @@ class ElurRenderer(
 
         val parent = view.parent
         if (parent is android.widget.ScrollView) {
-            // hijo de ScrollView: alto explícito para el rango de scroll
             val lp =
                     view.layoutParams as? android.widget.FrameLayout.LayoutParams
                             ?: android.widget.FrameLayout.LayoutParams(wp, hp)
@@ -5133,6 +5743,14 @@ class ElurRenderer(
             lp.height = hp
             view.layoutParams = lp
             view.setMinimumHeight(hp)
+        } else if (parent is android.widget.HorizontalScrollView) {
+            val lp =
+                    view.layoutParams as? android.widget.FrameLayout.LayoutParams
+                            ?: android.widget.FrameLayout.LayoutParams(wp, hp)
+            lp.width = wp
+            lp.height = android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+            view.layoutParams = lp
+            view.setMinimumWidth(wp)
         } else {
             val params =
                     view.layoutParams as? FrameLayout.LayoutParams

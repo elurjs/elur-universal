@@ -6,6 +6,7 @@
 //   bun cli/elur.mjs dev --target web --ssr --app <appDir> [--port 3418]
 //        [--config cfg] [--shells m] [--scheme-cookie n] [--out dir]
 //   --full   fuerza rebuild APK + adb install (Kotlin/manifest/plugins)
+//   --no-serve  no levanta el servidor estático web con auto-reload
 //   --json   logs estructurados NDJSON por stdout (ADR-0106): una línea
 //            {"ts":ms,"ev":"dev.build.end",...} por evento; la salida de
 //            los subprocesos se desvía a stderr para no romper el stream.
@@ -37,11 +38,21 @@ const appEntry = opt("--app") ??
 const engineExtra = opt("--engine");
 const full = args.includes("--full");
 const jsonLogs = args.includes("--json");
+// ADR-0213 — loop caliente: el build omite HBC/QJSC y bundles de
+// verificación; el host cae a source JS.
+const devFast = args.includes("--dev-fast");
 // ADR-0142: --ssr en web sirve el SSR real en dev — rebuild del bundle
 // server+client y restart del proceso bun por cambio.
 const ssr = target === "web" && args.includes("--ssr");
 const ssrPort = opt("--port") ?? "3418";
+// ADR-0214 — servidor estático dev con SSE de reload (SPA). `--no-serve`
+// conserva el comportamiento anterior (solo rebuild de dist/).
+const noServe = args.includes("--no-serve");
+const webPort = opt("--port") ?? "3419";
+let webServer = null;
+const webClients = new Set();
 let ssrProc = null;
+let linuxProc = null;
 const ssrOutDir = () =>
     opt("--out") ?? join(
         dirname(resolve(process.cwd(), appEntry)), "dist", "ssr");
@@ -55,10 +66,160 @@ function restartSsrServer() {
     });
     ssrProc.on("exit", () => { /* el restart del próximo rebuild cubre */ });
 }
+function findLinuxHostBin() {
+    for (const p of [
+        join(process.cwd(), "targets/linux/build/elur-linux"),
+        join(root, "targets/linux/build/elur-linux"),
+    ]) {
+        if (existsSync(p)) return p;
+    }
+    return null;
+}
+function restartLinuxHost() {
+    if (noServe) return false;
+    const hasDisplay = Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
+    if (!hasDisplay) return false;
+    const bin = findLinuxHostBin();
+    if (!bin) return false;
+    try { linuxProc?.kill("SIGTERM"); } catch { }
+    const genDir = join(process.cwd(), "generated");
+    const appName = !devFast && existsSync(join(genDir, "elurApp.es5.qjsc"))
+        ? "elurApp.es5.qjsc"
+        : "elurApp.js";
+    linuxProc = spawn(bin, ["--dir", genDir, "--app", appName], {
+        cwd: process.cwd(),
+        stdio: jsonLogs ? ["ignore", 2, 2] : "inherit",
+    });
+    linuxProc.on("exit", () => { /* el próximo rebuild relanza */ });
+    return true;
+}
 const killSsr = () => { try { ssrProc?.kill("SIGKILL"); } catch { } };
-process.on("exit", killSsr);
-process.on("SIGINT", () => { killSsr(); process.exit(130); });
-process.on("SIGTERM", () => { killSsr(); process.exit(143); });
+const killLinux = () => { try { linuxProc?.kill("SIGTERM"); } catch { } };
+const stopWeb = () => {
+    for (const c of webClients) c.close();
+    webClients.clear();
+    try { webServer?.stop(true); } catch { }
+    webServer = null;
+};
+process.on("exit", () => { killSsr(); killLinux(); stopWeb(); });
+process.on("SIGINT", () => { killSsr(); killLinux(); stopWeb(); process.exit(130); });
+process.on("SIGTERM", () => { killSsr(); killLinux(); stopWeb(); process.exit(143); });
+
+const WEB_DIST = () => join(process.cwd(), "targets/web/dist");
+const WEB_MIME = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".woff2": "font/woff2",
+    ".woff": "font/woff",
+    ".ttf": "font/ttf",
+    ".wasm": "application/wasm",
+};
+function withReloadScript(html) {
+    const script = `<script>(()=>{const es=new EventSource("/__elur_dev");` +
+        `es.onmessage=e=>{if(e.data==="reload")location.reload();};})();</script>`;
+    return html.includes("</body>")
+        ? html.replace("</body>", script + "</body>")
+        : html + script;
+}
+function startWebServer() {
+    if (ssr || target !== "web" || noServe || webServer) return;
+    const dist = WEB_DIST();
+    if (!existsSync(dist)) return;
+    const encoder = new TextEncoder();
+    try {
+        webServer = Bun.serve({
+            port: Number(webPort),
+            async fetch(req) {
+                const url = new URL(req.url);
+                if (url.pathname === "/__elur_dev") {
+                    let entry = null;
+                    const stream = new ReadableStream({
+                        start(controller) {
+                            entry = {
+                                send(msg) {
+                                    try {
+                                        controller.enqueue(
+                                            encoder.encode(`data: ${msg}\n\n`));
+                                    } catch { /* cliente cerrado */ }
+                                },
+                                close() {
+                                    try { controller.close(); } catch { }
+                                },
+                            };
+                            webClients.add(entry);
+                            entry.send("connected");
+                            req.signal?.addEventListener("abort", () => {
+                                if (entry) webClients.delete(entry);
+                                entry?.close();
+                            });
+                        },
+                        cancel() {
+                            if (entry) webClients.delete(entry);
+                        },
+                    });
+                    return new Response(stream, {
+                        headers: {
+                            "content-type": "text/event-stream",
+                            "cache-control": "no-cache",
+                            "connection": "keep-alive",
+                        },
+                    });
+                }
+                let pathname = decodeURIComponent(url.pathname);
+                if (pathname === "/" || pathname.endsWith("/")) {
+                    pathname += "index.html";
+                }
+                const targetFile = resolve(dist, "." + pathname);
+                if (targetFile !== dist &&
+                    !targetFile.startsWith(dist + sep)) {
+                    return new Response("forbidden", { status: 403 });
+                }
+                const fallback = join(dist, "index.html");
+                const file = existsSync(targetFile) ? targetFile : fallback;
+                if (!existsSync(file)) {
+                    return new Response("not found", { status: 404 });
+                }
+                if (file.endsWith(".html")) {
+                    return new Response(
+                        withReloadScript(readFileSync(file, "utf8")),
+                        { headers: { "content-type": WEB_MIME[".html"] } });
+                }
+                const ext = file.slice(file.lastIndexOf("."));
+                return new Response(Bun.file(file), {
+                    headers: {
+                        "content-type": WEB_MIME[ext] ?? "application/octet-stream",
+                    },
+                });
+            },
+        });
+        log("dev.web", {
+            url: `http://localhost:${webPort}`,
+            msg: `sirviendo dist/ con reload en :${webPort}`,
+        });
+    } catch (e) {
+        log("dev.web", {
+            ok: false, error: String(e?.message ?? e),
+            msg: `no se pudo abrir :${webPort} (¿ocupado?) — sigue el rebuild`,
+        });
+    }
+}
+function broadcastReload() {
+    if (!webServer) return;
+    for (const c of webClients) c.send("reload");
+    if (webClients.size > 0) {
+        log("dev.web.reload", {
+            clients: webClients.size, msg: "reload enviado",
+        });
+    }
+}
 
 // Logging NDJSON (ADR-0106): --json emite un objeto por línea en stdout;
 // los subprocesos van a stderr (fd 2) para que el stream quede limpio.
@@ -86,6 +247,37 @@ const tryRun = (cmd, ...a) => {
             .toString();
     } catch { return null; }
 };
+
+// ADR-0213 — file-based routes: regenera routes.gen.ts antes del build
+// si el entry tiene app/ con páginas. Sin app/ (rutas manuales) no toca
+// nada; el watcher ya cubre los ficheros nuevos.
+const routesAppDir = appEntry.endsWith(".ts")
+    ? join(dirname(resolve(appEntry)), "app")
+    : undefined;
+function hasPage(dir, depth = 0) {
+    if (!dir || depth > 8 || !existsSync(dir)) return false;
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+        if (e.isDirectory()) {
+            if (hasPage(join(dir, e.name), depth + 1)) return true;
+        } else if (e.name === "page.ts") return true;
+    }
+    return false;
+}
+function genRoutesIfNeeded() {
+    if (!routesAppDir || !hasPage(routesAppDir)) return;
+    try {
+        run("bun", join(__dirname, "elur.mjs"),
+            "gen-routes", "--app", routesAppDir);
+        log("dev.routes", {
+            app: routesAppDir, msg: "routes.gen.ts regenerado"
+        });
+    } catch (e) {
+        log("dev.routes", {
+            ok: false, error: String(e?.message ?? e),
+            msg: "gen-routes falló — se conserva routes.gen.ts anterior"
+        });
+    }
+}
 
 // applicationId + sufijo debug (.dev) — el componente de launch es
 // <applicationId>.dev/<main class>. Lee elur.app.json o el template.
@@ -117,6 +309,7 @@ function deviceOnline() {
 function rebuild() {
     const t0 = Date.now();
     log("dev.build.start", { target, app: appEntry, msg: "rebuilding" });
+    genRoutesIfNeeded();
     try {
         if (target === "web") {
             if (ssr) {
@@ -140,16 +333,44 @@ function rebuild() {
             }
             run("bun", join(__dirname, "elur.mjs"), "build", "--target", "web",
                 "--app", appEntry);
+            startWebServer();
+            broadcastReload();
             log("dev.build.end", {
                 ok: true, ms: Date.now() - t0,
-                msg: "dist/ actualizado — refresca el navegador"
+                port: webServer ? webPort : null,
+                msg: webServer
+                    ? `dist/ actualizado + reload (:${webPort})`
+                    : "dist/ actualizado — refresca el navegador",
+            });
+            return;
+        }
+        if (target === "linux") {
+            run("bun", join(__dirname, "elur.mjs"), "build", "--target", "linux",
+                "--app", appEntry,
+                ...(devFast ? ["--dev-fast"] : []));
+            if (full) {
+                const linuxBuildDir = existsSync(join(process.cwd(), "targets/linux/build"))
+                    ? join(process.cwd(), "targets/linux/build")
+                    : join(root, "targets/linux/build");
+                if (existsSync(linuxBuildDir)) {
+                    run("cmake", "--build", linuxBuildDir, "-j4");
+                }
+            }
+            const launched = restartLinuxHost();
+            log("dev.build.end", {
+                ok: true, ms: Date.now() - t0,
+                launch: launched,
+                msg: launched
+                    ? "bundle Linux actualizado + ventana relanzada"
+                    : "bundle Linux actualizado en generated/",
             });
             return;
         }
         if (full) {
             run("bun", join(__dirname, "elur.mjs"), "build", "--target", "android",
                 "--app", appEntry, "--apk",
-                ...(engineExtra ? ["--engine", engineExtra] : []));
+                ...(engineExtra ? ["--engine", engineExtra] : []),
+                ...(devFast ? ["--dev-fast"] : []));
             if (deviceOnline()) {
                 const apk = join(process.cwd(),
                     "targets/android/app/build/outputs/apk/debug/app-debug.apk");
@@ -168,7 +389,8 @@ function rebuild() {
         // -e appAsset — sin gradle ni install (U13 dev path).
         run("bun", join(__dirname, "elur.mjs"), "build", "--target", "android",
             "--app", appEntry,
-            ...(engineExtra ? ["--engine", engineExtra] : []));
+            ...(engineExtra ? ["--engine", engineExtra] : []),
+            ...(devFast ? ["--dev-fast"] : []));
         if (!deviceOnline()) {
             log("dev.build.end", {
                 ok: true, ms: Date.now() - t0,
@@ -237,8 +459,9 @@ function watchDirs() {
 }
 
 log("dev.start", {
-    target, app: appEntry, full, json: jsonLogs,
-    msg: `target=${target} app=${appEntry}${full ? " (full)" : ""}`
+    target, app: appEntry, full, fast: devFast, json: jsonLogs,
+    msg: `target=${target} app=${appEntry}${full ? " (full)" : ""}` +
+        `${devFast ? " (fast)" : ""}`
 });
 rebuild();
 

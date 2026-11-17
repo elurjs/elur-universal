@@ -28,7 +28,7 @@ object ElurRowYoga {
             str: String?
     )
     private external fun nativeRowStyleReset(tree: Int, key: Int, name: String)
-    private external fun nativeRowLayout(tree: Int, wPx: Float): IntArray
+    private external fun nativeRowLayout(tree: Int, wPx: Float, forceWidth: Boolean): IntArray
     private external fun nativeRowFree(tree: Int)
 
     /**
@@ -74,12 +74,15 @@ object ElurRowYoga {
 
     /**
      * Calcula el layout del árbol con ancho `wPx` y llena [RowTree.rects] con [key]=[l,t,w,h] px
-     * (convertidos en C++ con el mismo round que applyLayout). Devuelve false si el árbol murió
-     * (lista reciclada tras un template swap — la scope se re-infla antes de volver a medir).
+     * (convertidos en C++ con el mismo round que applyLayout). `wPx < 0` = ancho libre (spec
+     * UNSPECIFIED — fila horizontal WRAP_CONTENT); `forceWidth` clava el ancho raíz al spec
+     * (EXACTLY — fila MATCH_PARENT de lista vertical). Con AT_MOST el ancho del template manda
+     * y la scope clampea al bound. Devuelve false si el árbol murió (lista reciclada tras un
+     * template swap — la scope se re-infla antes de volver a medir).
      */
-    fun layout(t: RowTree, wPx: Float): Boolean {
+    fun layout(t: RowTree, wPx: Float, forceWidth: Boolean): Boolean {
         if (!t.alive) return false
-        val flat = nativeRowLayout(t.treeId, wPx) ?: return false
+        val flat = nativeRowLayout(t.treeId, wPx, forceWidth) ?: return false
         t.rects.clear()
         var i = 0
         while (i + 4 < flat.size) {

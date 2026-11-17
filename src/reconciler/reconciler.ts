@@ -9,8 +9,16 @@
 // Este módulo NO conoce el DOM ni Android. Solo emite ops via `emit()`.
 // El backend decide qué hacer con cada op.
 
-import { effect, signal, type Signal } from "@elurjs/core/signals";
+import {
+    Owner,
+    effect,
+    runWithOwner,
+    signal,
+    untrack,
+    type Signal,
+} from "@elurjs/core/signals";
 import { EVENT_DEFAULT_CLASS } from "../ir/events";
+import { makeEnvelope } from "../events";
 import {
     IR_VERSION,
     STATE_STYLE_KEYS,
@@ -26,6 +34,7 @@ import {
 import { isSemanticProp } from "../ir/semantics";
 import { isApplePlatform, normalizeCombo } from "../ir/shortcut";
 import { Platform } from "../platform";
+import { isNodeRef, windowInsets } from "../runtime/environment";
 
 /** ADR-0179: combo canónico de la prop `shortcut` (null si inválido). */
 function shortcutComboOf(v: unknown): string | null {
@@ -164,6 +173,7 @@ export interface ReconcilerHandle {
 export class Scope {
     /** id del nodo dueño de este scope (undefined en rootScope virtual). */
     nodeId?: number;
+    readonly owner: Owner;
     private parent?: Scope;
     private children: Set<Scope>;
     private disposes: Array<() => void>;
@@ -173,10 +183,17 @@ export class Scope {
     constructor(parent?: Scope, nodeId?: number) {
         this.nodeId = nodeId;
         this.parent = parent;
+        this.owner = parent
+            ? runWithOwner(parent.owner, () => new Owner())
+            : new Owner();
         this.children = new Set();
         this.disposes = [];
         this.disposed = false;
         parent?.children.add(this);
+    }
+
+    run<T>(fn: () => T): T {
+        return runWithOwner(this.owner, fn);
     }
 
     addDispose(fn: () => void): void {
@@ -200,6 +217,7 @@ export class Scope {
         this.children.clear();
         for (const d of this.disposes) capture(d);
         this.disposes.length = 0;
+        capture(() => this.owner.dispose());
         this.parent?.children.delete(this);
         this.parent = undefined;
         if (hasError) throw firstError;
@@ -286,8 +304,11 @@ interface ReconcilerContext {
      *  guarda UN handler por (id, evento) — el tracker es ese attach y
      *  todos los consumidores cuelgan del bucket. */
     scrollTrack: Map<number, {
-        nodeId: string;
+        nodeId?: string;
         feeds: Array<Signal<{ y: number; vh: number; ty?: number }>>;
+        listeners: Array<(p: {
+            y: number; x: number; vh: number; vw: number; ch: number; cw: number; ty?: number;
+        }) => void>;
         appFn: ((e?: unknown) => void) | undefined;
     }>;
     /** ADR-0149 — caja del foco recordado (ver ReconcilerOptions). */
@@ -331,32 +352,56 @@ function scopeOf(ctx: ReconcilerContext, nodeId: number): Scope {
  * de él y reenvía el envelope al handler `scroll` de la app. Un solo
  * attach por (id,"scroll") — el host retiene un único handler.
  */
-function installScrollTracker(
+function ensureScrollHub(
     ctx: ReconcilerContext,
     id: number,
-    nodeId: string,
-    appScroll: { handler: string } | undefined,
-): void {
+    nodeId?: string,
+    appScroll?: { handler: string },
+) {
+    let bucket = ctx.scrollTrack.get(id);
     const handlers = ctx.handlers;
-    const positions = ctx.scrollPositions;
-    if (!handlers || !positions) return;
-    const bucket = {
+    if (bucket) {
+        if (nodeId !== undefined && bucket.nodeId === undefined) bucket.nodeId = nodeId;
+        if (appScroll && handlers && !bucket.appFn) {
+            bucket.appFn = handlers[appScroll.handler];
+        }
+        return bucket;
+    }
+    if (!handlers) return undefined;
+    bucket = {
         nodeId,
-        feeds: [] as Array<Signal<{ y: number; vh: number; ty?: number }>>,
+        feeds: [],
+        listeners: [],
         appFn: appScroll ? handlers[appScroll.handler] : undefined,
     };
     const hname = `__elur_sct:${id}`;
     handlers[hname] = (e?: unknown) => {
-        const env = (typeof e === "string" ? JSON.parse(e) : e) as
-            { data?: { y?: number; vh?: number; ty?: number } } | undefined;
-        const p = (env && env.data) ??
-            (env as { y?: number; vh?: number; ty?: number } | undefined);
+        const env = (typeof e === "string" ? JSON.parse(e) : e) as {
+            data?: {
+                y?: number; x?: number; vh?: number; vw?: number;
+                ch?: number; cw?: number; ty?: number;
+            };
+        } | undefined;
+        const p = (env && env.data) ?? (env as {
+            y?: number; x?: number; vh?: number; vw?: number;
+            ch?: number; cw?: number; ty?: number;
+        } | undefined);
         const y = p?.y ?? 0;
-        positions[bucket.nodeId] = y;
-        for (const f of bucket.feeds) {
-            f.value = { y, vh: p?.vh ?? 0, ty: p?.ty };
+        const x = p?.x ?? 0;
+        const vh = p?.vh ?? 0;
+        const vw = p?.vw ?? 0;
+        const ch = p?.ch ?? 0;
+        const cw = p?.cw ?? 0;
+        if (bucket!.nodeId !== undefined && ctx.scrollPositions) {
+            ctx.scrollPositions[bucket!.nodeId] = y;
         }
-        bucket.appFn?.(env);
+        for (const f of bucket!.feeds) {
+            f.value = { y, vh, ty: p?.ty };
+        }
+        for (const l of bucket!.listeners) {
+            l({ y, x, vh, vw, ch, cw, ty: p?.ty });
+        }
+        bucket!.appFn?.(env);
     };
     ctx.emit({
         op: "attach-event", id, event: "scroll",
@@ -368,6 +413,17 @@ function installScrollTracker(
         delete handlers[hname];
         ctx.scrollTrack.delete(id);
     });
+    return bucket;
+}
+
+function installScrollTracker(
+    ctx: ReconcilerContext,
+    id: number,
+    nodeId: string,
+    appScroll: { handler: string } | undefined,
+): void {
+    if (!ctx.scrollPositions) return;
+    ensureScrollHub(ctx, id, nodeId, appScroll);
 }
 
 /**
@@ -942,6 +998,12 @@ function lisIndices(seq: number[]): number[] {
  *  ADR-0060: las lecturas son `peek()` — esta función corre dentro del
  *  effect estructural y un `.value` suscribiría el diff del array a cada
  *  signal de campo (un like re-diferenciaría la lista entera). */
+/** Lectura sin suscripción compatible con `Computed` perezoso de core v4:
+ *  `untrack(() => s.value)` evalúa/refresca el computed frío sin crear arista. */
+function peekSignal<T>(s: Signal<T>): T {
+    return untrack(() => s.value);
+}
+
 function sameShallowItem(a: unknown, b: unknown): boolean {
     if (a === b) return true;
     if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
@@ -952,8 +1014,8 @@ function sameShallowItem(a: unknown, b: unknown): boolean {
         const va = (a as Record<string, unknown>)[k];
         const vb = (b as Record<string, unknown>)[k];
         if (va === vb) continue;
-        const ua = isSignal(va) ? (va as Signal<unknown>).peek() : va;
-        const ub = isSignal(vb) ? (vb as Signal<unknown>).peek() : vb;
+        const ua = isSignal(va) ? peekSignal(va as Signal<unknown>) : va;
+        const ub = isSignal(vb) ? peekSignal(vb as Signal<unknown>) : vb;
         if (ua !== ub) return false;
     }
     return true;
@@ -1120,7 +1182,20 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
     const virt = listDef.virtual;
     // ADR-0128: la lista no virtual no genera caja — sus filas participan
     // del flex del padre (gap, wrap, align) como si fueran hijas directas.
-    if (!virt && !(node.style && "display" in node.style)) {
+    // Excepción: una lista con props/eventos de eje propio (horizontal,
+    // inverted, columns, paging, refreshing, offsets, scroll/refresh/
+    // endReached) ES una caja/scroller — `contents` le quitaría el rect
+    // y el host no tendría viewport propio (Linux swappea el fixed a
+    // GtkScrolledWindow; el div web con overflow ya es caja).
+    const listProps = node.props ?? {};
+    const listEvents = node.events ?? {};
+    const needsBox = listProps.horizontal !== undefined ||
+        listProps.inverted !== undefined || listProps.columns !== undefined ||
+        listProps.paging !== undefined || listProps.refreshing !== undefined ||
+        listProps.scrollTop !== undefined || listProps.scrollLeft !== undefined ||
+        listEvents.scroll !== undefined || listEvents.refresh !== undefined ||
+        listEvents.endReached !== undefined;
+    if (!virt && !needsBox && !(node.style && "display" in node.style)) {
         emitStyle(ctx, listId, { display: "contents" });
     }
     const rowH = virt ? Math.max(1, virt.rowHeight) : 0;
@@ -1144,36 +1219,13 @@ function renderList(node: IRNode, listId: number, ctx: ReconcilerContext) {
             feedSig = signal({ y: 0, vh: 0 });
             const scrollerId = ctx.scrollerStack[ctx.scrollerStack.length - 1];
             if (scrollerId !== undefined && ctx.handlers) {
-                const bucket = ctx.scrollTrack.get(scrollerId);
+                const bucket = ensureScrollHub(ctx, scrollerId);
                 if (bucket) {
-                    // ADR-0148: el tracker del scroller ya posee el attach
-                    // "scroll" — la lista solo suscribe su feed al bucket.
                     const feed = feedSig;
                     bucket.feeds.push(feed);
                     addDispose(ctx, listId, () => {
                         const i = bucket.feeds.indexOf(feed);
                         if (i >= 0) bucket.feeds.splice(i, 1);
-                    });
-                } else {
-                    const hname = `__elur_vscroll:${listId}`;
-                    const feed = feedSig;
-                    ctx.handlers[hname] = (e?: unknown) => {
-                        // El payload llega como envelope {data:{y,vh,ty?}} en
-                        // el carril nativo (ADR-0047) — se tolera el objeto
-                        // crudo para hosts/tests que lo entregan desenvuelto.
-                        const env = (typeof e === "string" ? JSON.parse(e) : e) as
-                            { data?: { y?: number; vh?: number; ty?: number } } | undefined;
-                        const p = (env && env.data) ??
-                            (env as { y?: number; vh?: number; ty?: number } | undefined);
-                        feed.value = { y: p?.y ?? 0, vh: p?.vh ?? 0, ty: p?.ty };
-                    };
-                    ctx.emit({
-                        op: "attach-event", id: scrollerId,
-                        event: "scroll", handler: hname, class: "continuous",
-                    });
-                    addDispose(ctx, listId, () => {
-                        ctx.emit({ op: "detach-event", id: scrollerId, event: "scroll" });
-                        if (ctx.handlers) delete ctx.handlers[hname];
                     });
                 }
             }
@@ -1534,8 +1586,8 @@ function diffTemplateFields(
         const hasN = f in n;
         const nv = hasN ? n[f] : undefined;
         const pv = p[f];
-        const uv = isSignal(nv) ? (nv as Signal<unknown>).peek() : nv;
-        const up = isSignal(pv) ? (pv as Signal<unknown>).peek() : pv;
+        const uv = isSignal(nv) ? peekSignal(nv as Signal<unknown>) : nv;
+        const up = isSignal(pv) ? peekSignal(pv as Signal<unknown>) : pv;
         if (!hasN) {
             if (f in p) removed.push(f);
         } else if (uv !== up) {
@@ -1768,7 +1820,7 @@ function renderListNative(
                 // — un .value suscribiría el diff completo a cada signal
                 // de campo (un like re-diferenciaría el array entero).
                 if (fv !== undefined) {
-                    fields[fk] = isSignal(fv) ? (fv as Signal<unknown>).peek() : fv;
+                    fields[fk] = isSignal(fv) ? peekSignal(fv as Signal<unknown>) : fv;
                 }
             }
         }
@@ -1791,7 +1843,7 @@ function renderListNative(
         }
         if (!deps.length) return;
         const last = new Map<string, unknown>();
-        for (const [f, s] of deps) last.set(f, s.peek());
+        for (const [f, s] of deps) last.set(f, peekSignal(s));
         let first = true;
         const dispose = effect(() => {
             const patch: Record<string, unknown> = {};
@@ -1982,8 +2034,10 @@ function renderListItem(
     let root: IRNode;
     let factoryHandlers: string[] | undefined;
     let itemFields: Record<string, Signal<unknown>> | undefined;
+    let rowOwner: Owner | undefined;
     if (typeof template === "function") {
-        const result = template(item);
+        rowOwner = new Owner();
+        const result = runWithOwner(rowOwner, () => template(item));
         ctx.signals = { ...ctx.signals, ...result.signals };
         // Registries por fila con save/restore (como ctx.signals): un
         // repeat() anidado dentro de la fila resuelve SUS factories y
@@ -2093,6 +2147,10 @@ function renderListItem(
         ctx.rowEventPayload = prevPayload;
     }
     if (factoryHandlers?.length) ctx.nodeHandlers.set(actualId, factoryHandlers);
+    if (rowOwner) {
+        const ro = rowOwner;
+        trackBinding(ctx, actualId, () => ro.dispose());
+    }
     ctx.signals = savedSignals;
     ctx.keyFns = savedKeyFns;
     ctx.factories = savedFactories;
@@ -2246,6 +2304,39 @@ function renderNode(
             // ADR-0179: `shortcut` viaja normalizado en el payload del
             // attach-event `shortcut` — no es estado del view.
             if (key === "shortcut") continue;
+            if (key === "ref" && isNodeRef(value)) {
+                const refObj = value;
+                const nodeId = id;
+                refObj._bind({ numericId: nodeId, emit: ctx.emit });
+                addDispose(ctx, nodeId, () => refObj._bind(null));
+                continue;
+            }
+            if (key === "safeArea" && value) {
+                const edges = Array.isArray(value)
+                    ? new Set(value.map(String))
+                    : new Set(["top", "right", "bottom", "left"]);
+                const nodeId = id;
+                const disposeSafe = effect(() => {
+                    const ins = windowInsets.value;
+                    const patch: Record<string, unknown> = {};
+                    if (edges.has("top")) patch.paddingTop = ins.top;
+                    if (edges.has("right")) patch.paddingRight = ins.right;
+                    if (edges.has("bottom")) patch.paddingBottom = ins.bottom;
+                    if (edges.has("left")) patch.paddingLeft = ins.left;
+                    emitStyle(ctx, nodeId, patch);
+                });
+                trackBinding(ctx, id, disposeSafe);
+                continue;
+            }
+            if (key === "keyboardAvoiding" && value) {
+                const nodeId = id;
+                const disposeKb = effect(() => {
+                    const ime = windowInsets.value.imeBottom;
+                    emitStyle(ctx, nodeId, { paddingBottom: ime });
+                });
+                trackBinding(ctx, id, disposeKb);
+                continue;
+            }
             const semantic = !isPlatformView && isSemanticProp(key);
             const bucket = semantic ? staticSemantics : staticProps;
             // ADR-0086/R4.6: una prop fuera del vocabulario portátil o
@@ -2343,6 +2434,33 @@ function renderNode(
         if (Object.keys(staticSemantics).length > 0) {
             ctx.emit({ op: "update-semantics", id, semantics: staticSemantics });
         }
+        if (
+            !isPlatformView &&
+            (node.type === "scroll-view" || (node.type === "list" && !ctx.nativeList)) &&
+            node.style?.flexDirection === undefined &&
+            (node.props?.horizontal !== undefined || node.props?.inverted !== undefined)
+        ) {
+            const valOf = (raw: unknown): boolean => {
+                if (raw && typeof raw === "object" && "kind" in raw) {
+                    const b = raw as { kind: string; signal?: string };
+                    if (b.kind === "signal" && b.signal) {
+                        return Boolean(ctx.signals[b.signal]?.value);
+                    }
+                }
+                return Boolean(raw);
+            };
+            const nodeId = id;
+            const disposeAxis = effect(() => {
+                const h = valOf(node.props?.horizontal);
+                const inv = valOf(node.props?.inverted);
+                emitStyle(ctx, nodeId, {
+                    flexDirection: h
+                        ? (inv ? "row-reverse" : "row")
+                        : (inv ? "column-reverse" : "column"),
+                });
+            });
+            trackBinding(ctx, id, disposeAxis);
+        }
     }
 
     // ADR-0123 — `renderPolicy` declarado en un `canvas` viaja como prop
@@ -2409,6 +2527,62 @@ function renderNode(
         !!ctx.scrollPositions && !!ctx.handlers;
     if (trackedScroll) {
         installScrollTracker(ctx, id, node.id!, node.events?.["scroll"]);
+    }
+    const endReachedBinding = !remap && isScrollable ? node.events?.["endReached"] : undefined;
+    if (endReachedBinding && ctx.handlers) {
+        const endFn = ctx.handlers[endReachedBinding.handler];
+        if (typeof endFn === "function") {
+            const readProp = (raw: unknown): unknown => {
+                if (raw && typeof raw === "object" && "kind" in raw) {
+                    const b = raw as { kind: string; signal?: string };
+                    if (b.kind === "signal" && b.signal) {
+                        return ctx.signals[b.signal]?.peek();
+                    }
+                }
+                return raw;
+            };
+            const targetScrollerId =
+                node.type === "list" && !ctx.nativeList && ctx.scrollerStack.length > 0
+                    ? ctx.scrollerStack[ctx.scrollerStack.length - 1]
+                    : id;
+            const hub = ensureScrollHub(
+                ctx,
+                targetScrollerId,
+                targetScrollerId === id ? node.id : undefined,
+                targetScrollerId === id ? node.events?.["scroll"] : undefined,
+            );
+            if (hub) {
+                let lastFiredContent = -1;
+                const onScrollMetric = (p: {
+                    y: number; x: number; vh: number; vw: number; ch: number; cw: number;
+                }) => {
+                    const horiz = Boolean(readProp(node.props?.["horizontal"]));
+                    const rawThr = Number(readProp(node.props?.["endReachedThreshold"]) ?? 0.8);
+                    const thr = Number.isFinite(rawThr) && rawThr > 0 ? Math.min(1, rawThr) : 0.8;
+                    const pos = horiz ? p.x : p.y;
+                    const view = horiz ? p.vw : p.vh;
+                    const content = horiz ? p.cw : p.ch;
+                    if (content <= 0 || view <= 0) return;
+                    const reached = pos + view >= content * thr;
+                    if (reached) {
+                        if (lastFiredContent !== content) {
+                            lastFiredContent = content;
+                            const dist = Math.max(0, content - (pos + view));
+                            endFn(makeEnvelope("endReached", "user", {
+                                y: pos, ch: content, distanceFromEnd: dist,
+                            }, Date.now()));
+                        }
+                    } else {
+                        lastFiredContent = -1;
+                    }
+                };
+                hub.listeners.push(onScrollMetric);
+                addDispose(ctx, id, () => {
+                    const idx = hub.listeners.indexOf(onScrollMetric);
+                    if (idx >= 0) hub.listeners.splice(idx, 1);
+                });
+            }
+        }
     }
 
     // ADR-0149 — memoria del foco: solo nodos nombrados que pueden

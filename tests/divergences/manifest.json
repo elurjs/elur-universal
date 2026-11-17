@@ -1,8 +1,8 @@
 {
-  "_doc": "Presupuesto global de divergencias web↔nativo (ADR-0146, PENDIENTES §9). cli/check-divergences.mjs cuenta tres fuentes: (1) tests/layout/corpus/web-divergences.json (geométricas, oráculo Chromium), (2) entradas divergentes de PROPS_CAPABILITY/EVENTS_CAPABILITY en src/ir/schema.ts (approx/no), (3) `structural` aquí — divergencias sin caso de corpus ni prop. Clases: normativa (decisión deliberada, sin tope), aproximacion (congelada — solo puede bajar), bug-aceptado (exige motivo fuerte). Subir un presupuesto exige editar este archivo en el PR + ADR. Revisión: `check-divergences --report` corre en el job nightly de android-parity.",
+  "_doc": "Presupuesto global de divergencias web↔nativo (ADR-0146, PENDIENTES §9). cli/check-divergences.mjs cuenta tres fuentes: (1) tests/layout/corpus/web-divergences.json (geométricas, oráculo Chromium), (2) entradas divergentes de PROPS_CAPABILITY/EVENTS_CAPABILITY en src/ir/schema.ts (approx/no), (3) `structural` aquí — divergencias sin caso de corpus ni prop. Clases: normativa (decisión deliberada, sin tope), aproximacion (congelada — solo puede bajar), bug-aceptado (exige motivo fuerte). Subir un presupuesto exige editar este archivo en el PR + ADR. Revisión: `check-divergences --report` corre en el job nightly de android-parity. ADR-0196 (2026-11-13): 25→42 para declarar la deuda real de 15 props web-only + 2 insets; la deuda solo puede bajar al implementarse en P1.1. ADR-0204 (2026-11-13): 42→44 — load/error de imagen pasan de vocabulario sin emisor (no divergían) a web+Linux exact / Android approx; siguen siendo deuda hasta la verificación on-device. ADR-0216 (2026-11-15): 44→41 — variant, horizontal, scrollLeft, inverted, columns, endReachedThreshold y endReached pasan a exact/exact/exact; paging, refreshing y refresh pasan a portables con aproximación declarada.",
   "budget": {
     "normativa": null,
-    "aproximacion": 25,
+    "aproximacion": 41,
     "bug-aceptado": 0
   },
   "structural": [

@@ -33,6 +33,8 @@ import {
     SDUI_VERSION, mountEnvelope, serveEnvelope, sigPayload,
     validateEnvelope, verifyEnvelopeSignature, applyPlatformFallbacks,
     irToOracleInput, layoutRules, a11yRules, parseOracleRects,
+    EXPR_OPS, A2UI_BASIC_CATALOG, A2UI_COMPONENTS, A2UI_VERSIONS,
+    createA2uiRenderer, diagnostic,
 } from "../src/sdui/index.ts";
 import { CAPABILITY_PLATFORMS } from "../src/ir/schema.ts";
 import { createReconciler } from "../src/reconciler/reconciler.ts";
@@ -50,7 +52,8 @@ const flag = (name) => {
     return i >= 0 ? args[i + 1] : undefined;
 };
 const VALUE_FLAGS = new Set(["manifest", "platform", "profile",
-    "viewport", "platforms", "tol", "out", "key", "pubkey", "dir"]);
+    "viewport", "platforms", "tol", "out", "key", "pubkey", "dir",
+    "port", "gateway", "kid"]);
 const file = args.find((a, i) => i > 0 && !a.startsWith("--") &&
     !VALUE_FLAGS.has(args[i - 1]?.slice(2)));
 
@@ -114,41 +117,51 @@ if (sub === "keygen") {
     process.exit(0);
 }
 
-if (sub === "sign") {
-    if (!file) die("uso: sdui sign <envelope.json> --key <pfx.key|pem>");
-    const keyFile = flag("key");
-    if (!keyFile) die("uso: sdui sign <envelope.json> --key <pfx.key>");
-    const env = JSON.parse(readFileSync(resolve(file), "utf-8"));
-    const priv = createPrivateKey(readFileSync(resolve(keyFile), "utf-8"));
-    const pub = createPublicKey(priv)
-        .export({ format: "jwk" }).x;
-    const payload = sigPayload(env);
+function signEnvelopeWithPem(env, privPem, kid) {
+    const priv = createPrivateKey(privPem);
+    const pub = createPublicKey(priv).export({ format: "jwk" }).x;
+    const clone = { ...env };
+    delete clone.sig;
+    const payload = sigPayload(clone);
     const sig = cryptoSign(null, Buffer.from(payload, "utf8"), priv)
         .toString("base64url");
-    env.sig = { alg: "ed25519", key: pub, sig };
-    // ADR-0185 — kid en sig (rotación/revocación por keyring del
-    // cliente); seq/notAfter quedan cubiertos por la firma (viven en
-    // el envelope, no en sigPayload−sig).
-    const kid = flag("kid");
-    if (kid) env.sig.kid = kid;
-    console.log(JSON.stringify(env, null, asJson ? 0 : 2));
-    process.exit(0);
+    clone.sig = { alg: "ed25519", key: pub, sig, ...(kid ? { kid } : {}) };
+    return clone;
 }
 
-if (sub === "catalog") {
-    const vocab = {
+function buildCatalog() {
+    return {
         ir: IR_VERSION,
         sdui: SDUI_VERSION,
         sem: SEMANTICS_VERSION,
         nodes: ELEMENT_CATALOG,
         props: PROPS_CAPABILITY,
-        exprOps: ["lit", "ref", "not", "and", "or", "eq", "neq",
-            "lt", "lte", "gt", "gte", "add", "sub", "mul", "div", "mod",
-            "concat", "if", "get", "len"],
+        exprOps: [...EXPR_OPS],
         intents: ["module", "set", "emit", "nav", "send"],
         wrappers: ["when", "switch"],
+        sections: ["worklets", "machines", "transitions"],
+        a2ui: {
+            catalogId: A2UI_BASIC_CATALOG,
+            versions: [...A2UI_VERSIONS],
+            components: [...A2UI_COMPONENTS],
+            fallbackOnly: ["Video", "AudioPlayer"],
+        },
     };
-    console.log(JSON.stringify(vocab, null, asJson ? 0 : 2));
+}
+
+if (sub === "sign") {
+    if (!file) die("uso: sdui sign <envelope.json> --key <pfx.key|pem>");
+    const keyFile = flag("key");
+    if (!keyFile) die("uso: sdui sign <envelope.json> --key <pfx.key>");
+    const env = JSON.parse(readFileSync(resolve(file), "utf-8"));
+    const privPem = readFileSync(resolve(keyFile), "utf-8");
+    const signed = signEnvelopeWithPem(env, privPem, flag("kid"));
+    console.log(JSON.stringify(signed, null, asJson ? 0 : 2));
+    process.exit(0);
+}
+
+if (sub === "catalog") {
+    console.log(JSON.stringify(buildCatalog(), null, asJson ? 0 : 2));
     process.exit(0);
 }
 
@@ -238,24 +251,48 @@ if (sub === "serve") {
 
 const ORACLE_DIR = join(__dirname, "../native/layout-oracle");
 const ORACLE_BIN = join(ORACLE_DIR, "build/yoga_oracle");
+let oracleBuildAttempted = false;
 
-function ensureOracle() {
-    if (existsSync(ORACLE_BIN)) return;
-    console.error("[sdui] compilando yoga_oracle (vendored, host-side)…");
-    execFileSync("cmake", ["-B", "build", "-S", ORACLE_DIR],
-        { cwd: ORACLE_DIR, stdio: "inherit" });
-    execFileSync("cmake", ["--build", "build"],
-        { cwd: ORACLE_DIR, stdio: "inherit" });
+function tryEnsureOracle() {
+    if (existsSync(ORACLE_BIN)) return true;
+    if (oracleBuildAttempted) return false;
+    oracleBuildAttempted = true;
+    const check = spawnSync("cmake", ["--version"], { encoding: "utf8" });
+    if (check.error || check.status !== 0) return false;
+    try {
+        console.error("[sdui] compilando yoga_oracle (vendored, host-side)…");
+        execFileSync("cmake", ["-B", "build", "-S", ORACLE_DIR],
+            { cwd: ORACLE_DIR, stdio: ["ignore", 2, 2] });
+        execFileSync("cmake", ["--build", "build"],
+            { cwd: ORACLE_DIR, stdio: ["ignore", 2, 2] });
+        return existsSync(ORACLE_BIN);
+    } catch {
+        return false;
+    }
+}
+
+function tryRunOracle(lines) {
+    if (!tryEnsureOracle()) {
+        return { available: false, rects: {} };
+    }
+    const r = spawnSync(ORACLE_BIN, [],
+        { input: lines.join("\n") + "\n", encoding: "utf8" });
+    if (r.error || r.status !== 0) {
+        return {
+            available: false,
+            rects: {},
+            error: r.stderr || r.error?.message || `exit=${r.status}`,
+        };
+    }
+    return { available: true, rects: parseOracleRects(r.stdout) };
 }
 
 function runOracle(lines) {
-    ensureOracle();
-    const r = spawnSync(ORACLE_BIN, [],
-        { input: lines.join("\n") + "\n", encoding: "utf8" });
-    if (r.status !== 0) {
-        die(`[sdui] yoga_oracle exit=${r.status}: ${r.stderr}`);
+    const res = tryRunOracle(lines);
+    if (!res.available) {
+        die(`[sdui] yoga_oracle no disponible (${res.error ?? "cmake/C++ ausente"})`);
     }
-    return parseOracleRects(r.stdout);
+    return res.rects;
 }
 
 function viewport() {
@@ -420,139 +457,459 @@ if (sub === "parity") {
     process.exit(failed ? 1 : 0);
 }
 
+function inspectEnvelopeWithOracle(env, opts = {}) {
+    const plat = opts.platform && CAPABILITY_PLATFORMS.includes(opts.platform)
+        ? opts.platform : undefined;
+    const mft = opts.manifest ? { manifest: opts.manifest } : {};
+    const vpMatch = String(opts.viewport ?? "390x844").match(/^(\d+)x(\d+)$/);
+    const vpd = vpMatch ? { w: +vpMatch[1], h: +vpMatch[2] } : { w: 390, h: 844 };
+    const rootFor = plat && env.doc?.root
+        ? applyPlatformFallbacks(env.doc.root, plat)
+        : env.doc?.root;
+    const m = mountEnvelope(
+        { ...env, doc: { ...env.doc, root: rootFor } },
+        {}, { ...mft, platform: plat });
+    const input = irToOracleInput(m.document.root, m.signals, vpd);
+    const oracle = tryRunOracle(input.lines);
+    const nodes = input.nodes.map((n) => ({
+        id: n.id, type: n.type,
+        rect: oracle.available ? (oracle.rects[n.id] ?? null) : null,
+        ...(n.est ? { est: true } : {}),
+        ...(n.text !== undefined ? { text: n.text } : {}),
+        ...(n.interactive ? { interactive: true } : {}),
+        ...(n.label ? { label: n.label } : {}),
+    }));
+    const diags = [...m.diagnostics, ...input.diags];
+    if (opts.runRules !== false) {
+        if (oracle.available) {
+            diags.push(...layoutRules(input.nodes, oracle.rects, vpd));
+            diags.push(...a11yRules(input.nodes, oracle.rects));
+        } else {
+            diags.push(diagnostic(
+                "sdui.oracle.cmake_missing", "capability", "warn",
+                "cmake/compilador C++ ausente: validados esquema, expresiones, intents y semántica; geometría Yoga omitida",
+            ));
+            diags.push(...a11yRules(input.nodes, {}));
+        }
+    }
+    return {
+        ok: diags.every((d) => d.severity !== "error"),
+        oracleAvailable: oracle.available,
+        nodes,
+        diagnostics: diags,
+    };
+}
+
+function inspectA2uiMessages(messages, opts = {}) {
+    if (!Array.isArray(messages) || messages.length === 0) {
+        throw new Error("messages debe ser un array no vacío de mensajes A2UI");
+    }
+    const r = createA2uiRenderer();
+    const applyDiags = [];
+    for (const m of messages) {
+        applyDiags.push(...r.apply(m));
+    }
+    const targetSurface = opts.surfaceId ?? r.surfaces()[0] ?? "default";
+    const env = r.envelope(targetSurface);
+    const transDiags = r.envelopeDiagnostics(targetSurface);
+    if (!env) {
+        const all = [...applyDiags, ...transDiags];
+        return {
+            ok: false,
+            surfaceId: targetSurface,
+            envelope: null,
+            nodes: [],
+            diagnostics: all.length
+                ? all
+                : [diagnostic(
+                    "sdui.a2ui.root", "schema", "error",
+                    `la superficie "${targetSurface}" no produjo un root montable`,
+                )],
+        };
+    }
+    const inspected = inspectEnvelopeWithOracle(env, opts);
+    const diagnostics = [...applyDiags, ...transDiags, ...inspected.diagnostics];
+    return {
+        ok: diagnostics.every((d) => d.severity !== "error"),
+        surfaceId: targetSurface,
+        oracleAvailable: inspected.oracleAvailable,
+        envelope: env,
+        nodes: inspected.nodes,
+        diagnostics,
+    };
+}
+
 if (sub === "gateway") {
-    // El gateway como proceso (P1): wrapper HTTP mínimo sobre la
-    // función pura serveEnvelope — el perfil llega con la petición,
-    // nunca se adivina (un perfil inventado serviría el doc a un
-    // cliente que no lo monta). Política de firma como en `serve`:
-    // --require-sig exige `sig` bien formado y --pubkey verifica
-    // contra la clave esperada antes de servir.
-    //
-    //   POST /serve  {doc, profile, etag?} | {envelope, profile} →
-    //     200 {mode:"live", envelope} | {mode:"static", document} +
-    //          {diagnostics}
-    //     304 (sin cuerpo)             — req.etag === envelope.etag:
-    //                                    la copia del cliente sigue
-    //                                    vigente (etag emite el doc,
-    //                                    nunca se inventa en la petición)
-    //     409 {diagnostics}            — rechazo de negociación
-    //     400 {diagnostics}            — envelope ilegible/política
-    //
-    //   {doc} = id en el almacén `--dir <dir>` — el servidor POSEE el
-    //   documento (un consumidor real nunca manda el envelope que quiere
-    //   recibir; la forma inline {envelope,profile} queda para tooling).
-    //   `<dir>/<doc>.envelope.json`; el id es [A-Za-z0-9_-]+ — sin
-    //   traversal.
+    // El gateway como proceso HTTP (ADR-0182/0184 + live push multi-target):
+    //   OPTIONS *        → 204 CORS preflight
+    //   POST /serve      → negocia {doc|envelope, profile, etag?}
+    //   POST /publish    → publica {kind:"sdui", doc?, envelope} | {kind:"a2ui", surfaceId?, messages, append?}
+    //   GET  /poll?since → delta JSON instantáneo (compatible con timeout 10s de hosts nativos)
+    //   GET  /stream     → SSE text/event-stream para Web
+    //   POST /action     → registra acciones de vuelta desde la app (a2ui.action / intents)
+    //   GET  /actions    → devuelve cola reciente de acciones para inspección del agente
     const port = Number(flag("port") ?? "8471");
     const docsDir = flag("dir");
+    const keyFile = flag("key");
+    const defaultKid = flag("kid") ?? "app";
+    const gatewayPrivPem = keyFile && existsSync(resolve(keyFile))
+        ? readFileSync(resolve(keyFile), "utf-8")
+        : null;
     const docIdRe = /^[A-Za-z0-9_-]+$/;
-    const loadDoc = (doc) => {
+    const docsMem = new Map();
+    const a2uiRenderer = createA2uiRenderer();
+    const a2uiHistory = new Map();
+    const actionsLog = [];
+    const sseClients = new Set();
+    let rev = 0;
+    let seqFloor = 1;
+    let liveItem = null;
+
+    const loadDiskDoc = (doc) => {
         if (!docsDir || !docIdRe.test(doc)) return null;
         const p = join(resolve(docsDir), doc + ".envelope.json");
         return existsSync(p) ? JSON.parse(readFileSync(p, "utf-8")) : null;
     };
+    const loadDoc = (doc) => {
+        if (docsMem.has(doc)) return docsMem.get(doc);
+        return loadDiskDoc(doc);
+    };
+
+    const seedHome = loadDiskDoc("home");
+    if (seedHome) {
+        docsMem.set("home", seedHome);
+        if (typeof seedHome.seq === "number" && seedHome.seq >= seqFloor) {
+            seqFloor = seedHome.seq + 1;
+        }
+        rev = 1;
+        liveItem = {
+            rev,
+            kind: "sdui",
+            doc: "home",
+            envelope: seedHome,
+            updatedAt: Date.now(),
+        };
+    }
+
+    const CORS_HEADERS = {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "GET, POST, OPTIONS",
+        "access-control-allow-headers": "content-type, if-none-match",
+    };
+
+    const broadcastLive = (payload) => {
+        const frame = `data: ${JSON.stringify(payload)}\n\n`;
+        for (const client of sseClients) {
+            try { client.write(frame); } catch { sseClients.delete(client); }
+        }
+    };
+
+    const readJsonBody = (req) => new Promise((resolveBody, rejectBody) => {
+        let body = "";
+        req.on("data", (c) => { body += c; });
+        req.on("end", () => {
+            try {
+                resolveBody(body ? JSON.parse(body) : {});
+            } catch (err) {
+                rejectBody(err);
+            }
+        });
+        req.on("error", rejectBody);
+    });
+
     const { createServer } = await import("node:http");
     const srv = createServer(async (req, res) => {
         const send = (code, obj) => {
-            res.writeHead(code, { "content-type": "application/json" });
+            res.writeHead(code, {
+                ...CORS_HEADERS,
+                "content-type": "application/json; charset=utf-8",
+            });
             res.end(JSON.stringify(obj));
         };
-        if (req.method !== "POST" || req.url !== "/serve") {
-            return send(404, {
-                error: "POST /serve {doc|envelope, profile}"
-            });
+        if (req.method === "OPTIONS") {
+            res.writeHead(204, CORS_HEADERS);
+            return res.end();
         }
-        let body = "";
-        req.on("data", (c) => { body += c; });
-        req.on("end", async () => {
-            let req0;
-            try { req0 = JSON.parse(body); } catch {
+        const urlObj = new URL(req.url ?? "/", "http://127.0.0.1");
+        const pathname = urlObj.pathname;
+
+        if (req.method === "GET" && pathname === "/poll") {
+            const since = Number(urlObj.searchParams.get("since") ?? "0");
+            if (rev > since && liveItem) {
+                return send(200, {
+                    ...liveItem,
+                    rev,
+                    changed: true,
+                    ...(since === 0 && liveItem.kind === "a2ui"
+                        ? { append: false, messages: liveItem.snapshotMessages }
+                        : {}),
+                });
+            }
+            return send(200, { rev, changed: false });
+        }
+
+        if (req.method === "GET" && pathname === "/stream") {
+            res.writeHead(200, {
+                ...CORS_HEADERS,
+                "content-type": "text/event-stream; charset=utf-8",
+                "cache-control": "no-cache, no-transform",
+                connection: "keep-alive",
+            });
+            const initial = liveItem
+                ? {
+                    ...liveItem,
+                    rev,
+                    changed: true,
+                    ...(liveItem.kind === "a2ui"
+                        ? { append: false, messages: liveItem.snapshotMessages }
+                        : {}),
+                }
+                : { rev, changed: false };
+            res.write(`data: ${JSON.stringify(initial)}\n\n`);
+            sseClients.add(res);
+            req.on("close", () => { sseClients.delete(res); });
+            return;
+        }
+
+        if (req.method === "GET" && pathname === "/actions") {
+            const clear = urlObj.searchParams.get("clear") === "1";
+            const copy = actionsLog.slice();
+            if (clear) actionsLog.length = 0;
+            return send(200, { actions: copy });
+        }
+
+        if (req.method === "POST" && pathname === "/action") {
+            let act;
+            try { act = await readJsonBody(req); } catch {
+                return send(400, { error: "body no es JSON" });
+            }
+            const entry = { ts: Date.now(), ...act };
+            actionsLog.push(entry);
+            if (actionsLog.length > 50) actionsLog.shift();
+            console.error(`[sdui] action ← ${JSON.stringify(entry)}`);
+            return send(200, { ok: true, count: actionsLog.length });
+        }
+
+        if (req.method === "POST" && pathname === "/publish") {
+            let pub;
+            try { pub = await readJsonBody(req); } catch {
                 return send(400, {
                     diagnostics: [{
                         rule: "sdui.gateway.body", class: "schema",
                         severity: "error", message: "body no es JSON",
-                    }]
+                    }],
                 });
             }
-            let env = req0?.envelope;
-            const profile = req0?.profile;
-            if (!env && typeof req0?.doc === "string") {
-                try {
-                    env = loadDoc(req0.doc);
-                } catch {
-                    env = null;
-                }
-                if (!env) {
+            const kind = pub?.kind ?? (Array.isArray(pub?.messages) ? "a2ui" : "sdui");
+            if (kind === "a2ui") {
+                const msgs = pub?.messages;
+                if (!Array.isArray(msgs) || msgs.length === 0) {
                     return send(400, {
                         diagnostics: [{
-                            rule: "sdui.gateway.doc", class: "schema",
-                            severity: "error",
-                            message: `doc "${req0.doc}" no resuelve ` +
-                                "en el almacén (--dir) o id inválido",
-                        }]
+                            rule: "sdui.a2ui.messages", class: "schema",
+                            severity: "error", message: "messages[] requerido para kind=a2ui",
+                        }],
                     });
                 }
+                const append = pub?.append === true;
+                let surfaceId = typeof pub?.surfaceId === "string" ? pub.surfaceId : null;
+                for (const m of msgs) {
+                    const sid = m?.createSurface?.surfaceId ??
+                        m?.updateComponents?.surfaceId ??
+                        m?.updateDataModel?.surfaceId ??
+                        m?.deleteSurface?.surfaceId;
+                    if (!surfaceId && typeof sid === "string") surfaceId = sid;
+                }
+                surfaceId = surfaceId ?? "agente";
+                if (!append) {
+                    a2uiRenderer.dispose(surfaceId);
+                    a2uiHistory.set(surfaceId, []);
+                }
+                const diags = [];
+                for (const m of msgs) diags.push(...a2uiRenderer.apply(m));
+                const prevHist = a2uiHistory.get(surfaceId) ?? [];
+                const snapshotMessages = [...prevHist, ...msgs];
+                a2uiHistory.set(surfaceId, snapshotMessages);
+                const env = a2uiRenderer.envelope(surfaceId);
+                diags.push(...a2uiRenderer.envelopeDiagnostics(surfaceId));
+                if (env) {
+                    const v = validateEnvelope(env, { manifest });
+                    diags.push(...v.diagnostics);
+                }
+                if (diags.some((d) => d.severity === "error")) {
+                    return send(400, { ok: false, diagnostics: diags });
+                }
+                rev += 1;
+                liveItem = {
+                    rev,
+                    kind: "a2ui",
+                    surfaceId,
+                    append,
+                    messages: msgs,
+                    snapshotMessages,
+                    updatedAt: Date.now(),
+                };
+                broadcastLive({ ...liveItem, changed: true });
+                return send(200, {
+                    ok: true, rev, kind: "a2ui", surfaceId, diagnostics: diags,
+                });
             }
-            // Validador condicional: el etag del cliente contra el del
-            // documento cargado — igual → 304 sin cuerpo (la firma del
-            // envelope cubre etag+ttl: un 304 de un tag firmado no puede
-            // revivir una copia manipulada).
-            if (env && typeof env.etag === "string" &&
-                req0.etag === env.etag) {
-                res.writeHead(304);
-                return res.end();
-            }
-            if (!env || !profile?.platform) {
+
+            const docName = typeof pub?.doc === "string" && docIdRe.test(pub.doc)
+                ? pub.doc : "home";
+            let env = pub?.envelope;
+            if (!env || typeof env !== "object") {
                 return send(400, {
                     diagnostics: [{
-                        rule: "sdui.gateway.profile", class: "schema",
-                        severity: "error",
-                        message: "faltan {doc|envelope} o " +
-                            "profile.platform — el perfil viaja en la " +
-                            "petición, no se adivina",
-                    }]
+                        rule: "sdui.gateway.envelope", class: "schema",
+                        severity: "error", message: "envelope requerido para kind=sdui",
+                    }],
                 });
+            }
+            env = { ...env };
+            if (gatewayPrivPem && (!env.sig || pub?.sign === true)) {
+                const nextSeq = typeof env.seq === "number" && env.seq >= seqFloor
+                    ? env.seq : seqFloor;
+                seqFloor = nextSeq + 1;
+                env.seq = nextSeq;
+                if (!env.etag) env.etag = `${docName}@${nextSeq}`;
+                env = signEnvelopeWithPem(
+                    env, gatewayPrivPem, pub?.kid ?? env.sig?.kid ?? defaultKid);
+            } else if (typeof env.seq === "number" && env.seq >= seqFloor) {
+                seqFloor = env.seq + 1;
+            }
+            const { ok, diagnostics } = validateEnvelope(env, vopts);
+            if (!ok) {
+                return send(400, { ok: false, diagnostics });
             }
             if (requireSig) {
-                const v = await verifyEnvelopeSignature(
-                    env, makeVerifier(pubkey));
+                const v = await verifyEnvelopeSignature(env, makeVerifier(pubkey));
                 if (!v.ok) {
-                    return send(400, { diagnostics: v.diagnostics });
+                    return send(400, { ok: false, diagnostics: v.diagnostics });
                 }
             }
+            docsMem.set(docName, env);
+            rev += 1;
+            liveItem = {
+                rev,
+                kind: "sdui",
+                doc: docName,
+                envelope: env,
+                updatedAt: Date.now(),
+            };
+            broadcastLive({ ...liveItem, changed: true });
+            return send(200, {
+                ok: true,
+                rev,
+                kind: "sdui",
+                doc: docName,
+                seq: env.seq ?? null,
+                signed: Boolean(env.sig),
+                diagnostics,
+            });
+        }
+
+        if (req.method !== "POST" || pathname !== "/serve") {
+            return send(404, {
+                error: "Rutas: POST /serve | POST /publish | GET /poll | GET /stream | POST /action | GET /actions",
+            });
+        }
+
+        let req0;
+        try { req0 = await readJsonBody(req); } catch {
+            return send(400, {
+                diagnostics: [{
+                    rule: "sdui.gateway.body", class: "schema",
+                    severity: "error", message: "body no es JSON",
+                }],
+            });
+        }
+        let env = req0?.envelope;
+        const profile = req0?.profile;
+        if (!env && typeof req0?.doc === "string") {
             try {
-                const r = serveEnvelope(env, profile,
-                    { manifest, requireSig });
-                send(200, {
-                    ...(r.mode === "live"
-                        ? { mode: "live", envelope: r.envelope }
-                        : { mode: "static", document: r.document }),
-                    diagnostics: r.diagnostics,
-                });
-            } catch (e) {
-                send(409, {
-                    diagnostics: e.diagnostics ?? [],
-                    error: e.message
+                env = loadDoc(req0.doc);
+            } catch {
+                env = null;
+            }
+            if (!env) {
+                return send(400, {
+                    diagnostics: [{
+                        rule: "sdui.gateway.doc", class: "schema",
+                        severity: "error",
+                        message: `doc "${req0.doc}" no resuelve ` +
+                            "en el almacén (--dir) o id inválido",
+                    }],
                 });
             }
-        });
+        }
+        // Validador condicional: el etag del cliente contra el del
+        // documento cargado — igual → 304 sin cuerpo (la firma del
+        // envelope cubre etag+ttl: un 304 de un tag firmado no puede
+        // revivir una copia manipulada).
+        if (env && typeof env.etag === "string" &&
+            req0.etag === env.etag) {
+            res.writeHead(304, CORS_HEADERS);
+            return res.end();
+        }
+        if (!env || !profile?.platform) {
+            return send(400, {
+                diagnostics: [{
+                    rule: "sdui.gateway.profile", class: "schema",
+                    severity: "error",
+                    message: "faltan {doc|envelope} o " +
+                        "profile.platform — el perfil viaja en la " +
+                        "petición, no se adivina",
+                }],
+            });
+        }
+        if (requireSig) {
+            const v = await verifyEnvelopeSignature(
+                env, makeVerifier(pubkey));
+            if (!v.ok) {
+                return send(400, { diagnostics: v.diagnostics });
+            }
+        }
+        try {
+            const r = serveEnvelope(env, profile,
+                { manifest, requireSig });
+            send(200, {
+                ...(r.mode === "live"
+                    ? { mode: "live", envelope: r.envelope }
+                    : { mode: "static", document: r.document }),
+                diagnostics: r.diagnostics,
+            });
+        } catch (e) {
+            send(409, {
+                diagnostics: e.diagnostics ?? [],
+                error: e.message,
+            });
+        }
     });
     srv.listen(port, () => {
-        console.error(`[sdui] gateway :${port} — POST /serve ` +
+        console.error(`[sdui] gateway :${port} — POST /serve + /publish + GET /stream + /poll ` +
             `${requireSig ? "(firma exigida)" : "(sin firma)"}` +
-            (docsDir ? ` almacén=${resolve(docsDir)}` : " (sin --dir: solo {envelope} inline)"));
+            (docsDir ? ` almacén=${resolve(docsDir)}` : " (sin --dir: memoria/inline)"));
     });
 }
 
 if (sub === "mcp") {
-    // Servidor MCP mínimo (JSON-RPC 2.0 sobre stdio, protocolo
-    // 2024-11-05): expone las herramientas del bucle como tools.
+    // Servidor MCP (JSON-RPC 2.0 sobre stdio, protocolo 2024-11-05).
     // stdout = protocolo; todo log va a stderr — nunca contaminar.
+    const defaultGateway = flag("gateway") ?? "http://127.0.0.1:8471";
+    const keyFile = flag("key");
+    const defaultKid = flag("kid") ?? "app";
+    const mcpPrivPem = keyFile && existsSync(resolve(keyFile))
+        ? readFileSync(resolve(keyFile), "utf-8")
+        : null;
+    let mcpSeq = 2;
+
     const tools = [
         {
             name: "sdui_catalog",
-            description: "Vocabulario SDUI del cliente: nodos, props " +
-                "por plataforma, ops de expression-AST, intents, versiones",
+            description: "Vocabulario completo SDUI + A2UI: nodos IR, props " +
+                "por plataforma (exact/approx/no), todas las ops Expr, intents, " +
+                "wrappers (when/switch), secciones (worklets/machines/transitions) y componentes Google A2UI",
             inputSchema: { type: "object", properties: {} },
         },
         {
@@ -611,6 +968,66 @@ if (sub === "mcp") {
                 required: ["envelope"],
             },
         },
+        {
+            name: "a2ui_inspect",
+            description: "Traduce mensajes Google A2UI (v0.9/v1.0: createSurface, " +
+                "updateComponents, updateDataModel) al dialecto SDUI y ejecuta " +
+                "el oráculo Yoga C++ + reglas layout/a11y",
+            inputSchema: {
+                type: "object",
+                properties: {
+                    messages: { type: "array", items: { type: "object" } },
+                    surfaceId: { type: "string" },
+                    viewport: { type: "string" },
+                    platform: { type: "string" },
+                },
+                required: ["messages"],
+            },
+        },
+        {
+            name: "sdui_publish",
+            description: "Inspecciona el envelope SDUI, lo firma con Ed25519 si " +
+                "hay llave configurada y lo publica en vivo al gateway para " +
+                "actualizar Web, Android y Linux sin recompilar",
+            inputSchema: {
+                type: "object",
+                properties: {
+                    envelope: { type: "object" },
+                    doc: { type: "string" },
+                    kid: { type: "string" },
+                    gateway: { type: "string" },
+                },
+                required: ["envelope"],
+            },
+        },
+        {
+            name: "a2ui_publish",
+            description: "Valida e inspecciona mensajes Google A2UI y los publica " +
+                "en vivo al gateway (`append:true` envía parches incrementales " +
+                "`updateDataModel` O(1) sin remontar la vista)",
+            inputSchema: {
+                type: "object",
+                properties: {
+                    messages: { type: "array", items: { type: "object" } },
+                    surfaceId: { type: "string" },
+                    append: { type: "boolean" },
+                    gateway: { type: "string" },
+                },
+                required: ["messages"],
+            },
+        },
+        {
+            name: "sdui_actions",
+            description: "Lee las acciones enviadas por el usuario desde la app " +
+                "(`a2ui.action` con `dataModel`, eventos de formulario/botones)",
+            inputSchema: {
+                type: "object",
+                properties: {
+                    gateway: { type: "string" },
+                    clear: { type: "boolean" },
+                },
+            },
+        },
     ];
     const reply = (id, result) =>
         console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
@@ -618,29 +1035,67 @@ if (sub === "mcp") {
         console.log(JSON.stringify(
             { jsonrpc: "2.0", id, error: { code, message } }));
     const callTool = async (name, a) => {
-        const env = a?.envelope;
         if (name === "sdui_catalog") {
-            return {
-                ir: IR_VERSION, sdui: SDUI_VERSION, sem: SEMANTICS_VERSION,
-                nodes: ELEMENT_CATALOG, props: PROPS_CAPABILITY,
-            };
+            return buildCatalog();
         }
+        if (name === "a2ui_inspect") {
+            return inspectA2uiMessages(a?.messages, {
+                surfaceId: a?.surfaceId,
+                viewport: a?.viewport,
+                platform: a?.platform,
+                manifest: a?.manifest,
+            });
+        }
+        if (name === "sdui_actions") {
+            const gw = String(a?.gateway ?? defaultGateway).replace(/\/+$/, "");
+            const q = a?.clear ? "?clear=1" : "";
+            const r = await fetch(`${gw}/actions${q}`);
+            return await r.json();
+        }
+        if (name === "a2ui_publish") {
+            const append = a?.append === true;
+            if (!append) {
+                const check = inspectA2uiMessages(a?.messages, {
+                    surfaceId: a?.surfaceId,
+                    platform: a?.platform,
+                });
+                if (!check.ok) {
+                    return {
+                        ok: false,
+                        published: false,
+                        diagnostics: check.diagnostics,
+                    };
+                }
+            }
+            const gw = String(a?.gateway ?? defaultGateway).replace(/\/+$/, "");
+            const r = await fetch(`${gw}/publish`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                    kind: "a2ui",
+                    surfaceId: a?.surfaceId,
+                    append,
+                    messages: a?.messages,
+                }),
+            });
+            const data = await r.json();
+            return { published: r.ok && data.ok !== false, status: r.status, ...data };
+        }
+        const env = a?.envelope;
         if (!env || typeof env !== "object") {
             throw new Error("envelope requerido");
         }
-        const mft = a.manifest
-            ? { manifest: a.manifest } : {};
+        const mft = a.manifest ? { manifest: a.manifest } : {};
         const plat = a.platform &&
             CAPABILITY_PLATFORMS.includes(a.platform)
             ? a.platform : undefined;
         if (name === "sdui_validate") {
-            return validateEnvelope(env,
-                { ...mft, platform: plat });
+            return validateEnvelope(env, { ...mft, platform: plat });
         }
-        const rootFor = plat && env.doc?.root
-            ? applyPlatformFallbacks(env.doc.root, plat)
-            : env.doc?.root;
         if (name === "sdui_lower") {
+            const rootFor = plat && env.doc?.root
+                ? applyPlatformFallbacks(env.doc.root, plat)
+                : env.doc?.root;
             const lm = mountEnvelope(
                 { ...env, doc: { ...env.doc, root: rootFor } },
                 {}, { ...mft, platform: plat });
@@ -649,25 +1104,60 @@ if (sub === "mcp") {
                 diagnostics: lm.diagnostics,
             };
         }
-        const vp = (a.viewport ?? "390x844")
-            .match(/^(\d+)x(\d+)$/);
-        const vpd = vp
-            ? { w: +vp[1], h: +vp[2] } : { w: 390, h: 844 };
-        const m = mountEnvelope(
-            { ...env, doc: { ...env.doc, root: rootFor } },
-            {}, { ...mft, platform: plat });
-        const input = irToOracleInput(m.document.root, m.signals, vpd);
-        const rects = runOracle(input.lines);
-        const nodes = input.nodes.map((n) => ({
-            id: n.id, type: n.type, rect: rects[n.id] ?? null,
-            ...(n.est ? { est: true } : {}),
-            ...(n.text !== undefined ? { text: n.text } : {}),
-        }));
-        const diags = name === "sdui_inspect"
-            ? [...input.diags, ...layoutRules(input.nodes, rects, vpd),
-            ...a11yRules(input.nodes, rects)]
-            : input.diags;
-        return { nodes, diagnostics: diags };
+        if (name === "sdui_render" || name === "sdui_inspect") {
+            const res = inspectEnvelopeWithOracle(env, {
+                viewport: a.viewport,
+                platform: plat,
+                manifest: a.manifest,
+                runRules: name === "sdui_inspect",
+            });
+            return { nodes: res.nodes, diagnostics: res.diagnostics, oracleAvailable: res.oracleAvailable };
+        }
+        if (name === "sdui_publish") {
+            const inspected = inspectEnvelopeWithOracle(env, {
+                viewport: a.viewport,
+                platform: plat,
+                manifest: a.manifest,
+                runRules: true,
+            });
+            if (!inspected.ok) {
+                return {
+                    ok: false,
+                    published: false,
+                    diagnostics: inspected.diagnostics,
+                };
+            }
+            let outEnv = { ...env };
+            const docName = typeof a.doc === "string" && a.doc ? a.doc : "home";
+            if (mcpPrivPem) {
+                const nextSeq = typeof outEnv.seq === "number" && outEnv.seq >= mcpSeq
+                    ? outEnv.seq : mcpSeq;
+                mcpSeq = nextSeq + 1;
+                outEnv.seq = nextSeq;
+                if (!outEnv.etag) outEnv.etag = `${docName}@${nextSeq}`;
+                outEnv = signEnvelopeWithPem(
+                    outEnv, mcpPrivPem, a.kid ?? outEnv.sig?.kid ?? defaultKid);
+            }
+            const gw = String(a?.gateway ?? defaultGateway).replace(/\/+$/, "");
+            const r = await fetch(`${gw}/publish`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                    kind: "sdui",
+                    doc: docName,
+                    envelope: outEnv,
+                    kid: a.kid ?? defaultKid,
+                }),
+            });
+            const data = await r.json();
+            return {
+                published: r.ok && data.ok !== false,
+                status: r.status,
+                diagnostics: [...inspected.diagnostics, ...(data.diagnostics ?? [])],
+                ...data,
+            };
+        }
+        throw new Error(`tool desconocida: ${name}`);
     };
     const rl = createInterface({ input: process.stdin });
     rl.on("line", async (line) => {

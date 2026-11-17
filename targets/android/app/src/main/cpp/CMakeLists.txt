@@ -43,6 +43,7 @@ add_library(elur-cesm INTERFACE)
 target_include_directories(elur-cesm INTERFACE ${ELUR_NATIVE_DIR})
 
 add_library(elur-bridge SHARED elurBridge.cpp dlEncoderQjs.cpp elurYoga.cpp elurUiWorklet.cpp ${ELUR_NATIVE_DIR}/layout/elur_layout_style.cpp)
+target_include_directories(elur-bridge PRIVATE ${ELUR_NATIVE_DIR})
 target_link_libraries(elur-bridge PRIVATE quickjs yogacore elur-cesm log)
 # T-6: 16KB page size (Play, nov 2025) — los .so propios salen con
 # p_align=4096 por default del NDK; max-page-size=16384 alinea los
@@ -104,7 +105,8 @@ if(EXISTS "${HERMES_LIBS_DIR}/libhermesvm.so")
     target_link_options(jsi PRIVATE -Wl,-z,max-page-size=16384)
 
     add_library(elur-bridge-hermes SHARED elurBridgeHermes.cpp dlEncoderJsi.cpp elurYoga.cpp ${ELUR_NATIVE_DIR}/layout/elur_layout_style.cpp)
-    target_include_directories(elur-bridge-hermes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/hermes-libs/include)
+    target_include_directories(elur-bridge-hermes PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/hermes-libs/include ${ELUR_NATIVE_DIR})
     target_compile_options(elur-bridge-hermes PRIVATE -fexceptions -frtti)
     set_target_properties(elur-bridge-hermes PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
     target_link_libraries(elur-bridge-hermes PRIVATE hermesvm jsi yogacore elur-cesm log)

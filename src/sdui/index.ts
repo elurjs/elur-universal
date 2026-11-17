@@ -27,8 +27,9 @@ export {
 } from "./cryptoModule";
 export {
     evalExpr, validateExpr, collectRefs, EXPR_MAX_DEPTH, EXPR_MAX_NODES,
+    EXPR_OPS, fallbackFormatNumber,
 } from "./expr";
-export type { Expr, ExprRead } from "./expr";
+export type { Expr, ExprFormatters, ExprRead } from "./expr";
 export { lowerDocument } from "./lower";
 export type { LoweredDoc, LowerCtx, RichEvent, RichNode, RichValue } from "./lower";
 export {
@@ -57,8 +58,17 @@ export {
 export type { SduiWorkletSpec } from "./worklets";
 export { materializeMachines, validateMachines } from "./machines";
 export type { MachineInstance, SduiMachine, SduiTransition } from "./machines";
-export { a2uiActions, a2uiSignalName, createA2uiRenderer } from "./a2ui";
+export {
+    A2UI_BASIC_CATALOG, A2UI_COMPONENTS, A2UI_VERSIONS,
+    a2uiActions, a2uiSignalName, createA2uiRenderer,
+} from "./a2ui";
 export type { A2uiMessage, A2uiRenderer } from "./a2ui";
+export {
+    createA2uiSurface, mountA2uiSurface,
+} from "./a2uiSurface";
+export type {
+    A2uiMountHandle, A2uiSurfaceHandle, MountA2uiSurfaceOptions,
+} from "./a2uiSurface";
 // Lookup de la mitad consumidora de `doc.transitions` (ADR-0165) — en
 // bundles multi-módulo el registry vive inlineado por unidad.
 export { resolveTransitionSpec, getTransitionDef } from "../router/transitions";

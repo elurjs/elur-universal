@@ -4,7 +4,8 @@
 import { describe, it, expect } from "vitest";
 import { signal } from "@elurjs/core/signals";
 import {
-    collectRefs, evalExpr, validateExpr, EXPR_MAX_DEPTH, EXPR_MAX_NODES,
+    collectRefs, evalExpr, fallbackFormatNumber,
+    validateExpr, EXPR_MAX_DEPTH, EXPR_MAX_NODES,
 } from "../../src/sdui/expr";
 
 const sig = (v: unknown) => signal(v);
@@ -109,6 +110,16 @@ describe("sdui expr (ADR-0182)", () => {
             .some((d) => d.rule === "sdui.expr.arity")).toBe(true);
         expect(validateExpr({ min: { not: "array" } })
             .some((d) => d.rule === "sdui.expr.arity")).toBe(true);
+        expect(validateExpr({ includes: [1, 2] })).toHaveLength(0);
+        expect(validateExpr({ includes: [1] })
+            .some((d) => d.rule === "sdui.expr.arity")).toBe(true);
+        expect(validateExpr({ arrayConcat: [{ lit: [] }] })).toHaveLength(0);
+        expect(validateExpr({ regex: [1, "x"] })).toHaveLength(0);
+        expect(validateExpr({ regex: [1] })
+            .some((d) => d.rule === "sdui.expr.arity")).toBe(true);
+        expect(validateExpr({ length: { value: 1 } })).toHaveLength(0);
+        expect(validateExpr({ length: 1 })
+            .some((d) => d.rule === "sdui.expr.arity")).toBe(true);
     });
 
     it("concat/get/len", () => {
@@ -125,6 +136,116 @@ describe("sdui expr (ADR-0182)", () => {
         expect(evalExpr({ len: { ref: "list" } }, read)).toBe(3);
         expect(evalExpr({ len: { ref: "name" } }, read)).toBe(5);
         expect(evalExpr({ len: 42 }, read)).toBe(null);
+        // ADR-0206 — pertenencia estricta en arrays y substring en string.
+        expect(evalExpr({ includes: [{ ref: "list" }, 2] }, read)).toBe(true);
+        expect(evalExpr({ includes: [{ ref: "list" }, 9] }, read)).toBe(false);
+        expect(evalExpr({ includes: [{ ref: "name" }, "are"] }, read)).toBe(true);
+        expect(evalExpr({ includes: [42, 2] }, read)).toBe(false);
+        // ADR-0206 — arrayConcat aplana arrays y anexa escalares.
+        expect(evalExpr({
+            arrayConcat: [{ ref: "list" }, { lit: [4, 5] }, 6],
+        }, read)).toEqual([1, 2, 3, 4, 5, 6]);
+    });
+
+    it("validación A2UI: required/numeric/email/regex/length", () => {
+        const read = ctx({
+            text: "  Ada  ", blank: "   ", num: "42", bad: "x",
+            mail: "ada@example.com", arr: [1, 2],
+            long: "x".repeat(5000),
+        });
+        expect(evalExpr({ required: { ref: "text" } }, read)).toBe(true);
+        expect(evalExpr({ required: { ref: "blank" } }, read)).toBe(false);
+        expect(evalExpr({ required: { lit: 0 } }, read)).toBe(true);
+        expect(evalExpr({ numeric: { ref: "num" } }, read)).toBe(true);
+        expect(evalExpr({ numeric: { ref: "bad" } }, read)).toBe(false);
+        expect(evalExpr({ numeric: { ref: "blank" } }, read)).toBe(false);
+        expect(evalExpr({ email: { ref: "mail" } }, read)).toBe(true);
+        expect(evalExpr({ email: { ref: "bad" } }, read)).toBe(false);
+        expect(evalExpr({ regex: [{ ref: "text" }, "^\\s*Ada"] }, read))
+            .toBe(true);
+        expect(evalExpr({ regex: [{ ref: "text" }, "(?=Ada)"] }, read))
+            .toBe(false); // lookaround rechazado (ReDoS)
+        expect(evalExpr({ regex: [{ ref: "long" }, "^x+$"] }, read))
+            .toBe(false); // entrada sobre el tope
+        expect(evalExpr({
+            length: { value: { ref: "arr" }, min: 2, max: 3 },
+        }, read)).toBe(true);
+        expect(evalExpr({
+            length: { value: { ref: "arr" }, min: 3 },
+        }, read)).toBe(false);
+    });
+
+    it("formato A2UI: fallback determinista y formatters inyectados", () => {
+        const day = Date.UTC(2026, 0, 15, 12);
+        const read = ctx({
+            n: 1234.5, one: "1 archivo", other: "archivos", day,
+            count: 1,
+        });
+        expect(fallbackFormatNumber(1234.5, { decimals: 1 }))
+            .toBe("1,234.5");
+        expect(evalExpr({
+            formatNumber: { value: { ref: "n" }, decimals: 1 },
+        }, read)).toBe("1,234.5");
+        expect(evalExpr({
+            formatCurrency: {
+                value: { ref: "n" }, currency: "EUR", decimals: 2,
+            },
+        }, read)).toBe("1,234.50 EUR");
+        expect(evalExpr({
+            formatDate: { value: { ref: "day" }, format: "yyyy-MM-dd" },
+        }, read)).toBe("2026-01-15");
+        expect(evalExpr({
+            pluralize: {
+                value: { ref: "count" },
+                forms: { one: { ref: "one" }, other: { ref: "other" } },
+            },
+        }, read)).toBe("1 archivo");
+
+        const fmt = {
+            number: (v: number, o: { decimals?: number }) =>
+                `N${v.toFixed(o.decimals ?? 0)}`,
+            currency: (v: number, o: { currency: string }) =>
+                `${o.currency}${v}`,
+            date: () => "FECHA",
+            plural: (n: number, forms: Record<string, string>) =>
+                n === 1 ? forms.one : forms.other,
+        };
+        expect(evalExpr({
+            formatNumber: { value: { ref: "n" }, decimals: 2 },
+        }, read, fmt)).toBe("N1234.50");
+        expect(evalExpr({
+            formatCurrency: {
+                value: { ref: "n" }, currency: "USD",
+            },
+        }, read, fmt)).toBe("USD1234.5");
+        expect(evalExpr({
+            formatDate: { value: { ref: "day" }, format: "x" },
+        }, read, fmt)).toBe("FECHA");
+        expect(evalExpr({
+            pluralize: {
+                value: { ref: "count" },
+                forms: { one: { ref: "one" }, other: { ref: "other" } },
+            },
+        }, read, fmt)).toBe("1 archivo");
+    });
+
+    it("formato: refs en value/forms y validación de config", () => {
+        expect(collectRefs({
+            pluralize: {
+                value: { ref: "n" },
+                forms: { one: { ref: "one" }, other: { ref: "other" } },
+            },
+        }).sort()).toEqual(["n", "one", "other"]);
+        expect(validateExpr({ formatNumber: { value: 1 } }))
+            .toHaveLength(0);
+        expect(validateExpr({ formatCurrency: { value: 1 } })
+            .some((d) => d.rule === "sdui.expr.arity")).toBe(true);
+        expect(validateExpr({ formatDate: { value: 1 } })
+            .some((d) => d.rule === "sdui.expr.arity")).toBe(true);
+        expect(validateExpr({ pluralize: { value: 1, forms: {} } }))
+            .toHaveLength(0);
+        expect(validateExpr({ pluralize: { value: 1 } })
+            .some((d) => d.rule === "sdui.expr.arity")).toBe(true);
     });
 
     it("totalidad: formas inválidas → null sin lanzar", () => {

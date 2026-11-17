@@ -118,6 +118,34 @@ struct AppNode {
   // = bytes RGBA estimados de la textura entregada (presión live).
   std::string imgSrc;
   int imgBytes = 0;
+  // ADR-0204 — `fallbackSrc` y estado del intento. Un fallo primario
+  // reintenta una vez con imgFallback (imgUsingFallback); el evento
+  // `error` solo se emite sin fallback o cuando el fallback también
+  // falló. imgFailed permite re-armar al llegar fallbackSrc después
+  // del fallo.
+  std::string imgFallback;
+  bool imgUsingFallback = false;
+  bool imgFailed = false;
+  // Último resultado (para replay de `load`/`error` cuando el attach
+  // llega después de un decode síncrono local/data en el mismo batch).
+  bool imgLoaded = false;
+  int imgW = 0;
+  int imgH = 0;
+  bool imgLoadedFallback = false;
+  bool imgFailedFallback = false;
+  // P1.1 — estado de switch/scroll/list en GTK4.
+  std::string switchVariant = "switch";
+  bool hasExplicitWidth = false;
+  bool horizontal = false;
+  bool inverted = false;
+  bool paging = false;
+  bool refreshing = false;
+  bool scrollWired = false;
+  bool refreshWired = false;
+  int columns = 1;
+  float colBasis = -1;
+  guint pagingTimer = 0;
+  std::vector<int> listChildren;
   // Región viva semántica (ADR-0108 `live`): 0=off 1=polite 2=assertive
   // — updateText anuncia por gtk_accessible_announce.
   int liveLevel = 0;
@@ -155,6 +183,8 @@ public:
   void setViewport(int w, int h) override;
   void setRtl(bool rtl) override;
   void setTrace(bool on) override { trace = on; }
+  bool measureInWindow(int id, double &x, double &y, double &w,
+                       double &h) override;
 
   // Público para los callbacks C de GTK (usan g_app).
   std::unordered_map<int, AppNode> nodes_;
@@ -297,6 +327,9 @@ private:
   void imageLoad(AppNode &n, const std::string &src);
   void imgDropWaiter(int nodeId);
   void imgApplyTex(AppNode &n, GdkTexture *tex, int bytes);
+  // ADR-0204 — liquidación común (load/error/fallback) de una carga.
+  void imgSettle(AppNode &n, GdkTexture *tex, int bytes);
+  void imgEmit(AppNode &n, const char *event, const std::string &data);
   void warnOnce(std::unordered_map<std::string, int> &m, const char *kind,
                 const std::string &what);
   GSettings *fontScaleSettings_ = nullptr;

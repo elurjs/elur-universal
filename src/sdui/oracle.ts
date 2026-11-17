@@ -45,6 +45,9 @@ export type OracleNode = {
     fontSize?: number;
     /** display resuelto ("none" → rect 0×0, montado pero oculto). */
     display?: string;
+    /** scroll-view/list: eje en que recorta a sus hijos ("x" si
+     *  horizontal, "y" si vertical — el default del host). */
+    scroll?: "x" | "y";
 };
 
 export type OracleInput = {
@@ -216,6 +219,11 @@ export function irToOracleInput(
             ? (node.props as { label: string }).label : undefined;
         const accessible =
             (node.props as { accessible?: unknown })?.accessible !== false;
+        const scroll = node.type === "scroll-view" || node.type === "list"
+            ? (resolveBound(
+                (node.props as { horizontal?: unknown } | undefined)?.horizontal,
+                signals) === true ? "x" as const : "y" as const)
+            : undefined;
 
         lines.push(
             `node ${id} ${parent ?? "-"} ${props.join(",")}`.trimEnd());
@@ -224,6 +232,7 @@ export function irToOracleInput(
             text, est, interactive, label, accessible,
             fontSize: TEXT_BEARING.has(node.type) ? fontSize : undefined,
             display: typeof display === "string" ? display : undefined,
+            scroll,
         });
 
         for (const c of node.children ?? []) walk(c, id, eff);
@@ -268,11 +277,29 @@ export function layoutRules(
     viewport: { w: number; h: number },
 ): Diagnostic[] {
     const diags: Diagnostic[] = [];
+    const byId = new Map<string, OracleNode>();
+    for (const n of nodes) byId.set(n.id, n);
+    const clipped = (n: OracleNode): Set<"x" | "y"> => {
+        const s = new Set<"x" | "y">();
+        for (let p = n.parent; p;) {
+            const a = byId.get(p);
+            if (!a) break;
+            if (a.scroll) s.add(a.scroll);
+            p = a.parent;
+        }
+        return s;
+    };
     for (const n of nodes) {
         const r = rects[n.id];
         if (!visible(n, r)) continue;
+        // El borde lejano en el eje de scroll de un ancestro no es
+        // desborde: el contenedor lo recorta y es alcanzable con scroll.
+        // Los bordes negativos sí lo son — el contenido antes del
+        // origen es inalcanzable.
+        const clip = clipped(n);
         if (r.x < -0.5 || r.y < -0.5 ||
-            r.x + r.w > viewport.w + 0.5 || r.y + r.h > viewport.h + 0.5) {
+            (!clip.has("x") && r.x + r.w > viewport.w + 0.5) ||
+            (!clip.has("y") && r.y + r.h > viewport.h + 0.5)) {
             diags.push(diagnostic(
                 "sdui.layout.overflow", "layout", "error",
                 `nodo desborda el viewport (${r2(r.x)},${r2(r.y)} ` +

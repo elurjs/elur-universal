@@ -9,6 +9,7 @@ import {
 } from "../backends/web";
 import { createWebHistoryAdapter } from "../adapters/web-history";
 import { createScreenHost } from "../router/screen-host";
+import { setAppState } from "../router/lifecycle";
 import { effect } from "@elurjs/core/signals";
 import type { ModuleEntry, ModuleRuntime } from "../native/module";
 import {
@@ -28,6 +29,37 @@ import type { AppDefinition, HostServices, MountHandle } from "./types";
 import { setDebugNow } from "./clock";
 import { installInspector, inspectRequested } from "../backends/web/inspect";
 import { installWorkerRunner } from "../backends/web/workerRunner";
+import { setReducedMotion, setViewport } from "../runtime/environment";
+
+/** ADR-0197 — viewport/reducedMotion del navegador. Devuelve el dispose
+ *  de listeners; en SSR/no-DOM es no-op. */
+function installWebEnvironment(): () => void {
+    if (typeof window === "undefined" || !window.addEventListener) {
+        return () => { };
+    }
+    const onResize = (): void => {
+        setViewport({
+            width: window.innerWidth,
+            height: window.innerHeight,
+            fontScale: 1,
+        });
+    };
+    onResize();
+    window.addEventListener("resize", onResize);
+    let mq: MediaQueryList | null = null;
+    const onMotion = (e: MediaQueryListEvent): void => {
+        setReducedMotion(e.matches);
+    };
+    if (typeof window.matchMedia === "function") {
+        mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+        setReducedMotion(mq.matches);
+        mq.addEventListener?.("change", onMotion);
+    }
+    return () => {
+        window.removeEventListener("resize", onResize);
+        mq?.removeEventListener?.("change", onMotion);
+    };
+}
 
 /** Servicios web: HostServices + ganchos específicos del target DOM. */
 export interface WebAppServices extends HostServices {
@@ -49,6 +81,8 @@ export async function mountWebApp(
     services: WebAppServices = {},
 ): Promise<WebMountHandle> {
     const handlers: Record<string, (e?: unknown) => void> = app.handlers;
+    // ADR-0197 — entorno reactivo del navegador (resize/motion).
+    const disposeEnvironment = installWebEnvironment();
     // Reloj determinista (docs §3.16): `?__now=<ms>` fija clock() — el
     // runner de paridad usa la misma hora en web y Android (-e now).
     const nowQ = typeof location !== "undefined"
@@ -63,6 +97,11 @@ export async function mountWebApp(
     // y los worklets con capturas por closure quedan en el fallback
     // interno, declarado.
     installWorkerRunner();
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+        document.addEventListener("visibilitychange", () => {
+            setAppState(document.visibilityState === "hidden" ? "background" : "active");
+        });
+    }
 
     // ADR-0076 §8.3 + ADR-0082: web tiene registry de variantes —
     // registerWebModule al importar `fallback.web` del paquete. La
@@ -160,12 +199,23 @@ export async function mountWebApp(
                 cancel: () => host.cancelPopPreview(),
             }, applier.elementMap);
         }
+        // ADR-0200: Escape cierra el overlay/guard de la cima antes de
+        // que el navegador haga cualquier otra cosa.
+        const onEscape = (e: KeyboardEvent): void => {
+            if (e.key === "Escape" && host.handleBack()) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+        };
+        window.addEventListener("keydown", onEscape);
         return {
             screenHost: host,
             ready: Promise.resolve(),
             modules,
             dispose() {
                 stopPersist();
+                disposeEnvironment();
+                window.removeEventListener("keydown", onEscape);
                 adapter.dispose();
                 host.dispose();
                 moduleRuntime?.reset();
@@ -185,7 +235,10 @@ export async function mountWebApp(
         screenHost: null,
         ready: Promise.resolve(),
         modules,
-        dispose() { moduleRuntime?.reset(); },
+        dispose() {
+            disposeEnvironment();
+            moduleRuntime?.reset();
+        },
     };
 }
 

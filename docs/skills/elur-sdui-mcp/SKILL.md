@@ -1,0 +1,100 @@
+---
+name: elur-sdui-mcp
+description: >
+  Rules for driving live UI in @elurjs/universal SDUI/A2UI projects through the
+  `elur sdui mcp` MCP server instead of CLI or file edits. Covers the 9 MCP tools
+  (sdui_catalog, sdui_validate, sdui_lower, sdui_render, sdui_inspect,
+  a2ui_inspect, sdui_publish, a2ui_publish, sdui_actions), the mandatory
+  inspect-before-publish flow, A2UI updateDataModel O(1) patches vs
+  updateComponents remounts, Ed25519 signing handled by the gateway, reading
+  user actions via sdui_actions, and the boundaries between the server-driven
+  surface and the compiled app shell. USE FOR: publishing/changing UI at runtime
+  in an sdui-template project, gateway, envelope, SDUI, A2UI, live UI updates.
+license: MIT
+compatibility: windsurf, devin, opencode
+metadata:
+  scope: project
+  version: "0.1.x"
+  author: deijose
+  last_updated: "2026-06"
+  requires: ""
+---
+
+# Elur SDUI/A2UI MCP Skill
+
+## When to use this skill
+
+You are inside a project created with `elur create --template sdui`
+(markers: `opencode.json` / `.mcp.json` / `.gemini/settings.json` at the root,
+`keys/app.key`, a `gateway` script in package.json) and the user asks you to
+build, modify, or publish UI on the running app.
+
+## THE RULE: publish UI only through MCP tools
+
+The live surface is updated **exclusively** by MCP tools. The following are
+**forbidden** for making UI changes visible:
+
+| Desvío prohibido | Por qué no funciona / por qué es incorrecto |
+| :--- | :--- |
+| Editar `docs/*.envelope.json` o `docs/home.envelope.json` | El gateway sirve el **último documento publicado**, no el archivo del disco. Editar el fichero no cambia nada en vivo. |
+| `elur sdui sign` + `curl POST /publish` | Saltas la inspección (oráculo Yoga C++, reglas a11y) y la gestión de rev/seq que ya hace el MCP. |
+| Construir el envelope firmado a mano | La firma Ed25519, `rev`, `seq` y `kid` las gestiona `sdui_publish`/`a2ui_publish` con `keys/app.key`. |
+| Inventar props/nodos SDUI o mensajes A2UI | El vocabulario exacto lo da `sdui_catalog`. Nunca lo adivines. |
+| Ejecutar `elur sdui mcp` a mano en terminal | El MCP lo lanza el cliente de IA desde `opencode.json`/`.mcp.json`/`.gemini/settings.json`. Nunca es un proceso persistente del usuario. |
+
+Si las tools `sdui_*`/`a2ui_*` **no están visibles** en tu sesión MCP, dilo al
+usuario en vez de improvisar con el CLI — significa que la herramienta no
+cargó la config MCP del proyecto, no que debas buscar otro camino.
+
+## Flujo obligatorio para cualquier cambio de UI
+
+1. **`sdui_catalog`** — si no tienes el vocabulario exacto de esta versión,
+   pídelo primero. Devuelve nodos IR, props por plataforma (exact/approx/no),
+   ops `Expr`, intents, wrappers `when`/`switch` y componentes Google A2UI.
+2. Construye el **envelope SDUI** o los **mensajes A2UI**.
+3. **Inspecciona antes de publicar** — `sdui_inspect` (envelope SDUI) o
+   `a2ui_inspect` (mensajes A2UI): corre el oráculo Yoga C++ real y devuelve
+   diagnósticos de overflow, solapes, tamaños táctiles, legibilidad y labels.
+   Corrige lo que reporte; `sdui_validate` solo comprueba esquema/firma,
+   `sdui_render` da rects sin reglas — inspección completa es `*_inspect`.
+4. **Publica** — `sdui_publish` (envelope) o `a2ui_publish` (mensajes). El MCP
+   firma Ed25519 con la llave del proyecto y sube `rev` en el gateway.
+5. Verifica: los clientes abiertos (Web por SSE, Android/Linux por poll ~350 ms)
+   actualizan solos; la barra de estado de la app muestra `rev=N+1` y
+   `Ed25519 OK`.
+
+## A2UI: parche O(1) vs remount
+
+- `createSurface` → crea la superficie (una vez).
+- `updateComponents` → **remonta** el árbol (sube `mounts`).
+- `updateDataModel` con `a2ui_publish { append: true }` → **parche O(1)**:
+  muta signals sin remontar, sin perder foco ni scroll (sube `O(1)`, `mounts`
+  no cambia). Úsalo siempre que el cambio sea solo de datos.
+- Refs de eventos: el valor está en `event.data.*` (`{ref:"event"}.data.text`,
+  `.data.checked`, `.data.progress`) — es un EventEnvelope, no un valor plano.
+
+## Reaccionar a la interacción del usuario
+
+- **`sdui_actions`** lee las acciones que el usuario envió desde la app
+  (`a2ui.action` con `dataModel`, submits de formularios, taps). Después de
+  publicar UI interactiva, polléala para continuar el bucle agente↔usuario en
+  vez de quedarte en pantalla estática. `clear:true` consume la cola.
+
+## Frontera de responsabilidad
+
+- **MCP/publish** = la superficie server-driven que la app monta (el documento
+  SDUI/A2UI). Cambios en caliente, sin recompilar.
+- **Shell de la app** (`src/entry.ts`, `src/app.ts`, barra de estado, router) =
+  TypeScript compilado. Cambiarlo exige editar código y dejar que `elur dev`
+  reconstruya — NUNCA se "publica" por MCP.
+- Nunca toques `keys/app.key` (privada, solo firma en servidor/gateway),
+  `generated/` (salida del build) ni el gateway corriendo.
+
+## Prerequisitos del entorno
+
+- `bun run gateway` corriendo en el proyecto (puerto 8471 por defecto).
+- Al menos un cliente abierto para ver el efecto: `bun run dev` (Web),
+  `dev:android` (emulador/dispositivo con APK instalado), `dev:linux`
+  (requiere binario host en `targets/linux/build/elur-linux`).
+- Cada proyecto tiene **sus propias llaves** — un documento publicado en el
+  gateway de otro proyecto será rechazado (`Ed25519 FAIL`).

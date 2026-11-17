@@ -25,6 +25,7 @@ using namespace facebook;
 
 #include "dlEncoder.h"
 #include "elurYoga.h"
+#include "rand/elur_random.h"
 
 // CESM (ADR-0055): core + adapter Hermes/JSI desde framework/native/cesm.
 #include "cesm/adapters/hermes/HermesAdapter.h"
@@ -222,6 +223,28 @@ static jsi::Value js_elur_encode_ops(jsi::Runtime &rt,
   auto bufVal = ctor.callAsConstructor(rt, static_cast<double>(w.bytes.size()));
   auto buf = bufVal.asObject(rt).getArrayBuffer(rt);
   std::memcpy(buf.data(rt), w.bytes.data(), w.bytes.size());
+  return bufVal;
+}
+
+// ADR-0198 — global `__elurRandom(len) → ArrayBuffer` (CSPRNG del SO).
+static jsi::Value js_elur_random(jsi::Runtime &rt, const jsi::Value &,
+                                 const jsi::Value *args, size_t count) {
+  if (count < 1 || !args[0].isNumber()) {
+    throw jsi::JSError(rt, "__elurRandom(len) requiere un entero");
+  }
+  const double raw = args[0].asNumber();
+  if (!(raw >= 0 && raw <= 65536)) {
+    throw jsi::JSError(rt, "__elurRandom: len fuera de 0..65536");
+  }
+  const size_t len = static_cast<size_t>(raw);
+  std::vector<uint8_t> bytes(len);
+  if (!elur::randomFill(bytes.data(), bytes.size())) {
+    throw jsi::JSError(rt, "__elurRandom: sin entropía del SO");
+  }
+  auto ctor = rt.global().getPropertyAsFunction(rt, "ArrayBuffer");
+  auto bufVal = ctor.callAsConstructor(rt, static_cast<double>(len));
+  auto buf = bufVal.asObject(rt).getArrayBuffer(rt);
+  if (len > 0) std::memcpy(buf.data(rt), bytes.data(), len);
   return bufVal;
 }
 
@@ -673,6 +696,12 @@ static void register_host_objects(jsi::Runtime &rt) {
       jsi::Function::createFromHostFunction(
           rt, jsi::PropNameID::forAscii(rt, "error"), 1, js_console_error));
   rt.global().setProperty(rt, "console", console);
+  // ADR-0198: CSPRNG síncrono para WinterTC (crypto.getRandomValues).
+  rt.global().setProperty(
+      rt, "__elurRandom",
+      jsi::Function::createFromHostFunction(
+          rt, jsi::PropNameID::forAscii(rt, "__elurRandom"), 1,
+          js_elur_random));
 
   auto elurBridge = jsi::Object(rt);
   elurBridge.setProperty(

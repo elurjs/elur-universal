@@ -143,12 +143,15 @@ export const STYLE_KEY_GROUPS: readonly StyleKeyGroup[] = [
     },
     {
         group: "Visual",
-        keys: ["opacity", "boxShadow", "objectFit"],
+        keys: ["opacity", "boxShadow", "objectFit", "backgroundGradient", "cursor"],
         route: "aplicador",
     },
     {
         group: "Bordes",
-        keys: ["borderRadius", "borderWidth", "borderColor", "borderStyle",
+        keys: ["borderRadius",
+            "borderTopLeftRadius", "borderTopRightRadius",
+            "borderBottomRightRadius", "borderBottomLeftRadius",
+            "borderWidth", "borderColor", "borderStyle",
             "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth",
             "borderInlineStartWidth", "borderInlineEndWidth", "borderBlockStartWidth", "borderBlockEndWidth"],
         route: "Yoga + aplicador",

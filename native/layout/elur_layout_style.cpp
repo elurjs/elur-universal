@@ -34,8 +34,8 @@ YGEdge edgeOf(const std::string &suffix) {
     return YGEdgeTop;
   if (suffix == "BlockEnd" || suffix == "blockEnd")
     return YGEdgeBottom;
-  if (suffix == "Horizontal" || suffix == "horizontal" ||
-      suffix == "Inline" || suffix == "inline")
+  if (suffix == "Horizontal" || suffix == "horizontal" || suffix == "Inline" ||
+      suffix == "inline")
     return YGEdgeHorizontal;
   if (suffix == "Vertical" || suffix == "vertical" || suffix == "Block" ||
       suffix == "block")
@@ -66,6 +66,10 @@ bool applyStyleProp(YGNodeRef n, const std::string &key, double num,
       YGNodeStyleSetFlexDirection(n, YGFlexDirectionColumn);
     else if (str == "row")
       YGNodeStyleSetFlexDirection(n, YGFlexDirectionRow);
+    else if (str == "column-reverse")
+      YGNodeStyleSetFlexDirection(n, YGFlexDirectionColumnReverse);
+    else if (str == "row-reverse")
+      YGNodeStyleSetFlexDirection(n, YGFlexDirectionRowReverse);
   } else if (key == "justifyContent") {
     if (str == "center")
       YGNodeStyleSetJustifyContent(n, YGJustifyCenter);

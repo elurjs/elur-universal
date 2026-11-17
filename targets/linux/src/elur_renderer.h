@@ -32,6 +32,12 @@ public:
   virtual void setViewport(int w, int h) = 0;
   virtual void setRtl(bool rtl) = 0;
   virtual void setTrace(bool on) = 0;
+  virtual bool measureInWindow(int id, double &x, double &y, double &w,
+                               double &h) {
+    (void)id;
+    x = y = w = h = 0;
+    return false;
+  }
 };
 
 // El renderer activo tras hostInit (antes de init apunta al de views).

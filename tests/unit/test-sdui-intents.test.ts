@@ -44,9 +44,13 @@ describe("sdui intents (ADR-0182)", () => {
     it("set con value expr — refs a signals y a `event`", async () => {
         const { ctx, signals } = mkCtx();
         signals.q.value = "inicial";
+        // `event` llega como EventEnvelope — el payload va bajo `data`.
         await runIntents([
-            { set: "q", value: { get: [{ ref: "event" }, "text"] } },
-        ], ctx, { text: "hola" });
+            {
+                set: "q",
+                value: { get: [{ get: [{ ref: "event" }, "data"] }, "text"] },
+            },
+        ], ctx, { v: 5, event: "input", origin: "user", ts: 0, data: { text: "hola" } });
         expect(signals.q.value).toBe("hola");
     });
 

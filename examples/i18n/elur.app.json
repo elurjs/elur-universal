@@ -1,0 +1,8 @@
+{
+    "name": "I18N",
+    "applicationId": "com.elur.i18n",
+    "bundleId": "com.elur.i18n",
+    "scheme": "i18n",
+    "versionName": "1.0.0",
+    "versionCode": 1
+}

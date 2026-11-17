@@ -1,0 +1,8 @@
+{
+    "name": "Cliprad",
+    "applicationId": "com.elur.cliprad",
+    "bundleId": "com.elur.cliprad",
+    "scheme": "cliprad",
+    "versionName": "1.0.0",
+    "versionCode": 1
+}

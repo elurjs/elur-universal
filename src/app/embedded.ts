@@ -17,7 +17,57 @@ import {
     snapshotState,
     stateModuleDef,
 } from "./state";
+import { defaultEmbeddedLoadData } from "./load-data";
+import {
+    setReducedMotion, setViewport, setWindowInsets,
+} from "../runtime/environment";
 import type { AppDefinition, HostServices, MountHandle } from "./types";
+
+/** Payload de un canal reservado: objeto ya parseado o JSON string. */
+function envPayload(raw: unknown): Record<string, unknown> | null {
+    if (typeof raw === "string") {
+        try {
+            const v = JSON.parse(raw) as unknown;
+            return v !== null && typeof v === "object"
+                ? v as Record<string, unknown> : null;
+        } catch {
+            return null;
+        }
+    }
+    return raw !== null && typeof raw === "object"
+        ? raw as Record<string, unknown> : null;
+}
+
+function installEnvironmentHandlers(
+    handlers: Record<string, (e?: unknown) => void>,
+): void {
+    handlers["__elur_viewport"] = (raw) => {
+        const p = envPayload(raw);
+        if (!p) return;
+        const num = (v: unknown): number | undefined =>
+            typeof v === "number" && Number.isFinite(v) ? v : undefined;
+        setViewport({
+            width: num(p.width),
+            height: num(p.height),
+            fontScale: num(p.fontScale),
+        });
+    };
+    handlers["__elur_insets"] = (raw) => {
+        const p = envPayload(raw);
+        if (!p) return;
+        const num = (v: unknown): number | undefined =>
+            typeof v === "number" && Number.isFinite(v) ? v : undefined;
+        setWindowInsets({
+            top: num(p.top), right: num(p.right),
+            bottom: num(p.bottom), left: num(p.left),
+            imeBottom: num(p.imeBottom),
+        });
+    };
+    handlers["__elur_reduced_motion"] = (raw) => {
+        const v = typeof raw === "string" ? raw : String(raw);
+        setReducedMotion(v === "1" || v === "true");
+    };
+}
 
 export interface EmbeddedMountHandle extends MountHandle {
     host: EmbeddedHost;
@@ -33,6 +83,9 @@ export function mountEmbeddedApp(
     services: HostServices = {},
 ): EmbeddedMountHandle {
     const handlers: Record<string, (e?: unknown) => void> = app.handlers;
+    // ADR-0197 — canales de entorno del host (viewports/insets/motion).
+    // Aditivos: un host que no los emite conserva los defaults.
+    installEnvironmentHandlers(handlers);
     // R4.1: los contadores del mundo vivo (nodos/effects/worklets) los
     // produce el reconciler que aún no existe — la fuente se cablea
     // tras crearlo y los snapshots del host la leen en diferido.
@@ -76,7 +129,8 @@ export function mountEmbeddedApp(
             nativeList,
             skia,
             openUrl: host.openUrl,
-            loadData: services.loadData,
+            onBackInterceptChange: host.setBackIntercept,
+            loadData: services.loadData ?? defaultEmbeddedLoadData,
             importer: services.importer,
             onError: services.onError,
             onDelegate: services.onDelegate,
@@ -84,8 +138,12 @@ export function mountEmbeddedApp(
             dataUrl: services.dataUrl,
         });
         liveMetrics = () => screenHost.screenMetrics();
-        // __elur_back: el host nativo lo invoca para hw back.
-        handlers["__elur_back"] = () => { void app.router.back(); };
+        // __elur_back: el host nativo lo invoca para hw back. Los
+        // overlays/guards consumen primero (ADR-0200).
+        handlers["__elur_back"] = () => {
+            if (screenHost.handleBack()) return;
+            void app.router.back();
+        };
         // Swipe-back nativo (ADR-0013): ElurShellView conduce el
         // edge-drag en Kotlin; JS monta el preview y resuelve al soltar.
         handlers["__elur_swipe_begin"] = () => { screenHost.popPreview(); };

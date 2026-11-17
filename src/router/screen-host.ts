@@ -6,7 +6,13 @@
 // conservan); entry fuera del stack = destroy (dispose + delete-node).
 // Shells nativos reales (TabBar/NavController) = siguiente paso Phase 1.
 
-import { effect } from "@elurjs/core/signals";
+import { Owner, effect, runWithOwner } from "@elurjs/core/signals";
+import { _pushComponentContext, _popComponentContext } from "@elurjs/core/context";
+import {
+    createLifecycleCollector,
+    runWithLifecycleCollector,
+    type ScreenLifecycleCollector,
+} from "./lifecycle";
 import type { Router } from "./router";
 import type { RouteEntry, RouteRecord, ShellDef } from "./types";
 import { NAV_STATE_VERSION } from "./types";
@@ -15,6 +21,10 @@ import { createIdMap, toId } from "../transport/format";
 import { createReconciler } from "../reconciler/reconciler";
 import type { UIResult } from "../ir/ui";
 import { setLinkNavigator } from "../ir/ui";
+import {
+    clearOverlayHost, setOverlayHost,
+    type OverlayHandle, type OverlayHostBinding, type OverlayMountOptions,
+} from "../overlays";
 import { resolveTransitionSpec } from "./transitions";
 
 type Emit = (op: DisplayOp) => void;
@@ -59,11 +69,16 @@ type ScreenInst = {
         };
         /** ADR-0149 — re-enfoque tras re-attach (pop-back). */
         restoreFocus(): void;
+        onDispose(fn: () => void): void;
     };
     rootId: number;
     /** Nombres de handler que la pantalla aportó al registry compartido —
      *  se liberan en destroy (los nombres hN son globalmente únicos). */
     handlerNames: string[];
+    lifecycle: ScreenLifecycleCollector;
+    mountedOnce: boolean;
+    visible: boolean;
+    activeEnterCleanups: Array<() => void>;
 };
 
 /** App con router (Contrato A): el composition root monta ScreenHost. */
@@ -142,6 +157,9 @@ export function createScreenHost(opts: {
     /** ADR-0133 — apertura de `href` externos (Android: app del sistema).
      *  Ausente en web: el navegador navega el `<a>` por sí mismo. */
     openUrl?: (url: string) => void;
+    /** ADR-0200 — notifica al host nativo si hay interceptores de Back activos
+     *  (habilita OnBackPressedCallback en raíz en Android 16 y Escape en Linux). */
+    onBackInterceptChange?: (active: boolean) => void;
 }) {
     const { router, routes, emit, handlers } = opts;
     // ADR-0133: `href` sin `@press` → URL interna al router, externa al
@@ -181,6 +199,7 @@ export function createScreenHost(opts: {
             try { opts.onError(err, entry); } catch { /* hook de app */ }
         } else if (typeof console !== "undefined") {
             console.error("[screen-host] error de pantalla:", err);
+            console.error("[screen-host] stack:", (err as Error)?.stack ?? "—");
         }
     };
 
@@ -201,6 +220,191 @@ export function createScreenHost(opts: {
     for (const t of shellDef?.tabs ?? []) {
         handlers[`__elur_tab:${t.id}`] = () => router.setTab(t.id);
     }
+
+    // ADR-0200 — gestión de overlays. Los hosts son LAZY: solo se
+    // crean al abrir el primer overlay, para no alterar el árbol SSR
+    // ni la adopción de hidratación. El módulo `src/overlays` solo
+    // compone UIResult y delega aquí.
+    let overlaySeq = 0;
+    let modalDepth = 0;
+    let overlayHostId: number | null = null;
+    let toastHostId: number | null = null;
+    const overlayCounts = new Map<number, number>();
+    const openOverlays = new Set<OverlayHandle>();
+    const backInterceptors: Array<() => boolean> = [];
+    let lastBackActive = false;
+    function syncBackIntercept(): void {
+        const active = !closed && backInterceptors.length > 0;
+        if (active === lastBackActive) return;
+        lastBackActive = active;
+        try { opts.onBackInterceptChange?.(active); } catch { /* hook host */ }
+    }
+    // Entries con pantalla actualmente montada en el shell (hijos DOM).
+    // El preview de pop necesita el índice "bajo la top" entre los hijos
+    // reales — no el índice de stack (los detached no ocupan posición).
+    const attachedIds = new Set<string>();
+
+    function ensureOverlayHost(kind: "modal" | "toast"): number {
+        const existing = kind === "toast" ? toastHostId : overlayHostId;
+        if (existing !== null) return existing;
+        const id = toId(idMap,
+            kind === "toast" ? "toast-host" : "overlay-host");
+        const style = kind === "toast"
+            ? {
+                position: "absolute", left: 16, right: 16, bottom: 24,
+                zIndex: 1001, display: "none", flexDirection: "column",
+                gap: 8,
+            }
+            : {
+                position: "absolute", top: 0, right: 0, bottom: 0, left: 0,
+                zIndex: 1000, display: "none", justifyContent: "center",
+                alignItems: "center", padding: 24,
+            };
+        emit({ op: "create-node", id, type: "column" });
+        emit({ op: "update-style", id, style: style as never });
+        const index = attachedIds.size +
+            (kind === "toast" && overlayHostId !== null ? 1 : 0);
+        emit({ op: "insert-child", parentId: shellId, childId: id, index });
+        if (kind === "toast") toastHostId = id;
+        else overlayHostId = id;
+        overlayCounts.set(id, 0);
+        return id;
+    }
+
+    function topInst(): ScreenInst | null {
+        if (!topEntry) return null;
+        return instances.get(topEntry.id) ?? null;
+    }
+
+    function setBackgroundInert(inert: boolean): void {
+        const inst = topInst();
+        if (inst) {
+            emit({
+                op: "update-semantics", id: inst.rootId,
+                semantics: { accessible: inert ? false : null },
+            });
+        }
+    }
+
+    function mountOverlay(
+        result: UIResult, opts: OverlayMountOptions,
+    ): OverlayHandle {
+        const hostId = ensureOverlayHost(
+            opts.host === "toast" ? "toast" : "modal");
+        const names = Object.keys(result.handlers);
+        for (const [n, fn] of Object.entries(result.handlers)) handlers[n] = fn;
+        let rec: ReturnType<typeof createReconciler>;
+        try {
+            rec = createReconciler({
+                ir: result.document,
+                signals: result.signals,
+                emit,
+                idMap,
+                idPrefix: `overlay${++overlaySeq}:`,
+                handlers,
+                keyFns: result.keyFns,
+                factories: result.factories,
+            });
+        } catch (e) {
+            for (const n of names) delete handlers[n];
+            throw e;
+        }
+        if (rec.rootId < 0) {
+            rec.dispose();
+            for (const n of names) delete handlers[n];
+            throw new Error("[screen-host] overlay sin root");
+        }
+        const index = overlayCounts.get(hostId) ?? 0;
+        overlayCounts.set(hostId, index + 1);
+        emit({
+            op: "insert-child", parentId: hostId,
+            childId: rec.rootId, index,
+        });
+        emit({ op: "update-style", id: hostId, style: { display: "flex" } });
+
+        const modal = opts.modal === true;
+        let closed = false;
+        let backDispose: (() => void) | null = null;
+        if (modal) {
+            modalDepth++;
+            if (modalDepth === 1) setBackgroundInert(true);
+            const fn = opts.onBack;
+            if (fn) {
+                backInterceptors.push(fn);
+                syncBackIntercept();
+                backDispose = () => {
+                    const i = backInterceptors.lastIndexOf(fn);
+                    if (i >= 0) {
+                        backInterceptors.splice(i, 1);
+                        syncBackIntercept();
+                    }
+                };
+            }
+        }
+        const handle: OverlayHandle = {
+            close(): void {
+                if (closed) return;
+                closed = true;
+                backDispose?.();
+                emit({
+                    op: "remove-child", parentId: hostId,
+                    childId: rec.rootId,
+                });
+                rec.destroy();
+                for (const n of names) delete handlers[n];
+                const left = Math.max(0,
+                    (overlayCounts.get(hostId) ?? 1) - 1);
+                overlayCounts.set(hostId, left);
+                if (left === 0) {
+                    emit({
+                        op: "update-style", id: hostId,
+                        style: { display: "none" },
+                    });
+                }
+                if (modal) {
+                    modalDepth = Math.max(0, modalDepth - 1);
+                    if (modalDepth === 0) {
+                        setBackgroundInert(false);
+                        topInst()?.reconciler.restoreFocus();
+                    }
+                }
+                openOverlays.delete(handle);
+                opts.onClose?.();
+            },
+        };
+        openOverlays.add(handle);
+        return handle;
+    }
+
+    function handleBack(): boolean {
+        for (let i = backInterceptors.length - 1; i >= 0; i--) {
+            try {
+                if (backInterceptors[i]()) return true;
+            } catch (e) {
+                reportError(e);
+            }
+        }
+        return false;
+    }
+
+    function pushBackInterceptor(fn: () => boolean): () => void {
+        backInterceptors.push(fn);
+        syncBackIntercept();
+        return () => {
+            const i = backInterceptors.lastIndexOf(fn);
+            if (i >= 0) {
+                backInterceptors.splice(i, 1);
+                syncBackIntercept();
+            }
+        };
+    }
+
+    const overlayBinding: OverlayHostBinding = {
+        mount: mountOverlay,
+        handleBack,
+        pushBackInterceptor,
+    };
+    setOverlayHost(overlayBinding);
 
     async function renderEntry(entry: RouteEntry): Promise<ScreenInst | null> {
         const record = routes.find((r) => r.path === entry.match.path);
@@ -233,7 +437,28 @@ export function createScreenHost(opts: {
             ssrDataConsumed = true;
             entryData = opts.data;
         }
-        if (entryData === undefined && meta?.hasLoader && opts.loadData) {
+        const universalLoader = record?.loader ??
+            (typeof mod.loader === "function"
+                ? (mod.loader as NonNullable<RouteRecord["loader"]>)
+                : undefined);
+        const errorBoundary = (record?.error ?? mod.error) as
+            | ((c: ScreenCtx & { error: unknown; retry: () => void }) => UIResult)
+            | undefined;
+        let loaderError: unknown = undefined;
+        if (entryData === undefined && universalLoader) {
+            try {
+                entryData = await universalLoader({
+                    url: entry.match.url,
+                    params: entry.match.params,
+                    query: entry.match.query,
+                });
+            } catch (e) {
+                loaderError = e;
+                reportError(e, entry);
+            }
+            if (closed) return null;
+        }
+        if (entryData === undefined && loaderError === undefined && meta?.hasLoader && opts.loadData) {
             try {
                 entryData = await opts.loadData({
                     url: entry.match.url,
@@ -242,6 +467,7 @@ export function createScreenHost(opts: {
                     dataPath: meta.dataPath,
                 });
             } catch (e) {
+                loaderError = e;
                 // V08: error público → onError; la entry monta sin data
                 // (degradada) en vez de rechazar el sync entero.
                 reportError(e, entry);
@@ -275,12 +501,49 @@ export function createScreenHost(opts: {
         // revierte al fallar la siguiente. Sin esto, un throw dejaba
         // handlers registrados y suscripciones vivas emitiendo ops tras
         // el dispose del host.
+        const entryOwner = new Owner();
+        entryCleanups.push(() => entryOwner.dispose());
+        const lifecycle = createLifecycleCollector();
+        const triggerRetry = () => {
+            const cur = instances.get(entry.id);
+            if (cur) destroy(cur);
+            topEntry = null;
+            void sync();
+        };
+        const runScreen = <T>(fn: () => T): T => {
+            _pushComponentContext();
+            try {
+                return runWithLifecycleCollector(lifecycle, () =>
+                    runWithOwner(entryOwner, fn),
+                );
+            } finally {
+                _popComponentContext();
+            }
+        };
         let uiResult: UIResult;
         try {
-            uiResult = (await factory(ctx)) as UIResult;
+            if (loaderError !== undefined && typeof errorBoundary === "function") {
+                uiResult = (await runScreen(() =>
+                    errorBoundary({ ...ctx, error: loaderError, retry: triggerRetry }),
+                )) as UIResult;
+            } else {
+                uiResult = (await runScreen(() => factory(ctx))) as UIResult;
+            }
         } catch (e) {
-            try { runEntryCleanups(); } catch (ce) { reportError(ce, entry); }
-            throw e;
+            if (typeof errorBoundary === "function") {
+                reportError(e, entry);
+                try {
+                    uiResult = (await runScreen(() =>
+                        errorBoundary({ ...ctx, error: e, retry: triggerRetry }),
+                    )) as UIResult;
+                } catch (ebErr) {
+                    try { runEntryCleanups(); } catch (ce) { reportError(ce, entry); }
+                    throw ebErr;
+                }
+            } else {
+                try { runEntryCleanups(); } catch (ce) { reportError(ce, entry); }
+                throw e;
+            }
         }
         if (closed) { runEntryCleanups(); return null; }
         // Página no-universal (ElurTemplate de kit u otro retorno):
@@ -360,13 +623,17 @@ export function createScreenHost(opts: {
         // entry (destroy/dispose), sin depender de que el diff los toque.
         for (const fn of entryCleanups) reconciler.onDispose(fn);
         entryCleanups.length = 0;
-        return { entry, reconciler, rootId: reconciler.rootId, handlerNames };
+        return {
+            entry,
+            reconciler,
+            rootId: reconciler.rootId,
+            handlerNames,
+            lifecycle,
+            mountedOnce: false,
+            visible: false,
+            activeEnterCleanups: [],
+        };
     }
-
-    // Entries con pantalla actualmente montada en el shell (hijos DOM).
-    // El preview de pop necesita el índice "bajo la top" entre los hijos
-    // reales — no el índice de stack (los detached no ocupan posición).
-    const attachedIds = new Set<string>();
 
     function attach(inst: ScreenInst, index: number, reattached: boolean) {
         attachedIds.add(inst.entry.id);
@@ -376,10 +643,41 @@ export function createScreenHost(opts: {
         // restore ya lo emitió el reconciler (o no había nada que
         // enfocar) — re-emitir duplicaría el anuncio de TalkBack.
         if (reattached) inst.reconciler.restoreFocus();
+        if (!inst.mountedOnce) {
+            inst.mountedOnce = true;
+            for (const fn of inst.lifecycle.mountHooks) {
+                try {
+                    const clean = fn();
+                    if (typeof clean === "function") inst.reconciler.onDispose(clean as () => void);
+                } catch (e) {
+                    reportError(e, inst.entry);
+                }
+            }
+        }
+        if (!inst.visible) {
+            inst.visible = true;
+            for (const fn of inst.lifecycle.enterHooks) {
+                try {
+                    const clean = fn();
+                    if (typeof clean === "function") inst.activeEnterCleanups.push(clean as () => void);
+                } catch (e) {
+                    reportError(e, inst.entry);
+                }
+            }
+        }
     }
     function detach(inst: ScreenInst) {
         attachedIds.delete(inst.entry.id);
         emit({ op: "remove-child", parentId: shellId, childId: inst.rootId });
+        if (inst.visible) {
+            inst.visible = false;
+            for (const clean of inst.activeEnterCleanups.splice(0)) {
+                try { clean(); } catch (e) { reportError(e, inst.entry); }
+            }
+            for (const fn of inst.lifecycle.leaveHooks) {
+                try { fn(); } catch (e) { reportError(e, inst.entry); }
+            }
+        }
     }
     function destroy(inst: ScreenInst) {
         // remove-child ANTES de los deletes: en un pop el saliente muere
@@ -526,6 +824,18 @@ export function createScreenHost(opts: {
     function dispose() {
         if (closed) return;
         disposeEffect();
+        // Overlays primero: sus reconcilers deben destruirse con el
+        // ScreenHost vivo (el host de overlays desaparece con la app).
+        for (const h of [...openOverlays]) {
+            try { h.close(); } catch { /* teardown best-effort */ }
+        }
+        openOverlays.clear();
+        backInterceptors.length = 0;
+        if (lastBackActive) {
+            lastBackActive = false;
+            try { opts.onBackInterceptChange?.(false); } catch { /* hook host */ }
+        }
+        clearOverlayHost(overlayBinding);
         // Destruir todas las instancias ANTES de cerrar: sus delete-node
         // postorder deben emitirse (liberan el backend). Tras `closed`
         // un render tardío aborta sin emitir ni registrar recursos.
@@ -545,6 +855,9 @@ export function createScreenHost(opts: {
         dispose,
         get topEntry() { return topEntry; },
         shellId,
+        /** ADR-0200 — back LIFO: overlays/guards antes del router. */
+        handleBack,
+        pushBackInterceptor,
         /**
          * R4.1 — contadores de recursos vivos agregados sobre las
          * instancias de pantalla (nodos/effects/worklets/idMap por

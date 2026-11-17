@@ -50,11 +50,76 @@ import { createUiThreadRunner, type UiWorkletBridge } from "../../animations/uiR
 import { createModuleRuntime, moduleError } from "../../native/module";
 import type { ModuleRuntime } from "../../native/module";
 import { setSystemColorScheme } from "../../style/theme";
+import { setAppState } from "../../router/lifecycle";
 import { Platform } from "../../platform";
 import {
     disposeSharedRegions,
     resolveSharedMarker,
 } from "../../native/sharedMemory";
+import {
+    ElurAbortController,
+    ElurAbortSignal,
+    ElurCustomEvent,
+    ElurEvent,
+    ElurEventTarget,
+    ElurTextDecoder,
+    ElurTextEncoder,
+    ElurURL,
+    ElurURLSearchParams,
+    elurGetRandomValues,
+    elurRandomUUID,
+    elurStructuredClone,
+    installWinterTCGlobals,
+} from "../../runtime/wintertc-globals";
+
+import {
+    ElurHeaders,
+    ElurRequest,
+    ElurResponse,
+    universalFetch,
+    setHttpBaseUrl,
+    getHttpBaseUrl,
+    setHttpAdapter,
+    setHostHttpEntry,
+    clearHostHttpEntry,
+    httpModuleDef,
+    resolveHttpUrl,
+    installFetchGlobals,
+} from "../../native/http";
+import {
+    clearNodeMeasureResolver,
+    setNodeMeasureResolver,
+    uiModuleDef,
+    type NodeMeasureResolver,
+} from "../../runtime/environment";
+
+export {
+    ElurAbortController,
+    ElurAbortSignal,
+    ElurCustomEvent,
+    ElurEvent,
+    ElurEventTarget,
+    ElurTextDecoder,
+    ElurTextEncoder,
+    ElurURL,
+    ElurURLSearchParams,
+    elurGetRandomValues,
+    elurRandomUUID,
+    elurStructuredClone,
+    installWinterTCGlobals,
+    ElurHeaders,
+    ElurRequest,
+    ElurResponse,
+    universalFetch,
+    setHttpBaseUrl,
+    getHttpBaseUrl,
+    setHttpAdapter,
+    resolveHttpUrl,
+    installFetchGlobals,
+};
+
+installWinterTCGlobals();
+installFetchGlobals();
 
 // Tipo del host object nativo (lo provee el .cpp — no es código nuestro)
 interface NativeBridge {
@@ -260,6 +325,8 @@ export interface EmbeddedHost {
     flush: () => void;
     /** ADR-0133 — URL externa → app del sistema (no-op sin la cap). */
     openUrl: (url: string) => void;
+    /** ADR-0200 — activa/desactiva la intercepción nativa de Back/Escape cuando hay overlays/guards. */
+    setBackIntercept: (active: boolean) => void;
     dispatchEvent: (handlerName: string, payload?: string) => void;
     /** Estado de sesión (V13) — ver SessionState. */
     state: () => SessionState;
@@ -474,6 +541,7 @@ export function createEmbeddedHost(
         g.clearTimeout = clear;
         g.clearInterval = clear;
     }
+    installWinterTCGlobals();
 
     // ADR-0132: esquema inicial del SO — los cambios llegan por el
     // evento "__elur_scheme" (MainActivity.onConfigurationChanged, uiMode).
@@ -587,6 +655,33 @@ export function createEmbeddedHost(
             bridge()?.cancelCommand?.(callId);
         },
     });
+    const hasModuleBridge = typeof bridge()?.callCommand === "function";
+    const builtinHttpHandle = hasModuleBridge ? modules.register(httpModuleDef) : null;
+    if (builtinHttpHandle) setHostHttpEntry(builtinHttpHandle);
+    const builtinUiHandle = hasModuleBridge ? modules.register(uiModuleDef) : null;
+    const nativeMeasureResolver: NodeMeasureResolver | null = builtinUiHandle
+        ? async (numericId: number) => {
+            if (sessionState === "closing" || sessionState === "closed") {
+                return { x: 0, y: 0, width: 0, height: 0 };
+            }
+            if (pending.length > 0) host.flush();
+            try {
+                const r = (await builtinUiHandle.invoke("measureInWindow", { id: numericId })) as {
+                    x?: unknown; y?: unknown; width?: unknown; height?: unknown;
+                } | null;
+                const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+                return {
+                    x: num(r?.x),
+                    y: num(r?.y),
+                    width: num(r?.width),
+                    height: num(r?.height),
+                };
+            } catch {
+                return { x: 0, y: 0, width: 0, height: 0 };
+            }
+        }
+        : null;
+    if (nativeMeasureResolver) setNodeMeasureResolver(nativeMeasureResolver);
 
     const host: EmbeddedHost = {
         emit(op) {
@@ -834,15 +929,21 @@ export function createEmbeddedHost(
         openUrl: (url: string) => {
             if (typeof ElurBridge !== "undefined") ElurBridge.openUrl?.(url);
         },
+        setBackIntercept: (active: boolean) => {
+            if (!builtinUiHandle || sessionState === "closing" || sessionState === "closed") return;
+            void builtinUiHandle.invoke("setBackIntercept", { active: Boolean(active) }).catch(() => { });
+        },
         suspend() {
             if (sessionState === "active") {
                 sessionState = "suspended";
+                setAppState("background");
                 pushEvent("suspend");
             }
         },
         resume() {
             if (sessionState !== "suspended") return;
             sessionState = "active";
+            setAppState("active");
             pushEvent("resume");
             for (const id of parkedTimers.splice(0)) fireTimer(id);
             // U11: re-arma el frame source — los cbs aparcados y las ops
@@ -890,6 +991,8 @@ export function createEmbeddedHost(
             // Las invocaciones pendientes rechazan session_reset —
             // ninguna promesa de módulo queda colgada tras el cierre
             // (V13); los listeners se desuscriben best-effort (ADR-0076).
+            if (builtinHttpHandle) clearHostHttpEntry(builtinHttpHandle);
+            if (nativeMeasureResolver) clearNodeMeasureResolver(nativeMeasureResolver);
             modules.reset();
             const g = globalThis as Record<string, unknown>;
             delete g.__elurCallHandler;

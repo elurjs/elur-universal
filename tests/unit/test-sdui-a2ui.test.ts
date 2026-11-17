@@ -8,6 +8,8 @@ import {
     a2uiActions, a2uiSignalName, createA2uiRenderer,
 } from "../../src/sdui/a2ui";
 import { mountEnvelope, validateEnvelope } from "../../src/sdui/envelope";
+import { lowerDocument } from "../../src/sdui/lower";
+import { renderTestScreen } from "../../src/testing";
 
 const CAT = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json";
 
@@ -131,8 +133,14 @@ describe("sdui A2UI adapter — stream → envelope", () => {
         const s = JSON.stringify(env.doc!.root);
         expect(s).toContain('"input"');
         const fns = Object.values(m.handlers);
-        // el handler de input hace set contact.name = event.text
-        for (const fn of fns) await fn({ text: "Marie" });
+        // el handler de input hace set contact.name = event.data.text —
+        // el backend despacha el EventEnvelope completo (src/events.ts)
+        for (const fn of fns) {
+            await fn({
+                v: 5, event: "input", origin: "user", ts: 0,
+                data: { text: "Marie" },
+            });
+        }
         expect(m.signals["contact.name"].value).toBe("Marie");
     });
 
@@ -211,6 +219,8 @@ describe("sdui A2UI adapter — stream → envelope", () => {
         });
         expect(r.envelope("s")).not.toBeNull();
         // el fantasma queda omitido; el desconocido cae a text + diag
+        expect(r.envelopeDiagnostics("s").some((d) =>
+            d.rule === "sdui.a2ui.component")).toBe(true);
         const d3 = r.apply({ version: "v0.9", deleteSurface: { surfaceId: "s" } });
         expect(r.surfaces()).toEqual([]);
         expect(d3).toEqual([]);
@@ -220,5 +230,431 @@ describe("sdui A2UI adapter — stream → envelope", () => {
         expect(a2uiSignalName("/a/b/c")).toBe("a.b.c");
         expect(a2uiSignalName("/a~1b/c~0d")).toBe("a/b.c~d");
         expect(a2uiSignalName("/")).toBe("");
+    });
+
+    it("Image emite src + label en props (no url/semantics)", () => {
+        const r = createA2uiRenderer();
+        r.apply({
+            version: "v0.9",
+            createSurface: { surfaceId: "img", catalogId: CAT },
+        });
+        r.apply({
+            version: "v0.9",
+            updateComponents: {
+                surfaceId: "img",
+                components: [
+                    { id: "root", component: "Column", children: ["pic"] },
+                    {
+                        id: "pic", component: "Image",
+                        url: "https://x.test/a.png",
+                        description: "Foto de puerto",
+                        fit: "scaleDown",
+                    },
+                ],
+            },
+        });
+        const env = r.envelope("img")!;
+        const img = (env.doc!.root as Record<string, unknown>)
+            .children as Array<Record<string, unknown>>;
+        const node = img[0];
+        expect(node.props).toMatchObject({
+            src: "https://x.test/a.png",
+            label: "Foto de puerto",
+        });
+        expect((node.props as Record<string, unknown>).url).toBeUndefined();
+        expect(node.semantics).toBeUndefined();
+
+        const lowered = lowerDocument(env.doc!, {
+            signals: {}, intents: { signals: {} }, mode: "static",
+        });
+        const out = (lowered.document.root as Record<string, unknown>)
+            .children as Array<Record<string, unknown>>;
+        expect(out[0].props).toMatchObject({
+            src: "https://x.test/a.png",
+            label: "Foto de puerto",
+        });
+    });
+
+    it("CheckBox/TextField/DateTimeInput materializan variantes portables", () => {
+        const r = createA2uiRenderer();
+        r.apply({
+            version: "v0.9",
+            createSurface: { surfaceId: "form", catalogId: CAT },
+        });
+        r.apply({
+            version: "v0.9",
+            updateComponents: {
+                surfaceId: "form",
+                components: [
+                    {
+                        id: "root", component: "Column",
+                        children: ["cb", "tf", "dt"],
+                    },
+                    {
+                        id: "cb", component: "CheckBox",
+                        label: "Acepto", value: { path: "/ok" },
+                    },
+                    {
+                        id: "tf", component: "TextField",
+                        label: "Notas", variant: "longText", rows: 4,
+                    },
+                    {
+                        id: "dt", component: "DateTimeInput",
+                        label: "Hora", type: "time",
+                    },
+                ],
+            },
+        });
+        const root = (r.envelope("form")!.doc!.root as Record<string, unknown>)
+            .children as Array<Record<string, unknown>>;
+        const sw = (root[0].children as Array<Record<string, unknown>>)[0];
+        expect(sw.props).toMatchObject({ variant: "checkbox" });
+        expect(root[1].props).toMatchObject({ multiline: true, rows: 4 });
+        expect(root[2].props).toMatchObject({ keyboard: "time" });
+    });
+
+    it("el alias `semantics` se fusiona en props y no pisa el valor explícito", () => {
+        const lowered = lowerDocument({
+            root: {
+                type: "text", text: "Hola",
+                props: { label: "explícito" },
+                semantics: { label: "alias", hint: "pista" },
+            },
+        }, { signals: {}, intents: { signals: {} }, mode: "static" });
+        expect(lowered.document.root.props).toMatchObject({
+            label: "explícito",
+            hint: "pista",
+        });
+    });
+
+    it("Tabs: tablist/tab/tabpanel con estado local y cambio de panel", () => {
+        const r = createA2uiRenderer();
+        r.apply({ version: "v0.9", createSurface: { surfaceId: "t", catalogId: CAT } });
+        r.apply({
+            version: "v0.9",
+            updateComponents: {
+                surfaceId: "t",
+                components: [
+                    { id: "root", component: "Column", children: ["tabs"] },
+                    {
+                        id: "tabs", component: "Tabs",
+                        tabs: [
+                            { title: "Uno", child: "p1" },
+                            { title: "Dos", child: "p2" },
+                        ],
+                    },
+                    { id: "p1", component: "Text", text: "Panel A" },
+                    { id: "p2", component: "Text", text: "Panel B" },
+                ],
+            },
+        });
+        const env = r.envelope("t")!;
+        expect(JSON.stringify(env.doc).includes("no soportado")).toBe(false);
+        expect(env.signals!["__a2ui_tab_tabs"]).toBe(0);
+        const m = mountEnvelope(env, { warn: () => { } });
+        const screen = renderTestScreen(m);
+        const tabs = screen.byRole("tab");
+        const panels = screen.byRole("tabpanel");
+        expect(tabs.length).toBe(2);
+        expect(panels.length).toBe(2);
+        expect(tabs[0].semantics.selected).toBe(true);
+        expect(panels[0].style.display).not.toBe("none");
+        expect(panels[1].style.display).toBe("none");
+
+        screen.fire.press(tabs[1]);
+        expect(m.signals["__a2ui_tab_tabs"].value).toBe(1);
+        expect(tabs[1].semantics.selected).toBe(true);
+        expect(panels[1].style.display).not.toBe("none");
+        expect(panels[0].style.display).toBe("none");
+        expect(screen.text(panels[1])).toContain("Panel B");
+    });
+
+    it("Modal: trigger abre dialog y Cerrar lo cierra", () => {
+        const r = createA2uiRenderer();
+        r.apply({ version: "v0.9", createSurface: { surfaceId: "m", catalogId: CAT } });
+        r.apply({
+            version: "v0.9",
+            updateComponents: {
+                surfaceId: "m",
+                components: [
+                    { id: "root", component: "Column", children: ["modal"] },
+                    {
+                        id: "modal", component: "Modal",
+                        trigger: "open", content: "box",
+                    },
+                    {
+                        id: "open", component: "Button", child: "openlbl",
+                        action: { event: { name: "open" } },
+                    },
+                    { id: "openlbl", component: "Text", text: "Abrir" },
+                    {
+                        id: "box", component: "Column",
+                        children: ["boxtxt"],
+                    },
+                    { id: "boxtxt", component: "Text", text: "Contenido" },
+                ],
+            },
+        });
+        const env = r.envelope("m")!;
+        expect(JSON.stringify(env.doc).includes("no soportado")).toBe(false);
+        expect(env.signals!["__a2ui_modal_modal"]).toBe(0);
+        const m = mountEnvelope(env, {
+            actions: a2uiActions({ onAction: () => { } }),
+            warn: () => { },
+        });
+        const screen = renderTestScreen(m);
+        const dialog = screen.byRole("dialog")[0];
+        const buttons = screen.findAll((n) => n.type === "button");
+        expect(dialog.style.display).toBe("none");
+
+        screen.fire.press(buttons[0]);
+        expect(m.signals["__a2ui_modal_modal"].value).toBe(1);
+        expect(dialog.style.display).not.toBe("none");
+        expect(screen.text(dialog)).toContain("Contenido");
+
+        screen.fire.press(screen.byLabel("Cerrar")[0]);
+        expect(m.signals["__a2ui_modal_modal"].value).toBe(0);
+        expect(dialog.style.display).toBe("none");
+    });
+
+    it("ChoicePicker exclusivo y múltiple escriben el data model", () => {
+        const r = createA2uiRenderer();
+        r.apply({ version: "v0.9", createSurface: { surfaceId: "c", catalogId: CAT } });
+        r.apply({
+            version: "v0.9",
+            updateComponents: {
+                surfaceId: "c",
+                components: [
+                    { id: "root", component: "Column", children: ["one", "many"] },
+                    {
+                        id: "one", component: "ChoicePicker",
+                        label: "Color",
+                        options: [
+                            { label: "Rojo", value: "red" },
+                            { label: "Azul", value: "blue" },
+                        ],
+                        value: { path: "/color" },
+                    },
+                    {
+                        id: "many", component: "ChoicePicker",
+                        variant: "multipleSelection",
+                        label: "Extras",
+                        options: [
+                            { label: "Uno", value: "a" },
+                            { label: "Dos", value: "b" },
+                            { label: "Tres", value: "c" },
+                        ],
+                        value: { path: "/tags" },
+                    },
+                ],
+            },
+        });
+        r.apply({
+            version: "v0.9",
+            updateDataModel: {
+                surfaceId: "c", path: "/",
+                value: { color: ["red"], tags: ["a"] },
+            },
+        });
+        const env = r.envelope("c")!;
+        expect(JSON.stringify(env.doc).includes("no soportado")).toBe(false);
+        const m = mountEnvelope(env, { warn: () => { } });
+        const screen = renderTestScreen(m);
+        const radios = screen.byRole("radio");
+        const checks = screen.byRole("checkbox");
+        expect(radios.length).toBe(2);
+        expect(checks.length).toBe(3);
+        expect(radios[0].semantics.checked).toBe(true);
+
+        screen.fire.press(radios[1]);
+        expect(m.signals["color"].value).toEqual(["blue"]);
+        expect(radios[1].semantics.checked).toBe(true);
+        expect(radios[0].semantics.checked).toBe(false);
+
+        screen.fire.press(checks[2]);
+        expect(m.signals["tags"].value).toEqual(["a", "c"]);
+        expect(checks[2].semantics.checked).toBe(true);
+        screen.fire.press(checks[0]);
+        expect(m.signals["tags"].value).toEqual(["c"]);
+        expect(checks[0].semantics.checked).toBe(false);
+    });
+
+    it("checks → invalid semántico + mensaje del primer fallo", () => {
+        const r = createA2uiRenderer();
+        r.apply({ version: "v0.9", createSurface: { surfaceId: "f", catalogId: CAT } });
+        r.apply({
+            version: "v0.9",
+            updateComponents: {
+                surfaceId: "f",
+                components: [
+                    { id: "root", component: "Column", children: ["email"] },
+                    {
+                        id: "email", component: "TextField",
+                        label: "Correo", value: { path: "/form/email" },
+                        checks: [
+                            {
+                                call: "required",
+                                args: { value: { path: "/form/email" } },
+                                message: "Obligatorio",
+                            },
+                            {
+                                call: "email",
+                                args: { value: { path: "/form/email" } },
+                                message: "Email inválido",
+                            },
+                        ],
+                    },
+                ],
+            },
+        });
+        const env = r.envelope("f")!;
+        expect(JSON.stringify(env.doc).includes("no soportado")).toBe(false);
+        const m = mountEnvelope(env, { warn: () => { } });
+        const screen = renderTestScreen(m);
+        const input = screen.find((n) => n.type === "text-input")!;
+        const requiredMsg = screen.findAll((n) =>
+            n.type === "text" && n.text === "Obligatorio")[0];
+        const emailMsg = screen.findAll((n) =>
+            n.type === "text" && n.text === "Email inválido")[0];
+        // `when` anidado: la visibilidad efectiva incluye ancestros.
+        const visible = (n: typeof requiredMsg): boolean => {
+            let cur: typeof n | null = n;
+            while (cur) {
+                if (cur.style.display === "none") return false;
+                cur = cur.parent;
+            }
+            return true;
+        };
+        expect(input.semantics.invalid).toBe(true);
+        expect(visible(requiredMsg)).toBe(true);
+        expect(visible(emailMsg)).toBe(false);
+
+        m.signals["form.email"].value = "ada@example.com";
+        expect(input.semantics.invalid).toBe(false);
+        expect(visible(requiredMsg)).toBe(false);
+        expect(visible(emailMsg)).toBe(false);
+
+        m.signals["form.email"].value = "no-es-email";
+        expect(input.semantics.invalid).toBe(true);
+        expect(visible(requiredMsg)).toBe(false);
+        expect(visible(emailMsg)).toBe(true);
+    });
+
+    it("funciones de formato usan formatters inyectados", () => {
+        const fmt = {
+            number: (v: number, o: { decimals?: number }) =>
+                `N${v.toFixed(o.decimals ?? 0)}`,
+            currency: (v: number, o: { currency: string }) =>
+                `${o.currency} ${v.toFixed(2)}`,
+            date: () => "15/01/2026",
+            plural: (n: number, forms: Record<string, string>) =>
+                n === 1 ? forms.one : forms.other,
+        };
+        const r = createA2uiRenderer();
+        r.apply({ version: "v0.9", createSurface: { surfaceId: "fmt", catalogId: CAT } });
+        r.apply({
+            version: "v0.9",
+            updateComponents: {
+                surfaceId: "fmt",
+                components: [
+                    {
+                        id: "root", component: "Column",
+                        children: ["n", "c", "d", "p"],
+                    },
+                    {
+                        id: "n", component: "Text",
+                        text: {
+                            call: "formatNumber",
+                            args: { value: { path: "/n" }, decimals: 2 },
+                        },
+                    },
+                    {
+                        id: "c", component: "Text",
+                        text: {
+                            call: "formatCurrency",
+                            args: {
+                                value: { path: "/n" },
+                                currency: "EUR",
+                            },
+                        },
+                    },
+                    {
+                        id: "d", component: "Text",
+                        text: {
+                            call: "formatDate",
+                            args: {
+                                value: { path: "/day" },
+                                format: "dd/MM/yyyy",
+                            },
+                        },
+                    },
+                    {
+                        id: "p", component: "Text",
+                        text: {
+                            call: "pluralize",
+                            args: {
+                                value: { path: "/count" },
+                                one: "un elemento",
+                                other: "elementos",
+                            },
+                        },
+                    },
+                ],
+            },
+        });
+        r.apply({
+            version: "v0.9",
+            updateDataModel: {
+                surfaceId: "fmt", path: "/",
+                value: {
+                    n: 12.345, day: Date.UTC(2026, 0, 15),
+                    count: 1,
+                },
+            },
+        });
+        const env = r.envelope("fmt")!;
+        expect(r.envelopeDiagnostics("fmt").some((d) =>
+            d.rule === "sdui.a2ui.func")).toBe(false);
+        const m = mountEnvelope(env, { warn: () => { }, format: fmt });
+        const screen = renderTestScreen(m);
+        const text = screen.text(screen.root);
+        expect(text).toContain("N12.35");
+        expect(text).toContain("EUR 12.35");
+        expect(text).toContain("15/01/2026");
+        expect(text).toContain("un elemento");
+
+        m.signals["n"].value = 3.5;
+        m.signals["count"].value = 2;
+        expect(screen.text(screen.root)).toContain("N3.50");
+        expect(screen.text(screen.root)).toContain("elementos");
+    });
+
+    it("Icon: glifo estático y switch dinámico", () => {
+        const r = createA2uiRenderer();
+        r.apply({ version: "v0.9", createSurface: { surfaceId: "i", catalogId: CAT } });
+        r.apply({
+            version: "v0.9",
+            updateComponents: {
+                surfaceId: "i",
+                components: [
+                    { id: "root", component: "Row", children: ["s", "d"] },
+                    { id: "s", component: "Icon", name: "search" },
+                    { id: "d", component: "Icon", name: { path: "/icon" } },
+                ],
+            },
+        });
+        r.apply({
+            version: "v0.9",
+            updateDataModel: { surfaceId: "i", path: "/icon", value: "home" },
+        });
+        const env = r.envelope("i")!;
+        const root = env.doc!.root as Record<string, unknown>;
+        const children = root.children as Array<Record<string, unknown>>;
+        expect(children[0].text).toBe("🔍");
+        expect(children[0].props).toMatchObject({ role: "img", label: "search" });
+        expect(children[1].switch).toEqual({ ref: "icon" });
+        expect((children[1].cases as Record<string, unknown>).home)
+            .toBeTruthy();
+        expect(JSON.stringify(env.doc).includes("no soportado")).toBe(false);
     });
 });

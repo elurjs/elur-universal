@@ -1,0 +1,87 @@
+// ADR-0196 — gate de verdad de la matriz de capacidades.
+//
+// `exact` significa implementación real en el backend + evidencia
+// (unit/parity/TCK). Esta lista es deliberadamente explícita: promover
+// una capacidad a `exact` exige añadirla aquí en el mismo commit que su
+// implementación y su test. Sin esto, la matriz vuelve a prometer
+// capacidades que el host ignora en silencio (el fallo que corrigió
+// ADR-0196).
+//
+// Las props/eventos `no`/`approx` viven en la matriz con su nota y, si
+// divergen, con ficha ADR-0146; no necesitan estar aquí.
+
+import { describe, it, expect } from "vitest";
+import {
+    PROPS_CAPABILITY, EVENTS_CAPABILITY, CAPABILITY_PLATFORMS,
+    type CapabilityEntry,
+} from "../../src/ir/schema";
+
+/**
+ * Superficie con evidencia de implementación en web + Android + Linux.
+ * Fuente de la evidencia:
+ * - web: src/backends/web/index.ts (+ tests jsdom)
+ * - android: ElurRenderer.applyPropsOnView/attachEvent (+ JVM/emulador)
+ * - linux: Applicator::applyProp/attachEvent (+ TCK plataforma)
+ * - semántica: reconciler.update-semantics + TCK T4
+ */
+const VERIFIED_EXACT_PROPS = new Set([
+    "placeholder", "value", "checked", "src", "keyboard", "selection",
+    "accessible", "role", "live", "selected", "disabled", "hint",
+    "focused", "focusable", "expanded", "invalid",
+    "valueMin", "valueMax", "valueNow",
+    "dir", "spans", "scrollTop", "scrollLeft", "shortcut", "ref",
+    "variant", "horizontal", "inverted", "columns", "endReachedThreshold",
+]);
+
+const VERIFIED_EXACT_EVENTS = new Set([
+    "press", "longPress", "hover", "focus", "blur", "contextMenu",
+    "shortcut", "pan", "scroll", "input", "composition", "change",
+    "select", "submit", "pointer", "key", "endReached",
+]);
+
+function exactKeys(
+    table: Readonly<Record<string, CapabilityEntry>>,
+): string[] {
+    return Object.entries(table)
+        .filter(([, e]) =>
+            CAPABILITY_PLATFORMS.every((p) => e[p] === "exact"))
+        .map(([k]) => k)
+        .sort();
+}
+
+describe("ADR-0196 — matriz de capacidades honesta", () => {
+    it("toda prop exact/exact/exact está en la lista verificada", () => {
+        const exact = exactKeys(PROPS_CAPABILITY);
+        const unknown = exact.filter((k) => !VERIFIED_EXACT_PROPS.has(k));
+        expect(unknown, "props exact sin evidencia declarada").toEqual([]);
+        const stale = [...VERIFIED_EXACT_PROPS]
+            .filter((k) => !exact.includes(k))
+            .sort();
+        expect(stale, "props verificadas que ya no son exact").toEqual([]);
+    });
+
+    it("todo evento exact/exact/exact está en la lista verificada", () => {
+        const exact = exactKeys(EVENTS_CAPABILITY);
+        const unknown = exact.filter((k) => !VERIFIED_EXACT_EVENTS.has(k));
+        expect(unknown, "eventos exact sin evidencia declarada").toEqual([]);
+        const stale = [...VERIFIED_EXACT_EVENTS]
+            .filter((k) => !exact.includes(k))
+            .sort();
+        expect(stale, "eventos verificados que ya no son exact").toEqual([]);
+    });
+
+    it("las capacidades no exactas declaran nota y, si divergen, ficha", () => {
+        for (const [table, name] of [
+            [PROPS_CAPABILITY, "prop"],
+            [EVENTS_CAPABILITY, "event"],
+        ] as const) {
+            for (const [k, e] of Object.entries(table)) {
+                const exact = CAPABILITY_PLATFORMS.every(
+                    (p) => e[p] === "exact");
+                if (!exact) {
+                    expect(e.note, `${name}:${k} sin note`).toBeTruthy();
+                }
+            }
+        }
+    });
+});

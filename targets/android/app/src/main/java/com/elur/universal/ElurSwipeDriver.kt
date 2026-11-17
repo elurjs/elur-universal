@@ -19,10 +19,12 @@ interface ElurSwipeDriver {
  */
 interface ElurHostRenderer : ElurSwipeDriver {
     var onNavDepthChanged: ((Int) -> Unit)?
+    var onBackInterceptChanged: ((Boolean) -> Unit)?
     var onFirstApply: (() -> Unit)?
     var nativeListEnabled: Boolean
     var cesmEnabled: Boolean
     fun registerModule(module: ElurModule)
+    fun measureNodeInWindow(id: Int): FloatArray? = null
     fun onEngineFailed()
     fun installYogaCountSampler()
     fun setInspectEnabled(on: Boolean)

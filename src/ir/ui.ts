@@ -312,6 +312,11 @@ export function ui(strings: TemplateStringsArray, ...values: unknown[]): UIResul
             // ADR-0087 §gestures: marcador estructural del nodo — el
             // reconciler lo registra en uiGestureAdd; nunca es prop.
             n.dragFx = v as IRNode["dragFx"];
+        } else if (attrName === "ref") {
+            // ADR-0202 — NodeRef es un objeto con signals internas; no
+            // debe pasar por bindValue (lo convertiría en binding y el
+            // reconciler nunca vería `_bind`).
+            (n.props ??= {}).ref = v;
         } else if (attrName.startsWith("@")) {
             // @evento=${fn} → kind "js"; @evento.worklet=${fn|Worklet} →
             // kind "worklet" + class "continuous" forzada (ADR-0025, §6.3.3:

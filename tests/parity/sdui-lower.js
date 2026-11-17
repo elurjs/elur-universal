@@ -238,6 +238,29 @@ flush().then(function () {
                 navCalls[0][1].transition.name === "zoom",
                 "nav.transition → opts.transition custom/zoom");
 
+            // ADR-0218: montajes live sucesivos producen handlers con prefijo
+            // distinto (sin colisión en registry compartido de ScreenHost).
+            var btnEnv = {
+                sdui: SDUI_VERSION,
+                signals: { n: 0 },
+                doc: {
+                    root: {
+                        type: "button",
+                        props: { label: "Sumar" },
+                        events: { press: { do: [{ set: "n", value: 1 }] } },
+                        children: [{ type: "text", text: "Sumar" }],
+                    },
+                },
+            };
+            var mLiveA = mountEnvelope(btnEnv, {});
+            var mLiveB = mountEnvelope(btnEnv, {});
+            var hA = Object.keys(mLiveA.handlers)[0];
+            var hB = Object.keys(mLiveB.handlers)[0];
+            assert(Boolean(hA && hB && hA !== hB),
+                "montajes live generan nombres de handler disjuntos (" + hA + " vs " + hB + ")");
+            assert(Array.isArray(EXPR_OPS) && EXPR_OPS.length === 37,
+                "EXPR_OPS expone las 37 operaciones del AST");
+
             console.log("PARITY-END sdui-lower passed=" + passed + " failed=" + failed);
             if (failed > 0) { throw new Error("parity failed"); }
         });

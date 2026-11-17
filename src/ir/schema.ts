@@ -272,10 +272,13 @@ export type StyleKey =
     | "fontFamily" | "fontStyle" | "textTransform" | "textAlign"
     | "textDecoration" | "letterSpacing"
     // Visual
-    | "opacity" | "boxShadow" | "objectFit"
+    | "opacity" | "boxShadow" | "objectFit" | "backgroundGradient" | "cursor"
     // Bordes (widths por edge: Yoga reserva el espacio; Android dibuja
     // el trazo por lado con ElurBoxDrawable — ADR-0131; web: CSS)
-    | "borderRadius" | "borderWidth" | "borderColor" | "borderStyle"
+    | "borderRadius"
+    | "borderTopLeftRadius" | "borderTopRightRadius"
+    | "borderBottomRightRadius" | "borderBottomLeftRadius"
+    | "borderWidth" | "borderColor" | "borderStyle"
     | "borderTopWidth" | "borderRightWidth" | "borderBottomWidth" | "borderLeftWidth"
     | "borderInlineStartWidth" | "borderInlineEndWidth"
     | "borderBlockStartWidth" | "borderBlockEndWidth"
@@ -313,8 +316,10 @@ export type CanvasCmd =
     | { op: "clear"; color?: string }                 // fondo entero
     | { op: "rect"; x: number; y: number; w: number; h: number; radius?: number; fill?: string; stroke?: string; lineWidth?: number }
     | { op: "circle"; x: number; y: number; r: number; fill?: string; stroke?: string; lineWidth?: number }
+    | { op: "arc"; x: number; y: number; r: number; startAngle: number; endAngle: number; counterclockwise?: boolean; fill?: string; stroke?: string; lineWidth?: number }
     | { op: "line"; x1: number; y1: number; x2: number; y2: number; stroke?: string; lineWidth?: number }
     | { op: "path"; d: string; fill?: string; stroke?: string; lineWidth?: number }  // d = SVG path data
+    | { op: "svgPath"; d: string; fill?: string; stroke?: string; lineWidth?: number }
     | { op: "text"; text: string; x: number; y: number; color?: string; size?: number; font?: string; align?: "left" | "center" | "right" }
     | { op: "save" } | { op: "restore" }
     | { op: "translate"; x: number; y: number }
@@ -325,7 +330,8 @@ export type CanvasCmd =
 // cada backend mapea al atributo/flag nativo (type+inputmode en web,
 // InputType/imeOptions/autofillHints en Android).
 export type KeyboardType =
-    | "default" | "email" | "number" | "decimal" | "phone" | "url" | "password";
+    | "default" | "email" | "number" | "decimal" | "phone" | "url" | "password"
+    | "date" | "time" | "datetime";
 export type EnterKey = "done" | "go" | "next" | "search" | "send";
 /** `selection` = write-only: fija caret/rango programáticamente. */
 export type SelectionRange = { start: number; end: number };
@@ -383,8 +389,10 @@ export type StateStyleSpec = {
 
 /** Claves permitidas dentro de stateStyle — visuales sin re-layout. */
 export const STATE_STYLE_KEYS: ReadonlySet<string> = new Set<string>([
-    "color", "backgroundColor", "opacity",
+    "color", "backgroundColor", "backgroundGradient", "opacity", "cursor",
     "borderColor", "borderWidth", "borderRadius",
+    "borderTopLeftRadius", "borderTopRightRadius",
+    "borderBottomRightRadius", "borderBottomLeftRadius",
     "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth",
     "borderInlineStartWidth", "borderInlineEndWidth",
     "borderBlockStartWidth", "borderBlockEndWidth",
@@ -552,20 +560,21 @@ const NUM_ONLY = new Set([
     "gap", "rowGap", "columnGap", "flex", "flexGrow", "flexShrink", "zIndex",
     "aspectRatio",
     "fontSize", "lineHeight", "letterSpacing",
-    "borderRadius", "borderWidth", "borderTopWidth", "borderRightWidth",
+    "borderRadius",
+    "borderTopLeftRadius", "borderTopRightRadius",
+    "borderBottomRightRadius", "borderBottomLeftRadius",
+    "borderWidth", "borderTopWidth", "borderRightWidth",
     "borderBottomWidth", "borderLeftWidth", "borderInlineStartWidth",
     "borderInlineEndWidth", "borderBlockStartWidth", "borderBlockEndWidth",
     "opacity",
     "translateX", "translateY", "scaleX", "scaleY", "rotate",
 ]);
 const STRING_FREE = new Set([
-    "fontFamily", "boxShadow", "color", "backgroundColor", "borderColor",
-    "layout",
+    "fontFamily", "boxShadow", "color", "backgroundColor", "backgroundGradient",
+    "borderColor", "cursor", "layout",
 ]);
 const ENUMS: Record<string, ReadonlySet<string>> = {
-    // Intersección portátil — Yoga solo mapea row/column (los reverse no
-    // llegan al árbol nativo; en web sí renderizarían → divergencia).
-    flexDirection: new Set(["row", "column"]),
+    flexDirection: new Set(["row", "column", "row-reverse", "column-reverse"]),
     flexWrap: new Set(["wrap", "nowrap"]),
     justifyContent: new Set([
         "flex-start", "center", "flex-end", "space-between", "space-around",
@@ -591,9 +600,7 @@ const ENUMS: Record<string, ReadonlySet<string>> = {
     textTransform: new Set(["none", "uppercase", "lowercase", "capitalize"]),
     textDecoration: new Set(["none", "underline", "line-through"]),
     borderStyle: new Set(["solid", "dashed", "dotted", "none"]),
-    // Kotlin mapea cover/contain/fill; web además none/scale-down —
-    // estricto acota al set que ambos interpretan.
-    objectFit: new Set(["cover", "contain", "fill"]),
+    objectFit: new Set(["cover", "contain", "fill", "scale-down", "none"]),
 };
 
 /** Valida el VALOR de una clave de estilo contra el contrato portátil
@@ -636,8 +643,11 @@ export const STRICT_FLEXBOX_KEYS: ReadonlySet<string> = new Set<string>([
     "color", "backgroundColor", "fontSize", "fontWeight", "lineHeight",
     "fontFamily", "fontStyle", "textTransform", "textAlign",
     "textDecoration", "letterSpacing",
-    "opacity", "boxShadow", "objectFit",
-    "borderRadius", "borderWidth", "borderColor", "borderStyle",
+    "opacity", "boxShadow", "objectFit", "backgroundGradient", "cursor",
+    "borderRadius",
+    "borderTopLeftRadius", "borderTopRightRadius",
+    "borderBottomRightRadius", "borderBottomLeftRadius",
+    "borderWidth", "borderColor", "borderStyle",
     "borderTopWidth", "borderRightWidth", "borderBottomWidth",
     "borderLeftWidth", "borderInlineStartWidth", "borderInlineEndWidth",
     "borderBlockStartWidth", "borderBlockEndWidth",
@@ -869,6 +879,96 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         web: "exact", android: "exact", linux: "exact",
         note: "ADR-0179: forma canónica ctrl+alt+shift+meta+tecla (src/ir/shortcut.ts); solo valor estático",
     },
+    "maxLines": {
+        web: "exact", android: "approx", linux: "exact",
+        note: "ADR-0201: Linux verificado en host GTK (límite de líneas en medida y pintado); Android pendiente on-device",
+        divergence: { class: "aproximacion", adr: "ADR-0201" },
+    },
+    "textOverflow": {
+        web: "exact", android: "approx", linux: "approx",
+        note: "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente",
+        divergence: { class: "aproximacion", adr: "ADR-0201" },
+    },
+    "selectable": {
+        web: "exact", android: "approx", linux: "approx",
+        note: "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente",
+        divergence: { class: "aproximacion", adr: "ADR-0201" },
+    },
+    "multiline": {
+        web: "exact", android: "approx", linux: "no",
+        note: "ADR-0201: Android EditText materializa multiline/rows; Linux GtkEntry aún no",
+        divergence: { class: "aproximacion", adr: "ADR-0201" },
+    },
+    "rows": {
+        web: "exact", android: "approx", linux: "no",
+        note: "ADR-0201: Android EditText materializa multiline/rows; Linux GtkEntry aún no",
+        divergence: { class: "aproximacion", adr: "ADR-0201" },
+    },
+    "readOnly": {
+        web: "exact", android: "approx", linux: "approx",
+        note: "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente",
+        divergence: { class: "aproximacion", adr: "ADR-0201" },
+    },
+    "autoCapitalize": {
+        web: "exact", android: "approx", linux: "approx",
+        note: "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente",
+        divergence: { class: "aproximacion", adr: "ADR-0201" },
+    },
+    "spellcheck": {
+        web: "exact", android: "approx", linux: "approx",
+        note: "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente",
+        divergence: { class: "aproximacion", adr: "ADR-0201" },
+    },
+    "variant": {
+        web: "exact", android: "exact", linux: "exact",
+        note: "ADR-0216: <switch variant='switch|checkbox|radio'> en web (<input>), Android (Switch/CheckBox/RadioButton) y Linux (GtkSwitch/GtkCheckButton)",
+    },
+    "horizontal": {
+        web: "exact", android: "exact", linux: "exact",
+        note: "ADR-0216: eje horizontal en scroll-view/list (web flex/overflow-x, Android ElurListView HORIZONTAL + ElurHorizontalScrollView, Linux GtkScrolledWindow + Yoga row)",
+    },
+    "scrollLeft": {
+        web: "exact", android: "exact", linux: "exact",
+        note: "ADR-0216: posición horizontal lógica en scroll-view/list (espejo de scrollTop)",
+    },
+    "paging": {
+        web: "exact", android: "exact", linux: "approx",
+        note: "ADR-0216: web scroll-snap-type, Android PagerSnapHelper / page fling, Linux settle al múltiplo de página",
+        divergence: { class: "aproximacion", adr: "ADR-0216" },
+    },
+    "inverted": {
+        web: "exact", android: "exact", linux: "exact",
+        note: "ADR-0216: feeds anclados al final (web/Yoga column-reverse|row-reverse, Android reverseLayout+stackFromEnd, Linux ajuste final)",
+    },
+    "refreshing": {
+        web: "exact", android: "approx", linux: "approx",
+        note: "ADR-0216: indicador de pull-to-refresh activo en web/Android/Linux; calibración visual on-device pendiente",
+        divergence: { class: "aproximacion", adr: "ADR-0216" },
+    },
+    "endReachedThreshold": {
+        web: "exact", android: "exact", linux: "exact",
+        note: "ADR-0216: umbral [0..1] evaluado en el reconciliador sobre el payload completo de `scroll`",
+    },
+    "columns": {
+        web: "exact", android: "exact", linux: "exact",
+        note: "ADR-0216: multi-columna en list (web CSS Grid, Android GridLayoutManager, Linux Yoga row+wrap 100/N%)",
+    },
+    "fallbackSrc": {
+        web: "exact", android: "approx", linux: "exact",
+        note: "ADR-0204: fallback + load/error implementados en web/Linux (probado en host GTK); Android compilado, verificación on-device pendiente",
+        divergence: { class: "aproximacion", adr: "ADR-0204" },
+    },
+    "safeArea": {
+        web: "approx", android: "approx", linux: "approx",
+        note: "ADR-0196/0197: el reconciliador aplica padding reactivo desde windowInsets (emitidos en Android; 0 por defecto en desktop/web)",
+        divergence: { class: "aproximacion", adr: "ADR-0196" },
+    },
+    "keyboardAvoiding": {
+        web: "approx", android: "approx", linux: "approx",
+        note: "ADR-0196/0197: el reconciliador aplica paddingBottom reactivo desde windowInsets.imeBottom (emitido en Android)",
+        divergence: { class: "aproximacion", adr: "ADR-0196" },
+    },
+    "ref": { web: "exact", android: "exact", linux: "exact" },
 };
 
 /**
@@ -936,6 +1036,29 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     key: {
         web: "exact", android: "exact", linux: "exact",
         note: "{key,ctrl,alt,shift,meta} en vocabulario KeyboardEvent.key; android/linux traducen keycode/keyval (ADR-0179)",
+    },
+    refresh: {
+        web: "exact", android: "approx", linux: "approx",
+        note: "ADR-0216: pull-to-refresh (web touch/elur:refresh, Android over-pull en borde superior, Linux GtkScrolledWindow::edge-overshot)",
+        divergence: { class: "aproximacion", adr: "ADR-0216" },
+    },
+    endReached: {
+        web: "exact", android: "exact", linux: "exact",
+        note: "ADR-0216: disparo único por tamaño de contenido en el reconciliador sobre `scroll` {y,x,vh,vw,ch,cw}",
+    },
+    load: {
+        web: "exact", android: "approx", linux: "exact",
+        note: "ADR-0204: carga de imagen {width,height,fallback?}; web/Linux probados, Android compilado (on-device pendiente)",
+        divergence: { class: "aproximacion", adr: "ADR-0204" },
+    },
+    error: {
+        web: "exact", android: "approx", linux: "exact",
+        note: "ADR-0204: fallo definitivo {message,fallback?}; el fallback recuperable no emite error; Android compilado (on-device pendiente)",
+        divergence: { class: "aproximacion", adr: "ADR-0204" },
+    },
+    pinch: {
+        web: "no", android: "no", linux: "no",
+        note: "ADR-0196: vocabulario declarado; sin emisor todavía",
     },
 };
 

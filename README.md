@@ -6,7 +6,8 @@ Un solo framework: **un IR, un reconciler, backends puros**. Documento maestro:
 
 Estado vigente: `docs/ESTADO.md` (fuente viva por commit) · pendientes y
 diferidos: `docs/PENDIENTES.md` · implementación nativa consolidada:
-`docs/IMPLEMENTACION-NATIVA-v5.md`.
+`docs/IMPLEMENTACION-NATIVA-v5.md` · auditoría SOTA y hoja de ruta:
+`docs/AUDITORIA-STATE-OF-THE-ART-2026-11.md`.
 
 ## Estructura
 

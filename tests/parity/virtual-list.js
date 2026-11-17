@@ -139,7 +139,7 @@ function test_autowire_bounded_initial() {
     assertEq(batcher.rowCreates(), OVERSCAN, "vh=0 → solo overscan filas materializadas");
     var attach = findAttachScroll(batcher.ops);
     assert(attach !== null, "attach-event scroll emitido sobre el scroller");
-    assert(handlers[attach.handler] !== undefined, "handler __elur_vscroll registrado");
+    assert(handlers[attach.handler] !== undefined, "handler scroll interno registrado");
     var hFound = false;
     for (var i = 0; i < batcher.ops.length; i++) {
         var op = batcher.ops[i];

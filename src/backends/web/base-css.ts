@@ -32,8 +32,16 @@ export const ELUR_BASE_CSS =
     "button,input:not([type=checkbox]):not([type=range]),textarea{font:inherit;color:inherit;" +
     "background:transparent;appearance:none;-webkit-appearance:none}" +
     "button{cursor:pointer;text-align:inherit}" +
+    // button = acción rotulada: el contenido (el text absorbido como
+    // <span> hijo) se centra como en Android/Linux — el UA lo alinearía
+    // por text-align y este reset lo hereda de la row.
+    "[data-elur-type=\"button\"]{display:inline-flex;align-items:center;" +
+    "justify-content:center}" +
     "a{color:inherit;text-decoration:inherit}" +
     "img{display:block}" +
+    "[data-elur-refreshing=\"true\"]::before{content:\"\";display:block;width:20px;height:20px;" +
+    "margin:8px auto;border:2px solid currentColor;border-top-color:transparent;border-radius:9999px;" +
+    "opacity:.7}" +
     "::placeholder{color:currentColor;opacity:.6}" +
     ":focus-visible{outline:2px solid currentColor;outline-offset:2px}" +
     "@media (prefers-reduced-motion:reduce){*,*::before,*::after{" +
@@ -85,7 +93,8 @@ export function stateStyleDecls(style: Record<string, unknown>): string {
         if (v == null) continue;
         if (TRANSFORM_STYLE_KEYS.has(k)) { transforms[k] = v; continue; }
         const css = typeof v === "number" && !UNITLESS.has(k) ? `${v}px` : String(v);
-        parts.push(`${kebab(k)}:${css}!important`);
+        const prop = k === "backgroundGradient" ? "background-image" : kebab(k);
+        parts.push(`${prop}:${css}!important`);
     }
     const tf = composeTransformCss(transforms);
     if (tf) parts.push(`transform:${tf}!important`);

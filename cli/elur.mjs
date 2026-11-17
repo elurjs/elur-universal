@@ -66,8 +66,16 @@ if (cmd === "doctor") {
 
 if (cmd === "dev") {
     // Loop de desarrollo (T-8): watch → rebuild → install/relaunch.
-    // --json → logs NDJSON (ADR-0106).
-    run("bun", pkg("cli/dev.mjs"), ...args.slice(1));
+    // --json → logs NDJSON (ADR-0106). Ctrl+C/pkill del hijo no debe
+    // imprimir un stack del wrapper.
+    try {
+        run("bun", pkg("cli/dev.mjs"), ...args.slice(1));
+    } catch (e) {
+        if (e?.signal || e?.status === 130 || e?.status === 143) {
+            process.exit(0);
+        }
+        throw e;
+    }
     process.exit(0);
 }
 
@@ -116,6 +124,9 @@ const withApk = args.includes("--apk");
 const withAab = args.includes("--aab");
 const withSplits = args.includes("--splits");
 const withMinify = args.includes("--minify");
+// ADR-0213 — loop de desarrollo: omite bytecode (HBC/QJSC) y bundles
+// auxiliares; el host cae a source JS. Nunca en release.
+const devFast = args.includes("--dev-fast");
 // --app <entry.ts>: composition root de la app (V17 — modelo público).
 // El entry importa su app y el framework; los defaults son los del
 // ejemplo. La app exporta createApp(): AppResult (ver screen-host.ts).
@@ -162,6 +173,10 @@ if (surfaceArg !== null && !["native", "custom", "auto"].includes(surfaceArg)) {
 // en release+quickjs el fallo de gen-qjsc aborta el build (mejor que
 // un APK que hard-falla en boot por asset bytecode ausente).
 const requireQjsc = args.includes("--require-qjsc") || (isRelease && engineArg === "quickjs");
+if (devFast && (isRelease || requireHbc || requireQjsc)) {
+    console.error("[elur] --dev-fast no es compatible con --release/--require-hbc/--require-qjsc");
+    process.exit(1);
+}
 
 // --app puede ser el directorio de rutas (app/) o el entry.ts de la app —
 // con fichero se deriva <dir>/app; así el mismo flag sirve en todos los
@@ -228,19 +243,23 @@ if (target === "web" && args.includes("--ssr")) {
         "--platform", "android");
     // bundle de verificación on-device (P1-ENC): se carga con
     // am start -e appAsset elurEncParity.js
-    const encParitySrc = join(root, "tests/device/enc-parity.ts");
-    if (existsSync(encParitySrc)) {
-        run("bun", pkg("cli/gen-bundle.mjs"),
-            encParitySrc, "generated/elurEncParity.js",
-            "--platform", "android");
-    }
-    // suite de estrés on-device (ui`` end-to-end):
-    // am start -e appAsset elurStress.js -e benchmark true
-    const stressSrc = join(root, "tests/device/stress.ts");
-    if (existsSync(stressSrc)) {
-        run("bun", pkg("cli/gen-bundle.mjs"),
-            stressSrc, "generated/elurStress.js",
-            "--platform", "android");
+    // ADR-0213 — dev-fast no genera los bundles de verificación
+    // on-device (no se usan en el loop de UI).
+    if (!devFast) {
+        const encParitySrc = join(root, "tests/device/enc-parity.ts");
+        if (existsSync(encParitySrc)) {
+            run("bun", pkg("cli/gen-bundle.mjs"),
+                encParitySrc, "generated/elurEncParity.js",
+                "--platform", "android");
+        }
+        // suite de estrés on-device (ui`` end-to-end):
+        // am start -e appAsset elurStress.js -e benchmark true
+        const stressSrc = join(root, "tests/device/stress.ts");
+        if (existsSync(stressSrc)) {
+            run("bun", pkg("cli/gen-bundle.mjs"),
+                stressSrc, "generated/elurStress.js",
+                "--platform", "android");
+        }
     }
 
     // 2. copiar a assets vía staging (V16): los archivos se escriben a
@@ -251,58 +270,67 @@ if (target === "web" && args.includes("--ssr")) {
     const staging = join(assets, ".staging");
     rmSync(staging, { recursive: true, force: true });
     mkdirSync(staging, { recursive: true });
-    for (const f of ["elurSignals.js", "elurApp.js", "elurEncParity.js", "elurStress.js"]) {
+    const assetFiles = devFast
+        ? ["elurSignals.js", "elurApp.js"]
+        : ["elurSignals.js", "elurApp.js", "elurEncParity.js", "elurStress.js"];
+    for (const f of assetFiles) {
         const src = join(project, "generated", f);
         if (existsSync(src)) copyFileSync(src, join(staging, f));
     }
 
-    // 3. HBC para el engine Hermes (ADR-0016): ES5 → bytecode v99.
-    //    Fallo con --require-hbc → build aborta. Sin él: warning y los
-    //    .hbc anteriores se borran del staging — el APK nunca mezcla
-    //    bytecode de un build previo con JS de este.
-    let hbcOk = true;
-    try {
-        for (const b of ["elurSignals", "elurApp"]) {
-            run("bun", pkg("cli/gen-es5.mjs"), `generated/${b}.js`, `generated/${b}.es5.js`);
-            run("bun", pkg("cli/gen-hbc.mjs"), `generated/${b}.es5.js`);
-            copyFileSync(join(project, "generated", `${b}.es5.hbc`), join(staging, `${b}.hbc`));
+    let hbcOk = false;
+    let qjscOk = false;
+    if (devFast) {
+        console.log("[elur] dev-fast: sin HBC/QJSC — el host usa source JS");
+    } else {
+        // 3. HBC para el engine Hermes (ADR-0016): ES5 → bytecode v99.
+        //    Fallo con --require-hbc → build aborta. Sin él: warning y los
+        //    .hbc anteriores se borran del staging — el APK nunca mezcla
+        //    bytecode de un build previo con JS de este.
+        hbcOk = true;
+        try {
+            for (const b of ["elurSignals", "elurApp"]) {
+                run("bun", pkg("cli/gen-es5.mjs"), `generated/${b}.js`, `generated/${b}.es5.js`);
+                run("bun", pkg("cli/gen-hbc.mjs"), `generated/${b}.es5.js`);
+                copyFileSync(join(project, "generated", `${b}.es5.hbc`), join(staging, `${b}.hbc`));
+            }
+        } catch (e) {
+            hbcOk = false;
+            for (const f of readdirSync(staging)) {
+                if (f.endsWith(".hbc")) rmSync(join(staging, f));
+            }
+            if (requireHbc) {
+                console.error(`[elur] gen:hbc FALLÓ con --require-hbc: ${e.message?.split("\n")[0]}`);
+                rmSync(staging, { recursive: true, force: true });
+                process.exit(1);
+            }
+            console.warn(`[elur] gen:hbc omitido (${e.message?.split("\n")[0]}) — Hermes usará source JS`);
         }
-    } catch (e) {
-        hbcOk = false;
-        for (const f of readdirSync(staging)) {
-            if (f.endsWith(".hbc")) rmSync(join(staging, f));
-        }
-        if (requireHbc) {
-            console.error(`[elur] gen:hbc FALLÓ con --require-hbc: ${e.message?.split("\n")[0]}`);
-            rmSync(staging, { recursive: true, force: true });
-            process.exit(1);
-        }
-        console.warn(`[elur] gen:hbc omitido (${e.message?.split("\n")[0]}) — Hermes usará source JS`);
-    }
 
-    // 3b. QJSC para el engine QuickJS (ADR-0157): el mismo .es5.js que
-    //    alimenta hermesc → bytecode BC 28 vía qjsc -b -C -s del clone
-    //    de referencia (-s único: conserva debug info para stacks de
-    //    producción — ADR-0192; mismo árbol que el vendored — ADR-0156). Misma
-    //    política que hbc: fallo con --require-qjsc aborta; sin él,
-    //    warning y purge — el APK nunca mezcla builds.
-    let qjscOk = true;
-    try {
-        for (const b of ["elurSignals", "elurApp"]) {
-            run("bun", pkg("cli/gen-qjsc.mjs"), `generated/${b}.es5.js`);
-            copyFileSync(join(project, "generated", `${b}.es5.qjsc`), join(staging, `${b}.qjsc`));
+        // 3b. QJSC para el engine QuickJS (ADR-0157): el mismo .es5.js que
+        //    alimenta hermesc → bytecode BC 28 vía qjsc -b -C -s del clone
+        //    de referencia (-s único: conserva debug info para stacks de
+        //    producción — ADR-0192; mismo árbol que el vendored — ADR-0156). Misma
+        //    política que hbc: fallo con --require-qjsc aborta; sin él,
+        //    warning y purge — el APK nunca mezcla builds.
+        qjscOk = true;
+        try {
+            for (const b of ["elurSignals", "elurApp"]) {
+                run("bun", pkg("cli/gen-qjsc.mjs"), `generated/${b}.es5.js`);
+                copyFileSync(join(project, "generated", `${b}.es5.qjsc`), join(staging, `${b}.qjsc`));
+            }
+        } catch (e) {
+            qjscOk = false;
+            for (const f of readdirSync(staging)) {
+                if (f.endsWith(".qjsc")) rmSync(join(staging, f));
+            }
+            if (requireQjsc) {
+                console.error(`[elur] gen:qjsc FALLÓ con --require-qjsc: ${e.message?.split("\n")[0]}`);
+                rmSync(staging, { recursive: true, force: true });
+                process.exit(1);
+            }
+            console.warn(`[elur] gen:qjsc omitido (${e.message?.split("\n")[0]}) — QuickJS usará source JS`);
         }
-    } catch (e) {
-        qjscOk = false;
-        for (const f of readdirSync(staging)) {
-            if (f.endsWith(".qjsc")) rmSync(join(staging, f));
-        }
-        if (requireQjsc) {
-            console.error(`[elur] gen:qjsc FALLÓ con --require-qjsc: ${e.message?.split("\n")[0]}`);
-            rmSync(staging, { recursive: true, force: true });
-            process.exit(1);
-        }
-        console.warn(`[elur] gen:qjsc omitido (${e.message?.split("\n")[0]}) — QuickJS usará source JS`);
     }
 
     // 4. Swap atómico por archivo + purga de elur* no regenerados.
@@ -350,11 +378,16 @@ if (target === "web" && args.includes("--ssr")) {
     run("bun", pkg("cli/gen-bundle.mjs"),
         appEntry ?? defaultAppEntry, "generated/elurApp.js",
         "--platform", target);
-    run("bun", pkg("cli/gen-es5.mjs"),
-        "generated/elurApp.js", "generated/elurApp.es5.js");
-    run("bun", pkg("cli/gen-qjsc.mjs"), "generated/elurApp.es5.js");
-    console.log(`[elur] ${target} → generated/elurApp.{js,es5.qjsc} ` +
-        `(host targets/${target} pendiente — fase 1)`);
+    if (devFast) {
+        const staleQjsc = join(project, "generated/elurApp.es5.qjsc");
+        if (existsSync(staleQjsc)) rmSync(staleQjsc, { force: true });
+        console.log(`[elur] ${target} (dev-fast) → generated/elurApp.js`);
+    } else {
+        run("bun", pkg("cli/gen-es5.mjs"),
+            "generated/elurApp.js", "generated/elurApp.es5.js");
+        run("bun", pkg("cli/gen-qjsc.mjs"), "generated/elurApp.es5.js");
+        console.log(`[elur] ${target} → generated/elurApp.{js,es5.qjsc}`);
+    }
 } else {
     console.error(`[elur] target desconocido: ${target} (web|android|linux|ios|windows)`);
     process.exit(1);

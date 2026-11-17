@@ -4,7 +4,119 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-10-12 (licencias — ADR-0173): código bajo
+Última actualización: 2026-11-13 (P0 de integridad y release — ADR-0195/0196/0197/0198):
+`gen-bundle` deja de externalizar `@elurjs/core` completo — solo
+`/signals` es external y context/form/store/plugins se bundlean; el
+generador aborta si queda un `__require("@elurjs/core/<subpath>")`.
+Esto elimina el `TypeError: not a function` de `_pushComponentContext`
+en QuickJS/Hermes: **paridad 114/114 (qjs + Hermes)**, con
+`mount-embedded`, `screen-host`, `transitions`, `data-entry` y
+`lifecycle-forms-data` verdes. La matriz de capacidades es honesta
+(ADR-0196): 15 props web-only pasan a `no` nativo, `refreshing`/
+`endReachedThreshold` a `no`, `safeArea`/`keyboardAvoiding` a `approx` y
+los 5 eventos sin emisor a `no`; budget de aproximaciones 25→42
+(44 tras ADR-0204) con deuda P1.1 y gate `test-capability-truth`. Entorno reactivo cableado
+(ADR-0197): `__elur_viewport`/`__elur_insets`/`__elur_reduced_motion`
+en el mount embebido; web emite resize + prefers-reduced-motion,
+Android emite viewport/insets lógicos y Linux viewport en resize. A2UI:
+`Image` emite `src` + `label` en props, `CheckBox` usa
+`variant:"checkbox"`, `TextField longText` usa `multiline`, y
+`DateTimeInput` usa `keyboard:date|time|datetime`; `lowerDocument`
+fusiona el alias `semantics`. Los 25 ejemplos con entry/app tienen
+`elur.app.json` y gate de identidad. `crypto.getRandomValues` usa el
+global host-backed `__elurRandom` (/dev/urandom; QuickJS y Hermes en
+Linux/Android) con orden host → WebCrypto → opt-in inseguro → throw
+fail-closed (ADR-0198); `persisted()` expone `ready`/`hydrated`.
+Nuevo arnés de tests DOM-free `@elurjs/universal/testing`
+(`renderTestScreen`, `byText/byRole/byLabel`, `fire.*`) sobre el
+reconciler real (ADR-0199). Overlays de aplicación (ADR-0200):
+`overlay-host`/`toast-host` persistentes en el shell,
+`createModal`/`createBottomSheet`/`createToast`, back LIFO
+(`ScreenHost.handleBack`/`pushBackInterceptor`), inert del fondo
+(`accessible:false`) y `restoreFocus` al cerrar; Escape web y
+`__elur_back` Android/Linux consumen el overlay antes del router.
+Paridad nativa fase 1 de texto/input (ADR-0201): `maxLines`,
+`textOverflow`, `selectable`, `readOnly`, `autoCapitalize`,
+`spellcheck` y `multiline`/`rows` (Android) en los aplicadores;
+`maxLines` verificado en el host GTK (15/30 px para 1/2 líneas).
+`NodeRef` queda cableado de verdad: `ui` escribe `ref` como prop, el
+backend web resuelve id→elemento y `measureInWindow()` usa
+`getBoundingClientRect` (ADR-0202); nativo sigue pendiente de comando de
+medida. Linux emite `appState` (`notify::is-active`) y
+`reducedMotion` (`gtk-enable-animations`). Primitivas headless DOM-free
+(ADR-0203): `createTabs`, `createAccordion`, `createSelect`,
+`createPinInput` (estado + prop-getters + `render()`), testeadas con
+`renderTestScreen`. Fase 2 de controles (ADR-0205):
+`createNumberInput` (`spinbutton`/clamp), `createRatingGroup`,
+`createSegmentedControl`, `createSteps`, `createTooltip`,
+`createPopover` y `createCombobox` (búsqueda/teclado/listbox), también
+DOM-free y testeadas con el arnés. Imagen (ADR-0204): `load`/`error` con payload
+`{width,height,fallback?}` / `{message,fallback?}` y `fallbackSrc` en
+web, Android y Linux; un fallo recuperable por el fallback no emite
+`error`, y el attach tardío replica el resultado en Linux (decode
+local/data síncrono). Verificado con probe GTK real: load normal,
+load con fallback, error sin fallback, error con fallback fallido y
+ruta local rota. A2UI materializa el catálogo básico restante
+(ADR-0206): `Tabs` (tablist/tab/tabpanel con estado local), `Modal`
+(trigger/dialog en flujo), `ChoicePicker` (single/multiple ligado al
+data model, `filterable`) e `Icon` (glifos Unicode + switch dinámico);
+el dialecto gana `includes`/`arrayConcat`. Video/AudioPlayer siguen en
+fallback visible. Superficie A2UI viva (ADR-0207): `mountA2uiSurface`
+separa `updateDataModel` (parcheo de signals en `batch`, sin remount)
+de `updateComponents` (remount); con `sendDataModel` las acciones
+`a2ui.action`/`a2ui.function` reciben el `dataModel` sincronizado.
+A2UI `checks` (ADR-0208): `required`/`numeric`/`email`/`regex`/`length`
+como ops Expr portables; los campos marcan `invalid` semántico y
+muestran el primer mensaje de error con `live:"polite"` en
+TextField/CheckBox/Slider/DateTimeInput. `loadData` nativo por defecto
+(ADR-0209): `defaultEmbeddedLoadData` usa `meta.dataPath` o
+`/__elur-js/data?url=<entry>` con `fetch` universal y `!ok` lanza
+(V08); wired en `mountEmbeddedApp`. Primitivas de navegación
+(ADR-0210): `createMenu` (teclado/disabled), `createTreeView`
+(expandible/selección) y `createPagination` (ventana/clamp), DOM-free
+y testeadas con `renderTestScreen`. A2UI formato (ADR-0211):
+`formatNumber`/`formatCurrency`/`formatDate`/`pluralize` como ops Expr,
+con `format` inyectado por mount (`IntentContext`/`LowerCtx`) para
+usar `@elurjs/i18n` sin que el core dependa del paquete, y fallback
+determinista sin locale. Red/offline NO
+vive en el core (ADR-0212): pertenece a `@elurjs/query` o a un paquete
+`@elurjs/network`; `environment` solo aloja estado UI/layout.
+Dev loop (ADR-0213): `elur dev --dev-fast` omite ES5/HBC/QJSC y los
+bundles de verificación (source JS); `dev` regenera `routes.gen.ts`
+antes de cada rebuild si el entry tiene `app/` con `page.ts`.
+`elur dev --target web` sirve `dist/` con SSE `/__elur_dev` y recarga
+el navegador en cada rebuild (ADR-0214; `--no-serve` lo desactiva).
+Gates: unit **134 archivos / 1.268 tests**,
+typecheck, Linux C++ build, assemble Android (Kotlin + C++ QuickJS/
+Hermes), `check-divergences`, `gen-doc-data --check` y
+`check-doc-sync --check` verdes.
+
+Anterior: 2026-11-15 (evidencia on-device + overlays — ADR-0216/0217):
+`examples/natprobe` verificado en emulador Pixel 7 (QuickJS real):
+`measureInWindow`, lista horizontal+paging+snap, `scrollLeft` vivo,
+`endReached` en lista y scroll-view, `refresh`+spinner, `inverted`,
+`columns=3` y las 3 variantes de `<switch>` con `@change`. Cinco bugs
+de host cerrados con esa evidencia: NPE de `layoutParams` en los swaps
+de variant/orientación, `yogaRowLayout` que forzaba el ancho de fila al
+spec (filas horizontales a 0), medición 0×0 de `CompoundButton` por el
+path off-UI de texto, `pendingZero` que nunca re-medía controles sin
+texto y `android.widget.Switch` sin drawables bajo `Theme.Material3`
+(→ `SwitchCompat`). Linux en vivo (`dev --target linux`, GTK4 real):
+monta natprobe, watch→rebuild→relaunch→remount en dos ciclos, scroll
+con métricas completas. Path JS de `list` en Linux: `display:contents`
+ya no anula la caja cuando la lista declara props/eventos de eje
+(`needsBox`), `list` hace swap perezoso GtkFixed→GtkScrolledWindow
+(`ensureListScroller`) y `columns` usa `flexBasis` absoluto recalculado
+en `relayout` (margin fuera del shrink de Yoga — `1fr` real).
+Overlays (ADR-0217): `createBottomSheet` con drag-to-dismiss DOM-free
+(`pan`→`translateY`, `closeThreshold`), `createAnchoredPopover`/
+`createAnchoredTooltip` (ancla `NodeRef|NodeRect`, hooks
+`prepare`/`afterMount` en `createModalLike`, mount asíncrono con
+`mountPending`) y `mountSduiOverlay` (envelope SDUI en overlay-host).
+Combobox: la opción activa se anuncia `focused` — equivalente de
+`aria-activedescendant` dentro del vocabulario semántico cerrado.
+
+Anterior: 2026-10-12 (licencias — ADR-0173): código bajo
 Apache-2.0 (`LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, `license` en
 los `package.json`); especificación bajo CC-BY-4.0 + OWFa 1.0
 (`LICENSE-SPEC.md`, `OWFA-1.0-Elur-Universal.md` — suscrito por el

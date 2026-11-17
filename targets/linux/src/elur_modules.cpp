@@ -363,12 +363,13 @@ void ModuleRegistry::dispatchCtl(int callId, const std::string &command,
       first = false;
     }
     mods += "]";
-    char head[128];
-    snprintf(head, sizeof(head),
-             "{\"sessionId\":%d,\"platform\":\"linux\",\"primitives\":[],"
-             "\"modules\":%s,\"moduleAbi\":%d}",
-             sessionId_, mods.c_str(), MODULE_ABI_VERSION);
-    postResult(callId, true, std::string("\"data\":") + head);
+    // El payload crece con cada módulo registrado — buffer fijo aquí
+    // truncaba el JSON (handshake descartado como "payload inválido").
+    const std::string data =
+        "{\"sessionId\":" + std::to_string(sessionId_) +
+        ",\"platform\":\"linux\",\"primitives\":[],\"modules\":" + mods +
+        ",\"moduleAbi\":" + std::to_string(MODULE_ABI_VERSION) + "}";
+    postResult(callId, true, std::string("\"data\":") + data);
     return;
   }
   if (command == "subscribe" || command == "unsubscribe") {

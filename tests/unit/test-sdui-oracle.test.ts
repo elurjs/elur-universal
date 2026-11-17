@@ -146,6 +146,68 @@ describe("sdui oracle — reglas", () => {
             .toBe(true);
     });
 
+    it("overflow vertical bajo scroll-view → sin error; borde negativo → error", () => {
+        const nodes = [
+            {
+                id: "sv", type: "scroll-view" as const, parent: null,
+                interactive: false, accessible: true, scroll: "y" as const,
+            },
+            {
+                id: "fila", type: "column" as const, parent: "sv",
+                interactive: false, accessible: true,
+            },
+            {
+                id: "bad", type: "text" as const, parent: "sv",
+                interactive: false, accessible: true, text: "x",
+            },
+        ];
+        const diags = layoutRules(nodes, {
+            sv: { x: 0, y: 0, w: 390, h: 844 },
+            fila: { x: 0, y: 800, w: 390, h: 500 },
+            bad: { x: 0, y: -10, w: 100, h: 20 },
+        }, { w: 390, h: 844 });
+        const rules = diags.filter((d) => d.rule === "sdui.layout.overflow");
+        expect(rules.map((d) => d.nodeId)).toEqual(["bad"]);
+    });
+
+    it("scroll-view horizontal recorta en x, no en y", () => {
+        const nodes = [
+            {
+                id: "sv", type: "scroll-view" as const, parent: null,
+                interactive: false, accessible: true, scroll: "x" as const,
+            },
+            {
+                id: "page", type: "column" as const, parent: "sv",
+                interactive: false, accessible: true,
+            },
+            {
+                id: "tall", type: "column" as const, parent: "sv",
+                interactive: false, accessible: true,
+            },
+        ];
+        const diags = layoutRules(nodes, {
+            sv: { x: 0, y: 0, w: 390, h: 844 },
+            page: { x: 390, y: 0, w: 390, h: 300 },
+            tall: { x: 0, y: 0, w: 390, h: 2000 },
+        }, { w: 390, h: 844 });
+        const rules = diags.filter((d) => d.rule === "sdui.layout.overflow");
+        expect(rules.map((d) => d.nodeId)).toEqual(["tall"]);
+    });
+
+    it("irToOracleInput marca el eje de scroll según props.horizontal", () => {
+        const input = irToOracleInput({
+            type: "scroll-view", id: "sv",
+            children: [{ type: "text", id: "t", text: "hola" }],
+        }, {}, { w: 390, h: 844 });
+        expect(input.nodes.find((n) => n.id === "sv")!.scroll).toBe("y");
+        const inputX = irToOracleInput({
+            type: "scroll-view", id: "sv",
+            props: { horizontal: true },
+            children: [{ type: "text", id: "t", text: "hola" }],
+        }, {}, { w: 390, h: 844 });
+        expect(inputX.nodes.find((n) => n.id === "sv")!.scroll).toBe("x");
+    });
+
     it("hermanos solapados → warn", () => {
         const nodes = [
             { id: "p", type: "column" as const, parent: null, interactive: false, accessible: true },

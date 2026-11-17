@@ -16,6 +16,7 @@
 
 #include "dlEncoder.h"
 #include "elurYoga.h"
+#include "rand/elur_random.h"
 
 // CESM (ADR-0055): core + adapter QuickJS desde framework/native/cesm.
 // El gate es opt-in: el host habilita vía nativeCesmSetEnabled.
@@ -223,6 +224,20 @@ static JSValue js_console_error(JSContext *ctx, JSValueConst this_val, int argc,
     }
   }
   return JS_UNDEFINED;
+}
+
+// ADR-0198 — global `__elurRandom(len) → ArrayBuffer` (CSPRNG del SO).
+static JSValue js_elur_random(JSContext *ctx, JSValueConst this_val, int argc,
+                              JSValueConst *argv) {
+  int32_t len = 0;
+  if (argc < 1 || JS_ToInt32(ctx, &len, argv[0]) < 0)
+    return JS_ThrowTypeError(ctx, "__elurRandom(len) requiere un entero");
+  if (len < 0 || len > 65536)
+    return JS_ThrowRangeError(ctx, "__elurRandom: len fuera de 0..65536");
+  std::vector<uint8_t> buf(static_cast<size_t>(len));
+  if (!elur::randomFill(buf.data(), buf.size()))
+    return JS_ThrowInternalError(ctx, "__elurRandom: sin entropía del SO");
+  return JS_NewArrayBufferCopy(ctx, buf.data(), buf.size());
 }
 
 // ElurBridge.flush(json) — JS → C++ → Kotlin applyDisplayList(String)
@@ -800,6 +815,9 @@ static bool setup_runtime(JNIEnv *env, jobject renderer) {
   JS_SetPropertyStr(g_ctx, console_obj, "error",
                     JS_NewCFunction(g_ctx, js_console_error, "error", 1));
   JS_SetPropertyStr(g_ctx, global_obj, "console", console_obj);
+  // ADR-0198: CSPRNG síncrono para WinterTC (crypto.getRandomValues).
+  JS_SetPropertyStr(g_ctx, global_obj, "__elurRandom",
+                    JS_NewCFunction(g_ctx, js_elur_random, "__elurRandom", 1));
 
   JSValue elurBridge = JS_NewObject(g_ctx);
   JS_SetPropertyStr(g_ctx, elurBridge, "flush",

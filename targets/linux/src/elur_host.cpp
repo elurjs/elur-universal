@@ -17,10 +17,13 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
+#include "rand/elur_random.h"
 
 // Módulo builtin del host (paridad con MainActivity): state
 // (ADR-0075) — definido en elur_state_module.cpp.
 void elurRegisterStateModule();
+void elurRegisterHttpModule();
+void elurRegisterUiModule();
 void elurRegisterTckModule();
 // ADR-0182 — módulo "crypto": verificación ed25519 SDUI sobre OpenSSL
 // EVP. Sin ELUR_HAVE_CRYPTO (libcrypto ausente al build) es no-op.
@@ -46,6 +49,7 @@ GtkWidget *g_window = nullptr;
 GtkWidget *g_rootFixed = nullptr;
 HostOptions g_opts;
 bool g_frameArmed = false;
+std::atomic<bool> g_backIntercept{false};
 std::unordered_map<int, guint> g_timers;
 
 #if ELUR_THREAD_MODEL_D
@@ -651,6 +655,20 @@ void elurPromiseRejection(JSContext *ctx, JSValueConst, JSValueConst reason,
   }
 }
 
+// ADR-0198 — global `__elurRandom(len) → ArrayBuffer` (CSPRNG del SO).
+JSValue jsRandomBytes(JSContext *ctx, JSValueConst, int argc,
+                      JSValueConst *argv) {
+  int32_t len = 0;
+  if (argc < 1 || JS_ToInt32(ctx, &len, argv[0]) < 0)
+    return JS_ThrowTypeError(ctx, "__elurRandom(len) requiere un entero");
+  if (len < 0 || len > 65536)
+    return JS_ThrowRangeError(ctx, "__elurRandom: len fuera de 0..65536");
+  std::vector<uint8_t> buf(static_cast<size_t>(len));
+  if (!elur::randomFill(buf.data(), buf.size()))
+    return JS_ThrowInternalError(ctx, "__elurRandom: sin entropía del SO");
+  return JS_NewArrayBufferCopy(ctx, buf.data(), buf.size());
+}
+
 void installGlobals() {
   JSValue global = JS_GetGlobalObject(g_ctx);
 
@@ -659,6 +677,9 @@ void installGlobals() {
     JS_SetPropertyStr(g_ctx, console, m,
                       JS_NewCFunction(g_ctx, jsConsole, m, 1));
   JS_SetPropertyStr(g_ctx, global, "console", console);
+  // ADR-0198: CSPRNG síncrono para WinterTC (crypto.getRandomValues).
+  JS_SetPropertyStr(g_ctx, global, "__elurRandom",
+                    JS_NewCFunction(g_ctx, jsRandomBytes, "__elurRandom", 1));
 
   JSValue bridge = JS_NewObject(g_ctx);
   JS_SetPropertyStr(g_ctx, bridge, "flush",
@@ -796,8 +817,13 @@ void jsBoot() {
       [](gpointer) -> gboolean {
         int vw = 0, vh = 0;
         gtk_window_get_default_size(GTK_WINDOW(g_window), &vw, &vh);
-        g_rend->setViewport(vw > 0 ? vw : g_opts.width,
-                            vh > 0 ? vh : g_opts.height);
+        int rw = vw > 0 ? vw : g_opts.width;
+        int rh = vh > 0 ? vh : g_opts.height;
+        g_rend->setViewport(rw, rh);
+        char buf[96];
+        snprintf(buf, sizeof buf, "{\"width\":%d,\"height\":%d,\"fontScale\":1}",
+                 rw, rh);
+        hostCallHandlerStr("__elur_viewport", buf);
         return G_SOURCE_REMOVE;
       },
       nullptr);
@@ -876,6 +902,8 @@ bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
     }
   }
   elurRegisterStateModule();
+  elurRegisterHttpModule();
+  elurRegisterUiModule();
   elurRegisterCryptoModule();
   g_rend->setTrace(opts.trace);
   if (opts.rtl)
@@ -896,7 +924,16 @@ bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
   // la emisión del init quedó antes de que existieran.
   int vw = 0, vh = 0;
   gtk_window_get_default_size(GTK_WINDOW(g_window), &vw, &vh);
-  g_rend->setViewport(vw > 0 ? vw : opts.width, vh > 0 ? vh : opts.height);
+  int rw = vw > 0 ? vw : opts.width;
+  int rh = vh > 0 ? vh : opts.height;
+  g_rend->setViewport(rw, rh);
+  {
+    char buf[96];
+    snprintf(buf, sizeof buf, "{\"width\":%d,\"height\":%d,\"fontScale\":1}",
+             rw, rh);
+    callHandlerStr("__elur_viewport", buf);
+    drainJobs();
+  }
 
   // Idle pump de jobs (promises resueltas fuera de entry points
   // síncronos — p.ej. async mount chains).
@@ -911,6 +948,7 @@ bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
 }
 
 void hostShutdown() {
+  g_backIntercept.store(false);
   for (auto &kv : g_timers)
     g_source_remove(kv.second);
   g_timers.clear();
@@ -996,5 +1034,8 @@ void hostDrainJobs() {
 #endif
 }
 JSContext *hostCtx() { return g_ctx; }
+
+void hostSetBackIntercept(bool active) { g_backIntercept.store(active); }
+bool hostBackInterceptActive() { return g_backIntercept.load(); }
 
 } // namespace elur

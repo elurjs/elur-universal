@@ -150,7 +150,10 @@ describe("sdui lower (ADR-0182)", () => {
                         change: {
                             do: [{
                                 set: "q",
-                                value: { get: [{ ref: "event" }, "text"] },
+                                value: {
+                                    get: [{ get: [{ ref: "event" }, "data"] },
+                                        "text"],
+                                },
                             }],
                         },
                     },
@@ -161,7 +164,9 @@ describe("sdui lower (ADR-0182)", () => {
         expect(typeof ev.handler).toBe("string");
         const fn = r.handlers[ev.handler];
         expect(typeof fn).toBe("function");
-        await fn({ text: "escrito" });
+        // El backend despacha el EventEnvelope completo — el payload
+        // llega bajo `data` (src/events.ts).
+        await fn({ v: 5, event: "change", origin: "user", ts: 0, data: { text: "escrito" } });
         expect(r.signals.q.value).toBe("escrito");
         expect(r.document.handlers?.[ev.handler]?.kind).toBe("js");
     });

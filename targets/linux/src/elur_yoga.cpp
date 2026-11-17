@@ -441,4 +441,12 @@ std::string nodeType(int id) {
   return it == g_nodes.end() ? std::string() : it->second.type;
 }
 
+float nodeStyleMargin(int id, YGEdge edge) {
+  auto it = g_nodes.find(id);
+  if (it == g_nodes.end() || !it->second.node)
+    return 0.f;
+  YGValue v = YGNodeStyleGetMargin(it->second.node, edge);
+  return v.unit == YGUnitPoint ? v.value : 0.f;
+}
+
 } // namespace elur::yoga

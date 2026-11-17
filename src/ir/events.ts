@@ -21,7 +21,12 @@ export type UniversalEvent =
     | "submit"         // submit de formulario / acción principal
     | "action"         // acción a11y personalizada invocada (ADR-0152) — payload {action:id}
     | "pointer"        // puntero desktop enter/leave/move (ADR-0159) — {phase,x,y}
-    | "key";           // tecla física (ADR-0159) — {key,ctrl?,alt?,shift?,meta?}
+    | "key"            // tecla física (ADR-0159) — {key,ctrl?,alt?,shift?,meta?}
+    | "refresh"        // pull-to-refresh en scroll-view/list
+    | "endReached"     // umbral de scroll infinito alcanzado en scroll-view/list
+    | "load"           // carga exitosa de recurso (image)
+    | "error"          // fallo de carga de recurso (image)
+    | "pinch";         // gesto multi-touch de escala — {scale,focalX,focalY,phase}
 
 /** Clase por defecto si EventBinding.class no se declara. */
 export const EVENT_DEFAULT_CLASS: Record<UniversalEvent, "discrete" | "continuous"> = {
@@ -41,4 +46,9 @@ export const EVENT_DEFAULT_CLASS: Record<UniversalEvent, "discrete" | "continuou
     action: "discrete",
     pointer: "continuous",
     key: "discrete",
+    refresh: "discrete",
+    endReached: "discrete",
+    load: "discrete",
+    error: "discrete",
+    pinch: "continuous",
 };

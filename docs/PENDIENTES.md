@@ -1,5 +1,22 @@
 # Pendientes — checklist de auditoría documental y deuda
 
+> **Nota 2026-11-13:** este checklist es un snapshot de 2026-10-01/17.
+> El estado vigente está en `docs/ESTADO.md`; la auditoría SOTA y el
+> progreso P0 están en `docs/AUDITORIA-STATE-OF-THE-ART-2026-11.md`.
+> Cerrados el 2026-11-13: `gen-bundle` subpaths, matriz honesta
+> (ADR-0196), A2UI Image/label/variantes, CSPRNG host-backed
+> (ADR-0198), `elur.app.json` en los 25 ejemplos, entorno reactivo
+> (ADR-0197), arnés de tests DOM-free (ADR-0199), overlays/back/inert/
+> foco (ADR-0200), paridad nativa fase 1 de texto/input (ADR-0201),
+> `NodeRef.measureInWindow` web (ADR-0202), primitivas headless fase
+> 1+2 (ADR-0203/0205), `load`/`error`/`fallbackSrc` de imagen
+> (ADR-0204), catálogo A2UI Tabs/Modal/ChoicePicker/Icon (ADR-0206),
+> superficie A2UI viva (ADR-0207), `checks` de validación (ADR-0208),
+> `loadData` nativo por defecto (ADR-0209), primitivas de navegación
+> (ADR-0210), formato A2UI (ADR-0211) y los gates doc↔código. Red/
+> offline fuera del core (ADR-0212), dev-fast/auto-routes (ADR-0213) y
+> servidor web con reload (ADR-0214). Paridad 114/114 y unit 1.268.
+
 Resultado de la lectura completa del corpus (planes, propuestas, ADRs
 0013–0110, ESTADO, deuda, benchmarks, READMEs) cruzado contra el código.
 Fecha de la auditoría: 2026-10-01.

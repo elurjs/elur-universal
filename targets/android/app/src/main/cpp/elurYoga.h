@@ -54,7 +54,7 @@ void yogaRowNode(int treeId, int key, int parentKey, const std::string &type);
 void yogaRowStyle(int treeId, int key, const std::string &name, bool isNum,
                   double num, const std::string &str);
 void yogaRowStyleReset(int treeId, int key, const std::string &name);
-jintArray yogaRowLayout(JNIEnv *env, int treeId, float wPx);
+jintArray yogaRowLayout(JNIEnv *env, int treeId, float wPx, bool forceWidth);
 void yogaRowFree(int treeId);
 
 // ADR-0122: delegado de layout por subárbol. `layout` prop marca el

@@ -706,12 +706,16 @@ void yogaRowStyleReset(int treeId, int key, const std::string &name) {
                            YGUndefined);
 }
 
-jintArray yogaRowLayout(JNIEnv *env, int treeId, float wPx) {
+jintArray yogaRowLayout(JNIEnv *env, int treeId, float wPx, bool forceWidth) {
   auto t = g_rowTrees.find(treeId);
   if (t == g_rowTrees.end())
     return nullptr;
-  const float wLogical = wPx / g_density;
-  YGNodeStyleSetWidth(t->second.root, wLogical);
+  // ADR-0121 — el ancho raíz solo se fuerza con spec EXACTLY (fila
+  // MATCH_PARENT). Con AT_MOST/UNSPECIFIED (WRAP_CONTENT horizontal) el
+  // ancho lo decide el estilo del template; wPx<0 = ancho libre.
+  const float wLogical = wPx >= 0 ? wPx / g_density : YGUndefined;
+  if (forceWidth)
+    YGNodeStyleSetWidth(t->second.root, wLogical);
   YGNodeCalculateLayout(t->second.root, wLogical, YGUndefined, g_direction);
   // [key, l, t, w, h] en px — mismo rounding que applyLayout (ADR-0120).
   jintArray out = env->NewIntArray(t->second.nodes.size() * 5);
@@ -1026,8 +1030,9 @@ Java_com_elur_universal_ElurRowYoga_nativeRowStyleReset(JNIEnv *env,
 
 extern "C" JNIEXPORT jintArray JNICALL
 Java_com_elur_universal_ElurRowYoga_nativeRowLayout(JNIEnv *env, jobject thiz,
-                                                    jint treeId, jfloat wPx) {
-  return elur::yogaRowLayout(env, treeId, wPx);
+                                                    jint treeId, jfloat wPx,
+                                                    jboolean forceWidth) {
+  return elur::yogaRowLayout(env, treeId, wPx, forceWidth == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT void JNICALL

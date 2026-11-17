@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <resources>
-    <string name="app_name">Mareas</string>
+    <string name="app_name">NatProbe</string>
     <!-- ADR-0152: textos a11y del vocabulario semántico v3 —
          componen stateDescription donde Android no tiene flag nativo. -->
     <string name="elur_a11y_required">Required</string>

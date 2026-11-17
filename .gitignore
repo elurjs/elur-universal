@@ -35,3 +35,6 @@ targets/android/local.properties
 targets/android/keystore/
 examples/sdui-demo/keys/
 vendor/skia/
+
+# Graphify — grafo local de conocimiento (no versionar por defecto)
+graphify-out/

@@ -82,6 +82,9 @@ void dumpRects(FILE *out);
 void padOf(int id, float &l, float &t, float &r, float &b);
 bool rectOf(int id, float &x, float &y, float &w, float &h);
 
+// Margin numérico (points) resuelto en un edge físico; 0 si pct/auto.
+float nodeStyleMargin(int id, YGEdge edge);
+
 // La hoja con measure func necesita saber su widget — el hook recibe id.
 void setMeasureHook(MeasureHook hook);
 void setBaselineHook(BaselineHook hook);

@@ -5,7 +5,7 @@
 // template targets/android con applicationId/scheme sustituidos.
 //
 //   bun cli/elur.mjs create <dir> [--name "Mi App"] [--id com.x.app]
-//       [--scheme miapp]
+//       [--scheme miapp] [--template default|sdui] [--local]
 //
 // La copia del proyecto Android excluye outputs (.gradle/, build/,
 // assets generados, local.properties — el SDK local nunca viaja). El
@@ -14,9 +14,13 @@
 import {
     cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync,
 } from "node:fs";
+import {
+    createPublicKey, generateKeyPairSync, sign as cryptoSign,
+} from "node:crypto";
 import { homedir } from "node:os";
 import { resolve, dirname, join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sigPayload } from "../src/sdui/sign.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
@@ -30,7 +34,12 @@ const opt = (n) => {
 
 if (!dest) {
     console.error(
-        "uso: elur create <dir> [--name 'Mi App'] [--id com.x.app] [--scheme miapp]");
+        "uso: elur create <dir> [--name 'Mi App'] [--id com.x.app] [--scheme miapp] [--template default|sdui]");
+    process.exit(1);
+}
+const template = opt("--template") ?? "default";
+if (template !== "default" && template !== "sdui") {
+    console.error(`[create] template desconocido: ${template} (default|sdui)`);
     process.exit(1);
 }
 if (existsSync(dest) && readdirSync(dest).length) {
@@ -53,20 +62,31 @@ const universalDep = args.includes("--local")
 
 mkdirSync(join(dest, "src"), { recursive: true });
 
+const baseScripts = {
+    doctor: "elur doctor",
+    dev: "elur dev --target web --app src/entry.ts --dev-fast",
+    "dev:android": "elur dev --target android --app src/entry.ts",
+    "dev:linux": "elur dev --target linux --app src/entry.ts --dev-fast",
+    "build:web": "elur build --target web --app src/entry.ts",
+    "build:android":
+        "elur build --target android --apk --app src/entry.ts",
+    "build:linux": "elur build --target linux --app src/entry.ts",
+    "gen:routes": "elur gen-routes --app src/app",
+    "sdui:catalog": "elur sdui catalog",
+};
+
+if (template === "sdui") {
+    baseScripts.gateway =
+        "elur sdui gateway --dir docs --key keys/app.key --pubkey keys/app.pub --require-sig";
+    baseScripts["sdui:inspect"] =
+        "elur sdui inspect docs/home.envelope.json";
+}
+
 writeFileSync(join(dest, "package.json"), JSON.stringify({
     name: appName.toLowerCase().replace(/\s+/g, "-"),
     private: true,
     type: "module",
-    scripts: {
-        doctor: "elur doctor",
-        dev: "elur dev --target web --app src/entry.ts",
-        "dev:android": "elur dev --target android --app src/entry.ts",
-        "build:web": "elur build --target web --app src/entry.ts",
-        "build:android":
-            "elur build --target android --apk --app src/entry.ts",
-        "gen:routes": "elur gen-routes --app src/app",
-        "sdui:catalog": "elur sdui catalog",
-    },
+    scripts: baseScripts,
     dependencies: { "@elurjs/universal": universalDep },
 }, null, 4) + "\n");
 
@@ -80,7 +100,582 @@ writeFileSync(join(dest, "elur.app.json"), JSON.stringify({
     versionCode: 1,
 }, null, 4) + "\n");
 
-writeFileSync(join(dest, "src/app.ts"), `// App — mismo source en todas las plataformas.
+if (template === "sdui") {
+    mkdirSync(join(dest, "keys"), { recursive: true });
+    mkdirSync(join(dest, "docs"), { recursive: true });
+    mkdirSync(join(dest, ".gemini"), { recursive: true });
+
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+    const privPem = privateKey.export({ format: "pem", type: "pkcs8" });
+    const pubX = createPublicKey(privateKey).export({ format: "jwk" }).x;
+    writeFileSync(join(dest, "keys/app.key"), privPem);
+    writeFileSync(join(dest, "keys/app.pub"), pubX + "\n");
+
+    const seedEnv = {
+        sdui: 1,
+        seq: 1,
+        etag: "home@1",
+        ttl: 300,
+        signals: {
+            pings: 0,
+            showGuide: false,
+        },
+        requires: {
+            intents: ["set", "send"],
+        },
+        doc: {
+            machines: {
+                estado: {
+                    initial: "listo",
+                    states: {
+                        listo: { on: { probar: "verificado" } },
+                        verificado: { on: { probar: "listo" } },
+                    },
+                },
+            },
+            root: {
+                type: "scroll-view",
+                id: "seed-scroll",
+                style: { flex: 1, backgroundColor: "#0B2239" },
+                children: [
+                    {
+                        type: "column",
+                        id: "seed-col",
+                        style: { padding: 20, gap: 14 },
+                        children: [
+                            {
+                                type: "text",
+                                text: appName + " — Listo para IA",
+                                style: { color: "#FFFFFF", fontSize: 22, fontWeight: "bold" },
+                            },
+                            {
+                                type: "text",
+                                text: "Abre tu agente (Gemini CLI / Cursor / Claude) en esta carpeta y pídele crear una pantalla A2UI o SDUI.",
+                                style: { color: "#9FD4E8", fontSize: 14 },
+                            },
+                            {
+                                type: "button",
+                                props: { label: "Probar reactividad local" },
+                                style: {
+                                    backgroundColor: "#1D84B5",
+                                    padding: 14,
+                                    borderRadius: 10,
+                                },
+                                events: {
+                                    press: {
+                                        do: [
+                                            { set: "pings", value: { add: [{ ref: "pings" }, 1] } },
+                                            { send: { machine: "estado", event: "probar" } },
+                                        ],
+                                    },
+                                },
+                                children: [
+                                    {
+                                        type: "text",
+                                        text: {
+                                            expr: {
+                                                concat: [
+                                                    "Toques reactivos: ",
+                                                    { ref: "pings" },
+                                                    " · estado=",
+                                                    { ref: "estado" },
+                                                ],
+                                            },
+                                        },
+                                        style: { color: "#FFFFFF", fontSize: 15 },
+                                    },
+                                ],
+                            },
+                            {
+                                type: "button",
+                                props: { label: "Mostrar guía rápida" },
+                                style: {
+                                    backgroundColor: "#274C77",
+                                    padding: 14,
+                                    borderRadius: 10,
+                                },
+                                events: {
+                                    press: {
+                                        do: [
+                                            { set: "showGuide", value: { not: { ref: "showGuide" } } },
+                                        ],
+                                    },
+                                },
+                                children: [
+                                    {
+                                        type: "text",
+                                        text: "Alternar instrucciones MCP (when)",
+                                        style: { color: "#E0FBFC", fontSize: 14 },
+                                    },
+                                ],
+                            },
+                            {
+                                when: { ref: "showGuide" },
+                                then: {
+                                    type: "text",
+                                    text: "1) bun run gateway  2) bun run dev  3) ejecuta gemini/opencode/claude en esta carpeta: las tools MCP publican en vivo sin recompilar.",
+                                    style: { color: "#FFD166", fontSize: 13 },
+                                },
+                            },
+                        ],
+                    },
+                ],
+            },
+        },
+    };
+    const payload = sigPayload(seedEnv);
+    const sig = cryptoSign(null, Buffer.from(payload, "utf8"), privateKey)
+        .toString("base64url");
+    seedEnv.sig = { alg: "ed25519", key: pubX, sig, kid: "app" };
+    writeFileSync(
+        join(dest, "docs/home.envelope.json"),
+        JSON.stringify(seedEnv, null, 2) + "\n",
+    );
+
+    const mcpConfig = {
+        mcpServers: {
+            "elur-sdui": {
+                command: "bun",
+                args: [
+                    "./node_modules/@elurjs/universal/cli/elur.mjs",
+                    "sdui",
+                    "mcp",
+                    "--key",
+                    "./keys/app.key",
+                    "--kid",
+                    "app",
+                    "--gateway",
+                    "http://127.0.0.1:8471",
+                ],
+            },
+        },
+    };
+    writeFileSync(
+        join(dest, ".gemini/settings.json"),
+        JSON.stringify(mcpConfig, null, 2) + "\n",
+    );
+    writeFileSync(
+        join(dest, ".mcp.json"),
+        JSON.stringify(mcpConfig, null, 2) + "\n",
+    );
+    // OpenCode usa su propio esquema: raíz "mcp" + type "local" +
+    // command como array plano (no command/args separados).
+    const oc = mcpConfig.mcpServers["elur-sdui"];
+    writeFileSync(
+        join(dest, "opencode.json"),
+        JSON.stringify(
+            {
+                $schema: "https://opencode.ai/config.json",
+                mcp: {
+                    "elur-sdui": {
+                        type: "local",
+                        command: [oc.command, ...oc.args],
+                        enabled: true,
+                    },
+                },
+            },
+            null,
+            2,
+        ) + "\n",
+    );
+
+    writeFileSync(join(dest, "AGENTS.md"), `# AGENTS — Elur SDUI/A2UI project
+
+Este proyecto publica UI en vivo por MCP. Regla principal: los cambios de
+UI en caliente SOLO se hacen con las tools MCP \`sdui_*\`/\`a2ui_*\` (el
+cliente de IA las lanza solo desde \`opencode.json\`, \`.mcp.json\` o
+\`.gemini/settings.json\` — nunca se corre \`elur sdui mcp\` a mano).
+
+## Prohibido para cambiar la UI en vivo
+
+- Editar \`docs/*.envelope.json\`: el gateway sirve el último documento
+  **publicado**, no el archivo del disco — editarlo no cambia nada.
+- \`elur sdui sign\` + \`curl /publish\` ni envelopes firmados a mano:
+  \`sdui_publish\`/\`a2ui_publish\` ya firman Ed25519 con \`keys/app.key\`
+  y gestionan rev/seq. Es solo fallback si no hay MCP disponible.
+- Inventar vocabulario: las props/nodos exactos los da \`sdui_catalog\`.
+
+## Flujo obligatorio
+
+1. \`sdui_catalog\` si no conoces el vocabulario de esta versión.
+2. Construir el envelope SDUI o los mensajes A2UI.
+3. \`sdui_inspect\` / \`a2ui_inspect\` — oráculo Yoga C++ + reglas
+   layout/a11y; corrige lo que reporte ANTES de publicar.
+4. \`sdui_publish\` / \`a2ui_publish\` — verás \`rev=N+1\` y
+   \`Ed25519 OK\` en la barra de estado de la app.
+5. \`sdui_actions\` — polléala para leer las acciones que el usuario
+   envía desde la app (\`a2ui.action\`, formularios, taps).
+
+## A2UI
+
+- \`createSurface\` una vez; \`updateComponents\` remonta;
+  \`updateDataModel\` con \`append:true\` = parche O(1) sin remount —
+  úsalo para cambios solo de datos.
+- Refs de evento: \`{ref:"event"}.data.text\` / \`.data.checked\` /
+  \`.data.progress\` (es un EventEnvelope, no un valor plano).
+
+## Fronteras
+
+- MCP = la superficie server-driven. El shell (\`src/entry.ts\`,
+  \`src/app.ts\`, barra de estado) es TypeScript compilado: cambiarlo =
+  editar código + \`elur dev\` reconstruye. No se publica por MCP.
+- Nunca tocar \`keys/app.key\` (privada), \`generated/\` ni el gateway.
+- Cada proyecto firma con sus llaves: documentos de otro proyecto se
+  rechazan (\`Ed25519 FAIL\`).
+- Prerequisitos: \`bun run gateway\` corriendo + un cliente abierto
+  (\`bun run dev\`, \`dev:android\` con APK instalado, o \`dev:linux\`
+  con el binario en \`targets/linux/build/elur-linux\`).
+- Guía detallada del flujo y anti-patrones:
+  \`docs/skills/elur-sdui-mcp/SKILL.md\`
+`);
+
+    cpSync(join(root, "docs/skills"), join(dest, "docs/skills"), {
+        recursive: true,
+    });
+
+    writeFileSync(join(dest, "src/verify.ts"), `import { ElurTextEncoder } from "@elurjs/universal";
+import { resolveModule } from "@elurjs/universal/native";
+import { CRYPTO_MODULE, moduleVerifier, type SduiSig, type VerifyFn } from "@elurjs/universal/sdui";
+
+function base64UrlToBytes(input: string): Uint8Array {
+    const b64 = input.replace(/-/g, "+").replace(/_/g, "/");
+    const pad = b64 + "===".slice((b64.length + 3) % 4);
+    const raw = atob(pad);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+}
+
+export function createUniversalVerifier(): VerifyFn {
+    return async (payload: string, sig: SduiSig): Promise<boolean> => {
+        const nativeVerify = moduleVerifier(resolveModule(CRYPTO_MODULE));
+        if (nativeVerify) {
+            return await nativeVerify(payload, sig);
+        }
+        const subtle = (globalThis as { crypto?: { subtle?: SubtleCrypto } })
+            .crypto?.subtle;
+        if (!subtle || typeof atob !== "function") return false;
+        try {
+            const key = await subtle.importKey(
+                "jwk",
+                { kty: "OKP", crv: "Ed25519", x: sig.key, ext: true },
+                { name: "Ed25519" },
+                false,
+                ["verify"],
+            );
+            const sigBytes = base64UrlToBytes(sig.sig);
+            const dataBytes = new ElurTextEncoder().encode(payload);
+            return await subtle.verify(
+                { name: "Ed25519" },
+                key,
+                sigBytes as BufferSource,
+                dataBytes as BufferSource,
+            );
+        } catch {
+            return false;
+        }
+    };
+}
+`);
+
+    writeFileSync(join(dest, "src/app.ts"), `import {
+    computed, createRouter, defineRoutes, HTTP_MODULE, httpTransport,
+    IR_VERSION, signal, ui, type HttpRequest, type HttpResponse, type UIResult,
+} from "@elurjs/universal";
+import { resolveModule } from "@elurjs/universal/native";
+import { Platform } from "@elurjs/universal/platform";
+import {
+    a2uiActions, createA2uiRenderer, createMemorySeqStore, fetchServed,
+    materializeServed, mountA2uiSurface, SDUI_VERSION,
+    type A2uiSurfaceHandle, type MountedSdui,
+} from "@elurjs/universal/sdui";
+import { createUniversalVerifier } from "./verify";
+
+export const TRUSTED_SIGNERS: Record<string, string> = {
+    app: "${pubX}",
+};
+
+function defaultGatewayUrl(): string {
+    if (Platform.isWeb && typeof location !== "undefined") {
+        const q = new URLSearchParams(location.search).get("gateway");
+        if (q) return q.replace(/\\/+$/, "");
+    }
+    return Platform.select({
+        android: "http://10.0.2.2:8471",
+        default: "http://127.0.0.1:8471",
+    }) ?? "http://127.0.0.1:8471";
+}
+
+const gatewayUrl = signal(defaultGatewayUrl());
+const statusText = signal("Conectando al gateway…");
+const modeBadge = signal("boot");
+const revNum = signal(0);
+const dataPatches = signal(0);
+const structuralMounts = signal(0);
+const lastActionText = signal("");
+
+const seqStore = createMemorySeqStore();
+const verify = createUniversalVerifier();
+const a2uiRenderer = createA2uiRenderer();
+let activeSurface: A2uiSurfaceHandle | null = null;
+let activeSurfaceId = "";
+let currentBody: UIResult = ui\`
+    <column style=\${{ flex: 1, padding: 24, gap: 8, backgroundColor: "#0B2239" }}>
+        <text style=\${{ color: "#FFFFFF", fontSize: 18, fontWeight: "bold" }}>
+            Conectando con elur sdui gateway…
+        </text>
+        <text style=\${{ color: "#9FD4E8", fontSize: 13 }}>
+            Ejecuta "bun run gateway" en tu proyecto.
+        </text>
+    </column>
+\`;
+
+function authorityOf(url: string): string {
+    const m = /^[a-zA-Z][a-zA-Z0-9+.-]*:\\/\\/([^/?#]+)/.exec(url);
+    return m ? m[1] : "127.0.0.1:8471";
+}
+
+function makeTransport(baseUrl: string): (req: HttpRequest) => Promise<HttpResponse> {
+    const hostPort = authorityOf(baseUrl);
+    const native = httpTransport(resolveModule(HTTP_MODULE), {
+        allowHosts: [hostPort],
+        allowPrivate: true,
+    });
+    if (native) return native;
+    return async (req: HttpRequest): Promise<HttpResponse> => {
+        const r = await fetch(req.url, {
+            method: req.method,
+            headers: req.headers,
+            body: req.body,
+        });
+        return { status: r.status, body: await r.text() };
+    };
+}
+
+async function reportAction(kind: string, payload: Record<string, unknown>): Promise<void> {
+    lastActionText.value = kind + ": " + JSON.stringify(payload);
+    try {
+        const t = makeTransport(gatewayUrl.value);
+        await t({
+            method: "POST",
+            url: gatewayUrl.value + "/action",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ kind, platform: Platform.OS, payload }),
+        });
+    } catch {
+        // Telemetría de acción best-effort.
+    }
+}
+
+const routes = defineRoutes([
+    {
+        path: "/",
+        component: async () => ({
+            default: () => renderShell(),
+        }),
+    },
+]);
+
+export const router = createRouter({ routes });
+
+function swapBody(mounted: MountedSdui): void {
+    currentBody = {
+        document: mounted.document,
+        signals: mounted.signals,
+        handlers: mounted.handlers,
+    };
+    structuralMounts.value += 1;
+    void router.replace("/?m=" + structuralMounts.value, {
+        transition: { kind: "none" },
+    });
+}
+
+/** HUD de desarrollo (rev · firma · mounts): false u oculta el bloque en producción. */
+const SHOW_HUD = true;
+
+function renderShell(): UIResult {
+    const header = computed(() =>
+        \`[\${Platform.OS}] \${modeBadge.value} · rev=\${revNum.value} · O(1)=\${dataPatches.value} · mounts=\${structuralMounts.value}\`,
+    );
+    const hud = SHOW_HUD
+        ? ui\`
+            <column style=\${{
+                padding: 10, gap: 4, backgroundColor: "#0F2942",
+                borderBottomWidth: 1, borderColor: "#1E4976",
+            }}>
+                <text style=\${{ color: "#8DF0A6", fontSize: 12, fontWeight: "bold" }}>
+                    \${header}
+                </text>
+                <text style=\${{ color: "#9FD4E8", fontSize: 12 }}>
+                    \${statusText}
+                </text>
+            </column>
+        \`
+        : null;
+    return ui\`
+        <column style=\${{ flex: 1, backgroundColor: "#071626" }}>
+            \${hud}
+            <column style=\${{ flex: 1 }}>
+                \${currentBody}
+            </column>
+        </column>
+    \`;
+}
+
+async function applySduiDoc(docName: string, rev: number): Promise<void> {
+    const base = gatewayUrl.value;
+    const transport = makeTransport(base);
+    const plat = (Platform.OS === "android" || Platform.OS === "linux" ? Platform.OS : "web") as
+        "web" | "android" | "linux";
+    const policy = {
+        requireSig: true,
+        trustedSigners: TRUSTED_SIGNERS,
+        seqs: seqStore,
+    };
+    const res = await fetchServed({
+        url: base,
+        doc: docName,
+        profile: { platform: plat, ir: IR_VERSION, sdui: SDUI_VERSION },
+        transport,
+        verify,
+        policy,
+    });
+    if (res.mode === "notModified") return;
+    activeSurface?.destroy();
+    activeSurface = null;
+    activeSurfaceId = "";
+    const mounted = materializeServed(res, {
+        actions: {
+            emitAction: (args) => { void reportAction("sdui.emit", args); },
+        },
+    }, undefined, policy);
+    revNum.value = rev;
+    modeBadge.value = "SDUI Signed";
+    const seq = res.mode === "live" ? res.envelope.seq : "-";
+    statusText.value = \`Ed25519 OK · doc=\${docName} · seq=\${seq ?? "-"}\`;
+    swapBody(mounted);
+}
+
+function applyA2uiEvent(ev: {
+    rev: number;
+    surfaceId?: string;
+    append?: boolean;
+    messages?: unknown[];
+}): void {
+    const sid = ev.surfaceId ?? "agente";
+    const msgs = ev.messages ?? [];
+    if (!ev.append || activeSurfaceId !== sid || !activeSurface) {
+        activeSurface?.destroy();
+        a2uiRenderer.dispose(sid);
+        activeSurfaceId = sid;
+        activeSurface = mountA2uiSurface(a2uiRenderer, sid, {
+            actions: a2uiActions({
+                onAction: (a) => { void reportAction("a2ui.action", a); },
+                onFunction: (f) => { void reportAction("a2ui.function", f); },
+            }),
+            mount: (m) => {
+                swapBody(m);
+            },
+        });
+        for (const m of msgs) activeSurface.apply(m);
+        revNum.value = ev.rev;
+        modeBadge.value = "A2UI Live";
+        statusText.value = \`Surface "\${sid}" montada (\${msgs.length} msgs)\`;
+        return;
+    }
+    const prevMounts = structuralMounts.value;
+    for (const m of msgs) activeSurface.apply(m);
+    if (structuralMounts.value === prevMounts) {
+        dataPatches.value += msgs.length;
+    }
+    revNum.value = ev.rev;
+    modeBadge.value = "A2UI Live";
+    statusText.value = \`Surface "\${sid}" actualizada O(1) · \${lastActionText.value || "en vivo"}\`;
+}
+
+async function handleGatewayEvent(ev: Record<string, unknown>): Promise<void> {
+    if (!ev || ev.changed !== true) return;
+    const nextRev = typeof ev.rev === "number" ? ev.rev : 0;
+    if (nextRev <= revNum.value) return;
+    try {
+        if (ev.kind === "a2ui") {
+            applyA2uiEvent({
+                rev: nextRev,
+                surfaceId: typeof ev.surfaceId === "string" ? ev.surfaceId : undefined,
+                append: ev.append === true,
+                messages: Array.isArray(ev.messages) ? ev.messages : [],
+            });
+        } else {
+            const doc = typeof ev.doc === "string" ? ev.doc : "home";
+            await applySduiDoc(doc, nextRev);
+        }
+    } catch (err) {
+        statusText.value = "Rechazado: " + (err instanceof Error ? err.message : String(err));
+    }
+}
+
+let syncStarted = false;
+
+export function startLiveSync(): void {
+    if (syncStarted) return;
+    syncStarted = true;
+    const base = gatewayUrl.value;
+    if (Platform.isWeb && typeof EventSource !== "undefined") {
+        const es = new EventSource(base + "/stream");
+        es.onmessage = (msg) => {
+            try {
+                const parsed = JSON.parse(msg.data) as Record<string, unknown>;
+                void handleGatewayEvent(parsed);
+            } catch {
+                // Ignorar frame ilegible.
+            }
+        };
+        es.onerror = () => {
+            statusText.value = "Reconectando SSE con " + base + "…";
+        };
+        return;
+    }
+    let busy = false;
+    setInterval(() => {
+        if (busy) return;
+        busy = true;
+        const t = makeTransport(gatewayUrl.value);
+        void t({
+            method: "GET",
+            url: gatewayUrl.value + "/poll?since=" + revNum.value,
+        })
+            .then((r) => {
+                if (r.status === 200 && r.body) {
+                    return handleGatewayEvent(JSON.parse(r.body) as Record<string, unknown>);
+                }
+            })
+            .catch((err) => {
+                statusText.value = "Gateway offline (" +
+                    (err instanceof Error ? err.message : String(err)) + ")";
+            })
+            .finally(() => {
+                busy = false;
+            });
+    }, 400);
+}
+
+export function createApp() {
+    return { router, routes, handlers: {} };
+}
+`);
+
+    writeFileSync(join(dest, "src/entry.ts"), `import { declareHttpModule } from "@elurjs/universal";
+import { mountApp } from "@elurjs/universal/app/mount";
+import { createApp, startLiveSync } from "./app";
+
+declareHttpModule();
+
+void mountApp(createApp()).then(() => {
+    startLiveSync();
+});
+`);
+} else {
+    writeFileSync(join(dest, "src/app.ts"), `// App — mismo source en todas las plataformas.
 import { signal } from "@elurjs/universal";
 import { ui } from "@elurjs/universal";
 
@@ -100,13 +695,14 @@ export function createApp() {
 }
 `);
 
-writeFileSync(join(dest, "src/entry.ts"), `// Entry único (ADR-0101): mountApp resuelve la plataforma en
+    writeFileSync(join(dest, "src/entry.ts"), `// Entry único (ADR-0101): mountApp resuelve la plataforma en
 // build — este archivo sirve a web y Android tal cual.
 import { mountApp } from "@elurjs/universal/app/mount";
 import { createApp } from "./app";
 
 void mountApp(createApp());
 `);
+}
 
 // Copia del host Android (template del framework — excluye outputs).
 const tpl = join(root, "targets/android");
@@ -129,11 +725,18 @@ cpSync(tpl, out, {
     },
 });
 
-// Sustituciones de identidad de app (ADR-0103 §2 — marcadores).
+// Sustituciones de identidad de app (ADR-0103 §2 — marcadores) y limpieza
+// de módulos del monorepo para que la app consumidora arranque sin depender
+// de plugins opcionales (@elurjs/i18n, @elurjs/kv, @elurjs/location).
 const ktsPath = join(out, "app/build.gradle.kts");
 writeFileSync(ktsPath, readFileSync(ktsPath, "utf8")
     .replace('applicationId = "com.elur.universal"',
-        `applicationId = "${appId}"`));
+        `applicationId = "${appId}"`)
+    .replace(
+        /\/\/ BEGIN ELUR MODULE SOURCES[\s\S]*?\/\/ END ELUR MODULE SOURCES/,
+        "// BEGIN ELUR MODULE SOURCES (generated — do not edit)\n" +
+        "            // END ELUR MODULE SOURCES",
+    ));
 
 const stringsPath = join(out, "app/src/main/res/values/strings.xml");
 writeFileSync(stringsPath, readFileSync(stringsPath, "utf8")
@@ -141,7 +744,27 @@ writeFileSync(stringsPath, readFileSync(stringsPath, "utf8")
 
 const manifestPath = join(out, "app/src/main/AndroidManifest.xml");
 writeFileSync(manifestPath, readFileSync(manifestPath, "utf8")
-    .replace('android:scheme="elur"', `android:scheme="${scheme}"`));
+    .replace('android:scheme="elur"', `android:scheme="${scheme}"`)
+    .replace(
+        /<!-- BEGIN ELUR MODULE PERMISSIONS[\s\S]*?<!-- END ELUR MODULE PERMISSIONS -->/,
+        "<!-- BEGIN ELUR MODULE PERMISSIONS (generated — do not edit) -->\n" +
+        "    <!-- END ELUR MODULE PERMISSIONS -->",
+    ));
+
+const registrarPath = join(
+    out, "app/src/main/java/com/elur/universal/ElurModuleRegistrar.kt");
+if (existsSync(registrarPath)) {
+    writeFileSync(registrarPath, `// Generated by cli/gen-host-integration.mjs — do not edit.
+package com.elur.universal
+
+import android.app.Activity
+
+object ElurModuleRegistrar {
+    fun registerAll(renderer: ElurHostRenderer, activity: Activity) {
+    }
+}
+`);
+}
 
 // El scaffold consumidor solo lleva :app — :engines:hermesvm (publicación
 // AAR) y :benchmark (macrobenchmark) son tooling del repo del framework.
@@ -178,6 +801,7 @@ if (sdkCandidate) {
 writeFileSync(join(dest, ".gitignore"), `node_modules/
 generated/
 dist/
+keys/*.key
 targets/web/dist/
 targets/android/.gradle/
 targets/android/**/build/

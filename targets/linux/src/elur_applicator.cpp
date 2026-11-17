@@ -242,6 +242,56 @@ GtkWidget *Applicator::surfaceOf(int parentId) {
   return p.w;
 }
 
+// Path JS de `list` (host sin cap native-list): el widget nace GtkFixed
+// — hijos absolutos sin viewport propio. Al llegar un prop o bind de eje
+// (horizontal, inverted, paging, refreshing, scrollTop/Left, scroll,
+// refresh, endReached), la lista pasa a scroller real: swap perezoso a
+// GtkScrolledWindow + fixed interno conservando hijos, posición y orden
+// z — mismo patrón que el swap de variant de switch.
+static void ensureListScroller(int id) {
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end())
+    return;
+  AppNode &n = it->second;
+  if (n.type != "list" || n.inner != nullptr ||
+      GTK_IS_SCROLLED_WINDOW(n.w))
+    return;
+  GtkWidget *old = n.w;
+  GtkWidget *sw = gtk_scrolled_window_new();
+  gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw),
+                                 GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+  GtkWidget *inner = gtk_fixed_new();
+  gtk_widget_add_css_class(inner, "elur-node");
+  gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), inner);
+  gtk_widget_add_css_class(sw, "elur-node");
+  gtk_widget_add_css_class(sw, nodeClass(id).c_str());
+  g_object_ref_sink(sw);
+  g_object_set_data(G_OBJECT(sw), "elur-id", GINT_TO_POINTER(id));
+  for (int cid : n.listChildren) {
+    auto ci = g_app.nodes_.find(cid);
+    if (ci == g_app.nodes_.end())
+      continue;
+    GtkWidget *cw = ci->second.w;
+    if (cw && gtk_widget_get_parent(cw) == old) {
+      g_object_ref(cw);
+      gtk_fixed_remove(GTK_FIXED(old), cw);
+      gtk_fixed_put(GTK_FIXED(inner), cw, ci->second.layX, ci->second.layY);
+      g_object_unref(cw);
+    }
+  }
+  GtkWidget *par = gtk_widget_get_parent(old);
+  if (par && GTK_IS_FIXED(par)) {
+    gtk_widget_insert_after(sw, par, old);
+    gtk_fixed_move(GTK_FIXED(par), sw, n.layX, n.layY);
+    gtk_widget_unparent(old);
+  } else if (par) {
+    gtk_widget_unparent(old);
+  }
+  n.w = sw;
+  n.inner = inner;
+  g_object_unref(old);
+}
+
 // ── Eventos (callbacks C de GTK → emitEvent → __elurCallHandler*) ──
 
 static void firePress(int id) {
@@ -520,9 +570,11 @@ static void onSwitchActive(GObject *sw, GParamSpec *, gpointer userData) {
   auto eb = it->second.events.find("change");
   if (eb == it->second.events.end())
     return;
-  std::string d = std::string("{\"checked\":") +
-                  (gtk_switch_get_active(GTK_SWITCH(sw)) ? "true" : "false") +
-                  "}";
+  bool checked = GTK_IS_CHECK_BUTTON(sw)
+                     ? gtk_check_button_get_active(GTK_CHECK_BUTTON(sw))
+                     : gtk_switch_get_active(GTK_SWITCH(sw));
+  std::string d =
+      std::string("{\"checked\":") + (checked ? "true" : "false") + "}";
   g_app.emitEvent(it->second, "change", "user", d, eb->second);
 }
 
@@ -543,23 +595,112 @@ static void onScaleChanged(GtkRange *r, gpointer userData) {
   g_app.emitEvent(it->second, "input", "user", buf, eb->second);
 }
 
-static void onScrollChanged(GtkAdjustment *adj, gpointer userData) {
+static gboolean onPagingSettle(gpointer userData) {
+  int id = GPOINTER_TO_INT(userData);
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end())
+    return G_SOURCE_REMOVE;
+  AppNode &n = it->second;
+  n.pagingTimer = 0;
+  if (!n.paging || !GTK_IS_SCROLLED_WINDOW(n.w))
+    return G_SOURCE_REMOVE;
+  GtkAdjustment *adj = n.horizontal
+                           ? gtk_scrolled_window_get_hadjustment(
+                                 GTK_SCROLLED_WINDOW(n.w))
+                           : gtk_scrolled_window_get_vadjustment(
+                                 GTK_SCROLLED_WINDOW(n.w));
+  double page = gtk_adjustment_get_page_size(adj);
+  double upper = gtk_adjustment_get_upper(adj);
+  if (page > 1.0 && upper > page) {
+    double cur = gtk_adjustment_get_value(adj);
+    double target =
+        std::min(upper - page, std::max(0.0, std::round(cur / page) * page));
+    if (std::abs(target - cur) > 0.5)
+      gtk_adjustment_set_value(adj, target);
+  }
+  return G_SOURCE_REMOVE;
+}
+
+static void emitScrollMetrics(int id, AppNode &n) {
+  if (!GTK_IS_SCROLLED_WINDOW(n.w))
+    return;
+  auto eb = n.events.find("scroll");
+  if (eb == n.events.end())
+    return;
+  GtkAdjustment *vadj =
+      gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(n.w));
+  GtkAdjustment *hadj =
+      gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(n.w));
+  char by[24], bx[24], bvh[24], bvw[24], bch[24], bcw[24];
+  char buf[256];
+  snprintf(buf, sizeof(buf),
+           "{\"y\":%s,\"x\":%s,\"vh\":%s,\"vw\":%s,\"ch\":%s,\"cw\":%s,\"node\":%d}",
+           g_ascii_dtostr(by, sizeof(by),
+                          vadj ? gtk_adjustment_get_value(vadj) : 0.0),
+           g_ascii_dtostr(bx, sizeof(bx),
+                          hadj ? gtk_adjustment_get_value(hadj) : 0.0),
+           g_ascii_dtostr(bvh, sizeof(bvh),
+                          vadj ? gtk_adjustment_get_page_size(vadj) : 0.0),
+           g_ascii_dtostr(bvw, sizeof(bvw),
+                          hadj ? gtk_adjustment_get_page_size(hadj) : 0.0),
+           g_ascii_dtostr(bch, sizeof(bch),
+                          vadj ? gtk_adjustment_get_upper(vadj) : 0.0),
+           g_ascii_dtostr(bcw, sizeof(bcw),
+                          hadj ? gtk_adjustment_get_upper(hadj) : 0.0),
+           id);
+  g_app.emitEvent(n, "scroll", "user", buf, eb->second);
+}
+
+static void onScrollChanged(GtkAdjustment *, gpointer userData) {
   int id = GPOINTER_TO_INT(userData);
   auto it = g_app.nodes_.find(id);
   if (it == g_app.nodes_.end() || it->second.suppressSignal)
     return;
-  auto eb = it->second.events.find("scroll");
+  AppNode &n = it->second;
+  if (n.paging) {
+    if (n.pagingTimer)
+      g_source_remove(n.pagingTimer);
+    n.pagingTimer = g_timeout_add(120, onPagingSettle, GINT_TO_POINTER(id));
+  }
+  emitScrollMetrics(id, n);
+}
+
+static void onScrollBoundsChanged(GObject *, GParamSpec *, gpointer userData) {
+  int id = GPOINTER_TO_INT(userData);
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end() || it->second.suppressSignal)
+    return;
+  AppNode &n = it->second;
+  if (n.inverted && GTK_IS_SCROLLED_WINDOW(n.w)) {
+    GtkAdjustment *adj = n.horizontal
+                             ? gtk_scrolled_window_get_hadjustment(
+                                   GTK_SCROLLED_WINDOW(n.w))
+                             : gtk_scrolled_window_get_vadjustment(
+                                   GTK_SCROLLED_WINDOW(n.w));
+    double maxVal =
+        std::max(0.0, gtk_adjustment_get_upper(adj) -
+                          gtk_adjustment_get_page_size(adj));
+    if (gtk_adjustment_get_value(adj) == 0.0 && maxVal > 0.0) {
+      n.suppressSignal = true;
+      gtk_adjustment_set_value(adj, maxVal);
+      n.suppressSignal = false;
+    }
+  }
+  emitScrollMetrics(id, n);
+}
+
+static void onEdgeOvershot(GtkScrolledWindow *, GtkPositionType pos,
+                           gpointer userData) {
+  if (pos != GTK_POS_TOP)
+    return;
+  int id = GPOINTER_TO_INT(userData);
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end())
+    return;
+  auto eb = it->second.events.find("refresh");
   if (eb == it->second.events.end())
     return;
-  // g_ascii_dtostr: punto decimal siempre — %.4f en locale es_* emite
-  // coma ("369,5811") y el payload deja de ser JSON válido (cssNum).
-  char b1[24], b2[24];
-  char buf[192];
-  snprintf(buf, sizeof(buf), "{\"y\":%s,\"vh\":%s,\"node\":%d}",
-           g_ascii_dtostr(b1, sizeof(b1), gtk_adjustment_get_value(adj)),
-           g_ascii_dtostr(b2, sizeof(b2), gtk_adjustment_get_page_size(adj)),
-           id);
-  g_app.emitEvent(it->second, "scroll", "user", buf, eb->second);
+  g_app.emitEvent(it->second, "refresh", "user", "{}", eb->second);
 }
 
 static void fireFocus(int id, const char *ev) {
@@ -967,6 +1108,24 @@ void Applicator::attachEvent(int id, const std::string &event,
     g_warning("[attach] id=%d type=%s event=%s handler=%s", id, n.type.c_str(),
               event.c_str(), handler.c_str());
 
+  // ADR-0204 — replay del resultado ya materializado: local/data
+  // decodifican síncrono dentro del batch y el attach-event llega
+  // después. Sin esto el primer `load`/`error` se perdía. La llamada
+  // se difiere durante apply (deferCallStr del host), igual que un
+  // evento de GTK.
+  if (n.type == "image") {
+    if (event == "load" && n.imgLoaded) {
+      char buf[96];
+      snprintf(buf, sizeof(buf), "{\"width\":%d,\"height\":%d%s}", n.imgW,
+               n.imgH, n.imgLoadedFallback ? ",\"fallback\":true" : "");
+      imgEmit(n, "load", buf);
+    } else if (event == "error" && n.imgFailed) {
+      imgEmit(n, "error",
+              std::string("{\"message\":\"image load failed\"") +
+                  (n.imgFailedFallback ? ",\"fallback\":true" : "") + "}");
+    }
+  }
+
   if (event == "press") {
     gtk_widget_set_cursor_from_name(n.w, "pointer");
     if (n.type == "button") {
@@ -991,12 +1150,53 @@ void Applicator::attachEvent(int id, const std::string &event,
       g_signal_connect(n.w, "notify::active", G_CALLBACK(onSwitchActive),
                        GINT_TO_POINTER(id));
   } else if (event == "scroll") {
-    if (n.type == "scroll-view" || n.type == "scroll") {
-      GtkAdjustment *adj =
+    if (n.type == "list")
+      ensureListScroller(id);
+    if ((n.type == "scroll-view" || n.type == "scroll" ||
+         GTK_IS_SCROLLED_WINDOW(n.w)) && !n.scrollWired) {
+      n.scrollWired = true;
+      GtkAdjustment *vadj =
           gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(n.w));
-      g_signal_connect(adj, "value-changed", G_CALLBACK(onScrollChanged),
+      GtkAdjustment *hadj =
+          gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(n.w));
+      if (vadj) {
+        g_signal_connect(vadj, "value-changed", G_CALLBACK(onScrollChanged),
+                         GINT_TO_POINTER(id));
+        g_signal_connect(vadj, "notify::page-size",
+                         G_CALLBACK(onScrollBoundsChanged), GINT_TO_POINTER(id));
+        g_signal_connect(vadj, "notify::upper",
+                         G_CALLBACK(onScrollBoundsChanged), GINT_TO_POINTER(id));
+      }
+      if (hadj) {
+        g_signal_connect(hadj, "value-changed", G_CALLBACK(onScrollChanged),
+                         GINT_TO_POINTER(id));
+        g_signal_connect(hadj, "notify::page-size",
+                         G_CALLBACK(onScrollBoundsChanged), GINT_TO_POINTER(id));
+        g_signal_connect(hadj, "notify::upper",
+                         G_CALLBACK(onScrollBoundsChanged), GINT_TO_POINTER(id));
+      }
+    }
+    if (n.type == "scroll-view" || n.type == "scroll")
+      emitScrollMetrics(id, n);
+  } else if (event == "refresh") {
+    // Lista path-JS con bind refresh → scroller propio (el walk
+    // ascendente encontraría el scroll-view padre y el overshoot
+    // dispararía el handler equivocado).
+    if (n.type == "list")
+      ensureListScroller(id);
+    GtkWidget *target = n.w;
+    while (target && !GTK_IS_SCROLLED_WINDOW(target))
+      target = gtk_widget_get_parent(target);
+    if (target && GTK_IS_SCROLLED_WINDOW(target) && !n.refreshWired) {
+      n.refreshWired = true;
+      g_signal_connect(target, "edge-overshot", G_CALLBACK(onEdgeOvershot),
                        GINT_TO_POINTER(id));
     }
+  } else if (event == "endReached") {
+    // Sintetizado por el reconciler desde `scroll` — la lista path-JS
+    // necesita scroller propio para emitir métricas de su viewport.
+    if (n.type == "list")
+      ensureListScroller(id);
   } else if (event == "focus" || event == "blur") {
     GtkEventController *fc = gtk_event_controller_focus_new();
     g_signal_connect(fc, "enter", G_CALLBACK(onFocusIn), GINT_TO_POINTER(id));
@@ -1548,8 +1748,65 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
     gtk_entry_set_placeholder_text(GTK_ENTRY(n.w), jsStr(ctx, v).c_str());
   } else if (key == "checked" && n.type == "switch") {
     n.suppressSignal = true;
-    gtk_switch_set_active(GTK_SWITCH(n.w), JS_ToBool(ctx, v));
+    const std::string cs = jsStr(ctx, v);
+    const bool mixed = cs == "mixed";
+    const bool b = !mixed && JS_ToBool(ctx, v);
+    if (GTK_IS_CHECK_BUTTON(n.w)) {
+      gtk_check_button_set_inconsistent(GTK_CHECK_BUTTON(n.w), mixed);
+      gtk_check_button_set_active(GTK_CHECK_BUTTON(n.w), b);
+    } else {
+      gtk_switch_set_active(GTK_SWITCH(n.w), b);
+    }
     n.suppressSignal = false;
+  } else if (key == "variant" && n.type == "switch") {
+    const std::string var = jsStr(ctx, v);
+    n.switchVariant = (var == "checkbox" || var == "radio") ? var : "switch";
+    const bool wantCheck = n.switchVariant != "switch";
+    const bool isCheck = GTK_IS_CHECK_BUTTON(n.w);
+    if (wantCheck != isCheck) {
+      bool curActive = isCheck
+                           ? gtk_check_button_get_active(GTK_CHECK_BUTTON(n.w))
+                           : gtk_switch_get_active(GTK_SWITCH(n.w));
+      bool curSens = gtk_widget_get_sensitive(n.w);
+      bool curVis = gtk_widget_get_visible(n.w);
+      GtkWidget *nw = wantCheck ? gtk_check_button_new() : gtk_switch_new();
+      gtk_widget_add_css_class(nw, "elur-node");
+      gtk_widget_add_css_class(nw, nodeClass(id).c_str());
+      g_object_ref_sink(nw);
+      g_object_set_data(G_OBJECT(nw), "elur-id", GINT_TO_POINTER(id));
+      gtk_widget_set_sensitive(nw, curSens);
+      gtk_widget_set_visible(nw, curVis);
+      if (wantCheck)
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(nw), curActive);
+      else
+        gtk_switch_set_active(GTK_SWITCH(nw), curActive);
+      GtkWidget *par = gtk_widget_get_parent(n.w);
+      if (par && GTK_IS_FIXED(par)) {
+        gtk_fixed_remove(GTK_FIXED(par), n.w);
+        gtk_fixed_put(GTK_FIXED(par), nw, n.layX, n.layY);
+      }
+      if (n.events.find("change") != n.events.end()) {
+        g_signal_connect(nw, "notify::active", G_CALLBACK(onSwitchActive),
+                         GINT_TO_POINTER(id));
+      }
+      g_object_unref(n.w);
+      n.w = nw;
+      yoga::nodeSetText(id);
+    }
+    if (GTK_IS_CHECK_BUTTON(n.w)) {
+      if (n.switchVariant == "radio")
+        gtk_widget_add_css_class(n.w, "elur-radio");
+      else
+        gtk_widget_remove_css_class(n.w, "elur-radio");
+    }
+    if (!n.a11yHidden && n.roleDecl < 0) {
+      GtkAccessibleRole r = n.switchVariant == "radio"
+                                ? GTK_ACCESSIBLE_ROLE_RADIO
+                            : n.switchVariant == "checkbox"
+                                ? GTK_ACCESSIBLE_ROLE_CHECKBOX
+                                : GTK_ACCESSIBLE_ROLE_SWITCH;
+      g_object_set(n.w, "accessible-role", r, nullptr);
+    }
   } else if (key == "progress" && n.type == "slider") {
     double d = 0;
     JS_ToFloat64(ctx, &d, v);
@@ -1557,31 +1814,123 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
     gtk_range_set_value(GTK_RANGE(n.w), d);
     n.suppressSignal = false;
   } else if (key == "src" && n.type == "image") {
-    std::string s = jsStr(ctx, v);
-    if (s.rfind("http", 0) == 0 || s.rfind("data:", 0) == 0) {
-      // ADR-0071 — pipeline remoto/data: identidad src+bucket,
-      // waiters dedup, cache LRU, presión live (imageLoad).
-      imageLoad(n, s);
-    } else {
-      // Local: sync directo (el service Android también lo hace
-      // async; aquí set_filename ya es async interno de GTK).
-      if (n.imgSrc != s) {
-        imgDropWaiter(n.id);
-        imgLiveBytes_ -= n.imgBytes;
-        n.imgBytes = 0;
-      }
-      n.imgSrc = s;
-      gtk_picture_set_filename(GTK_PICTURE(n.w), s.c_str());
-    }
+    // ADR-0071 — pipeline de imagen (remoto/data/local): identidad
+    // src+bucket, waiters dedup, cache LRU, presión live (imageLoad).
+    // ADR-0204 — un src nuevo re-arma el fallback.
+    n.imgUsingFallback = false;
+    n.imgFailed = false;
+    n.imgLoaded = false;
+    imageLoad(n, jsStr(ctx, v));
     yoga::nodeSetText(id);
+  } else if (key == "fallbackSrc" && n.type == "image") {
+    // ADR-0204 — si el primario ya falló, un fallbackSrc que llega
+    // después del error reintenta; si no, queda armado para el fallo.
+    n.imgFallback = (JS_IsNull(v) || JS_IsUndefined(v)) ? "" : jsStr(ctx, v);
+    if (n.imgFailed && !n.imgSrc.empty()) {
+      n.imgFailed = false;
+      n.imgUsingFallback = false;
+      imageLoad(n, n.imgSrc);
+    }
   } else if (key == "scrollTop" &&
-             (n.type == "scroll-view" || n.type == "scroll")) {
+             (n.type == "scroll-view" || n.type == "scroll" ||
+              n.type == "list")) {
+    if (n.type == "list")
+      ensureListScroller(id);
+    if (!GTK_IS_SCROLLED_WINDOW(n.w))
+      return;
     double d = 0;
     JS_ToFloat64(ctx, &d, v);
     n.suppressSignal = true;
     gtk_adjustment_set_value(
         gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(n.w)), d);
     n.suppressSignal = false;
+  } else if (key == "scrollLeft" &&
+             (n.type == "scroll-view" || n.type == "scroll" ||
+              n.type == "list")) {
+    if (n.type == "list")
+      ensureListScroller(id);
+    if (!GTK_IS_SCROLLED_WINDOW(n.w))
+      return;
+    double d = 0;
+    JS_ToFloat64(ctx, &d, v);
+    n.suppressSignal = true;
+    gtk_adjustment_set_value(
+        gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(n.w)), d);
+    n.suppressSignal = false;
+  } else if (key == "horizontal" &&
+             (n.type == "scroll-view" || n.type == "scroll" ||
+              n.type == "list")) {
+    if (n.type == "list")
+      ensureListScroller(id);
+    n.horizontal = JS_ToBool(ctx, v);
+    if (GTK_IS_SCROLLED_WINDOW(n.w)) {
+      gtk_scrolled_window_set_policy(
+          GTK_SCROLLED_WINDOW(n.w), GTK_POLICY_AUTOMATIC,
+          n.horizontal ? GTK_POLICY_NEVER : GTK_POLICY_AUTOMATIC);
+    }
+    if (n.columns <= 1) {
+      std::string dir = n.horizontal ? (n.inverted ? "row-reverse" : "row")
+                                     : (n.inverted ? "column-reverse" : "column");
+      yoga::nodeSetStyle(id, "flexDirection", false, 0, dir);
+    }
+  } else if (key == "inverted" &&
+             (n.type == "scroll-view" || n.type == "scroll" ||
+              n.type == "list")) {
+    if (n.type == "list")
+      ensureListScroller(id);
+    n.inverted = JS_ToBool(ctx, v);
+    if (n.columns <= 1) {
+      std::string dir = n.horizontal ? (n.inverted ? "row-reverse" : "row")
+                                     : (n.inverted ? "column-reverse" : "column");
+      yoga::nodeSetStyle(id, "flexDirection", false, 0, dir);
+    }
+  } else if (key == "paging" &&
+             (n.type == "scroll-view" || n.type == "scroll" ||
+              n.type == "list")) {
+    if (n.type == "list")
+      ensureListScroller(id);
+    n.paging = JS_ToBool(ctx, v);
+  } else if (key == "columns" && n.type == "list") {
+    int32_t cols = 1;
+    JS_ToInt32(ctx, &cols, v);
+    n.columns = std::max(1, cols);
+    if (n.columns > 1) {
+      yoga::nodeSetStyle(id, "flexDirection", false, 0, "row");
+      yoga::nodeSetStyle(id, "flexWrap", false, 0, "wrap");
+      char wb[32], pct[32];
+      snprintf(pct, sizeof(pct), "%s%%",
+               g_ascii_dtostr(wb, sizeof(wb), 100.0 / (double)n.columns));
+      for (int cid : n.listChildren) {
+        auto ci = nodes_.find(cid);
+        // flexBasis+shrink, no width: el margin del template descuenta
+        // dentro de la celda (semántica 1fr de grid; con width N*33%
+        // +margins desbordaba y wrappaba a columnas de menos).
+        if (ci != nodes_.end() && !ci->second.hasExplicitWidth)
+          yoga::nodeSetStyle(cid, "flexBasis", false, 0, pct);
+      }
+    } else {
+      std::string dir = n.horizontal ? (n.inverted ? "row-reverse" : "row")
+                                     : (n.inverted ? "column-reverse" : "column");
+      yoga::nodeSetStyle(id, "flexDirection", false, 0, dir);
+      yoga::nodeSetStyle(id, "flexWrap", false, 0, "nowrap");
+      for (int cid : n.listChildren) {
+        auto ci = nodes_.find(cid);
+        if (ci != nodes_.end() && !ci->second.hasExplicitWidth) {
+          ci->second.colBasis = -1;
+          yoga::nodeSetStyle(cid, "flexBasis", false, 0, "auto");
+        }
+      }
+    }
+  } else if (key == "refreshing") {
+    if (n.type == "list")
+      ensureListScroller(id);
+    n.refreshing = JS_ToBool(ctx, v);
+    if (n.refreshing)
+      gtk_widget_add_css_class(n.w, "elur-refreshing");
+    else
+      gtk_widget_remove_css_class(n.w, "elur-refreshing");
+  } else if (key == "endReachedThreshold") {
+    // Consumido por el reconciler (auto-wire sobre `scroll`).
   } else if (key == "min" && n.type == "slider") {
     double d = 0;
     JS_ToFloat64(ctx, &d, v);
@@ -1645,6 +1994,56 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
                                  u16ToChar(txt, b));
       n.suppressSignal = false;
     }
+  } else if (key == "maxLines" && n.type == "text") {
+    int32_t lines = 0;
+    JS_ToInt32(ctx, &lines, v);
+    gtk_label_set_lines(GTK_LABEL(n.w), lines > 0 ? lines : 0);
+    // GtkLabel solo recorta `lines` si hay ellipsize; sin textOverflow
+    // explícito usamos END (el equivalente a clip+ellipsis del SO).
+    if (lines > 0 &&
+        gtk_label_get_ellipsize(GTK_LABEL(n.w)) == PANGO_ELLIPSIZE_NONE) {
+      gtk_label_set_ellipsize(GTK_LABEL(n.w), PANGO_ELLIPSIZE_END);
+    }
+    yoga::nodeSetText(id);
+  } else if (key == "textOverflow" && n.type == "text") {
+    const std::string s = jsStr(ctx, v);
+    gtk_label_set_ellipsize(
+        GTK_LABEL(n.w),
+        s == "ellipsis"   ? PANGO_ELLIPSIZE_END
+        : s == "middle"   ? PANGO_ELLIPSIZE_MIDDLE
+        : s == "start"    ? PANGO_ELLIPSIZE_START
+                          : PANGO_ELLIPSIZE_NONE);
+    yoga::nodeSetText(id);
+  } else if (key == "selectable" && n.type == "text") {
+    gtk_label_set_selectable(GTK_LABEL(n.w), JS_ToBool(ctx, v));
+  } else if (key == "readOnly" && n.type == "text-input") {
+    gtk_editable_set_editable(GTK_EDITABLE(n.w), !JS_ToBool(ctx, v));
+  } else if (key == "autoCapitalize" && n.type == "text-input") {
+    const std::string s = jsStr(ctx, v);
+    GtkInputHints hints = gtk_entry_get_input_hints(GTK_ENTRY(n.w));
+    const GtkInputHints caps = static_cast<GtkInputHints>(
+        GTK_INPUT_HINT_UPPERCASE_SENTENCES |
+        GTK_INPUT_HINT_UPPERCASE_WORDS |
+        GTK_INPUT_HINT_UPPERCASE_CHARS);
+    hints = static_cast<GtkInputHints>(hints & ~caps);
+    if (s == "sentences")
+      hints = static_cast<GtkInputHints>(
+          hints | GTK_INPUT_HINT_UPPERCASE_SENTENCES);
+    else if (s == "words")
+      hints = static_cast<GtkInputHints>(
+          hints | GTK_INPUT_HINT_UPPERCASE_WORDS);
+    else if (s == "characters")
+      hints = static_cast<GtkInputHints>(
+          hints | GTK_INPUT_HINT_UPPERCASE_CHARS);
+    gtk_entry_set_input_hints(GTK_ENTRY(n.w), hints);
+  } else if (key == "spellcheck" && n.type == "text-input") {
+    GtkInputHints hints = gtk_entry_get_input_hints(GTK_ENTRY(n.w));
+    hints = JS_ToBool(ctx, v)
+                ? static_cast<GtkInputHints>(
+                      hints | GTK_INPUT_HINT_SPELLCHECK)
+                : static_cast<GtkInputHints>(
+                      hints & ~GTK_INPUT_HINT_SPELLCHECK);
+    gtk_entry_set_input_hints(GTK_ENTRY(n.w), hints);
   } else if (key == "autocomplete" || key == "enterkey" ||
              key == "renderPolicy" || key == "layoutParams") {
     // Aceptadas sin portador en el SO (ADR-0178, nivel `approx`):
@@ -1854,7 +2253,14 @@ void Applicator::applySemantics(int id, JSContext *ctx, JSValueConst op) {
         // ADR-0117: materializa widget Y a11y — mixed = tristate real.
         if (n.type == "switch" && !isNull) {
           n.suppressSignal = true;
-          gtk_switch_set_active(GTK_SWITCH(n.w), s != "mixed" && b);
+          if (GTK_IS_CHECK_BUTTON(n.w)) {
+            gtk_check_button_set_inconsistent(GTK_CHECK_BUTTON(n.w),
+                                              s == "mixed");
+            gtk_check_button_set_active(GTK_CHECK_BUTTON(n.w),
+                                        s != "mixed" && b);
+          } else {
+            gtk_switch_set_active(GTK_SWITCH(n.w), s != "mixed" && b);
+          }
           n.suppressSignal = false;
         }
         if (isNull)
@@ -1993,6 +2399,8 @@ void Applicator::applyStyle(int id, const std::string &key, bool isNum,
   if (it == nodes_.end())
     return;
   AppNode &n = it->second;
+  if (key == "width")
+    n.hasExplicitWidth = isNum || !str.empty();
 
   // Rama Yoga (geometría) — nodeSetStyle decide si afecta layout.
   yoga::nodeSetStyle(id, key, isNum, num, str);
@@ -2032,9 +2440,12 @@ void Applicator::applyStyle(int id, const std::string &key, bool isNum,
   }
 
   static const char *VISUAL[] = {
-      "backgroundColor", "color",         "borderRadius",   "borderColor",
-      "borderStyle",     "fontSize",      "fontWeight",     "fontFamily",
-      "fontStyle",       "letterSpacing", "textDecoration",
+      "backgroundColor",       "backgroundGradient",    "color",
+      "borderRadius",          "borderTopLeftRadius",   "borderTopRightRadius",
+      "borderBottomRightRadius", "borderBottomLeftRadius",
+      "borderColor",           "borderStyle",           "fontSize",
+      "fontWeight",            "fontFamily",            "fontStyle",
+      "letterSpacing",         "textDecoration",
   };
   bool isVisual = false;
   for (const char *k : VISUAL)
@@ -2105,6 +2516,23 @@ void Applicator::applyStyle(int id, const std::string &key, bool isNum,
       // del clip recién creado exista desde este frame.
       applyVisualCss(n);
     }
+  } else if (key == "cursor") {
+    gtk_widget_set_cursor_from_name(
+        n.w, (str.empty() || str == "default") ? nullptr : str.c_str());
+  } else if (key == "objectFit" && n.type == "image") {
+    GtkContentFit fit = GTK_CONTENT_FIT_COVER;
+    if (str == "contain")
+      fit = GTK_CONTENT_FIT_CONTAIN;
+    else if (str == "fill")
+      fit = GTK_CONTENT_FIT_FILL;
+#if GTK_CHECK_VERSION(4, 8, 0)
+    else if (str == "scale-down" || str == "none")
+      fit = GTK_CONTENT_FIT_SCALE_DOWN;
+#else
+    else if (str == "scale-down" || str == "none")
+      fit = GTK_CONTENT_FIT_CONTAIN;
+#endif
+    gtk_picture_set_content_fit(GTK_PICTURE(n.w), fit);
   }
 }
 
@@ -2693,6 +3121,10 @@ void nodeAnimFree(gpointer d) {
 void Applicator::destroyAppNode(AppNode &n) {
   // El nodo ya salió del mapa antes de llamar aquí — el free del tick
   // (exit: destruye el zombie) no lo encuentra y solo suelta su NodeAnim.
+  if (n.pagingTimer) {
+    g_source_remove(n.pagingTimer);
+    n.pagingTimer = 0;
+  }
   if (n.animTickId) {
     gtk_widget_remove_tick_callback(n.w, n.animTickId);
     n.animTickId = 0;
@@ -3131,9 +3563,13 @@ static std::string stateDecls(const modules::Json &style) {
     std::string val = stateCssVal(k, v);
     if (val.empty())
       continue;
+    if (k == "cursor")
+      continue;
     // El contrato solo admite STATE_STYLE_KEYS — decls visuales
-    // directas (kebab-case coincide: borderTopWidth→border-top-width).
-    out += kebab(k) + ":" + val + ";";
+    // directas (kebab-case coincide salvo backgroundGradient→background-image).
+    out += (k == "backgroundGradient" ? std::string("background-image")
+                                      : kebab(k)) +
+           ":" + val + ";";
   }
   std::string tf =
       composeTransform(hasTx, tx, hasTy, ty, hasS, sx, sy, hasRot, rot);
@@ -3178,21 +3614,46 @@ void Applicator::applyVisualCss(AppNode &n) {
   };
   if (std::string v = find("backgroundColor"); !v.empty())
     put("background-color", v);
+  if (std::string v = find("backgroundGradient"); !v.empty())
+    put("background-image", v);
   if (std::string v = find("color"); !v.empty())
     put("color", v);
   if (std::string v = find("borderRadius"); !v.empty())
     put("border-radius", v + "px");
-  // Borde: colapsar edges a shorthand (fase 1 — per-edge después).
+  if (std::string v = find("borderTopLeftRadius"); !v.empty())
+    put("border-top-left-radius", v + "px");
+  if (std::string v = find("borderTopRightRadius"); !v.empty())
+    put("border-top-right-radius", v + "px");
+  if (std::string v = find("borderBottomRightRadius"); !v.empty())
+    put("border-bottom-right-radius", v + "px");
+  if (std::string v = find("borderBottomLeftRadius"); !v.empty())
+    put("border-bottom-left-radius", v + "px");
+  // Borde por edge: borderWidth es base de los 4 lados y
+  // border<Edge>Width lo sobrescribe por lado. Los logical props del
+  // vocabulario (borderInlineStart/EndWidth) se resuelven con direction
+  // — Yoga ya recibió el edge resuelto para layout; aquí va el stroke.
   std::string bw = find("borderWidth");
-  for (auto &kv : n.visual)
-    if (bw.empty() && kv.first.rfind("border", 0) == 0 && kv.first.size() > 6 &&
-        kv.first.compare(kv.first.size() - 5, 5, "Width") == 0)
-      bw = kv.second;
-  if (!bw.empty()) {
+  std::string bwT = find("borderTopWidth"), bwR = find("borderRightWidth"),
+              bwB = find("borderBottomWidth"), bwL = find("borderLeftWidth"),
+              bwS = find("borderInlineStartWidth"),
+              bwE = find("borderInlineEndWidth");
+  if (rtl_) std::swap(bwS, bwE);
+  if (!bwS.empty()) bwL = bwS;
+  if (!bwE.empty()) bwR = bwE;
+  if (!bw.empty() || !bwT.empty() || !bwR.empty() || !bwB.empty() || !bwL.empty()) {
+    if (bw.empty()) bw = "0";
+    if (bwT.empty()) bwT = bw;
+    if (bwR.empty()) bwR = bw;
+    if (bwB.empty()) bwB = bw;
+    if (bwL.empty()) bwL = bw;
     std::string bs = find("borderStyle");
     std::string bc = find("borderColor");
-    put("border", bw + "px " + (bs.empty() ? "solid" : bs) + " " +
-                      (bc.empty() ? "black" : bc));
+    put("border-style", bs.empty() ? "solid" : bs);
+    put("border-color", bc.empty() ? "black" : bc);
+    if (bwT == bwR && bwR == bwB && bwB == bwL)
+      put("border-width", bwT + "px");
+    else
+      put("border-width", bwT + "px " + bwR + "px " + bwB + "px " + bwL + "px");
   }
   if (n.fontSizePx > 0) {
     char b[24];
@@ -3255,10 +3716,19 @@ void Applicator::applyVisualCss(AppNode &n) {
   // border-radius también en el clip overflow:hidden — GTK lo clipea
   // a la border box redondeada; sin la regla el recorte es rectangular.
   if (n.clip) {
-    std::string br = find("borderRadius");
-    if (!br.empty())
-      sel += "#elur-clip-" + std::to_string(n.id) + " { border-radius: " + br +
-             "px; }";
+    std::string clipDecls;
+    if (std::string br = find("borderRadius"); !br.empty())
+      clipDecls += "border-radius: " + br + "px; ";
+    if (std::string v = find("borderTopLeftRadius"); !v.empty())
+      clipDecls += "border-top-left-radius: " + v + "px; ";
+    if (std::string v = find("borderTopRightRadius"); !v.empty())
+      clipDecls += "border-top-right-radius: " + v + "px; ";
+    if (std::string v = find("borderBottomRightRadius"); !v.empty())
+      clipDecls += "border-bottom-right-radius: " + v + "px; ";
+    if (std::string v = find("borderBottomLeftRadius"); !v.empty())
+      clipDecls += "border-bottom-left-radius: " + v + "px; ";
+    if (!clipDecls.empty())
+      sel += "#elur-clip-" + std::to_string(n.id) + " { " + clipDecls + "}";
   }
   if (sel.empty())
     return;
@@ -3277,8 +3747,7 @@ void Applicator::applyVisualCss(AppNode &n) {
 // ── Layout ─────────────────────────────────────────────────────────
 
 void Applicator::relayout() {
-  int n =
-      yoga::layoutIfDirty([this](int id, float x, float y, float w, float h) {
+  yoga::RectSink sink = [this](int id, float x, float y, float w, float h) {
         auto it = nodes_.find(id);
         if (it == nodes_.end())
           return;
@@ -3306,7 +3775,41 @@ void Applicator::relayout() {
           gtk_fixed_move(GTK_FIXED(parent), n.w, x, y);
         gtk_widget_set_size_request(n.w, w > 0 ? (int)(w + 0.5f) : -1,
                                     h > 0 ? (int)(h + 0.5f) : -1);
-      });
+      };
+  int n = yoga::layoutIfDirty(sink);
+  // Grid `columns` (path JS): Yoga hace wrap con basis+margin pero el
+  // shrink solo ve basis — el margin del template nunca entra en la
+  // celda. El basis se fija absoluto una vez conocido el ancho real:
+  // celda = layW/cols menos el margin horizontal de la fila.
+  bool colsChanged = false;
+  for (auto &kv : nodes_) {
+    AppNode &nd = kv.second;
+    if (nd.type != "list" || nd.columns <= 1 || nd.layW <= 0)
+      continue;
+    for (int cid : nd.listChildren) {
+      auto ci = nodes_.find(cid);
+      if (ci == nodes_.end() || ci->second.hasExplicitWidth)
+        continue;
+      auto marginSide = [](int cid, YGEdge phys, YGEdge axis,
+                           YGEdge logical) {
+        float m = yoga::nodeStyleMargin(cid, phys);
+        if (m == 0.f) m = yoga::nodeStyleMargin(cid, axis);
+        if (m == 0.f) m = yoga::nodeStyleMargin(cid, logical);
+        if (m == 0.f) m = yoga::nodeStyleMargin(cid, YGEdgeAll);
+        return m;
+      };
+      float m = marginSide(cid, YGEdgeLeft, YGEdgeHorizontal, YGEdgeStart) +
+                marginSide(cid, YGEdgeRight, YGEdgeHorizontal, YGEdgeEnd);
+      float want = std::max(1.f, nd.layW / (float)nd.columns - m);
+      if (std::abs(ci->second.colBasis - want) > 0.5f) {
+        ci->second.colBasis = want;
+        yoga::nodeSetStyle(cid, "flexBasis", true, want, "");
+        colsChanged = true;
+      }
+    }
+  }
+  if (colsChanged)
+    n += yoga::layoutIfDirty(sink);
   if (trace && n > 0)
     yoga::dumpRects(stderr);
 }
@@ -3431,6 +3934,14 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
         if (parent && parent->type == "button") {
           gtk_button_set_child(GTK_BUTTON(parent->w), child.w);
           child.absorbedBy = parentId;
+          // El label nace con xalign/yalign=0 (texto fluye arriba-
+          // izquierda en su rect); dentro de un botón el contrato es
+          // contenido centrado (Android centra la etiqueta). Un
+          // textAlign explícito llega después y gana (alignSet).
+          if (GTK_IS_LABEL(child.w) && !child.alignSet)
+            gtk_label_set_xalign(GTK_LABEL(child.w), 0.5f);
+          if (GTK_IS_LABEL(child.w))
+            gtk_label_set_yalign(GTK_LABEL(child.w), 0.5f);
         } else {
           GtkWidget *surf = surfaceOf(parentId);
           if (GTK_IS_FIXED(surf)) {
@@ -3454,9 +3965,28 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
         }
       }
       yoga::nodeInsert(parentId, childId, index);
+      auto lpi = nodes_.find(parentId);
+      if (lpi != nodes_.end() && lpi->second.type == "list") {
+        auto &vec = lpi->second.listChildren;
+        if (std::find(vec.begin(), vec.end(), childId) == vec.end())
+          vec.push_back(childId);
+        if (lpi->second.columns > 1 && ci != nodes_.end() &&
+            !ci->second.hasExplicitWidth) {
+          char wb[24], pct[32];
+          snprintf(pct, sizeof(pct), "%s%%",
+                   g_ascii_dtostr(wb, sizeof(wb),
+                                  100.0 / (double)lpi->second.columns));
+          yoga::nodeSetStyle(childId, "flexBasis", false, 0, pct);
+        }
+      }
     } else if (name == "remove-child") {
       int parentId = jsInt(ctx, op, "parentId");
       int childId = jsInt(ctx, op, "childId");
+      auto lpi = nodes_.find(parentId);
+      if (lpi != nodes_.end() && lpi->second.type == "list") {
+        auto &vec = lpi->second.listChildren;
+        vec.erase(std::remove(vec.begin(), vec.end(), childId), vec.end());
+      }
       auto ci = nodes_.find(childId);
       if (ci != nodes_.end()) {
         AppNode &child = ci->second;
@@ -3568,8 +4098,8 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
 // height-for-width. lineHeight unitless (ADR-0140): lineCount × lh ×
 // fontSize.
 static void measureTextLayout(AppNode &n, PangoLayout *real, const char *txt,
-                              float w, int wMode, float h, int hMode, float &ow,
-                              float &oh) {
+                              int maxLines, float w, int wMode, float h,
+                              int hMode, float &ow, float &oh) {
   if (!n.meas)
     n.meas = pango_layout_new(pango_layout_get_context(real));
   PangoLayout *pl = n.meas;
@@ -3581,6 +4111,9 @@ static void measureTextLayout(AppNode &n, PangoLayout *real, const char *txt,
   pango_layout_set_wrap(pl, PANGO_WRAP_WORD_CHAR);
   int avail = (wMode == 0) ? -1 : (int)w * PANGO_SCALE;
   pango_layout_set_width(pl, avail);
+  // Pango: altura negativa = máximo de líneas (mismo contrato que
+  // GtkLabel.lines; el measure debe respetarlo, no solo el pintado).
+  pango_layout_set_height(pl, maxLines > 0 ? -maxLines : -1);
   int pw = 0, ph = 0;
   pango_layout_get_pixel_size(pl, &pw, &ph);
   ow = (wMode == 1) ? w : (float)pw;
@@ -3617,8 +4150,8 @@ static void measureLabel(AppNode &n, GtkLabel *lbl, float w, int wMode, float h,
     ow = oh = 0;
     return;
   }
-  measureTextLayout(n, real, gtk_label_get_text(lbl), w, wMode, h, hMode, ow,
-                    oh);
+  measureTextLayout(n, real, gtk_label_get_text(lbl),
+                    gtk_label_get_lines(lbl), w, wMode, h, hMode, ow, oh);
 }
 
 // text-input: misma medida de contenido que EditText (layout off-UI +
@@ -3764,6 +4297,52 @@ void Applicator::imgApplyTex(AppNode &n, GdkTexture *tex, int bytes) {
                             tex ? GDK_PAINTABLE(tex) : nullptr);
 }
 
+void Applicator::imgEmit(AppNode &n, const char *event,
+                         const std::string &data) {
+  auto eb = n.events.find(event);
+  if (eb == n.events.end())
+    return;
+  emitEvent(n, event, "program", data, eb->second);
+}
+
+// ADR-0204 — punto único de liquidación de una carga: éxito (load),
+// fallback (un reintento) o fallo definitivo (error). El fallback corre
+// antes de emitir error; load/error se despachan al canal attachado.
+void Applicator::imgSettle(AppNode &n, GdkTexture *tex, int bytes) {
+  if (tex) {
+    imgApplyTex(n, tex, bytes);
+    n.imgFailed = false;
+    n.imgLoaded = true;
+    n.imgW = gdk_texture_get_width(tex);
+    n.imgH = gdk_texture_get_height(tex);
+    const bool usedFallback = n.imgUsingFallback;
+    n.imgLoadedFallback = usedFallback;
+    n.imgUsingFallback = false;
+    char buf[96];
+    snprintf(buf, sizeof(buf), "{\"width\":%d,\"height\":%d%s}", n.imgW,
+             n.imgH, usedFallback ? ",\"fallback\":true" : "");
+    imgEmit(n, "load", buf);
+    return;
+  }
+  if (!n.imgFallback.empty() && !n.imgUsingFallback &&
+      n.imgFallback != n.imgSrc) {
+    n.imgUsingFallback = true;
+    imageLoad(n, n.imgFallback);
+    return;
+  }
+  n.imgFailed = true;
+  n.imgLoaded = false;
+  const bool wasFallback = n.imgUsingFallback;
+  n.imgFailedFallback = wasFallback;
+  n.imgUsingFallback = false;
+  imgApplyTex(n, nullptr, 0);
+  std::string data = "{\"message\":\"image load failed\"";
+  if (wasFallback)
+    data += ",\"fallback\":true";
+  data += "}";
+  imgEmit(n, "error", data);
+}
+
 // Saca al nodo de todas las listas de waiters (rebind a otro src y
 // delete-node). La entrada in-flight se conserva aunque quede vacía:
 // el fetch en curso sigue — borrarla permitiría un fetch duplicado.
@@ -3813,7 +4392,7 @@ void Applicator::imgDeliver(const std::string &key, GdkTexture *tex,
   for (int id : waiters) {
     auto ni = nodes_.find(id);
     if (ni != nodes_.end() && ni->second.imgSrc == src)
-      imgApplyTex(ni->second, tex, bytes);
+      imgSettle(ni->second, tex, bytes);
   }
 }
 
@@ -3875,8 +4454,8 @@ void Applicator::imageLoad(AppNode &n, const std::string &src) {
         GdkTexture *t = gdk_texture_new_from_bytes(gb, nullptr);
         g_bytes_unref(gb);
         if (t) {
-          imgApplyTex(n, t,
-                      gdk_texture_get_width(t) * gdk_texture_get_height(t) * 4);
+          imgSettle(n, t,
+                    gdk_texture_get_width(t) * gdk_texture_get_height(t) * 4);
           g_object_unref(t);
           return;
         }
@@ -3886,7 +4465,28 @@ void Applicator::imageLoad(AppNode &n, const std::string &src) {
       }
     } else if (est > IMG_MAX_BYTES && getenv("ELUR_DEBUG"))
       g_warning("[image] data: over %dB", IMG_MAX_BYTES);
-    imgApplyTex(n, nullptr, 0);
+    imgSettle(n, nullptr, 0);
+    return;
+  }
+
+  // Local (asset empaquetado o ruta de disco): decode síncrono con
+  // reporte real de error. `GtkPicture.set_filename` no expone el fallo,
+  // así que no puede alimentar `error`/`fallbackSrc`.
+  if (src.rfind("http", 0) != 0) {
+    GError *err = nullptr;
+    GdkTexture *t = gdk_texture_new_from_filename(src.c_str(), &err);
+    if (t) {
+      imgSettle(n, t,
+                gdk_texture_get_width(t) * gdk_texture_get_height(t) * 4);
+      g_object_unref(t);
+    } else {
+      if (getenv("ELUR_DEBUG"))
+        g_warning("[image] local decode falló: %s (%s)", src.c_str(),
+                  err ? err->message : "?");
+      if (err)
+        g_error_free(err);
+      imgSettle(n, nullptr, 0);
+    }
     return;
   }
 
@@ -3895,7 +4495,7 @@ void Applicator::imageLoad(AppNode &n, const std::string &src) {
   auto ci = imgCache_.find(key);
   if (ci != imgCache_.end()) {
     imgLru_.splice(imgLru_.begin(), imgLru_, ci->second.lru);
-    imgApplyTex(n, ci->second.tex, ci->second.bytes);
+    imgSettle(n, ci->second.tex, ci->second.bytes);
     return;
   }
   auto &waiters = imgInFlight_[key];
@@ -3966,6 +4566,16 @@ void Applicator::init(GtkWidget *rootFixed, const HostOptions &,
                            &min, &nat, nullptr, nullptr);
         oh = (hMode == 2 && nat > h) ? h : (float)nat;
       }
+      // Switch antes de realize: gtk_widget_measure devuelve el
+      // mínimo del tema (32×16) y el control queda aplastado — los
+      // hosts fijan un intrínseco convencional (SwitchCompat ~52×32,
+      // GtkSwitch realized ~46×24). El piso lo declara el control;
+      // checkbox/radio miden su propio intrínseco (son ~18-20px).
+      if (n.type == "switch" && n.switchVariant != "checkbox" &&
+          n.switchVariant != "radio") {
+        if (ow < 46) ow = 46;
+        if (oh < 24) oh = 24;
+      }
     }
     if (getenv("ELUR_DEBUG"))
       g_warning("[measure-out] id=%d -> %.0fx%.0f", id, ow, oh);
@@ -3976,6 +4586,62 @@ void Applicator::init(GtkWidget *rootFixed, const HostOptions &,
       return h;
     return baselineOf(it->second, w, h);
   });
+}
+
+bool Applicator::measureInWindow(int id, double &x, double &y, double &w,
+                                 double &h) {
+  x = y = w = h = 0;
+  auto it = nodes_.find(id);
+  if (it == nodes_.end())
+    return false;
+  if (it->second.absorbedBy != 0) {
+    auto pit = nodes_.find(it->second.absorbedBy);
+    if (pit != nodes_.end())
+      it = pit;
+  }
+  const AppNode &n = it->second;
+  if (!n.w || !rootFixed_)
+    return false;
+  graphene_rect_t bounds;
+  if (gtk_widget_compute_bounds(n.w, rootFixed_, &bounds) &&
+      (bounds.size.width > 0.f || bounds.size.height > 0.f)) {
+    x = bounds.origin.x;
+    y = bounds.origin.y;
+    w = bounds.size.width;
+    h = bounds.size.height;
+    return true;
+  }
+  if (n.layW < 0 && n.layH < 0)
+    return false;
+  double accX = n.layX;
+  double accY = n.layY;
+  GtkWidget *cur = gtk_widget_get_parent(n.w);
+  while (cur && cur != rootFixed_) {
+    if (GTK_IS_SCROLLED_WINDOW(cur)) {
+      GtkAdjustment *ha =
+          gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(cur));
+      GtkAdjustment *va =
+          gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(cur));
+      if (ha)
+        accX -= gtk_adjustment_get_value(ha);
+      if (va)
+        accY -= gtk_adjustment_get_value(va);
+    }
+    int pid = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(cur), "elur-id"));
+    if (pid > 0) {
+      auto p = nodes_.find(pid);
+      if (p != nodes_.end()) {
+        accX += p->second.layX;
+        accY += p->second.layY;
+      }
+    }
+    cur = gtk_widget_get_parent(cur);
+  }
+  x = accX;
+  y = accY;
+  w = n.layW > 0 ? n.layW : 0;
+  h = n.layH > 0 ? n.layH : 0;
+  return true;
 }
 
 void Applicator::shutdown() {

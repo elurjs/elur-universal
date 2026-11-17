@@ -1,0 +1,8 @@
+{
+    "name": "Platformview",
+    "applicationId": "com.elur.platformview",
+    "bundleId": "com.elur.platformview",
+    "scheme": "platformview",
+    "versionName": "1.0.0",
+    "versionCode": 1
+}

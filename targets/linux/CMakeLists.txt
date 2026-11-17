@@ -146,6 +146,8 @@ add_executable(elur-linux
     ${ELUR_NATIVE_DIR}/layout/elur_layout_style.cpp
     src/elur_modules.cpp
     src/elur_state_module.cpp
+    src/elur_http_module.cpp
+    src/elur_ui_module.cpp
     src/elur_crypto_module.cpp
     src/elur_fonts.cpp
     src/elur_clip.cpp
@@ -155,6 +157,7 @@ add_executable(elur-linux
 )
 target_include_directories(elur-linux PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${ELUR_NATIVE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 target_link_libraries(elur-linux PRIVATE
     elur-quickjs elur-yogacore PkgConfig::GTK4 m dl pthread)

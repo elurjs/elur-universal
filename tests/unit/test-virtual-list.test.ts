@@ -121,10 +121,12 @@ describe("R5.4 — lista virtual (ADR-0033)", () => {
             (op) => op.op === "create-node" && op.type === "row",
         );
         expect(rowCreates.length).toBe(OVERSCAN);
-        // attach-event scroll emitido sobre el scroller ancestro
+        // attach-event scroll emitido sobre el scroller ancestro —
+        // el hub unificado __elur_sct:* posee el attach y alimenta el
+        // feed de la lista vía scrollTrack.feeds (ADR-0148/0216)
         const attach = ops.find(isAttachScroll);
         expect(attach).toBeDefined();
-        expect(attach!.handler).toMatch(/^__elur_vscroll:/);
+        expect(attach!.handler).toMatch(/^__elur_sct:/);
         expect(handlers[attach!.handler]).toBeDefined();
         // height del contenedor = N * rowH (rango de scroll real)
         const heightOp = ops.filter(isStyleOp).find(

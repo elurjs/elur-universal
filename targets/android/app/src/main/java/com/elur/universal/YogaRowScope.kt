@@ -41,8 +41,20 @@ class YogaRowScope(context: Context) : ViewGroup(context) {
             )
             return
         }
+        val wMode = MeasureSpec.getMode(widthMeasureSpec)
+        val wSize = MeasureSpec.getSize(widthMeasureSpec)
         if (isTreeRoot) {
-            ElurRowYoga.layout(tree, MeasureSpec.getSize(widthMeasureSpec).toFloat())
+            // ADR-0121 — el spec dicta cómo el árbol resuelve el ancho
+            // raíz: EXACTLY (MATCH_PARENT vertical) lo fuerza; AT_MOST/
+            // UNSPECIFIED (WRAP_CONTENT horizontal) deja el ancho al
+            // template y clampea el resultado al bound. -1 = libre
+            // (UNSPECIFIED: MeasureSpec.getSize reporta 0 y apagaría
+            // la fila entera).
+            ElurRowYoga.layout(
+                    tree,
+                    if (wMode == MeasureSpec.UNSPECIFIED) -1f else wSize.toFloat(),
+                    wMode == MeasureSpec.EXACTLY
+            )
         }
         for (i in 0 until childCount) {
             val child = getChildAt(i)
@@ -58,13 +70,18 @@ class YogaRowScope(context: Context) : ViewGroup(context) {
                 child.measure(widthMeasureSpec, heightMeasureSpec)
             }
         }
-        val w = MeasureSpec.getSize(widthMeasureSpec)
+        val hSize = MeasureSpec.getSize(heightMeasureSpec)
+        val rootRect = if (isTreeRoot) tree.rects[nodeKey] else null
+        val w =
+                if (wMode == MeasureSpec.EXACTLY) wSize
+                else rootRect?.get(2)?.let {
+                    if (wMode == MeasureSpec.AT_MOST) minOf(it, wSize) else it
+                } ?: wSize
         val h =
                 when {
                     fixedHeightPx > 0 -> fixedHeightPx
-                    isTreeRoot -> tree.rects[nodeKey]?.get(3)
-                            ?: MeasureSpec.getSize(heightMeasureSpec)
-                    else -> MeasureSpec.getSize(heightMeasureSpec)
+                    rootRect != null -> rootRect[3]
+                    else -> hSize
                 }
         setMeasuredDimension(w, h)
     }

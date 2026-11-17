@@ -18,6 +18,9 @@ import {
     type TextSpan, type TextSpanNode,
 } from "../../ir/schema";
 import { liveRegionValue } from "../../ir/semantics";
+import {
+    clearNodeElementResolver, refreshNodeRefs, setNodeElementResolver,
+} from "../../runtime/environment";
 import { createTextInputProtocol, type TextInputProtocol } from "../textInputProtocol";
 import type { IRDocument, ListItemFactory, Style } from "../../ir/schema";
 import { type DisplayOp, type IdMap, type TransitionSpec } from "../../transport/format";
@@ -66,6 +69,11 @@ export function renderIR(options: RenderOptions) {
 
     // Mapa de id numérico (Display List) → elemento DOM real
     const elementMap = new Map<number, HTMLElement>();
+    // ADR-0202 — NodeRef.measureInWindow: el reconciler es DOM-free;
+    // el backend resuelve el elemento real por id.
+    const resolveElement = (id: number): HTMLElement | undefined =>
+        elementMap.get(id);
+    setNodeElementResolver(resolveElement);
 
     // Ref diferido: el idMap se llena durante el walk del reconciler,
     // pero el batcher lo lee en flush (rAF), cuando ya está completo.
@@ -117,6 +125,7 @@ export function renderIR(options: RenderOptions) {
     // Flush síncrono: aplicar todas las ops inmediatamente, sin esperar al rAF.
     // Esto evita que ops de renders anteriores se mezclen con las nuevas.
     batcher.flushSync();
+    refreshNodeRefs();
 
     return {
         unmount: () => {
@@ -126,6 +135,7 @@ export function renderIR(options: RenderOptions) {
             // backend destruido.
             reconciler.dispose();
             batcher.destroy();
+            clearNodeElementResolver(resolveElement);
             // U10: innerHTML solo retira el DOM — un elemento detachado
             // retenido por referencia seguía despachando (el listener es
             // una closure que captura el handler). Quitar los listeners
@@ -201,6 +211,9 @@ export function createWebApplier(
 ) {
     const elementMap = new Map<number, HTMLElement>();
     const listeners: ListenerRegistry = new Map();
+    const resolveElement = (id: number): HTMLElement | undefined =>
+        elementMap.get(id);
+    setNodeElementResolver(resolveElement);
     injectBaseCss(container.ownerDocument);
     container.setAttribute("data-elur-root", "");
     installWebThemeEnvironment(container.ownerDocument);
@@ -208,7 +221,10 @@ export function createWebApplier(
     const batcher = createDisplayListBatcher((op) => applyDomOp(op, ctx));
     return {
         emit: (op: DisplayOp) => batcher.emit(op),
-        flush: () => batcher.flushSync(),
+        flush: () => {
+            batcher.flushSync();
+            refreshNodeRefs();
+        },
         elementMap,
         destroy: () => {
             batcher.destroy();
@@ -221,6 +237,7 @@ export function createWebApplier(
             }
             listeners.clear();
             elementMap.clear();
+            clearNodeElementResolver(resolveElement);
         },
     };
 }
@@ -607,8 +624,51 @@ function mapEvent(event: string): string {
         // ADR-0152: acción a11y — sin evento DOM nativo; CustomEvent
         // `elur:action` (detail.action = id) es el canal programático.
         action: "elur:action",
+        endReached: "elur:endreached",
     };
     return map[event] ?? event;
+}
+
+function attachRefresh(el: HTMLElement, emit: (d: object) => void): () => void {
+    let startY: number | null = null;
+    let armed = false;
+    const onTouchStart = (ev: TouchEvent) => {
+        if (el.scrollTop <= 0 && ev.touches.length === 1) {
+            startY = ev.touches[0].clientY;
+            armed = false;
+        } else {
+            startY = null;
+            armed = false;
+        }
+    };
+    const onTouchMove = (ev: TouchEvent) => {
+        if (startY === null || ev.touches.length !== 1) return;
+        if (el.scrollTop > 0) {
+            startY = null;
+            armed = false;
+            return;
+        }
+        const dy = ev.touches[0].clientY - startY;
+        armed = dy >= 56;
+    };
+    const onTouchEnd = () => {
+        if (armed) emit({});
+        startY = null;
+        armed = false;
+    };
+    const onCustom = () => emit({});
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: true });
+    el.addEventListener("touchend", onTouchEnd);
+    el.addEventListener("touchcancel", onTouchEnd);
+    el.addEventListener("elur:refresh", onCustom);
+    return () => {
+        el.removeEventListener("touchstart", onTouchStart);
+        el.removeEventListener("touchmove", onTouchMove);
+        el.removeEventListener("touchend", onTouchEnd);
+        el.removeEventListener("touchcancel", onTouchEnd);
+        el.removeEventListener("elur:refresh", onCustom);
+    };
 }
 
 // ADR-0109 — guarda de composición IME por elemento (web). El protocolo
@@ -648,6 +708,75 @@ function ensureComp(el: HTMLElement): WebComp {
     return comp;
 }
 
+/**
+ * ADR-0204 — estado de carga/fallback de un <img>. El listener de
+ * error interno corre en captura: decide si el fallback va a intentar
+ * recuperar la imagen ANTES de que el listener de app (burbuja) vea el
+ * evento. Así `error` solo se despacha si no hay fallback o si el
+ * fallback también falló.
+ */
+interface WebImageState {
+    primary: string;
+    fallback: string | null;
+    usingFallback: boolean;
+    suppressError: boolean;
+}
+
+function imageState(el: HTMLImageElement): WebImageState {
+    const tagged = el as unknown as { __elurImage?: WebImageState };
+    if (tagged.__elurImage) return tagged.__elurImage;
+    const st: WebImageState = {
+        primary: el.getAttribute("src") ?? "",
+        fallback: null,
+        usingFallback: false,
+        suppressError: false,
+    };
+    tagged.__elurImage = st;
+    // Captura: el fallback reacciona antes del listener de app.
+    el.addEventListener("error", () => {
+        if (!st.fallback || st.usingFallback ||
+            st.fallback === el.getAttribute("src")) {
+            st.suppressError = false;
+            return;
+        }
+        st.suppressError = true;
+        st.usingFallback = true;
+        el.src = st.fallback;
+    }, true);
+    el.addEventListener("load", () => {
+        // La carga (primaria o fallback) cierra el error pendiente.
+        st.suppressError = false;
+    }, true);
+    return st;
+}
+
+/** `src` nuevo: re-arma el fallback (un fallback usado no sobrevive a
+ *  un cambio de recurso). */
+function setImageSrc(el: HTMLImageElement, src: string): void {
+    const st = imageState(el);
+    st.primary = src;
+    st.usingFallback = false;
+    st.suppressError = false;
+    if (!src) {
+        // Retirar src no debe pedir la URL del documento como imagen.
+        el.removeAttribute("src");
+        return;
+    }
+    if (el.getAttribute("src") !== src) el.src = src;
+}
+
+/** `fallbackSrc`: si la imagen ya está mostrando el fallback anterior,
+ *  vuelve a intentar el primario con el fallback nuevo. */
+function setImageFallback(el: HTMLImageElement, fallback: string | null): void {
+    const st = imageState(el);
+    st.fallback = fallback || null;
+    st.usingFallback = false;
+    st.suppressError = false;
+    if (st.primary && el.getAttribute("src") !== st.primary) {
+        el.src = st.primary;
+    }
+}
+
 /** ADR-0047 — extrae el payload tipado del DOM hacia el envelope.
  *  `el` es la fuente de verdad (el Event puede faltar en el reporte
  *  inicial de scroll). */
@@ -659,7 +788,14 @@ function pickEventData(
     const input = el as HTMLInputElement;
     switch (event) {
         case "scroll":
-            return { y: el.scrollTop, vh: el.clientHeight };
+            return {
+                y: el.scrollTop,
+                x: el.scrollLeft,
+                vh: el.clientHeight,
+                vw: el.clientWidth,
+                ch: el.scrollHeight,
+                cw: el.scrollWidth,
+            };
         case "input":
             return {
                 text: input.value ?? "",
@@ -708,6 +844,24 @@ function pickEventData(
             return {
                 action: String((e as CustomEvent | undefined)?.detail?.action ?? ""),
             };
+        // ADR-0204 — carga de imagen (solo tiene sentido sobre <img>).
+        case "load": {
+            if (!(el instanceof HTMLImageElement)) return {};
+            const st = imageState(el);
+            return {
+                width: el.naturalWidth || undefined,
+                height: el.naturalHeight || undefined,
+                ...(st.usingFallback ? { fallback: true } : {}),
+            };
+        }
+        case "error": {
+            if (!(el instanceof HTMLImageElement)) return {};
+            const st = imageState(el);
+            return {
+                message: "image load failed",
+                ...(st.usingFallback ? { fallback: true } : {}),
+            };
+        }
         default:
             return {};
     }
@@ -766,10 +920,15 @@ export type AnimationSpec = {
     duration?: number;
     delay?: number;
     easing?: string;
-    iterations?: number;
+    iterations?: number | "infinite";
     fill?: "none" | "forwards" | "backwards" | "both";
     direction?: "normal" | "reverse" | "alternate" | "alternate-reverse";
 };
+
+function resolveIterations(it: number | "infinite" | undefined): number {
+    if (it === -1 || it === "infinite") return Infinity;
+    return it ?? 1;
+}
 
 /** Reproduce un AnimationSpec sobre el elemento vía WAAPI. Sin WAAPI →
  * no-op. Una animación previa del mismo elemento se cancela (replay
@@ -785,7 +944,7 @@ export function playAnimation(el: HTMLElement, spec: unknown): void {
         duration: s.duration ?? 300,
         delay: s.delay ?? 0,
         easing: s.easing ?? "ease",
-        iterations: s.iterations === -1 ? Infinity : (s.iterations ?? 1),
+        iterations: resolveIterations(s.iterations),
         fill: s.fill ?? "none",
         direction: s.direction ?? "normal",
     });
@@ -806,7 +965,7 @@ export function playExitAnimation(el: HTMLElement, spec: unknown): Animation | n
         duration: s.duration ?? 200,
         delay: s.delay ?? 0,
         easing: s.easing ?? "ease",
-        iterations: s.iterations === -1 ? Infinity : (s.iterations ?? 1),
+        iterations: resolveIterations(s.iterations),
         fill: "forwards",           // exit siempre retiene el frame final
         direction: s.direction ?? "normal",
     });
@@ -859,6 +1018,24 @@ export function replayCanvas(canvas: HTMLCanvasElement, cmds: unknown): void {
                 }
                 break;
             }
+            case "arc": {
+                ctx.beginPath();
+                ctx.arc(
+                    c.x,
+                    c.y,
+                    c.r,
+                    (c.startAngle * Math.PI) / 180,
+                    (c.endAngle * Math.PI) / 180,
+                    Boolean(c.counterclockwise),
+                );
+                if (c.fill) { ctx.fillStyle = c.fill; ctx.fill(); }
+                if (c.stroke) {
+                    ctx.strokeStyle = c.stroke;
+                    ctx.lineWidth = c.lineWidth ?? 1;
+                    ctx.stroke();
+                }
+                break;
+            }
             case "line": {
                 ctx.beginPath();
                 ctx.moveTo(c.x1, c.y1);
@@ -868,7 +1045,8 @@ export function replayCanvas(canvas: HTMLCanvasElement, cmds: unknown): void {
                 ctx.stroke();
                 break;
             }
-            case "path": {
+            case "path":
+            case "svgPath": {
                 const p = new Path2D(c.d);
                 if (c.fill) { ctx.fillStyle = c.fill; ctx.fill(p); }
                 if (c.stroke) {
@@ -925,6 +1103,10 @@ function applyStyle(el: HTMLElement, style: Style): void {
         // (ADR-0038). El resto de claves null se ignoran como siempre.
         if (TRANSFORM_KEYS.has(key)) {
             applyTransformKey(el, key, value);
+            continue;
+        }
+        if (key === "backgroundGradient") {
+            el.style.backgroundImage = value == null ? "" : String(value);
             continue;
         }
         if (value == null) continue;
@@ -1447,7 +1629,7 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                 // mount, antes de attach-event/insert-child (listeners y
                 // children caen en el nuevo nodo vía elementMap).
                 const asVal = op.changedProps["as"];
-                const el = typeof asVal === "string" && got.tagName.toLowerCase() !== asVal
+                let el = typeof asVal === "string" && got.tagName.toLowerCase() !== asVal
                     ? (() => {
                         const next = document.createElement(asVal);
                         for (const a of Array.from(got.attributes)) {
@@ -1459,6 +1641,22 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                         return next;
                     })()
                     : got;
+                // Multiline se resuelve ANTES del loop: el resto de props
+                // del mismo update-props debe aterrizar en el <textarea>
+                // (readOnly/rows/autoCapitalize/spellcheck), no en el
+                // <input> que se retira.
+                if (op.changedProps["multiline"] === true &&
+                    el instanceof HTMLInputElement) {
+                    const ta = document.createElement("textarea");
+                    for (const a of Array.from(el.attributes)) {
+                        if (a.name !== "type") ta.setAttribute(a.name, a.value);
+                    }
+                    ta.value = el.value;
+                    ta.placeholder = el.placeholder;
+                    el.replaceWith(ta);
+                    elementMap.set(op.id, ta);
+                    el = ta;
+                }
                 for (const [key, value] of Object.entries(op.changedProps)) {
                     if (key === "as") {
                         // ya aplicado arriba (swap de tag)
@@ -1524,11 +1722,96 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                         }
                     } else if (key === "keyboard" && el instanceof HTMLInputElement) {
                         // ADR-0021: intención → type + inputmode
-                        const t = { email: "email", number: "number", decimal: "text", phone: "tel", url: "url", password: "password", default: "text" } as Record<string, string>;
+                        const t = {
+                            email: "email",
+                            number: "number",
+                            decimal: "text",
+                            phone: "tel",
+                            url: "url",
+                            password: "password",
+                            date: "date",
+                            time: "time",
+                            datetime: "datetime-local",
+                            default: "text",
+                        } as Record<string, string>;
                         el.type = t[String(value)] ?? "text";
                         const im = { decimal: "decimal", number: "numeric", phone: "tel", email: "email", url: "url" } as Record<string, string>;
                         if (im[String(value)]) el.setAttribute("inputmode", im[String(value)]);
                         else el.removeAttribute("inputmode");
+                    } else if (key === "maxLines") {
+                        const n = Number(value);
+                        if (n > 0) {
+                            el.style.display = "-webkit-box";
+                            (el.style as any).webkitBoxOrient = "vertical";
+                            (el.style as any).webkitLineClamp = String(n);
+                            el.style.overflow = "hidden";
+                        } else {
+                            (el.style as any).webkitLineClamp = "";
+                        }
+                    } else if (key === "textOverflow") {
+                        el.style.textOverflow = value == null ? "" : String(value);
+                        if (value === "ellipsis") el.style.overflow = "hidden";
+                    } else if (key === "selectable") {
+                        el.style.userSelect = value === false ? "none" : "text";
+                    } else if (key === "multiline") {
+                        // Conversión hecha arriba (antes del loop) para que
+                        // el resto de props del batch vean el <textarea>.
+                    } else if (key === "rows") {
+                        const target = elementMap.get(op.id) ?? el;
+                        if (target instanceof HTMLTextAreaElement) {
+                            target.rows = Number(value) || 3;
+                        }
+                    } else if (key === "readOnly") {
+                        (el as HTMLInputElement).readOnly = Boolean(value);
+                    } else if (key === "autoCapitalize") {
+                        el.setAttribute("autocapitalize", String(value));
+                    } else if (key === "spellcheck") {
+                        (el as HTMLElement).spellcheck = Boolean(value);
+                    } else if (key === "variant" && el instanceof HTMLInputElement) {
+                        const v = String(value);
+                        if (v === "radio") {
+                            el.type = "radio";
+                            el.setAttribute("role", "radio");
+                        } else if (v === "checkbox") {
+                            el.type = "checkbox";
+                            el.setAttribute("role", "checkbox");
+                        } else {
+                            el.type = "checkbox";
+                            el.setAttribute("role", "switch");
+                        }
+                    } else if (key === "horizontal") {
+                        if (value) {
+                            el.style.overflowX = "auto";
+                            el.style.overflowY = "hidden";
+                            el.style.display = "flex";
+                            el.style.flexDirection = "row";
+                        }
+                    } else if (key === "scrollLeft") {
+                        el.scrollLeft = Number(value) || 0;
+                    } else if (key === "paging") {
+                        el.style.scrollSnapType = value ? "both mandatory" : "";
+                    } else if (key === "inverted") {
+                        const horiz = el.style.overflowX === "auto";
+                        el.style.flexDirection = value
+                            ? (horiz ? "row-reverse" : "column-reverse")
+                            : (horiz ? "row" : "column");
+                    } else if (key === "refreshing") {
+                        if (value) el.setAttribute("data-elur-refreshing", "true");
+                        else el.removeAttribute("data-elur-refreshing");
+                    } else if (key === "endReachedThreshold") {
+                        if (value == null) el.removeAttribute("data-elur-end-threshold");
+                        else el.setAttribute("data-elur-end-threshold", String(value));
+                    } else if (key === "columns") {
+                        const cols = Number(value);
+                        if (cols > 1) {
+                            el.style.display = "grid";
+                            el.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+                        }
+                    } else if (key === "src" && el instanceof HTMLImageElement) {
+                        // ADR-0204: un src nuevo re-arma el fallback.
+                        setImageSrc(el, value == null ? "" : String(value));
+                    } else if (key === "fallbackSrc" && el instanceof HTMLImageElement) {
+                        setImageFallback(el, value == null ? null : String(value));
                     } else if (key === "autocomplete" && el instanceof HTMLInputElement) {
                         el.setAttribute("autocomplete", String(value));
                     } else if (key === "enterkey" && el instanceof HTMLInputElement) {
@@ -1788,7 +2071,8 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                     // listeners y devuelve el dispose que el registro usa
                     // en detach/delete/reset.
                     if (op.event === "longPress" || op.event === "pan" ||
-                        op.event === "submit" || op.event === "shortcut") {
+                        op.event === "submit" || op.event === "shortcut" ||
+                        op.event === "refresh") {
                         const extra = op.payload !== undefined
                             ? JSON.parse(op.payload) as Record<string, unknown>
                             : {};
@@ -1802,9 +2086,10 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                             op.event === "longPress" ? attachLongPress(el, emit) :
                                 op.event === "pan" ? attachPan(el, emit) :
                                     op.event === "submit" ? attachSubmit(el, emit) :
-                                        typeof extra.combo === "string"
-                                            ? attachShortcut(el, extra.combo, () => emit({}))
-                                            : () => { };
+                                        op.event === "refresh" ? attachRefresh(el, emit) :
+                                            typeof extra.combo === "string"
+                                                ? attachShortcut(el, extra.combo, () => emit({}))
+                                                : () => { };
                         let perNode = listeners?.get(op.id);
                         if (!perNode) {
                             perNode = new Map();
@@ -1834,6 +2119,11 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                         ? JSON.parse(op.payload) as Record<string, unknown>
                         : undefined;
                     const fn = (e?: unknown) => {
+                        // ADR-0204: un error que el fallback va a
+                        // recuperar no llega a la app; el fallback corre
+                        // en captura y ya marcó el estado.
+                        if (op.event === "error" && el instanceof HTMLImageElement &&
+                            imageState(el).suppressError) return;
                         // ADR-0179: el click que cierra un longPress o un
                         // pan no es un press (ni navega si es <a>).
                         if (op.event === "press" && consumeSuppressedClick(el)) {

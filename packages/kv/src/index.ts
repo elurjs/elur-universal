@@ -36,7 +36,7 @@ import type {
     NativeModuleDef,
 } from "../../../src/native/module";
 import { declareModule, NATIVE_ABI_VERSION, resolveModule, whenModule } from "../../../src/native/module";
-import { effect } from "@elurjs/core/signals";
+import { effect, signal } from "@elurjs/core/signals";
 import type { Signal } from "@elurjs/core/signals";
 
 export const KV_MODULE = "kv";
@@ -143,7 +143,17 @@ export async function createKvStore(
     };
 }
 
-let sharedStore: Promise<KvStore | null> | undefined;
+const storesByEntry = new WeakMap<object, Promise<KvStore | null>>();
+
+function sharedStoreFor(entry: ModuleEntry | ModuleHandle | null): Promise<KvStore | null> {
+    if (!entry || typeof entry !== "object") return Promise.resolve(null);
+    let p = storesByEntry.get(entry);
+    if (!p) {
+        p = createKvStore(entry);
+        storesByEntry.set(entry, p);
+    }
+    return p;
+}
 
 /**
  * ADR-0134 — signal persistido en el kv local (SharedPreferences en
@@ -160,26 +170,77 @@ let sharedStore: Promise<KvStore | null> | undefined;
  *
  *   export const favorites = persisted(signal<string[]>([]), "app.favorites",
  *       (v) => Array.isArray(v) ? v as string[] : undefined);
+ *
+ * `ready` resuelve cuando terminó el primer `get` (o cuando no hay
+ * store disponible); `hydrated` es la señal booleana equivalente para
+ * pantallas que deciden redirigir/esperar sin `await`. Ambos son
+ * aditivos: el retorno sigue siendo un `Signal<T>`.
  */
+export type PersistedSignal<T> = Signal<T> & {
+    readonly ready: Promise<void>;
+    readonly hydrated: Signal<boolean>;
+};
+
 export function persisted<T>(
     sig: Signal<T>,
     key: string,
     accept: (stored: unknown) => T | undefined = (v) => v as T,
-): Signal<T> {
-    void whenModule(KV_MODULE).then(async (entry) => {
-        sharedStore = sharedStore ?? createKvStore(entry);
-        const store = await sharedStore;
-        if (!store) return;
-        try {
-            const raw = await store.get(key);
-            const v = raw === null ? undefined : accept(JSON.parse(raw));
-            if (v !== undefined) sig.value = v;
-        } catch {
-            // Valor corrupto: se sobrescribe con el actual.
+): PersistedSignal<T> {
+    const hydrated = signal(false);
+    let resolveReady: () => void = () => { };
+    const ready = new Promise<void>((resolve) => { resolveReady = resolve; });
+    let dirtyBeforeHydrate = false;
+    let firstTrack = true;
+    const stopPreTrack = effect(() => {
+        void sig.value;
+        if (firstTrack) {
+            firstTrack = false;
+            return;
         }
-        effect(() => {
-            void store.set(key, JSON.stringify(sig.value)).catch(() => { });
-        });
+        dirtyBeforeHydrate = true;
     });
-    return sig;
+    const finish = (): void => {
+        stopPreTrack();
+        hydrated.value = true;
+        resolveReady();
+    };
+    void whenModule(KV_MODULE).then(async (entry) => {
+        const store = await sharedStoreFor(entry);
+        if (!store) {
+            finish();
+            return;
+        }
+        let loadedRaw: string | null = null;
+        if (!dirtyBeforeHydrate) {
+            try {
+                const raw = await store.get(key);
+                if (!dirtyBeforeHydrate && raw !== null) {
+                    const v = accept(JSON.parse(raw));
+                    if (v !== undefined) {
+                        loadedRaw = JSON.stringify(v);
+                        sig.value = v;
+                    }
+                }
+            } catch {
+                // Valor corrupto: se sobrescribe con el actual.
+            }
+        }
+        stopPreTrack();
+        let skipInitial = loadedRaw !== null && !dirtyBeforeHydrate;
+        effect(() => {
+            const nextJson = JSON.stringify(sig.value);
+            if (skipInitial && nextJson === loadedRaw) {
+                skipInitial = false;
+                return;
+            }
+            skipInitial = false;
+            void store.set(key, nextJson).catch(() => { });
+        });
+        finish();
+    }).catch(() => {
+        // Módulo ausente/roto: el signal conserva su default y la app
+        // puede decidir; ready no debe quedar colgado.
+        finish();
+    });
+    return Object.assign(sig, { ready, hydrated }) as PersistedSignal<T>;
 }

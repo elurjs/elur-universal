@@ -19,6 +19,7 @@
 #include "elur_shot.h"
 #include "elur_skia_a11y.h"
 #include "elur_skia_app.h"
+#include <cstdio>
 #include <gtk/gtk.h>
 
 namespace {
@@ -52,6 +53,7 @@ button.elur-node {
 .elur-node > * > label { padding: 0; }
 scrolledwindow.elur-node { border: none; }
 entry.elur-node { border: none; box-shadow: none; }
+checkbutton.elur-radio > check { border-radius: 9999px; }
 )css";
 
 // Resize del surface → viewport Yoga + relayout + onViewportResize.
@@ -63,13 +65,25 @@ void onSizeChanged(GtkWidget *w, gpointer) {
   // asignado del widget sigue en 0 hasta el primer layout — no usar.
   int width = 0, height = 0;
   gtk_window_get_default_size(GTK_WINDOW(w), &width, &height);
-  if (width > 0 && height > 0)
+  if (width > 0 && height > 0) {
     elur::g_rend->setViewport(width, height);
+    // ADR-0197: GTK usa píxeles lógicos — la señal JS recibe el mismo
+    // sistema de unidades que el layout.
+    char buf[96];
+    snprintf(buf, sizeof buf, "{\"width\":%d,\"height\":%d}",
+             width, height);
+    elur::hostCallHandlerStr("__elur_viewport", buf);
+  }
 }
 
-// Alt+Left → __elur_back (ADR-0159 — desktop back mapping).
+// Alt+Left → __elur_back (ADR-0159); Escape → __elur_back cuando hay
+// overlay/interceptor activo (ADR-0200).
 gboolean onKeyPressed(GtkEventControllerKey *, guint keyval, guint,
                       GdkModifierType state, gpointer) {
+  if (keyval == GDK_KEY_Escape && elur::hostBackInterceptActive()) {
+    elur::hostCallHandler("__elur_back");
+    return TRUE;
+  }
   if ((state & GDK_ALT_MASK) &&
       (keyval == GDK_KEY_Left || keyval == GDK_KEY_KP_Left)) {
     elur::hostCallHandler("__elur_back");
@@ -85,12 +99,33 @@ gboolean onCloseRequest(GtkWindow *, gpointer) {
   return FALSE;
 }
 
+void emitReducedMotion() {
+  GtkSettings *s = gtk_settings_get_default();
+  gboolean animations = TRUE;
+  if (s) g_object_get(s, "gtk-enable-animations", &animations, nullptr);
+  elur::hostCallHandlerStr("__elur_reduced_motion", animations ? "0" : "1");
+}
+
+void onAnimationsChanged(GtkSettings *, GParamSpec *, gpointer) {
+  if (g_booted) emitReducedMotion();
+}
+
+void onActiveChanged(GtkWindow *w, GParamSpec *, gpointer) {
+  if (!g_booted) return;
+  if (gtk_window_is_active(w))
+    elur::hostCallHandler("__elur_resume");
+  else
+    elur::hostCallHandler("__elur_suspend");
+}
+
 void bootJs() {
   if (g_booted)
     return;
   g_booted = true;
   elur::hostInit(g_window, g_rootFixed, g_opts);
   elur::hostFlushPending();
+  // ADR-0197 — estado inicial de la preferencia de animaciones.
+  emitReducedMotion();
 }
 
 void onActivate(GtkApplication *app, gpointer) {
@@ -147,6 +182,13 @@ void onActivate(GtkApplication *app, gpointer) {
                    nullptr);
   g_signal_connect(g_window, "notify::default-height",
                    G_CALLBACK(onSizeChanged), nullptr);
+  // ADR-0197 — foreground/background y reducedMotion del SO.
+  g_signal_connect(g_window, "notify::is-active",
+                   G_CALLBACK(onActiveChanged), nullptr);
+  if (GtkSettings *settings = gtk_settings_get_default()) {
+    g_signal_connect(settings, "notify::gtk-enable-animations",
+                     G_CALLBACK(onAnimationsChanged), nullptr);
+  }
   GtkEventController *keys = gtk_event_controller_key_new();
   g_signal_connect(keys, "key-pressed", G_CALLBACK(onKeyPressed), nullptr);
   gtk_widget_add_controller(g_window, keys);

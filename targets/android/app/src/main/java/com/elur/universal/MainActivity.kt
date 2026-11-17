@@ -26,11 +26,13 @@ class MainActivity : ComponentActivity() {
             object : OnBackPressedCallback(false) {
                 override fun handleOnBackStarted(backEvent: BackEventCompat) {
                     backDx = 0f
-                    if (::renderer.isInitialized) renderer.onSwipeBegin()
+                    if (!hasBackInterceptors && navDepth > 1 && ::renderer.isInitialized) {
+                        renderer.onSwipeBegin()
+                    }
                 }
 
                 override fun handleOnBackProgressed(backEvent: BackEventCompat) {
-                    if (!::renderer.isInitialized) return
+                    if (hasBackInterceptors || navDepth <= 1 || !::renderer.isInitialized) return
                     val w = container.width.toFloat().coerceAtLeast(1f)
                     backDx = (backEvent.progress * w).coerceIn(0f, w)
                     renderer.onSwipeMove(backDx)
@@ -38,7 +40,7 @@ class MainActivity : ComponentActivity() {
 
                 override fun handleOnBackPressed() {
                     if (!sessionAlive()) return
-                    if (::renderer.isInitialized && renderer.swipeActive()) {
+                    if (!hasBackInterceptors && ::renderer.isInitialized && renderer.swipeActive()) {
                         // El preview siguió al dedo — commit por el MISMO
                         // driver reversible del edge-drag (ADR-0075).
                         renderer.onSwipeEnd(backDx, 400f, false)
@@ -48,10 +50,17 @@ class MainActivity : ComponentActivity() {
                 }
 
                 override fun handleOnBackCancelled() {
-                    if (::renderer.isInitialized) renderer.onSwipeEnd(backDx, 0f, true)
+                    if (!hasBackInterceptors && ::renderer.isInitialized && renderer.swipeActive()) {
+                        renderer.onSwipeEnd(backDx, 0f, true)
+                    }
                 }
             }
     private var backDx = 0f
+    private var hasBackInterceptors = false
+
+    private fun syncBackCallback() {
+        backPressedCallback.isEnabled = navDepth > 1 || hasBackInterceptors
+    }
 
     // ADR-0179: los atajos (`shortcut`) son de ámbito ventana — la Activity ve la tecla antes que
     // la vista enfocada; si un combo registrado coincide, se consume aquí.
@@ -472,6 +481,7 @@ class MainActivity : ComponentActivity() {
         // por network_security_config (10.0.2.2 = host del emulador) —
         // un dominio cleartext fuera de esa lista falla como "network".
         renderer.registerModule(ElurHttpModule())
+        renderer.registerModule(ElurUiModule(renderer))
         // ADR-0076: el registro sigue siendo explícito del host, pero
         // ya no es mudo — el handshake de __elur_module_ctl publica esta
         // lista y services.modules.required la verifica en el mount.
@@ -493,7 +503,11 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, backPressedCallback)
         renderer.onNavDepthChanged = { depth ->
             navDepth = depth
-            backPressedCallback.isEnabled = depth > 1
+            syncBackCallback()
+        }
+        renderer.onBackInterceptChanged = { active ->
+            hasBackInterceptors = active
+            syncBackCallback()
         }
 
         // Dev loop on-device (solo DEBUG — U13): un appAsset custom se

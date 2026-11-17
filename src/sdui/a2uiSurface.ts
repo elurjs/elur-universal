@@ -1,0 +1,214 @@
+// src/sdui/a2uiSurface.ts — superficie A2UI viva (ADR-0207).
+//
+// Separa los mensajes de DATOS (`updateDataModel`) de los ESTRUCTURALES
+// (`createSurface`/`updateComponents`/`deleteSurface`):
+//
+// - datos: parchea las signals vivas del mount en un `batch()` — el
+//   reconciler emite update-text/update-props puntuales, sin remontar
+//   ni perder foco;
+// - estructura: re-monta el envelope (el consumidor decide cómo, vía
+//   `mount`).
+//
+// Con `sendDataModel: true`, cada acción A2UI (`a2ui.action`/
+// `a2ui.function`) sincroniza los bindings two-way al model y adjunta
+// `dataModel` al payload que recibe el agente.
+
+import { batch } from "@elurjs/core/signals";
+import { createA2uiRenderer, type A2uiRenderer } from "./a2ui";
+import {
+    mountEnvelope, type MountedSdui, type ValidateOpts,
+} from "./envelope";
+import type { IntentContext } from "./intents";
+import { diagnostic, type Diagnostic } from "./diagnostics";
+
+export interface A2uiMountHandle {
+    destroy?(): void;
+}
+
+export interface MountA2uiSurfaceOptions
+    extends Omit<IntentContext, "signals" | "machines"> {
+    /** Monta (o re-monta) el documento en el backend/reconciler. */
+    mount: (mounted: MountedSdui) => A2uiMountHandle | void;
+    validate?: ValidateOpts;
+}
+
+export interface A2uiSurfaceHandle {
+    readonly surfaceId: string;
+    readonly renderer: A2uiRenderer;
+    /** Aplica un mensaje del stream; devuelve los diagnósticos nuevos. */
+    apply(msg: unknown): Diagnostic[];
+    mounted(): MountedSdui | null;
+    model(): Record<string, unknown> | null;
+    boundPaths(): Record<string, string>;
+    /** Escribe los bindings two-way en el model y lo devuelve. */
+    syncModel(): Record<string, unknown> | null;
+    diagnostics(): readonly Diagnostic[];
+    destroy(): void;
+}
+
+function isStructural(msg: Record<string, unknown>): boolean {
+    return msg.createSurface !== undefined ||
+        msg.updateComponents !== undefined ||
+        msg.deleteSurface !== undefined;
+}
+
+/**
+ * Sesión viva de una superficie A2UI sobre un renderer compartido.
+ * `apply` puede llamarse con cada mensaje del stream (JSONL, SSE, …).
+ */
+export function mountA2uiSurface(
+    renderer: A2uiRenderer,
+    surfaceId: string,
+    opts: MountA2uiSurfaceOptions,
+): A2uiSurfaceHandle {
+    let mounted: MountedSdui | null = null;
+    let mountHandle: A2uiMountHandle | null = null;
+    let dataPaths: string[] = [];
+    const all: Diagnostic[] = [];
+    let destroyed = false;
+
+    const teardown = (): void => {
+        try {
+            mountHandle?.destroy?.();
+        } catch {
+            // Un teardown del consumidor no puede romper el stream.
+        }
+        mountHandle = null;
+        mounted = null;
+        dataPaths = [];
+    };
+
+    const sync = (): Record<string, unknown> | null => mounted
+        ? renderer.syncModel(
+            surfaceId,
+            (name) => mounted!.signals[name]?.value,
+        )
+        : renderer.model(surfaceId);
+
+    /** Envuelve las acciones del agente para adjuntar `dataModel` cuando
+     *  la superficie lo pidió (`sendDataModel: true`). */
+    const actionsForMount = ():
+        Record<string, (args: Record<string, unknown>) => void> | undefined => {
+        const actions = opts.actions;
+        if (!actions) return undefined;
+        if (!renderer.sendDataModel(surfaceId)) return actions;
+        const out: Record<string, (args: Record<string, unknown>) => void> =
+            { ...actions };
+        for (const name of ["a2ui.action", "a2ui.function"]) {
+            const fn = out[name];
+            if (typeof fn !== "function") continue;
+            out[name] = (args: Record<string, unknown>) => {
+                const model = sync();
+                fn({
+                    ...args,
+                    ...(model === null ? {} : { dataModel: model }),
+                });
+            };
+        }
+        return out;
+    };
+
+    const mountNow = (): Diagnostic[] => {
+        teardown();
+        const env = renderer.envelope(surfaceId);
+        if (!env) return renderer.envelopeDiagnostics(surfaceId);
+        const translated = renderer.envelopeDiagnostics(surfaceId);
+        try {
+            const m = mountEnvelope(env, {
+                invoke: opts.invoke,
+                nav: opts.nav,
+                warn: opts.warn,
+                actions: actionsForMount(),
+                format: opts.format,
+            }, opts.validate);
+            mounted = m;
+            dataPaths = Object.keys(
+                renderer.dataSignals(surfaceId) ?? {});
+            mountHandle = opts.mount(m) ?? null;
+            all.push(...translated, ...m.diagnostics);
+            return [...translated, ...m.diagnostics];
+        } catch (e) {
+            const errDiags = (e as { diagnostics?: Diagnostic[] })
+                .diagnostics;
+            if (errDiags) {
+                all.push(...translated, ...errDiags);
+                return [...translated, ...errDiags];
+            }
+            const d = diagnostic(
+                "sdui.a2ui.mount", "schema", "error",
+                `mount de ${surfaceId} falló: ${String(e)}`,
+            );
+            all.push(...translated, d);
+            return [...translated, d];
+        }
+    };
+
+    const apply = (msg: unknown): Diagnostic[] => {
+        if (destroyed) return [];
+        const obj = msg !== null && typeof msg === "object"
+            ? msg as Record<string, unknown> : null;
+        const structural = obj !== null && isStructural(obj);
+        const diags = renderer.apply(msg);
+        all.push(...diags);
+
+        if (structural) {
+            if (!renderer.surfaces().includes(surfaceId)) {
+                teardown();
+                return diags;
+            }
+            // Sin root todavía (createSurface / updateComponents
+            // parcial): no hay nada que montar aún.
+            const mountedDiags = mountNow();
+            return [...diags, ...mountedDiags];
+        }
+
+        // Datos: solo si ya hay un árbol montado. Si aún no, el mount
+        // inicial ya leerá el model actualizado.
+        if (mounted !== null && obj?.updateDataModel !== undefined) {
+            const next = renderer.dataSignals(surfaceId) ?? {};
+            const sigs = mounted.signals;
+            const removed = dataPaths.filter((p) => !(p in next));
+            batch(() => {
+                for (const [name, value] of Object.entries(next)) {
+                    const s = sigs[name];
+                    if (s) s.value = value;
+                }
+                // Una clave borrada del model no puede dejar el valor
+                // viejo en una signal que un `when` sigue leyendo.
+                for (const name of removed) {
+                    const s = sigs[name];
+                    if (s) s.value = null;
+                }
+            });
+            dataPaths = Object.keys(next);
+        }
+        return diags;
+    };
+
+    const destroy = (): void => {
+        if (destroyed) return;
+        destroyed = true;
+        teardown();
+        renderer.dispose(surfaceId);
+    };
+
+    return {
+        surfaceId,
+        renderer,
+        apply,
+        mounted: () => mounted,
+        model: () => renderer.model(surfaceId),
+        boundPaths: () => renderer.boundPaths(surfaceId),
+        syncModel: sync,
+        diagnostics: () => all,
+        destroy,
+    };
+}
+
+/** Conveniencia: renderer propio para una única superficie. */
+export function createA2uiSurface(
+    surfaceId: string,
+    opts: MountA2uiSurfaceOptions,
+): A2uiSurfaceHandle {
+    return mountA2uiSurface(createA2uiRenderer(), surfaceId, opts);
+}
