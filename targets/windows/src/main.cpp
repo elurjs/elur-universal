@@ -4,88 +4,212 @@
 // Uso (mismo contrato que elur-linux):
 //   elur-windows --dir generated [--app elurApp.js] [--signals elurSignals.js]
 //                [--title T] [--width W] [--height H] [--now MS] [--trace]
+//                [--rtl] [--deeplink URL]
 //
-// El proceso: parsea args → crea contexto QuickJS → registra ElurBridge
-// (hostAbi) + módulos nativos (http/WinHTTP, crypto/BCrypt, ui, state) →
-// evalúa el bundle → WinUI Application/Window con el árbol que el
-// aplicador materializa desde la display list.
+// El proceso: parsea args → WinUI Application/Window con un Canvas raíz
+// → hostInit crea QuickJS + ElurBridge + módulos + aplicador → evalúa
+// signals y app. El runtime vive en el hilo UI (perfil S, ADR-0187 —
+// mismo default que Linux); las respuestas http cruzan por
+// DispatcherQueue.
 
-#include <windows.h>
+#include "elur_host_win.h"
+#include "elur_win_applicator.h"
+
+#include <cstdarg>
 #include <shellapi.h>
-#include <winrt/base.h>
-#include <winrt/Microsoft.UI.Xaml.h>
-#include <winrt/Microsoft.UI.Xaml.Controls.h>
 #include <string>
-#include <vector>
-#include <fstream>
+#include <windows.h>
+#include <microsoft.ui.xaml.window.h>
+#include <winrt/Microsoft.UI.Windowing.h>
+#include <winrt/Microsoft.UI.Xaml.Controls.h>
+#include <winrt/Microsoft.UI.Xaml.Markup.h>
+#include <winrt/Microsoft.UI.Xaml.XamlTypeInfo.h>
+#include <winrt/Microsoft.UI.Xaml.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/base.h>
 
 namespace ux = winrt::Microsoft::UI::Xaml;
 namespace uxc = winrt::Microsoft::UI::Xaml::Controls;
 
-struct Args {
-    std::wstring dir = L"generated";
-    std::wstring app = L"elurApp.js";
-    std::wstring signals = L"elurSignals.js";
-    std::wstring title = L"Elur";
-    int width = 420;
-    int height = 840;
-    bool trace = false;
-};
-
-static Args parseArgs(int argc, wchar_t** argv) {
-    Args a;
-    for (int i = 1; i < argc; ++i) {
-        std::wstring k = argv[i];
-        auto next = [&]() { return i + 1 < argc ? argv[++i] : L""; };
-        if (k == L"--dir") a.dir = next();
-        else if (k == L"--app") a.app = next();
-        else if (k == L"--signals") a.signals = next();
-        else if (k == L"--title") a.title = next();
-        else if (k == L"--width") a.width = _wtoi(next());
-        else if (k == L"--height") a.height = _wtoi(next());
-        else if (k == L"--trace") a.trace = true;
-    }
-    return a;
+// Diagnóstico de bring-up (temporal): log a <exe>\..\elur-run.log —
+// en sesión 0 / scheduled task no hay consola que leer.
+void dlog(const char *fmt, ...) {
+  wchar_t exe[MAX_PATH];
+  GetModuleFileNameW(nullptr, exe, MAX_PATH);
+  std::wstring p = exe;
+  p = p.substr(0, p.find_last_of(L"\\/") + 1) + L"elur-run.log";
+  if (FILE *f = _wfopen(p.c_str(), L"a")) {
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fclose(f);
+  }
+}
+static void dlogH(const char *where, winrt::hresult_error const &e) {
+  dlog("[elur] %s: hr=0x%08x %ls\n", where, (unsigned)e.code().value,
+       e.message().c_str());
 }
 
-static std::string readText(const std::wstring& path) {
-    std::ifstream f(path, std::ios::binary);
-    return { std::istreambuf_iterator<char>(f),
-             std::istreambuf_iterator<char>() };
+struct Args {
+  std::string dir = "generated";
+  std::string app = "elurApp.js";
+  std::string signals = "elurSignals.js";
+  std::string title = "Elur";
+  std::string deeplink;
+  std::string shot;
+  int width = 390;
+  int height = 844;
+  double now = -1;
+  bool trace = false;
+  bool rtl = false;
+};
+
+static Args g_args;
+static uint64_t g_hwnd = 0;
+
+static std::string u8(const std::wstring &w) {
+  int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(),
+                            nullptr, 0, nullptr, nullptr);
+  std::string s((size_t)n, '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), n,
+                    nullptr, nullptr);
+  return s;
+}
+
+static Args parseArgs(int argc, wchar_t **argv) {
+  Args a;
+  for (int i = 1; i < argc; ++i) {
+    std::wstring k = argv[i];
+    auto next = [&]() { return i + 1 < argc ? u8(argv[++i]) : ""; };
+    if (k == L"--dir") a.dir = next();
+    else if (k == L"--app") a.app = next();
+    else if (k == L"--signals") a.signals = next();
+    else if (k == L"--title") a.title = next();
+    else if (k == L"--deeplink") a.deeplink = next();
+    else if (k == L"--shot") a.shot = next();
+    else if (k == L"--width") a.width = atoi(next().c_str());
+    else if (k == L"--height") a.height = atoi(next().c_str());
+    else if (k == L"--now") a.now = atof(next().c_str());
+    else if (k == L"--trace") a.trace = true;
+    else if (k == L"--rtl") a.rtl = true;
+  }
+  return a;
 }
 
 class ElurApp : public ux::ApplicationT<ElurApp> {
 public:
-    void OnLaunched(ux::LaunchActivatedEventArgs const&) {
-        window_ = ux::Window();
-        // TODO(ADR-0220): el contenido raíz lo materializa el aplicador
-        // (elur_win_applicator.cpp) desde la display list del reconciler.
-        // M0: ventana vacía + runtime QuickJS evaluando el bundle.
-        root_ = uxc::StackPanel();
-        window_.Content(root_);
-        window_.Activate();
+  void OnLaunched(ux::LaunchActivatedEventArgs const &) {
+    dlog("[elur] OnLaunched enter\n");
+    try {
+      window_ = ux::Window();
+      dlog("[elur] window ok\n");
+      // Canvas raíz = GtkFixed equivalente — el aplicador posiciona
+      // los hijos con los rects que emite el mirror Yoga.
+      root_ = uxc::Canvas();
+      dlog("[elur] canvas ok\n");
+      window_.Content(root_);
+      window_.Title(winrt::to_hstring(g_args.title));
+      dlog("[elur] content+title ok\n");
+      window_.Activate();
+      window_.Closed(
+          [](auto const &, auto const &) { elur::hostShutdown(); });
+      dlog("[elur] window activated\n");
+      // Resize tras Activate (ResizeClient sobre ventana no activada
+      // puede stowear en Xaml — bisect M1).
+      try {
+        if (auto aw = window_.AppWindow()) {
+          aw.Changed(
+              [](winrt::Microsoft::UI::Windowing::AppWindow const &w,
+                 auto const &) {
+                auto s = w.ClientSize();
+                if (s.Width > 0 && s.Height > 0)
+                  elur::g_winapp.setViewport(s.Width, s.Height);
+              });
+          aw.ResizeClient({g_args.width, g_args.height});
+        }
+      } catch (winrt::hresult_error const &e) {
+        dlogH("AppWindow", e);
+      }
+      dlog("[elur] appwindow ok\n");
+      try {
+        HWND hwnd = nullptr;
+        winrt::check_hresult(
+            window_.as<IWindowNative>()->get_WindowHandle(&hwnd));
+        g_hwnd = (uint64_t)hwnd;
+        dlog("[elur] hwnd ok\n");
+      } catch (winrt::hresult_error const &e) {
+        dlogH("hwnd", e);
+      }
+    } catch (winrt::hresult_error const &e) {
+      dlogH("OnLaunched", e);
+      throw;
+    } catch (std::exception const &e) {
+      dlog("[elur] OnLaunched std: %s\n", e.what());
+      throw;
+    } catch (...) {
+      dlog("[elur] OnLaunched unknown\n");
+      throw;
     }
-    void setTitle(const std::wstring& t) { window_.Title(t); }
-    uxc::StackPanel root() const { return root_; }
+
+    elur::HostOptions opts;
+    opts.bundleDir = g_args.dir;
+    opts.signals = g_args.signals;
+    opts.app = g_args.app;
+    opts.width = g_args.width;
+    opts.height = g_args.height;
+    opts.title = g_args.title;
+    opts.debugNow = g_args.now;
+    opts.trace = g_args.trace;
+    opts.rtl = g_args.rtl;
+    opts.deeplink = g_args.deeplink;
+    opts.shot = g_args.shot;
+    opts.hwnd = g_hwnd;
+    dlog("[elur] hostInit...\n");
+    try {
+      if (!elur::hostInit(root_, opts))
+        dlog("[elur] hostInit devolvió false\n");
+      else
+        dlog("[elur] hostInit ok\n");
+    } catch (winrt::hresult_error const &e) {
+      dlogH("hostInit", e);
+      throw;
+    } catch (std::exception const &e) {
+      dlog("[elur] hostInit std: %s\n", e.what());
+      throw;
+    }
+  }
+
 private:
-    ux::Window window_{ nullptr };
-    uxc::StackPanel root_{ nullptr };
+  ux::Window window_{nullptr};
+  uxc::Canvas root_{nullptr};
 };
 
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int);
+
+// SubSystem Console durante el bring-up: el linker exige main.
+int main() {
+  return wWinMain(GetModuleHandleW(nullptr), nullptr, nullptr, 0);
+}
+
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
-    winrt::init_apartment(winrt::apartment_type::single_threaded);
-    int argc = 0;
-    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    Args args = parseArgs(argc, argv);
+  winrt::init_apartment(winrt::apartment_type::single_threaded);
+  int argc = 0;
+  LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  g_args = parseArgs(argc, argv);
+  dlog("[elur] start dir=%s app=%s\n", g_args.dir.c_str(),
+       g_args.app.c_str());
 
-    // TODO: quickjs-ng — JS_NewRuntime/Context, registrar ElurBridge +
-    // módulos, eval(readText(dir + L"\\" + signals)),
-    // eval(readText(dir + L"\\" + app)). La evaluación corre en el hilo
-    // UI (thread model S, ADR-0187 — mismo default que Linux).
-    (void)readText;
-
-    ux::Application::Start([](auto&&) {
-        ::winrt::make<ElurApp>();
-    });
-    return 0;
+  try {
+    ux::Application::Start(
+        [](auto &&) { winrt::make<ElurApp>(); });
+  } catch (winrt::hresult_error const &e) {
+    dlogH("Application::Start", e);
+    return 1;
+  } catch (std::exception const &e) {
+    dlog("[elur] Application::Start std: %s\n", e.what());
+    return 1;
+  }
+  dlog("[elur] Application::Start returned\n");
+  return 0;
 }

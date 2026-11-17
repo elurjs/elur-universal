@@ -93,6 +93,42 @@ function restartLinuxHost() {
     linuxProc.on("exit", () => { /* el próximo rebuild relanza */ });
     return true;
 }
+// ADR-0220: el host Windows corre fuera (VM/otra máquina) — se alcanza
+// por SSH. ELUR_WIN_SSH=user@host[:port] habilita el relanzado; el
+// bundle viaja por scp a ELUR_WIN_DIR y la app se levanta en la sesión
+// interactiva con la scheduled task ELUR_WIN_TASK (debe existir en el
+// host y ejecutar elur-windows.exe sin --shot).
+function winSshTarget() {
+    const raw = process.env.ELUR_WIN_SSH;
+    if (!raw) return null;
+    const at = raw.lastIndexOf(":");
+    if (at > 0 && /^\d+$/.test(raw.slice(at + 1))) {
+        return { dest: raw.slice(0, at), port: raw.slice(at + 1) };
+    }
+    return { dest: raw, port: "22" };
+}
+function restartWindowsHost() {
+    const sshT = winSshTarget();
+    if (!sshT || noServe) return false;
+    const winDir = process.env.ELUR_WIN_DIR ?? "C:/elur/generated";
+    const task = process.env.ELUR_WIN_TASK ?? "elur-app-dev";
+    const genDir = join(process.cwd(), "generated");
+    const appName = !devFast && existsSync(join(genDir, "elurApp.es5.qjsc"))
+        ? "elurApp.es5.qjsc"
+        : "elurApp.js";
+    const scpArgs = ["-P", sshT.port];
+    try {
+        run("scp", ...scpArgs, join(genDir, "elurSignals.js"),
+            `${sshT.dest}:${winDir}/`);
+        run("scp", ...scpArgs, join(genDir, appName),
+            `${sshT.dest}:${winDir}/`);
+        run("ssh", "-p", sshT.port, sshT.dest,
+            `taskkill /f /im elur-windows.exe 2>nul & schtasks /run /tn ${task}`);
+        return true;
+    } catch {
+        return false;
+    }
+}
 const killSsr = () => { try { ssrProc?.kill("SIGKILL"); } catch { } };
 const killLinux = () => { try { linuxProc?.kill("SIGTERM"); } catch { } };
 const stopWeb = () => {
@@ -363,6 +399,20 @@ function rebuild() {
                 msg: launched
                     ? "bundle Linux actualizado + ventana relanzada"
                     : "bundle Linux actualizado en generated/",
+            });
+            return;
+        }
+        if (target === "windows") {
+            run("bun", join(__dirname, "elur.mjs"), "build", "--target", "windows",
+                "--app", appEntry,
+                ...(devFast ? ["--dev-fast"] : []));
+            const launched = restartWindowsHost();
+            log("dev.build.end", {
+                ok: true, ms: Date.now() - t0,
+                launch: launched,
+                msg: launched
+                    ? "bundle Windows copiado + app relanzada (SSH)"
+                    : "bundle Windows en generated/ (ELUR_WIN_SSH no definido)",
             });
             return;
         }

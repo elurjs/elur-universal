@@ -8,75 +8,89 @@
 import type { IRNodeType, StyleKey } from "./schema";
 
 /** Materialización de cada elemento IR por backend (ver mapType en
- *  src/backends/web, el `when (type)` de ElurRenderer.kt y
- *  Applicator::makeWidget en targets/linux). */
+ *  src/backends/web, el `when (type)` de ElurRenderer.kt,
+ *  Applicator::makeWidget en targets/linux y
+ *  WinApplicator::createNode en targets/windows). */
 export const ELEMENT_CATALOG: Readonly<Record<IRNodeType, {
-    web: string; android: string; linux: string;
+    web: string; android: string; linux: string; windows: string;
 }>> = {
     column: {
         web: "`<div>` flex",
         android: "`FrameLayout` posicionado por Yoga",
         linux: "`GtkFixed` posicionado por Yoga",
+        windows: "`Canvas` posicionado por Yoga",
     },
     row: {
         web: "`<div>` flex",
         android: "`FrameLayout` posicionado por Yoga",
         linux: "`GtkFixed` posicionado por Yoga",
+        windows: "`Canvas` posicionado por Yoga",
     },
     text: {
         web: "`<span>` (o `as` semántico)",
         android: "`TextView`",
         linux: "`GtkLabel` (wrap word-char)",
+        windows: "`TextBlock` (wrap)",
     },
     button: {
         web: "`<button>`",
         android: "`Button` (insets de tema anulados — Yoga manda)",
         linux: "`GtkButton` (hijos absorbidos como label)",
+        windows: "`Button`",
     },
     image: {
         web: "`<img>`",
         android: "`ImageView` + Coil 3",
         linux: "`GtkPicture` + ImageService libsoup (ADR-0170)",
+        windows: "`Image` + `BitmapImage` (UriSource)",
     },
     "text-input": {
         web: "`<input>` tipado por `keyboard`",
         android: "`ElurEditText` (protocolo IME §8.2)",
         linux: "`GtkEntry` + `GtkIMContext` paralelo (ADR-0109)",
+        windows: "`TextBox`",
     },
     switch: {
         web: "`<input type=checkbox>`",
         android: "`Switch`",
         linux: "`GtkSwitch`",
+        windows: "`ToggleSwitch`",
     },
     slider: {
         web: "`<input type=range>`",
         android: "`SeekBar`",
         linux: "`GtkScale`",
+        windows: "— (caja genérica; slider sin wiring)",
     },
     "scroll-view": {
         web: "`<div>` overflow",
         android: "`ElurScrollView`",
         linux: "`GtkScrolledWindow` + `GtkFixed` interno",
+        windows: "`ScrollViewer` + `Canvas` interno",
     },
     list: {
         web: "`<div>` marcador `data-elur-type`",
         android: "`ElurListView` → `RecyclerView` (§8.1)",
         linux: "`GtkFixed` — ventana JS (sin cap `native-list`)",
+        windows: "`Canvas` — ventana JS (sin widget nativo)",
     },
     "platform-view": {
         web: "vista del módulo registrada",
         android: "vista del módulo registrada",
         linux: "`GtkWidget` del módulo (ElurPlatformViewSource, ADR-0181)",
+        windows: "— (sin fuente de platform-view)",
     },
     canvas: {
         web: "`<canvas>` 2D",
         android: "`ElurCanvasView` (draw-list; Skia opt-in)",
         linux: "— (sin superficie canvas, ADR-0177)",
+        windows: "— (sin superficie canvas)",
     },
     shell: {
         web: "estructural (`<div>`)",
         android: "estructural (`FrameLayout`)",
         linux: "`ElurClip` + `GtkFixed` interno (viewport de pantallas + swipe-back)",
+        windows: "`Canvas` (viewport; swipe-back sin wiring)",
     },
 };
 

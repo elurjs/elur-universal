@@ -53,14 +53,15 @@ export function profileFromRuntime(
 ): { profile: SduiProfile | null; diagnostics: Diagnostic[] } {
     const platform = v.platform as CapabilityPlatform;
     if (platform !== "web" && platform !== "android" &&
-        platform !== "linux") {
+        platform !== "linux" && platform !== "windows") {
         return {
             profile: null,
             diagnostics: [diagnostic("sdui.profile.platform", "capability",
                 "error",
                 `plataforma "${v.platform}" sin columna en la matriz — ` +
                 "no hay perfil servible",
-                { actual: v.platform, expected: "web|android|linux" })],
+                { actual: v.platform,
+                    expected: "web|android|linux|windows" })],
         };
     }
     const profile: SduiProfile = { platform, ir: v.ir };

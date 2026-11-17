@@ -17,26 +17,27 @@ import {
 } from "../../src/ir/schema";
 
 /**
- * Superficie con evidencia de implementación en web + Android + Linux.
+ * Superficie con evidencia de implementación en TODOS los backends de
+ * la matriz (CAPABILITY_PLATFORMS).
  * Fuente de la evidencia:
  * - web: src/backends/web/index.ts (+ tests jsdom)
  * - android: ElurRenderer.applyPropsOnView/attachEvent (+ JVM/emulador)
  * - linux: Applicator::applyProp/attachEvent (+ TCK plataforma)
+ * - windows: WinApplicator (targets/windows) — medición live en VM
+ *   Win11/WinUI3 con natprobe (2026-11-17, ADR-0220): press→Click,
+ *   change→Toggled, scroll→ViewChanged con payload completo,
+ *   endReached sintetizado por el reconciler, checked round-trip.
  * - semántica: reconciler.update-semantics + TCK T4
+ * Con la columna windows el perímetro exact-everywhere queda
+ * reducido al espinazo medido; el resto vive como approx/no con su
+ * nota hasta que el host lo cablee o se mida.
  */
 const VERIFIED_EXACT_PROPS = new Set([
-    "placeholder", "value", "checked", "src", "keyboard", "selection",
-    "accessible", "role", "live", "selected", "disabled", "hint",
-    "focused", "focusable", "expanded", "invalid",
-    "valueMin", "valueMax", "valueNow",
-    "dir", "spans", "scrollTop", "scrollLeft", "shortcut", "ref",
-    "variant", "horizontal", "inverted", "columns", "endReachedThreshold",
+    "checked", "endReachedThreshold",
 ]);
 
 const VERIFIED_EXACT_EVENTS = new Set([
-    "press", "longPress", "hover", "focus", "blur", "contextMenu",
-    "shortcut", "pan", "scroll", "input", "composition", "change",
-    "select", "submit", "pointer", "key", "endReached",
+    "press", "scroll", "change", "endReached",
 ]);
 
 function exactKeys(

@@ -40,7 +40,7 @@ export const cryptoModuleDef: NativeModuleDef = {
     abiVersion: NATIVE_ABI_VERSION,
     version: "1.0.0",
     capabilities: ["ed25519-verify"],
-    platforms: ["android", "linux"],
+    platforms: ["android", "linux", "windows"],
     commands: {
         verify: {
             input: { payload: "string", sig: "string", key: "string" },

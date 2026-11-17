@@ -525,8 +525,9 @@ function renderShell(): UIResult {
 async function applySduiDoc(docName: string, rev: number): Promise<void> {
     const base = gatewayUrl.value;
     const transport = makeTransport(base);
-    const plat = (Platform.OS === "android" || Platform.OS === "linux" ? Platform.OS : "web") as
-        "web" | "android" | "linux";
+    const plat = (Platform.OS === "android" || Platform.OS === "linux" ||
+        Platform.OS === "windows" ? Platform.OS : "web") as
+        "web" | "android" | "linux" | "windows";
     const policy = {
         requireSig: true,
         trustedSigners: TRUSTED_SIGNERS,

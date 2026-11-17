@@ -12,7 +12,7 @@
  */
 export const CLI_COMMANDS = [
     {
-        cmd: "`elur build --target web|android|linux [--apk --aab --release --engine hermes --splits --minify]`",
+        cmd: "`elur build --target web|android|linux|windows [--apk --aab --release --engine hermes --splits --minify]`",
         fn: "Build completo: bundling, lowering, assets, integración de host, Gradle",
         estado: "Implementado", sub: ["build"],
     },
@@ -27,7 +27,7 @@ export const CLI_COMMANDS = [
         estado: "Implementado (ADR-0137)", sub: ["build"], scripts: ["build-ssg.mjs"],
     },
     {
-        cmd: "`elur dev --target web|android|linux [--json] [--ssr] [--dev-fast] [--no-serve]`",
+        cmd: "`elur dev --target web|android|linux|windows [--json] [--ssr] [--dev-fast] [--no-serve]`",
         fn: "Watch → rebuild → push/relaunch (web SSE reload, Android `/data/local/tmp`, Linux GTK4); `--ssr` reinicia el server generado; `--dev-fast` omite HBC/QJSC y regenera `routes.gen.ts`; eventos NDJSON",
         estado: "Implementado (ADR-0111/0141/0213/0214)", sub: ["dev"],
     },

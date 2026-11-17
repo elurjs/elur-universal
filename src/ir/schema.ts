@@ -667,7 +667,8 @@ export type CapabilityLevel = "exact" | "approx" | "no";
  * (`isPortable*`), del presupuesto de divergencias (ADR-0146) y de las
  * tablas §4.2–§4.4 del documento (generadas, no copiadas).
  */
-export const CAPABILITY_PLATFORMS = ["web", "android", "linux"] as const;
+export const CAPABILITY_PLATFORMS =
+    ["web", "android", "linux", "windows"] as const;
 export type CapabilityPlatform = (typeof CAPABILITY_PLATFORMS)[number];
 
 export interface CapabilityEntry {
@@ -675,6 +676,8 @@ export interface CapabilityEntry {
     android: CapabilityLevel;
     /** Host GTK4 (targets/linux) — nivel del aplicador real, no la intención. */
     linux: CapabilityLevel;
+    /** Host WinUI 3 (targets/windows) — nivel medido en VM, ADR-0220. */
+    windows: CapabilityLevel;
     /** Por qué el nivel no es exact — la aproximación o el hueco real. */
     note?: string;
     /**
@@ -699,31 +702,48 @@ export interface CapabilityEntry {
  * Applicator::applyProp/applySemantics), no la intención.
  */
 export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
-    placeholder: { web: "exact", android: "exact", linux: "exact" },
-    value: { web: "exact", android: "exact", linux: "exact" },
+    placeholder: { web: "exact", android: "exact", linux: "exact",
+        windows: "approx",
+        note: "windows: cableado (TextBox.PlaceholderText), sin medición on-device",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
+    value: { web: "exact", android: "exact", linux: "exact",
+        windows: "approx",
+        note: "windows: cableado en text-input (TextBox.Text), sin medición",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
     // ADR-0117: `checked` viaja por update-semantics — materializa
     // widget (input.checked / CompoundButton.isChecked / GtkSwitch) y
     // estado a11y.
-    checked: { web: "exact", android: "exact", linux: "exact", note: "op update-semantics (SEMANTICS_VERSION 3); \"mixed\" es aprox en android (stateDescription — nodeInfo sin tristate, ADR-0152); linux: tristate nativo AT-SPI" },
+    checked: { web: "exact", android: "exact", linux: "exact",
+        windows: "exact", note: "op update-semantics (SEMANTICS_VERSION 3); \"mixed\" es aprox en android (stateDescription — nodeInfo sin tristate, ADR-0152); linux: tristate nativo AT-SPI" },
     min: {
         web: "approx", android: "exact", linux: "exact",
-        note: "web: propiedad DOM genérica (input range)",
+        windows: "no",
+        note: "web: propiedad DOM genérica (input range); windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.2" },
     },
     max: {
         web: "approx", android: "exact", linux: "exact",
-        note: "web: propiedad DOM genérica (input range)",
+        windows: "no",
+        note: "web: propiedad DOM genérica (input range); windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.2" },
     },
-    src: { web: "exact", android: "exact", linux: "exact" },
+    src: { web: "exact", android: "exact", linux: "exact",
+        windows: "approx",
+        note: "windows: BitmapImage+UriSource cableado, sin medición; error al fallar Uri",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
     url: {
         web: "no", android: "exact", linux: "no",
-        note: "web: `el.url = v` no navega un iframe — falta mapeo a src; linux: sin WebView en el host GTK4",
+        windows: "no",
+        note: "web: `el.url = v` no navega un iframe — falta mapeo a src; linux: sin WebView en el host GTK4; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.2" },
     },
     draw: {
         web: "exact", android: "exact", linux: "no",
-        note: "linux: sin superficie `canvas` en el host GTK4 (pendiente declarado, ADR-0177)",
+        windows: "no",
+        note: "linux: sin superficie `canvas` en el host GTK4 (pendiente declarado, ADR-0177); windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0177" },
     },
     // ADR-0123: superficie del nodo `canvas` — "custom" elige el backend
@@ -731,60 +751,126 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // Linux tienen una sola superficie: la ignoran.
     renderPolicy: {
         web: "approx", android: "exact", linux: "approx",
-        note: "solo `canvas`; web y linux: única superficie (la ignoran)",
+        windows: "approx",
+        note: "solo `canvas`; web y linux: única superficie (la ignoran); windows: única superficie (la ignora), igual que web/linux",
         divergence: { class: "normativa", adr: "ADR-0123" },
     },
-    keyboard: { web: "exact", android: "exact", linux: "exact", note: "linux: input purpose GTK + visibility=false en password (ADR-0179)" },
+    keyboard: { web: "exact", android: "exact", linux: "exact",
+        windows: "no", note: "linux: input purpose GTK + visibility=false en password (ADR-0179); windows: sin wiring en el aplicador WinUI (warnOnce)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
     autocomplete: {
         web: "exact", android: "exact", linux: "approx",
-        note: "linux: GTK4 no tiene framework de autofill — el token se acepta sin efecto",
+        windows: "no",
+        note: "linux: GTK4 no tiene framework de autofill — el token se acepta sin efecto; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "normativa", adr: "ADR-0178" },
     },
     enterkey: {
         web: "exact", android: "exact", linux: "approx",
-        note: "linux: sin teclado virtual con tecla de acción — Enter dispara `submit` (ADR-0179)",
+        windows: "no",
+        note: "linux: sin teclado virtual con tecla de acción — Enter dispara `submit` (ADR-0179); windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "normativa", adr: "ADR-0178" },
     },
     maxlength: {
         web: "exact", android: "exact", linux: "approx",
-        note: "linux: gtk_entry_set_max_length cuenta code points; web/android unidades UTF-16 — difieren fuera del BMP",
+        windows: "no",
+        note: "linux: gtk_entry_set_max_length cuenta code points; web/android unidades UTF-16 — difieren fuera del BMP; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0179" },
     },
-    selection: { web: "exact", android: "exact", linux: "exact" },
+    selection: { web: "exact", android: "exact", linux: "exact",
+        windows: "no",
+        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
     label: {
         web: "exact", android: "exact", linux: "approx",
-        note: "linux: en `text` el accessible-name de GtkLabel es su propio texto (GTK4 no deja sobrescribirlo); resto de tipos exact",
+        windows: "no",
+        note: "linux: en `text` el accessible-name de GtkLabel es su propio texto (GTK4 no deja sobrescribirlo); resto de tipos exact; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0176" },
     },
-    accessible: { web: "exact", android: "exact", linux: "exact" },
+    accessible: { web: "exact", android: "exact", linux: "exact",
+        windows: "no",
+        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
     // ADR-0108: vocabulario semántico dedicado (op update-semantics).
-    role: { web: "exact", android: "exact", linux: "exact" },
-    live: { web: "exact", android: "exact", linux: "exact" },
+    role: { web: "exact", android: "exact", linux: "exact",
+        windows: "no",
+        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
+    live: { web: "exact", android: "exact", linux: "exact",
+        windows: "no",
+        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
     // ADR-0117: estado estructurado + hint + foco (v2).
-    selected: { web: "exact", android: "exact", linux: "exact" },
-    disabled: { web: "exact", android: "exact", linux: "exact" },
-    hint: { web: "exact", android: "exact", linux: "exact" },
-    focused: { web: "exact", android: "exact", linux: "exact" },
-    focusable: { web: "exact", android: "exact", linux: "exact" },
+    selected: { web: "exact", android: "exact", linux: "exact",
+        windows: "no",
+        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
+    disabled: { web: "exact", android: "exact", linux: "exact",
+        windows: "no",
+        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
+    hint: { web: "exact", android: "exact", linux: "exact",
+        windows: "no",
+        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
+    focused: { web: "exact", android: "exact", linux: "exact",
+        windows: "no",
+        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
+    focusable: { web: "exact", android: "exact", linux: "exact",
+        windows: "no",
+        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
     // ADR-0152 (SEMANTICS_VERSION 3): estados de formulario real.
     // Android sin flag de expanded <API36 → ACTION_EXPAND/COLLAPSE +
     // invocación al evento `action`/`press` es el mecanismo nativo.
-    expanded: { web: "exact", android: "exact", linux: "exact" },
-    invalid: { web: "exact", android: "exact", linux: "exact" },
+    expanded: { web: "exact", android: "exact", linux: "exact",
+        windows: "no",
+        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
+    invalid: { web: "exact", android: "exact", linux: "exact",
+        windows: "no",
+        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
     required: {
         web: "exact", android: "approx", linux: "exact",
-        note: "android: sin flag nativo → stateDescription localizada; web: aria-required + attr required; linux: GTK_ACCESSIBLE_PROPERTY_REQUIRED",
+        windows: "no",
+        note: "android: sin flag nativo → stateDescription localizada; web: aria-required + attr required; linux: GTK_ACCESSIBLE_PROPERTY_REQUIRED; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0152" },
     },
     // Rango para widgets custom — los nativos (SeekBar/input range)
     // ya lo exponen. Android materializa RangeInfo solo con las 3
     // partes presentes.
-    valueMin: { web: "exact", android: "exact", linux: "exact" },
-    valueMax: { web: "exact", android: "exact", linux: "exact" },
-    valueNow: { web: "exact", android: "exact", linux: "exact" },
+    valueMin: { web: "exact", android: "exact", linux: "exact",
+        windows: "no",
+        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
+    valueMax: { web: "exact", android: "exact", linux: "exact",
+        windows: "no",
+        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
+    valueNow: { web: "exact", android: "exact", linux: "exact",
+        windows: "no",
+        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
     valueText: {
         web: "exact", android: "approx", linux: "exact",
-        note: "android: stateDescription (sin campo de value-text nativo); linux: GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT",
+        windows: "no",
+        note: "android: stateDescription (sin campo de value-text nativo); linux: GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0152" },
     },
     // Acciones a11y personalizadas — DOM no expone acciones invocables
@@ -794,39 +880,50 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // anuncia/invoca el id — la etiqueta (id|Label) no tiene canal.
     actions: {
         web: "no", android: "exact", linux: "approx",
-        note: "web: sin API DOM de acciones SR — CustomEvent programático sí despacha; linux: GAction por instancia vía muxer del widget — AT ve el id, sin canal para la etiqueta (ADR-0190)",
+        windows: "no",
+        note: "web: sin API DOM de acciones SR — CustomEvent programático sí despacha; linux: GAction por instancia vía muxer del widget — AT ve el id, sin canal para la etiqueta (ADR-0190); windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0190" },
     },
-    dir: { web: "exact", android: "exact", linux: "exact" },
+    dir: { web: "exact", android: "exact", linux: "exact",
+        windows: "approx",
+        note: "windows: yoga dir + FlowDirection en el wire-up, sin medición visual",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
     href: {
         web: "exact", android: "approx", linux: "approx",
-        note: "ADR-0133: interna → router.push (sin @press), externa → ElurBridge.openUrl (linux: GtkUriLauncher); web: enlace real con as=\"a\"",
+        windows: "no",
+        note: "ADR-0133: interna → router.push (sin @press), externa → ElurBridge.openUrl (linux: GtkUriLauncher); web: enlace real con as=\"a\"; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0133" },
     },
     as: {
         web: "exact", android: "approx", linux: "approx",
-        note: "android/linux: solo h1..h6 → heading de accesibilidad",
+        windows: "no",
+        note: "android/linux: solo h1..h6 → heading de accesibilidad; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0049" },
     },
     shell: {
         web: "exact", android: "exact", linux: "no",
-        note: "linux: la barra de tabs (BottomNavigationView) es cromo móvil sin equivalente desktop — la vía es chrome:\"none\" + barra propia (ADR-0177)",
+        windows: "no",
+        note: "linux: la barra de tabs (BottomNavigationView) es cromo móvil sin equivalente desktop — la vía es chrome:\"none\" + barra propia (ADR-0177); windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "normativa", adr: "ADR-0177" },
     },
     animate: {
         web: "exact", android: "approx", linux: "approx",
-        note: "android: solo first→last keyframe; sin iterations ni fill; linux: subset de 6 props, easing por iteración (no por intervalo, ADR-0169)",
+        windows: "no",
+        note: "android: solo first→last keyframe; sin iterations ni fill; linux: subset de 6 props, easing por iteración (no por intervalo, ADR-0169); windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0023" },
     },
     "animate-exit": {
         web: "approx", android: "approx", linux: "approx",
-        note: "spec guardada y corrida al delete-node — subset WAAPI en todos",
+        windows: "no",
+        note: "spec guardada y corrida al delete-node — subset WAAPI en todos; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0023" },
     },
     // ADR-0131: variantes visuales por estado (ver StateStyleSpec).
     stateStyle: {
         web: "exact", android: "approx", linux: "approx",
-        note: "android: hovered solo con puntero; corners de borde por lado no mitrados; linux: `selected` solo en widgets con selección propia (ADR-0168)",
+        windows: "no",
+        note: "android: hovered solo con puntero; corners de borde por lado no mitrados; linux: `selected` solo en widgets con selección propia (ADR-0168); windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0131" },
     },
     // Prop de nodo shell (ADR-0075): screen-host la emite al cambiar el
@@ -834,14 +931,16 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // y el widget nativo (BNV) debe reflejar el modelo, no su init.
     "activeTab": {
         web: "approx", android: "exact", linux: "no",
-        note: "shell tabs: android selecciona el item del BNV; web marca aria-current; linux: sin barra de tabs (ver `shell`)",
+        windows: "no",
+        note: "shell tabs: android selecciona el item del BNV; web marca aria-current; linux: sin barra de tabs (ver `shell`); windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0133" },
     },
     // ADR-0122: parámetros del delegado de layout (`layout:` style) —
     // passthrough opaco al backend; cada target decide el objeto.
     "layoutParams": {
         web: "approx", android: "exact", linux: "approx",
-        note: "web y linux: recibida e ignorada explícitamente (sin delegados aún); android: objeto al delegado (masonry: columns/gap)",
+        windows: "approx",
+        note: "web y linux: recibida e ignorada explícitamente (sin delegados aún); android: objeto al delegado (masonry: columns/gap); windows: recibida e ignorada (sin delegados)",
         divergence: { class: "aproximacion", adr: "ADR-0122" },
     },
     // ADR-0147: tramos inline con estilo/enlace sobre nodos `text`
@@ -849,7 +948,10 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // ignoran (text-input: conflicto con composición IME).
     "spans": {
         web: "exact", android: "exact", linux: "exact",
-        note: "ADR-0147: {start,end,style,href} — web <span>/<a> inline, android SpannableStringBuilder, linux PangoAttrList + hit-test de enlaces (ADR-0167)",
+        windows: "no",
+        note: "ADR-0147: {start,end,style,href} — web <span>/<a> inline, android SpannableStringBuilder, linux PangoAttrList + hit-test de enlaces (ADR-0167); windows: sin wiring en el aplicador WinUI (warnOnce)",
+    
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     // ADR-0148: escritura puntual de la posición de scroll (unidades
     // lógicas) en scroll-view/list — el reconciler la emite al remontar
@@ -860,7 +962,10 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // programáticamente; no es un binding reactivo.
     "scrollTop": {
         web: "exact", android: "exact", linux: "exact",
-        note: "ADR-0148: restore/set puntual del offset vertical (lógicas); android list → posición+offset por rowHeight; linux: vadjustment del GtkScrolledWindow",
+        windows: "no",
+        note: "ADR-0148: restore/set puntual del offset vertical (lógicas); android list → posición+offset por rowHeight; linux: vadjustment del GtkScrolledWindow; windows: sin wiring en el aplicador WinUI (warnOnce)",
+    
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     // ADR-0150: pin al borde top del scroll-view ancestro (sticky
     // header) — ajuste visual post-layout como `transform`: no entra al
@@ -870,105 +975,142 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // `transform.translateY` ni con el style `top` del mismo nodo.
     "sticky": {
         web: "exact", android: "exact", linux: "no",
-        note: "ADR-0150: web position:sticky+top; android translationY por tick de scroll en ElurScrollView con clamp al padre (containing block); linux: pendiente",
+        windows: "no",
+        note: "ADR-0150: web position:sticky+top; android translationY por tick de scroll en ElurScrollView con clamp al padre (containing block); linux: pendiente; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0178" },
     },
     // ADR-0179: combo del evento `shortcut` ("Mod+S") — el reconciler lo
     // normaliza al payload del attach; nunca viaja como update-props.
     "shortcut": {
         web: "exact", android: "exact", linux: "exact",
-        note: "ADR-0179: forma canónica ctrl+alt+shift+meta+tecla (src/ir/shortcut.ts); solo valor estático",
+        windows: "no",
+        note: "ADR-0179: forma canónica ctrl+alt+shift+meta+tecla (src/ir/shortcut.ts); solo valor estático; windows: sin wiring en el aplicador WinUI (warnOnce)",
+    
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     "maxLines": {
         web: "exact", android: "approx", linux: "exact",
-        note: "ADR-0201: Linux verificado en host GTK (límite de líneas en medida y pintado); Android pendiente on-device",
+        windows: "no",
+        note: "ADR-0201: Linux verificado en host GTK (límite de líneas en medida y pintado); Android pendiente on-device; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0201" },
     },
     "textOverflow": {
         web: "exact", android: "approx", linux: "approx",
-        note: "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente",
+        windows: "no",
+        note: "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0201" },
     },
     "selectable": {
         web: "exact", android: "approx", linux: "approx",
-        note: "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente",
+        windows: "no",
+        note: "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0201" },
     },
     "multiline": {
         web: "exact", android: "approx", linux: "no",
-        note: "ADR-0201: Android EditText materializa multiline/rows; Linux GtkEntry aún no",
+        windows: "no",
+        note: "ADR-0201: Android EditText materializa multiline/rows; Linux GtkEntry aún no; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0201" },
     },
     "rows": {
         web: "exact", android: "approx", linux: "no",
-        note: "ADR-0201: Android EditText materializa multiline/rows; Linux GtkEntry aún no",
+        windows: "no",
+        note: "ADR-0201: Android EditText materializa multiline/rows; Linux GtkEntry aún no; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0201" },
     },
     "readOnly": {
         web: "exact", android: "approx", linux: "approx",
-        note: "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente",
+        windows: "approx",
+        note: "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: TextBox.IsReadOnly cableado, sin medición",
         divergence: { class: "aproximacion", adr: "ADR-0201" },
     },
     "autoCapitalize": {
         web: "exact", android: "approx", linux: "approx",
-        note: "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente",
+        windows: "no",
+        note: "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0201" },
     },
     "spellcheck": {
         web: "exact", android: "approx", linux: "approx",
-        note: "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente",
+        windows: "no",
+        note: "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0201" },
     },
     "variant": {
         web: "exact", android: "exact", linux: "exact",
-        note: "ADR-0216: <switch variant='switch|checkbox|radio'> en web (<input>), Android (Switch/CheckBox/RadioButton) y Linux (GtkSwitch/GtkCheckButton)",
+        windows: "approx",
+        note: "ADR-0216: <switch variant='switch|checkbox|radio'> en web (<input>), Android (Switch/CheckBox/RadioButton) y Linux (GtkSwitch/GtkCheckButton); windows: switch|checkbox|radio todos materializan ToggleSwitch — píldora para los tres (ADR-0216 solo switch)",
+    
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     "horizontal": {
         web: "exact", android: "exact", linux: "exact",
-        note: "ADR-0216: eje horizontal en scroll-view/list (web flex/overflow-x, Android ElurListView HORIZONTAL + ElurHorizontalScrollView, Linux GtkScrolledWindow + Yoga row)",
+        windows: "approx",
+        note: "ADR-0216: eje horizontal en scroll-view/list (web flex/overflow-x, Android ElurListView HORIZONTAL + ElurHorizontalScrollView, Linux GtkScrolledWindow + Yoga row); windows: scroll-view horizontal sin wiring (sb deshabilitada); list horizontal compone por contenedor",
+    
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     "scrollLeft": {
         web: "exact", android: "exact", linux: "exact",
-        note: "ADR-0216: posición horizontal lógica en scroll-view/list (espejo de scrollTop)",
+        windows: "no",
+        note: "ADR-0216: posición horizontal lógica en scroll-view/list (espejo de scrollTop); windows: sin wiring en el aplicador WinUI (warnOnce)",
+    
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     "paging": {
         web: "exact", android: "exact", linux: "approx",
-        note: "ADR-0216: web scroll-snap-type, Android PagerSnapHelper / page fling, Linux settle al múltiplo de página",
+        windows: "no",
+        note: "ADR-0216: web scroll-snap-type, Android PagerSnapHelper / page fling, Linux settle al múltiplo de página; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0216" },
     },
     "inverted": {
         web: "exact", android: "exact", linux: "exact",
-        note: "ADR-0216: feeds anclados al final (web/Yoga column-reverse|row-reverse, Android reverseLayout+stackFromEnd, Linux ajuste final)",
+        windows: "approx",
+        note: "ADR-0216: feeds anclados al final (web/Yoga column-reverse|row-reverse, Android reverseLayout+stackFromEnd, Linux ajuste final); windows: render invertido correcto (chat msg 9→0); anclaje al final sin verificar",
+    
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     "refreshing": {
         web: "exact", android: "approx", linux: "approx",
-        note: "ADR-0216: indicador de pull-to-refresh activo en web/Android/Linux; calibración visual on-device pendiente",
+        windows: "no",
+        note: "ADR-0216: indicador de pull-to-refresh activo en web/Android/Linux; calibración visual on-device pendiente; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0216" },
     },
     "endReachedThreshold": {
         web: "exact", android: "exact", linux: "exact",
+        windows: "exact",
         note: "ADR-0216: umbral [0..1] evaluado en el reconciliador sobre el payload completo de `scroll`",
     },
     "columns": {
         web: "exact", android: "exact", linux: "exact",
-        note: "ADR-0216: multi-columna en list (web CSS Grid, Android GridLayoutManager, Linux Yoga row+wrap 100/N%)",
+        windows: "no",
+        note: "ADR-0216: multi-columna en list (web CSS Grid, Android GridLayoutManager, Linux Yoga row+wrap 100/N%); windows: sin wiring en el aplicador WinUI (warnOnce)",
+    
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     "fallbackSrc": {
         web: "exact", android: "approx", linux: "exact",
-        note: "ADR-0204: fallback + load/error implementados en web/Linux (probado en host GTK); Android compilado, verificación on-device pendiente",
+        windows: "no",
+        note: "ADR-0204: fallback + load/error implementados en web/Linux (probado en host GTK); Android compilado, verificación on-device pendiente; windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0204" },
     },
     "safeArea": {
         web: "approx", android: "approx", linux: "approx",
-        note: "ADR-0196/0197: el reconciliador aplica padding reactivo desde windowInsets (emitidos en Android; 0 por defecto en desktop/web)",
+        windows: "approx",
+        note: "ADR-0196/0197: el reconciliador aplica padding reactivo desde windowInsets (emitidos en Android; 0 por defecto en desktop/web); windows: el host no emite windowInsets — padding 0 (como desktop)",
         divergence: { class: "aproximacion", adr: "ADR-0196" },
     },
     "keyboardAvoiding": {
         web: "approx", android: "approx", linux: "approx",
-        note: "ADR-0196/0197: el reconciliador aplica paddingBottom reactivo desde windowInsets.imeBottom (emitido en Android)",
+        windows: "approx",
+        note: "ADR-0196/0197: el reconciliador aplica paddingBottom reactivo desde windowInsets.imeBottom (emitido en Android); windows: igual — imeBottom no emitido, 0",
         divergence: { class: "aproximacion", adr: "ADR-0196" },
     },
-    "ref": { web: "exact", android: "exact", linux: "exact" },
+    "ref": { web: "exact", android: "exact", linux: "exact",
+        windows: "approx",
+        note: "windows: measureInWindow devuelve rect Yoga relativo al padre (walk-up a ventana pendiente, M1)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
 };
 
 /**
@@ -977,46 +1119,86 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
  * verdad (web: mapEvent + addEventListener; android y linux: attachEvent).
  */
 export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
-    press: { web: "exact", android: "exact", linux: "exact" },
+    press: { web: "exact", android: "exact", linux: "exact",
+        windows: "exact" },
     // ADR-0179: umbral del SO (Android ViewConfiguration, GTK long-press;
     // web 500 ms / 8 px); un long-press consumido no produce press.
     longPress: {
         web: "exact", android: "exact", linux: "exact",
-        note: "ADR-0179: {x,y}; también en filas template de lista nativa (android)",
+        windows: "no",
+        note: "ADR-0179: {x,y}; también en filas template de lista nativa (android); windows: sin wiring en el aplicador WinUI (warnOnce)",
+    
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     hover: {
         web: "exact", android: "exact", linux: "exact",
-        note: "ADR-0179: solo la entrada; android: OnHoverListener (mouse/lápiz)",
+        windows: "no",
+        note: "ADR-0179: solo la entrada; android: OnHoverListener (mouse/lápiz); windows: sin wiring en el aplicador WinUI (warnOnce)",
+    
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
-    focus: { web: "exact", android: "exact", linux: "exact" },
-    blur: { web: "exact", android: "exact", linux: "exact" },
+    focus: { web: "exact", android: "exact", linux: "exact",
+        windows: "no",
+        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
+    blur: { web: "exact", android: "exact", linux: "exact",
+        windows: "no",
+        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
     contextMenu: {
         web: "exact", android: "exact", linux: "exact",
-        note: "ADR-0159: payload {x,y}; android: context click (botón secundario/lápiz); linux: click secundario",
+        windows: "no",
+        note: "ADR-0159: payload {x,y}; android: context click (botón secundario/lápiz); linux: click secundario; windows: sin wiring en el aplicador WinUI (warnOnce)",
+    
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     // ADR-0179: prop `shortcut` normalizada por el reconciler; ámbito
     // ventana, gana el último adjuntado.
     shortcut: {
         web: "exact", android: "exact", linux: "exact",
-        note: "ADR-0179: {combo}; android: Activity.dispatchKeyEvent (teclado físico); linux: key controller en captura sobre la ventana",
+        windows: "no",
+        note: "ADR-0179: {combo}; android: Activity.dispatchKeyEvent (teclado físico); linux: key controller en captura sobre la ventana; windows: sin wiring en el aplicador WinUI (warnOnce)",
+    
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     pan: {
         web: "exact", android: "exact", linux: "exact",
-        note: "ADR-0179: {phase,x,y,dx,dy}; un pan iniciado no produce press",
+        windows: "no",
+        note: "ADR-0179: {phase,x,y,dx,dy}; un pan iniciado no produce press; windows: sin wiring en el aplicador WinUI (warnOnce)",
+    
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
-    scroll: { web: "exact", android: "exact", linux: "exact" },
-    input: { web: "exact", android: "exact", linux: "exact" },
+    scroll: { web: "exact", android: "exact", linux: "exact",
+        windows: "exact" },
+    input: { web: "exact", android: "exact", linux: "exact",
+        windows: "approx",
+        note: "windows: TextBox.TextChanged cableado, sin medición on-device",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
     composition: {
         web: "exact", android: "exact", linux: "exact",
-        note: "ADR-0109: compositionstart/update/end ↔ transiciones del span SPAN_COMPOSING; linux: GtkIMContext propio en paralelo",
+        windows: "no",
+        note: "ADR-0109: compositionstart/update/end ↔ transiciones del span SPAN_COMPOSING; linux: GtkIMContext propio en paralelo; windows: sin wiring en el aplicador WinUI (warnOnce)",
+    
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
-    change: { web: "exact", android: "exact", linux: "exact" },
-    select: { web: "exact", android: "exact", linux: "exact" },
+    change: { web: "exact", android: "exact", linux: "exact",
+        windows: "exact" },
+    select: { web: "exact", android: "exact", linux: "exact",
+        windows: "no",
+        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
+    },
     // ADR-0179: acción principal de un text-input — Enter físico o la
     // acción del IME; nunca durante composición.
     submit: {
         web: "exact", android: "exact", linux: "exact",
-        note: "ADR-0179: {text}; android: OnEditorActionListener; web: Enter en <input>; linux: GtkEntry::activate",
+        windows: "approx",
+        note: "ADR-0179: {text}; android: OnEditorActionListener; web: Enter en <input>; linux: GtkEntry::activate; windows: Enter en TextBox → submit, sin medición",
+    
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     // ADR-0152: invocación de acción a11y — Android la dispara desde
     // performAccessibilityAction; web despacha el CustomEvent
@@ -1024,41 +1206,53 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // dispara desde AT-SPI DoAction → GAction del muxer del widget.
     action: {
         web: "exact", android: "exact", linux: "approx",
-        note: "linux: solo invocable por AT (DoAction) — sin disparo programático equivalente a elur:action (ADR-0190)",
+        windows: "no",
+        note: "linux: solo invocable por AT (DoAction) — sin disparo programático equivalente a elur:action (ADR-0190); windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0190" },
     },
     // ADR-0159 — entrada desktop; ADR-0179 la despacha también Android
     // cuando el SO la entrega (mouse/lápiz/teclado físico).
     pointer: {
         web: "exact", android: "exact", linux: "exact",
-        note: "web: pointerenter/leave/move; android: hover enter/move/exit; linux: GtkEventControllerMotion → {phase,x,y}",
+        windows: "no",
+        note: "web: pointerenter/leave/move; android: hover enter/move/exit; linux: GtkEventControllerMotion → {phase,x,y}; windows: sin wiring en el aplicador WinUI (warnOnce)",
+    
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     key: {
         web: "exact", android: "exact", linux: "exact",
-        note: "{key,ctrl,alt,shift,meta} en vocabulario KeyboardEvent.key; android/linux traducen keycode/keyval (ADR-0179)",
+        windows: "no",
+        note: "{key,ctrl,alt,shift,meta} en vocabulario KeyboardEvent.key; android/linux traducen keycode/keyval (ADR-0179); windows: sin wiring en el aplicador WinUI (warnOnce)",
+    
+        divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     refresh: {
         web: "exact", android: "approx", linux: "approx",
-        note: "ADR-0216: pull-to-refresh (web touch/elur:refresh, Android over-pull en borde superior, Linux GtkScrolledWindow::edge-overshot)",
+        windows: "no",
+        note: "ADR-0216: pull-to-refresh (web touch/elur:refresh, Android over-pull en borde superior, Linux GtkScrolledWindow::edge-overshot); windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0216" },
     },
     endReached: {
         web: "exact", android: "exact", linux: "exact",
+        windows: "exact",
         note: "ADR-0216: disparo único por tamaño de contenido en el reconciliador sobre `scroll` {y,x,vh,vw,ch,cw}",
     },
     load: {
         web: "exact", android: "approx", linux: "exact",
-        note: "ADR-0204: carga de imagen {width,height,fallback?}; web/Linux probados, Android compilado (on-device pendiente)",
+        windows: "no",
+        note: "ADR-0204: carga de imagen {width,height,fallback?}; web/Linux probados, Android compilado (on-device pendiente); windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0204" },
     },
     error: {
         web: "exact", android: "approx", linux: "exact",
-        note: "ADR-0204: fallo definitivo {message,fallback?}; el fallback recuperable no emite error; Android compilado (on-device pendiente)",
+        windows: "approx",
+        note: "ADR-0204: fallo definitivo {message,fallback?}; el fallback recuperable no emite error; Android compilado (on-device pendiente); windows: emitido al fallar UriSource; rutas de fallo de red sin cubrir",
         divergence: { class: "aproximacion", adr: "ADR-0204" },
     },
     pinch: {
         web: "no", android: "no", linux: "no",
-        note: "ADR-0196: vocabulario declarado; sin emisor todavía",
+        windows: "no",
+        note: "ADR-0196: vocabulario declarado; sin emisor todavía; windows: sin wiring en el aplicador WinUI (warnOnce)",
     },
 };
 

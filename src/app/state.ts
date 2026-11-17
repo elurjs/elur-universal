@@ -73,7 +73,7 @@ export const stateModuleDef: NativeModuleDef = {
     capabilities: ["state-persistence"],
     // Binding host: Android (ElurStateModule, savedInstanceState) y
     // Linux (elur_state_module, disco write-through) — ADR-0076/0077.
-    platforms: ["android", "linux"],
+    platforms: ["android", "linux", "windows"],
     commands: {
         save: { input: { snapshot: "StateSnapshot" }, output: {} },
         getRestore: { input: {}, output: { snapshot: "StateSnapshot|null" } },

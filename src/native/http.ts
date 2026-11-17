@@ -31,7 +31,7 @@ export const httpModuleDef: NativeModuleDef = {
     abiVersion: NATIVE_ABI_VERSION,
     version: "1.0.0",
     capabilities: ["http-client"],
-    platforms: ["android", "linux"],
+    platforms: ["android", "linux", "windows"],
     commands: {
         request: {
             input: {

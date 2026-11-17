@@ -18,7 +18,7 @@ export const uiModuleDef: NativeModuleDef = {
     abiVersion: NATIVE_ABI_VERSION,
     version: "1.0.0",
     capabilities: ["ui-host"],
-    platforms: ["android", "linux"],
+    platforms: ["android", "linux", "windows"],
     commands: {
         measureInWindow: {
             input: { id: "number" },

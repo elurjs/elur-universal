@@ -284,8 +284,8 @@ describe("strictProps / strictEvents (R4.6, ADR-0086)", () => {
                         id: "b", type: "button",
                         events: {
                             press: { handler: "h1" },     // exact en todos ✓
-                            pan: { handler: "h2" },        // ADR-0179: portable ✓
-                            longPress: { handler: "h3" },  // ADR-0179: portable ✓
+                            input: { handler: "h2" },      // approx windows → portable ✓
+                            pan: { handler: "h3" },        // no en windows → no portable
                             inventado: { handler: "h4" },  // fuera del vocabulario
                         } as never,
                     },
@@ -298,9 +298,10 @@ describe("strictProps / strictEvents (R4.6, ADR-0086)", () => {
             console.warn = origWarn;
         }
         const attaches = ops.filter((op) => op.op === "attach-event");
-        expect(attaches.map((a) => a.event)).toEqual(["press", "pan", "longPress"]);
+        expect(attaches.map((a) => a.event)).toEqual(["press", "input"]);
+        expect(warns.filter((w) => w.includes("'pan'"))).toHaveLength(1);
         expect(warns.filter((w) => w.includes("'inventado'"))).toHaveLength(1);
-        expect(warns).toHaveLength(1);
+        expect(warns).toHaveLength(2);
     });
 
     it("eventos de platform-view están exentos (vocabulario del módulo)", async () => {
