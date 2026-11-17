@@ -15,6 +15,9 @@
 #include "elur_host_win.h"
 #include "elur_win_applicator.h"
 
+#include <winrt/Windows.Foundation.Collections.h>
+#include <roerrorapi.h>
+#include <restrictederrorinfo.h>
 #include <cstdarg>
 #include <shellapi.h>
 #include <string>
@@ -99,6 +102,27 @@ static Args parseArgs(int argc, wchar_t **argv) {
 
 class ElurApp : public ux::ApplicationT<ElurApp> {
 public:
+  ElurApp() {
+    // Diagnóstico: las excepciones stowed (0xC000027B) solo exponen el
+    // hresult real a través de este evento.
+    UnhandledException(
+        [](winrt::Windows::Foundation::IInspectable const &,
+           ux::UnhandledExceptionEventArgs const &e) {
+          dlog("[elur] unhandled hr=0x%08x %ls\n",
+               (unsigned)e.Exception(), e.Message().c_str());
+          IRestrictedErrorInfo *ri = nullptr;
+          if (SUCCEEDED(GetRestrictedErrorInfo(&ri)) && ri) {
+            BSTR desc = nullptr, res = nullptr;
+            HRESULT cap = S_OK;
+            ri->GetErrorDetails(&desc, &cap, &res, nullptr);
+            dlog("[elur] restricted desc=%ls res=%ls caphr=0x%08x\n",
+                 desc ? desc : L"", res ? res : L"", (unsigned)cap);
+            SysFreeString(desc);
+            SysFreeString(res);
+            ri->Release();
+          }
+        });
+  }
   void OnLaunched(ux::LaunchActivatedEventArgs const &) {
     dlog("[elur] OnLaunched enter\n");
     try {

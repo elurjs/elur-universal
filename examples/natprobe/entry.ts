@@ -21,6 +21,10 @@ const refreshing = signal(false);
 const checkVal = signal(false);
 const radioVal = signal(false);
 const switchVal = signal(false);
+const evtText = signal("evt: —");
+const inputText = signal("input: —");
+const sliderText = signal("slider: —");
+const imgText = signal("img: —");
 
 const log = (m: string) => {
     console.log("[natprobe] " + m);
@@ -105,6 +109,31 @@ const handlers: Record<string, (e?: unknown) => void> = {
         log("refresh x" + refreshCount.value);
         setTimeout(() => { refreshing.value = false; }, 2500);
     },
+    probeEvt: (e) => {
+        const d = (e as { data?: Record<string, unknown> })?.data ?? {};
+        evtText.value = `evt: ${JSON.stringify(d).slice(0, 42)}`;
+        log("evt " + evtText.value);
+    },
+    probeInput: (e) => {
+        const d = (e as { data?: Record<string, unknown> })?.data ?? {};
+        inputText.value = `input: ${JSON.stringify(d).slice(0, 42)}`;
+        log("input " + inputText.value);
+    },
+    probeSlider: (e) => {
+        const d = (e as { data?: Record<string, unknown> })?.data ?? {};
+        sliderText.value = `slider: ${d.value}`;
+        log(sliderText.value);
+    },
+    probeImgLoad: (e) => {
+        const d = (e as { data?: Record<string, unknown> })?.data ?? {};
+        imgText.value = `img: load ${JSON.stringify(d)}`;
+        log(imgText.value);
+    },
+    probeImgErr: (e) => {
+        const d = (e as { data?: Record<string, unknown> })?.data ?? {};
+        imgText.value = `img: error ${JSON.stringify(d)}`;
+        log(imgText.value);
+    },
 };
 
 export const routes = defineRoutes([
@@ -124,6 +153,7 @@ const STAGE: number = 3;
 
 function probeScreenInner() {
     if (STAGE === 0) return ui`<column><text>hola</text></column>`;
+    if (STAGE === 5) return ui`<column><text-input placeholder="escribe…" /></column>`;
     const btnRef = createNodeRef();
     const measure = () => {
         void btnRef.measureInWindow().then((r) => {
@@ -156,6 +186,34 @@ function probeScreenInner() {
                     log("radio → " + radioVal.value);
                 }} />
             </row>
+
+            <text style=${{ color: "#f9fafb" }}>input/slider/image</text>
+            ${STAGE >= 4 ? ui`<text-input placeholder="escribe…" />` : ""}
+            <text style=${{ color: "#a5f3fc" }}>${computed(() => inputText.value)}</text>
+            <text style=${{ color: "#a5f3fc" }}>${computed(() => evtText.value)}</text>
+            <slider min=${0} max=${10} @change=${(e: unknown) => handlers.probeSlider(e)} />
+            <text style=${{ color: "#a5f3fc" }}>${computed(() => sliderText.value)}</text>
+            <row style=${{ gap: 8, height: 52 }}>
+                <image src="file:///C:/elur/generated/probe-ok.png"
+                    style=${{ width: 48, height: 48 }}
+                    @load=${(e: unknown) => handlers.probeImgLoad(e)}
+                    @error=${(e: unknown) => handlers.probeImgErr(e)} />
+                <image src="file:///C:/no-existe.png"
+                    fallbackSrc="file:///C:/elur/generated/probe-ok.png"
+                    style=${{ width: 48, height: 48 }}
+                    @load=${(e: unknown) => handlers.probeImgLoad(e)}
+                    @error=${(e: unknown) => handlers.probeImgErr(e)} />
+                <image src="file:///C:/no-existe-nunca.png"
+                    style=${{ width: 48, height: 48 }}
+                    @load=${(e: unknown) => handlers.probeImgLoad(e)}
+                    @error=${(e: unknown) => handlers.probeImgErr(e)} />
+            </row>
+            <text style=${{ color: "#a5f3fc" }}>${computed(() => imgText.value)}</text>
+            <button disabled=${true}><text>disabled</text></button>
+            <text maxLines=${1} textOverflow="ellipsis"
+                style=${{ color: "#9ca3af" }}>
+                línea larga que debe truncarse con ellipsis en una sola línea de texto visible
+            </text>
 
             <text style=${{ color: "#a5f3fc" }}>${computed(() => scrollText.value)}</text>
             <text style=${{ color: "#a5f3fc" }}>${computed(() => listScrollX.value)}</text>

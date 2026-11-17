@@ -37,18 +37,39 @@ struct WinNode {
   muxc::Button button{nullptr};
   muxc::TextBox input{nullptr};
   muxc::ToggleSwitch sw{nullptr};
+  muxc::CheckBox check{nullptr};          // switch variant="checkbox"
+  muxc::RadioButton radio{nullptr};       // switch variant="radio"
+  muxc::Slider slider{nullptr};
   muxc::ScrollViewer scroll{nullptr};
+  muxc::RefreshContainer refresh{nullptr}; // monta al llegar refresh/refreshing
   muxc::Image image{nullptr};
+  // switch activo real: apunta a sw/check/radio según `variant`
+  // (recrea el control — ToggleSwitch ≠ CheckBox ≠ RadioButton).
+  mux::UIElement swEl{nullptr};
+  std::string variant = "switch";
+  std::string fallbackSrc;
+  // ADR-0204: estado ya materializado — el attach de load/error hace
+  // replay igual que imgLoaded/imgFailed en GTK.
+  bool imgLoaded = false, imgFailed = false;
+  bool imgLoadFallback = false, imgFailFallback = false;
+  int imgW = 0, imgH = 0;
   std::unordered_map<std::string, EventBind> events;
   std::unordered_map<std::string, std::string> visual;
   std::string textValue;
   bool suppressSignal = false;
   bool alignSet = false;
   float fontSizePx = 0;
+  float inputMinH = 0;
   winrt::event_token tokClick{};
   winrt::event_token tokText{};
   winrt::event_token tokToggle{};
   winrt::event_token tokView{};
+  winrt::event_token tokSlider{};
+  winrt::event_token tokCheckOn{}, tokCheckOff{};
+  winrt::event_token tokRadioOn{}, tokRadioOff{};
+  winrt::event_token tokImgOpen{}, tokImgFail{};
+  winrt::event_token tokRefresh{};
+  float panX0 = 0, panY0 = 0;
   float layX = 0, layY = 0, layW = -1, layH = -1;
 };
 
@@ -86,6 +107,9 @@ private:
                    const std::string &handler, bool continuous,
                    const std::string &payload);
   void detachEvent(int id, const std::string &event);
+  void swapVariant(WinNode &n, const std::string &variant);
+  void wireCheckLike(int id, WinNode &n);
+  void ensureRefresh(WinNode &n);
   muxc::Canvas surfaceOf(int parentId); // 0/desconocido → root_
   void applyVisual(WinNode &n);
   void relayout();

@@ -1,6 +1,6 @@
 # ADR-0220 — Target Windows con host nativo WinUI 3
 
-Fecha: 2026-11-16 · Estado: aceptado (columna windows medida 2026-11-17)
+Fecha: 2026-11-16 · Estado: aceptado (columna windows medida 2026-11-17/18)
 
 ## Contexto
 
@@ -50,7 +50,7 @@ nativo, pero no existe host: `elur dev --target windows` no lanza nada y
   SSH + capturas); el host requiere Win10 1809+ / WinAppSDK 1.6+ en la
   máquina destino, documentado para consumidores.
 
-## Medición en vivo (2026-11-17 — VirtualBox Win11, WinAppSDK 1.6)
+## Medición en vivo (2026-11-17/18 — VirtualBox Win11 Insider, WinAppSDK 1.6)
 
 Host compilado con MSVC 14.44 / SDK 10.0.26100 / QuickJS-ng en proceso;
 natprobe (`examples/natprobe`) ejecutado con `--dir` absoluto y captura
@@ -63,29 +63,57 @@ natprobe (`examples/natprobe`) ejecutado con `--dir` absoluto y captura
   métricas — disparados ×1), `checked`, `endReachedThreshold`,
   `measureInWindow` (rect real `x=14 y=43 w=362 h=19`),
   `--shot` BMP 390×595 con contenido nativo.
-- **approx (cableado, sin medir)**: `placeholder`/`value`/`readOnly`
-  (TextBox), `src` (BitmapImage+Uri), `input`/`submit` (TextChanged /
-  Enter), `dir`, `horizontal` (scroll-view sin barra horizontal; list
-  compone), `inverted` (render correcto, anclaje sin verificar),
-  `variant` (los tres valores → ToggleSwitch; checkbox/radio no tienen
-  visual propio), `ref` (rect Yoga relativo al padre — walk-up a ventana
+- **Verificado exact (2026-11-18, segunda medición)**: `variant`
+  (ToggleSwitch/CheckBox/RadioButton nativos reales vía swapVariant),
+  `columns` (grid columns=3 renderizado), `inverted` (chat msg 9→1),
+  `horizontal` (list horizontal paginada), `maxLines` (truncación a 1
+  línea), `textOverflow` (CharacterEllipsis visible), `fallbackSrc` +
+  `error` (ImageFailed → `{message, fallback:true}` emitido y fallback
+  pintado).
+- **approx (cableado, sin medir)**: `min`/`max`/`value` (Slider),
+  `src` (BitmapImage+Uri; path de error verificado, carga OK no),
+  `load` (ImageOpened), `submit` (Enter→submit), `scrollTop`/
+  `scrollLeft` (ScrollViewer.ChangeView), `paging` (páginas renderizan,
+  snap sin verificar), `refresh`/`refreshing` (RefreshContainer monta;
+  pull requiere gesto táctil), `disabled` (IsEnabled/IsHitTestVisible),
+  a11y básica (`label`/`hint`/`live`/`required`/`accessible` →
+  AutomationProperties.*), `focused` (Focus Programmatic)/`focusable`
+  (IsTabStop), `selectable` (IsTextSelectionEnabled),
+  focus/hover/pointer/contextMenu/longPress/pan/key/select events,
+  `dir`, `ref` (rect Yoga relativo al padre — walk-up a ventana
   pendiente M1), `safeArea`/`keyboardAvoiding`/`layoutParams`
-  (recibidas, sin insets/delegados), `error` (solo fallo de Uri).
-- **no**: `refresh` (ScrollViewer sin overshoot/pull — RefreshContainer
-  no montado), `paging`, `refreshing`, `scrollTop`/`scrollLeft`,
-  `columns`, `spans`, `sticky`, canvas (`draw`), `url` (sin WebView),
-  `platform-view`, `shell` material (sin swipe-back), a11y completa
-  (`label`/`role`/`live`/`hint`/`valueNow`… sin AutomationProperties),
-  `focused`/`focusable`, selection/`maxlength`/`enterkey`/`keyboard`,
-  pointer/hover/contextMenu/pan/key/composition/select/action/pinch,
-  `shortcut`, `load`, text-input avanzado (multiline/rows/autoCapitalize/
-  spellcheck/selectable), `animate*`/`stateStyle`, `fallbackSrc`,
-  `href`/`as`, `min`/`max`, `slider`.
+  (recibidas, sin insets/delegados).
+- **TextBox bloqueado por defecto del OS (2026-11-18)**: la familia
+  `text-input` completa (`placeholder`/`value`/`readOnly`/`editable`/
+  `maxlength`/`multiline`/`rows`/`spellcheck`/`keyboard`/`selection`,
+  eventos `input`/`select`/`composition`) está cableada en el aplicador
+  pero NO verificable en la VM: un `muxc::TextBox` pelado crashea
+  ~1–10 s tras el primer render con `0xc000027b` en
+  `Microsoft.UI.Xaml.dll` en CUALQUIER app WinUI 3 unpackaged de esta
+  build Insider (repro mínimo `targets/windows/tbtest`, canario en
+  `OnLaunched`, manifiestos/defines idénticos a un binario que antes
+  sobrevivía). Coincide con microsoft/WindowsAppSDK issue #7321 (falta
+  el registro TSF/proxy para el edit control unpackaged). Apps
+  empaquetadas (Notepad) funcionan — el código se mantiene y queda
+  `approx` pendiente de verificación en un OS sano.
+- **no**: `spans`, `sticky`, canvas (`draw`), `url` (sin WebView),
+  `platform-view`, `shell` material (sin swipe-back), a11y de
+  formulario/rango (`role`/`selected`/`expanded`/`invalid`/`valueMin`/
+  `valueMax`/`valueNow`/`valueText`/`actions`), `action`/`pinch`/
+  `shortcut`, `autoCapitalize`, `enterkey`, `href`/`as`,
+  `animate*`/`stateStyle`, `autocomplete`.
 - **Efectos colaterales conocidos**: el presupuesto de aproximaciones
-  sube 41→82 (fichas ADR-0146 por nivel windows divergente) y el set
+  sube (fichas ADR-0146 por nivel windows divergente) y el set
   VERIFIED de ADR-0196 se reduce al espinazo medido — ambos son la
   deuda declarada del host M1, solo puede bajar cableando el aplicador.
 - **Operación headless**: WinUI exige sesión interactiva (Application::Start
   falla en sesión 0/SYSTEM con STATUS_STOWED_EXCEPTION); las pruebas
-  corren en sesión 1 via scheduled task `/it` + input por
-  `keyboardputscancode` de VirtualBox o SendInput local.
+  corren en sesión 1 via scheduled task `/it`, `--shot` desde consola
+  interactiva, o input por `keyboardputscancode` de VirtualBox.
+  Scheduled tasks `InteractiveToken` en una sesión sin token renovable
+  quedan "En cola" — lanzar por Win+R/launcher directo en ese caso.
+- **Entorno**: la VM corre una build Windows Insider Canary que
+  intentó un upgrade in-place que borró el workspace una vez
+  (instalación limpia): mantener snapshot del toolchain, deshabilitar
+  Windows Update/wisvc y NO restaurar snapshots tomados con servicing
+  pendiente.

@@ -24,16 +24,19 @@ import {
  * - android: ElurRenderer.applyPropsOnView/attachEvent (+ JVM/emulador)
  * - linux: Applicator::applyProp/attachEvent (+ TCK plataforma)
  * - windows: WinApplicator (targets/windows) — medición live en VM
- *   Win11/WinUI3 con natprobe (2026-11-17, ADR-0220): press→Click,
+ *   Win11/WinUI3 con natprobe (2026-11-17/18, ADR-0220): press→Click,
  *   change→Toggled, scroll→ViewChanged con payload completo,
- *   endReached sintetizado por el reconciler, checked round-trip.
+ *   endReached sintetizado por el reconciler, checked round-trip;
+ *   variant→ToggleSwitch/CheckBox/RadioButton reales, columns=3,
+ *   inverted msg 9→1, horizontal paginado.
  * - semántica: reconciler.update-semantics + TCK T4
  * Con la columna windows el perímetro exact-everywhere queda
  * reducido al espinazo medido; el resto vive como approx/no con su
  * nota hasta que el host lo cablee o se mida.
  */
 const VERIFIED_EXACT_PROPS = new Set([
-    "checked", "endReachedThreshold",
+    "checked", "columns", "endReachedThreshold", "horizontal",
+    "inverted", "variant",
 ]);
 
 const VERIFIED_EXACT_EVENTS = new Set([

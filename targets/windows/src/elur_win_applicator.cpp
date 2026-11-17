@@ -11,20 +11,27 @@
 #include "elur_yoga.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <winrt/Microsoft.UI.Input.h>
 #include <winrt/Microsoft.UI.Text.h>
+#include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
+#include <winrt/Microsoft.UI.Xaml.Automation.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.Primitives.h>
 #include <winrt/Microsoft.UI.Xaml.Input.h>
 #include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.System.h>
+#include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.h>
 #include <winrt/base.h>
 
 namespace wf = winrt::Windows::Foundation;
 namespace wu = winrt::Windows::UI;
 namespace wut = winrt::Microsoft::UI::Text;
+namespace mui = winrt::Microsoft::UI::Input;
 namespace muxm = winrt::Microsoft::UI::Xaml::Media;
 namespace muxi = winrt::Microsoft::UI::Xaml::Input;
 using winrt::Microsoft::UI::Xaml::Thickness;
@@ -142,6 +149,212 @@ void WinApplicator::warnOnce(std::unordered_map<std::string, int> &m,
             what.c_str());
 }
 
+namespace {
+
+// VirtualKey → nombre DOM `KeyboardEvent.key` (ADR-0159/0179 — misma
+// tabla que elurDomKeyName en el host GTK: "Return"→"Enter",
+// "Left"→"ArrowLeft"; letras en minúscula, el shift llega en mods).
+std::string domKeyName(winrt::Windows::System::VirtualKey k) {
+  namespace vk = winrt::Windows::System;
+  switch (k) {
+  case vk::VirtualKey::Enter: return "Enter";
+  case vk::VirtualKey::Tab: return "Tab";
+  case vk::VirtualKey::Back: return "Backspace";
+  case vk::VirtualKey::Delete: return "Delete";
+  case vk::VirtualKey::Left: return "ArrowLeft";
+  case vk::VirtualKey::Right: return "ArrowRight";
+  case vk::VirtualKey::Up: return "ArrowUp";
+  case vk::VirtualKey::Down: return "ArrowDown";
+  case vk::VirtualKey::Home: return "Home";
+  case vk::VirtualKey::End: return "End";
+  case vk::VirtualKey::PageUp: return "PageUp";
+  case vk::VirtualKey::PageDown: return "PageDown";
+  case vk::VirtualKey::Escape: return "Escape";
+  case vk::VirtualKey::Space: return " ";
+  case vk::VirtualKey::Shift:
+  case vk::VirtualKey::LeftShift:
+  case vk::VirtualKey::RightShift: return "Shift";
+  case vk::VirtualKey::Control:
+  case vk::VirtualKey::LeftControl:
+  case vk::VirtualKey::RightControl: return "Control";
+  case vk::VirtualKey::Menu:
+  case vk::VirtualKey::LeftMenu:
+  case vk::VirtualKey::RightMenu: return "Alt";
+  case vk::VirtualKey::LeftWindows:
+  case vk::VirtualKey::RightWindows: return "Meta";
+  default: break;
+  }
+  int i = (int)k;
+  if (i >= 'A' && i <= 'Z')
+    return std::string(1, (char)tolower(i));
+  if (i >= '0' && i <= '9')
+    return std::string(1, (char)i);
+  return "";
+}
+
+bool modDown(winrt::Windows::System::VirtualKey a,
+             winrt::Windows::System::VirtualKey b,
+             winrt::Windows::System::VirtualKey c) {
+  namespace wuc = winrt::Windows::UI::Core;
+  auto cw = wuc::CoreWindow::GetForCurrentThread();
+  if (!cw)
+    return false;
+  auto down = [&](winrt::Windows::System::VirtualKey k) {
+    return (cw.GetKeyState(k) & wuc::CoreVirtualKeyStates::Down) !=
+           wuc::CoreVirtualKeyStates::None;
+  };
+  return down(a) || down(b) || down(c);
+}
+
+} // namespace
+
+// `variant` del switch (ADR-0216): ToggleSwitch ≠ CheckBox ≠
+// RadioButton — hay que recrear el control, copiar estado y
+// reinsertarlo en el índice que ocupaba el anterior.
+void WinApplicator::swapVariant(WinNode &n, const std::string &v) {
+  std::string want = v.empty() ? "switch" : v;
+  if (want == n.variant && n.swEl)
+    return;
+  bool on = false;
+  if (n.sw)
+    on = n.sw.IsOn();
+  else if (n.check)
+    on = n.check.IsChecked() && n.check.IsChecked().Value();
+  else if (n.radio)
+    on = n.radio.IsChecked() && n.radio.IsChecked().Value();
+  mux::UIElement fresh{nullptr};
+  if (want == "checkbox") {
+    if (!n.check)
+      n.check = muxc::CheckBox();
+    fresh = n.check;
+  } else if (want == "radio") {
+    if (!n.radio)
+      n.radio = muxc::RadioButton();
+    fresh = n.radio;
+  } else if (want == "switch") {
+    if (!n.sw) {
+      n.sw = muxc::ToggleSwitch();
+      n.sw.OnContent(nullptr);
+      n.sw.OffContent(nullptr);
+    }
+    fresh = n.sw;
+  } else {
+    warnOnce(unknownProps_, "prop", "variant=" + v + "@switch");
+    return;
+  }
+  if (fresh == n.el)
+    return;
+  auto old = n.el;
+  if (old) {
+    mux::DependencyObject parent{nullptr};
+    if (auto fe = old.try_as<mux::FrameworkElement>())
+      parent = fe.Parent();
+    if (auto panel = parent ? parent.try_as<muxc::Panel>() : nullptr) {
+      auto children = panel.Children();
+      uint32_t idx = 0;
+      if (children.IndexOf(old, idx)) {
+        children.RemoveAt(idx);
+        children.InsertAt(idx, fresh);
+      }
+    }
+    if (auto fe = old.try_as<mux::FrameworkElement>()) {
+      if (auto nf = fresh.try_as<mux::FrameworkElement>()) {
+        nf.Width(fe.Width());
+        nf.Height(fe.Height());
+      }
+    }
+    muxc::Canvas::SetLeft(fresh, muxc::Canvas::GetLeft(old));
+    muxc::Canvas::SetTop(fresh, muxc::Canvas::GetTop(old));
+  }
+  n.el = fresh;
+  n.swEl = fresh;
+  n.variant = want;
+  // Reaplicar estado y label conocidos.
+  n.suppressSignal = true;
+  if (n.sw)
+    n.sw.IsOn(on);
+  else if (n.check && n.check == fresh)
+    n.check.IsChecked(
+        winrt::box_value(on).as<wf::IReference<bool>>());
+  else if (n.radio && n.radio == fresh)
+    n.radio.IsChecked(
+        winrt::box_value(on).as<wf::IReference<bool>>());
+  n.suppressSignal = false;
+  if (!n.textValue.empty() && n.check && n.check == fresh)
+    n.check.Content(winrt::box_value(hs(n.textValue)));
+  if (!n.textValue.empty() && n.radio && n.radio == fresh)
+    n.radio.Content(winrt::box_value(hs(n.textValue)));
+  wireCheckLike(n.id, n);
+  yoga::nodeSetText(n.id); // la medida cambia con el control nuevo
+}
+
+// Cablea change/input sobre el control switch-like activo
+// (Toggled en ToggleSwitch; Checked/Unchecked en CheckBox/RadioButton).
+void WinApplicator::wireCheckLike(int id, WinNode &n) {
+  auto emitChecked = [this, id]() {
+    auto i = nodes_.find(id);
+    if (i == nodes_.end() || i->second.suppressSignal)
+      return;
+    WinNode &nn = i->second;
+    const char *ev = nn.events.count("change") ? "change" : "input";
+    auto eb = nn.events.find(ev);
+    if (eb == nn.events.end())
+      return;
+    bool on = nn.sw         ? nn.sw.IsOn()
+              : nn.check    ? (nn.check.IsChecked() &&
+                               nn.check.IsChecked().Value())
+              : nn.radio    ? (nn.radio.IsChecked() &&
+                               nn.radio.IsChecked().Value())
+                            : false;
+    emitEvent(nn, ev, "user",
+              std::string("{\"value\":") + (on ? "true" : "false") + "}",
+              eb->second);
+  };
+  if (n.sw && !n.tokToggle.value)
+    n.tokToggle = n.sw.Toggled(
+        [emitChecked](auto const &, auto const &) { emitChecked(); });
+  if (n.check) {
+    if (!n.tokCheckOn.value)
+      n.tokCheckOn = n.check.Checked(
+          [emitChecked](auto const &, auto const &) { emitChecked(); });
+    if (!n.tokCheckOff.value)
+      n.tokCheckOff = n.check.Unchecked(
+          [emitChecked](auto const &, auto const &) { emitChecked(); });
+  }
+  if (n.radio) {
+    if (!n.tokRadioOn.value)
+      n.tokRadioOn = n.radio.Checked(
+          [emitChecked](auto const &, auto const &) { emitChecked(); });
+    if (!n.tokRadioOff.value)
+      n.tokRadioOff = n.radio.Unchecked(
+          [emitChecked](auto const &, auto const &) { emitChecked(); });
+  }
+}
+
+// pull-to-refresh (ADR-0216): RefreshContainer envuelve al
+// ScrollViewer — se crea al primer attach `refresh` / prop
+// `refreshing` para no alterar scrolls sin el gesto.
+void WinApplicator::ensureRefresh(WinNode &n) {
+  if (n.refresh || !n.scroll || !n.border)
+    return;
+  warnOnce(unknownProps_, "prop", "refresh-skip-bisect@scroll-view");
+  return;
+  auto rc = muxc::RefreshContainer();
+  n.border.Child(rc);
+  rc.Content(n.scroll);
+  n.refresh = rc;
+  int id = n.id;
+  n.tokRefresh = rc.RefreshRequested(
+      [this, id](auto const &, auto const &) {
+        auto i = nodes_.find(id);
+        if (i == nodes_.end() || i->second.suppressSignal)
+          return;
+        auto eb = i->second.events.find("refresh");
+        if (eb != i->second.events.end())
+          emitEvent(i->second, "refresh", "user", "{}", eb->second);
+      });
+}
+
 // ── Fábrica por tipo IR ────────────────────────────────────────────
 
 void WinApplicator::createNode(int id, const std::string &type) {
@@ -170,7 +383,11 @@ void WinApplicator::createNode(int id, const std::string &type) {
     n.sw = muxc::ToggleSwitch();
     n.sw.OnContent(nullptr);
     n.sw.OffContent(nullptr);
+    n.swEl = n.sw;
     n.el = n.sw;
+  } else if (type == "slider") {
+    n.slider = muxc::Slider();
+    n.el = n.slider;
   } else if (type == "scroll-view" || type == "scroll") {
     n.inner = muxc::Canvas();
     n.scroll = muxc::ScrollViewer();
@@ -183,6 +400,56 @@ void WinApplicator::createNode(int id, const std::string &type) {
   } else if (type == "image") {
     n.image = muxc::Image();
     n.image.Stretch(muxm::Stretch::UniformToFill);
+    // ADR-0204: resultados materializados en flags; el attach-event de
+    // load/error hace replay (el attach llega tras la carga).
+    n.tokImgOpen = n.image.ImageOpened(
+        [this, id](auto const &, auto const &) {
+          auto i = nodes_.find(id);
+          if (i == nodes_.end())
+            return;
+          WinNode &nn = i->second;
+          nn.imgLoaded = true;
+          nn.imgFailed = false;
+          nn.imgW = (int)nn.image.ActualWidth();
+          nn.imgH = (int)nn.image.ActualHeight();
+          auto eb = nn.events.find("load");
+          if (eb != nn.events.end()) {
+            char buf[96];
+            snprintf(buf, sizeof(buf), "{\"width\":%d,\"height\":%d%s}",
+                     nn.imgW, nn.imgH,
+                     nn.imgLoadFallback ? ",\"fallback\":true" : "");
+            emitEvent(nn, "load", "program", buf, eb->second);
+          }
+        });
+    n.tokImgFail = n.image.ImageFailed(
+        [this, id](auto const &, auto const &) {
+          auto i = nodes_.find(id);
+          if (i == nodes_.end())
+            return;
+          WinNode &nn = i->second;
+          if (!nn.fallbackSrc.empty() && !nn.imgFailFallback) {
+            // fallbackSrc (ADR-0204): primer fallo → reintenta con el
+            // respaldo y marca la procedencia para el payload.
+            nn.imgFailFallback = true;
+            nn.imgLoadFallback = true;
+            try {
+              muxm::Imaging::BitmapImage fb;
+              fb.UriSource(wf::Uri(hs(nn.fallbackSrc)));
+              nn.image.Source(fb);
+            } catch (...) {
+            }
+            return;
+          }
+          nn.imgFailed = true;
+          auto eb = nn.events.find("error");
+          if (eb != nn.events.end()) {
+            std::string d = "{\"message\":\"image load failed\"";
+            if (nn.imgFailFallback)
+              d += ",\"fallback\":true";
+            d += "}";
+            emitEvent(nn, "error", "program", d, eb->second);
+          }
+        });
     withBorder(n.image);
   } else {
     // box/column/row/stack/view/<desconocido> — contenedor con inner.
@@ -219,6 +486,28 @@ void WinApplicator::deleteNode(int id) {
     n.sw.Toggled(n.tokToggle);
   if (n.scroll && n.tokView.value)
     n.scroll.ViewChanged(n.tokView);
+  if (n.slider && n.tokSlider.value)
+    n.slider.ValueChanged(n.tokSlider);
+  if (n.check) {
+    if (n.tokCheckOn.value)
+      n.check.Checked(n.tokCheckOn);
+    if (n.tokCheckOff.value)
+      n.check.Unchecked(n.tokCheckOff);
+  }
+  if (n.radio) {
+    if (n.tokRadioOn.value)
+      n.radio.Checked(n.tokRadioOn);
+    if (n.tokRadioOff.value)
+      n.radio.Unchecked(n.tokRadioOff);
+  }
+  if (n.image) {
+    if (n.tokImgOpen.value)
+      n.image.ImageOpened(n.tokImgOpen);
+    if (n.tokImgFail.value)
+      n.image.ImageFailed(n.tokImgFail);
+  }
+  if (n.refresh && n.tokRefresh.value)
+    n.refresh.RefreshRequested(n.tokRefresh);
   detachVisual(n.el);
   nodes_.erase(it);
   yoga::nodeDelete(id);
@@ -240,6 +529,10 @@ void WinApplicator::updateText(WinNode &n, const std::string &val) {
     n.suppressSignal = true;
     n.sw.IsOn(val == "true" || val == "1");
     n.suppressSignal = false;
+  } else if (n.check) {
+    n.check.Content(winrt::box_value(hs(val)));
+  } else if (n.radio) {
+    n.radio.Content(winrt::box_value(hs(val)));
   } else
     warnOnce(unknownOps_, "update-text", n.type);
   yoga::nodeSetText(n.id);
@@ -285,8 +578,226 @@ void WinApplicator::updateProp(WinNode &n, const std::string &key,
     n.suppressSignal = false;
     return;
   }
+  if (key == "checked" && (n.check || n.radio)) {
+    n.suppressSignal = true;
+    auto b = winrt::box_value(JS_ToBool(ctx, val))
+                 .as<wf::IReference<bool>>();
+    if (n.check)
+      n.check.IsChecked(b);
+    else
+      n.radio.IsChecked(b);
+    n.suppressSignal = false;
+    return;
+  }
+  if (key == "variant" && n.type == "switch") {
+    swapVariant(n, jsStr(ctx, val));
+    return;
+  }
+  if (key == "value" && n.slider) {
+    n.suppressSignal = true;
+    double v = 0;
+    JS_ToFloat64(ctx, &v, val);
+    n.slider.Value(v);
+    n.suppressSignal = false;
+    return;
+  }
+  if (key == "min" && n.slider) {
+    double v = 0;
+    JS_ToFloat64(ctx, &v, val);
+    n.slider.Minimum(v);
+    return;
+  }
+  if (key == "max" && n.slider) {
+    double v = 0;
+    JS_ToFloat64(ctx, &v, val);
+    n.slider.Maximum(v);
+    return;
+  }
+  if (key == "fallbackSrc" && n.image) {
+    n.fallbackSrc = jsStr(ctx, val);
+    return;
+  }
+  // ─ Estado / foco / a11y genérico (AutomationProperties) ──
+  if (key == "disabled") {
+    if (n.el) {
+      bool b = JS_ToBool(ctx, val);
+      n.el.IsHitTestVisible(!b);
+      if (auto c = n.el.try_as<muxc::Control>())
+        c.IsEnabled(!b);
+    }
+    return;
+  }
+  if (key == "focused") {
+    if (n.el && JS_ToBool(ctx, val))
+      n.el.Focus(mux::FocusState::Programmatic);
+    return;
+  }
+  if (key == "focusable") {
+    if (n.el)
+      if (auto c = n.el.try_as<muxc::Control>())
+        c.IsTabStop(JS_ToBool(ctx, val));
+    return;
+  }
+  if (key == "label") {
+    if (n.el)
+      mux::Automation::AutomationProperties::SetName(n.el,
+                                                   hs(jsStr(ctx, val)));
+    return;
+  }
+  if (key == "hint") {
+    if (n.el)
+      mux::Automation::AutomationProperties::SetHelpText(
+          n.el, hs(jsStr(ctx, val)));
+    return;
+  }
+  if (key == "live") {
+    if (n.el) {
+      std::string v = jsStr(ctx, val);
+      namespace peers = mux::Automation::Peers;
+      mux::Automation::AutomationProperties::SetLiveSetting(
+          n.el, v == "assertive"
+                    ? peers::AutomationLiveSetting::Assertive
+                    : peers::AutomationLiveSetting::Polite);
+    }
+    return;
+  }
+  if (key == "required") {
+    if (n.el)
+      mux::Automation::AutomationProperties::SetIsRequiredForForm(
+          n.el, JS_ToBool(ctx, val));
+    return;
+  }
+  if (key == "accessible") {
+    if (n.el)
+      mux::Automation::AutomationProperties::SetAccessibilityView(
+          n.el,
+          JS_ToBool(ctx, val)
+              ? mux::Automation::Peers::AccessibilityView::Control
+              : mux::Automation::Peers::AccessibilityView::Raw);
+    return;
+  }
+  // ─ TextBlock ──
+  if (key == "selectable" && n.textBlock) {
+    n.textBlock.IsTextSelectionEnabled(JS_ToBool(ctx, val));
+    return;
+  }
+  if (key == "maxLines" && n.textBlock) {
+    double v = 0;
+    JS_ToFloat64(ctx, &v, val);
+    n.textBlock.MaxLines((int)v);
+    return;
+  }
+  if (key == "textOverflow" && n.textBlock) {
+    std::string v = jsStr(ctx, val);
+    n.textBlock.TextTrimming(
+        v == "ellipsis" ? mux::TextTrimming::CharacterEllipsis
+        : v == "clip"   ? mux::TextTrimming::Clip
+                        : mux::TextTrimming::None);
+    return;
+  }
+  // ─ TextBox ──
+  if (key == "maxlength" && n.input) {
+    double v = 0;
+    JS_ToFloat64(ctx, &v, val);
+    n.input.MaxLength((int)v);
+    return;
+  }
+  if (key == "spellcheck" && n.input) {
+    n.input.IsSpellCheckEnabled(JS_ToBool(ctx, val));
+    return;
+  }
+  if (key == "multiline" && n.input) {
+    bool b = JS_ToBool(ctx, val);
+    n.input.AcceptsReturn(b);
+    if (b)
+      n.input.TextWrapping(mux::TextWrapping::Wrap);
+    return;
+  }
+  if (key == "rows" && n.input) {
+    double v = 0;
+    JS_ToFloat64(ctx, &v, val);
+    if (v > 0) {
+      // Aprox: TextBox no expone filas — MinHeight por línea
+      // (fontSize*1.4 + chrome).
+      double fs = n.fontSizePx > 0 ? n.fontSizePx : 14;
+      n.inputMinH = (float)(v * fs * 1.4 + 16);
+      n.input.MinHeight(n.inputMinH);
+    }
+    return;
+  }
+  if (key == "keyboard" && n.input) {
+    std::string v = jsStr(ctx, val);
+    muxi::InputScopeNameValue kv = muxi::InputScopeNameValue::Default;
+    if (v == "number" || v == "decimal")
+      kv = muxi::InputScopeNameValue::Number;
+    else if (v == "phone" || v == "tel")
+      kv = muxi::InputScopeNameValue::TelephoneNumber;
+    else if (v == "email")
+      kv = muxi::InputScopeNameValue::EmailSmtpAddress;
+    else if (v == "url")
+      kv = muxi::InputScopeNameValue::Url;
+    else if (v == "search")
+      kv = muxi::InputScopeNameValue::Search;
+    else if (v == "password")
+      kv = muxi::InputScopeNameValue::Password;
+    muxi::InputScope scope;
+    scope.Names().Append(muxi::InputScopeName(kv));
+    n.input.InputScope(scope);
+    return;
+  }
+  if (key == "selection" && n.input) {
+    // {start,end} objeto o número (caret colapsado).
+    int s = 0, e = 0;
+    if (JS_IsObject(val)) {
+      s = jsInt(ctx, val, "start");
+      e = jsInt(ctx, val, "end", s);
+    } else {
+      double v = 0;
+      JS_ToFloat64(ctx, &v, val);
+      s = e = (int)v;
+    }
+    n.input.SelectionStart(s);
+    n.input.SelectionLength(std::max(0, e - s));
+    return;
+  }
+  // ─ ScrollViewer ──
+  if (key == "scrollTop" && n.scroll) {
+    double v = 0;
+    JS_ToFloat64(ctx, &v, val);
+    n.suppressSignal = true;
+    n.scroll.ChangeView(nullptr, v, nullptr, true);
+    n.suppressSignal = false;
+    return;
+  }
+  if (key == "scrollLeft" && n.scroll) {
+    double v = 0;
+    JS_ToFloat64(ctx, &v, val);
+    n.suppressSignal = true;
+    n.scroll.ChangeView(v, nullptr, nullptr, true);
+    n.suppressSignal = false;
+    return;
+  }
+  if (key == "horizontal" && n.scroll) {
+    bool b = JS_ToBool(ctx, val);
+    n.scroll.HorizontalScrollBarVisibility(
+        b ? muxc::ScrollBarVisibility::Auto
+          : muxc::ScrollBarVisibility::Disabled);
+    return;
+  }
+  if ((key == "refreshing" || key == "refresh") && n.scroll) {
+    ensureRefresh(n);
+    if (key == "refreshing" && JS_ToBool(ctx, val))
+      n.refresh.RequestRefresh();
+    return;
+  }
   if (key == "dir") {
-    yoga::nodeSetDir(n.id, jsStr(ctx, val) == "rtl");
+    std::string dv = jsStr(ctx, val);
+    yoga::nodeSetDir(n.id, dv == "rtl");
+    if (n.el)
+      if (auto fe = n.el.try_as<mux::FrameworkElement>())
+        fe.FlowDirection(dv == "rtl"
+                             ? mux::FlowDirection::RightToLeft
+                             : mux::FlowDirection::LeftToRight);
     return;
   }
   if (key == "visible") {
@@ -442,15 +953,27 @@ void WinApplicator::measureLeaf(int id, float w, int wMode, float h,
   auto availH = (hMode == YGMeasureModeUndefined || h <= 0)
                     ? std::numeric_limits<float>::infinity()
                     : h;
+  if (n.input) {
+    // Measure() sobre un TextBox/RichEditBox detached corrompe el
+    // estado de WinUIEdit (crash 0x80004005 stowed en el siguiente
+    // pase de render — medido en repro mínimo). Se usa el intrínseco
+    // del default style: alto 32 por línea, ancho mínimo 120.
+    ow = wMode == YGMeasureModeUndefined ? 120 : w;
+    float ih = n.inputMinH > 32 ? n.inputMinH : 32;
+    oh = hMode == YGMeasureModeUndefined ? ih : h;
+    return;
+  }
   mux::UIElement probe{nullptr};
   if (n.textBlock)
     probe = n.textBlock;
   else if (n.button)
     probe = n.button;
-  else if (n.input)
-    probe = n.input;
-  else if (n.sw)
-    probe = n.sw;
+  else if (n.swEl)
+    probe = n.swEl;
+  else if (n.slider)
+    probe = n.slider;
+  else if (n.image)
+    probe = n.image;
   if (!probe) {
     ow = wMode == YGMeasureModeUndefined ? 0 : w;
     oh = hMode == YGMeasureModeUndefined ? 0 : h;
@@ -465,10 +988,16 @@ void WinApplicator::measureLeaf(int id, float w, int wMode, float h,
   if (d.Width <= 0 || d.Height <= 0) {
     if (n.sw)
       d = Size{60, 24};
+    else if (n.check || n.radio)
+      d = Size{20, 20};
     else if (n.input)
       d = Size{120, 32};
     else if (n.button)
       d = Size{88, 32};
+    else if (n.slider)
+      d = Size{120, 32};
+    else if (n.image)
+      d = Size{64, 64};
   }
   ow = wMode == YGMeasureModeExactly ? w : std::min(d.Width, availW);
   oh = hMode == YGMeasureModeExactly ? h : std::min(d.Height, availH);
@@ -529,21 +1058,28 @@ void WinApplicator::attachEvent(int id, const std::string &event,
                               modules::jsonQuote(t) + "}",
                           eb->second);
             });
-    } else if (n.sw) {
-      if (!n.tokToggle.value)
-        n.tokToggle = n.sw.Toggled([this, id](auto const &, auto const &) {
-          auto i = nodes_.find(id);
-          if (i == nodes_.end() || i->second.suppressSignal)
-            return;
-          WinNode &nn = i->second;
-          const char *ev = nn.events.count("change") ? "change" : "input";
-          auto eb = nn.events.find(ev);
-          if (eb != nn.events.end())
-            emitEvent(nn, ev, "user",
-                      std::string("{\"value\":") +
-                          (nn.sw.IsOn() ? "true" : "false") + "}",
-                      eb->second);
-        });
+    } else if (n.swEl) {
+      wireCheckLike(id, n);
+    } else if (n.slider) {
+      if (!n.tokSlider.value)
+        n.tokSlider = n.slider.ValueChanged(
+            [this, id](auto const &,
+                       muxc::Primitives::RangeBaseValueChangedEventArgs
+                           const &e) {
+              auto i = nodes_.find(id);
+              if (i == nodes_.end() || i->second.suppressSignal)
+                return;
+              WinNode &nn = i->second;
+              const char *ev = nn.events.count("change") ? "change"
+                                                          : "input";
+              auto eb = nn.events.find(ev);
+              if (eb != nn.events.end()) {
+                char buf[48];
+                snprintf(buf, sizeof(buf), "{\"value\":%.4g}",
+                         e.NewValue());
+                emitEvent(nn, ev, "user", buf, eb->second);
+              }
+            });
     } else
       warnOnce(unknownProps_, "event-pendiente",
                event + "@" + n.type);
@@ -594,6 +1130,247 @@ void WinApplicator::attachEvent(int id, const std::string &event,
             emitMetrics(i->second);
           });
     emitMetrics(n); // métricas iniciales — igual que en el attach GTK
+    return;
+  }
+  if (event == "focus" || event == "blur") {
+    auto fire = [this, id](const char *ev) {
+      auto i = nodes_.find(id);
+      if (i == nodes_.end())
+        return;
+      auto eb = i->second.events.find(ev);
+      if (eb != i->second.events.end())
+        emitEvent(i->second, ev, "user", "{}", eb->second);
+    };
+    if (event == "focus")
+      n.el.GotFocus([fire](auto const &, auto const &) { fire("focus"); });
+    else
+      n.el.LostFocus([fire](auto const &, auto const &) { fire("blur"); });
+    return;
+  }
+  if (event == "key" && n.el) {
+    n.el.KeyDown(
+        [this, id](auto const &, muxi::KeyRoutedEventArgs const &e) {
+          auto i = nodes_.find(id);
+          if (i == nodes_.end())
+            return;
+          auto eb = i->second.events.find("key");
+          if (eb == i->second.events.end())
+            return;
+          std::string name = domKeyName(e.Key());
+          if (name.empty())
+            return;
+          namespace vk = winrt::Windows::System;
+          std::string d = "{\"key\":\"" + name + "\"";
+          if (modDown(vk::VirtualKey::Control, vk::VirtualKey::LeftControl,
+                      vk::VirtualKey::RightControl))
+            d += ",\"ctrl\":true";
+          if (modDown(vk::VirtualKey::Menu, vk::VirtualKey::LeftMenu,
+                      vk::VirtualKey::RightMenu))
+            d += ",\"alt\":true";
+          if (modDown(vk::VirtualKey::Shift, vk::VirtualKey::LeftShift,
+                      vk::VirtualKey::RightShift))
+            d += ",\"shift\":true";
+          if (modDown(vk::VirtualKey::LeftWindows,
+                      vk::VirtualKey::RightWindows,
+                      vk::VirtualKey::LeftWindows))
+            d += ",\"meta\":true";
+          emitEvent(i->second, "key", "user", d + "}", eb->second);
+        });
+    return;
+  }
+  if (event == "hover" && n.el) {
+    // GTK: hover = solo la fase enter.
+    n.el.PointerEntered(
+        [this, id](auto const &, muxi::PointerRoutedEventArgs const &) {
+          auto i = nodes_.find(id);
+          if (i == nodes_.end())
+            return;
+          auto eb = i->second.events.find("hover");
+          if (eb != i->second.events.end())
+            emitEvent(i->second, "hover", "user", "{}", eb->second);
+        });
+    return;
+  }
+  if (event == "pointer" && n.el) {
+    auto firePt = [this, id](const char *phase, auto const &e) {
+      auto i = nodes_.find(id);
+      if (i == nodes_.end())
+        return;
+      auto eb = i->second.events.find("pointer");
+      if (eb == i->second.events.end())
+        return;
+      auto pt = e.GetCurrentPoint(i->second.el).Position();
+      char buf[128];
+      snprintf(buf, sizeof(buf), "{\"phase\":\"%s\",\"x\":%.1f,\"y\":%.1f}",
+               phase, pt.X, pt.Y);
+      emitEvent(i->second, "pointer", "user", buf, eb->second);
+    };
+    n.el.PointerEntered(
+        [firePt](auto const &,
+                 muxi::PointerRoutedEventArgs const &e) { firePt("enter", e); });
+    n.el.PointerMoved(
+        [firePt](auto const &,
+                 muxi::PointerRoutedEventArgs const &e) { firePt("move", e); });
+    n.el.PointerExited(
+        [firePt](auto const &,
+                 muxi::PointerRoutedEventArgs const &e) { firePt("leave", e); });
+    n.el.PointerPressed(
+        [firePt](auto const &,
+                 muxi::PointerRoutedEventArgs const &e) { firePt("down", e); });
+    n.el.PointerReleased(
+        [firePt](auto const &,
+                 muxi::PointerRoutedEventArgs const &e) { firePt("up", e); });
+    return;
+  }
+  if (event == "contextMenu" && n.el) {
+    n.el.RightTapped(
+        [this, id](auto const &,
+                   muxi::RightTappedRoutedEventArgs const &e) {
+          auto i = nodes_.find(id);
+          if (i == nodes_.end())
+            return;
+          auto eb = i->second.events.find("contextMenu");
+          if (eb == i->second.events.end())
+            return;
+          auto pt = e.GetPosition(i->second.el);
+          char buf[64];
+          snprintf(buf, sizeof(buf), "{\"x\":%.1f,\"y\":%.1f}", pt.X, pt.Y);
+          emitEvent(i->second, "contextMenu", "user", buf, eb->second);
+        });
+    return;
+  }
+  if (event == "longPress" && n.el) {
+    n.el.Holding(
+        [this, id](auto const &, muxi::HoldingRoutedEventArgs const &e) {
+          auto i = nodes_.find(id);
+          if (i == nodes_.end() ||
+              e.HoldingState() != mui::HoldingState::Started)
+            return;
+          auto eb = i->second.events.find("longPress");
+          if (eb == i->second.events.end())
+            return;
+          auto pt = e.GetPosition(i->second.el);
+          char buf[64];
+          snprintf(buf, sizeof(buf), "{\"x\":%.1f,\"y\":%.1f}", pt.X, pt.Y);
+          emitEvent(i->second, "longPress", "user", buf, eb->second);
+        });
+    return;
+  }
+  if (event == "pan" && n.el) {
+    n.el.ManipulationMode(
+        muxi::ManipulationModes::TranslateX |
+        muxi::ManipulationModes::TranslateY);
+    n.el.ManipulationStarted(
+        [this, id](auto const &,
+                   muxi::ManipulationStartedRoutedEventArgs const &) {
+          auto i = nodes_.find(id);
+          if (i != nodes_.end()) {
+            i->second.panX0 = 0;
+            i->second.panY0 = 0;
+          }
+        });
+    n.el.ManipulationDelta(
+        [this, id](auto const &,
+                   muxi::ManipulationDeltaRoutedEventArgs const &e) {
+          auto i = nodes_.find(id);
+          if (i == nodes_.end())
+            return;
+          WinNode &nn = i->second;
+          auto eb = nn.events.find("pan");
+          if (eb == nn.events.end())
+            return;
+          auto cum = e.Cumulative().Translation;
+          auto t = e.Delta().Translation;
+          nn.panX0 += (float)t.X;
+          nn.panY0 += (float)t.Y;
+          char buf[160];
+          snprintf(buf, sizeof(buf),
+                   "{\"phase\":\"update\",\"x\":%.1f,\"y\":%.1f,"
+                   "\"dx\":%.1f,\"dy\":%.1f}",
+                   nn.panX0, nn.panY0, cum.X, cum.Y);
+          emitEvent(nn, "pan", "user", buf, eb->second);
+        });
+    n.el.ManipulationCompleted(
+        [this, id](auto const &,
+                   muxi::ManipulationCompletedRoutedEventArgs const &e) {
+          auto i = nodes_.find(id);
+          if (i == nodes_.end())
+            return;
+          WinNode &nn = i->second;
+          auto eb = nn.events.find("pan");
+          if (eb == nn.events.end())
+            return;
+          auto cum = e.Cumulative().Translation;
+          char buf[160];
+          snprintf(buf, sizeof(buf),
+                   "{\"phase\":\"end\",\"x\":%.1f,\"y\":%.1f,"
+                   "\"dx\":%.1f,\"dy\":%.1f}",
+                   nn.panX0, nn.panY0, cum.X, cum.Y);
+          emitEvent(nn, "pan", "user", buf, eb->second);
+        });
+    return;
+  }
+  if (event == "select" && n.input) {
+    n.input.SelectionChanged(
+        [this, id](auto const &, auto const &) {
+          auto i = nodes_.find(id);
+          if (i == nodes_.end() || i->second.suppressSignal)
+            return;
+          WinNode &nn = i->second;
+          auto eb = nn.events.find("select");
+          if (eb == nn.events.end())
+            return;
+          char buf[64];
+          snprintf(buf, sizeof(buf), "{\"start\":%d,\"end\":%d}",
+                   nn.input.SelectionStart(),
+                   nn.input.SelectionStart() + nn.input.SelectionLength());
+          emitEvent(nn, "select", "user", buf, eb->second);
+        });
+    return;
+  }
+  if (event == "composition" && n.input) {
+    auto fireComp = [this, id](const char *phase) {
+      auto i = nodes_.find(id);
+      if (i == nodes_.end())
+        return;
+      WinNode &nn = i->second;
+      auto eb = nn.events.find("composition");
+      if (eb == nn.events.end())
+        return;
+      emitEvent(nn, "composition", "user",
+                std::string("{\"phase\":\"") + phase + "\",\"text\":" +
+                    modules::jsonQuote(winrt::to_string(nn.input.Text())) +
+                    "}",
+                eb->second);
+    };
+    n.input.TextCompositionStarted(
+        [fireComp](auto const &, auto const &) { fireComp("start"); });
+    n.input.TextCompositionChanged(
+        [fireComp](auto const &, auto const &) { fireComp("update"); });
+    n.input.TextCompositionEnded(
+        [fireComp](auto const &, auto const &) { fireComp("end"); });
+    return;
+  }
+  if ((event == "load" || event == "error") && n.image) {
+    // Replay ADR-0204: si el bitmap ya resolvió antes del attach, se
+    // reemite el resultado (como imgLoaded/imgFailed en GTK).
+    if (event == "load" && n.imgLoaded) {
+      char buf[96];
+      snprintf(buf, sizeof(buf), "{\"width\":%d,\"height\":%d%s}",
+               n.imgW, n.imgH,
+               n.imgLoadFallback ? ",\"fallback\":true" : "");
+      emitEvent(n, "load", "program", buf, n.events["load"]);
+    } else if (event == "error" && n.imgFailed) {
+      std::string d = "{\"message\":\"image load failed\"";
+      if (n.imgFailFallback)
+        d += ",\"fallback\":true";
+      d += "}";
+      emitEvent(n, "error", "program", d, n.events["error"]);
+    }
+    return;
+  }
+  if (event == "refresh" && n.scroll) {
+    ensureRefresh(n);
     return;
   }
   warnOnce(unknownProps_, "event-pendiente", event + "@" + n.type);
@@ -680,8 +1457,16 @@ void WinApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
     JSValue op = JS_GetPropertyInt64(ctx, ops, i);
     std::string name = jsGetStr(ctx, op, "op");
     int id = jsInt(ctx, op, "id");
-    if (GetEnvironmentVariableA("ELUR_DEBUG", nullptr, 0) > 1)
-      fprintf(stderr, "[op] %s id=%d\n", name.c_str(), id);
+    if (GetEnvironmentVariableA("ELUR_DEBUG", nullptr, 0) > 1) {
+      JSValue js = JS_JSONStringify(ctx, op, JS_UNDEFINED,
+                                    JS_UNDEFINED);
+      const char *s = JS_ToCString(ctx, js);
+      fprintf(stderr, "[op] %s id=%d %s\n", name.c_str(), id,
+              s ? s : "");
+      if (s)
+        JS_FreeCString(ctx, s);
+      JS_FreeValue(ctx, js);
+    }
 
     try {
     if (name == "create-node") {
