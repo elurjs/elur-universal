@@ -704,12 +704,12 @@ export interface CapabilityEntry {
 export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     placeholder: { web: "exact", android: "exact", linux: "exact",
         windows: "approx",
-        note: "windows: cableado (TextBox.PlaceholderText); TextBox crashea en la VM de verificación por defecto del OS Insider en apps unpackaged (issue #7321) — sin medición on-device",
+        note: "windows: cableado (TextBox.PlaceholderText); TextBox E_FAIL 0x80004005 en el render de Xaml — medido en retail limpio 26H2 26300.9457, packaged y unpackaged (issue #7321)",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     value: { web: "exact", android: "exact", linux: "exact",
         windows: "approx",
-        note: "windows: cableado (TextBox.Text / Slider.Value); TextBox bloqueado por defecto del OS en la VM (issue #7321) — slider verificado",
+        note: "windows: cableado (TextBox.Text / Slider.Value); slider verificado en vivo en retail 26H2 (flechas mueven el valor); TextBox E_FAIL en render (issue #7321)",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     // ADR-0117: `checked` viaja por update-semantics — materializa
@@ -720,13 +720,13 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     min: {
         web: "approx", android: "exact", linux: "exact",
         windows: "approx",
-        note: "web: propiedad DOM genérica (input range); windows: Slider.Minimum cableado, sin medición",
+        note: "web: propiedad DOM genérica (input range); windows: Slider.Minimum cableado; slider interactivo verificado en retail 26H2",
         divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.2" },
     },
     max: {
         web: "approx", android: "exact", linux: "exact",
         windows: "approx",
-        note: "web: propiedad DOM genérica (input range); windows: Slider.Maximum cableado, sin medición",
+        note: "web: propiedad DOM genérica (input range); windows: Slider.Maximum cableado; slider interactivo verificado en retail 26H2",
         divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.2" },
     },
     src: { web: "exact", android: "exact", linux: "exact",
@@ -756,7 +756,7 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         divergence: { class: "normativa", adr: "ADR-0123" },
     },
     keyboard: { web: "exact", android: "exact", linux: "exact",
-        windows: "approx", note: "linux: input purpose GTK + visibility=false en password (ADR-0179); windows: TextBox.InputScope cableado, sin medición (TextBox bloqueado en la VM, issue #7321)",
+        windows: "approx", note: "linux: input purpose GTK + visibility=false en password (ADR-0179); windows: TextBox.InputScope cableado; TextBox E_FAIL en render en retail 26H2 (issue #7321)",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     autocomplete: {
@@ -774,34 +774,34 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     maxlength: {
         web: "exact", android: "exact", linux: "approx",
         windows: "approx",
-        note: "linux: gtk_entry_set_max_length cuenta code points; web/android unidades UTF-16 — difieren fuera del BMP; windows: TextBox.MaxLength cableado, sin medición",
+        note: "linux: gtk_entry_set_max_length cuenta code points; web/android unidades UTF-16 — difieren fuera del BMP; windows: TextBox.MaxLength cableado; TextBox E_FAIL en render en retail 26H2 (issue #7321)",
         divergence: { class: "aproximacion", adr: "ADR-0179" },
     },
     selection: { web: "exact", android: "exact", linux: "exact",
         windows: "approx",
-        note: "windows: TextBox.SelectionStart/Length cableado, sin medición (TextBox bloqueado en la VM, issue #7321)",
+        note: "windows: TextBox.SelectionStart/Length cableado; TextBox E_FAIL en render en retail 26H2 (issue #7321)",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     label: {
         web: "exact", android: "exact", linux: "approx",
         windows: "approx",
-        note: "linux: en `text` el accessible-name de GtkLabel es su propio texto (GTK4 no deja sobrescribirlo); resto de tipos exact; windows: AutomationProperties.SetName cableado, sin medición",
+        note: "linux: en `text` el accessible-name de GtkLabel es su propio texto (GTK4 no deja sobrescribirlo); resto de tipos exact; windows: AutomationProperties.SetName cableado; UIA no expone el subárbol Xaml en retail 26H2 (#7321) — efecto pendiente de OS sano",
         divergence: { class: "aproximacion", adr: "ADR-0176" },
     },
     accessible: { web: "exact", android: "exact", linux: "exact",
         windows: "approx",
-        note: "windows: AutomationProperties.SetAccessibilityView cableado, sin medición",
+        note: "windows: AutomationProperties.SetAccessibilityView cableado; UIA no expone el subárbol Xaml en retail 26H2 (#7321) — efecto pendiente de OS sano",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     // ADR-0108: vocabulario semántico dedicado (op update-semantics).
     role: { web: "exact", android: "exact", linux: "exact",
         windows: "approx",
-        note: "windows: AutomationProperties.SetLocalizedControlType cableado, sin medición",
+        note: "windows: AutomationProperties.SetLocalizedControlType cableado; UIA no expone el subárbol Xaml en retail 26H2 (#7321) — efecto pendiente de OS sano",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     live: { web: "exact", android: "exact", linux: "exact",
         windows: "approx",
-        note: "windows: AutomationProperties.SetLiveSetting cableado, sin medición",
+        note: "windows: AutomationProperties.SetLiveSetting cableado; UIA no expone el subárbol Xaml en retail 26H2 (#7321) — efecto pendiente de OS sano",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     // ADR-0117: estado estructurado + hint + foco (v2).
@@ -817,7 +817,7 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     },
     hint: { web: "exact", android: "exact", linux: "exact",
         windows: "approx",
-        note: "windows: AutomationProperties.SetHelpText cableado, sin medición",
+        note: "windows: AutomationProperties.SetHelpText cableado; UIA no expone el subárbol Xaml en retail 26H2 (#7321) — efecto pendiente de OS sano",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     focused: { web: "exact", android: "exact", linux: "exact",
@@ -839,14 +839,14 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     invalid: { web: "exact", android: "exact", linux: "exact",
-        windows: "no",
-        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        windows: "approx",
+        note: "windows: AutomationProperties.SetIsDataValidForForm cableado; UIA no expone el subárbol Xaml en retail 26H2 (#7321) — efecto pendiente de OS sano",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     required: {
         web: "exact", android: "approx", linux: "exact",
         windows: "approx",
-        note: "android: sin flag nativo → stateDescription localizada; web: aria-required + attr required; linux: GTK_ACCESSIBLE_PROPERTY_REQUIRED; windows: AutomationProperties.SetIsRequiredForForm cableado, sin medición",
+        note: "android: sin flag nativo → stateDescription localizada; web: aria-required + attr required; linux: GTK_ACCESSIBLE_PROPERTY_REQUIRED; windows: AutomationProperties.SetIsRequiredForForm cableado; UIA no expone el subárbol Xaml en retail 26H2 (#7321) — efecto pendiente de OS sano",
         divergence: { class: "aproximacion", adr: "ADR-0152" },
     },
     // Rango para widgets custom — los nativos (SeekBar/input range)
@@ -973,16 +973,16 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // `transform.translateY` ni con el style `top` del mismo nodo.
     "sticky": {
         web: "exact", android: "exact", linux: "no",
-        windows: "no",
-        note: "ADR-0150: web position:sticky+top; android translationY por tick de scroll en ElurScrollView con clamp al padre (containing block); linux: pendiente; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        windows: "approx",
+        note: "ADR-0150: web position:sticky+top; android translationY por tick de scroll en ElurScrollView con clamp al padre (containing block); linux: pendiente; windows: translationY por ViewChanged del ScrollViewer ancestro con clamp al padre, cableado sin medición",
         divergence: { class: "aproximacion", adr: "ADR-0178" },
     },
     // ADR-0179: combo del evento `shortcut` ("Mod+S") — el reconciler lo
     // normaliza al payload del attach; nunca viaja como update-props.
     "shortcut": {
         web: "exact", android: "exact", linux: "exact",
-        windows: "no",
-        note: "ADR-0179: forma canónica ctrl+alt+shift+meta+tecla (src/ir/shortcut.ts); solo valor estático; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        windows: "approx",
+        note: "ADR-0179: forma canónica ctrl+alt+shift+meta+tecla (src/ir/shortcut.ts); solo valor estático; windows: registro {id,combo} + PreviewKeyDown en root con guarda de edición (mismo modelo GTK), cableado sin medición",
     
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
@@ -1148,8 +1148,8 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // ventana, gana el último adjuntado.
     shortcut: {
         web: "exact", android: "exact", linux: "exact",
-        windows: "no",
-        note: "ADR-0179: {combo}; android: Activity.dispatchKeyEvent (teclado físico); linux: key controller en captura sobre la ventana; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        windows: "approx",
+        note: "ADR-0179: {combo}; android: Activity.dispatchKeyEvent (teclado físico); linux: key controller en captura sobre la ventana; windows: registro {id,combo} + PreviewKeyDown en root con guarda de edición (mismo modelo GTK), cableado sin medición",
     
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },

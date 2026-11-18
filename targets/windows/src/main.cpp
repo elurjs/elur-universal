@@ -35,13 +35,20 @@ namespace ux = winrt::Microsoft::UI::Xaml;
 namespace uxc = winrt::Microsoft::UI::Xaml::Controls;
 
 // Diagnóstico de bring-up (temporal): log a <exe>\..\elur-run.log —
-// en sesión 0 / scheduled task no hay consola que leer.
+// en sesión 0 / scheduled task no hay consola que leer. Con identidad
+// de paquete el dir del exe (WindowsApps) es de solo lectura: %TEMP%.
 void dlog(const char *fmt, ...) {
   wchar_t exe[MAX_PATH];
   GetModuleFileNameW(nullptr, exe, MAX_PATH);
   std::wstring p = exe;
   p = p.substr(0, p.find_last_of(L"\\/") + 1) + L"elur-run.log";
-  if (FILE *f = _wfopen(p.c_str(), L"a")) {
+  FILE *f = _wfopen(p.c_str(), L"a");
+  if (!f) {
+    wchar_t tmp[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp);
+    f = _wfopen((std::wstring(tmp) + L"elur-run.log").c_str(), L"a");
+  }
+  if (f) {
     va_list ap;
     va_start(ap, fmt);
     vfprintf(f, fmt, ap);
@@ -103,6 +110,18 @@ static Args parseArgs(int argc, wchar_t **argv) {
 class ElurApp : public ux::ApplicationT<ElurApp> {
 public:
   ElurApp() {
+    dlog("[elur] ElurApp ctor\n");
+    // Patrón code-only de VS: mergear recursos de controles. En
+    // 26H2 (26300.x) el propio merge lanza 0x8000ffff (proxy COM sin
+    // registrar) en unpackaged y packaged por igual — se tolera y se
+    // continúa; los templates resuelven por la vía app-local y el
+    // defecto de edición persiste de todas formas (ADR-0220, #7321).
+    try {
+      Resources().MergedDictionaries().Append(uxc::XamlControlsResources());
+      dlog("[elur] resources merged\n");
+    } catch (winrt::hresult_error const &e) {
+      dlogH("resources merge", e);
+    }
     // Diagnóstico: las excepciones stowed (0xC000027B) solo exponen el
     // hresult real a través de este evento.
     UnhandledException(

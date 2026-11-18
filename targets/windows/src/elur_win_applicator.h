@@ -85,6 +85,13 @@ struct WinNode {
   winrt::event_token tokRefresh{};
   float panX0 = 0, panY0 = 0;
   float layX = 0, layY = 0, layW = -1, layH = -1;
+  // ADR-0150: sticky — umbral lógico desde el top + scroll ancestro
+  // enganchado; stickyBaseY = top de contenido sin translation.
+  bool sticky = false;
+  float stickyTop = 0, stickyBaseY = 0, stickyShift = 0;
+  bool stickyBaseValid = false;
+  muxc::ScrollViewer stickyScroll{nullptr};
+  winrt::event_token tokSticky{};
 };
 
 class WinApplicator {
@@ -110,6 +117,15 @@ private:
   bool densityReported_ = false;
   std::unordered_map<std::string, int> unknownOps_, unknownProps_,
       unknownStyles_;
+  // ADR-0179: atajos `shortcut` — registro {id, combo canónico} como
+  // en GTK; el hook PreviewKeyDown del root se instala al primero.
+  struct Hotkey { int id; std::string combo; };
+  std::vector<Hotkey> hotkeys_;
+  bool hotkeyHooked_ = false;
+  void ensureHotkeyHook();
+  void dropHotkeys(int id);
+  void ensureStickyScroll(WinNode &n);
+  void applySticky(int id);
 
   void createNode(int id, const std::string &type);
   void deleteNode(int id);

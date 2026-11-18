@@ -767,14 +767,22 @@ sigue abierto:
   `Alt+←`=`__elur_back`, suspend/resume n/a desktop, multi-ventana=
   exclusión v1, Tab=orden de documento, `window{}` aditiva en
   `elur.app.json`. Tabla completa: propuesta §4.
-- [ ] **Target Windows nativo (`targets/windows/`)** — **siguiente
-  target desktop** (ADR-0180), el más caro de iteración: WinUI 3 = C++/WinRT + Windows App
-  SDK, **no cross-compila con mingw** (Windows real o runner
-  `windows-*`); MSIX-first declarado; TSF evitado con `TextBox`/
-  `RichEditBox` reales; PerMonitorV2 + `DpiChanged`; qjs compila con
-  MSVC (Hermes-windows después); CESM vía `CreateFileMapping`; firma
-  Authenticode+SmartScreen post-spike; deep links por protocol
-  activation del manifest. Detalle en la propuesta §3.3.
+- [ ] **Target Windows nativo (`targets/windows/`)** — **implementado
+  y verificado en vivo** (ADR-0220, WinUI 3 + QuickJS-ng + Yoga/CESM
+  compartidos; MSVC 14.44 / SDK 10.0.26100 / WASDK 2.7) en VM
+  Windows 11 Pro 26H2 retail limpia 26300.9457: botones, toggles,
+  slider, spans/href, scroll, imagen+fallback, medición y eventos
+  funcionan; pipeline MSIX (signed + dev-register) operativo.
+  **Residual bloqueante de OS**: familia de edición (`TextBox`/
+  `PasswordBox`/`RichEditBox`) muere en el pase de render con
+  `E_FAIL 0x80004005` — reproducido unpackaged y con identidad de
+  paquete real; `XamlControlsResources` tampoco resuelve (su propio
+  merge lanza `0x8000ffff` en ambos modos); UIA no expone el
+  subárbol Xaml. Defecto sistémico 26H2 (ui-xaml#7321, proxies
+  TSF/COM sin registrar) — text-input queda `approx` cableado,
+  pendiente de re-verificar en Win10 22H2 o 24H2/25H2 retail.
+  También pendiente: Hermes-windows, firma Authenticode real,
+  deep links por protocol activation del manifest.
 - [x] **Eventos ADR-0179 on-device Android** — CERRADO 2026-10-13.
   `ElurEventsTckTest` (UiDevice + `dumpWindowHierarchy`, canal de
   instrumentación — `adb shell input` quedó descartado: MIUI filtra

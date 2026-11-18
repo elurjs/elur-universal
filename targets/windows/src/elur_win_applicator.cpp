@@ -24,6 +24,7 @@
 #include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
 #include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Foundation.Numerics.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Core.h>
@@ -185,6 +186,7 @@ std::string domKeyName(winrt::Windows::System::VirtualKey k) {
   case vk::VirtualKey::RightMenu: return "Alt";
   case vk::VirtualKey::LeftWindows:
   case vk::VirtualKey::RightWindows: return "Meta";
+  case vk::VirtualKey::Add: return "+";
   default: break;
   }
   int i = (int)k;
@@ -192,6 +194,8 @@ std::string domKeyName(winrt::Windows::System::VirtualKey k) {
     return std::string(1, (char)tolower(i));
   if (i >= '0' && i <= '9')
     return std::string(1, (char)i);
+  if (i >= 0x70 && i <= 0x87) // F1..F24
+    return "F" + std::to_string(i - 0x6f);
   return "";
 }
 
@@ -207,6 +211,54 @@ bool modDown(winrt::Windows::System::VirtualKey a,
            wuc::CoreVirtualKeyStates::None;
   };
   return down(a) || down(b) || down(c);
+}
+
+// Espejo de src/ir/shortcut.ts (ADR-0179): forma canónica
+// `ctrl+alt+shift+meta+tecla`. El host no parsea combos de autor —
+// construye esta forma desde la tecla y compara strings.
+std::string keyToken(std::string k) {
+  if (k == " ")
+    return "space";
+  if (k == "+")
+    return "plus";
+  for (auto &c : k)
+    c = (char)tolower((unsigned char)c);
+  return k;
+}
+
+std::string comboOf(winrt::Windows::System::VirtualKey k) {
+  namespace vk = winrt::Windows::System;
+  std::string c;
+  if (modDown(vk::VirtualKey::Control, vk::VirtualKey::LeftControl,
+              vk::VirtualKey::RightControl))
+    c += "ctrl+";
+  if (modDown(vk::VirtualKey::Menu, vk::VirtualKey::LeftMenu,
+              vk::VirtualKey::RightMenu))
+    c += "alt+";
+  if (modDown(vk::VirtualKey::Shift, vk::VirtualKey::LeftShift,
+              vk::VirtualKey::RightShift))
+    c += "shift+";
+  if (modDown(vk::VirtualKey::LeftWindows, vk::VirtualKey::RightWindows,
+              vk::VirtualKey::LeftWindows))
+    c += "meta+";
+  return c + keyToken(domKeyName(k));
+}
+
+// En edición solo disparan combos con ctrl/alt/meta, Escape o F1-F24
+// (misma regla que el host GTK — el resto se lo queda el TextBox).
+bool firesWhileEditing(const std::string &combo) {
+  if (combo.rfind("ctrl+", 0) == 0 || combo.rfind("alt+", 0) == 0 ||
+      combo.find("meta+") != std::string::npos)
+    return true;
+  std::string key = combo.substr(
+      combo.rfind('+') == std::string::npos ? 0 : combo.rfind('+') + 1);
+  if (key == "escape")
+    return true;
+  if (key.size() >= 2 && key[0] == 'f') {
+    int n = atoi(key.c_str() + 1);
+    return n >= 1 && n <= 24 && std::to_string(n) == key.substr(1);
+  }
+  return false;
 }
 
 } // namespace
@@ -380,6 +432,11 @@ void WinApplicator::createNode(int id, const std::string &type) {
     n.button = muxc::Button();
     n.el = n.button;
   } else if (type == "text-input") {
+    // ADR-0220: en Windows 11 26H2 (build 26300.x) la familia de
+    // controles de edición (TextBox/PasswordBox/RichEditBox) revienta
+    // en el pase de render con stowed exceptions — defecto del OS
+    // (proxy TSF/COM sin registrar, microsoft-ui-xaml#7321), igual en
+    // unpackaged y con identidad de paquete. El ctor en sí es válido.
     n.input = muxc::TextBox();
     n.el = n.input;
   } else if (type == "switch") {
@@ -784,6 +841,38 @@ void WinApplicator::updateProp(WinNode &n, const std::string &key,
     if (n.el)
       mux::Automation::AutomationProperties::SetIsRequiredForForm(
           n.el, JS_ToBool(ctx, val));
+    return;
+  }
+  if (key == "invalid") {
+    // UIA IsDataValidForForm=false ≡ aria-invalid=true (ADR-0152).
+    if (n.el)
+      mux::Automation::AutomationProperties::SetIsDataValidForForm(
+          n.el, !JS_ToBool(ctx, val));
+    return;
+  }
+  if (key == "sticky") {
+    // ADR-0150 — translationY por ViewChanged con clamp al padre
+    // (mismo modelo que ElurScrollView en android).
+    float th = 0;
+    bool on = JS_ToBool(ctx, val);
+    if (on && JS_IsNumber(val)) {
+      double d = 0;
+      JS_ToFloat64(ctx, &d, val);
+      th = (float)d;
+    }
+    if (!on) {
+      n.sticky = false;
+      if (n.el)
+        n.el.Translation(winrt::Windows::Foundation::Numerics::float3(
+            0.f, 0.f, 0.f));
+      if (n.stickyScroll && n.tokSticky.value)
+        n.stickyScroll.ViewChanged(n.tokSticky);
+      n.stickyScroll = nullptr;
+      return;
+    }
+    n.sticky = true;
+    n.stickyTop = th;
+    ensureStickyScroll(n);
     return;
   }
   if (key == "accessible") {
@@ -1354,6 +1443,20 @@ void WinApplicator::attachEvent(int id, const std::string &event,
         });
     return;
   }
+  if (event == "shortcut") {
+    // El reconciler deja el combo canónico en el payload (ADR-0179) —
+    // mismo modelo que GTK: registro de ventana + PreviewKeyDown.
+    modules::Json p;
+    const modules::Json *c =
+        modules::jsonParse(payload, p) ? p.get("combo") : nullptr;
+    std::string combo = c ? c->asStr() : "";
+    if (combo.empty())
+      return;
+    dropHotkeys(id);
+    hotkeys_.push_back({id, combo});
+    ensureHotkeyHook();
+    return;
+  }
   if (event == "hover" && n.el) {
     // GTK: hover = solo la fase enter.
     n.el.PointerEntered(
@@ -1556,6 +1659,123 @@ void WinApplicator::detachEvent(int id, const std::string &event) {
   auto it = nodes_.find(id);
   if (it != nodes_.end())
     it->second.events.erase(event);
+  if (event == "shortcut")
+    dropHotkeys(id);
+}
+
+void WinApplicator::dropHotkeys(int id) {
+  hotkeys_.erase(std::remove_if(hotkeys_.begin(), hotkeys_.end(),
+                                [id](const Hotkey &h) { return h.id == id; }),
+                 hotkeys_.end());
+}
+
+void WinApplicator::ensureHotkeyHook() {
+  if (hotkeyHooked_ || !root_)
+    return;
+  hotkeyHooked_ = true;
+  // Capture en el root: PreviewKeyDown se ve antes que el control
+  // enfocado — mismo rol que el controller GTK_PHASE_CAPTURE.
+  root_.PreviewKeyDown(
+      [this](auto const &, muxi::KeyRoutedEventArgs const &e) {
+        if (hotkeys_.empty() || e.KeyStatus().WasKeyDown)
+          return; // autorepeat
+        std::string combo = comboOf(e.Key());
+        if (combo.empty())
+          return;
+        // Si el foco está en un campo de texto solo disparan los
+        // combos editing-safe (ctrl/alt/meta, Escape, F1-F24).
+        auto focusedObj =
+            root_.XamlRoot()
+                ? muxi::FocusManager::GetFocusedElement(root_.XamlRoot())
+                : nullptr;
+        bool editing =
+            focusedObj &&
+            (focusedObj.try_as<muxc::TextBox>() ||
+             focusedObj.try_as<muxc::RichEditBox>() ||
+             focusedObj.try_as<muxc::PasswordBox>());
+        if (editing && !firesWhileEditing(combo))
+          return;
+        for (auto h = hotkeys_.rbegin(); h != hotkeys_.rend(); ++h) {
+          if (h->combo != combo)
+            continue;
+          auto it = nodes_.find(h->id);
+          if (it == nodes_.end())
+            continue;
+          auto eb = it->second.events.find("shortcut");
+          if (eb == it->second.events.end())
+            continue;
+          emitEvent(it->second, "shortcut", "user", "{}", eb->second);
+          e.Handled(true);
+          return;
+        }
+      });
+}
+
+void WinApplicator::ensureStickyScroll(WinNode &n) {
+  if (n.stickyScroll || !n.el)
+    return;
+  // El ancestro scroll se busca por el árbol visual — los nodos no
+  // guardan parentId.
+  auto fe = n.el.try_as<mux::FrameworkElement>();
+  mux::DependencyObject p = fe ? fe.Parent() : nullptr;
+  while (p) {
+    if (auto sv = p.try_as<muxc::ScrollViewer>()) {
+      n.stickyScroll = sv;
+      break;
+    }
+    p = mux::Media::VisualTreeHelper::GetParent(p);
+  }
+  if (!n.stickyScroll) {
+    warnOnce(unknownProps_, "prop-pendiente", "sticky-fuera-de-scroll");
+    n.sticky = false;
+    return;
+  }
+  n.tokSticky = n.stickyScroll.ViewChanged(
+      [this, id = n.id](auto const &, auto const &) { applySticky(id); });
+  applySticky(n.id);
+}
+
+void WinApplicator::applySticky(int id) {
+  auto it = nodes_.find(id);
+  if (it == nodes_.end())
+    return;
+  WinNode &n = it->second;
+  if (!n.sticky || !n.stickyScroll || !n.el)
+    return;
+  if (!n.stickyBaseValid) {
+    // Top de contenido = posición dentro del Content del scroll sin
+    // la translation aplicada.
+    auto content = n.stickyScroll.Content()
+                       .try_as<mux::UIElement>();
+    if (!content)
+      return;
+    auto t = n.el.TransformToVisual(content);
+    auto pt = t.TransformPoint(
+        winrt::Windows::Foundation::Point(0.f, 0.f));
+    n.stickyBaseY = (float)pt.Y - n.stickyShift;
+    n.stickyBaseValid = true;
+  }
+  float off = (float)n.stickyScroll.VerticalOffset();
+  float shift = off - (n.stickyBaseY - n.stickyTop);
+  // Clamp al containing block (padre visual directo, igual que
+  // android): el nodo no puede salir por abajo de su padre.
+  float maxShift = 3.4e38f;
+  auto pfe = n.el.try_as<mux::FrameworkElement>();
+  if (auto canvas = pfe ? pfe.Parent().try_as<muxc::Canvas>()
+                        : nullptr) {
+    double ph = canvas.Height();
+    if (ph == ph && ph > 0)
+      maxShift = (float)ph - n.stickyBaseY - n.layH;
+  }
+  if (shift > maxShift)
+    shift = maxShift;
+  if (shift < 0 || shift != shift)
+    shift = 0;
+  if (shift == n.stickyShift)
+    return;
+  n.stickyShift = shift;
+  n.el.Translation(winrt::Windows::Foundation::Numerics::float3(
+      0.f, shift, 0.f));
 }
 
 void WinApplicator::emitEvent(WinNode &n, const char *event,

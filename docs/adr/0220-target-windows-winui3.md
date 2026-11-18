@@ -50,7 +50,7 @@ nativo, pero no existe host: `elur dev --target windows` no lanza nada y
   SSH + capturas); el host requiere Win10 1809+ / WinAppSDK 1.6+ en la
   máquina destino, documentado para consumidores.
 
-## Medición en vivo (2026-11-17/18 — VirtualBox Win11 Insider, WinAppSDK 1.6)
+## Medición en vivo (2026-11-17/18 — VirtualBox Win11 26H2 retail 26300.9457, WinAppSDK 2.7)
 
 Host compilado con MSVC 14.44 / SDK 10.0.26100 / QuickJS-ng en proceso;
 natprobe (`examples/natprobe`) ejecutado con `--dir` absoluto y captura
@@ -90,37 +90,85 @@ natprobe (`examples/natprobe`) ejecutado con `--dir` absoluto y captura
   `dir`, `ref` (rect Yoga relativo al padre — walk-up a ventana
   pendiente M1), `safeArea`/`keyboardAvoiding`/`layoutParams`
   (recibidas, sin insets/delegados), `role`
-  (AutomationProperties.LocalizedControlType).
-- **Controles templated bloqueados por defecto del OS (2026-11-18)**:
-  la familia `text-input` completa (`placeholder`/`value`/`readOnly`/
-  `editable`/`maxlength`/`multiline`/`rows`/`spellcheck`/`keyboard`/
-  `selection`, eventos `input`/`select`/`composition`) está cableada
-  en el aplicador pero NO verificable en la VM. El defecto no es
-  solo `TextBox`: el dump de ops muestra fail-fast dentro de
-  `muxc::ToggleSwitch()` ctor en `create-node` — todo control con
-  template rico (TextBox, ToggleSwitch, Slider) muere en la build
-  Canary 26H2 26300.9457 con `0x80073b01` (stowed `0xc000027b`
-  unpackaged). Descartado como solución:
-  - **Empaquetado MSIX**: la app dev-registered activa con identidad
-    (`Elur.Universal_5ya0txd03r6t4!App`, WER `praid:App`), crea la
-    ventana y evalúa el bundle — pero crashea en el mismo ctor. El
-    defecto está en la interacción WASDK↔OS, no en la identidad.
-    Pipeline MSIX queda verificado para distribución (manifest,
-    runFullTrust, `Invoke-CommandInDesktopPackage`, protocolo
-    `elur://` declarado).
-  - **WASDK 2.7.0**: el host migró 1.6→2.7 (paquetes Foundation/
-    WinUI/Runtime/Base/InteractiveExperiences; compiló sin cambios
-    de código) — el ctor sigue haciendo fail-fast. No es un bug
-    del framework 1.6.
-  Coincide con microsoft/WindowsAppSDK issue #7321. El código se
-  mantiene y queda `approx` pendiente de verificación en un OS
-  retail (Win11 24H2 en preparación).
-- **no**: `sticky`, canvas (`draw`), `url` (sin WebView),
+  (AutomationProperties.LocalizedControlType),
+  `invalid` (AutomationProperties.SetIsDataValidForForm),
+  `shortcut` (registro combo canónico + PreviewKeyDown del root con
+  guarda de edición — mismo modelo que GTK),
+  `sticky` (Translation por ViewChanged + clamp al padre — mismo
+  modelo que ElurScrollView).
+- **`text-input` bloqueado por defecto del OS — medido en retail
+  limpio (2026-11-18)**: en Windows 11 Pro **26H2 retail**
+  (`10.0.26300.9457`, `BuildLabEx=26100.1.amd64fre.ge_release` —
+  instalación limpia desde ISO oficial es-MX, VirtualBox) el
+  resultado difiere por control:
+  - **OK (verificado en vivo)**: `ToggleSwitch`, `CheckBox`,
+    `RadioButton`, `Slider`, `Button`, `TextBlock` con spans/href,
+    `ScrollViewer`, `Image` con fallback — renderizan y responden
+    (Space alterna el switch, flechas mueven el slider, eventos
+    key/focus/blur fluyen al JS).
+  - **TextBox E_FAIL**: `muxc::TextBox()` se construye sin error y
+    entra al árbol visual, pero el siguiente pase de render de Xaml
+    muere con `unhandled hr=0x80004005` (stowed) y el proceso sale.
+    Reproducido con `<text-input>` pelado (sin props ni eventos);
+    el control negativo (misma pantalla sin el input) renderiza
+    estable — el resto de la familia (`placeholder`/`value`/eventos
+    `input`/`select`/`composition`) queda cableada pero no
+    verificable en esta build.
+  - **Familia de edición completa**: `PasswordBox` y `RichEditBox`
+    (probe `ELUR_EDITPROBE`, retirado tras el bisecto) mueren
+    idéntico — `combase.dll 0xc0000005` unpackaged, `0x80004005`
+    stowed en el pase de render. El defecto no es del TextBox
+    sino del stack de edición TSF del OS.
+  Descartado como solución (medido en la misma VM limpia):
+  - **Empaquetado MSIX**: probado en las tres variantes —
+    (a) self-contained signed → `KERNELBASE 0x80000003` (el
+    bootstrap embebido choca con la activación por identidad),
+    (b) framework-dependent signed (Bootstrap.dll app-local) →
+    muere dentro de `Application::Start` antes de `OnLaunched`,
+    (c) dev-registered staging → corre con identidad real (WER
+    `MoAppCrash`, `Elur.Universal...!App`) y crashea igual con
+    `0x80004005` tras montar. La identidad no aporta el proxy
+    TSF que falta.
+  - **`XamlControlsResources`** (el patrón code-only del template
+    VS): añadido en el ctor de `ElurApp` — el propio
+    `MergedDictionaries().Append()` lanza `hr=0x8000ffff`
+    ("Error catastrófico") **en unpackaged y packaged por igual**.
+    Tolerado con catch (los templates resuelven por la vía
+    app-local sin él), pero no cura nada: TextBox sigue
+    muriendo `0x80004005` con recursos mergeados o no.
+  - **WASDK 2.7.0 self-contained**: Xaml 3.3.0.0 + WinUIEdit
+    12.7.0.0 (x64) desplegados app-local — crash idéntico.
+  Causa raíz compatible con microsoft/microsoft-ui-xaml#7321
+  (`Failed to find proxy registration` de interfaces TSF —
+  `0x80040155` — que desemboca en el `E_FAIL` visto): en 26H2 el
+  stack de edición y el merge de recursos requieren un registro
+  COM que ni apps unpackaged ni con identidad real obtienen —
+  es defecto sistémico de la build, no de empaquetado ni de
+  versión de WASDK. El código se mantiene `approx` pendiente
+  de un OS donde TextBox viva (Win10 22H2 o 24H2/25H2 retail).
+  Pipeline MSIX queda verificado para distribución: manifest
+  completo, `runFullTrust`, protocolo `elur://`, firma self-signed,
+  `Import-Certificate` a `TrustedPeople`, dev-mode y
+  `Add-AppxPackage -Register` contra staging escribible.
+- **La VM vieja estaba corrupta, no era defecto del OS**: la
+  referencia anterior ("todos los templated hacen fail-fast en el
+  ctor") era servicio dañado — en la instalación limpia de la
+  misma build 26300.9457 solo TextBox falla; el resto de controles
+  templated funciona. `0x80073b01`/stowed `0xc000027b` en el ctor
+  de `ToggleSwitch()` era síntoma de la corrupción, no de 26H2.
+- **no**: canvas (`draw`), `url` (sin WebView),
   `platform-view`, `shell` material (sin swipe-back), a11y de
-  formulario/rango (`selected`/`expanded`/`invalid`/`valueMin`/
-  `valueMax`/`valueNow`/`valueText`/`actions`), `action`/`pinch`/
-  `shortcut`, `autoCapitalize`, `enterkey`,
+  formulario/rango (`selected`/`expanded`/`valueMin`/`valueMax`/
+  `valueNow`/`valueText`/`actions`), `action`/`pinch`,
+  `autoCapitalize`, `enterkey`,
   `animate*`/`stateStyle`, `autocomplete`.
+- **UIA no verificable en 26H2**: con el natprobe corriendo
+  estable, el árbol UIA (ControlView y RawView, lanzado con la
+  misma IL que la app) expone solo `Window→Pane→Pane` — el
+  subárbol Xaml no registra peers. Compatible con el mismo
+  defecto de proxies COM; `label`/`hint`/`role` siguen cableados
+  (`AutomationProperties.*`) pero su efecto real queda pendiente
+  de una build sana.
 - **Efectos colaterales conocidos**: el presupuesto de aproximaciones
   sube (fichas ADR-0146 por nivel windows divergente) y el set
   VERIFIED de ADR-0196 se reduce al espinazo medido — ambos son la
@@ -131,15 +179,20 @@ natprobe (`examples/natprobe`) ejecutado con `--dir` absoluto y captura
   interactiva, o input por `keyboardputscancode` de VirtualBox.
   Scheduled tasks `InteractiveToken` en una sesión sin token renovable
   quedan "En cola" — lanzar por Win+R/launcher directo en ese caso.
-- **Entorno**: la VM corre una build Windows Insider Canary que
-  intentó un upgrade in-place que borró el workspace una vez
-  (instalación limpia): mantener snapshot del toolchain, deshabilitar
-  Windows Update/wisvc y NO restaurar snapshots tomados con servicing
-  pendiente. El servicing Insider además borró sshd/usuarios/firewall
-  dos veces; la verificación de controles templated queda delegada a
-  una VM Windows 11 retail (24H2) — la Canary se mantiene para
-  desarrollo rápido pero no es referencia de verdad para lo que
-  crashea a nivel OS.
+- **Entorno**: la verificación corre en VM **retail limpia**
+  (Win11 Pro 26H2 26300.9457, ISO oficial es-MX, autologon +
+  Guest Additions, 8GB/4CPU). La VM Canary anterior quedó
+  descartada como referencia (servicing borró workspace, sshd y
+  usuarios dos veces — el fail-fast masivo de templated era
+  corrupción suya, no del OS). Lección operativa: desmontar la
+  ISO de instalación tras el setup — un abort + boot desde CD
+  dispara el autounattend y reinstala el disco encima.
+- **OpenSSH en 26H2**: `Add-WindowsCapability` falla con
+  `0x80070002` (el paquete OpenSSH.Server no está en el component
+  store de esta build) y `winget` no resuelve el paquete — el
+  canal remoto queda en Guest Additions `guestcontrol` + consola
+  elevada en el escritorio hasta instalar Win32-OpenSSH desde el
+  release de GitHub.
 - **Dependencias**: Windows App SDK **2.7.0** (desde 1.6.250402001 —
   la línea 1.x quedó atrás de la build 26H2; layout de paquetes
   componentizado Foundation/WinUI/Runtime/Base/
