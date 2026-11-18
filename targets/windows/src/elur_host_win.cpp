@@ -99,6 +99,7 @@ void logJsException(JSContext *ctx, const char *label) {
   JSValue exc = JS_GetException(ctx);
   const char *s = JS_ToCString(ctx, exc);
   fprintf(stderr, "[elur] %s: %s\n", label, s ? s : "unknown");
+  dlog("[elur] %s: %s\n", label, s ? s : "unknown");
   if (s)
     JS_FreeCString(ctx, s);
   JS_FreeValue(ctx, exc);

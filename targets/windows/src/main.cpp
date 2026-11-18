@@ -221,6 +221,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   int argc = 0;
   LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   g_args = parseArgs(argc, argv);
+  // --dir relativo se resuelve contra el dir del exe, no el CWD:
+  // en app empaquetada el CWD es System32.
+  if (!g_args.dir.empty() && g_args.dir[1] != ':' &&
+      g_args.dir[0] != '/' && g_args.dir[0] != '\\') {
+    wchar_t exe[MAX_PATH];
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring wexe = exe;
+    g_args.dir = u8(
+        wexe.substr(0, wexe.find_last_of(L"\\/") + 1) +
+        std::wstring(g_args.dir.begin(), g_args.dir.end()));
+  }
   dlog("[elur] start dir=%s app=%s\n", g_args.dir.c_str(),
        g_args.app.c_str());
 

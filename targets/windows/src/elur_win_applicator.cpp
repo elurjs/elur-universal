@@ -1639,6 +1639,7 @@ void WinApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
       const char *s = JS_ToCString(ctx, js);
       fprintf(stderr, "[op] %s id=%d %s\n", name.c_str(), id,
               s ? s : "");
+      dlog("[op] %s id=%d %s\n", name.c_str(), id, s ? s : "");
       if (s)
         JS_FreeCString(ctx, s);
       JS_FreeValue(ctx, js);

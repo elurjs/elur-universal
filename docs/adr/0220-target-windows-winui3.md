@@ -91,19 +91,30 @@ natprobe (`examples/natprobe`) ejecutado con `--dir` absoluto y captura
   pendiente M1), `safeArea`/`keyboardAvoiding`/`layoutParams`
   (recibidas, sin insets/delegados), `role`
   (AutomationProperties.LocalizedControlType).
-- **TextBox bloqueado por defecto del OS (2026-11-18)**: la familia
-  `text-input` completa (`placeholder`/`value`/`readOnly`/`editable`/
-  `maxlength`/`multiline`/`rows`/`spellcheck`/`keyboard`/`selection`,
-  eventos `input`/`select`/`composition`) está cableada en el aplicador
-  pero NO verificable en la VM: un `muxc::TextBox` pelado crashea
-  ~1–10 s tras el primer render con `0xc000027b` en
-  `Microsoft.UI.Xaml.dll` en CUALQUIER app WinUI 3 unpackaged de esta
-  build Insider (repro mínimo `targets/windows/tbtest`, canario en
-  `OnLaunched`, manifiestos/defines idénticos a un binario que antes
-  sobrevivía). Coincide con microsoft/WindowsAppSDK issue #7321 (falta
-  el registro TSF/proxy para el edit control unpackaged). Apps
-  empaquetadas (Notepad) funcionan — el código se mantiene y queda
-  `approx` pendiente de verificación en un OS sano.
+- **Controles templated bloqueados por defecto del OS (2026-11-18)**:
+  la familia `text-input` completa (`placeholder`/`value`/`readOnly`/
+  `editable`/`maxlength`/`multiline`/`rows`/`spellcheck`/`keyboard`/
+  `selection`, eventos `input`/`select`/`composition`) está cableada
+  en el aplicador pero NO verificable en la VM. El defecto no es
+  solo `TextBox`: el dump de ops muestra fail-fast dentro de
+  `muxc::ToggleSwitch()` ctor en `create-node` — todo control con
+  template rico (TextBox, ToggleSwitch, Slider) muere en la build
+  Canary 26H2 26300.9457 con `0x80073b01` (stowed `0xc000027b`
+  unpackaged). Descartado como solución:
+  - **Empaquetado MSIX**: la app dev-registered activa con identidad
+    (`Elur.Universal_5ya0txd03r6t4!App`, WER `praid:App`), crea la
+    ventana y evalúa el bundle — pero crashea en el mismo ctor. El
+    defecto está en la interacción WASDK↔OS, no en la identidad.
+    Pipeline MSIX queda verificado para distribución (manifest,
+    runFullTrust, `Invoke-CommandInDesktopPackage`, protocolo
+    `elur://` declarado).
+  - **WASDK 2.7.0**: el host migró 1.6→2.7 (paquetes Foundation/
+    WinUI/Runtime/Base/InteractiveExperiences; compiló sin cambios
+    de código) — el ctor sigue haciendo fail-fast. No es un bug
+    del framework 1.6.
+  Coincide con microsoft/WindowsAppSDK issue #7321. El código se
+  mantiene y queda `approx` pendiente de verificación en un OS
+  retail (Win11 24H2 en preparación).
 - **no**: `sticky`, canvas (`draw`), `url` (sin WebView),
   `platform-view`, `shell` material (sin swipe-back), a11y de
   formulario/rango (`selected`/`expanded`/`invalid`/`valueMin`/
@@ -124,4 +135,13 @@ natprobe (`examples/natprobe`) ejecutado con `--dir` absoluto y captura
   intentó un upgrade in-place que borró el workspace una vez
   (instalación limpia): mantener snapshot del toolchain, deshabilitar
   Windows Update/wisvc y NO restaurar snapshots tomados con servicing
-  pendiente.
+  pendiente. El servicing Insider además borró sshd/usuarios/firewall
+  dos veces; la verificación de controles templated queda delegada a
+  una VM Windows 11 retail (24H2) — la Canary se mantiene para
+  desarrollo rápido pero no es referencia de verdad para lo que
+  crashea a nivel OS.
+- **Dependencias**: Windows App SDK **2.7.0** (desde 1.6.250402001 —
+  la línea 1.x quedó atrás de la build 26H2; layout de paquetes
+  componentizado Foundation/WinUI/Runtime/Base/
+  InteractiveExperiences, excluido el winmd OAuth sin referencias
+  resolubles). CppWinRT 2.0.250303.1, WebView2 1.0.4314.35.
