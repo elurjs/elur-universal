@@ -136,6 +136,12 @@ const handlers: Record<string, (e?: unknown) => void> = {
     },
 };
 
+const probeNamed = (name: string) => (e?: unknown) => {
+    const d = (e as { data?: Record<string, unknown> })?.data ?? {};
+    evtText.value = `evt ${name}: ${JSON.stringify(d).slice(0, 40)}`;
+    log(evtText.value);
+};
+
 export const routes = defineRoutes([
     { path: "/", component: async () => ({ default: probeScreen }) },
 ]);
@@ -155,6 +161,12 @@ function probeScreenInner() {
     if (STAGE === 0) return ui`<column><text>hola</text></column>`;
     if (STAGE === 5) return ui`<column><text-input placeholder="escribe…" /></column>`;
     const btnRef = createNodeRef();
+    const evtRef = createNodeRef();
+    setTimeout(() => {
+        void evtRef.measureInWindow().then((r) => {
+            log(`evtbtn x=${Math.round(r.x)} y=${Math.round(r.y)} w=${Math.round(r.width)} h=${Math.round(r.height)}`);
+        });
+    }, 1500);
     const measure = () => {
         void btnRef.measureInWindow().then((r) => {
             const s = `rect: x=${Math.round(r.x)} y=${Math.round(r.y)} w=${Math.round(r.width)} h=${Math.round(r.height)}`;
@@ -171,6 +183,24 @@ function probeScreenInner() {
                 <text>Medir este botón</text>
             </button>
             <text style=${{ color: "#a5f3fc" }}>${computed(() => rectText.value)}</text>
+
+            <button id="evtbtn" ref=${evtRef} style=${{ height: 40 }}
+                @press=${(e: unknown) => probeNamed("press")(e)}
+                @hover=${(e: unknown) => probeNamed("hover")(e)}
+                @pointer=${(e: unknown) => probeNamed("pointer")(e)}
+                @contextMenu=${(e: unknown) => probeNamed("contextMenu")(e)}
+                @longPress=${(e: unknown) => probeNamed("longPress")(e)}
+                @pan=${(e: unknown) => probeNamed("pan")(e)}
+                @key=${(e: unknown) => probeNamed("key")(e)}
+                @focus=${(e: unknown) => probeNamed("focus")(e)}
+                @blur=${(e: unknown) => probeNamed("blur")(e)}>
+                <text>eventos</text>
+            </button>
+
+            <text spans=${[
+                { start: 0, end: 5, style: { fontWeight: "bold", color: "#fbbf24" } },
+                { start: 10, end: 16, style: { color: "#38bdf8", textDecoration: "underline" }, href: "https://elur.dev/spans" },
+            ]}>spans con enlace azul</text>
 
             <row style=${{ gap: 14, height: 44, alignItems: "center" }}>
                 <switch checked=${switchVal} @change=${(e: { data?: { checked?: boolean } }) => {

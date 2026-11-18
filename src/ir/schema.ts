@@ -795,8 +795,8 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     },
     // ADR-0108: vocabulario semántico dedicado (op update-semantics).
     role: { web: "exact", android: "exact", linux: "exact",
-        windows: "no",
-        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        windows: "approx",
+        note: "windows: AutomationProperties.SetLocalizedControlType cableado, sin medición",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     live: { web: "exact", android: "exact", linux: "exact",
@@ -891,14 +891,14 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     },
     href: {
         web: "exact", android: "approx", linux: "approx",
-        windows: "no",
-        note: "ADR-0133: interna → router.push (sin @press), externa → ElurBridge.openUrl (linux: GtkUriLauncher); web: enlace real con as=\"a\"; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        windows: "approx",
+        note: "ADR-0133: interna → router.push (sin @press), externa → ElurBridge.openUrl (linux: GtkUriLauncher, windows: ShellExecuteW — verificado on-device 2026-11-17 vía span href → Edge); web: enlace real con as=\"a\"",
         divergence: { class: "aproximacion", adr: "ADR-0133" },
     },
     as: {
         web: "exact", android: "approx", linux: "approx",
         windows: "no",
-        note: "android/linux: solo h1..h6 → heading de accesibilidad; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        note: "android/linux: solo h1..h6 → heading de accesibilidad; windows: consumida sin efecto — ProtectedCursor no existe en el WASDK en uso (la navegación vive en href)",
         divergence: { class: "aproximacion", adr: "ADR-0049" },
     },
     shell: {
@@ -948,10 +948,8 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // ignoran (text-input: conflicto con composición IME).
     "spans": {
         web: "exact", android: "exact", linux: "exact",
-        windows: "no",
-        note: "ADR-0147: {start,end,style,href} — web <span>/<a> inline, android SpannableStringBuilder, linux PangoAttrList + hit-test de enlaces (ADR-0167); windows: sin wiring en el aplicador WinUI (warnOnce)",
-    
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "ADR-0147: {start,end,style,href} — web <span>/<a> inline, android SpannableStringBuilder, linux PangoAttrList + hit-test de enlaces (ADR-0167); windows: TextBlock.Inlines con Run/Span/Hyperlink nativos, verificado on-device 2026-11-17 (estilos + Click → __elur_span_href → openUrl → Edge); backgroundColor sin equivalente en Span",
     },
     // ADR-0148: escritura puntual de la posición de scroll (unidades
     // lógicas) en scroll-view/list — el reconciler la emite al remontar

@@ -37,6 +37,9 @@ import {
 const VERIFIED_EXACT_PROPS = new Set([
     "checked", "columns", "endReachedThreshold", "horizontal",
     "inverted", "variant",
+    // spans: windows verificado on-device 2026-11-17 — Inlines
+    // Run/Span/Hyperlink, Click→__elur_span_href→openUrl→Edge.
+    "spans",
 ]);
 
 const VERIFIED_EXACT_EVENTS = new Set([

@@ -70,6 +70,13 @@ natprobe (`examples/natprobe`) ejecutado con `--dir` absoluto y captura
   línea), `textOverflow` (CharacterEllipsis visible), `fallbackSrc` +
   `error` (ImageFailed → `{message, fallback:true}` emitido y fallback
   pintado).
+- **Verificado exact (2026-11-17, tercera medición)**: `spans`
+  (TextBlock.Inlines con Run/Span/Hyperlink nativos — negrita+color
+  renderizados, Hyperlink focusable por Tab y Enter → Click →
+  `__elur_span_href` → linkNavigator → `openUrl` → Edge en la URL;
+  backgroundColor sin equivalente en Span). El camino `href` externo
+  (ShellExecuteW) queda verificado por el mismo flujo; `as` queda sin
+  efecto (ProtectedCursor no existe en el WASDK en uso).
 - **approx (cableado, sin medir)**: `min`/`max`/`value` (Slider),
   `src` (BitmapImage+Uri; path de error verificado, carga OK no),
   `load` (ImageOpened), `submit` (Enter→submit), `scrollTop`/
@@ -82,7 +89,8 @@ natprobe (`examples/natprobe`) ejecutado con `--dir` absoluto y captura
   focus/hover/pointer/contextMenu/longPress/pan/key/select events,
   `dir`, `ref` (rect Yoga relativo al padre — walk-up a ventana
   pendiente M1), `safeArea`/`keyboardAvoiding`/`layoutParams`
-  (recibidas, sin insets/delegados).
+  (recibidas, sin insets/delegados), `role`
+  (AutomationProperties.LocalizedControlType).
 - **TextBox bloqueado por defecto del OS (2026-11-18)**: la familia
   `text-input` completa (`placeholder`/`value`/`readOnly`/`editable`/
   `maxlength`/`multiline`/`rows`/`spellcheck`/`keyboard`/`selection`,
@@ -96,11 +104,11 @@ natprobe (`examples/natprobe`) ejecutado con `--dir` absoluto y captura
   el registro TSF/proxy para el edit control unpackaged). Apps
   empaquetadas (Notepad) funcionan — el código se mantiene y queda
   `approx` pendiente de verificación en un OS sano.
-- **no**: `spans`, `sticky`, canvas (`draw`), `url` (sin WebView),
+- **no**: `sticky`, canvas (`draw`), `url` (sin WebView),
   `platform-view`, `shell` material (sin swipe-back), a11y de
-  formulario/rango (`role`/`selected`/`expanded`/`invalid`/`valueMin`/
+  formulario/rango (`selected`/`expanded`/`invalid`/`valueMin`/
   `valueMax`/`valueNow`/`valueText`/`actions`), `action`/`pinch`/
-  `shortcut`, `autoCapitalize`, `enterkey`, `href`/`as`,
+  `shortcut`, `autoCapitalize`, `enterkey`,
   `animate*`/`stateStyle`, `autocomplete`.
 - **Efectos colaterales conocidos**: el presupuesto de aproximaciones
   sube (fichas ADR-0146 por nivel windows divergente) y el set

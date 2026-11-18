@@ -16,6 +16,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
 #include <winrt/Microsoft.UI.Xaml.h>
 
@@ -23,6 +24,16 @@ namespace mux = winrt::Microsoft::UI::Xaml;
 namespace muxc = winrt::Microsoft::UI::Xaml::Controls;
 
 namespace elur {
+
+// ADR-0147 — un tramo inline del prop `spans`: rango UTF-16 [s,e)
+// sobre el texto renderizado, estilo tipográfico y href opcional.
+// `kids` = spans contenidos enteros (solapamiento solo por anidación).
+struct WinSpan {
+  int s = 0, e = 0;
+  std::string href;
+  std::unordered_map<std::string, std::string> style;
+  std::vector<WinSpan> kids;
+};
 
 struct WinNode {
   int id = 0;
@@ -53,6 +64,9 @@ struct WinNode {
   bool imgLoaded = false, imgFailed = false;
   bool imgLoadFallback = false, imgFailFallback = false;
   int imgW = 0, imgH = 0;
+  // ADR-0147: spans del TextBlock — si hay, updateText materializa
+  // Inlines (Run/Span/Hyperlink) en vez de asignar .Text plano.
+  std::vector<WinSpan> spans;
   std::unordered_map<std::string, EventBind> events;
   std::unordered_map<std::string, std::string> visual;
   std::string textValue;
@@ -110,6 +124,7 @@ private:
   void swapVariant(WinNode &n, const std::string &variant);
   void wireCheckLike(int id, WinNode &n);
   void ensureRefresh(WinNode &n);
+  void applySpans(WinNode &n);
   muxc::Canvas surfaceOf(int parentId); // 0/desconocido → root_
   void applyVisual(WinNode &n);
   void relayout();

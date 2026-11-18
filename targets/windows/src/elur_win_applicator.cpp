@@ -12,12 +12,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cstdio>
 #include <winrt/Microsoft.UI.Input.h>
 #include <winrt/Microsoft.UI.Text.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.Primitives.h>
+#include <winrt/Microsoft.UI.Xaml.Documents.h>
 #include <winrt/Microsoft.UI.Xaml.Input.h>
 #include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
@@ -32,6 +34,7 @@ namespace wf = winrt::Windows::Foundation;
 namespace wu = winrt::Windows::UI;
 namespace wut = winrt::Microsoft::UI::Text;
 namespace mui = winrt::Microsoft::UI::Input;
+namespace muxd = winrt::Microsoft::UI::Xaml::Documents;
 namespace muxm = winrt::Microsoft::UI::Xaml::Media;
 namespace muxi = winrt::Microsoft::UI::Xaml::Input;
 using winrt::Microsoft::UI::Xaml::Thickness;
@@ -515,10 +518,126 @@ void WinApplicator::deleteNode(int id) {
 
 // ── Texto / props / estilos ────────────────────────────────────────
 
+// UTF-8 → UTF-16: los offsets de `spans` (ADR-0147) son unidades
+// UTF-16 sobre el texto renderizado, igual que hstring/wchar.
+std::wstring ws(const std::string &s) {
+  int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(),
+                              nullptr, 0);
+  std::wstring w((size_t)n, L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), n);
+  return w;
+}
+
+winrt::hstring hsw(std::wstring_view v) {
+  return winrt::hstring(v.data(), (uint32_t)v.size());
+}
+
+// Subset TEXT_SPAN_STYLE_KEYS (ADR-0147); backgroundColor no tiene
+// equivalente en Span — se ignora (approx).
+void spanStyle(const WinSpan &sp, muxd::TextElement const &el) {
+  namespace wuct = winrt::Windows::UI::Text;
+  for (auto const &[k, v] : sp.style) {
+    if (k == "color") {
+      if (auto b = brushOf(v))
+        el.Foreground(b);
+    } else if (k == "fontSize") {
+      el.FontSize(pxOf(v));
+    } else if (k == "fontWeight") {
+      int wgt = v == "bold" ? 700 : v == "normal" ? 400 : atoi(v.c_str());
+      wuct::FontWeight fw;
+      fw.Weight = (uint16_t)std::clamp(wgt, 1, 999);
+      el.FontWeight(fw);
+    } else if (k == "fontStyle") {
+      if (v == "italic")
+        el.FontStyle(wuct::FontStyle::Italic);
+      else if (v == "oblique")
+        el.FontStyle(wuct::FontStyle::Oblique);
+    } else if (k == "textDecoration") {
+      if (v == "underline")
+        el.TextDecorations(wuct::TextDecorations::Underline);
+      else if (v == "line-through")
+        el.TextDecorations(wuct::TextDecorations::Strikethrough);
+      else
+        el.TextDecorations(wuct::TextDecorations::None);
+    } else if (k == "fontFamily") {
+      el.FontFamily(muxm::FontFamily(hs(v)));
+    }
+  }
+}
+
+// Construye el árbol de spans desde la lista plana ordenada
+// (s asc, e desc): los que siguen a un span dentro de su rango son
+// sus hijos — el resto, sus hermanos.
+void treeify(const std::vector<WinSpan> &flat, size_t &i, int lo,
+             int hi, std::vector<WinSpan> &dst) {
+  while (i < flat.size() && flat[i].s >= lo && flat[i].e <= hi) {
+    WinSpan cur = flat[i++];
+    treeify(flat, i, cur.s, cur.e, cur.kids);
+    dst.push_back(std::move(cur));
+  }
+}
+
+// Emite Run/Span/Hyperlink en `out` para el rango [lo,hi): huecos
+// como Run plano y cada span como Span (o Hyperlink si href) con sus
+// kids anidados dentro — los rangos se clampean (ADR-0147).
+void emitSpanRange(const std::wstring &t, int lo, int hi,
+                   const std::vector<WinSpan> &inside,
+                   muxd::InlineCollection const &out, WinApplicator *self) {
+  int pos = lo;
+  auto run = [&](int a, int b) {
+    auto r = muxd::Run();
+    r.Text(hsw(std::wstring_view(t).substr((size_t)a, (size_t)(b - a))));
+    out.Append(r);
+  };
+  for (const WinSpan &sp : inside) {
+    int s = std::clamp(sp.s, lo, hi);
+    int e = std::clamp(sp.e, s, hi);
+    if (s > pos)
+      run(pos, s);
+    muxd::Span sub{nullptr};
+    if (sp.href.empty()) {
+      sub = muxd::Span();
+    } else {
+      // ADR-0133/0147: el handler JS decide interna vs openUrl.
+      muxd::Hyperlink hl;
+      std::string url = sp.href;
+      auto self_ = self;
+      hl.Click([self_, url](auto const &,
+                            muxd::HyperlinkClickEventArgs const &) {
+        self_->cb_.callHandlerStr("__elur_span_href", url.c_str());
+      });
+      sub = hl;
+    }
+    spanStyle(sp, sub);
+    emitSpanRange(t, s, e, sp.kids, sub.Inlines(), self);
+    out.Append(sub);
+    pos = e;
+  }
+  if (pos < hi)
+    run(pos, hi);
+}
+
+void WinApplicator::applySpans(WinNode &n) {
+  if (!n.textBlock)
+    return;
+  auto inlines = n.textBlock.Inlines();
+  inlines.Clear();
+  if (n.spans.empty()) {
+    n.textBlock.Text(hs(n.textValue));
+    return;
+  }
+  std::wstring t = ws(n.textValue);
+  emitSpanRange(t, 0, (int)t.size(), n.spans, inlines, this);
+}
+
 void WinApplicator::updateText(WinNode &n, const std::string &val) {
   n.textValue = val;
-  if (n.textBlock)
-    n.textBlock.Text(hs(val));
+  if (n.textBlock) {
+    if (!n.spans.empty())
+      applySpans(n);
+    else
+      n.textBlock.Text(hs(val));
+  }
   else if (n.button)
     n.button.Content(winrt::box_value(hs(val)));
   else if (n.input) {
@@ -674,6 +793,63 @@ void WinApplicator::updateProp(WinNode &n, const std::string &key,
           JS_ToBool(ctx, val)
               ? mux::Automation::Peers::AccessibilityView::Control
               : mux::Automation::Peers::AccessibilityView::Raw);
+    return;
+  }
+  if (key == "role") {
+    // LocalizedControlType solo anuncia el rol al narrador — no cambia
+    // comportamiento (igual que android role→contentDescription).
+    if (n.el)
+      mux::Automation::AutomationProperties::SetLocalizedControlType(
+          n.el, hs(jsStr(ctx, val)));
+    return;
+  }
+  if (key == "href" || key == "as") {
+    // ADR-0133 — el reconciler ya convirtió href→press/openUrl; el
+    // cursor de enlace no existe en este WASDK (ProtectedCursor ausente).
+    return;
+  }
+  if (key == "spans" && n.textBlock) {
+    // ADR-0147 — array {start,end,style,href} normalizado por el
+    // reconciler (orden s asc/e desc, anidación verificada); aquí solo
+    // se construye el árbol por contención.
+    n.spans.clear();
+    std::vector<WinSpan> flat;
+    int64_t len = 0;
+    JS_GetLength(ctx, val, &len);
+    for (int64_t i = 0; i < len; i++) {
+      JSValue it = JS_GetPropertyInt64(ctx, val, i);
+      WinSpan sp;
+      sp.s = jsInt(ctx, it, "start");
+      sp.e = jsInt(ctx, it, "end");
+      sp.href = jsGetStr(ctx, it, "href");
+      JSValue st = jsGet(ctx, it, "style");
+      JSPropertyEnum *tab = nullptr;
+      uint32_t plen = 0;
+      if (JS_GetOwnPropertyNames(ctx, &tab, &plen, st,
+                                 JS_GPN_STRING_MASK |
+                                     JS_GPN_ENUM_ONLY) == 0) {
+        for (uint32_t k = 0; k < plen; k++) {
+          JSValue keyv = JS_AtomToString(ctx, tab[k].atom);
+          std::string skey = jsStr(ctx, keyv);
+          JS_FreeValue(ctx, keyv);
+          JSValue sv = JS_GetProperty(ctx, st, tab[k].atom);
+          sp.style[skey] = jsStr(ctx, sv);
+          JS_FreeValue(ctx, sv);
+          JS_FreeAtom(ctx, tab[k].atom);
+        }
+        js_free(ctx, tab);
+      }
+      JS_FreeValue(ctx, st);
+      flat.push_back(std::move(sp));
+      JS_FreeValue(ctx, it);
+    }
+    std::sort(flat.begin(), flat.end(),
+              [](const WinSpan &a, const WinSpan &b) {
+                return a.s < b.s || (a.s == b.s && a.e > b.e);
+              });
+    size_t idx = 0;
+    treeify(flat, idx, 0, INT_MAX, n.spans);
+    applySpans(n);
     return;
   }
   // ─ TextBlock ──
