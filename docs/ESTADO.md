@@ -583,8 +583,9 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   engine/fp del manifiesto al init — `MainActivity.kt`).
 - **Plataformas**: Linux nativo implementado (GTK4, TCK 36/36 — incl. platform views + gaps certificados, ADR-0181);
   Windows nativo implementado (WinUI 3, ADR-0220 — verificado en
-  26H2 retail con familia de edición bloqueada por defecto del OS,
-  #7321); macOS y ChromeOS
+  Win10 22H2 y Win11 26H2 retail con familia de edición bloqueada
+  por defecto sistémico del self-contained WASDK, #7321);
+  macOS y ChromeOS
   pendientes (ADR-0180 — Tauri descartado); iOS pendiente
   (ADR-0010, requiere Mac); SDUI y 120 Hz diferidos por scope.
 - Heap JS en métricas: sin API de engine (ausencia aceptada).

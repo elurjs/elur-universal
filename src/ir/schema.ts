@@ -704,12 +704,12 @@ export interface CapabilityEntry {
 export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     placeholder: { web: "exact", android: "exact", linux: "exact",
         windows: "approx",
-        note: "windows: cableado (TextBox.PlaceholderText); TextBox E_FAIL 0x80004005 en el render de Xaml — medido en retail limpio 26H2 26300.9457, packaged y unpackaged (issue #7321)",
+        note: "windows: cableado (TextBox.PlaceholderText); TextBox E_FAIL 0x80004005 en el render de Xaml — reproducido en Win10 22H2 y Win11 26H2 retail, packaged y unpackaged (issue #7321)",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     value: { web: "exact", android: "exact", linux: "exact",
         windows: "approx",
-        note: "windows: cableado (TextBox.Text / Slider.Value); slider verificado en vivo en retail 26H2 (flechas mueven el valor); TextBox E_FAIL en render (issue #7321)",
+        note: "windows: cableado (TextBox.Text / Slider.Value); slider verificado en vivo en Win10 22H2 + Win11 26H2 retail (flechas mueven el valor); TextBox E_FAIL en render (issue #7321)",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     // ADR-0117: `checked` viaja por update-semantics — materializa
@@ -756,7 +756,7 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         divergence: { class: "normativa", adr: "ADR-0123" },
     },
     keyboard: { web: "exact", android: "exact", linux: "exact",
-        windows: "approx", note: "linux: input purpose GTK + visibility=false en password (ADR-0179); windows: TextBox.InputScope cableado; TextBox E_FAIL en render en retail 26H2 (issue #7321)",
+        windows: "approx", note: "linux: input purpose GTK + visibility=false en password (ADR-0179); windows: TextBox.InputScope cableado; TextBox E_FAIL en render en Win10 22H2 + Win11 26H2 retail (issue #7321)",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     autocomplete: {
@@ -774,12 +774,12 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     maxlength: {
         web: "exact", android: "exact", linux: "approx",
         windows: "approx",
-        note: "linux: gtk_entry_set_max_length cuenta code points; web/android unidades UTF-16 — difieren fuera del BMP; windows: TextBox.MaxLength cableado; TextBox E_FAIL en render en retail 26H2 (issue #7321)",
+        note: "linux: gtk_entry_set_max_length cuenta code points; web/android unidades UTF-16 — difieren fuera del BMP; windows: TextBox.MaxLength cableado; TextBox E_FAIL en render en Win10 22H2 + Win11 26H2 retail (issue #7321)",
         divergence: { class: "aproximacion", adr: "ADR-0179" },
     },
     selection: { web: "exact", android: "exact", linux: "exact",
         windows: "approx",
-        note: "windows: TextBox.SelectionStart/Length cableado; TextBox E_FAIL en render en retail 26H2 (issue #7321)",
+        note: "windows: TextBox.SelectionStart/Length cableado; TextBox E_FAIL en render en Win10 22H2 + Win11 26H2 retail (issue #7321)",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     label: {

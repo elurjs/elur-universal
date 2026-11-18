@@ -773,16 +773,19 @@ sigue abierto:
   Windows 11 Pro 26H2 retail limpia 26300.9457: botones, toggles,
   slider, spans/href, scroll, imagen+fallback, medición y eventos
   funcionan; pipeline MSIX (signed + dev-register) operativo.
-  **Residual bloqueante de OS**: familia de edición (`TextBox`/
-  `PasswordBox`/`RichEditBox`) muere en el pase de render con
-  `E_FAIL 0x80004005` — reproducido unpackaged y con identidad de
-  paquete real; `XamlControlsResources` tampoco resuelve (su propio
-  merge lanza `0x8000ffff` en ambos modos); UIA no expone el
-  subárbol Xaml. Defecto sistémico 26H2 (ui-xaml#7321, proxies
-  TSF/COM sin registrar) — text-input queda `approx` cableado,
-  pendiente de re-verificar en Win10 22H2 o 24H2/25H2 retail.
-  También pendiente: Hermes-windows, firma Authenticode real,
-  deep links por protocol activation del manifest.
+  **Residual bloqueante de plataforma**: familia de edición
+  (`TextBox`/`PasswordBox`/`RichEditBox`) muere en el pase de
+  render con `E_FAIL 0x80004005` — reproducido en **Win10 Pro
+  22H2 (19045.2965) y Win11 26H2 (26300.9457) retail**, unpackaged
+  y con identidad de paquete real; `XamlControlsResources`
+  tampoco resuelve (su propio merge lanza `0x8000ffff` en ambos
+  OS); UIA no expone el subárbol Xaml. Defecto sistémico del
+  despliegue self-contained WASDK (ui-xaml#7321, proxies TSF/COM
+  sin registrar) — text-input queda `approx` cableado; única
+  vía restante probable: publicación por Store o runtime WASDK
+  framework-channel instalado. También pendiente: Hermes-windows,
+  firma Authenticode real, deep links por protocol activation
+  del manifest.
 - [x] **Eventos ADR-0179 on-device Android** — CERRADO 2026-10-13.
   `ElurEventsTckTest` (UiDevice + `dumpWindowHierarchy`, canal de
   instrumentación — `adb shell input` quedó descartado: MIUI filtra

@@ -50,7 +50,7 @@ nativo, pero no existe host: `elur dev --target windows` no lanza nada y
   SSH + capturas); el host requiere Win10 1809+ / WinAppSDK 1.6+ en la
   máquina destino, documentado para consumidores.
 
-## Medición en vivo (2026-11-17/18 — VirtualBox Win11 26H2 retail 26300.9457, WinAppSDK 2.7)
+## Medición en vivo (2026-11-17/18 — VirtualBox Win11 26H2 retail 26300.9457 + Win10 Pro 22H2 retail 19045.2965, WinAppSDK 2.7)
 
 Host compilado con MSVC 14.44 / SDK 10.0.26100 / QuickJS-ng en proceso;
 natprobe (`examples/natprobe`) ejecutado con `--dir` absoluto y captura
@@ -140,16 +140,36 @@ natprobe (`examples/natprobe`) ejecutado con `--dir` absoluto y captura
     12.7.0.0 (x64) desplegados app-local — crash idéntico.
   Causa raíz compatible con microsoft/microsoft-ui-xaml#7321
   (`Failed to find proxy registration` de interfaces TSF —
-  `0x80040155` — que desemboca en el `E_FAIL` visto): en 26H2 el
-  stack de edición y el merge de recursos requieren un registro
-  COM que ni apps unpackaged ni con identidad real obtienen —
-  es defecto sistémico de la build, no de empaquetado ni de
-  versión de WASDK. El código se mantiene `approx` pendiente
-  de un OS donde TextBox viva (Win10 22H2 o 24H2/25H2 retail).
+  `0x80040155` — que desemboca en el `E_FAIL` visto): el stack
+  de edición y el merge de recursos requieren un registro COM
+  que ni apps unpackaged ni con identidad de paquete obtienen.
   Pipeline MSIX queda verificado para distribución: manifest
   completo, `runFullTrust`, protocolo `elur://`, firma self-signed,
   `Import-Certificate` a `TrustedPeople`, dev-mode y
   `Add-AppxPackage -Register` contra staging escribible.
+- **Reproducido en Windows 10 — NO es regresión de 26H2**
+  (2026-11-18, VM Win10 Pro 22H2 retail limpia `10.0.19045.2965`,
+  VirtualBox, mismo exe self-contained x64 + CRT app-local):
+  - `tinput` STAGE=1 (TextBox pelado): misma secuencia — init
+    completo, mount OK, `unhandled hr=0x80004005` en el pase de
+    render, proceso sale con `0xC0000005`. Firma idéntica a 26H2.
+  - El merge `XamlControlsResources` también lanza `0x8000ffff`
+    — el defecto de proxies COM es transversal, no de la build.
+  - Control negativo: natprobe completo corre estable (misma
+    superficie que en 26H2 — templated controls, spans, scroll,
+    imagen+fallback, medición).
+  - Requisito de despliegue medido: Win10/11 limpios exigen el
+    CRT app-local (`msvcp140*.dll`, `vcruntime140*.dll` junto al
+    exe) — el VCRedist no viene en la instalación base.
+  Conclusión revisada: el defecto es **sistémico del deployment
+  self-contained de WASDK**, no específico de 26H2 ni de
+  empaquetado — cualquier app WinUI 3 code-only sin cert store
+  choca con los proxies TSF/COM sin registrar. `text-input`
+  queda `approx` cableado; candidatos restantes para revivirlo:
+  app publicada por Store (firma real), WASDK framework-dependent
+  con runtime instalado del canal oficial (la variante fd
+  app-local murió en `Application::Start` antes de `OnLaunched`
+  — distinto del crash de render, quizá despliegue incompleto).
 - **La VM vieja estaba corrupta, no era defecto del OS**: la
   referencia anterior ("todos los templated hacen fail-fast en el
   ctor") era servicio dañado — en la instalación limpia de la
@@ -179,9 +199,12 @@ natprobe (`examples/natprobe`) ejecutado con `--dir` absoluto y captura
   interactiva, o input por `keyboardputscancode` de VirtualBox.
   Scheduled tasks `InteractiveToken` en una sesión sin token renovable
   quedan "En cola" — lanzar por Win+R/launcher directo en ese caso.
-- **Entorno**: la verificación corre en VM **retail limpia**
-  (Win11 Pro 26H2 26300.9457, ISO oficial es-MX, autologon +
-  Guest Additions, 8GB/4CPU). La VM Canary anterior quedó
+- **Entorno**: la verificación corre en VMs **retail limpias**
+  (Win11 Pro 26H2 26300.9457 y Win10 Pro 22H2 19045.2965, ISOs
+  oficiales es-MX, autologon + Guest Additions). Win10 pedía
+  CRT app-local (sin VCRedist de base) — el despliegue copia
+  `msvcp140*.dll`/`vcruntime140*.dll` junto al exe. La VM
+  Canary anterior quedó
   descartada como referencia (servicing borró workspace, sshd y
   usuarios dos veces — el fail-fast masivo de templated era
   corrupción suya, no del OS). Lección operativa: desmontar la
