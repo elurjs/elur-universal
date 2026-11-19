@@ -1322,3 +1322,55 @@ expone budget) y un `workletArm` simulado no puede cortar un bucle
 infinito real — colgaría el motor. El skip por capability es el
 comportamiento correcto; instalar la cap en un harness modificado sería
 probar un motor distinto del que se distribuye.
+
+## 14. Paridad restante — plan concreto (2026-11-19, commit ef6102e)
+
+Lo hecho en esta ola: linux `sticky` (GtkFixed+adjustment, ADR-0150),
+`multiline`/`rows` (swap GtkEntry→GtkScrolledWindow+GtkTextView con
+paths duales), `maxlength` UTF-16 (entry+buffer), android `pinch`
+(ScaleGestureDetector — primer emisor del vocabulario). TCK linux
+38/38 verde. Lo que falta, ordenado por bloqueo:
+
+- [ ] **Windows `AutomationPeer` custom** — UNA pieza cierra 4 `no`:
+  `selected`, `expanded`, `valueText`, `actions`. Diseño: subclass
+  FrameworkElement por tipo semántico + `OnCreateAutomationPeer` que
+  exponga `ISelectionItemProvider`/`IExpandCollapseProvider`/
+  `IValueProvider`/`IInvokeProvider` leyendo del nodo Elur. Es la vía
+  oficial — los attached `AutomationProperties` no cubren estos
+  patrones. ~1-2 días de C++/WinRT + probes UIA.
+- [ ] **Windows transiciones `nav-*`** — hoy swap instantáneo
+  (warn-once honesto; Linux sí coreografía). Diseño: retener el
+  visual saliente en un Canvas temporal + `Compositor` translate
+  (mismo modelo que linux `gtk_fixed_move` por frame); la mecánica de
+  retain ya existe en el aplicador (detached nav).
+- [ ] **Windows sesión de medición gestual** — wiring existe; falta
+  ejercitar en Win10 UIA: `blur` (foco entre 2 controles),
+  `contextMenu` (Shift+F10), `key`/`shortcut` (SendKeys), `pan`/
+  `pointer`/`hover`/`longPress` (gestos), `scrollTop`/`scrollLeft`
+  (ScrollPattern), `selection` prop (TextPattern), `src`/`load`
+  (data-URI→ImageOpened), `focused`, `readOnly`, `dir`. Esperado:
+  ~10 props/eventos `approx→exact` solo por medirlos.
+- [ ] **TCK-UIA runner** — portar `cli/tck-platform-linux.mjs` a
+  UIA (PowerShell/pythonnet): misma lista de checks sobre el árbol
+  UIA + SendKeys/SendInput. Paridad de *evidencia* con Linux 38/38 —
+  hoy windows mide con probes manuales.
+- [ ] **`shell` prop (normativa)** — hoy `no` en linux+windows por
+  diseño: la barra de tabs es cromo móvil. Decisión pendiente: tabs
+  desktop = `NavigationView` (winui) / `GtkStackSwitcher` (gtk)
+  anclado top/side, o `no` permanente con ADR. El *tipo* shell
+  (viewport nav) ya existe en los 3 nativos.
+- [ ] **Web/linux/windows `pinch`** — android ya emite; web puede
+  usar `touch`+`gesturechange`/PointerEvents (2 pointers);
+  linux `GtkGestureZoom`; windows `ManipulationDelta` con
+  `ManipulationMode::Scale`. ~medio día cada uno.
+- [ ] **Linux multiline — verificación GTK** — compila; falta
+  ejercitar en host real (entry→swap con @input/@select ya
+  attachados, rows=3 altura, Enter=newline sin submit).
+- [ ] **`accessible=false` windows** — `SetAccessibilityView(Raw)`
+  aplicado pero el nodo sigue en ControlView (verificado UIA): el
+  control sigue visible en Raw view — la semántica UIA es distinta
+  de AT-SPI. Posible fix: quitar del árbol via peer custom (mismo
+  bloqueo que AutomationPeer).
+- [ ] **`label` en `text` linux** — GTK4: accessible-name de un label
+  es su propio texto; workaround posible: contenedor accesible
+  envolvente (cambia árbol visual — decidir).
