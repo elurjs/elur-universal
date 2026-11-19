@@ -1358,22 +1358,38 @@ void WinApplicator::attachEvent(int id, const std::string &event,
   n.events[event] = EventBind{handler, continuous, payload};
 
   if (event == "press") {
+    // ADR-0179: el release que cierra un longPress o un pan disparado
+    // no es press — los consume lpFired/panMoved (una sola vez).
+    auto consumeGesture = [](WinNode &nn) {
+      if (nn.lpFired || nn.panMoved) {
+        nn.lpFired = false;
+        nn.panMoved = false;
+        return true;
+      }
+      return false;
+    };
     if (n.button) {
       if (!n.tokClick.value)
-        n.tokClick = n.button.Click([this, id](auto const &, auto const &) {
-          auto i = nodes_.find(id);
-          if (i != nodes_.end() && i->second.events.count("press"))
-            emitEvent(i->second, "press", "user", "{}",
-                      i->second.events["press"]);
-        });
+        n.tokClick = n.button.Click(
+            [this, id, consumeGesture](auto const &, auto const &) {
+              auto i = nodes_.find(id);
+              if (i == nodes_.end() || consumeGesture(i->second))
+                return;
+              if (i->second.events.count("press"))
+                emitEvent(i->second, "press", "user", "{}",
+                          i->second.events["press"]);
+            });
     } else if (n.el) {
-      n.el.Tapped([this, id](auto const &,
-                             muxi::TappedRoutedEventArgs const &) {
-        auto i = nodes_.find(id);
-        if (i != nodes_.end() && i->second.events.count("press"))
-          emitEvent(i->second, "press", "user", "{}",
-                    i->second.events["press"]);
-      });
+      n.el.Tapped(
+          [this, id, consumeGesture](auto const &,
+                                     muxi::TappedRoutedEventArgs const &) {
+            auto i = nodes_.find(id);
+            if (i == nodes_.end() || consumeGesture(i->second))
+              return;
+            if (i->second.events.count("press"))
+              emitEvent(i->second, "press", "user", "{}",
+                        i->second.events["press"]);
+          });
     }
     return;
   }
@@ -1566,12 +1582,23 @@ void WinApplicator::attachEvent(int id, const std::string &event,
     n.el.PointerExited(
         [firePt](auto const &,
                  muxi::PointerRoutedEventArgs const &e) { firePt("leave", e); });
-    n.el.PointerPressed(
-        [firePt](auto const &,
-                 muxi::PointerRoutedEventArgs const &e) { firePt("down", e); });
-    n.el.PointerReleased(
-        [firePt](auto const &,
-                 muxi::PointerRoutedEventArgs const &e) { firePt("up", e); });
+    // down/up sobre un Button llega handled: AddHandler los ve igual.
+    n.el.AddHandler(
+        mux::UIElement::PointerPressedEvent(),
+        winrt::box_value(muxi::PointerEventHandler(
+            [firePt](auto const &,
+                     muxi::PointerRoutedEventArgs const &e) {
+              firePt("down", e);
+            })),
+        true);
+    n.el.AddHandler(
+        mux::UIElement::PointerReleasedEvent(),
+        winrt::box_value(muxi::PointerEventHandler(
+            [firePt](auto const &,
+                     muxi::PointerRoutedEventArgs const &e) {
+              firePt("up", e);
+            })),
+        true);
     return;
   }
   if (event == "contextMenu" && n.el) {
@@ -1592,121 +1619,289 @@ void WinApplicator::attachEvent(int id, const std::string &event,
     return;
   }
   if (event == "longPress" && n.el) {
+    auto fireLp = [this, id](float x, float y) {
+      auto i = nodes_.find(id);
+      if (i == nodes_.end())
+        return;
+      auto eb = i->second.events.find("longPress");
+      if (eb == i->second.events.end())
+        return;
+      char buf[64];
+      snprintf(buf, sizeof(buf), "{\"x\":%.1f,\"y\":%.1f}", x, y);
+      emitEvent(i->second, "longPress", "user", buf, eb->second);
+    };
+    // ADR-0179: umbral del SO — Holding cubre touch/pen; el ratón no
+    // genera Holding en WinUI3, así que lleva un timer propio
+    // (500 ms / cancela a 8 px — el estándar web del ADR).
     n.el.Holding(
-        [this, id](auto const &, muxi::HoldingRoutedEventArgs const &e) {
+        [this, id, fireLp](auto const &,
+                           muxi::HoldingRoutedEventArgs const &e) {
+          if (e.HoldingState() != mui::HoldingState::Started)
+            return;
           auto i = nodes_.find(id);
-          if (i == nodes_.end() ||
-              e.HoldingState() != mui::HoldingState::Started)
+          if (i == nodes_.end())
             return;
-          auto eb = i->second.events.find("longPress");
-          if (eb == i->second.events.end())
-            return;
+          i->second.lpFired = true;
           auto pt = e.GetPosition(i->second.el);
-          char buf[64];
-          snprintf(buf, sizeof(buf), "{\"x\":%.1f,\"y\":%.1f}", pt.X, pt.Y);
-          emitEvent(i->second, "longPress", "user", buf, eb->second);
+          fireLp((float)pt.X, (float)pt.Y);
+        });
+    // AddHandler(handledEventsToo): Button marca pressed/released
+    // handled — con += el timer no vería nunca el ciclo del ratón.
+    n.el.AddHandler(
+        mux::UIElement::PointerPressedEvent(),
+        winrt::box_value(muxi::PointerEventHandler(
+            [this, id](auto const &,
+                       muxi::PointerRoutedEventArgs const &e) {
+              auto i = nodes_.find(id);
+              if (i == nodes_.end())
+                return;
+              WinNode &nn = i->second;
+              nn.lpFired = false;
+              if (!nn.lpTimer) {
+                nn.lpTimer = mux::DispatcherTimer();
+                nn.lpTimer.Interval(
+                    wf::TimeSpan{std::chrono::milliseconds(500)});
+                nn.lpTimer.Tick([this, id](auto const &, auto const &) {
+                  auto it = nodes_.find(id);
+                  if (it == nodes_.end())
+                    return;
+                  it->second.lpTimer.Stop();
+                  auto eb = it->second.events.find("longPress");
+                  if (eb == it->second.events.end())
+                    return;
+                  it->second.lpFired = true;
+                  char buf[64];
+                  snprintf(buf, sizeof(buf), "{\"x\":%.1f,\"y\":%.1f}",
+                           it->second.lpX, it->second.lpY);
+                  emitEvent(it->second, "longPress", "user", buf,
+                            eb->second);
+                });
+              }
+              auto pt = e.GetCurrentPoint(nn.el).Position();
+              nn.lpX = (float)pt.X;
+              nn.lpY = (float)pt.Y;
+              nn.lpTimer.Start();
+            })),
+        true);
+    auto cancelLp = [this, id](float mx, float my, bool hard) {
+      auto i = nodes_.find(id);
+      if (i == nodes_.end() || !i->second.lpTimer)
+        return;
+      if (hard ||
+          std::abs(mx - i->second.lpX) > 8.f ||
+          std::abs(my - i->second.lpY) > 8.f)
+        i->second.lpTimer.Stop();
+    };
+    // El gesto reclamado a manipulación con desplazamiento real no es
+    // longPress — ManipulationStarted llega ya en el press (Translate
+    // activo), así que se cancela por distancia, no por el inicio.
+    n.el.ManipulationDelta(
+        [this, id, cancelLp](
+            auto const &,
+            muxi::ManipulationDeltaRoutedEventArgs const &e) {
+          auto cum = e.Cumulative().Translation;
+          if (std::abs((float)cum.X) > 8.f ||
+              std::abs((float)cum.Y) > 8.f)
+            cancelLp(0, 0, true);
+        });
+    n.el.AddHandler(
+        mux::UIElement::PointerMovedEvent(),
+        winrt::box_value(muxi::PointerEventHandler(
+            [this, id, cancelLp](
+                auto const &, muxi::PointerRoutedEventArgs const &e) {
+              auto i = nodes_.find(id);
+              if (i == nodes_.end())
+                return;
+              auto pt = e.GetCurrentPoint(i->second.el).Position();
+              cancelLp((float)pt.X, (float)pt.Y, false);
+            })),
+        true);
+    n.el.AddHandler(
+        mux::UIElement::PointerReleasedEvent(),
+        winrt::box_value(muxi::PointerEventHandler(
+            [this, id, cancelLp](
+                auto const &, muxi::PointerRoutedEventArgs const &) {
+              cancelLp(0, 0, true);
+            })),
+        true);
+    n.el.PointerExited(
+        [this, id, cancelLp](auto const &,
+                             muxi::PointerRoutedEventArgs const &) {
+          cancelLp(0, 0, true);
+        });
+    n.el.PointerCaptureLost(
+        [this, id, cancelLp](auto const &,
+                             muxi::PointerRoutedEventArgs const &) {
+          cancelLp(0, 0, true);
         });
     return;
   }
+  // El gesture recognizer lo genera el elemento más profundo bajo el
+  // puntero (Button captura el contacto y los PointerMoved no llegan
+  // al wrapper; ManipulationDelta tampoco burbujea — solo Started/
+  // Completed). Pan/pinch escuchan ese elemento, que además necesita
+  // los modos reales: System produce Started/Completed con cum=0.
+  auto gestureEl = [&n]() -> mux::UIElement {
+    if (n.button) return n.button;
+    if (n.input) return n.input;
+    if (n.swEl) return n.swEl;
+    if (n.slider) return n.slider;
+    if (n.image) return n.image;
+    return n.el;
+  };
   if (event == "pan" && n.el) {
-    n.el.ManipulationMode(
-        n.el.ManipulationMode() |
+    auto ge = gestureEl();
+    // Pan por ManipulationDelta en el elemento gestual (ge): el
+    // recognizer vive en el control más profundo — los deltas no
+    // burbujean al host (Started/Completed sí). Slop 8px como
+    // GtkGestureDrag; el reclamo niega longPress (timer) y el press
+    // del release (consumeGesture). Payload {x,y} = posición del
+    // contacto en coords del elemento, {dx,dy} = traslación
+    // acumulada — mismo contrato que GTK.
+    ge.ManipulationMode(
+        (ge.ManipulationMode() & ~muxi::ManipulationModes::System) |
         muxi::ManipulationModes::TranslateX |
-        muxi::ManipulationModes::TranslateY);
-    n.el.ManipulationStarted(
+        muxi::ManipulationModes::TranslateY |
+        muxi::ManipulationModes::Scale);
+    auto emitPan = [this, id](const char *phase, float px, float py,
+                              float ox, float oy) {
+      auto i = nodes_.find(id);
+      if (i == nodes_.end())
+        return;
+      auto eb = i->second.events.find("pan");
+      if (eb == i->second.events.end())
+        return;
+      char buf[160];
+      snprintf(buf, sizeof(buf),
+               "{\"phase\":\"%s\",\"x\":%.1f,\"y\":%.1f,"
+               "\"dx\":%.1f,\"dy\":%.1f}",
+               phase, px, py, ox, oy);
+      emitEvent(i->second, "pan", "user", buf, eb->second);
+    };
+    ge.ManipulationStarted(
         [this, id](auto const &,
                    muxi::ManipulationStartedRoutedEventArgs const &) {
           auto i = nodes_.find(id);
-          if (i != nodes_.end()) {
-            i->second.panX0 = 0;
-            i->second.panY0 = 0;
+          if (i != nodes_.end())
+            i->second.panMoved = false;
+        });
+    ge.ManipulationDelta(
+        [this, id, emitPan](
+            auto const &,
+            muxi::ManipulationDeltaRoutedEventArgs const &e) {
+          auto i = nodes_.find(id);
+          if (i == nodes_.end())
+            return;
+          WinNode &nn = i->second;
+          auto cum = e.Cumulative().Translation;
+          float ox = (float)cum.X, oy = (float)cum.Y;
+          bool first = false;
+          if (!nn.panMoved) {
+            if (std::hypot(ox, oy) <= 8.f)
+              return;
+            nn.panMoved = true;
+            first = true;
+            if (nn.lpTimer)
+              nn.lpTimer.Stop();
           }
+          auto pos = e.Position();
+          emitPan(first ? "start" : "move", (float)pos.X, (float)pos.Y,
+                  ox, oy);
         });
-    n.el.ManipulationDelta(
-        [this, id](auto const &,
-                   muxi::ManipulationDeltaRoutedEventArgs const &e) {
+    ge.ManipulationCompleted(
+        [this, id, emitPan](
+            auto const &,
+            muxi::ManipulationCompletedRoutedEventArgs const &e) {
           auto i = nodes_.find(id);
-          if (i == nodes_.end())
-            return;
-          WinNode &nn = i->second;
-          auto eb = nn.events.find("pan");
-          if (eb == nn.events.end())
+          if (i == nodes_.end() || !i->second.panMoved)
             return;
           auto cum = e.Cumulative().Translation;
-          auto t = e.Delta().Translation;
-          nn.panX0 += (float)t.X;
-          nn.panY0 += (float)t.Y;
-          char buf[160];
-          snprintf(buf, sizeof(buf),
-                   "{\"phase\":\"update\",\"x\":%.1f,\"y\":%.1f,"
-                   "\"dx\":%.1f,\"dy\":%.1f}",
-                   nn.panX0, nn.panY0, cum.X, cum.Y);
-          emitEvent(nn, "pan", "user", buf, eb->second);
-        });
-    n.el.ManipulationCompleted(
-        [this, id](auto const &,
-                   muxi::ManipulationCompletedRoutedEventArgs const &e) {
-          auto i = nodes_.find(id);
-          if (i == nodes_.end())
-            return;
-          WinNode &nn = i->second;
-          auto eb = nn.events.find("pan");
-          if (eb == nn.events.end())
-            return;
-          auto cum = e.Cumulative().Translation;
-          char buf[160];
-          snprintf(buf, sizeof(buf),
-                   "{\"phase\":\"end\",\"x\":%.1f,\"y\":%.1f,"
-                   "\"dx\":%.1f,\"dy\":%.1f}",
-                   nn.panX0, nn.panY0, cum.X, cum.Y);
-          emitEvent(nn, "pan", "user", buf, eb->second);
+          auto pos = e.Position();
+          emitPan("end", (float)pos.X, (float)pos.Y, (float)cum.X,
+                  (float)cum.Y);
         });
     return;
   }
   if (event == "pinch" && n.el) {
     // events.ts {scale,focalX,focalY,phase} — ManipulationDelta con
-    // modo Scale (OR con el modo vigente: pan puede coexistir).
-    n.el.ManipulationMode(n.el.ManipulationMode() |
-                          muxi::ManipulationModes::Scale);
-    n.el.ManipulationStarted(
+    // modo Scale. El delta dispara con CUALQUIER manipulación (un pan
+    // de un dedo también es manipulación): el gesto solo es pinch si
+    // hubo 2+ contactos simultáneos — ptrCount los lleva la cuenta.
+    auto ge = gestureEl();
+    ge.ManipulationMode((ge.ManipulationMode() &
+                         ~muxi::ManipulationModes::System) |
+                        muxi::ManipulationModes::Scale);
+    // AddHandler(handledEventsToo): los controles marcan pressed
+    // handled; la cuenta de contactos tiene que verlos igual.
+    n.el.AddHandler(
+        mux::UIElement::PointerPressedEvent(),
+        winrt::box_value(muxi::PointerEventHandler(
+            [this, id](auto const &,
+                       muxi::PointerRoutedEventArgs const &) {
+              auto i = nodes_.find(id);
+              if (i != nodes_.end())
+                i->second.ptrCount++;
+            })),
+        true);
+    auto dropPtr = [this, id]() {
+      auto i = nodes_.find(id);
+      if (i != nodes_.end() && i->second.ptrCount > 0)
+        i->second.ptrCount--;
+    };
+    n.el.AddHandler(
+        mux::UIElement::PointerReleasedEvent(),
+        winrt::box_value(muxi::PointerEventHandler(
+            [this, id, dropPtr](
+                auto const &, muxi::PointerRoutedEventArgs const &) {
+              dropPtr();
+            })),
+        true);
+    n.el.PointerCaptureLost(
+        [this, id, dropPtr](auto const &,
+                            muxi::PointerRoutedEventArgs const &) {
+          dropPtr();
+        });
+    ge.ManipulationStarted(
         [this, id](auto const &, auto const &) {
           auto i = nodes_.find(id);
-          if (i == nodes_.end())
-            return;
-          auto eb = i->second.events.find("pinch");
-          if (eb == i->second.events.end())
-            return;
-          emitEvent(i->second, "pinch", "user",
-                    "{\"phase\":\"start\",\"scale\":1,\"focalX\":0,"
-                    "\"focalY\":0}",
-                    eb->second);
+          if (i != nodes_.end())
+            i->second.pinchActive = false;
         });
-    n.el.ManipulationDelta(
+    ge.ManipulationDelta(
         [this, id](auto const &,
                    muxi::ManipulationDeltaRoutedEventArgs const &e) {
           auto i = nodes_.find(id);
-          if (i == nodes_.end())
+          if (i == nodes_.end() || i->second.ptrCount < 2)
             return;
           auto eb = i->second.events.find("pinch");
           if (eb == i->second.events.end())
             return;
+          auto pos = e.Position();
+          char buf[160];
+          if (!i->second.pinchActive) {
+            i->second.pinchActive = true;
+            snprintf(buf, sizeof(buf),
+                     "{\"phase\":\"start\",\"scale\":1,\"focalX\":%.1f,"
+                     "\"focalY\":%.1f}",
+                     (float)pos.X, (float)pos.Y);
+            emitEvent(i->second, "pinch", "user", buf, eb->second);
+          }
           float sc = (float)e.Delta().Scale;
           if (sc == 1.f || sc != sc)
             return;
           auto cum = e.Cumulative().Scale;
-          auto pos = e.Position();
-          char buf[160];
           snprintf(buf, sizeof(buf),
                    "{\"phase\":\"move\",\"scale\":%.3f,"
                    "\"focalX\":%.1f,\"focalY\":%.1f}",
                    (float)cum, (float)pos.X, (float)pos.Y);
           emitEvent(i->second, "pinch", "user", buf, eb->second);
         });
-    n.el.ManipulationCompleted(
+    ge.ManipulationCompleted(
         [this, id](auto const &, auto const &) {
           auto i = nodes_.find(id);
-          if (i == nodes_.end())
+          if (i == nodes_.end() || !i->second.pinchActive)
             return;
+          i->second.pinchActive = false;
           auto eb = i->second.events.find("pinch");
           if (eb == i->second.events.end())
             return;

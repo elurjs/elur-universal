@@ -89,7 +89,19 @@ struct WinNode {
   winrt::event_token tokRadioOn{}, tokRadioOff{};
   winrt::event_token tokImgOpen{}, tokImgFail{};
   winrt::event_token tokRefresh{};
-  float panX0 = 0, panY0 = 0;
+  // pan por ManipulationDelta en el elemento gestual (el recognizer
+  // vive en el control más profundo — los deltas no burbujean):
+  // panMoved = slop 8px cruzado (paridad GtkGestureDrag).
+  bool panMoved = false;
+  // pinch: solo gesto de 2+ contactos — el delta dispara con
+  // cualquier manipulación, la cuenta de punteros lo distingue.
+  int ptrCount = 0;
+  bool pinchActive = false;
+  // longPress por timer (mouse): Holding solo llega de touch/pen.
+  mux::DispatcherTimer lpTimer{nullptr};
+  float lpX = 0, lpY = 0;
+  // lpFired: el click que cierra un longPress no es press (ADR-0179).
+  bool lpFired = false;
   float layX = 0, layY = 0, layW = -1, layH = -1;
   // ADR-0150: sticky — umbral lógico desde el top + scroll ancestro
   // enganchado; stickyBaseY = top de contenido sin translation.

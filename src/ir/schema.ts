@@ -1106,33 +1106,26 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // web 500 ms / 8 px); un long-press consumido no produce press.
     longPress: {
         web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "ADR-0179: {x,y}; también en filas template de lista nativa (android); windows: Holding cableado, sin medición",
-    
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "ADR-0179: {x,y}; también en filas template de lista nativa (android); windows: Holding (touch/pen) + DispatcherTimer 500ms para ratón (Holding no dispara con ratón), cancela >8px/release/exit/capture-loss — 'emit longPress' en vivo y press suprimido por lpFired (Win11, 2026-11-19)",
     },
     hover: {
         web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "ADR-0179: solo la entrada; android: OnHoverListener (mouse/lápiz); windows: PointerEntered cableado, sin medición",
-    
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "ADR-0179: solo la entrada; android: OnHoverListener (mouse/lápiz); windows: PointerEntered — 'emit hover' en vivo por inyección de cursor (Win11, 2026-11-19)",
     },
     focus: { web: "exact", android: "exact", linux: "exact",
         windows: "exact",
         note: "windows: GotFocus — 'evt: focus' leído del árbol UIA tras SetFocus sobre el TextBox (Win10 22H2 + Win11 empaquetado, 2026-11-19)",
     },
     blur: { web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "windows: LostFocus cableado, sin medición",
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "windows: LostFocus — 'emit blur' + 'emit focus' en vivo al alternar foco entre TextBox y botón (Win11, 2026-11-19)",
     },
     contextMenu: {
         web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "ADR-0159: payload {x,y}; android: context click (botón secundario/lápiz); linux: click secundario; windows: ContextRequested cableado, sin medición",
-    
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "ADR-0159: payload {x,y}; android: context click (botón secundario/lápiz); linux: click secundario; windows: RightTapped — 'emit contextMenu' {x:36,y:16} en vivo por click derecho inyectado (Win11, 2026-11-19)",
     },
     // ADR-0179: prop `shortcut` normalizada por el reconciler; ámbito
     // ventana, gana el último adjuntado.
@@ -1146,7 +1139,7 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     pan: {
         web: "exact", android: "exact", linux: "exact",
         windows: "approx",
-        note: "ADR-0179: {phase,x,y,dx,dy}; un pan iniciado no produce press; windows: ManipulationStarted/Delta/Completed cableado, sin medición",
+        note: "ADR-0179: {phase,x,y,dx,dy}; un pan iniciado no produce press; windows: ManipulationDelta en el elemento gestual profundo (el recognizer no burbujea deltas) con slop 8px + consumeGesture — sin medición gestual: el input inyectado en VM no produce deltas de manipulación (mouse_event/InjectTouchInput)",
     
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
@@ -1190,17 +1183,13 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // cuando el SO la entrega (mouse/lápiz/teclado físico).
     pointer: {
         web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "web: pointerenter/leave/move; android: hover enter/move/exit; linux: GtkEventControllerMotion → {phase,x,y}; windows: PointerEntered/Moved/Exited cableado, sin medición",
-    
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "web: pointerenter/leave/move; android: hover enter/move/exit; linux: GtkEventControllerMotion → {phase,x,y}; windows: PointerEntered/Moved/Exited + AddHandler(handledToo) para down/up sobre controles que marcan handled — 'emit pointer' ×N en vivo por inyección (Win11, 2026-11-19)",
     },
     key: {
         web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "{key,ctrl,alt,shift,meta} en vocabulario KeyboardEvent.key; android/linux traducen keycode/keyval (ADR-0179); windows: KeyDown/KeyUp cableado, sin medición",
-    
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "{key,ctrl,alt,shift,meta} en vocabulario KeyboardEvent.key; android/linux traducen keycode/keyval (ADR-0179); windows: KeyDown/KeyUp — 'evt key:{key:x}' + 'emit key' en vivo por SendKeys (Win11, 2026-11-19)",
     },
     refresh: {
         web: "exact", android: "approx", linux: "approx",
@@ -1228,7 +1217,7 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     pinch: {
         web: "approx", android: "approx", linux: "approx",
         windows: "approx",
-        note: "ADR-0196: web sintetiza por PointerEvents (2 contactos, distancia relativa, punto medio) touch-action:none; android ScaleGestureDetector en NodeGestures, compilado sin on-device; linux GtkGestureZoom scale-changed+foco, compilado sin gesto real; windows ManipulationDelta modo Scale (OR con pan), compilado sin on-device",
+        note: "ADR-0196: web sintetiza por PointerEvents (2 contactos, distancia relativa, punto medio) touch-action:none; android ScaleGestureDetector en NodeGestures, compilado sin on-device; linux GtkGestureZoom scale-changed+foco, compilado sin gesto real; windows ManipulationDelta modo Scale en el elemento gestual profundo, gateado a 2+ contactos activos — sin medición gestual en VM",
         divergence: { class: "aproximacion", adr: "ADR-0196" },
     },
 };

@@ -74,6 +74,13 @@ const VERIFIED_EXACT_EVENTS = new Set([
     // select/submit: windows verificado 2026-11-19 — rango UIA
     // produce payload {start,end}; Enter produce 'evt: submit'.
     "select", "submit",
+    // longPress/hover/blur/contextMenu/pointer/key: windows verificado
+    // en vivo Win11 2026-11-19 — DispatcherTimer 500ms produce 'emit
+    // longPress' (press suprimido por lpFired), PointerEntered→'emit
+    // hover', RightTapped→'emit contextMenu'{x,y}, LostFocus→'emit
+    // blur', KeyDown→'evt key:{key:x}', pointer down/up/move vía
+    // AddHandler(handledToo) sobre Button.
+    "longPress", "hover", "blur", "contextMenu", "pointer", "key",
 ]);
 
 function exactKeys(

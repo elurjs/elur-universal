@@ -1350,13 +1350,17 @@ paths duales), `maxlength` UTF-16 (entry+buffer), android `pinch`
   170→180 en muestras UIA consecutivas (cola del easing), saliente
   deslizó y se eliminó al completar. Pitfall: `Canvas.Left` son
   dependent animations → `EnableDependentAnimation(true)`.
-- [ ] **Windows sesión de medición gestual** — wiring existe; falta
-  ejercitar en Win10 UIA: `blur` (foco entre 2 controles),
-  `contextMenu` (Shift+F10), `key`/`shortcut` (SendKeys), `pan`/
-  `pointer`/`hover`/`longPress` (gestos), `scrollTop`/`scrollLeft`
-  (ScrollPattern), `selection` prop (TextPattern), `src`/`load`
-  (data-URI→ImageOpened), `focused`, `readOnly`, `dir`. Esperado:
-  ~10 props/eventos `approx→exact` solo por medirlos.
+- [x] **Windows sesión de medición gestual** — PARCIAL 2026-11-19
+  (Win11, mouse_event+UIA): `longPress`→`exact` (DispatcherTimer
+  500ms — `Holding` no dispara con ratón — + `lpFired` suprime el
+  press del release), `hover`/`blur`/`contextMenu`/`pointer`/`key`
+  →`exact` medidos. `pan`/`pinch` siguen `approx`: el recognizer de
+  Manipulation lo posee el elemento más profundo (deltas no
+  burbujean) y el **input inyectado no produce deltas** — wiring
+  correcto en `gestureEl()` (Tx|Ty|Scale, slop 8px, consumeGesture,
+  gate pinch 2-contactos), pendiente hardware real. Resto sin
+  medir: `shortcut`, `scrollTop`/`scrollLeft` (ScrollPattern),
+  `src`/`load` (data-URI), `focused`, `readOnly`, `dir`.
 - [ ] **TCK-UIA runner** — portar `cli/tck-platform-linux.mjs` a
   UIA (PowerShell/pythonnet): misma lista de checks sobre el árbol
   UIA + SendKeys/SendInput. Paridad de *evidencia* con Linux 38/38 —

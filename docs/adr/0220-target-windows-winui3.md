@@ -256,6 +256,31 @@ attached-prop UIA — se resolvieron con un peer propio:
   acciones arbitrarias — solo entran las derivadas de `expanded`
   (expand/collapse vía ExpandCollapsePattern → `action`).
 
-`pinch` quedó cableado con `ManipulationDelta.Scale` en OR con
-`ManipulationModes` de `pan` (gestos coexistentes — el wiring quedó
-escrito; medición del gesto real pendiente de sesión UIA gestual).
+### Gestos (sesión UIA gestual 2026-11-19, Win11)
+
+Medido en vivo por `mouse_event` + árbol UIA + run-log instrumentado:
+
+- **`longPress`**: `Holding` cubre touch/pen pero **no dispara con
+  ratón** en WinUI3 — lleva `DispatcherTimer` 500ms armado desde
+  `PointerPressed` via `AddHandler(handledEventsToo)` (Button marca
+  el evento handled — `+=` nunca lo vería). Cancela a >8px, release,
+  exit o capture-loss. `lpFired` suprime el `press` del release
+  (`consumeGesture` — paridad GTK `suppressPress`).
+- **El gesture recognizer lo posee el elemento más profundo** bajo el
+  puntero con `ManipulationMode ≠ None`: `Started`/`Completed`
+  burbujean al wrapper pero `Delta` **no**, y con `System` (default)
+  los completados traen `Cumulative=0`. Pan/pinch escuchan
+  `gestureEl()` (button>input>swEl>slider>image>el) con modos
+  `TranslateX|TranslateY|Scale` en OR — `System` no se puede
+  combinar con ningún flag (0x80070057, mataba el mount).
+- **`pan`**: delta cumulativo >8px → `start`, siguientes `move`,
+  completed → `end`; `panMoved` suprime el press del release.
+- **`pinch`**: gateado a ≥2 contactos activos (PointerPressed/Released
+  via AddHandler — un drag de un puntero no es pinch).
+- **Limitación de medición**: el input inyectado (`mouse_event`,
+  `InjectTouchInput`) no produce `ManipulationDelta` — la
+  manipulación reclama el contacto y entrega solo
+  Started/Completed; los PointerMoved enrutados durante un drag
+  capturado llegan con PointerPoint cacheado (o no llegan). `pan`/
+  `pinch` quedan `approx` pendientes de hardware táctil/ratón real;
+  el wiring sigue la semántica de plataforma documentada.

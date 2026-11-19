@@ -191,6 +191,7 @@ function probeScreenInner() {
                 @contextMenu=${(e: unknown) => probeNamed("contextMenu")(e)}
                 @longPress=${(e: unknown) => probeNamed("longPress")(e)}
                 @pan=${(e: unknown) => probeNamed("pan")(e)}
+                @pinch=${(e: unknown) => probeNamed("pinch")(e)}
                 @key=${(e: unknown) => probeNamed("key")(e)}
                 @focus=${(e: unknown) => probeNamed("focus")(e)}
                 @blur=${(e: unknown) => probeNamed("blur")(e)}>
