@@ -49,6 +49,8 @@ struct AppNode {
   bool pressReset = false;       // gesto de captura que rearma suppressPress
   bool longPressGesture = false; // GtkGestureLongPress ya instalado
   bool panGesture = false;       // GtkGestureDrag ya instalado
+  bool pinchGesture = false;     // GtkGestureZoom ya instalado
+  bool pinchStarted = false;     // primer scale-changed ya emitido
   bool panStarted = false;
   double panX0 = 0, panY0 = 0; // inicio del drag (relativo al widget)
   bool submitSignal = false;   // "activate" del entry ya conectado

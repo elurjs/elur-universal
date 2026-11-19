@@ -1327,6 +1327,58 @@ function attachPan(el: HTMLElement, emit: (d: PanData) => void): () => void {
     return () => { off(); el.style.touchAction = prevTouch; };
 }
 
+type PinchData = EventDataMap["pinch"];
+
+/** ADR-0196 — pinch sintetizado por PointerEvents: dos contactos, la
+ *  distancia relativa da `scale` y el punto medio el `focal` relativo
+ *  al nodo (misma semántica que ScaleGestureDetector/GtkGestureZoom). */
+function attachPinch(el: HTMLElement, emit: (d: PinchData) => void): () => void {
+    const pts = new Map<number, { x: number; y: number }>();
+    let d0 = 0;
+    let active = false;
+    const mid = () => {
+        const [a, b] = [...pts.values()];
+        const r = el.getBoundingClientRect();
+        return { fx: (a.x + b.x) / 2 - r.left, fy: (a.y + b.y) / 2 - r.top };
+    };
+    const dist = () => {
+        const [a, b] = [...pts.values()];
+        return Math.hypot(a.x - b.x, a.y - b.y);
+    };
+    const prevTouch = el.style.touchAction;
+    el.style.touchAction = "none";
+    const down = (e: PointerEvent) => {
+        pts.set(e.pointerId ?? pts.size, { x: e.clientX, y: e.clientY });
+        if (pts.size === 2) {
+            d0 = dist();
+            active = true;
+            const m = mid();
+            emit({ phase: "start", scale: 1, focalX: m.fx, focalY: m.fy });
+        }
+    };
+    const move = (e: PointerEvent) => {
+        if (!pts.has(e.pointerId)) return;
+        pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (!active || pts.size !== 2 || d0 <= 0) return;
+        const m = mid();
+        emit({ phase: "move", scale: dist() / d0, focalX: m.fx, focalY: m.fy });
+    };
+    const up = (e: PointerEvent) => {
+        const was = pts.delete(e.pointerId);
+        if (was && active && pts.size < 2) {
+            active = false;
+            const m = pts.size ? mid() : { fx: e.clientX, fy: e.clientY };
+            emit({ phase: e.type === "pointercancel" ? "cancel" : "end",
+                   scale: 1, focalX: m.fx, focalY: m.fy });
+        }
+    };
+    const off = listen(el, [
+        ["pointerdown", down], ["pointermove", move],
+        ["pointerup", up], ["pointercancel", up],
+    ]);
+    return () => { off(); el.style.touchAction = prevTouch; };
+}
+
 function attachSubmit(el: HTMLElement, emit: (d: { text: string }) => void): () => void {
     // Textarea: Enter es salto de línea, no acción principal.
     if (!(el instanceof HTMLInputElement)) return () => { };
@@ -2071,8 +2123,8 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                     // listeners y devuelve el dispose que el registro usa
                     // en detach/delete/reset.
                     if (op.event === "longPress" || op.event === "pan" ||
-                        op.event === "submit" || op.event === "shortcut" ||
-                        op.event === "refresh") {
+                        op.event === "pinch" || op.event === "submit" ||
+                        op.event === "shortcut" || op.event === "refresh") {
                         const extra = op.payload !== undefined
                             ? JSON.parse(op.payload) as Record<string, unknown>
                             : {};
@@ -2085,6 +2137,7 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                         const dispose =
                             op.event === "longPress" ? attachLongPress(el, emit) :
                                 op.event === "pan" ? attachPan(el, emit) :
+                                    op.event === "pinch" ? attachPinch(el, emit) :
                                     op.event === "submit" ? attachSubmit(el, emit) :
                                         op.event === "refresh" ? attachRefresh(el, emit) :
                                             typeof extra.combo === "string"

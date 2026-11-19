@@ -1190,6 +1190,53 @@ static double panSlop() {
   return t;
 }
 
+// pinch (events.ts): {scale,focalX,focalY,phase} — GtkGestureZoom da
+// el factor desde el inicio del gesto; el foco es el centro entre
+// los dos contactos en coords del widget (px lógicos ya — GTK no
+// aplica densidad como android).
+static void emitPinch(AppNode &n, const char *phase, double scale,
+                      double fx, double fy) {
+  auto eb = n.events.find("pinch");
+  if (eb == n.events.end())
+    return;
+  char b[3][24];
+  std::string d = std::string("{\"phase\":\"") + phase +
+                  "\",\"scale\":" + g_ascii_dtostr(b[0], 24, scale) +
+                  ",\"focalX\":" + g_ascii_dtostr(b[1], 24, fx) +
+                  ",\"focalY\":" + g_ascii_dtostr(b[2], 24, fy) + "}";
+  g_app.emitEvent(n, "pinch", "user", d, eb->second);
+}
+
+static void onPinchScale(GtkGestureZoom *g, gdouble scale,
+                         gpointer userData) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(userData));
+  if (it == g_app.nodes_.end())
+    return;
+  AppNode &n = it->second;
+  if (n.events.find("pinch") == n.events.end())
+    return;
+  double fx = 0, fy = 0;
+  gtk_gesture_get_point(GTK_GESTURE(g), nullptr, &fx, &fy);
+  if (!n.pinchStarted) {
+    n.pinchStarted = true;
+    n.suppressPress = true;
+    emitPinch(n, "start", scale, fx, fy);
+  } else {
+    emitPinch(n, "move", scale, fx, fy);
+  }
+}
+
+static void onPinchEnd(GtkGesture *g, GdkEventSequence *, gpointer userData) {
+  auto it = g_app.nodes_.find(GPOINTER_TO_INT(userData));
+  if (it == g_app.nodes_.end() || !it->second.pinchStarted)
+    return;
+  it->second.pinchStarted = false;
+  double fx = 0, fy = 0;
+  gtk_gesture_get_point(g, nullptr, &fx, &fy);
+  double scale = gtk_gesture_zoom_get_scale_delta(GTK_GESTURE_ZOOM(g));
+  emitPinch(it->second, "end", scale, fx, fy);
+}
+
 static void onPanBegin(GtkGestureDrag *, gdouble x, gdouble y,
                        gpointer userData) {
   auto it = g_app.nodes_.find(GPOINTER_TO_INT(userData));
@@ -1506,6 +1553,18 @@ void Applicator::attachEvent(int id, const std::string &event,
         g_signal_connect(n.w, "notify::selection-bound",
                          G_CALLBACK(onSelChanged), GINT_TO_POINTER(id));
       }
+    }
+  } else if (event == "pinch") {
+    if (!n.pinchGesture) {
+      GtkGesture *g = gtk_gesture_zoom_new();
+      g_signal_connect(g, "scale-changed", G_CALLBACK(onPinchScale),
+                       GINT_TO_POINTER(id));
+      g_signal_connect(g, "end", G_CALLBACK(onPinchEnd),
+                       GINT_TO_POINTER(id));
+      g_signal_connect(g, "cancel", G_CALLBACK(onPinchEnd),
+                       GINT_TO_POINTER(id));
+      gtk_widget_add_controller(n.w, GTK_EVENT_CONTROLLER(g));
+      n.pinchGesture = true;
     }
   } else if (event == "longPress" || event == "pan") {
     // ADR-0179. Gesto de captura sin reclamo: rearma suppressPress al

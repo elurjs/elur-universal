@@ -52,6 +52,10 @@ const VERIFIED_EXACT_PROPS = new Set([
     // disabled: windows verificado UIA 2026-11-19 — IsEnabled=false
     // leído del árbol real (probe entry-a11y, Win10 22H2).
     "disabled",
+    // maxlength: linux verificado AT-SPI 2026-11-19 — insert de 50 en
+    // multiline → 'y'×40 en JS (UTF-16 enforce); windows verificado
+    // UIA (truncación a 4, Win10 22H2).
+    "maxlength",
 ]);
 
 const VERIFIED_EXACT_EVENTS = new Set([

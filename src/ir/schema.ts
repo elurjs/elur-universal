@@ -770,10 +770,9 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         divergence: { class: "aproximacion", adr: "ADR-0178" },
     },
     maxlength: {
-        web: "exact", android: "exact", linux: "approx",
+        web: "exact", android: "exact", linux: "exact",
         windows: "exact",
-        note: "linux: enforce en insert-text/buffer insert-text en unidades UTF-16 (paridad del contrato) — implementado sin medición; windows: 'abcdef' trunca a 'abcd' con maxlength=4, leído por ValuePattern (Win10, 2026-11-19)",
-        divergence: { class: "aproximacion", adr: "ADR-0179" },
+        note: "linux: enforce en insert-text (entry) y buffer insert-text (multiline) en unidades UTF-16 — verificado AT-SPI: insert de 50 → 'y'×40 en JS (GTK4 X11, 2026-11-19); windows: 'abcdef' trunca a 'abcd' con maxlength=4, leído por ValuePattern (Win10, 2026-11-19)",
     },
     selection: { web: "exact", android: "exact", linux: "exact",
         windows: "approx",
@@ -1002,7 +1001,7 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     "multiline": {
         web: "exact", android: "approx", linux: "approx",
         windows: "approx",
-        note: "ADR-0201: Android EditText materializa multiline/rows; linux: swap GtkEntry→GtkScrolledWindow+GtkTextView con paths duales de texto (value/selection/input/maxlength/editable/focus/key), implementado sin medición (placeholder no existe en GtkTextView); windows: TextBox.AcceptsReturn cableado, sin medición",
+        note: "ADR-0201: Android EditText materializa multiline/rows; linux: swap GtkEntry→GtkScrolledWindow+GtkTextView con paths duales de texto — verificado AT-SPI: input con newlines reales llega al JS, Enter=salto (GTK4 X11, 2026-11-19; placeholder no existe en GtkTextView — gap declarado); windows: TextBox.AcceptsReturn cableado, sin medición",
         divergence: { class: "aproximacion", adr: "ADR-0201" },
     },
     "rows": {
@@ -1230,9 +1229,9 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         divergence: { class: "aproximacion", adr: "ADR-0204" },
     },
     pinch: {
-        web: "no", android: "approx", linux: "no",
-        windows: "no",
-        note: "ADR-0196: vocabulario declarado; android: ScaleGestureDetector en NodeGestures emite {scale,focalX,focalY,phase} en dp, compilado sin verificación on-device; web/linux/windows: sin emisor",
+        web: "approx", android: "approx", linux: "approx",
+        windows: "approx",
+        note: "ADR-0196: web sintetiza por PointerEvents (2 contactos, distancia relativa, punto medio) touch-action:none; android ScaleGestureDetector en NodeGestures, compilado sin on-device; linux GtkGestureZoom scale-changed+foco, compilado sin gesto real; windows ManipulationDelta modo Scale (OR con pan), compilado sin on-device",
         divergence: { class: "aproximacion", adr: "ADR-0196" },
     },
 };

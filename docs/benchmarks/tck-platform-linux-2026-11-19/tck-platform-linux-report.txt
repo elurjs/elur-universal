@@ -15,7 +15,7 @@
 [tck-linux] TCK-I18N PASS — locale=en-US num="1,234,567.891" dir=ltr
 [tck-linux] TCK-IME PASS — texto="tckhola"
 [tck-linux] TCK-SCROLL PASS — max fila 5→29
-[tck-linux] TCK-MEM INFO — VmRSS before=141968KB after=142364KB delta=396KB
+[tck-linux] TCK-MEM INFO — VmRSS before=140260KB after=140800KB delta=540KB
 [tck-linux] TCK-MEM PASS — delta<150MB
 [tck-linux] TCK-GEOM PASS — w 420→560
 [tck-linux] TCK-LIFECYCLE PASS — re-init tras kill

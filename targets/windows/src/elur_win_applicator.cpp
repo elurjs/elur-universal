@@ -1568,6 +1568,7 @@ void WinApplicator::attachEvent(int id, const std::string &event,
   }
   if (event == "pan" && n.el) {
     n.el.ManipulationMode(
+        n.el.ManipulationMode() |
         muxi::ManipulationModes::TranslateX |
         muxi::ManipulationModes::TranslateY);
     n.el.ManipulationStarted(
@@ -1617,6 +1618,60 @@ void WinApplicator::attachEvent(int id, const std::string &event,
                    "\"dx\":%.1f,\"dy\":%.1f}",
                    nn.panX0, nn.panY0, cum.X, cum.Y);
           emitEvent(nn, "pan", "user", buf, eb->second);
+        });
+    return;
+  }
+  if (event == "pinch" && n.el) {
+    // events.ts {scale,focalX,focalY,phase} — ManipulationDelta con
+    // modo Scale (OR con el modo vigente: pan puede coexistir).
+    n.el.ManipulationMode(n.el.ManipulationMode() |
+                          muxi::ManipulationModes::Scale);
+    n.el.ManipulationStarted(
+        [this, id](auto const &, auto const &) {
+          auto i = nodes_.find(id);
+          if (i == nodes_.end())
+            return;
+          auto eb = i->second.events.find("pinch");
+          if (eb == i->second.events.end())
+            return;
+          emitEvent(i->second, "pinch", "user",
+                    "{\"phase\":\"start\",\"scale\":1,\"focalX\":0,"
+                    "\"focalY\":0}",
+                    eb->second);
+        });
+    n.el.ManipulationDelta(
+        [this, id](auto const &,
+                   muxi::ManipulationDeltaRoutedEventArgs const &e) {
+          auto i = nodes_.find(id);
+          if (i == nodes_.end())
+            return;
+          auto eb = i->second.events.find("pinch");
+          if (eb == i->second.events.end())
+            return;
+          float sc = (float)e.Delta().Scale;
+          if (sc == 1.f || sc != sc)
+            return;
+          auto cum = e.Cumulative().Scale;
+          auto pos = e.Position();
+          char buf[160];
+          snprintf(buf, sizeof(buf),
+                   "{\"phase\":\"move\",\"scale\":%.3f,"
+                   "\"focalX\":%.1f,\"focalY\":%.1f}",
+                   (float)cum, (float)pos.X, (float)pos.Y);
+          emitEvent(i->second, "pinch", "user", buf, eb->second);
+        });
+    n.el.ManipulationCompleted(
+        [this, id](auto const &, auto const &) {
+          auto i = nodes_.find(id);
+          if (i == nodes_.end())
+            return;
+          auto eb = i->second.events.find("pinch");
+          if (eb == i->second.events.end())
+            return;
+          emitEvent(i->second, "pinch", "user",
+                    "{\"phase\":\"end\",\"scale\":1,\"focalX\":0,"
+                    "\"focalY\":0}",
+                    eb->second);
         });
     return;
   }
