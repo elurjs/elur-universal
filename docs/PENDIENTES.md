@@ -779,13 +779,20 @@ sigue abierto:
   22H2 (19045.2965) y Win11 26H2 (26300.9457) retail**, unpackaged
   y con identidad de paquete real; `XamlControlsResources`
   tampoco resuelve (su propio merge lanza `0x8000ffff` en ambos
-  OS); UIA no expone el subárbol Xaml. Defecto sistémico del
+  OS). Defecto sistémico del
   despliegue self-contained WASDK (ui-xaml#7321, proxies TSF/COM
   sin registrar) — text-input queda `approx` cableado; única
   vía restante probable: publicación por Store o runtime WASDK
-  framework-channel instalado. También pendiente: Hermes-windows,
-  firma Authenticode real, deep links por protocol activation
-  del manifest.
+  framework-channel instalado. **A11y diverge por OS**: en Win10
+  22H2 el árbol UIA se expone completo y `label`/`hint`/`role`/
+  `required` están verificados en vivo (op `update-semantics`
+  implementada en el host); en 26H2 UIA no expone el subárbol
+  Xaml en absoluto — segundo defecto, específico de esa build.
+  También pendiente: transiciones `nav-*` animadas (la navegación
+  instantánea funciona; la coreografía push/pop/replace requiere
+  retención de salientes + composición — warn-once declarado),
+  Hermes-windows, firma Authenticode real, deep links por
+  protocol activation del manifest.
 - [x] **Eventos ADR-0179 on-device Android** — CERRADO 2026-10-13.
   `ElurEventsTckTest` (UiDevice + `dumpWindowHierarchy`, canal de
   instrumentación — `adb shell input` quedó descartado: MIUI filtra

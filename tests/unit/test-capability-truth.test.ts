@@ -40,6 +40,10 @@ const VERIFIED_EXACT_PROPS = new Set([
     // spans: windows verificado on-device 2026-11-17 — Inlines
     // Run/Span/Hyperlink, Click→__elur_span_href→openUrl→Edge.
     "spans",
+    // hint/role: windows verificado UIA on-device 2026-11-18 (Win10
+    // 22H2) — HelpText/LocalizedControlType leídos del árbol real
+    // tras implementar la op update-semantics (ADR-0220).
+    "hint", "role",
 ]);
 
 const VERIFIED_EXACT_EVENTS = new Set([

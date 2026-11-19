@@ -1903,6 +1903,32 @@ void WinApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
         }
         JS_FreeValue(ctx, pr);
       }
+    } else if (name == "update-semantics") {
+      // ADR-0108 — el vocabulario a11y llega en una op dedicada;
+      // cada clave se aplica como prop normal (AutomationProperties).
+      // Las claves sin equivalente UIA caen en warnOnce.
+      auto it = nodes_.find(id);
+      if (it != nodes_.end()) {
+        JSValue pr = jsGet(ctx, op, "semantics");
+        JSPropertyEnum *tab = nullptr;
+        uint32_t plen = 0;
+        if (JS_GetOwnPropertyNames(ctx, &tab, &plen, pr,
+                                   JS_GPN_STRING_MASK |
+                                       JS_GPN_ENUM_ONLY) == 0) {
+          for (uint32_t k = 0; k < plen; k++) {
+            JSAtom atom = tab[k].atom;
+            JSValue keyv = JS_AtomToString(ctx, atom);
+            std::string key = jsStr(ctx, keyv);
+            JS_FreeValue(ctx, keyv);
+            JSValue val = JS_GetProperty(ctx, pr, atom);
+            updateProp(it->second, key, ctx, val);
+            JS_FreeValue(ctx, val);
+            JS_FreeAtom(ctx, atom);
+          }
+          js_free(ctx, tab);
+        }
+        JS_FreeValue(ctx, pr);
+      }
     } else if (name == "insert-child") {
       int parentId = jsInt(ctx, op, "parentId");
       int childId = jsInt(ctx, op, "childId");

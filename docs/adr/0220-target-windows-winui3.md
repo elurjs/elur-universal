@@ -83,19 +83,29 @@ natprobe (`examples/natprobe`) ejecutado con `--dir` absoluto y captura
   `scrollLeft` (ScrollViewer.ChangeView), `paging` (páginas renderizan,
   snap sin verificar), `refresh`/`refreshing` (RefreshContainer monta;
   pull requiere gesto táctil), `disabled` (IsEnabled/IsHitTestVisible),
-  a11y básica (`label`/`hint`/`live`/`required`/`accessible` →
-  AutomationProperties.*), `focused` (Focus Programmatic)/`focusable`
+  `focused` (Focus Programmatic)/`focusable`
   (IsTabStop), `selectable` (IsTextSelectionEnabled),
   focus/hover/pointer/contextMenu/longPress/pan/key/select events,
   `dir`, `ref` (rect Yoga relativo al padre — walk-up a ventana
   pendiente M1), `safeArea`/`keyboardAvoiding`/`layoutParams`
-  (recibidas, sin insets/delegados), `role`
-  (AutomationProperties.LocalizedControlType),
-  `invalid` (AutomationProperties.SetIsDataValidForForm),
+  (recibidas, sin insets/delegados),
   `shortcut` (registro combo canónico + PreviewKeyDown del root con
   guarda de edición — mismo modelo que GTK),
   `sticky` (Translation por ViewChanged + clamp al padre — mismo
-  modelo que ElurScrollView).
+  modelo que ElurScrollView), `live`/`invalid`/`accessible`
+  (AutomationProperties.* — las propiedades no son legibles por el
+  UIA gestionado de Win10; ocultamiento por AccessibilityView no
+  observado).
+- **Verificado exact (2026-11-18, UIA en Win10 22H2 — el subárbol
+  Xaml SÍ se expone en 22H2, a diferencia de 26H2)**: la op
+  `update-semantics` (ADR-0108) no estaba implementada en el host —
+  las props a11y se descartaban silenciosas; tras implementarla
+  (decode de `semantics` → `updateProp` por clave) el probe
+  `entry-a11y.ts` mide en el árbol UIA real: `label`→Name
+  (slider/button con nombre; un `text` con label se promueve a
+  ControlType.Group), `hint`→HelpText, `role`→LocalizedControlType
+  (`'rolpersonalizado'` leído de vuelta), `required`→
+  IsRequiredForForm=true.
 - **`text-input` bloqueado por defecto del OS — medido en retail
   limpio (2026-11-18)**: en Windows 11 Pro **26H2 retail**
   (`10.0.26300.9457`, `BuildLabEx=26100.1.amd64fre.ge_release` —
@@ -182,13 +192,14 @@ natprobe (`examples/natprobe`) ejecutado con `--dir` absoluto y captura
   `valueNow`/`valueText`/`actions`), `action`/`pinch`,
   `autoCapitalize`, `enterkey`,
   `animate*`/`stateStyle`, `autocomplete`.
-- **UIA no verificable en 26H2**: con el natprobe corriendo
-  estable, el árbol UIA (ControlView y RawView, lanzado con la
-  misma IL que la app) expone solo `Window→Pane→Pane` — el
-  subárbol Xaml no registra peers. Compatible con el mismo
-  defecto de proxies COM; `label`/`hint`/`role` siguen cableados
-  (`AutomationProperties.*`) pero su efecto real queda pendiente
-  de una build sana.
+- **UIA diverge entre OS**: en 26H2 el árbol UIA (ControlView y
+  RawView, lanzado con la misma IL que la app) expone solo
+  `Window→Pane→Pane` — el subárbol Xaml no registra peers. En
+  **22H2 sí se expone completo** (todos los ControlTypes +
+  ScrollBar `Vertical` con automationId) y las props a11y aterrizan
+  (ver arriba). Es un segundo defecto, específico de 26H2 y
+  distinto del crash de edición: en 22H2 UIA funciona y TextBox
+  crashea igual.
 - **Efectos colaterales conocidos**: el presupuesto de aproximaciones
   sube (fichas ADR-0146 por nivel windows divergente) y el set
   VERIFIED de ADR-0196 se reduce al espinazo medido — ambos son la
