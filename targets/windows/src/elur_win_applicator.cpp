@@ -297,31 +297,18 @@ void WinApplicator::swapVariant(WinNode &n, const std::string &v) {
     warnOnce(unknownProps_, "prop", "variant=" + v + "@switch");
     return;
   }
-  if (fresh == n.el)
-    return;
-  auto old = n.el;
-  if (old) {
-    mux::DependencyObject parent{nullptr};
-    if (auto fe = old.try_as<mux::FrameworkElement>())
-      parent = fe.Parent();
-    if (auto panel = parent ? parent.try_as<muxc::Panel>() : nullptr) {
-      auto children = panel.Children();
-      uint32_t idx = 0;
-      if (children.IndexOf(old, idx)) {
-        children.RemoveAt(idx);
-        children.InsertAt(idx, fresh);
-      }
-    }
-    if (auto fe = old.try_as<mux::FrameworkElement>()) {
+  // El host (n.el) es permanente — el swap cambia solo su contenido;
+  // la geometría vive en el host, no en el control intercambiado.
+  if (auto cur = n.host.Content().try_as<mux::UIElement>()) {
+    if (cur == fresh)
+      return;
+    if (auto cf = cur.try_as<mux::FrameworkElement>())
       if (auto nf = fresh.try_as<mux::FrameworkElement>()) {
-        nf.Width(fe.Width());
-        nf.Height(fe.Height());
+        nf.Width(cf.Width());
+        nf.Height(cf.Height());
       }
-    }
-    muxc::Canvas::SetLeft(fresh, muxc::Canvas::GetLeft(old));
-    muxc::Canvas::SetTop(fresh, muxc::Canvas::GetTop(old));
   }
-  n.el = fresh;
+  n.host.Content(fresh);
   n.swEl = fresh;
   n.variant = want;
   // Reaplicar estado y label conocidos.
@@ -345,6 +332,21 @@ void WinApplicator::swapVariant(WinNode &n, const std::string &v) {
 
 // Cablea change/input sobre el control switch-like activo
 // (Toggled en ToggleSwitch; Checked/Unchecked en CheckBox/RadioButton).
+// Control interactivo del nodo para foco/tabstop — el específico del
+// tipo si existe; si no, el host (ContentControl sí es Control).
+static muxc::Control innerCtl(WinNode &n) {
+  if (n.input)
+    return n.input;
+  if (n.button)
+    return n.button;
+  if (n.swEl)
+    if (auto c = n.swEl.try_as<muxc::Control>())
+      return c;
+  if (n.slider)
+    return n.slider;
+  return n.el ? n.el.try_as<muxc::Control>() : nullptr;
+}
+
 void WinApplicator::wireCheckLike(int id, WinNode &n) {
   auto emitChecked = [this, id]() {
     auto i = nodes_.find(id);
@@ -417,11 +419,27 @@ void WinApplicator::createNode(int id, const std::string &type) {
   n.id = id;
   n.type = type;
 
+  // Todo nodo queda bajo un ElurHost (peer UIA propio — elur_uia_host.h);
+  // el contenido visible es el Border de chrome o el control directo.
+  // El impl queda retenido como com_ptr: sobre un objeto composable no
+  // hay ruta projected→impl (get_self exige produce<D,IRuntimeClass>
+  // como base y el runtime class lo aporta el objeto interior).
+  auto withHost = [&](mux::UIElement content) {
+    auto hostImpl = winrt::make_self<ElurHost>();
+    n.host = *hostImpl;
+    if (content)
+      n.host.Content(content);
+    n.el = n.host;
+    n.a11y = hostImpl->a11y;
+    n.a11y->invoke = [this, id](const char *act) {
+      onA11yInvoke(id, act);
+    };
+  };
   auto withBorder = [&](mux::UIElement content) {
     n.border = muxc::Border();
     if (content)
       n.border.Child(content);
-    n.el = n.border;
+    withHost(n.border);
   };
 
   if (type == "text") {
@@ -430,19 +448,19 @@ void WinApplicator::createNode(int id, const std::string &type) {
     withBorder(n.textBlock);
   } else if (type == "button") {
     n.button = muxc::Button();
-    n.el = n.button;
+    withHost(n.button);
   } else if (type == "text-input") {
     n.input = muxc::TextBox();
-    n.el = n.input;
+    withHost(n.input);
   } else if (type == "switch") {
     n.sw = muxc::ToggleSwitch();
     n.sw.OnContent(nullptr);
     n.sw.OffContent(nullptr);
     n.swEl = n.sw;
-    n.el = n.sw;
+    withHost(n.sw);
   } else if (type == "slider") {
     n.slider = muxc::Slider();
-    n.el = n.slider;
+    withHost(n.slider);
   } else if (type == "scroll-view" || type == "scroll") {
     n.inner = muxc::Canvas();
     n.scroll = muxc::ScrollViewer();
@@ -799,14 +817,16 @@ void WinApplicator::updateProp(WinNode &n, const std::string &key,
     return;
   }
   if (key == "focused") {
-    if (n.el && JS_ToBool(ctx, val))
-      n.el.Focus(mux::FocusState::Programmatic);
+    // El foco programático va al control interactivo del nodo — el
+    // host (ContentControl) no es focusable por sí mismo.
+    if (JS_ToBool(ctx, val))
+      if (auto c = innerCtl(n))
+        c.Focus(mux::FocusState::Programmatic);
     return;
   }
   if (key == "focusable") {
-    if (n.el)
-      if (auto c = n.el.try_as<muxc::Control>())
-        c.IsTabStop(JS_ToBool(ctx, val));
+    if (auto c = innerCtl(n))
+      c.IsTabStop(JS_ToBool(ctx, val));
     return;
   }
   if (key == "label") {
@@ -863,6 +883,24 @@ void WinApplicator::updateProp(WinNode &n, const std::string &key,
           n.el, !JS_ToBool(ctx, val));
     return;
   }
+  if (key == "selected" || key == "expanded" || key == "valueText") {
+    // Estado → ElurA11y del host: el peer lo lee por patrón
+    // (SelectionItem/ExpandCollapse/Value) — elur_uia_host.h.
+    if (!n.a11y)
+      return;
+    bool isNull = JS_IsNull(val) || JS_IsUndefined(val);
+    if (key == "selected") {
+      n.a11y->hasSel = !isNull;
+      n.a11y->sel = !isNull && JS_ToBool(ctx, val);
+    } else if (key == "expanded") {
+      n.a11y->hasExp = !isNull;
+      n.a11y->exp = !isNull && JS_ToBool(ctx, val);
+    } else {
+      n.a11y->hasVal = !isNull;
+      n.a11y->valueText = isNull ? L"" : hs(jsStr(ctx, val));
+    }
+    return;
+  }
   if (key == "sticky") {
     // ADR-0150 — translationY por ViewChanged con clamp al padre
     // (mismo modelo que ElurScrollView en android).
@@ -889,12 +927,13 @@ void WinApplicator::updateProp(WinNode &n, const std::string &key,
     return;
   }
   if (key == "accessible") {
+    bool acc = JS_IsNull(val) || JS_IsUndefined(val) || JS_ToBool(ctx, val);
+    if (n.a11y)
+      n.a11y->hidden = !acc;
     if (n.el)
       mux::Automation::AutomationProperties::SetAccessibilityView(
-          n.el,
-          JS_ToBool(ctx, val)
-              ? mux::Automation::Peers::AccessibilityView::Control
-              : mux::Automation::Peers::AccessibilityView::Raw);
+          n.el, acc ? mux::Automation::Peers::AccessibilityView::Control
+                    : mux::Automation::Peers::AccessibilityView::Raw);
     return;
   }
   if (key == "role") {
@@ -1871,6 +1910,24 @@ void WinApplicator::emitEvent(WinNode &n, const char *event,
   (void)n;
   dlog("[elur] emit %s handler=%s\n", event, bind.handler.c_str());
   emitHostEvent(cb_, bind, event, origin, dataJson);
+}
+
+// AT invoca una acción del peer (select/expand/collapse) → evento
+// `action` al JS con fallback `press` — mismo contrato que
+// onA11yAction en GTK (ADR-0190).
+void WinApplicator::onA11yInvoke(int id, const char *act) {
+  auto it = nodes_.find(id);
+  if (it == nodes_.end())
+    return;
+  WinNode &n = it->second;
+  std::string data = std::string("{\"action\":\"") + act + "\"}";
+  auto eb = n.events.find("action");
+  if (eb != n.events.end()) {
+    emitEvent(n, "action", "user", data, eb->second);
+    return;
+  }
+  if (auto pb = n.events.find("press"); pb != n.events.end())
+    emitEvent(n, "press", "user", "{}", pb->second);
 }
 
 // ── Layout ─────────────────────────────────────────────────────────

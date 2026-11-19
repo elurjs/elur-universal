@@ -56,6 +56,14 @@ const VERIFIED_EXACT_PROPS = new Set([
     // multiline → 'y'×40 en JS (UTF-16 enforce); windows verificado
     // UIA (truncación a 4, Win10 22H2).
     "maxlength",
+    // selected/expanded/accessible: windows verificado UIA on-device
+    // 2026-11-19 (Win10 22H2) — ElurPeer custom expone SelectionItem/
+    // ExpandCollapse patterns (IsSelected=True, Expand()→`action`);
+    // accessible=false retira el nodo+subárbol de ControlView (Raw en
+    // host + poda vía GetChildrenCore, ADR-0220). valueText también es
+    // windows-exact por IValueProvider, pero la fila no cierra
+    // (android sigue approx por stateDescription).
+    "selected", "expanded", "accessible",
 ]);
 
 const VERIFIED_EXACT_EVENTS = new Set([

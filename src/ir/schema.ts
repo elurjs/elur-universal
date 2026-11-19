@@ -786,9 +786,8 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         divergence: { class: "aproximacion", adr: "ADR-0176" },
     },
     accessible: { web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "windows: SetAccessibilityView(Raw) aplicado pero el nodo sigue visible en ControlView — medido 2026-11-19: el filtro WinUI no lo retira (gap de plataforma, wiring sin efecto)",
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "windows: verificado en UIA Win10 22H2 (2026-11-19) — Raw en el ElurHost + poda del subárbol vía GetChildrenCore del peer propio (los descendientes conservan su propia vista — el Raw solo no bastaba)",
     },
     // ADR-0108: vocabulario semántico dedicado (op update-semantics).
     role: { web: "exact", android: "exact", linux: "exact",
@@ -802,9 +801,8 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     },
     // ADR-0117: estado estructurado + hint + foco (v2).
     selected: { web: "exact", android: "exact", linux: "exact",
-        windows: "no",
-        note: "windows: UIA no tiene attached-prop genérico de 'selected' — SelectionItemPattern exige un provider custom por elemento (gap declarado, warnOnce)",
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "windows: SelectionItemPattern del peer propio (ElurPeer) — IsSelected=True leído en UIA Win10 22H2, 2026-11-19; Select()/RemoveFromSelection() invocan el evento `action` (paridad GTK)",
     },
     disabled: { web: "exact", android: "exact", linux: "exact",
         windows: "exact",
@@ -828,9 +826,8 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // Android sin flag de expanded <API36 → ACTION_EXPAND/COLLAPSE +
     // invocación al evento `action`/`press` es el mecanismo nativo.
     expanded: { web: "exact", android: "exact", linux: "exact",
-        windows: "no",
-        note: "windows: UIA no tiene attached-prop de 'expanded' — ExpandCollapsePattern exige provider custom por elemento (gap declarado, warnOnce)",
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "windows: ExpandCollapsePattern del peer propio — estado Collapsed leído en UIA y Expand() invocado → evento `action`{action:'expand'} al JS (emit action en el run-log, Win10 22H2, 2026-11-19)",
     },
     invalid: { web: "exact", android: "exact", linux: "exact",
         windows: "approx",
@@ -863,8 +860,8 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     },
     valueText: {
         web: "exact", android: "approx", linux: "exact",
-        windows: "no",
-        note: "android: stateDescription (sin campo de value-text nativo); linux: GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT; windows: UIA no tiene attached-prop de value-text — gap declarado (warnOnce)",
+        windows: "exact",
+        note: "android: stateDescription (sin campo de value-text nativo); linux: GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT; windows: IValueProvider del peer propio — Value='cuarenta y dos por ciento' leído en UIA Win10 22H2, 2026-11-19",
         divergence: { class: "aproximacion", adr: "ADR-0152" },
     },
     // Acciones a11y personalizadas — DOM no expone acciones invocables
@@ -875,7 +872,7 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     actions: {
         web: "no", android: "exact", linux: "approx",
         windows: "no",
-        note: "web: sin API DOM de acciones SR — CustomEvent programático sí despacha; linux: GAction por instancia vía muxer del widget — AT ve el id, sin canal para la etiqueta (ADR-0190); windows: sin wiring en el aplicador WinUI (warnOnce)",
+        note: "web: sin API DOM de acciones SR — CustomEvent programático sí despacha; linux: GAction por instancia vía muxer del widget — AT ve el id, sin canal para la etiqueta (ADR-0190); windows: UIA no tiene patrón de acciones con nombre — las derivadas de `expanded` sí entran por ExpandCollapsePattern → `action` (medido); el resto sin canal (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0190" },
     },
     dir: { web: "exact", android: "exact", linux: "exact",

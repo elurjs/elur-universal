@@ -24,6 +24,17 @@ function screen() {
             <text id="oculto" accessible=${false}
                 style=${{ color: "#a5f3fc" }}>no debe verse en control view</text>
             <text-input id="campo" maxlength=${4} placeholder="max 4 caracteres" />
+            <row id="sel" selected=${true} label="fila seleccionable"
+                style=${{ padding: 6, backgroundColor: "#164e63" }}>
+                <text style=${{ color: "#f9fafb" }}>item seleccionado</text>
+            </row>
+            <row id="exp" expanded=${false} label="seccion colapsable"
+                style=${{ padding: 6, backgroundColor: "#3b0764" }}
+                @action=${(e: { action: string }) => log("action: " + e.action)}>
+                <text style=${{ color: "#f9fafb" }}>cabecera expandible</text>
+            </row>
+            <slider id="voltxt" min=${0} max=${100} value=${42}
+                valueText="cuarenta y dos por ciento" label="valor con texto" />
             <button id="b1" label="Nombre a11y del boton" hint="pista del boton">
                 <text>Contenido visible</text>
             </button>

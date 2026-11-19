@@ -215,3 +215,47 @@ natprobe (`examples/natprobe`) ejecutado con `--dir` absoluto y captura
   componentizado Foundation/WinUI/Runtime/Base/
   InteractiveExperiences, excluido el winmd OAuth sin referencias
   resolubles). CppWinRT 2.0.250303.1, WebView2 1.0.4314.35.
+
+## AutomationPeer por nodo (2026-11-19)
+
+`selected`, `expanded`, `valueText` y las acciones derivadas no tienen
+attached-prop UIA — se resolvieron con un peer propio:
+
+- **`elur_uia_host.h`**: `ElurPeer : FrameworkElementAutomationPeerT<
+  ElurPeer, ISelectionItemProvider, IExpandCollapseProvider,
+  IValueProvider>` + `ElurHost : ContentControlT<ElurHost>` (wrapper
+  transparente con `OnCreateAutomationPeer` override — los controles
+  concretos son sealed y no admiten peer propio sin envolver).
+- **Modelo**: todo nodo lleva un `ElurHost` como `el` externo y el
+  control real (o el `Border` de chrome) dentro como `Content`. El
+  estado a11y vive en `ElurA11y` compartido (applicator lo muta; el
+  peer lo lee sin rehacer el árbol UIA). `invoke` despacha al evento
+  `action` — mismo contrato que `onA11yAction` en GTK (ADR-0190).
+- **`GetPatternCore`** solo expone el patrón si el nodo declaró la
+  prop (`hasSel`/`hasExp`/`hasVal`), igual que android/linux.
+- **`accessible=false`**: `AccessibilityView::Raw` en el host **más**
+  `GetChildrenCore → vacío` — los descendientes conservan su propia
+  vista y sin poda seguían en ControlView (medido antes del fix).
+- **Pitfall C++/WinRT**: `commdlg.h`/`winuser.h` definen
+  `FindText→FindTextW` y `GetClassName→GetClassNameW` tras
+  `windows.h`; los headers UIA generados deben procesarse con las
+  macros OFF en todos los TUs o la ortografía decl/uso diverge
+  (C2039). `elur_host_win.h` normaliza: `#include <windows.h>` →
+  `#undef` → forzar la cadena `Automation.Provider.h`/`Peers.h`
+  antes que cualquier otro include. Y `get_self` no aplica a
+  objetos composable (el `IContentControl` proyectado apunta al
+  inner) — el impl queda retenido como `com_ptr` al crearlo.
+- **Verificación en vivo (Win10 22H2, UIA managed)**:
+  `IsSelected=True`, `ExpandCollapseState=Collapsed` + `Expand()`
+  invocado → `emit action` en el run-log (evento `action` al JS),
+  `Value='cuarenta y dos por ciento'` `IsReadOnly=True`,
+  `accessible=false` → nodo+subárbol fuera de ControlView.
+  Regresión de input: `SetFocus`+`SendKeys` sobre el TextBox dentro
+  del host sigue truncando a `maxlength` (`'abcd'`).
+- **`actions` con nombre sigue `no`**: UIA no tiene patrón de
+  acciones arbitrarias — solo entran las derivadas de `expanded`
+  (expand/collapse vía ExpandCollapsePattern → `action`).
+
+`pinch` quedó cableado con `ManipulationDelta.Scale` en OR con
+`ManipulationModes` de `pan` (gestos coexistentes — el wiring quedó
+escrito; medición del gesto real pendiente de sesión UIA gestual).

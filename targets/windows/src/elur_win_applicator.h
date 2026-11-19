@@ -12,7 +12,9 @@
 
 #include "elur_events.h"
 #include "elur_host_win.h"
+#include "elur_uia_host.h"
 #include <quickjs.h>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -38,10 +40,14 @@ struct WinSpan {
 struct WinNode {
   int id = 0;
   std::string type;
-  // Elemento posicionado en el Canvas del padre (Border wrapper
-  // uniforme: bg/corners/borde en un solo sitio, paridad css-on-widget
-  // del GTK). Para button/input/switch el propio control es el `el`.
+  // Elemento posicionado en el Canvas del padre: siempre el ElurHost
+  // (ContentControl con AutomationPeer propio — selected/expanded/
+  // valueText, ADR-0220). Dentro va el Border de chrome (bg/corners/
+  // borde en un solo sitio, paridad css-on-widget del GTK) o el control
+  // directo (button/input/switch/slider).
   mux::UIElement el{nullptr};
+  muxc::ContentControl host{nullptr};
+  std::shared_ptr<ElurA11y> a11y;
   muxc::Border border{nullptr};
   muxc::Canvas inner{nullptr};            // superficie de hijos
   muxc::TextBlock textBlock{nullptr};
@@ -136,6 +142,7 @@ private:
   void attachEvent(int id, const std::string &event,
                    const std::string &handler, bool continuous,
                    const std::string &payload);
+  void onA11yInvoke(int id, const char *act);
   void detachEvent(int id, const std::string &event);
   void swapVariant(WinNode &n, const std::string &variant);
   void wireCheckLike(int id, WinNode &n);
