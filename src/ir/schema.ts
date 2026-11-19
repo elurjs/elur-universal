@@ -772,7 +772,7 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     maxlength: {
         web: "exact", android: "exact", linux: "approx",
         windows: "exact",
-        note: "linux: gtk_entry_set_max_length cuenta code points; web/android unidades UTF-16 — difieren fuera del BMP; windows: 'abcdef' trunca a 'abcd' con maxlength=4, leído por ValuePattern (Win10, 2026-11-19)",
+        note: "linux: enforce en insert-text/buffer insert-text en unidades UTF-16 (paridad del contrato) — implementado sin medición; windows: 'abcdef' trunca a 'abcd' con maxlength=4, leído por ValuePattern (Win10, 2026-11-19)",
         divergence: { class: "aproximacion", adr: "ADR-0179" },
     },
     selection: { web: "exact", android: "exact", linux: "exact",
@@ -967,9 +967,9 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // rematerializan filas — sticky ahí queda diferido). No compone con
     // `transform.translateY` ni con el style `top` del mismo nodo.
     "sticky": {
-        web: "exact", android: "exact", linux: "no",
+        web: "exact", android: "exact", linux: "approx",
         windows: "approx",
-        note: "ADR-0150: web position:sticky+top; android translationY por tick de scroll en ElurScrollView con clamp al padre (containing block); linux: pendiente; windows: translationY por ViewChanged del ScrollViewer ancestro con clamp al padre, cableado sin medición",
+        note: "ADR-0150: web position:sticky+top; android translationY por tick de scroll en ElurScrollView con clamp al padre (containing block); linux: re-posición en GtkFixed por value-changed del adjustment ancestro con clamp al padre (mismo modelo), implementado sin medición; windows: translationY por ViewChanged del ScrollViewer ancestro con clamp al padre, cableado sin medición",
         divergence: { class: "aproximacion", adr: "ADR-0178" },
     },
     // ADR-0179: combo del evento `shortcut` ("Mod+S") — el reconciler lo
@@ -1000,15 +1000,15 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         divergence: { class: "aproximacion", adr: "ADR-0201" },
     },
     "multiline": {
-        web: "exact", android: "approx", linux: "no",
+        web: "exact", android: "approx", linux: "approx",
         windows: "approx",
-        note: "ADR-0201: Android EditText materializa multiline/rows; Linux GtkEntry aún no; windows: TextBox.AcceptsReturn cableado, sin medición (TextBox bloqueado en la VM, issue #7321)",
+        note: "ADR-0201: Android EditText materializa multiline/rows; linux: swap GtkEntry→GtkScrolledWindow+GtkTextView con paths duales de texto (value/selection/input/maxlength/editable/focus/key), implementado sin medición (placeholder no existe en GtkTextView); windows: TextBox.AcceptsReturn cableado, sin medición",
         divergence: { class: "aproximacion", adr: "ADR-0201" },
     },
     "rows": {
-        web: "exact", android: "approx", linux: "no",
+        web: "exact", android: "approx", linux: "approx",
         windows: "approx",
-        note: "ADR-0201: Android EditText materializa multiline/rows; Linux GtkEntry aún no; windows: TextBox.MinHeight cableado, sin medición",
+        note: "ADR-0201: Android EditText materializa multiline/rows; linux: alto rows×(fontSize×1.35) via size_request del scrolled, implementado sin medición; windows: TextBox.MinHeight cableado, sin medición",
         divergence: { class: "aproximacion", adr: "ADR-0201" },
     },
     "readOnly": {
@@ -1230,9 +1230,10 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         divergence: { class: "aproximacion", adr: "ADR-0204" },
     },
     pinch: {
-        web: "no", android: "no", linux: "no",
+        web: "no", android: "approx", linux: "no",
         windows: "no",
-        note: "ADR-0196: vocabulario declarado; sin emisor todavía; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        note: "ADR-0196: vocabulario declarado; android: ScaleGestureDetector en NodeGestures emite {scale,focalX,focalY,phase} en dp, compilado sin verificación on-device; web/linux/windows: sin emisor",
+        divergence: { class: "aproximacion", adr: "ADR-0196" },
     },
 };
 

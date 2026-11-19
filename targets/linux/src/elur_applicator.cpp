@@ -58,7 +58,7 @@ std::string jsonEscape(const std::string &s) {
 
 } // namespace
 
-// ── Widgets ────────────────────────────────────────────────────────
+static void onInsertText(GtkEditable *, gchar *, gint, gint *, gpointer);
 
 GtkWidget *Applicator::makeWidget(const std::string &type, AppNode &n) {
   GtkWidget *w;
@@ -81,6 +81,10 @@ GtkWidget *Applicator::makeWidget(const std::string &type, AppNode &n) {
     n.inner = inner;
   } else if (type == "text-input") {
     w = gtk_entry_new();
+    // maxlength UTF-16: enforce en onInsertText (siempre conectado —
+    // early-return si maxLenU16==0).
+    g_signal_connect(w, "insert-text", G_CALLBACK(onInsertText),
+                     GINT_TO_POINTER(n.id));
   } else if (type == "image") {
     w = gtk_picture_new();
     gtk_picture_set_content_fit(GTK_PICTURE(w), GTK_CONTENT_FIT_COVER);
@@ -379,6 +383,168 @@ static int u16ToChar(const char *utf8, long u16) {
   return chars;
 }
 
+// maxlength en unidades UTF-16 (paridad web/Android — GTK cuenta
+// code points; fuera del BMP difieren). Enforce en insert-text: si
+// excede, se frena la inserción por defecto y se inserta truncado.
+static void onInsertText(GtkEditable *editable, gchar *text,
+                         gint length, gint *pos, gpointer userData) {
+  int id = GPOINTER_TO_INT(userData);
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end() || it->second.insertBlock)
+    return;
+  AppNode &n = it->second;
+  if (n.maxLenU16 <= 0)
+    return;
+  const char *cur = gtk_editable_get_text(editable);
+  int selS = 0, selE = 0;
+  gtk_editable_get_selection_bounds(editable, &selS, &selE);
+  long curLen = charToU16(cur, g_utf8_strlen(cur, -1));
+  const char *ps = g_utf8_offset_to_pointer(cur, selS);
+  const char *pe = g_utf8_offset_to_pointer(cur, selE);
+  long selLen = charToU16(ps, g_utf8_strlen(ps, pe - ps));
+  long insLen = charToU16(text, g_utf8_strlen(text, length));
+  long room = n.maxLenU16 - (curLen - selLen);
+  if (insLen <= room)
+    return;
+  if (room <= 0) {
+    g_signal_stop_emission_by_name(editable, "insert-text");
+    return;
+  }
+  // Trunca el texto insertado a `room` unidades UTF-16.
+  int chars = u16ToChar(text, room);
+  char *trunc = g_utf8_substring(text, 0, chars);
+  n.insertBlock = true;
+  g_signal_stop_emission_by_name(editable, "insert-text");
+  gint p = *pos;
+  gtk_editable_insert_text(editable, trunc, -1, &p);
+  gtk_editable_set_position(editable, p);
+  n.insertBlock = false;
+  g_free(trunc);
+}
+
+// ADR-0216 — texto duales GtkEntry/GtkTextView (multiline). Los
+// offsets de GtkTextIter son caracteres, mismas unidades que
+// GtkEditable — charToU16/u16ToChar aplican igual.
+static std::string nodeText(const AppNode &n) {
+  if (n.multiline && n.buf) {
+    GtkTextIter a, b;
+    gtk_text_buffer_get_bounds(n.buf, &a, &b);
+    gchar *t = gtk_text_buffer_get_text(n.buf, &a, &b, FALSE);
+    std::string s = t ? t : "";
+    g_free(t);
+    return s;
+  }
+  return GTK_IS_EDITABLE(n.w) ? gtk_editable_get_text(GTK_EDITABLE(n.w))
+                              : "";
+}
+
+static void nodeSetText(AppNode &n, const std::string &s) {
+  n.suppressSignal = true;
+  if (n.multiline && n.buf) {
+    gtk_text_buffer_set_text(n.buf, s.c_str(), -1);
+    GtkTextIter e;
+    gtk_text_buffer_get_end_iter(n.buf, &e);
+    gtk_text_buffer_place_cursor(n.buf, &e);
+  } else if (GTK_IS_EDITABLE(n.w)) {
+    gtk_editable_set_text(GTK_EDITABLE(n.w), s.c_str());
+    gtk_editable_set_position(GTK_EDITABLE(n.w), -1);
+  }
+  n.suppressSignal = false;
+}
+
+static void nodeSelBounds(AppNode &n, int *s, int *e) {
+  if (n.multiline && n.buf) {
+    GtkTextIter a, b;
+    if (gtk_text_buffer_get_selection_bounds(n.buf, &a, &b)) {
+      *s = gtk_text_iter_get_offset(&a);
+      *e = gtk_text_iter_get_offset(&b);
+    } else {
+      GtkTextIter c;
+      gtk_text_buffer_get_iter_at_mark(
+          n.buf, &c, gtk_text_buffer_get_insert(n.buf));
+      *s = *e = gtk_text_iter_get_offset(&c);
+    }
+    return;
+  }
+  gtk_editable_get_selection_bounds(GTK_EDITABLE(n.w), s, e);
+}
+
+static void nodeSelectRegion(AppNode &n, int s, int e) {
+  if (n.multiline && n.buf) {
+    GtkTextIter a, b;
+    gtk_text_buffer_get_iter_at_offset(n.buf, &a, s);
+    gtk_text_buffer_get_iter_at_offset(n.buf, &b, e);
+    n.suppressSignal = true;
+    gtk_text_buffer_select_range(n.buf, &a, &b);
+    n.suppressSignal = false;
+    return;
+  }
+  gtk_editable_select_region(GTK_EDITABLE(n.w), s, e);
+}
+
+static void onBufChanged(GtkTextBuffer *, gpointer userData) {
+  int id = GPOINTER_TO_INT(userData);
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end() || it->second.suppressSignal)
+    return;
+  auto eb = it->second.events.find("input");
+  if (eb == it->second.events.end())
+    return;
+  std::string d = "{\"text\":\"" + jsonEscape(nodeText(it->second)) +
+                  "\",\"composing\":" +
+                  (it->second.imComposing ? "true" : "false") + "}";
+  g_app.emitEvent(it->second, "input", "user", d, eb->second);
+}
+
+static void onBufSelChanged(GtkTextBuffer *, const GtkTextIter *,
+                            GtkTextMark *, gpointer userData) {
+  int id = GPOINTER_TO_INT(userData);
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end() || it->second.suppressSignal)
+    return;
+  auto eb = it->second.events.find("select");
+  if (eb == it->second.events.end())
+    return;
+  std::string txt = nodeText(it->second);
+  int s = 0, e = 0;
+  nodeSelBounds(it->second, &s, &e);
+  char b[64];
+  snprintf(b, sizeof(b), "{\"start\":%ld,\"end\":%ld}",
+           charToU16(txt.c_str(), s), charToU16(txt.c_str(), e));
+  g_app.emitEvent(it->second, "select", "user", b, eb->second);
+}
+
+static void onBufInsertText(GtkTextBuffer *buf, GtkTextIter *loc,
+                            gchar *text, gint len, gpointer userData) {
+  int id = GPOINTER_TO_INT(userData);
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end() || it->second.insertBlock)
+    return;
+  AppNode &n = it->second;
+  if (n.maxLenU16 <= 0)
+    return;
+  std::string cur = nodeText(n);
+  int selS = 0, selE = 0;
+  nodeSelBounds(n, &selS, &selE);
+  long curLen = charToU16(cur.c_str(), g_utf8_strlen(cur.c_str(), -1));
+  const char *ps = g_utf8_offset_to_pointer(cur.c_str(), selS);
+  const char *pe = g_utf8_offset_to_pointer(cur.c_str(), selE);
+  long selLen = charToU16(ps, g_utf8_strlen(ps, pe - ps));
+  long insLen = charToU16(text, g_utf8_strlen(text, len));
+  long room = n.maxLenU16 - (curLen - selLen);
+  if (insLen <= room)
+    return;
+  g_signal_stop_emission_by_name(buf, "insert-text");
+  if (room <= 0)
+    return;
+  int chars = u16ToChar(text, room);
+  char *trunc = g_utf8_substring(text, 0, chars);
+  n.insertBlock = true;
+  gtk_text_buffer_insert(buf, loc, trunc, -1);
+  n.insertBlock = false;
+  g_free(trunc);
+}
+
 static void onSelChanged(GObject *, GParamSpec *, gpointer userData) {
   int id = GPOINTER_TO_INT(userData);
   auto it = g_app.nodes_.find(id);
@@ -417,10 +583,7 @@ static void imDrainNow(AppNode &n) {
   if (!n.imHasPending || n.type != "text-input")
     return;
   n.imHasPending = false;
-  n.suppressSignal = true;
-  gtk_editable_set_text(GTK_EDITABLE(n.w), n.imPending.c_str());
-  n.suppressSignal = false;
-  gtk_editable_set_position(GTK_EDITABLE(n.w), -1);
+  nodeSetText(n, n.imPending);
   n.text = n.imPending;
   yoga::nodeSetText(n.id);
 }
@@ -446,9 +609,8 @@ static gboolean imEndIdle(gpointer ud) {
     return G_SOURCE_REMOVE;
   AppNode &n = it->second;
   n.imEndArmed = false;
-  const char *t =
-      GTK_IS_EDITABLE(n.w) ? gtk_editable_get_text(GTK_EDITABLE(n.w)) : "";
-  emitComp(n, "end", t);
+  std::string t = nodeText(n);
+  emitComp(n, "end", t.c_str());
   imDrainNow(n);
   return G_SOURCE_REMOVE;
 }
@@ -486,9 +648,8 @@ static void onImPreeditStart(GtkIMContext *, gpointer ud) {
   // pendiente primero preserva el orden start…end → start…end.
   if (n.imEndArmed) {
     n.imEndArmed = false;
-    const char *t =
-        GTK_IS_EDITABLE(n.w) ? gtk_editable_get_text(GTK_EDITABLE(n.w)) : "";
-    emitComp(n, "end", t);
+    std::string t = nodeText(n);
+    emitComp(n, "end", t.c_str());
     imDrainNow(n);
   }
   n.imComposing = true;
@@ -507,15 +668,25 @@ static void onImPreeditChanged(GtkIMContext *im, gpointer ud) {
   // con el preedit insertado en la posición del cursor — paridad con
   // web/Android donde el span en composición sí vive en el valor.
   auto eb = it->second.events.find("input");
-  if (eb != it->second.events.end() && GTK_IS_EDITABLE(it->second.w)) {
-    const char *buf = gtk_editable_get_text(GTK_EDITABLE(it->second.w));
-    int pos = gtk_editable_get_position(GTK_EDITABLE(it->second.w));
-    const char *mid = g_utf8_offset_to_pointer(buf, pos);
-    std::string t(buf, mid - buf);
+  if (eb != it->second.events.end() &&
+      (GTK_IS_EDITABLE(it->second.w) || it->second.multiline)) {
+    AppNode &n = it->second;
+    std::string buf = nodeText(n);
+    int pos = 0;
+    if (n.multiline && n.buf) {
+      GtkTextIter c;
+      gtk_text_buffer_get_iter_at_mark(
+          n.buf, &c, gtk_text_buffer_get_insert(n.buf));
+      pos = gtk_text_iter_get_offset(&c);
+    } else {
+      pos = gtk_editable_get_position(GTK_EDITABLE(n.w));
+    }
+    const char *mid = g_utf8_offset_to_pointer(buf.c_str(), pos);
+    std::string t(buf.c_str(), mid - buf.c_str());
     t += pre ? pre : "";
     t += mid;
     std::string d = "{\"text\":\"" + jsonEscape(t) + "\",\"composing\":true}";
-    g_app.emitEvent(it->second, "input", "user", d, eb->second);
+    g_app.emitEvent(n, "input", "user", d, eb->second);
   }
   g_free(pre);
 }
@@ -663,6 +834,51 @@ static void onScrollChanged(GtkAdjustment *, gpointer userData) {
     n.pagingTimer = g_timeout_add(120, onPagingSettle, GINT_TO_POINTER(id));
   }
   emitScrollMetrics(id, n);
+}
+
+// ADR-0150 — sticky: tras cada value-changed del adjustment ancestro,
+// re-posiciona el nodo en su GtkFixed padre con el shift pinchado.
+static void applySticky(AppNode &n) {
+  if (!n.sticky || !n.stickyScroll || !n.w)
+    return;
+  GtkWidget *inner = gtk_scrolled_window_get_child(
+      GTK_SCROLLED_WINDOW(n.stickyScroll));
+  if (!inner)
+    return;
+  graphene_point_t pt, zero = {0.f, 0.f};
+  if (!gtk_widget_compute_point(n.w, inner, &zero, &pt))
+    return;
+  float dy = pt.y;
+  if (!n.stickyBaseValid) {
+    n.stickyBaseY = dy - n.stickyShift;
+    n.stickyBaseValid = true;
+  }
+  GtkAdjustment *vadj =
+      gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(n.stickyScroll));
+  float off = (float)gtk_adjustment_get_value(vadj);
+  float shift = off - (n.stickyBaseY - n.stickyTop);
+  // Clamp al containing block (padre inmediato, igual que android):
+  // el nodo no puede salir por abajo de su padre.
+  GtkWidget *par = gtk_widget_get_parent(n.w);
+  if (par) {
+    int ph = gtk_widget_get_height(par);
+    if (ph > 0 && shift > ph - n.stickyBaseY - n.layH)
+      shift = ph - n.stickyBaseY - n.layH;
+  }
+  if (shift < 0 || shift != shift)
+    shift = 0;
+  if (shift == n.stickyShift || !par)
+    return;
+  n.stickyShift = shift;
+  gtk_fixed_move(GTK_FIXED(par), n.w, n.layX, n.layY + shift);
+}
+
+static void onStickyScroll(GtkAdjustment *, gpointer userData) {
+  int id = GPOINTER_TO_INT(userData);
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end())
+    return;
+  applySticky(it->second);
 }
 
 static void onScrollBoundsChanged(GObject *, GParamSpec *, gpointer userData) {
@@ -1139,10 +1355,14 @@ void Applicator::attachEvent(int id, const std::string &event,
       gtk_widget_add_controller(n.w, GTK_EVENT_CONTROLLER(g));
     }
   } else if (event == "input") {
-    if (n.type == "text-input")
-      g_signal_connect(n.w, "changed", G_CALLBACK(onEntryChanged),
-                       GINT_TO_POINTER(id));
-    else if (n.type == "slider")
+    if (n.type == "text-input") {
+      if (n.multiline && n.buf)
+        g_signal_connect(n.buf, "changed", G_CALLBACK(onBufChanged),
+                         GINT_TO_POINTER(id));
+      else
+        g_signal_connect(n.w, "changed", G_CALLBACK(onEntryChanged),
+                         GINT_TO_POINTER(id));
+    } else if (n.type == "slider")
       g_signal_connect(n.w, "value-changed", G_CALLBACK(onScaleChanged),
                        GINT_TO_POINTER(id));
   } else if (event == "change") {
@@ -1198,10 +1418,14 @@ void Applicator::attachEvent(int id, const std::string &event,
     if (n.type == "list")
       ensureListScroller(id);
   } else if (event == "focus" || event == "blur") {
+    // El foco cae en el widget focusable — en multiline es el
+    // TextView interno, no el scrolled window.
+    GtkWidget *target =
+        (n.multiline && n.tv) ? GTK_WIDGET(n.tv) : n.w;
     GtkEventController *fc = gtk_event_controller_focus_new();
     g_signal_connect(fc, "enter", G_CALLBACK(onFocusIn), GINT_TO_POINTER(id));
     g_signal_connect(fc, "leave", G_CALLBACK(onFocusOut), GINT_TO_POINTER(id));
-    gtk_widget_add_controller(n.w, fc);
+    gtk_widget_add_controller(target, fc);
   } else if (event == "pointer" || event == "hover") {
     // Un solo controller por nodo: ambos comparten enter; el attach de
     // `hover` solo usa la fase enter (emitPointer la filtra).
@@ -1230,15 +1454,16 @@ void Applicator::attachEvent(int id, const std::string &event,
     // El evento llega con el foco — el nodo lo reclama. Paridad web
     // (tabindex): un clic sobre el nodo enfocable le da el foco; el
     // gesto no reclama, el press del nodo sigue llegando.
-    gtk_widget_set_focusable(n.w, TRUE);
+    GtkWidget *kt = (n.multiline && n.tv) ? GTK_WIDGET(n.tv) : n.w;
+    gtk_widget_set_focusable(kt, TRUE);
     GtkGesture *fg = gtk_gesture_click_new();
     g_signal_connect_swapped(fg, "pressed", G_CALLBACK(gtk_widget_grab_focus),
-                             n.w);
-    gtk_widget_add_controller(n.w, GTK_EVENT_CONTROLLER(fg));
+                             kt);
+    gtk_widget_add_controller(kt, GTK_EVENT_CONTROLLER(fg));
     GtkEventController *kc = gtk_event_controller_key_new();
     g_signal_connect(kc, "key-pressed", G_CALLBACK(onKeyPressedCb),
                      GINT_TO_POINTER(id));
-    gtk_widget_add_controller(n.w, kc);
+    gtk_widget_add_controller(kt, kc);
   } else if (event == "composition") {
     // ADR-0109: el IMContext interno del entry no es observable — se
     // alimenta un GtkIMMulticontext propio en paralelo (capture-phase
@@ -1269,13 +1494,18 @@ void Applicator::attachEvent(int id, const std::string &event,
       imSetCursorLocation(n);
     }
   } else if (event == "select") {
-    // ADR-0021: GtkEditable notifica cursor/selection por propiedad —
-    // el payload {start,end} sale en unidades UTF-16 (charToU16).
+    // ADR-0021: el payload {start,end} sale en unidades UTF-16
+    // (charToU16). Entry: notify por propiedad; TextView: mark-set.
     if (n.type == "text-input") {
-      g_signal_connect(n.w, "notify::cursor-position", G_CALLBACK(onSelChanged),
-                       GINT_TO_POINTER(id));
-      g_signal_connect(n.w, "notify::selection-bound", G_CALLBACK(onSelChanged),
-                       GINT_TO_POINTER(id));
+      if (n.multiline && n.buf) {
+        g_signal_connect(n.buf, "mark-set", G_CALLBACK(onBufSelChanged),
+                         GINT_TO_POINTER(id));
+      } else {
+        g_signal_connect(n.w, "notify::cursor-position",
+                         G_CALLBACK(onSelChanged), GINT_TO_POINTER(id));
+        g_signal_connect(n.w, "notify::selection-bound",
+                         G_CALLBACK(onSelChanged), GINT_TO_POINTER(id));
+      }
     }
   } else if (event == "longPress" || event == "pan") {
     // ADR-0179. Gesto de captura sin reclamo: rearma suppressPress al
@@ -1739,13 +1969,14 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
       n.imPending = jsStr(ctx, v);
       n.imHasPending = true;
     } else {
-      n.suppressSignal = true;
-      gtk_editable_set_text(GTK_EDITABLE(n.w), jsStr(ctx, v).c_str());
-      n.suppressSignal = false;
+      nodeSetText(n, jsStr(ctx, v));
     }
     yoga::nodeSetText(id);
   } else if (key == "placeholder" && n.type == "text-input") {
-    gtk_entry_set_placeholder_text(GTK_ENTRY(n.w), jsStr(ctx, v).c_str());
+    if (n.multiline)
+      warnOnce(unknownProps_, "prop-pendiente", "placeholder-multiline");
+    else
+      gtk_entry_set_placeholder_text(GTK_ENTRY(n.w), jsStr(ctx, v).c_str());
   } else if (key == "checked" && n.type == "switch") {
     n.suppressSignal = true;
     const std::string cs = jsStr(ctx, v);
@@ -1942,7 +2173,10 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
     GtkAdjustment *a = gtk_range_get_adjustment(GTK_RANGE(n.w));
     gtk_range_set_range(GTK_RANGE(n.w), gtk_adjustment_get_lower(a), d);
   } else if (key == "editable" && n.type == "text-input") {
-    gtk_editable_set_editable(GTK_EDITABLE(n.w), JS_ToBool(ctx, v));
+    if (n.multiline && n.tv)
+      gtk_text_view_set_editable(n.tv, JS_ToBool(ctx, v));
+    else
+      gtk_editable_set_editable(GTK_EDITABLE(n.w), JS_ToBool(ctx, v));
   } else if (key == "enabled" || key == "disabled") {
     gtk_widget_set_sensitive(n.w, key == "enabled" ? JS_ToBool(ctx, v)
                                                    : !JS_ToBool(ctx, v));
@@ -1965,16 +2199,116 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
       p = GTK_INPUT_PURPOSE_URL;
     else if (s == "password")
       p = GTK_INPUT_PURPOSE_PASSWORD;
-    gtk_entry_set_input_purpose(GTK_ENTRY(n.w), p);
-    // El purpose es solo un hint al IM: el enmascarado lo da visibility
-    // (Android: TYPE_TEXT_VARIATION_PASSWORD enmascara).
-    gtk_entry_set_visibility(GTK_ENTRY(n.w), s != "password");
+    if (n.multiline && n.tv) {
+      gtk_text_view_set_input_purpose(n.tv, p);
+    } else {
+      gtk_entry_set_input_purpose(GTK_ENTRY(n.w), p);
+      // El purpose es solo un hint al IM: el enmascarado lo da
+      // visibility (Android: TYPE_TEXT_VARIATION_PASSWORD enmascara).
+      gtk_entry_set_visibility(GTK_ENTRY(n.w), s != "password");
+    }
   } else if (key == "maxlength" && n.type == "text-input") {
-    // GTK cuenta caracteres (code points); web y Android, unidades
-    // UTF-16 — difieren solo fuera del BMP (emoji): `approx`.
+    // Unidades UTF-16 (paridad web/Android): el enforce vive en
+    // onInsertText — gtk_entry_set_max_length cuenta code points y
+    // difiere fuera del BMP.
     int32_t m = 0;
     JS_ToInt32(ctx, &m, v);
-    gtk_entry_set_max_length(GTK_ENTRY(n.w), m > 0 ? m : 0);
+    n.maxLenU16 = m > 0 ? m : 0;
+  } else if (key == "multiline" && n.type == "text-input") {
+    // ADR-0216 — GtkEntry no hace multilínea: swap a
+    // GtkScrolledWindow+GtkTextView preservando estado, y re-enlaza
+    // los eventos ya attachados (los controllers quedaron en el
+    // widget viejo).
+    bool on = JS_ToBool(ctx, v);
+    if (!on || n.multiline)
+      return;
+    std::string cur = nodeText(n);
+    bool editable = !GTK_IS_EDITABLE(n.w) ||
+                    gtk_editable_get_editable(GTK_EDITABLE(n.w));
+    GtkWidget *par = gtk_widget_get_parent(n.w);
+    GtkWidget *sw = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw),
+                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(
+        GTK_SCROLLED_WINDOW(sw), TRUE);
+    gtk_widget_add_css_class(sw, "elur-node");
+    gtk_widget_add_css_class(sw, nodeClass(n.id).c_str());
+    GtkWidget *t = gtk_text_view_new();
+    gtk_widget_add_css_class(t, "elur-node");
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(t), GTK_WRAP_WORD_CHAR);
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(t), editable);
+    gtk_text_view_set_accepts_tab(GTK_TEXT_VIEW(t), FALSE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), t);
+    n.multiline = true;
+    n.tv = GTK_TEXT_VIEW(t);
+    n.buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(t));
+    g_signal_connect(n.buf, "insert-text", G_CALLBACK(onBufInsertText),
+                     GINT_TO_POINTER(n.id));
+    if (par && GTK_IS_FIXED(par)) {
+      gtk_fixed_remove(GTK_FIXED(par), n.w);
+      gtk_fixed_put(GTK_FIXED(par), sw, n.layX, n.layY);
+    }
+    n.w = sw;
+    nodeSetText(n, cur);
+    if (n.layH > 0)
+      gtk_widget_set_size_request(sw, -1, (int)n.layH);
+    // Re-enlaza handlers ya attachados al widget viejo — copia antes
+    // de iterar: attachEvent inserta en el mismo mapa.
+    std::vector<std::string> evs;
+    evs.reserve(n.events.size());
+    for (auto &kv : n.events)
+      evs.push_back(kv.first);
+    for (auto &ev : evs) {
+      auto &b = n.events[ev];
+      attachEvent(n.id, ev, b.handler, b.continuous, b.payload);
+    }
+  } else if (key == "rows" && n.type == "text-input") {
+    // ADR-0216 — alto en líneas de texto (paridad android minLines):
+    // fontSizePx × factor de línea del estilo (1.35 ≈ metrics default).
+    int32_t rows = 0;
+    JS_ToInt32(ctx, &rows, v);
+    if (rows > 0 && n.multiline && n.w) {
+      float lh = n.fontSizePx > 0 ? n.fontSizePx * 1.35f : 19.f;
+      gtk_widget_set_size_request(n.w, -1, (int)(rows * lh));
+    }
+  } else if (key == "sticky") {
+    // ADR-0150 — pin al borde top del scroll ancestro (paridad
+    // android/windows): number = offset px, true = 0.
+    bool on = JS_ToBool(ctx, v);
+    float th = 0;
+    if (on && JS_IsNumber(v)) {
+      double d = 0;
+      JS_ToFloat64(ctx, &d, v);
+      th = (float)d;
+    }
+    n.sticky = on;
+    n.stickyTop = th;
+    n.stickyBaseValid = false;
+    if (!on) {
+      if (n.stickyShift != 0 && gtk_widget_get_parent(n.w)) {
+        n.stickyShift = 0;
+        gtk_fixed_move(GTK_FIXED(gtk_widget_get_parent(n.w)), n.w, n.layX,
+                       n.layY);
+      }
+      n.stickyScroll = nullptr;
+    } else if (!n.stickyHooked) {
+      // Ancestro scroll por el árbol de widgets (los nodos no guardan
+      // parentId — mismo criterio que windows).
+      GtkWidget *p = gtk_widget_get_parent(n.w);
+      while (p && !GTK_IS_SCROLLED_WINDOW(p))
+        p = gtk_widget_get_parent(p);
+      if (!p) {
+        warnOnce(unknownProps_, "prop-pendiente", "sticky-fuera-de-scroll");
+        n.sticky = false;
+      } else {
+        n.stickyScroll = p;
+        n.stickyHooked = true;
+        g_signal_connect(
+            gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(p)),
+            "value-changed", G_CALLBACK(onStickyScroll), GINT_TO_POINTER(n.id));
+        applySticky(n);
+      }
+    }
   } else if (key == "selection" && n.type == "text-input") {
     // ADR-0021 write-only: {start,end} en unidades UTF-16 → caracteres.
     if (JS_IsObject(v)) {
@@ -1988,11 +2322,9 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
         JS_ToInt32(ctx, &b, e);
       JS_FreeValue(ctx, s);
       JS_FreeValue(ctx, e);
-      const char *txt = gtk_editable_get_text(GTK_EDITABLE(n.w));
-      n.suppressSignal = true;
-      gtk_editable_select_region(GTK_EDITABLE(n.w), u16ToChar(txt, a),
-                                 u16ToChar(txt, b));
-      n.suppressSignal = false;
+      std::string txt = nodeText(n);
+      nodeSelectRegion(n, u16ToChar(txt.c_str(), a),
+                       u16ToChar(txt.c_str(), b));
     }
   } else if (key == "maxLines" && n.type == "text") {
     int32_t lines = 0;
@@ -4548,7 +4880,7 @@ void Applicator::init(GtkWidget *rootFixed, const HostOptions &,
                 id, n.type.c_str(), w, wMode, h, hMode);
     if (lbl) {
       measureLabel(n, lbl, w, wMode, h, hMode, ow, oh);
-    } else if (n.type == "text-input") {
+    } else if (n.type == "text-input" && !n.multiline) {
       measureEntry(n, GTK_ENTRY(wgt), w, wMode, h, hMode, ow, oh);
     } else {
       int min = 0, nat = 0;

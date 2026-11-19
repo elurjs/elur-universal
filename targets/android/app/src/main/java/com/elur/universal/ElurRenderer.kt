@@ -225,6 +225,8 @@ class ElurRenderer(
         var hover: InputChannel? = null
         var pointer: InputChannel? = null
         var contextMenu: InputChannel? = null
+        var pinch: InputChannel? = null
+        private var scaleDet: android.view.ScaleGestureDetector? = null
         private val density = view.resources.displayMetrics.density
         private val slop =
                 android.view.ViewConfiguration.get(view.context).scaledTouchSlop.toDouble()
@@ -240,7 +242,8 @@ class ElurRenderer(
                         pan == null &&
                         hover == null &&
                         pointer == null &&
-                        contextMenu == null
+                        contextMenu == null &&
+                        pinch == null
 
         fun install() {
             view.setOnTouchListener { v, ev -> onTouch(v, ev) }
@@ -265,6 +268,51 @@ class ElurRenderer(
                 view.setOnContextClickListener(null)
                 view.isContextClickable = false
             }
+            // pinch: ScaleGestureDetector del framework — payload del
+            // contrato {scale,focalX,focalY,phase} en dp (events.ts).
+            scaleDet =
+                    if (pinch != null)
+                            android.view.ScaleGestureDetector(
+                                    view.context,
+                                    object :
+                                            android.view.ScaleGestureDetector
+                                                    .SimpleOnScaleGestureListener() {
+                                        override fun onScaleBegin(
+                                                d: android.view.ScaleGestureDetector
+                                        ): Boolean {
+                                            emitPinch("start", d)
+                                            return true
+                                        }
+
+                                        override fun onScale(
+                                                d: android.view.ScaleGestureDetector
+                                        ): Boolean {
+                                            emitPinch("move", d)
+                                            return true
+                                        }
+
+                                        override fun onScaleEnd(
+                                                d: android.view.ScaleGestureDetector
+                                        ) {
+                                            emitPinch("end", d)
+                                        }
+                                    })
+                    else null
+        }
+
+        private fun emitPinch(phase: String, d: android.view.ScaleGestureDetector) {
+            val ch = pinch ?: return
+            callEventHandler(
+                    ch.handler,
+                    "pinch",
+                    "user",
+                    "{\"phase\":\"$phase\",\"scale\":${d.scaleFactor}," +
+                            "\"focalX\":${lg(d.focusX)},\"focalY\":${lg(d.focusY)}}",
+                    ch.continuous && phase == "move",
+                    ch.payload,
+                    "pinch:$id"
+            )
+            scheduleFrameCallback()
         }
 
         fun uninstall() {
@@ -274,6 +322,7 @@ class ElurRenderer(
             view.isLongClickable = false
             view.setOnContextClickListener(null)
             view.isContextClickable = false
+            scaleDet = null
         }
 
         private fun lg(px: Float) = px / density
@@ -312,6 +361,7 @@ class ElurRenderer(
         }
 
         private fun onTouch(v: View, ev: MotionEvent): Boolean {
+            scaleDet?.onTouchEvent(ev)
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = ev.x
@@ -4817,7 +4867,7 @@ class ElurRenderer(
             "endReached" -> {
                 // Sintetizado por el reconciler sobre `scroll`.
             }
-            "longPress", "pan", "hover", "pointer", "contextMenu", "contextmenu" -> {
+            "longPress", "pan", "hover", "pointer", "contextMenu", "contextmenu", "pinch" -> {
                 val view = views[id] ?: return
                 val g = gestures.getOrPut(id) { NodeGestures(id, view) }
                 val ch = InputChannel(handler, continuous, payload)
@@ -4826,6 +4876,7 @@ class ElurRenderer(
                     "pan" -> g.pan = ch
                     "hover" -> g.hover = ch
                     "pointer" -> g.pointer = ch
+                    "pinch" -> g.pinch = ch
                     else -> g.contextMenu = ch
                 }
                 g.install()
@@ -5115,13 +5166,14 @@ class ElurRenderer(
                 (views[id] as? ElurScrollView)?.onRefreshTrigger = null
             }
             "endReached" -> {}
-            "longPress", "pan", "hover", "pointer", "contextMenu", "contextmenu" -> {
+            "longPress", "pan", "hover", "pointer", "contextMenu", "contextmenu", "pinch" -> {
                 val g = gestures[id] ?: return
                 when (event) {
                     "longPress" -> g.longPress = null
                     "pan" -> g.pan = null
                     "hover" -> g.hover = null
                     "pointer" -> g.pointer = null
+                    "pinch" -> g.pinch = null
                     else -> g.contextMenu = null
                 }
                 if (g.isEmpty()) {

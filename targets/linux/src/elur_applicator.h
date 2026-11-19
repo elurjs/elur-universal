@@ -52,6 +52,18 @@ struct AppNode {
   bool panStarted = false;
   double panX0 = 0, panY0 = 0; // inicio del drag (relativo al widget)
   bool submitSignal = false;   // "activate" del entry ya conectado
+  // maxlength en unidades UTF-16 (paridad web/android — GTK cuenta
+  // code points, difieren fuera del BMP). 0 = sin límite; el enforce
+  // lo hace el handler insert-text, no gtk_entry_set_max_length.
+  int maxLenU16 = 0;
+  bool insertBlock = false;    // reentrada del enforce insert-text
+  // ADR-0216 multiline: GtkEntry no hace multilínea — al llegar
+  // `multiline=true` se sustituye n.w por un GtkScrolledWindow con
+  // GtkTextView (tv/buf abajo) y los paths de texto bifurcan por
+  // `multiline`.
+  bool multiline = false;
+  GtkTextView *tv = nullptr;
+  GtkTextBuffer *buf = nullptr;
   PangoLayout *meas = nullptr; // layout de medida propio (text/button)
   float lineHeight = 0;        // multiplicador unitless ADR-0140 (0 = ausente)
   float fontSizePx = 0;        // para lineHeight × fontSize
@@ -60,6 +72,16 @@ struct AppNode {
   // (clearPadding en absorción / salto en hojas con measureFunc).
   std::unordered_map<std::string, float> padVals;
   float padL = 0, padT = 0, padR = 0, padB = 0;
+  // ADR-0150 — sticky: pin al borde top del scroll ancestro por
+  // re-posición en el GtkFixed padre sobre value-changed del
+  // adjustment (mismo modelo que android translationY).
+  bool sticky = false;
+  float stickyTop = 0;
+  float stickyBaseY = 0;
+  float stickyShift = 0;
+  bool stickyBaseValid = false;
+  GtkWidget *stickyScroll = nullptr;
+  bool stickyHooked = false;
   // overflow:hidden: ElurClip dentro de w + fixed interno (inner) que
   // recibe los hijos — el clip lo da GtkWidget:overflow sobre la caja.
   GtkWidget *clip = nullptr;
