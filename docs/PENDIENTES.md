@@ -1374,3 +1374,19 @@ paths duales), `maxlength` UTF-16 (entry+buffer), android `pinch`
 - [ ] **`label` en `text` linux** — GTK4: accessible-name de un label
   es su propio texto; workaround posible: contenedor accesible
   envolvente (cambia árbol visual — decidir).
+
+### Actualización 2026-11-19 noche (commit 13bfa9a)
+
+- `pinch` emitido en los 4 backends: web (PointerEvents×2, distancia
+  relativa+foco medio), android (ScaleGestureDetector), linux
+  (GtkGestureZoom), windows (ManipulationDelta·Scale OR con pan).
+  **windows pinch compilado en fuente pero SIN build en VM ni gesto
+  real** — verificar al recompilar el host.
+- linux `multiline` verificado AT-SPI (input con \n llega al JS, swap
+  Entry→TextView sin crash, maxlength buffer enforce 50→40 exacto).
+- `maxlength` → exact×4 (UTF-16 enforce medido en linux multiline;
+  ficha divergence retirada).
+- TCK linux 38/38 ×2 corridas del día.
+- Resto del bloque §14 sigue pendiente: AutomationPeer (cierra
+  selected/expanded/valueText/actions + accessible=false), nav-*
+  windows, TCK-UIA runner, shell normativa, sesión gestual UIA.
