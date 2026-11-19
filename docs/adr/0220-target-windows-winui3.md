@@ -106,6 +106,24 @@ natprobe (`examples/natprobe`) ejecutado con `--dir` absoluto y captura
   ControlType.Group), `hint`→HelpText, `role`→LocalizedControlType
   (`'rolpersonalizado'` leído de vuelta), `required`→
   IsRequiredForForm=true.
+- **Sesión de medición sistemática (2026-11-19, Win10 22H2 +
+  Win11, harness UIA `measure*.ps1` + probes a11y/tinput)**: con
+  el host ya funcional se ejercitaron en vivo las props/eventos
+  cableados-sin-medición. Pasan a `exact`: `disabled`
+  (IsEnabled=false en UIA), `maxlength` ('abcdef'→'abcd',
+  ValuePattern), `select` (payload {start:0,end:1} real),
+  `submit` (Enter → 'evt: submit'), `valueMin/Max/Now` en slider
+  (RangeValuePattern min=0/max=10/cur=4 — en no-slider no hay
+  attached-prop UIA, queda approx honesto). Cableado nuevo:
+  `as`→HeadingLevel h1..h6, `autocomplete`→InputScope,
+  `valueMin/Max/Now`→intrínsecos del Slider, `enterkey`≈linux
+  (Enter físico dispara submit). Gaps confirmados sin
+  equivalente UIA genérico (`no` honesto con warnOnce):
+  `selected`/`expanded` (SelectionItem/ExpandCollapsePattern
+  exigen provider custom), `valueText` (sin attached-prop),
+  `actions` (mismo provider custom). `accessible=false`
+  medido: el filtro ControlView de WinUI no retira el nodo —
+  wiring sin efecto (gap de plataforma).
 - **`text-input` FUNCIONA — resuelto 2026-11-18/19** (verificado
   en vivo en Win10 22H2 `19045.2965` y Win11, VirtualBox): el
   crash `0x80004005` de la familia de edición **no era un defecto

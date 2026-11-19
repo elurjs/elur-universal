@@ -759,20 +759,20 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     },
     autocomplete: {
         web: "exact", android: "exact", linux: "approx",
-        windows: "no",
-        note: "linux: GTK4 no tiene framework de autofill — el token se acepta sin efecto; windows: sin wiring en el aplicador WinUI (warnOnce)",
-        divergence: { class: "normativa", adr: "ADR-0178" },
+        windows: "approx",
+        note: "linux: GTK4 no tiene framework de autofill — el token se acepta sin efecto; windows: sin autofill de sistema — el token mapea a InputScope (hint más cercano en desktop, ADR-0021)",
+        divergence: { class: "aproximacion", adr: "ADR-0178" },
     },
     enterkey: {
         web: "exact", android: "exact", linux: "approx",
-        windows: "no",
-        note: "linux: sin teclado virtual con tecla de acción — Enter dispara `submit` (ADR-0179); windows: sin wiring en el aplicador WinUI (warnOnce)",
-        divergence: { class: "normativa", adr: "ADR-0178" },
+        windows: "approx",
+        note: "linux: sin teclado virtual con tecla de acción — Enter dispara `submit` (ADR-0179); windows: igual — Enter físico en TextBox dispara submit (KeyDown cableado); sin IME-action que mapear",
+        divergence: { class: "aproximacion", adr: "ADR-0178" },
     },
     maxlength: {
         web: "exact", android: "exact", linux: "approx",
-        windows: "approx",
-        note: "linux: gtk_entry_set_max_length cuenta code points; web/android unidades UTF-16 — difieren fuera del BMP; windows: TextBox.MaxLength cableado — truncamiento sin medición on-device",
+        windows: "exact",
+        note: "linux: gtk_entry_set_max_length cuenta code points; web/android unidades UTF-16 — difieren fuera del BMP; windows: 'abcdef' trunca a 'abcd' con maxlength=4, leído por ValuePattern (Win10, 2026-11-19)",
         divergence: { class: "aproximacion", adr: "ADR-0179" },
     },
     selection: { web: "exact", android: "exact", linux: "exact",
@@ -788,7 +788,7 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     },
     accessible: { web: "exact", android: "exact", linux: "exact",
         windows: "approx",
-        note: "windows: AutomationProperties.SetAccessibilityView cableado; ocultamiento no observado en dump ControlView de Win10 22H2 — efecto sin medir",
+        note: "windows: SetAccessibilityView(Raw) aplicado pero el nodo sigue visible en ControlView — medido 2026-11-19: el filtro WinUI no lo retira (gap de plataforma, wiring sin efecto)",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     // ADR-0108: vocabulario semántico dedicado (op update-semantics).
@@ -804,13 +804,12 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // ADR-0117: estado estructurado + hint + foco (v2).
     selected: { web: "exact", android: "exact", linux: "exact",
         windows: "no",
-        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        note: "windows: UIA no tiene attached-prop genérico de 'selected' — SelectionItemPattern exige un provider custom por elemento (gap declarado, warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     disabled: { web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "windows: IsEnabled/IsHitTestVisible cableado (render verificado on-device; estado interactivo sin medir)",
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "windows: IsEnabled=false leído del árbol UIA real (en=False en 'boton deshabilitado', Win10 22H2, 2026-11-19)",
     },
     hint: { web: "exact", android: "exact", linux: "exact",
         windows: "exact",
@@ -823,7 +822,7 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     },
     focusable: { web: "exact", android: "exact", linux: "exact",
         windows: "approx",
-        note: "windows: IsTabStop cableado, sin medición",
+        note: "windows: IsTabStop cableado (solo Control — un `text` no lo es, el flag no aplica ahí); estado en controles sin medición directa",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     // ADR-0152 (SEMANTICS_VERSION 3): estados de formulario real.
@@ -831,7 +830,7 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // invocación al evento `action`/`press` es el mecanismo nativo.
     expanded: { web: "exact", android: "exact", linux: "exact",
         windows: "no",
-        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        note: "windows: UIA no tiene attached-prop de 'expanded' — ExpandCollapsePattern exige provider custom por elemento (gap declarado, warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     invalid: { web: "exact", android: "exact", linux: "exact",
@@ -849,24 +848,24 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // ya lo exponen. Android materializa RangeInfo solo con las 3
     // partes presentes.
     valueMin: { web: "exact", android: "exact", linux: "exact",
-        windows: "no",
-        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        windows: "approx",
+        note: "windows: materializa en Slider.Minimum — RangeValuePattern lo reporta (min=0 leído en UIA, Win10 2026-11-19); UIA sin attached-prop de rango para nodos no-slider (gap)",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     valueMax: { web: "exact", android: "exact", linux: "exact",
-        windows: "no",
-        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        windows: "approx",
+        note: "windows: materializa en Slider.Maximum — RangeValuePattern lo reporta (max=10 leído en UIA, Win10 2026-11-19); gap igual que valueMin en no-slider",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     valueNow: { web: "exact", android: "exact", linux: "exact",
-        windows: "no",
-        note: "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        windows: "approx",
+        note: "windows: materializa en Slider.Value — RangeValuePattern lo reporta (cur=4 leído en UIA, Win10 2026-11-19); gap igual que valueMin en no-slider",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     valueText: {
         web: "exact", android: "approx", linux: "exact",
         windows: "no",
-        note: "android: stateDescription (sin campo de value-text nativo); linux: GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        note: "android: stateDescription (sin campo de value-text nativo); linux: GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT; windows: UIA no tiene attached-prop de value-text — gap declarado (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0152" },
     },
     // Acciones a11y personalizadas — DOM no expone acciones invocables
@@ -893,8 +892,8 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     },
     as: {
         web: "exact", android: "approx", linux: "approx",
-        windows: "no",
-        note: "android/linux: solo h1..h6 → heading de accesibilidad; windows: consumida sin efecto — ProtectedCursor no existe en el WASDK en uso (la navegación vive en href)",
+        windows: "approx",
+        note: "android/linux/windows: solo h1..h6 → heading de accesibilidad (AutomationProperties.HeadingLevel cableado 2026-11-19 — la propiedad no es legible en el UIA gestionado de Win10, wiring sin lectura de vuelta)",
         divergence: { class: "aproximacion", adr: "ADR-0049" },
     },
     shell: {
@@ -1171,18 +1170,15 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     change: { web: "exact", android: "exact", linux: "exact",
         windows: "exact" },
     select: { web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "windows: TextBox.SelectionChanged cableado, sin medición",
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "windows: SelectionChanged con payload {start,end} real — selección por TextPattern produce sel:{start:0,end:1} en el JS (Win10, 2026-11-19)",
     },
     // ADR-0179: acción principal de un text-input — Enter físico o la
     // acción del IME; nunca durante composición.
     submit: {
         web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "ADR-0179: {text}; android: OnEditorActionListener; web: Enter en <input>; linux: GtkEntry::activate; windows: Enter en TextBox → submit, sin medición",
-    
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "ADR-0179: {text}; android: OnEditorActionListener; web: Enter en <input>; linux: GtkEntry::activate; windows: Enter en TextBox → 'evt: submit' verificado en vivo (Win10, 2026-11-19)",
     },
     // ADR-0152: invocación de acción a11y — Android la dispara desde
     // performAccessibilityAction; web despacha el CustomEvent

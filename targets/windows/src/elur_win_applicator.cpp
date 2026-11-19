@@ -838,6 +838,24 @@ void WinApplicator::updateProp(WinNode &n, const std::string &key,
           n.el, JS_ToBool(ctx, val));
     return;
   }
+  if ((key == "valueMin" || key == "valueMax" || key == "valueNow") &&
+      n.slider) {
+    // UIA no tiene attached-prop de valor para elementos genéricos —
+    // en nodos slider el rango ya lo expone RangeValuePattern;
+    // materializan sobre el propio widget.
+    double v = 0;
+    JS_ToFloat64(ctx, &v, val);
+    if (key == "valueMin")
+      n.slider.Minimum(v);
+    else if (key == "valueMax")
+      n.slider.Maximum(v);
+    else {
+      n.suppressSignal = true;
+      n.slider.Value(v);
+      n.suppressSignal = false;
+    }
+    return;
+  }
   if (key == "invalid") {
     // UIA IsDataValidForForm=false ≡ aria-invalid=true (ADR-0152).
     if (n.el)
@@ -887,9 +905,20 @@ void WinApplicator::updateProp(WinNode &n, const std::string &key,
           n.el, hs(jsStr(ctx, val)));
     return;
   }
-  if (key == "href" || key == "as") {
+  if (key == "href") {
     // ADR-0133 — el reconciler ya convirtió href→press/openUrl; el
     // cursor de enlace no existe en este WASDK (ProtectedCursor ausente).
+    return;
+  }
+  if (key == "as") {
+    // Paridad views/Android/Linux: solo h1–h6 materializan rol
+    // heading; el resto de etiquetas se ignora.
+    std::string v = jsStr(ctx, val);
+    if (n.el && v.size() == 2 && v[0] == 'h' && v[1] >= '1' &&
+        v[1] <= '6')
+      mux::Automation::AutomationProperties::SetHeadingLevel(
+          n.el, (mux::Automation::Peers::AutomationHeadingLevel)(
+                    v[1] - '0'));
     return;
   }
   if (key == "spans" && n.textBlock) {
@@ -985,7 +1014,10 @@ void WinApplicator::updateProp(WinNode &n, const std::string &key,
     }
     return;
   }
-  if (key == "keyboard" && n.input) {
+  if ((key == "keyboard" || key == "autocomplete") && n.input) {
+    // `autocomplete` en desktop no tiene autofill de sistema —
+    // InputScope es el hint más cercano (mismo vocabulario que
+    // `keyboard`: email/tel/url/search/password).
     std::string v = jsStr(ctx, val);
     muxi::InputScopeNameValue kv = muxi::InputScopeNameValue::Default;
     if (v == "number" || v == "decimal")
@@ -998,8 +1030,12 @@ void WinApplicator::updateProp(WinNode &n, const std::string &key,
       kv = muxi::InputScopeNameValue::Url;
     else if (v == "search")
       kv = muxi::InputScopeNameValue::Search;
-    else if (v == "password")
+    else if (v == "password" || v == "current-password")
       kv = muxi::InputScopeNameValue::Password;
+    else if (v == "username")
+      kv = muxi::InputScopeNameValue::NameOrPhoneNumber;
+    else if (v == "name")
+      kv = muxi::InputScopeNameValue::PersonalFullName;
     muxi::InputScope scope;
     scope.Names().Append(muxi::InputScopeName(kv));
     n.input.InputScope(scope);

@@ -49,6 +49,9 @@ const VERIFIED_EXACT_PROPS = new Set([
     // (placeholder visible en UIA; SendKeys → value + input al JS,
     // Win10 22H2 unpackaged y Win11 empaquetado, ADR-0220).
     "placeholder", "value",
+    // disabled: windows verificado UIA 2026-11-19 — IsEnabled=false
+    // leído del árbol real (probe entry-a11y, Win10 22H2).
+    "disabled",
 ]);
 
 const VERIFIED_EXACT_EVENTS = new Set([
@@ -56,6 +59,9 @@ const VERIFIED_EXACT_EVENTS = new Set([
     // input/focus: windows verificado on-device 2026-11-19 — typing
     // real produce 'value:' y 'evt: focus' en el JS (ADR-0220).
     "input", "focus",
+    // select/submit: windows verificado 2026-11-19 — rango UIA
+    // produce payload {start,end}; Enter produce 'evt: submit'.
+    "select", "submit",
 ]);
 
 function exactKeys(

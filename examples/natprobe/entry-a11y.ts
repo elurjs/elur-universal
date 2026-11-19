@@ -1,6 +1,7 @@
 // examples/natprobe — probe aislado de props a11y: verifica que
 // AutomationProperties.* llega al árbol UIA real (name/helptext/
-// localizedcontroltype/livesetting/required/datavalid + accessibilityview).
+// localizedcontroltype/livesetting/required/datavalid/accessibilityview/
+// headinglevel/isenabled/keyboardfocusable + RangeValuePattern).
 import { mountApp } from "../../src/app/mount";
 import { ui } from "../../src/ir/ui";
 import { createRouter, defineRoutes } from "../../src/router";
@@ -13,15 +14,21 @@ function screen() {
     return ui`
         <column style=${{ gap: 12, padding: 16, backgroundColor: "#111827", flexGrow: 1 }}>
             <text style=${{ color: "#f9fafb", fontSize: 18 }}>a11y probe</text>
-            <slider id="vol" min=${0} max=${10}
+            <text id="titulo" as="h2" style=${{ color: "#f9fafb" }}>Seccion de prueba</text>
+            <slider id="vol" min=${0} max=${10} value=${4}
+                valueMin=${0} valueMax=${10} valueNow=${4}
                 label="Volumen maestro" hint="ajusta el volumen de salida"
                 role="rolpersonalizado" required invalid live="assertive" />
             <text id="estado" label="Leyenda de estado" hint="muestra el estado actual"
-                live="polite" style=${{ color: "#a5f3fc" }}>estado</text>
+                live="polite" focusable style=${{ color: "#a5f3fc" }}>estado</text>
             <text id="oculto" accessible=${false}
                 style=${{ color: "#a5f3fc" }}>no debe verse en control view</text>
+            <text-input id="campo" maxlength=${4} placeholder="max 4 caracteres" />
             <button id="b1" label="Nombre a11y del boton" hint="pista del boton">
                 <text>Contenido visible</text>
+            </button>
+            <button id="bd" disabled label="boton deshabilitado">
+                <text>Off</text>
             </button>
         </column>`;
 }
