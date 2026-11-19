@@ -432,11 +432,6 @@ void WinApplicator::createNode(int id, const std::string &type) {
     n.button = muxc::Button();
     n.el = n.button;
   } else if (type == "text-input") {
-    // ADR-0220: en Windows 11 26H2 (build 26300.x) la familia de
-    // controles de edición (TextBox/PasswordBox/RichEditBox) revienta
-    // en el pase de render con stowed exceptions — defecto del OS
-    // (proxy TSF/COM sin registrar, microsoft-ui-xaml#7321), igual en
-    // unpackaged y con identidad de paquete. El ctor en sí es válido.
     n.input = muxc::TextBox();
     n.el = n.input;
   } else if (type == "switch") {

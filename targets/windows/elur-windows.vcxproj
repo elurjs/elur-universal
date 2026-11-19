@@ -38,10 +38,21 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup>
-    <!-- Unpackaged + WinAppSDK embebido: xcopy-deployable -->
+    <!-- Unpackaged framework-dependent: bootstrapper adjunta el
+         framework WASDK instalado al grafo del proceso; las DLL de
+         WinUI cargan desde el paquete (contexto de paquete propio:
+         proxies COM y recursos ms-appx registrados). SelfContained
+         quedó descartado — el stack de edición requiere los proxies
+         del framework (#7321, ADR-0220). -->
     <WindowsPackageType>None</WindowsPackageType>
-    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
-    <WindowsAppSdkUndockedRegFreeWinRTInitialize>true</WindowsAppSdkUndockedRegFreeWinRTInitialize>
+    <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
+    <!-- Ambos auto-inits mueren en el loader bajo identidad de
+         paquete (MSIX/dev-register): el de bootstrap choca con la
+         PackageDependency y el de regfree-WinRT AV en combase. El
+         host llama MddBootstrapInitialize2 solo unpackaged
+         (GetCurrentPackageId lo detecta). -->
+    <WindowsAppSdkBootstrapInitialize>false</WindowsAppSdkBootstrapInitialize>
+    <WindowsAppSdkUndockedRegFreeWinRTInitialize>false</WindowsAppSdkUndockedRegFreeWinRTInitialize>
     <!-- El proyecto consume los componentes WASDK por Import directo;
          el verificador de deps transitivas del metapaquete no aplica. -->
     <WindowsAppSDKVerifyTransitiveDependencies>false</WindowsAppSDKVerifyTransitiveDependencies>
@@ -73,8 +84,8 @@
            pasar a Windows + fichero de log propio) -->
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>qjs.lib;qjs-libc.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalLibraryDirectories>$(ElurQjsDir)\build\Release;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>qjs.lib;qjs-libc.lib;Microsoft.WindowsAppRuntime.Bootstrap.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(ElurQjsDir)\build\Release;packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\lib\native\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>

@@ -106,80 +106,45 @@ natprobe (`examples/natprobe`) ejecutado con `--dir` absoluto y captura
   ControlType.Group), `hint`→HelpText, `role`→LocalizedControlType
   (`'rolpersonalizado'` leído de vuelta), `required`→
   IsRequiredForForm=true.
-- **`text-input` bloqueado por defecto del OS — medido en retail
-  limpio (2026-11-18)**: en Windows 11 Pro **26H2 retail**
-  (`10.0.26300.9457`, `BuildLabEx=26100.1.amd64fre.ge_release` —
-  instalación limpia desde ISO oficial es-MX, VirtualBox) el
-  resultado difiere por control:
-  - **OK (verificado en vivo)**: `ToggleSwitch`, `CheckBox`,
-    `RadioButton`, `Slider`, `Button`, `TextBlock` con spans/href,
-    `ScrollViewer`, `Image` con fallback — renderizan y responden
-    (Space alterna el switch, flechas mueven el slider, eventos
-    key/focus/blur fluyen al JS).
-  - **TextBox E_FAIL**: `muxc::TextBox()` se construye sin error y
-    entra al árbol visual, pero el siguiente pase de render de Xaml
-    muere con `unhandled hr=0x80004005` (stowed) y el proceso sale.
-    Reproducido con `<text-input>` pelado (sin props ni eventos);
-    el control negativo (misma pantalla sin el input) renderiza
-    estable — el resto de la familia (`placeholder`/`value`/eventos
-    `input`/`select`/`composition`) queda cableada pero no
-    verificable en esta build.
-  - **Familia de edición completa**: `PasswordBox` y `RichEditBox`
-    (probe `ELUR_EDITPROBE`, retirado tras el bisecto) mueren
-    idéntico — `combase.dll 0xc0000005` unpackaged, `0x80004005`
-    stowed en el pase de render. El defecto no es del TextBox
-    sino del stack de edición TSF del OS.
-  Descartado como solución (medido en la misma VM limpia):
-  - **Empaquetado MSIX**: probado en las tres variantes —
-    (a) self-contained signed → `KERNELBASE 0x80000003` (el
-    bootstrap embebido choca con la activación por identidad),
-    (b) framework-dependent signed (Bootstrap.dll app-local) →
-    muere dentro de `Application::Start` antes de `OnLaunched`,
-    (c) dev-registered staging → corre con identidad real (WER
-    `MoAppCrash`, `Elur.Universal...!App`) y crashea igual con
-    `0x80004005` tras montar. La identidad no aporta el proxy
-    TSF que falta.
-  - **`XamlControlsResources`** (el patrón code-only del template
-    VS): añadido en el ctor de `ElurApp` — el propio
-    `MergedDictionaries().Append()` lanza `hr=0x8000ffff`
-    ("Error catastrófico") **en unpackaged y packaged por igual**.
-    Tolerado con catch (los templates resuelven por la vía
-    app-local sin él), pero no cura nada: TextBox sigue
-    muriendo `0x80004005` con recursos mergeados o no.
-  - **WASDK 2.7.0 self-contained**: Xaml 3.3.0.0 + WinUIEdit
-    12.7.0.0 (x64) desplegados app-local — crash idéntico.
-  Causa raíz compatible con microsoft/microsoft-ui-xaml#7321
-  (`Failed to find proxy registration` de interfaces TSF —
-  `0x80040155` — que desemboca en el `E_FAIL` visto): el stack
-  de edición y el merge de recursos requieren un registro COM
-  que ni apps unpackaged ni con identidad de paquete obtienen.
-  Pipeline MSIX queda verificado para distribución: manifest
-  completo, `runFullTrust`, protocolo `elur://`, firma self-signed,
-  `Import-Certificate` a `TrustedPeople`, dev-mode y
-  `Add-AppxPackage -Register` contra staging escribible.
-- **Reproducido en Windows 10 — NO es regresión de 26H2**
-  (2026-11-18, VM Win10 Pro 22H2 retail limpia `10.0.19045.2965`,
-  VirtualBox, mismo exe self-contained x64 + CRT app-local):
-  - `tinput` STAGE=1 (TextBox pelado): misma secuencia — init
-    completo, mount OK, `unhandled hr=0x80004005` en el pase de
-    render, proceso sale con `0xC0000005`. Firma idéntica a 26H2.
-  - El merge `XamlControlsResources` también lanza `0x8000ffff`
-    — el defecto de proxies COM es transversal, no de la build.
-  - Control negativo: natprobe completo corre estable (misma
-    superficie que en 26H2 — templated controls, spans, scroll,
-    imagen+fallback, medición).
-  - Requisito de despliegue medido: Win10/11 limpios exigen el
-    CRT app-local (`msvcp140*.dll`, `vcruntime140*.dll` junto al
-    exe) — el VCRedist no viene en la instalación base.
-  Conclusión revisada: el defecto es **sistémico del deployment
-  self-contained de WASDK**, no específico de 26H2 ni de
-  empaquetado — cualquier app WinUI 3 code-only sin cert store
-  choca con los proxies TSF/COM sin registrar. `text-input`
-  queda `approx` cableado; candidatos restantes para revivirlo:
-  app publicada por Store (firma real), WASDK framework-dependent
-  con runtime instalado del canal oficial (la variante fd
-  app-local murió en `Application::Start` antes de `OnLaunched`
-  — distinto del crash de render, quizá despliegue incompleto).
+- **`text-input` FUNCIONA — resuelto 2026-11-18/19** (verificado
+  en vivo en Win10 22H2 `19045.2965` y Win11, VirtualBox): el
+  crash `0x80004005` de la familia de edición **no era un defecto
+  del OS ni de proxies COM** — era el requisito `IXamlMetadataProvider`
+  que toda app WinUI 3 code-only debe implementar en el
+  `Application` (el compilador XAML del template VS lo genera
+  automático; en apps sin XAML hay que declararlo a mano).
+  Combinación que cura — las tres piezas son necesarias:
+  1. `class ElurApp : public ApplicationT<ElurApp,
+     Markup::IXamlMetadataProvider>` — la interfaz como parámetro
+     de template, con `GetXamlType`/`GetXmlnsDefinitions`
+     reenviados a un `XamlControlsXamlMetaDataProvider` perezoso
+     (construirlo en el ctor cae en el mismo host-no-listo que el
+     merge de recursos).
+  2. `XamlControlsXamlMetaDataProvider::Initialize()` +
+     `MergedDictionaries().Append(XamlControlsResources())` en
+     **`OnLaunched`, no en el ctor** — en el ctor el host Xaml aún
+     no está listo y el merge lanza `0x8000ffff` (documentado en
+     microsoft-ui-xaml#7606); en `OnLaunched` mergea limpio
+     (`resources merged` en el log).
+  3. Deploy: `WindowsAppSdkUndockedRegFreeWinRTInitialize=false` —
+     el auto-init de regfree-WinRT crashea en `combase` bajo
+     identidad de paquete antes de `wWinMain`. Unpackaged corre
+     con `MddBootstrapInitialize2` explícito (framework en el
+     grafo, `bootstrap hr=0`); packaged declara
+     `PackageDependency` a `Microsoft.WindowsAppRuntime.2`.
+  Medido (ambos con bundle `entry-tinput.ts`):
+  - **Win10 22H2 unpackaged**: `TextBox` en el árbol UIA
+    (`ControlType.Edit`, rect real 358x704), tecleo real vía
+    SendKeys escribe, `evt: focus` y `value: abc` llegan al JS.
+  - **Win11 empaquetado** (`Add-AppxPackage -Register`,
+    `shell:AppsFolder`): `bootstrap skip (package identity)`,
+    `resources merged`, `hostInit ok`, `Edit` con placeholder
+    'escribe aqui', `value: win11` tras SendKeys.
+  - Sin el provider el `<text-input>` pelado crasheaba
+    `0x80004005` idéntico en ambos OS — el veredicto anterior
+    ("defecto sistémico WASDK", #7321) queda corregido: los
+    proxies TSF sí resuelven una vez el metadata provider está
+    declarado.
 - **La VM vieja estaba corrupta, no era defecto del OS**: la
   referencia anterior ("todos los templated hacen fail-fast en el
   ctor") era servicio dañado — en la instalación limpia de la

@@ -773,17 +773,17 @@ sigue abierto:
   Windows 11 Pro 26H2 retail limpia 26300.9457: botones, toggles,
   slider, spans/href, scroll, imagen+fallback, medición y eventos
   funcionan; pipeline MSIX (signed + dev-register) operativo.
-  **Residual bloqueante de plataforma**: familia de edición
-  (`TextBox`/`PasswordBox`/`RichEditBox`) muere en el pase de
-  render con `E_FAIL 0x80004005` — reproducido en **Win10 Pro
-  22H2 (19045.2965) y Win11 26H2 (26300.9457) retail**, unpackaged
-  y con identidad de paquete real; `XamlControlsResources`
-  tampoco resuelve (su propio merge lanza `0x8000ffff` en ambos
-  OS). Defecto sistémico del
-  despliegue self-contained WASDK (ui-xaml#7321, proxies TSF/COM
-  sin registrar) — text-input queda `approx` cableado; única
-  vía restante probable: publicación por Store o runtime WASDK
-  framework-channel instalado. **A11y diverge por OS**: en Win10
+  **`text-input` RESUELTO (2026-11-19)**: el crash `0x80004005`
+  era el requisito `IXamlMetadataProvider` de apps code-only —
+  resuelto con el provider en `ApplicationT` + merge de
+  `XamlControlsResources` en `OnLaunched` + `Initialize()`.
+  Verificado en vivo: Win10 22H2 unpackaged (`TextBox` en UIA,
+  typing real, `input`/`focus` llegan al JS) y Win11 empaquetado
+  (`resources merged`, `value: win11`). Deploy:
+  `WindowsAppSdkUndockedRegFreeWinRTInitialize=false` (el
+  auto-init crasheaba en combase bajo identidad), bootstrap
+  explícito `MddBootstrapInitialize2` unpackaged +
+  `PackageDependency` packaged. **A11y diverge por OS**: en Win10
   22H2 el árbol UIA se expone completo y `label`/`hint`/`role`/
   `required` están verificados en vivo (op `update-semantics`
   implementada en el host); en 26H2 UIA no expone el subárbol

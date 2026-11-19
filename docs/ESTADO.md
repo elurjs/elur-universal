@@ -582,9 +582,10 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   (R7.3 cerrado 2026-09-30: el host loguea `dlAbi`/`moduleAbi`/
   engine/fp del manifiesto al init — `MainActivity.kt`).
 - **Plataformas**: Linux nativo implementado (GTK4, TCK 36/36 — incl. platform views + gaps certificados, ADR-0181);
-  Windows nativo implementado (WinUI 3, ADR-0220 — verificado en
-  Win10 22H2 y Win11 26H2 retail con familia de edición bloqueada
-  por defecto sistémico del self-contained WASDK, #7321);
+  Windows nativo implementado (WinUI 3, ADR-0220 — `text-input`
+  incluida: resuelto 2026-11-19 con `IXamlMetadataProvider`
+  code-only + merge en `OnLaunched`; verificado con typing real
+  y eventos en Win10 22H2 unpackaged y Win11 empaquetado);
   macOS y ChromeOS
   pendientes (ADR-0180 — Tauri descartado); iOS pendiente
   (ADR-0010, requiere Mac); SDUI y 120 Hz diferidos por scope.

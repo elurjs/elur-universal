@@ -16,6 +16,7 @@
 #include "elur_win_applicator.h"
 
 #include <winrt/Windows.Foundation.Collections.h>
+#include <MddBootstrap.h>
 #include <roerrorapi.h>
 #include <restrictederrorinfo.h>
 #include <cstdarg>
@@ -29,6 +30,7 @@
 #include <winrt/Microsoft.UI.Xaml.XamlTypeInfo.h>
 #include <winrt/Microsoft.UI.Xaml.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.UI.Xaml.Interop.h>
 #include <winrt/base.h>
 
 namespace ux = winrt::Microsoft::UI::Xaml;
@@ -107,21 +109,27 @@ static Args parseArgs(int argc, wchar_t **argv) {
   return a;
 }
 
-class ElurApp : public ux::ApplicationT<ElurApp> {
+// Apps code-only: el Application debe implementar IXamlMetadataProvider
+// (parámetro de template de ApplicationT) o XamlControlsResources y los
+// templates de controles no resuelven — sin él la familia de edición
+// muere con E_FAIL en el pase de render (ADR-0220). El merge va en
+// OnLaunched: en el ctor el host Xaml aún no está listo (0x8000ffff).
+class ElurApp
+    : public ux::ApplicationT<ElurApp, ux::Markup::IXamlMetadataProvider> {
 public:
+  ux::Markup::IXamlType GetXamlType(
+      winrt::Windows::UI::Xaml::Interop::TypeName const &type) {
+    return provider().GetXamlType(type);
+  }
+  ux::Markup::IXamlType GetXamlType(winrt::hstring const &fullName) {
+    return provider().GetXamlType(fullName);
+  }
+  winrt::com_array<ux::Markup::XmlnsDefinition> GetXmlnsDefinitions() {
+    return provider().GetXmlnsDefinitions();
+  }
+
   ElurApp() {
     dlog("[elur] ElurApp ctor\n");
-    // Patrón code-only de VS: mergear recursos de controles. En
-    // 26H2 (26300.x) el propio merge lanza 0x8000ffff (proxy COM sin
-    // registrar) en unpackaged y packaged por igual — se tolera y se
-    // continúa; los templates resuelven por la vía app-local y el
-    // defecto de edición persiste de todas formas (ADR-0220, #7321).
-    try {
-      Resources().MergedDictionaries().Append(uxc::XamlControlsResources());
-      dlog("[elur] resources merged\n");
-    } catch (winrt::hresult_error const &e) {
-      dlogH("resources merge", e);
-    }
     // Diagnóstico: las excepciones stowed (0xC000027B) solo exponen el
     // hresult real a través de este evento.
     UnhandledException(
@@ -144,6 +152,18 @@ public:
   }
   void OnLaunched(ux::LaunchActivatedEventArgs const &) {
     dlog("[elur] OnLaunched enter\n");
+    try {
+      ux::XamlTypeInfo::XamlControlsXamlMetaDataProvider::Initialize();
+      dlog("[elur] xamltypeinfo init ok\n");
+    } catch (winrt::hresult_error const &e) {
+      dlogH("xamltypeinfo init", e);
+    }
+    try {
+      Resources().MergedDictionaries().Append(uxc::XamlControlsResources());
+      dlog("[elur] resources merged\n");
+    } catch (winrt::hresult_error const &e) {
+      dlogH("resources merge", e);
+    }
     try {
       window_ = ux::Window();
       dlog("[elur] window ok\n");
@@ -224,6 +244,14 @@ public:
   }
 
 private:
+  ux::XamlTypeInfo::XamlControlsXamlMetaDataProvider const &provider() {
+    // Lazy: construirlo en el ctor cae en el mismo host-no-listo que el
+    // merge de recursos (0x8000ffff).
+    if (!provider_)
+      provider_ = ux::XamlTypeInfo::XamlControlsXamlMetaDataProvider();
+    return provider_;
+  }
+  ux::XamlTypeInfo::XamlControlsXamlMetaDataProvider provider_{nullptr};
   ux::Window window_{nullptr};
   uxc::Canvas root_{nullptr};
 };
@@ -236,6 +264,28 @@ int main() {
 }
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+  // Unpackaged: adjuntar el framework WASDK instalado al grafo de
+  // paquete del proceso (bootstrapper API) — resolución de recursos
+  // ms-appx y licencias del runtime. S_OK = framework en el grafo;
+  // el build sigue funcionando si falla (log honesto).
+  static bool booted = false;
+  {
+    // Solo tiene sentido sin identidad de paquete — con identidad el
+    // framework ya entra por la PackageDependency del manifest.
+    UINT32 blen = 0;
+    bool hasIdentity =
+        GetCurrentPackageId(&blen, nullptr) == ERROR_INSUFFICIENT_BUFFER;
+    if (!hasIdentity) {
+      PACKAGE_VERSION minV{};
+      minV.Major = 2;
+      HRESULT hrBoot = MddBootstrapInitialize2(
+          0x00020000, nullptr, minV,
+          MddBootstrapInitializeOptions_None);
+      booted = SUCCEEDED(hrBoot);
+      dlog("[elur] bootstrap hr=0x%08x\n", (unsigned)hrBoot);
+    } else
+      dlog("[elur] bootstrap skip (package identity)\n");
+  }
   winrt::init_apartment(winrt::apartment_type::single_threaded);
   int argc = 0;
   LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -265,5 +315,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     return 1;
   }
   dlog("[elur] Application::Start returned\n");
+  if (booted)
+    MddBootstrapShutdown();
   return 0;
 }

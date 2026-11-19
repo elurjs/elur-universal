@@ -703,14 +703,12 @@ export interface CapabilityEntry {
  */
 export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     placeholder: { web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "windows: cableado (TextBox.PlaceholderText); TextBox E_FAIL 0x80004005 en el render de Xaml — reproducido en Win10 22H2 y Win11 26H2 retail, packaged y unpackaged (issue #7321)",
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "windows: verificado en vivo 2026-11-19 — 'escribe aqui' visible como nombre del Edit en UIA (Win11 empaquetado)",
     },
     value: { web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "windows: cableado (TextBox.Text / Slider.Value); slider verificado en vivo en Win10 22H2 + Win11 26H2 retail (flechas mueven el valor); TextBox E_FAIL en render (issue #7321)",
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "windows: verificado en vivo 2026-11-19 — TextBox acepta typing real (SendKeys), ValuePattern lee el valor y `input` lo entrega al JS ('value: abc' en Win10, 'value: win11' en Win11); slider verificado antes (flechas mueven el valor)",
     },
     // ADR-0117: `checked` viaja por update-semantics — materializa
     // widget (input.checked / CompoundButton.isChecked / GtkSwitch) y
@@ -756,7 +754,7 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         divergence: { class: "normativa", adr: "ADR-0123" },
     },
     keyboard: { web: "exact", android: "exact", linux: "exact",
-        windows: "approx", note: "linux: input purpose GTK + visibility=false en password (ADR-0179); windows: TextBox.InputScope cableado; TextBox E_FAIL en render en Win10 22H2 + Win11 26H2 retail (issue #7321)",
+        windows: "approx", note: "linux: input purpose GTK + visibility=false en password (ADR-0179); windows: TextBox.InputScope cableado — efecto de layout IME sin medición on-device",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     autocomplete: {
@@ -774,12 +772,12 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     maxlength: {
         web: "exact", android: "exact", linux: "approx",
         windows: "approx",
-        note: "linux: gtk_entry_set_max_length cuenta code points; web/android unidades UTF-16 — difieren fuera del BMP; windows: TextBox.MaxLength cableado; TextBox E_FAIL en render en Win10 22H2 + Win11 26H2 retail (issue #7321)",
+        note: "linux: gtk_entry_set_max_length cuenta code points; web/android unidades UTF-16 — difieren fuera del BMP; windows: TextBox.MaxLength cableado — truncamiento sin medición on-device",
         divergence: { class: "aproximacion", adr: "ADR-0179" },
     },
     selection: { web: "exact", android: "exact", linux: "exact",
         windows: "approx",
-        note: "windows: TextBox.SelectionStart/Length cableado; TextBox E_FAIL en render en Win10 22H2 + Win11 26H2 retail (issue #7321)",
+        note: "windows: TextBox.SelectionStart/Length cableado — posición de caret/rango sin medición on-device",
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     label: {
@@ -1126,9 +1124,8 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },
     focus: { web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "windows: GotFocus cableado, sin medición",
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "windows: GotFocus — 'evt: focus' leído del árbol UIA tras SetFocus sobre el TextBox (Win10 22H2 + Win11 empaquetado, 2026-11-19)",
     },
     blur: { web: "exact", android: "exact", linux: "exact",
         windows: "approx",
@@ -1161,14 +1158,13 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     scroll: { web: "exact", android: "exact", linux: "exact",
         windows: "exact" },
     input: { web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "windows: TextBox.TextChanged cableado — TextBox bloqueado en la VM por defecto del OS Insider en unpackaged (issue #7321); sin medición",
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "windows: TextBox.TextChanged — tecleo real vía SendKeys produce 'value: abc'/'value: win11' en el JS (Win10 22H2 unpackaged + Win11 empaquetado, 2026-11-19)",
     },
     composition: {
         web: "exact", android: "exact", linux: "exact",
         windows: "approx",
-        note: "ADR-0109: compositionstart/update/end ↔ transiciones del span SPAN_COMPOSING; linux: GtkIMContext propio en paralelo; windows: TextBox.TextComposition* cableado, sin medición (TextBox bloqueado en la VM, issue #7321)",
+        note: "ADR-0109: compositionstart/update/end ↔ transiciones del span SPAN_COMPOSING; linux: GtkIMContext propio en paralelo; windows: TextBox.TextComposition* cableado, sin medición (sin IME asiático en el toolchain de prueba)",
     
         divergence: { class: "aproximacion", adr: "ADR-0220" },
     },

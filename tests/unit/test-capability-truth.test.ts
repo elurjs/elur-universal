@@ -44,10 +44,18 @@ const VERIFIED_EXACT_PROPS = new Set([
     // 22H2) — HelpText/LocalizedControlType leídos del árbol real
     // tras implementar la op update-semantics (ADR-0220).
     "hint", "role",
+    // placeholder/value: windows verificado on-device 2026-11-19 —
+    // TextBox funcional tras IXamlMetadataProvider code-only
+    // (placeholder visible en UIA; SendKeys → value + input al JS,
+    // Win10 22H2 unpackaged y Win11 empaquetado, ADR-0220).
+    "placeholder", "value",
 ]);
 
 const VERIFIED_EXACT_EVENTS = new Set([
     "press", "scroll", "change", "endReached",
+    // input/focus: windows verificado on-device 2026-11-19 — typing
+    // real produce 'value:' y 'evt: focus' en el JS (ADR-0220).
+    "input", "focus",
 ]);
 
 function exactKeys(
