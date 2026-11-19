@@ -13,7 +13,9 @@
 #include <algorithm>
 #include <cctype>
 #include <climits>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <winrt/Microsoft.UI.Input.h>
 #include <winrt/Microsoft.UI.Text.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
@@ -21,6 +23,7 @@
 #include <winrt/Microsoft.UI.Xaml.Controls.Primitives.h>
 #include <winrt/Microsoft.UI.Xaml.Documents.h>
 #include <winrt/Microsoft.UI.Xaml.Input.h>
+#include <winrt/Microsoft.UI.Xaml.Media.Animation.h>
 #include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -2103,6 +2106,18 @@ void WinApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
       auto ci = nodes_.find(childId);
       if (ci != nodes_.end() && ci->second.el) {
         detachVisual(ci->second.el);
+        // Hijo detachado de un shell: la nav-* del mismo batch lo
+        // re-inserta como overlay parallax (ADR-0013). WinRT retiene
+        // la referencia — su delete-node puede llegar antes de la op.
+        auto pi = nodes_.find(parentId);
+        if (pi != nodes_.end() && pi->second.type == "shell") {
+          clearDetached();
+          detachedEl_ = ci->second.el;
+          detX_ = ci->second.layX;
+          detY_ = ci->second.layY;
+          detW_ = ci->second.layW;
+          detH_ = ci->second.layH;
+        }
         yoga::nodeRemove(parentId, childId);
       }
     } else if (name == "move-child") {
@@ -2141,9 +2156,12 @@ void WinApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
         it->second.scroll.ChangeView(nullptr, 0.0, nullptr);
         it->second.suppressSignal = false;
       }
+    } else if (name == "nav-push" || name == "nav-pop" ||
+               name == "nav-replace") {
+      navTransition(name, ctx, op);
     } else {
-      // nav-*/list-*/create-platform-view/layout/batch-update —
-      // caps ausentes en M1 → warn-once honesto, nunca silencio.
+      // list-*/create-platform-view/layout/batch-update —
+      // caps ausentes → warn-once honesto, nunca silencio.
       warnOnce(unknownOps_, "op", name);
     }
     } catch (winrt::hresult_error const &e) {
@@ -2175,6 +2193,370 @@ void WinApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
   char fbuf[32];
   snprintf(fbuf, sizeof(fbuf), "%d", frame);
   cb_.callHandlerStr("__elur_commit_ack", fbuf);
+}
+
+// ── Transiciones nav-* (paridad linux/web ADR-0013/0165) ──────────
+// Modelo: hijo detachado de un `shell` se retiene como overlay; la
+// nav-* del mismo batch lo re-inserta (push: debajo de la entrante;
+// pop: encima) y un Storyboard con SplineDoubleKeyFrame anima
+// Canvas.Left/Top + Opacity + escala — KeySpline es la MISMA
+// cubic-bezier que resuelve bezierY en linux (control points directos,
+// sin re-solver). El descriptor `def` declara capas incoming/outgoing
+// con keyframes {from,to} por prop (x e y en % del shell si vienen
+// como cadena "%"; ausentes → no anima esa prop, capa presente con x
+// ausente → quieta en su sitio).
+
+static void jsToJson(JSContext *ctx, JSValueConst v, modules::Json &out) {
+  out = modules::Json();
+  if (JS_IsNull(v) || JS_IsUndefined(v))
+    return;
+  JSValue js = JS_JSONStringify(ctx, v, JS_UNDEFINED, JS_UNDEFINED);
+  if (JS_IsException(js))
+    return;
+  const char *s = JS_ToCString(ctx, js);
+  if (s) {
+    modules::Json parsed;
+    if (modules::jsonParse(s, parsed))
+      out = std::move(parsed);
+    JS_FreeCString(ctx, s);
+  }
+  JS_FreeValue(ctx, js);
+}
+
+static double navValW(const modules::Json *v, double span) {
+  if (!v)
+    return NAN;
+  if (v->kind == modules::Json::Num)
+    return v->num;
+  if (v->kind == modules::Json::Str) {
+    const std::string &s = v->str;
+    if (!s.empty() && s.back() == '%')
+      return strtod(s.substr(0, s.size() - 1).c_str(), nullptr) / 100.0 *
+             span;
+    return strtod(s.c_str(), nullptr);
+  }
+  return NAN;
+}
+
+struct NavSideW {
+  double x0 = NAN, x1 = NAN, y0 = NAN, y1 = NAN;
+  double op0 = NAN, op1 = NAN, sc0 = NAN, sc1 = NAN;
+};
+
+static NavSideW navSideParseW(const modules::Json *side, double W,
+                              double H) {
+  NavSideW s;
+  if (!side || side->kind != modules::Json::Obj)
+    return s;
+  const modules::Json *f = side->get("from"), *t = side->get("to");
+  if (f && f->kind == modules::Json::Obj) {
+    s.x0 = navValW(f->get("x"), W);
+    s.y0 = navValW(f->get("y"), H);
+    s.sc0 = navValW(f->get("scale"), 1);
+    s.op0 = navValW(f->get("opacity"), 1);
+  }
+  if (t && t->kind == modules::Json::Obj) {
+    s.x1 = navValW(t->get("x"), W);
+    s.y1 = navValW(t->get("y"), H);
+    s.sc1 = navValW(t->get("scale"), 1);
+    s.op1 = navValW(t->get("opacity"), 1);
+  }
+  return s;
+}
+
+// easing del descriptor → control points de KeySpline (los nombres
+// mapean a las mismas curvas que animEase en linux).
+static void navSpline(const std::string &e, double cp[4]) {
+  if (e == "linear") { cp[0]=0;   cp[1]=0;   cp[2]=1;   cp[3]=1;   return; }
+  if (e == "ease-in") { cp[0]=.42; cp[1]=0;  cp[2]=1;   cp[3]=1;   return; }
+  if (e == "ease-in-out") { cp[0]=.42; cp[1]=0; cp[2]=.58; cp[3]=1; return; }
+  // ADR-0165 "spring" = cubic-bezier(.34,1.56,.64,1).
+  if (e == "spring") { cp[0]=.34; cp[1]=1.56; cp[2]=.64; cp[3]=1; return; }
+  if (e == "ease") { cp[0]=.25; cp[1]=.1;  cp[2]=.25; cp[3]=1;   return; }
+  if (e.rfind("cubic-bezier(", 0) == 0) {
+    double p[4];
+    int i = 0;
+    const char *s = e.c_str() + 13;
+    char *end = nullptr;
+    while (i < 4 && (p[i] = strtod(s, &end), end != s)) {
+      s = end;
+      if (*s == ',' || *s == ' ')
+        s++;
+      i++;
+    }
+    if (i == 4) {
+      cp[0] = p[0]; cp[1] = p[1]; cp[2] = p[2]; cp[3] = p[3];
+      return;
+    }
+  }
+  // ease-out y desconocidos → cubic-bezier(0,0,.58,1).
+  cp[0] = 0; cp[1] = 0; cp[2] = .58; cp[3] = 1;
+}
+
+namespace muxa_anim = winrt::Microsoft::UI::Xaml::Media::Animation;
+
+void WinApplicator::clearDetached() {
+  if (!detachedEl_)
+    return;
+  detachVisual(detachedEl_);
+  detachedEl_ = nullptr;
+}
+
+void WinApplicator::navTransition(const std::string &op, JSContext *ctx,
+                                  JSValueConst jop) {
+  std::string kind = "system";
+  int dur = 250;
+  bool specHasDur = false;
+  modules::Json def;
+  JSValue t = jsGet(ctx, jop, "transition");
+  if (!JS_IsUndefined(t) && !JS_IsNull(t)) {
+    std::string k = jsGetStr(ctx, t, "kind");
+    if (!k.empty())
+      kind = k;
+    JSValue dv = jsGet(ctx, t, "duration");
+    if (JS_IsNumber(dv)) {
+      JS_ToInt32(ctx, &dur, dv);
+      specHasDur = true;
+    }
+    JS_FreeValue(ctx, dv);
+    if (kind == "custom") {
+      JSValue dj = jsGet(ctx, t, "def");
+      jsToJson(ctx, dj, def);
+      JS_FreeValue(ctx, dj);
+    }
+  }
+  JS_FreeValue(ctx, t);
+  if (kind == "none") {
+    clearDetached();
+    return;
+  }
+  bool hasDef = kind == "custom" && def.kind == modules::Json::Obj;
+  if (kind == "custom" && !hasDef)
+    warnOnce(unknownOps_, "transition", "custom->system");
+
+  int shellId = -1;
+  for (auto &kv : nodes_)
+    if (kv.second.type == "shell") {
+      shellId = kv.first;
+      break;
+    }
+  muxc::Canvas surface = shellId >= 0 ? surfaceOf(shellId) : nullptr;
+  if (!surface) {
+    clearDetached();
+    return;
+  }
+  auto kids = surface.Children();
+  if (kids.Size() == 0) {
+    clearDetached();
+    return;
+  }
+  mux::UIElement incoming = kids.GetAt(kids.Size() - 1);
+  if (!incoming ||
+      winrt::get_abi(incoming) == winrt::get_abi(detachedEl_)) {
+    clearDetached();
+    return;
+  }
+  int inId = -1;
+  for (auto &kv : nodes_)
+    if (kv.second.el &&
+        winrt::get_abi(kv.second.el) == winrt::get_abi(incoming)) {
+      inId = kv.first;
+      break;
+    }
+  double finalX = inId >= 0 ? nodes_[inId].layX : 0;
+  double W = nodes_[shellId].layW > 0 ? nodes_[shellId].layW
+                                      : (vpW_ > 0 ? vpW_ : 390);
+
+  double inFromX = finalX, inToX = finalX;
+  mux::UIElement outgoing{nullptr};
+  double outFromX = 0, outToX = 0;
+  bool fade = false;
+
+  if (op == "nav-replace") {
+    fade = true;
+    dur = 180;
+  } else if (op == "nav-push") {
+    inFromX = finalX + W;
+    if (detachedEl_) {
+      outgoing = detachedEl_;
+      detachedEl_ = nullptr;
+      // Debajo de la entrante: overlay 0→-30%W parallax.
+      muxc::Canvas::SetLeft(outgoing, detX_);
+      muxc::Canvas::SetTop(outgoing, detY_);
+      if (auto fe = outgoing.try_as<mux::FrameworkElement>()) {
+        fe.Width(detW_);
+        fe.Height(detH_);
+      }
+      kids.InsertAt(kids.Size() - 1, outgoing);
+      outFromX = detX_;
+      outToX = detX_ - 0.30 * W;
+    }
+  } else { // nav-pop: entrante -30%→0; saliente encima 0→+W.
+    inFromX = finalX - 0.30 * W;
+    if (detachedEl_) {
+      outgoing = detachedEl_;
+      detachedEl_ = nullptr;
+      muxc::Canvas::SetLeft(outgoing, detX_);
+      muxc::Canvas::SetTop(outgoing, detY_);
+      if (auto fe = outgoing.try_as<mux::FrameworkElement>()) {
+        fe.Width(detW_);
+        fe.Height(detH_);
+      }
+      kids.Append(outgoing);
+      outFromX = detX_;
+      outToX = detX_ + W;
+    }
+  }
+
+  NavSideW in, out;
+  double inY0 = NAN, inY1 = NAN, outY0 = NAN, outY1 = NAN;
+  if (hasDef) {
+    double H = nodes_[shellId].layH > 0 ? nodes_[shellId].layH
+                                        : (vpH_ > 0 ? vpH_ : 844);
+    const modules::Json *dd = def.get("duration");
+    if (!specHasDur && dd && dd->kind == modules::Json::Num)
+      dur = (int)dd->num;
+    const modules::Json *inDef = def.get("incoming");
+    if (inDef && inDef->kind == modules::Json::Obj)
+      inFromX = inToX = finalX;
+    in = navSideParseW(inDef, W, H);
+    if (!std::isnan(in.x0))
+      inFromX = in.x0;
+    if (!std::isnan(in.x1))
+      inToX = in.x1;
+    inY0 = in.y0;
+    inY1 = std::isnan(in.y1) ? in.y0 : in.y1;
+    if (outgoing) {
+      const modules::Json *outDef = def.get("outgoing");
+      if (outDef && outDef->kind == modules::Json::Obj)
+        outFromX = outToX = detX_;
+      out = navSideParseW(outDef, W, H);
+      if (!std::isnan(out.x0))
+        outFromX = out.x0;
+      if (!std::isnan(out.x1))
+        outToX = out.x1;
+      outY0 = out.y0;
+      outY1 = std::isnan(out.y1) ? out.y0 : out.y1;
+    }
+    if (fade) {
+      fade = false;
+      incoming.Opacity(std::isnan(in.op0) ? 1 : in.op0);
+    }
+  }
+
+  double cp[4] = {.32, .72, 0, 1}; // system cubic-bezier(.32,.72,0,1)
+  const modules::Json *ez = def.get("easing");
+  if (ez && ez->kind == modules::Json::Str)
+    navSpline(ez->str, cp);
+  if (dur <= 0)
+    dur = 250;
+
+  auto mkKey = [&](double to) {
+    auto ks = muxa_anim::KeySpline();
+    ks.ControlPoint1(winrt::Windows::Foundation::Point(
+        (float)cp[0], (float)cp[1]));
+    ks.ControlPoint2(winrt::Windows::Foundation::Point(
+        (float)cp[2], (float)cp[3]));
+    auto kf = muxa_anim::SplineDoubleKeyFrame();
+    kf.KeySpline(ks);
+    kf.Value(to);
+    muxa_anim::KeyTime kt;
+    kt.TimeSpan = winrt::Windows::Foundation::TimeSpan(
+        std::chrono::milliseconds(dur));
+    kf.KeyTime(kt);
+    return kf;
+  };
+  // Canvas.Left/Top son "dependent animations" en WinUI: sin el flag
+  // el storyboard las descarta en silencio. Opacity/transforms son
+  // independientes (no afectan layout) — el flag no les hace daño.
+  auto addCh = [&](muxa_anim::Storyboard &sb, mux::DependencyObject target,
+                   const wchar_t *path, double to) {
+    auto a = muxa_anim::DoubleAnimationUsingKeyFrames();
+    a.EnableDependentAnimation(true);
+    a.KeyFrames().Append(mkKey(to));
+    muxa_anim::Storyboard::SetTarget(a, target);
+    muxa_anim::Storyboard::SetTargetProperty(a, path);
+    sb.Children().Append(a);
+  };
+  // Escala: CompositeTransform perezoso (RenderTransformOrigin centro).
+  auto scaleCh = [&](muxa_anim::Storyboard &sb, mux::UIElement el,
+                     double w, double h, double s0, double s1) {
+    if (std::isnan(s0) && std::isnan(s1))
+      return;
+    auto fe = el.try_as<mux::FrameworkElement>();
+    if (!fe)
+      return;
+    fe.RenderTransformOrigin(
+        winrt::Windows::Foundation::Point(0.5f, 0.5f));
+    auto tf = mux::Media::CompositeTransform();
+    double s = std::isnan(s0) ? 1.0 : s0;
+    tf.ScaleX(s);
+    tf.ScaleY(s);
+    fe.RenderTransform(tf);
+    double sv = std::isnan(s1) ? s : s1;
+    addCh(sb, el,
+          L"(UIElement.RenderTransform).(CompositeTransform.ScaleX)", sv);
+    addCh(sb, el,
+          L"(UIElement.RenderTransform).(CompositeTransform.ScaleY)", sv);
+  };
+
+  // Estado inicial: posición de arranque en el Canvas (los base values
+  // los posee la animación — un relayout no pelea con el storyboard).
+  muxa_anim::Storyboard sb;
+  if (fade) {
+    incoming.Opacity(0);
+    addCh(sb, incoming, L"(UIElement.Opacity)", 1);
+  } else {
+    muxc::Canvas::SetLeft(incoming, inFromX);
+    if (!std::isnan(inY0))
+      muxc::Canvas::SetTop(incoming, inY0);
+    addCh(sb, incoming, L"(Canvas.Left)", inToX);
+    if (!std::isnan(inY0) || !std::isnan(inY1))
+      addCh(sb, incoming, L"(Canvas.Top)",
+            std::isnan(inY1) ? inY0 : inY1);
+    if (!std::isnan(in.op0) || !std::isnan(in.op1)) {
+      if (!std::isnan(in.op0))
+        incoming.Opacity(in.op0);
+      addCh(sb, incoming, L"(UIElement.Opacity)",
+            std::isnan(in.op1) ? in.op0 : in.op1);
+    }
+    scaleCh(sb, incoming, W,
+            nodes_[shellId].layH > 0 ? nodes_[shellId].layH : vpH_,
+            in.sc0, in.sc1);
+  }
+  if (outgoing) {
+    addCh(sb, outgoing, L"(Canvas.Left)", outToX);
+    if (!std::isnan(outY0) || !std::isnan(outY1)) {
+      if (!std::isnan(outY0))
+        muxc::Canvas::SetTop(outgoing, outY0);
+      addCh(sb, outgoing, L"(Canvas.Top)",
+            std::isnan(outY1) ? outY0 : outY1);
+    }
+    if (!std::isnan(out.op0) || !std::isnan(out.op1)) {
+      if (!std::isnan(out.op0))
+        outgoing.Opacity(out.op0);
+      addCh(sb, outgoing, L"(UIElement.Opacity)",
+            std::isnan(out.op1) ? out.op0 : out.op1);
+    }
+    scaleCh(sb, outgoing, W,
+            nodes_[shellId].layH > 0 ? nodes_[shellId].layH : vpH_,
+            out.sc0, out.sc1);
+  }
+
+  mux::UIElement outCap = outgoing;
+  sb.Completed([this, outCap, surface](
+                   winrt::Windows::Foundation::IInspectable const &,
+                   winrt::Windows::Foundation::IInspectable const &) {
+    if (outCap) {
+      // La saliente sale de la superficie — el píxel muere aquí
+      // (su delete-node ya pudo haber llegado).
+      auto ch = surface.Children();
+      uint32_t idx = 0;
+      if (ch.IndexOf(outCap, idx))
+        ch.RemoveAt(idx);
+    }
+  });
+  sb.Begin();
 }
 
 // ── Ciclo de vida ──────────────────────────────────────────────────

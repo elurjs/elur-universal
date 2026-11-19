@@ -132,6 +132,13 @@ private:
   void dropHotkeys(int id);
   void ensureStickyScroll(WinNode &n);
   void applySticky(int id);
+  // ADR-0013/0165: nav-* — hijo detachado de un `shell` retenido como
+  // overlay (el nav-* del mismo batch lo re-inserta parallax).
+  mux::UIElement detachedEl_{nullptr};
+  float detX_ = 0, detY_ = 0, detW_ = 0, detH_ = 0;
+  void navTransition(const std::string &op, JSContext *ctx,
+                     JSValueConst jop);
+  void clearDetached();
 
   void createNode(int id, const std::string &type);
   void deleteNode(int id);

@@ -788,11 +788,10 @@ sigue abierto:
   `required` están verificados en vivo (op `update-semantics`
   implementada en el host); en 26H2 UIA no expone el subárbol
   Xaml en absoluto — segundo defecto, específico de esa build.
-  También pendiente: transiciones `nav-*` animadas (la navegación
-  instantánea funciona; la coreografía push/pop/replace requiere
-  retención de salientes + composición — warn-once declarado),
-  Hermes-windows, firma Authenticode real, deep links por
-  protocol activation del manifest.
+  También pendiente: Hermes-windows, firma Authenticode real,
+  deep links por protocol activation del manifest.
+  (Cerrado 2026-11-19: transiciones `nav-*` animadas — retención de
+  salientes + Storyboard/SplineDoubleKeyFrame, ver abajo §14.)
 - [x] **Eventos ADR-0179 on-device Android** — CERRADO 2026-10-13.
   `ElurEventsTckTest` (UiDevice + `dumpWindowHierarchy`, canal de
   instrumentación — `adb shell input` quedó descartado: MIUI filtra
@@ -1331,18 +1330,26 @@ paths duales), `maxlength` UTF-16 (entry+buffer), android `pinch`
 (ScaleGestureDetector — primer emisor del vocabulario). TCK linux
 38/38 verde. Lo que falta, ordenado por bloqueo:
 
-- [ ] **Windows `AutomationPeer` custom** — UNA pieza cierra 4 `no`:
-  `selected`, `expanded`, `valueText`, `actions`. Diseño: subclass
-  FrameworkElement por tipo semántico + `OnCreateAutomationPeer` que
-  exponga `ISelectionItemProvider`/`IExpandCollapseProvider`/
-  `IValueProvider`/`IInvokeProvider` leyendo del nodo Elur. Es la vía
-  oficial — los attached `AutomationProperties` no cubren estos
-  patrones. ~1-2 días de C++/WinRT + probes UIA.
-- [ ] **Windows transiciones `nav-*`** — hoy swap instantáneo
-  (warn-once honesto; Linux sí coreografía). Diseño: retener el
-  visual saliente en un Canvas temporal + `Compositor` translate
-  (mismo modelo que linux `gtk_fixed_move` por frame); la mecánica de
-  retain ya existe en el aplicador (detached nav).
+- [x] **Windows `AutomationPeer` custom** — CERRADO 2026-11-19
+  (commit dcd9932). `ElurPeer : FrameworkElementAutomationPeerT` +
+  `ElurHost : ContentControlT` wrapper por nodo; expone
+  SelectionItem/ExpandCollapse/Value patterns según las props
+  declaradas. Verificado UIA Win10 22H2: `IsSelected=True`,
+  `Expand()`→evento `action`, `Value='cuarenta y dos por ciento'`,
+  `accessible=false` retira nodo+subárbol (Raw en host + poda
+  `GetChildrenCore`). `actions` con nombre sigue `no` — UIA no
+  tiene patrón de acciones arbitrarias (solo las derivadas de
+  `expanded` entran).
+- [x] **Windows transiciones `nav-*`** — CERRADO 2026-11-19.
+  Retención del saliente (`detachedEl_` en remove-child de shell) +
+  Storyboard con `SplineDoubleKeyFrame` (KeySpline = la misma
+  cubic-bezier que resuelve `bezierY` en linux, control points
+  directos) sobre `Canvas.Left/Top`+`Opacity`+CompositeTransform
+  escala; descriptor `def` custom con capas incoming/outgoing
+  (ADR-0165). Verificado navdemo on-device: `inbox.x` se movió
+  170→180 en muestras UIA consecutivas (cola del easing), saliente
+  deslizó y se eliminó al completar. Pitfall: `Canvas.Left` son
+  dependent animations → `EnableDependentAnimation(true)`.
 - [ ] **Windows sesión de medición gestual** — wiring existe; falta
   ejercitar en Win10 UIA: `blur` (foco entre 2 controles),
   `contextMenu` (Shift+F10), `key`/`shortcut` (SendKeys), `pan`/
@@ -1363,17 +1370,25 @@ paths duales), `maxlength` UTF-16 (entry+buffer), android `pinch`
   usar `touch`+`gesturechange`/PointerEvents (2 pointers);
   linux `GtkGestureZoom`; windows `ManipulationDelta` con
   `ManipulationMode::Scale`. ~medio día cada uno.
-- [ ] **Linux multiline — verificación GTK** — compila; falta
-  ejercitar en host real (entry→swap con @input/@select ya
-  attachados, rows=3 altura, Enter=newline sin submit).
-- [ ] **`accessible=false` windows** — `SetAccessibilityView(Raw)`
-  aplicado pero el nodo sigue en ControlView (verificado UIA): el
-  control sigue visible en Raw view — la semántica UIA es distinta
-  de AT-SPI. Posible fix: quitar del árbol via peer custom (mismo
-  bloqueo que AutomationPeer).
+- [x] **Linux multiline — verificación GTK** — CERRADO 2026-11-19
+  (ver §"Actualización 2026-11-19 noche" — AT-SPI medido).
+- [x] **`accessible=false` windows** — CERRADO 2026-11-19 con el
+  AutomationPeer: `Raw` en el host + `GetChildrenCore`→vacío; el
+  nodo+subárbol sale de ControlView (medido).
 - [ ] **`label` en `text` linux** — GTK4: accessible-name de un label
   es su propio texto; workaround posible: contenedor accesible
   envolvente (cambia árbol visual — decidir).
+
+### Actualización 2026-11-19 — AutomationPeer + nav-* windows
+
+- `ElurPeer`/`ElurHost` (elur_uia_host.h): selected/expanded/valueText
+  `no→exact` verificado UIA; `accessible=false` resuelto; `actions`
+  derivadas de `expanded` llegan al JS como `action` (paridad GTK).
+- `nav-*` windows: retención+Storyboard/SplineDoubleKeyFrame —
+  `inbox.x` midió 170→180 animando en UIA real (navdemo pop).
+- Build verde tras normalización de macros Win32 (FindText/
+  GetClassName/GetCurrentTime → undef en elur_host_win.h antes de la
+  cadena de headers generados).
 
 ### Actualización 2026-11-19 noche (commit 13bfa9a)
 

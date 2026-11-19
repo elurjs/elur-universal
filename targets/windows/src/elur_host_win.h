@@ -13,15 +13,18 @@
 #pragma once
 
 // Normalización UIA (ADR-0220): commdlg.h/winuser.h definen
-// FindText→FindTextW y GetClassName→GetClassNameW tras windows.h. Los
-// headers de automatización generados (.0.h + .h) deben procesarse
+// FindText→FindTextW y GetClassName→GetClassNameW tras windows.h, y
+// winbase.h define GetCurrentTime()→GetTickCount() (function-like —
+// corrompe Media.Animation.h). Los headers generados deben procesarse
 // siempre con las macros OFF — si cada TU las ve en otro estado, la
 // ortografía decl/uso diverge (C2039 FindText/FindTextW).
 #include <windows.h>
 #undef FindText
 #undef GetClassName
+#undef GetCurrentTime
 #include <winrt/Microsoft.UI.Xaml.Automation.Provider.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
+#include <winrt/Microsoft.UI.Xaml.Media.Animation.h>
 
 #include <quickjs.h>
 #include <string>
