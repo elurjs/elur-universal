@@ -284,3 +284,48 @@ Medido en vivo por `mouse_event` + árbol UIA + run-log instrumentado:
   capturado llegan con PointerPoint cacheado (o no llegan). `pan`/
   `pinch` quedan `approx` pendientes de hardware táctil/ratón real;
   el wiring sigue la semántica de plataforma documentada.
+
+### Props (sesión UIA `examples/uiprops` 2026-11-19, Win11)
+
+Medido en vivo por UIA (BoundingRectangle, ValuePattern,
+RangeValuePattern, FocusedElement), clicks físicos por
+`SetCursorPos`+`mouse_event` y SendKeys, contra el run-log `dlog`:
+
+- **`dir` (bug real — doble volteo)**: `dir="rtl"` aplicaba
+  `YGDirectionRTL` en Yoga **y** `FlowDirection=RightToLeft` en el
+  contenedor. Yoga ya invierte los rects (`x=317`/`x=255` en un row
+  de 366); al posicionar por `Canvas.Left` absoluto, FlowDirection
+  re-interpreta la coordenada desde el borde derecho y cancela el
+  RTL — los hijos quedaban LTR. Fix: `FlowDirection` solo en hojas
+  (`!n.inner`) — bidi del texto y alineación start; los contenedores
+  reciben solo la dirección de Yoga. Verificado: primero.x=415 >
+  segundo.x=353 → RTL-OK.
+- **`shortcut` (bug real — API UWP)**: `modDown` leía
+  `CoreWindow::GetForCurrentThread`, que devuelve `nullptr` en
+  WinUI 3 desktop (solo existe en UWP) → modificadores siempre
+  false → `comboOf(S)` producía `"s"`, nunca `"ctrl+s"`. Fix:
+  `InputKeyboardSource::GetKeyStateForCurrentThread`. Verificado:
+  SendKeys `^s` → `combo='ctrl+s'` → `emit shortcut`. Nota: el
+  `^s` enruta solo con un control XAML bajo el foco — dependía del
+  fix de `focused`.
+- **`focused` (bug real — timing)**: `Focus(Programmatic)` durante
+  `update-props` devuelve false si el elemento aún no está en el
+  árbol/cargado (el op puede preceder al insert+Loaded). Fix:
+  fallback `DispatcherQueue.TryEnqueue(Low)` tras el intento
+  inmediato. Verificado: deferred `ok=1` y click físico mueve el
+  foco al Edit (`FOCUS 'escribe' Edit`).
+- **`src` data-URI (bug real — UriSource + deadlock)**: `data:`
+  URIs no cargan por `BitmapImage.UriSource` en WinUI 3 (→
+  `ImageFailed` → `error` — ese path ya medido). Fix: decodifica
+  base64 → `InMemoryRandomAccessStream` → `SetSourceAsync` **sin
+  `.get()`** — bloquear el hilo UI en un await que necesita el
+  dispatcher congela la app entera (UIA solo ve el Pane raíz).
+  Verificado: `emit load` para un PNG 1px.
+- **`scrollTop`**: `ChangeView(nullptr, 120, …)` tras press →
+  scrollbar vertical `RangeValuePattern v=120` (max=696).
+- **`scrollLeft`**: `scroll-view horizontal` + `ChangeView(150,…)`
+  tras press → scrollbar horizontal `v=150` (max=352).
+- **`readOnly`**: `IsReadOnly` → `ValuePattern.IsReadOnly=True`
+  con `Value='solo lectura'` en el Edit interno.
+
+Las siete quedan `exact` en la matriz con fecha/entorno.

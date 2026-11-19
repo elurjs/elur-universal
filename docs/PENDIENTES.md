@@ -1350,17 +1350,24 @@ paths duales), `maxlength` UTF-16 (entry+buffer), android `pinch`
   170→180 en muestras UIA consecutivas (cola del easing), saliente
   deslizó y se eliminó al completar. Pitfall: `Canvas.Left` son
   dependent animations → `EnableDependentAnimation(true)`.
-- [x] **Windows sesión de medición gestual** — PARCIAL 2026-11-19
-  (Win11, mouse_event+UIA): `longPress`→`exact` (DispatcherTimer
+- [x] **Windows sesión de medición gestual + props** — CERRADO
+  2026-11-19 (Win11, mouse_event/SendKeys+UIA, probe dedicado
+  `examples/uiprops`). Gestos: `longPress`→`exact` (DispatcherTimer
   500ms — `Holding` no dispara con ratón — + `lpFired` suprime el
   press del release), `hover`/`blur`/`contextMenu`/`pointer`/`key`
-  →`exact` medidos. `pan`/`pinch` siguen `approx`: el recognizer de
+  →`exact`. `pan`/`pinch` siguen `approx`: el recognizer de
   Manipulation lo posee el elemento más profundo (deltas no
   burbujean) y el **input inyectado no produce deltas** — wiring
   correcto en `gestureEl()` (Tx|Ty|Scale, slop 8px, consumeGesture,
-  gate pinch 2-contactos), pendiente hardware real. Resto sin
-  medir: `shortcut`, `scrollTop`/`scrollLeft` (ScrollPattern),
-  `src`/`load` (data-URI), `focused`, `readOnly`, `dir`.
+  gate pinch 2-contactos), pendiente hardware real. Props medidas
+  →`exact`: `dir` (fix doble-volteo Yoga+FlowDirection — solo hojas),
+  `shortcut` (fix modificadores — InputKeyboardSource, CoreWindow es
+  null en desktop), `scrollTop`/`scrollLeft` (ChangeView→scrollbar
+  nativo 120/150 por RangeValuePattern), `src`+`load` (data: URI por
+  InMemoryRandomAccessStream — UriSource no lo acepta y `.get()`
+  congela el UI thread), `focused` (fallback DispatcherQueue Low —
+  Focus() antes del insert/Loaded es no-op), `readOnly`
+  (ValuePattern.IsReadOnly=True). Detalle en ADR-0220 §Props.
 - [ ] **TCK-UIA runner** — portar `cli/tck-platform-linux.mjs` a
   UIA (PowerShell/pythonnet): misma lista de checks sobre el árbol
   UIA + SendKeys/SendInput. Paridad de *evidencia* con Linux 38/38 —

@@ -64,6 +64,14 @@ const VERIFIED_EXACT_PROPS = new Set([
     // windows-exact por IValueProvider, pero la fila no cierra
     // (android sigue approx por stateDescription).
     "selected", "expanded", "accessible",
+    // dir/scrollTop/scrollLeft/shortcut/focused/src: windows verificado
+    // UIA on-device 2026-11-19 (Win11 VM, examples/uiprops) — row rtl
+    // ordena hijos por rect real (doble-volteo FlowDirection corregido),
+    // scrollbars nativos reportan 120/150 tras ChangeView, SendKeys
+    // ctrl+s → `emit shortcut` (modificadores por InputKeyboardSource),
+    // foco programático diferido aterriza en el Edit y data: URI carga
+    // por stream → `emit load` (ADR-0220).
+    "dir", "scrollTop", "scrollLeft", "shortcut", "focused", "src",
 ]);
 
 const VERIFIED_EXACT_EVENTS = new Set([

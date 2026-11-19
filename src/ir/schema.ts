@@ -728,9 +728,8 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.2" },
     },
     src: { web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "windows: BitmapImage+UriSource cableado; error emitido al fallar Uri (verificado on-device); carga OK sin medición",
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "windows: BitmapImage — data: URI va por InMemoryRandomAccessStream+SetSourceAsync sin bloquear (UriSource no acepta data:; .get() congela el UI thread); emit load verificado on-device con PNG 1px (Win11 VM, 2026-11-19, uiprops)",
     },
     url: {
         web: "no", android: "exact", linux: "no",
@@ -813,9 +812,8 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         note: "windows: SetHelpText verificado en UIA Win10 22H2 (help= en slider/button/text)",
     },
     focused: { web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "windows: Focus(Programmatic) cableado, sin medición",
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "windows: Focus(Programmatic) inmediato + fallback DispatcherQueue(Low) — el op puede llegar antes del insert/Loaded y Focus() retorna false ahí; foco programático + foco físico por click verificados UIA (Win11 VM, 2026-11-19, uiprops)",
     },
     focusable: { web: "exact", android: "exact", linux: "exact",
         windows: "approx",
@@ -876,9 +874,8 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         divergence: { class: "aproximacion", adr: "ADR-0190" },
     },
     dir: { web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "windows: yoga dir + FlowDirection en el wire-up, sin medición visual",
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "windows: Yoga direction + FlowDirection solo en hojas (en contenedores con hijos posicionados por Yoga, FlowDirection=RTL doble-voltea Canvas.Left — verificado UIA: row rtl ordena hijos primero.x>segundo.x, Win11 VM, 2026-11-19, uiprops)",
     },
     href: {
         web: "exact", android: "approx", linux: "approx",
@@ -951,10 +948,8 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // programáticamente; no es un binding reactivo.
     "scrollTop": {
         web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "ADR-0148: restore/set puntual del offset vertical (lógicas); android list → posición+offset por rowHeight; linux: vadjustment del GtkScrolledWindow; windows: ScrollViewer.ChangeView cableado, sin medición",
-    
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "ADR-0148: restore/set puntual del offset vertical (lógicas); android list → posición+offset por rowHeight; linux: vadjustment del GtkScrolledWindow; windows: ScrollViewer.ChangeView → scrollbar nativo v=120 leído por RangeValuePattern tras press (Win11 VM, 2026-11-19, uiprops)",
     },
     // ADR-0150: pin al borde top del scroll-view ancestro (sticky
     // header) — ajuste visual post-layout como `transform`: no entra al
@@ -972,10 +967,8 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     // normaliza al payload del attach; nunca viaja como update-props.
     "shortcut": {
         web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "ADR-0179: forma canónica ctrl+alt+shift+meta+tecla (src/ir/shortcut.ts); solo valor estático; windows: registro {id,combo} + PreviewKeyDown en root con guarda de edición (mismo modelo GTK), cableado sin medición",
-    
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "ADR-0179: forma canónica ctrl+alt+shift+meta+tecla (src/ir/shortcut.ts); solo valor estático; windows: registro {id,combo} + PreviewKeyDown en root con guarda de edición (mismo modelo GTK) — modificadores por InputKeyboardSource (CoreWindow.GetForCurrentThread es null en WinUI 3 desktop); ctrl+s → emit shortcut verificado con SendKeys (Win11 VM, 2026-11-19, uiprops)",
     },
     "maxLines": {
         web: "exact", android: "approx", linux: "exact",
@@ -1009,8 +1002,8 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     },
     "readOnly": {
         web: "exact", android: "approx", linux: "approx",
-        windows: "approx",
-        note: "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: TextBox.IsReadOnly cableado, sin medición (TextBox bloqueado en la VM, issue #7321)",
+        windows: "exact",
+        note: "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: TextBox.IsReadOnly → ValuePattern.IsReadOnly=True + valor 'solo lectura' leído en UIA (Win11 VM, 2026-11-19, uiprops)",
         divergence: { class: "aproximacion", adr: "ADR-0201" },
     },
     "autoCapitalize": {
@@ -1037,10 +1030,8 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     },
     "scrollLeft": {
         web: "exact", android: "exact", linux: "exact",
-        windows: "approx",
-        note: "ADR-0216: posición horizontal lógica en scroll-view/list (espejo de scrollTop); windows: ScrollViewer.ChangeView cableado, sin medición",
-    
-        divergence: { class: "aproximacion", adr: "ADR-0220" },
+        windows: "exact",
+        note: "ADR-0216: posición horizontal lógica en scroll-view/list (espejo de scrollTop); windows: ScrollViewer.ChangeView → scrollbar horizontal v=150 leído por RangeValuePattern tras press (Win11 VM, 2026-11-19, uiprops)",
     },
     "paging": {
         web: "exact", android: "exact", linux: "approx",

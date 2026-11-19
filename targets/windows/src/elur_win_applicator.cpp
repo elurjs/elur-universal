@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <winrt/Microsoft.UI.Dispatching.h>
 #include <winrt/Microsoft.UI.Input.h>
 #include <winrt/Microsoft.UI.Text.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
@@ -29,6 +30,8 @@
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.Numerics.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Security.Cryptography.h>
+#include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.h>
@@ -205,13 +208,13 @@ std::string domKeyName(winrt::Windows::System::VirtualKey k) {
 bool modDown(winrt::Windows::System::VirtualKey a,
              winrt::Windows::System::VirtualKey b,
              winrt::Windows::System::VirtualKey c) {
+  // InputKeyboardSource (Microsoft.UI.Input) es el API para WinUI 3
+  // desktop — CoreWindow.GetForCurrentThread devuelve null en apps de
+  // escritorio (solo existe en UWP) y los modificadores no se leen.
   namespace wuc = winrt::Windows::UI::Core;
-  auto cw = wuc::CoreWindow::GetForCurrentThread();
-  if (!cw)
-    return false;
-  auto down = [&](winrt::Windows::System::VirtualKey k) {
-    return (cw.GetKeyState(k) & wuc::CoreVirtualKeyStates::Down) !=
-           wuc::CoreVirtualKeyStates::None;
+  auto down = [](winrt::Windows::System::VirtualKey k) {
+    return (mui::InputKeyboardSource::GetKeyStateForCurrentThread(k) &
+            wuc::CoreVirtualKeyStates::Down) != wuc::CoreVirtualKeyStates::None;
   };
   return down(a) || down(b) || down(c);
 }
@@ -746,7 +749,27 @@ void WinApplicator::updateProp(WinNode &n, const std::string &key,
     std::string src = jsStr(ctx, val);
     try {
       muxm::Imaging::BitmapImage bi;
-      bi.UriSource(wf::Uri(hs(src)));
+      // BitmapImage.UriSource no acepta data: URIs (WinUI) — el payload
+      // va por stream en memoria, igual que el decode de GTK (ADR-0071).
+      if (src.rfind("data:", 0) == 0) {
+        auto comma = src.find(',');
+        std::string b64 =
+            comma == std::string::npos ? "" : src.substr(comma + 1);
+        namespace wsc = winrt::Windows::Security::Cryptography;
+        namespace wss = winrt::Windows::Storage::Streams;
+        wss::InMemoryRandomAccessStream ras;
+        ras.WriteAsync(
+               wsc::CryptographicBuffer::DecodeFromBase64String(hs(b64)))
+            .get();
+        ras.Seek(0);
+        // Sin .get(): la decodificación necesita el dispatcher del UI
+        // thread y bloquear aquí congela la app. ImageOpened/ImageFailed
+        // reportan el resultado; el Completed mantiene ras vivo.
+        auto op = bi.SetSourceAsync(ras);
+        op.Completed([ras](auto const &, auto const &) {});
+      } else {
+        bi.UriSource(wf::Uri(hs(src)));
+      }
       n.image.Source(bi);
     } catch (...) {
       emitEvent(n, "error", "program",
@@ -822,9 +845,20 @@ void WinApplicator::updateProp(WinNode &n, const std::string &key,
   if (key == "focused") {
     // El foco programático va al control interactivo del nodo — el
     // host (ContentControl) no es focusable por sí mismo.
-    if (JS_ToBool(ctx, val))
-      if (auto c = innerCtl(n))
-        c.Focus(mux::FocusState::Programmatic);
+    if (JS_ToBool(ctx, val)) {
+      if (auto c = innerCtl(n)) {
+        // Focus() exige elemento en el árbol + ventana activa — si el
+        // op llega antes del insert/Loaded, difiere a baja prioridad.
+        if (!c.Focus(mux::FocusState::Programmatic)) {
+          namespace mud = winrt::Microsoft::UI::Dispatching;
+          if (auto dq = c.DispatcherQueue())
+            dq.TryEnqueue(mud::DispatcherQueuePriority::Low,
+                          mud::DispatcherQueueHandler([c]() {
+                            c.Focus(mux::FocusState::Programmatic);
+                          }));
+        }
+      }
+    }
     return;
   }
   if (key == "focusable") {
@@ -1131,7 +1165,11 @@ void WinApplicator::updateProp(WinNode &n, const std::string &key,
   if (key == "dir") {
     std::string dv = jsStr(ctx, val);
     yoga::nodeSetDir(n.id, dv == "rtl");
-    if (n.el)
+    // FlowDirection solo en hojas: en contenedores (n.inner = Canvas de
+    // hijos posicionados por Yoga) invierte la interpretación de
+    // Canvas.Left y cancela el RTL que Yoga ya aplicó — doble volteo.
+    // En hojas sí aporta: bidi del texto y alineación start del control.
+    if (!n.inner && n.el)
       if (auto fe = n.el.try_as<mux::FrameworkElement>())
         fe.FlowDirection(dv == "rtl"
                              ? mux::FlowDirection::RightToLeft
@@ -2000,10 +2038,10 @@ void WinApplicator::ensureHotkeyHook() {
   // enfocado — mismo rol que el controller GTK_PHASE_CAPTURE.
   root_.PreviewKeyDown(
       [this](auto const &, muxi::KeyRoutedEventArgs const &e) {
-        if (hotkeys_.empty() || e.KeyStatus().WasKeyDown)
+        if (e.KeyStatus().WasKeyDown)
           return; // autorepeat
         std::string combo = comboOf(e.Key());
-        if (combo.empty())
+        if (hotkeys_.empty() || combo.empty())
           return;
         // Si el foco está en un campo de texto solo disparan los
         // combos editing-safe (ctrl/alt/meta, Escape, F1-F24).
