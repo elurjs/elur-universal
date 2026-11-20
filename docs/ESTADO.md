@@ -344,7 +344,7 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
 | Módulos nativos ABI | 7 | `src/native/manifest.ts` | ADR-0113 (CESM `cas`/`wait`/`notify`/`buffer`/struct) |
 | Estado de navegación | 1 | `src/router/types.ts` | ADR-0012 |
 | Snapshot de estado app | 1 | `src/app/state.ts` | Restauración de proceso |
-| Envelope de eventos | 5 | `src/events.ts` | ADR-0159 (`pointer`/`key` desktop) |
+| Envelope de eventos | 5 | `src/events.ts` | ADR-0179 (gestos desktop: hover/longPress/pan/submit/shortcut) |
 | Vocabulario semántico | 3 | `src/ir/semantics.ts` | ADR-0152 (expanded/invalid/required/valueMin-Max-Now-Text/actions/mixed) |
 | Bytecode Hermes | HBC 99 | `cli/gen-hbc.mjs` | ADR-0016 |
 | Bridge host ABI | 1 | `src/backends/native/index.ts` | ADR-0158 |
