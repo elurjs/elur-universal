@@ -1,0 +1,29 @@
+[tck-win] entorno: Windows 10 22H2 (build 19045.6456) en VirtualBox — VM Windows10, agente WIN10R vía job-queue :8899, workdir C:\Users\vboxuser\fdtest, exe elur-windows.exe Release 2026-11-19 + vcruntime app-local
+[tck-win] TCK-BOOT PASS — pid=4556
+[tck-win] TCK-WIN PASS — 406x788
+[tck-win] TCK-BOOT PASS — nodos UIA=95
+[tck-win] TCK-A11Y PASS — labels→Name + text→name propio
+[tck-win] TCK-A11Y-AS INFO — as=h1 sin LocalizedControlType 'heading' en UIA — gap declarado
+[tck-win] TCK-A11Y-HIDDEN PASS — accessible=false fuera de ControlView
+[tck-win] TCK-IMG-REMOTE PASS
+[tck-win] TCK-IMG-DATA PASS
+[tck-win] TCK-IMG-ASSET PASS
+[tck-win] TCK-IMG-ERROR PASS — [221,221,238]
+[tck-win] TCK-IMG-SLOW-PENDING PASS
+[tck-win] TCK-IMG-SLOW PASS
+[tck-win] TCK-RTL PASS — ltr 60<124 · rtl 366>302
+[tck-win] TCK-FONT PASS — serif+mono presentes
+[tck-win] TCK-I18N PASS — locale+num renderizados
+[tck-win] TCK-IME PASS — value="tckhola"
+[tck-win] TCK-SCROLL PASS — max fila 5→9
+[tck-win] TCK-MEM PASS — WorkingSet 87908→91008KB delta<150MB
+[tck-win] TCK-GEOM PASS — w 406→560
+[tck-win] TCK-LIFECYCLE PASS — re-init tras kill (pid=4912)
+[tck-win] TCK-STATE PASS — stack + app-state restaurados
+[tck-win] TCK-EV-LONGPRESS PASS — lp:110,35 · press:0 (el long-press no es press)
+[tck-win] TCK-EV-PRESS-AFTER-LP PASS — press:1 (un tap normal vuelve a ser press)
+[tck-win] TCK-EV-PAN FAIL — pan:none
+[tck-win] TCK-EV-PAN INFO — input inyectado no produce ManipulationDelta (ADR-0220) — pendiente hardware real
+[tck-win] TCK-EV-SUBMIT PASS — submit:hola
+[tck-win] TCK-EV-SHORTCUT PASS — sc:ctrl+k n=1
+[tck-win] TCK-EV-KEY PASS — key:x

@@ -179,6 +179,11 @@ export function irToOracleInput(
                     { nodeId: id }));
             }
         }
+        // El tipo `row` materializa flexDirection:row en los aplicadores
+        // (create-node); un style explícito gana — igual que el reconciler.
+        if (node.type === "row" && style.flexDirection === undefined) {
+            props.push("flexDirection=row");
+        }
 
         const fontSize = Number(eff.fontSize) > 0
             ? Number(eff.fontSize) : DEFAULT_FONT_SIZE;

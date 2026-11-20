@@ -792,6 +792,15 @@ sigue abierto:
   deep links por protocol activation del manifest.
   (Cerrado 2026-11-19: transiciones `nav-*` animadas — retención de
   salientes + Storyboard/SplineDoubleKeyFrame, ver abajo §14.)
+  **TCK-UIA medido en las dos VMs (2026-11-20)**: Win11 → 25/1 y
+  **Win10 22H2 (19045.6456) → 25/1**, mismo único fail
+  (`TCK-EV-PAN`, gap documentado de input inyectado). Reporte
+  Win10: `docs/benchmarks/tck-platform-windows10-2026-11-20-report.txt`.
+  Nota de entorno Win10: tras el feature update el guest quedó en
+  bridged (no NAT) y Defender bloquea patrones LOLBin
+  (`iex(irm …)`, `certutil -urlcache`) — no los binarios; el agente
+  se inyectó por shared folder `\\vboxsvr` + `-file` y el deploy por
+  `Expand-Archive` (vcruntime app-local en fdtest).
 - [x] **Eventos ADR-0179 on-device Android** — CERRADO 2026-10-13.
   `ElurEventsTckTest` (UiDevice + `dumpWindowHierarchy`, canal de
   instrumentación — `adb shell input` quedó descartado: MIUI filtra

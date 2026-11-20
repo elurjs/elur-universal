@@ -72,6 +72,24 @@ describe("sdui oracle — conversión (ADR-0182 P2)", () => {
             .toBe(true);
     });
 
+    it("type:row sin style → flexDirection=row implícito (parity aplicadores)", () => {
+        const { lines } = irToOracleInput({
+            type: "row", id: "r",
+            children: [
+                { type: "text", id: "a", text: "x" },
+                { type: "text", id: "b", text: "y" },
+            ],
+        }, {}, { w: 390, h: 844 });
+        expect(lines[0]).toContain("flexDirection=row");
+        // Un style explícito gana sobre la inferencia del tipo.
+        const { lines: l2 } = irToOracleInput({
+            type: "row", id: "r",
+            style: { flexDirection: "column" },
+        }, {}, { w: 390, h: 844 });
+        expect(l2[0]).toContain("flexDirection=column");
+        expect(l2[0]).not.toContain("flexDirection=row");
+    });
+
     it("display:none resuelto viaja al oráculo (montado pero oculto)", () => {
         const { lines } = irToOracleInput({
             type: "column",
