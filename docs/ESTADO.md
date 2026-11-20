@@ -588,7 +588,7 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   y eventos en Win10 22H2 unpackaged y Win11 empaquetado);
   macOS y ChromeOS
   pendientes (ADR-0180 — Tauri descartado); iOS pendiente
-  (ADR-0010, requiere Mac); SDUI y 120 Hz diferidos por scope.
+  (ADR-0010, requiere Mac); 120 Hz diferido por scope.
 - Heap JS en métricas: sin API de engine (ausencia aceptada).
 
 ## Cierres recientes

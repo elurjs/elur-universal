@@ -1632,7 +1632,7 @@
     "commands": [
       {
         "cmd": "`elur build --target web|android|linux|windows [--apk --aab --release --engine hermes --splits --minify]`",
-        "fn": "Build completo: bundling, lowering, assets, integración de host, Gradle",
+        "fn": "Build completo: bundling, lowering, assets, integración de host, Gradle; windows emite `generated/elurApp.{js,es5.qjsc}` + host por `msbuild`",
         "estado": "Implementado",
         "sub": [
           "build"
@@ -1662,8 +1662,8 @@
       },
       {
         "cmd": "`elur dev --target web|android|linux|windows [--json] [--ssr] [--dev-fast] [--no-serve]`",
-        "fn": "Watch → rebuild → push/relaunch (web SSE reload, Android `/data/local/tmp`, Linux GTK4); `--ssr` reinicia el server generado; `--dev-fast` omite HBC/QJSC y regenera `routes.gen.ts`; eventos NDJSON",
-        "estado": "Implementado (ADR-0111/0141/0213/0214)",
+        "fn": "Watch → rebuild → push/relaunch (web SSE reload, Android `/data/local/tmp`, Linux GTK4, Windows remoto por `ELUR_WIN_SSH`+`schtasks`); `--ssr` reinicia el server generado; `--dev-fast` omite HBC/QJSC y regenera `routes.gen.ts`; eventos NDJSON",
+        "estado": "Implementado (ADR-0111/0141/0213/0214/0220)",
         "sub": [
           "dev"
         ]
@@ -1678,7 +1678,7 @@
       },
       {
         "cmd": "`elur create <dir> [--template default|sdui]`",
-        "fn": "Scaffold de app consumidora (composition root, `elur.app.json`; `--template sdui` genera llaves ed25519, `.mcp.json`/`.agents/mcp_config.json`/`.cursor/mcp.json`/`opencode.json` y cliente live A2UI+SDUI)",
+        "fn": "Scaffold de app consumidora (composition root, `elur.app.json`, `AGENTS.md` con contexto install/dev/build; `--template sdui` genera llaves ed25519, envelope semilla, `docs/skills/elur-sdui-mcp`, cliente live A2UI+SDUI con HUD opt-in y configs MCP por cliente: `.mcp.json`/`.agents/mcp_config.json`/`.cursor/mcp.json`/`opencode.json` v2)",
         "estado": "Implementado (ADR-0103/0218)",
         "sub": [
           "create"
@@ -1819,7 +1819,7 @@
       },
       {
         "cmd": "`elur sdui keygen|sign|validate|lower|serve|gateway|render|inspect|trace|parity|mcp`",
-        "fn": "Toolchain SDUI/A2UI: claves/firma ed25519, lowering, gateway HTTP (`POST /serve`, `/publish`, `/action`, SSE `/stream`, `/poll`) con CORS, oráculo Yoga headless (con fallback sin CMake) y servidor MCP stdio (9 tools SDUI+A2UI)",
+        "fn": "Toolchain SDUI/A2UI: claves/firma ed25519, lowering, gateway HTTP (`POST /serve`, `/publish`, `/action`, SSE `/stream`, `/poll`) con CORS, oráculo Yoga headless (con fallback sin CMake; consciente del eje de scroll — ADR-0219) y servidor MCP stdio (9 tools SDUI+A2UI)",
         "estado": "Implementado (ADR-0182/0218)",
         "sub": [
           "sdui"
