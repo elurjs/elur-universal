@@ -416,6 +416,12 @@ Requisito previo: \`bun install\` hecho (el server vive en el paquete) y
   úsalo para cambios solo de datos.
 - Refs de evento: \`{ref:"event"}.data.text\` / \`.data.checked\` /
   \`.data.progress\` (es un EventEnvelope, no un valor plano).
+- Versiones: el renderer detecta el dialecto por superficie. En v1.0
+  declara \`version:"1.0"\` en los mensajes (o catálogo \`v1_0\`) y usa
+  \`@path\`/\`@call\` — \`{path}\`/\`{call}\` sin prefijo son LITERALES
+  en v1.0 (en 0.9 son las directivas). \`updateDataModel\` exige
+  \`value\` en v1.0 y \`null\` borra. Detalle completo:
+  \`docs/skills/elur-sdui-mcp/SKILL.md\` → "A2UI: versiones".
 
 ${agentsDev}
 

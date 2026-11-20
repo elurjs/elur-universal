@@ -70,6 +70,32 @@ así aparecen, dilo al usuario en vez de improvisar con el CLI.
    actualizan solos; la barra de estado de la app muestra `rev=N+1` y
    `Ed25519 OK`.
 
+## A2UI: versiones (v0.9 / v1.0)
+
+El renderer soporta ambos dialectos y los detecta **por superficie**:
+pon `version: "1.0"` en tus mensajes (o `catalogId` con `v1_0` en
+`createSurface`); sin pistas se asume **0.9**. Si generas directivas
+`@path`/`@call` sin declarar la versión, se interpretan como literales
+y la UI sale vacía o sin binding — declara siempre la versión que
+estás escribiendo.
+
+En v1.0:
+
+- Directivas dinámicas: `{"@path":"/x"}`, `{"@call":"fn","args":{}}`,
+  `{"@index":{}}` (solo en templates de colección).
+- `{path}`/`{call}` **sin prefijo son literales**, no bindings — el
+  error silencioso más común. Para un `@` literal usa `@@`.
+- Mixins del componente van prefijados: `@checks`, `@accessibility`,
+  `@catalogId`, `@metadata`.
+- `updateDataModel` exige `value` siempre; `value:null` **borra** la
+  entrada (en 0.9 `null` se asigna literal).
+- `createSurface` puede llevar `components` + `dataModel` inline
+  (superficie completa en un mensaje).
+- Los bindings two-way (`value:{path:"/x"}`) aceptan ambas formas.
+
+En 0.9 sigue la forma clásica `{path}`/`{call}`/`checks` sin prefijo.
+No mezcles catálogos de versiones distintas en una misma superficie.
+
 ## A2UI: parche O(1) vs remount
 
 - `createSurface` → crea la superficie (una vez).
