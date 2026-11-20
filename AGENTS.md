@@ -185,4 +185,5 @@ VirtualBox corriendo (entonces solo TCG, ~10 min de boot). Simular tablet:
 
 ## Referencia
 
+- Documento maestro: `../../Elur-Universal-Documento-Arquitectura-v6.0.pdf`
 - PoC oráculo (no migrar código, sí tests): `../../PoC/`, `../../PoC_router/`
