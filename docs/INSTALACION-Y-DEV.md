@@ -34,15 +34,13 @@ bun add @elurjs/universal
 - `targets/android/` — copia propia del proyecto Gradle (applicationId,
   scheme y marcadores `BEGIN/END ELUR MODULE *` sustituidos; sin outputs
   ni `local.properties`, que se genera si hay SDK detectable).
-- `AGENTS.md` + `docs/INSTALACION-Y-DEV.md` — contexto para agentes:
+- `AGENTS.md` + `docs/` (`INSTALACION-Y-DEV.md`, `RESPONSIVE.md` y en
+  `sdui` además `SDUI-ARQUITECTURA.md`) — contexto para agentes:
   prerequisitos por plataforma, qué hace cada script dev/build, modelo
-  responsive (`viewport`/`windowInsets` + breakpoints compact/medium/
-  expanded, y su puente a documentos vía signals/`updateDataModel`) y
-  las reglas del proyecto. En `sdui` además: contrato MCP completo,
-  tabla de configs por cliente (`.mcp.json`, `.agents/mcp_config.json`,
-  `.cursor/mcp.json`, `opencode.json` + rutas globales) y la
-  arquitectura código+superficie (fetchServed/materializeServed,
-  emitAction↔updateDataModel).
+  responsive y reglas del proyecto. En `sdui` además: contrato MCP
+  completo y tabla de configs por cliente (`.mcp.json`,
+  `.agents/mcp_config.json`, `.cursor/mcp.json`, `opencode.json` +
+  rutas globales).
 - `--template sdui` añade llaves Ed25519, `docs/home.envelope.json`
   firmado, `.mcp.json`/`.agents/mcp_config.json`/`.cursor/mcp.json`/
   `opencode.json` apuntando
