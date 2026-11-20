@@ -1368,10 +1368,23 @@ paths duales), `maxlength` UTF-16 (entry+buffer), android `pinch`
   congela el UI thread), `focused` (fallback DispatcherQueue Low —
   Focus() antes del insert/Loaded es no-op), `readOnly`
   (ValuePattern.IsReadOnly=True). Detalle en ADR-0220 §Props.
-- [ ] **TCK-UIA runner** — portar `cli/tck-platform-linux.mjs` a
-  UIA (PowerShell/pythonnet): misma lista de checks sobre el árbol
-  UIA + SendKeys/SendInput. Paridad de *evidencia* con Linux 38/38 —
-  hoy windows mide con probes manuales.
+- [x] **TCK-UIA runner** — CERRADO 2026-11-19. Port completo:
+  `cli/tck-platform-windows.mjs` (orquestador bun, misma lista de
+  checks que linux) + `cli/tck-windows-uia.ps1` (probe UIA in-guest:
+  dump/focus/type/click/wheel/shot/px/raise/at/drag/longpress) +
+  transporte `cli/vm-job-server.py`+`cli/vm-agent.ps1` sobre la VM
+  VirtualBox. Resultado medido Win11: **25/1** — el único FAIL es
+  `TCK-EV-PAN` (el input inyectado no materializa `PointerMoved` en la
+  isla XAML — gap de herramienta, ADR-0220; el path de ratón real por
+  PointerMoved sí está implementado). Hallazgos del camino que ya son
+  contrato del harness: la app es subsystem console y Windows 11
+  hospeda su consola en una ventana de WindowsTerminal que tapa la
+  app — `raise` la oculta antes de medir píxeles; la ventana se sube
+  TOPMOST y se ancla dentro de la pantalla (los nodos a
+  x>ScreenWidth no existen en el framebuffer: px=negro); el kill del
+  runner cierra `CloseMainWindow` antes de `Stop-Process` (el swapchain
+  de un WinUI matado a la fuerza deja la presentación del siguiente
+  launch en blanco hasta reiniciar el adaptador/VM).
 - [ ] **`shell` prop (normativa)** — hoy `no` en linux+windows por
   diseño: la barra de tabs es cromo móvil. Decisión pendiente: tabs
   desktop = `NavigationView` (winui) / `GtkStackSwitcher` (gtk)
@@ -1416,3 +1429,29 @@ paths duales), `maxlength` UTF-16 (entry+buffer), android `pinch`
 - Resto del bloque §14 sigue pendiente: AutomationPeer (cierra
   selected/expanded/valueText/actions + accessible=false), nav-*
   windows, TCK-UIA runner, shell normativa, sesión gestual UIA.
+
+### Actualización 2026-11-19 — TCK-UIA runner + paridad eventos windows
+
+- `cli/tck-platform-windows.mjs` + `tck-windows-uia.ps1` + job server
+  vm-agent: **25/1** en Win11 (único FAIL `TCK-EV-PAN`, gap de input
+  inyectado documentado). Reporte:
+  `docs/benchmarks/tck-platform-windows-2026-11-20/`.
+- Fixes del host que el runner sacó a la luz (todos verificados por
+  check): `parseColor` acepta `#rgb`/`#rgba` shorthand (sin ello el
+  Border quedaba sin fondo → sin hit-test → sin eventos); `submit`
+  emite `{"text":…}` (era `value` — bug de paridad); `press`/
+  `longPress` habilitan `IsTapEnabled`/`IsHoldingEnabled` en el host y
+  el Border; `key` gana foco programático diferido tras
+  `PointerReleased` + fallback de `KeyDown` en la raíz (en XAML
+  islands el foco de entrada queda en la raíz aunque el foco lógico
+  esté en el nodo); `pan` añade path de ratón por `PointerMoved`;
+  `src` de imagen lee paths relativos a stream (UriSource no soporta
+  `file://` unpackaged) y asigna `Source` diferido al UI thread tras
+  el decode; `label` también nombra el control interno
+  (AutomationProperties.Name del Edit — TCK-IME); nav restore ya no
+  crashea (`layW/layH=-1`→Width E_INVALIDARG; elemento re-insertado
+  estando aún en `Children`→0x800f1000, `Parent` null aunque siga en
+  la colección).
+- El `relayout` ahora dimensiona `inner`/`border` de contenedores con
+  el rect de Yoga — sin ello el peer UIA reportaba bounds nulos
+  (Canvas vacío colapsa a 0×0 → `IsOffscreen`).

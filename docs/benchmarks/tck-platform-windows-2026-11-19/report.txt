@@ -1,0 +1,28 @@
+[tck-win] TCK-BOOT PASS — pid=7480
+[tck-win] TCK-WIN PASS — 406x788
+[tck-win] TCK-BOOT PASS — nodos UIA=95
+[tck-win] TCK-A11Y PASS — labels→Name + text→name propio
+[tck-win] TCK-A11Y-AS INFO — as=h1 sin LocalizedControlType 'heading' en UIA — gap declarado
+[tck-win] TCK-A11Y-HIDDEN PASS — accessible=false fuera de ControlView
+[tck-win] TCK-IMG-REMOTE FAIL
+[tck-win] TCK-IMG-DATA FAIL
+[tck-win] TCK-IMG-ASSET FAIL
+[tck-win] TCK-IMG-ERROR PASS — [12,12,12]
+[tck-win] TCK-IMG-SLOW-PENDING PASS
+[tck-win] TCK-IMG-SLOW FAIL
+[tck-win] TCK-RTL PASS — ltr 46<110 · rtl 352>288
+[tck-win] TCK-FONT PASS — serif+mono presentes
+[tck-win] TCK-I18N PASS — locale+num renderizados
+[tck-win] TCK-IME FAIL — value=""
+[tck-win] TCK-SCROLL PASS — max fila 5→8
+[tck-win] TCK-MEM PASS — WorkingSet 86800→89668KB delta<150MB
+[tck-win] TCK-GEOM PASS — w 406→560
+[tck-win] TCK-LIFECYCLE PASS — re-init tras kill (pid=7408)
+[tck-win] TCK-STATE FAIL — botón detalle no encontrado
+[tck-win] TCK-EV-LONGPRESS FAIL — lp:none · press:0 (el long-press no es press)
+[tck-win] TCK-EV-PRESS-AFTER-LP FAIL — press:0 (un tap normal vuelve a ser press)
+[tck-win] TCK-EV-PAN FAIL — pan:none
+[tck-win] TCK-EV-PAN INFO — input inyectado no produce ManipulationDelta (ADR-0220) — pendiente hardware real
+[tck-win] TCK-EV-SUBMIT FAIL — submit:undefined
+[tck-win] TCK-EV-SHORTCUT PASS — sc:ctrl+k n=1
+[tck-win] TCK-EV-KEY FAIL — key:none

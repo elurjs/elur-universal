@@ -93,6 +93,10 @@ struct WinNode {
   // vive en el control más profundo — los deltas no burbujean):
   // panMoved = slop 8px cruzado (paridad GtkGestureDrag).
   bool panMoved = false;
+  // Path de ratón: WinUI 3 desktop solo alimenta manipulaciones de
+  // touch/pen — el drag de ratón se mide por PointerMoved (GTK idem).
+  bool panMouseDown = false;
+  float panSX = 0, panSY = 0;
   // pinch: solo gesto de 2+ contactos — el delta dispara con
   // cualquier manipulación, la cuenta de punteros lo distingue.
   int ptrCount = 0;
@@ -126,6 +130,7 @@ public:
   bool trace = false;
   void emitEvent(WinNode &n, const char *event, const char *origin,
                  const std::string &dataJson, const EventBind &bind);
+  void emitKeyFor(int id, winrt::Windows::System::VirtualKey k);
 
 private:
   muxc::Canvas root_{nullptr};

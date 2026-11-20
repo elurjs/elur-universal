@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <winrt/Microsoft.UI.Dispatching.h>
 #include <winrt/Microsoft.UI.Input.h>
 #include <winrt/Microsoft.UI.Text.h>
@@ -44,6 +45,7 @@ namespace mui = winrt::Microsoft::UI::Input;
 namespace muxd = winrt::Microsoft::UI::Xaml::Documents;
 namespace muxm = winrt::Microsoft::UI::Xaml::Media;
 namespace muxi = winrt::Microsoft::UI::Xaml::Input;
+namespace mud = winrt::Microsoft::UI::Dispatching;
 using winrt::Microsoft::UI::Xaml::Thickness;
 using winrt::Windows::Foundation::Size;
 
@@ -64,6 +66,23 @@ wu::Color parseColor(const std::string &s, bool &ok) {
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     return -1;
   };
+  auto dup = [](int h) { return h * 16 + h; };
+  if (s.size() == 4 && s[0] == '#') {
+    // #rgb shorthand — Color.parseColor (android) y gdk_rgba_parse
+    // (GTK) lo aceptan; el wire lo emite verbatim.
+    int r = hex(s[1]), g = hex(s[2]), b = hex(s[3]);
+    if (r < 0 || g < 0 || b < 0) return {};
+    ok = true;
+    return wu::Color{255, (uint8_t)dup(r), (uint8_t)dup(g),
+                     (uint8_t)dup(b)};
+  }
+  if (s.size() == 5 && s[0] == '#') {
+    int a = hex(s[1]), r = hex(s[2]), g = hex(s[3]), b = hex(s[4]);
+    if (a < 0 || r < 0 || g < 0 || b < 0) return {};
+    ok = true;
+    return wu::Color{(uint8_t)dup(a), (uint8_t)dup(r), (uint8_t)dup(g),
+                     (uint8_t)dup(b)};
+  }
   if (s.size() == 7 && s[0] == '#') {
     wu::Color c{255, 0, 0, 0};
     int v[3];
@@ -749,6 +768,43 @@ void WinApplicator::updateProp(WinNode &n, const std::string &key,
     std::string src = jsStr(ctx, val);
     try {
       muxm::Imaging::BitmapImage bi;
+      namespace wss = winrt::Windows::Storage::Streams;
+      // Image no repinta cuando un stream asignado antes de decodificar
+      // completa tarde — con streams la Source se asigna tras el decode
+      // (Completed retiene ras+bi; el lookup cubre nodos borrados).
+      int nid = n.id;
+      auto dq = n.image.DispatcherQueue();
+      auto assignDecoded =
+          [this, nid, bi, dq](wss::InMemoryRandomAccessStream const &ras) {
+            bi.SetSourceAsync(ras).Completed(
+                [this, nid, bi, ras, dq](auto const &,
+                                         wf::AsyncStatus st) {
+                  // Completed puede correr en threadpool (decode
+                  // asíncrono); Source solo se asigna en UI thread.
+                  dq.TryEnqueue(mud::DispatcherQueuePriority::Normal,
+                                mud::DispatcherQueueHandler(
+                                    [this, nid, bi, st]() {
+                                      auto i = nodes_.find(nid);
+                                      if (i == nodes_.end() ||
+                                          !i->second.image)
+                                        return;
+                                      if (st ==
+                                          wf::AsyncStatus::Completed) {
+                                        i->second.image.Source(bi);
+                                        return;
+                                      }
+                                      auto eb = i->second.events.find(
+                                          "error");
+                                      if (eb != i->second.events.end())
+                                        emitEvent(
+                                            i->second, "error",
+                                            "program",
+                                            "{\"message\":\"image load "
+                                            "failed\"}",
+                                            eb->second);
+                                    }));
+                });
+          };
       // BitmapImage.UriSource no acepta data: URIs (WinUI) — el payload
       // va por stream en memoria, igual que el decode de GTK (ADR-0071).
       if (src.rfind("data:", 0) == 0) {
@@ -756,21 +812,43 @@ void WinApplicator::updateProp(WinNode &n, const std::string &key,
         std::string b64 =
             comma == std::string::npos ? "" : src.substr(comma + 1);
         namespace wsc = winrt::Windows::Security::Cryptography;
-        namespace wss = winrt::Windows::Storage::Streams;
         wss::InMemoryRandomAccessStream ras;
         ras.WriteAsync(
                wsc::CryptographicBuffer::DecodeFromBase64String(hs(b64)))
             .get();
         ras.Seek(0);
-        // Sin .get(): la decodificación necesita el dispatcher del UI
-        // thread y bloquear aquí congela la app. ImageOpened/ImageFailed
-        // reportan el resultado; el Completed mantiene ras vivo.
-        auto op = bi.SetSourceAsync(ras);
-        op.Completed([ras](auto const &, auto const &) {});
+        assignDecoded(ras);
+      } else if (src.find(":/") == std::string::npos &&
+                 src.find(":\\") == std::string::npos) {
+        // Sin esquema URI (asset empaquetado o ruta de disco): path
+        // relativo al cwd, como gdk_texture_new_from_filename en GTK.
+        // UriSource no soporta file:// en apps unpackaged — va por
+        // stream, igual que el path data:.
+        char abs[MAX_PATH];
+        DWORD len = GetFullPathNameA(src.c_str(), MAX_PATH, abs, nullptr);
+        if (len == 0 || len >= MAX_PATH)
+          throw winrt::hresult_error(E_INVALIDARG);
+        std::ifstream f(abs, std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(f)),
+                          std::istreambuf_iterator<char>());
+        if (bytes.empty())
+          throw winrt::hresult_error(HRESULT_FROM_WIN32(
+              ERROR_FILE_NOT_FOUND));
+        namespace wsc = winrt::Windows::Security::Cryptography;
+        wss::InMemoryRandomAccessStream ras;
+        ras.WriteAsync(
+               wsc::CryptographicBuffer::CreateFromByteArray(
+                   winrt::array_view<const uint8_t>(
+                       reinterpret_cast<const uint8_t *>(
+                           bytes.data()),
+                       (uint32_t)bytes.size())))
+            .get();
+        ras.Seek(0);
+        assignDecoded(ras);
       } else {
         bi.UriSource(wf::Uri(hs(src)));
+        n.image.Source(bi);
       }
-      n.image.Source(bi);
     } catch (...) {
       emitEvent(n, "error", "program",
                 "{\"message\":\"image load failed\"}",
@@ -867,9 +945,14 @@ void WinApplicator::updateProp(WinNode &n, const std::string &key,
     return;
   }
   if (key == "label") {
+    auto nm = hs(jsStr(ctx, val));
     if (n.el)
-      mux::Automation::AutomationProperties::SetName(n.el,
-                                                   hs(jsStr(ctx, val)));
+      mux::Automation::AutomationProperties::SetName(n.el, nm);
+    // El widget real es el control interno (Edit/Button…): el lector
+    // de pantalla anuncia su Name, no el del wrapper Custom — igual
+    // que gtk_accessible nombre al entry en GTK.
+    if (auto ic = innerCtl(n))
+      mux::Automation::AutomationProperties::SetName(ic, nm);
     return;
   }
   if (key == "hint") {
@@ -1418,6 +1501,12 @@ void WinApplicator::attachEvent(int id, const std::string &event,
                           i->second.events["press"]);
             });
     } else if (n.el) {
+      // IsTapEnabled default false en UIElement — sin el flag el Tapped
+      // nunca se genera en la ruta de hit (el hit cae en el Border del
+      // chrome, no en el host ContentControl).
+      if (n.border)
+        n.border.IsTapEnabled(true);
+      n.el.IsTapEnabled(true);
       n.el.Tapped(
           [this, id, consumeGesture](auto const &,
                                      muxi::TappedRoutedEventArgs const &) {
@@ -1488,7 +1577,7 @@ void WinApplicator::attachEvent(int id, const std::string &event,
       auto eb = i->second.events.find("submit");
       if (eb != i->second.events.end())
         emitEvent(i->second, "submit", "user",
-                  std::string("{\"value\":") +
+                  std::string("{\"text\":") +
                       modules::jsonQuote(
                           winrt::to_string(i->second.input.Text())) +
                       "}",
@@ -1540,33 +1629,34 @@ void WinApplicator::attachEvent(int id, const std::string &event,
     return;
   }
   if (event == "key" && n.el) {
+    // Paridad GTK/web (tabindex): el nodo se vuelve enfocable y el
+    // PointerPressed le da el foco — sin él el KeyDown nunca llega.
+    if (auto ctl = n.el.try_as<muxc::Control>())
+      ctl.IsTabStop(true);
+    auto grabKeyFocus = [this](mux::UIElement el) {
+      // La asignación de foco por puntero del sistema termina tras el
+      // release y pisa cualquier Focus previo — el diferido en el
+      // release gana la carrera.
+      if (auto dq = mud::DispatcherQueue::GetForCurrentThread())
+        dq.TryEnqueue(
+            mud::DispatcherQueuePriority::Low,
+            mud::DispatcherQueueHandler([el]() {
+              if (auto ctl = el.try_as<muxc::Control>())
+                ctl.Focus(mux::FocusState::Programmatic);
+            }));
+    };
+    muxi::PointerEventHandler onP(
+        [this, id, grabKeyFocus](
+            auto const &, muxi::PointerRoutedEventArgs const &) {
+          auto i = nodes_.find(id);
+          if (i != nodes_.end())
+            grabKeyFocus(i->second.el);
+        });
+    n.el.AddHandler(mux::UIElement::PointerReleasedEvent(),
+                    winrt::box_value(onP), true);
     n.el.KeyDown(
         [this, id](auto const &, muxi::KeyRoutedEventArgs const &e) {
-          auto i = nodes_.find(id);
-          if (i == nodes_.end())
-            return;
-          auto eb = i->second.events.find("key");
-          if (eb == i->second.events.end())
-            return;
-          std::string name = domKeyName(e.Key());
-          if (name.empty())
-            return;
-          namespace vk = winrt::Windows::System;
-          std::string d = "{\"key\":\"" + name + "\"";
-          if (modDown(vk::VirtualKey::Control, vk::VirtualKey::LeftControl,
-                      vk::VirtualKey::RightControl))
-            d += ",\"ctrl\":true";
-          if (modDown(vk::VirtualKey::Menu, vk::VirtualKey::LeftMenu,
-                      vk::VirtualKey::RightMenu))
-            d += ",\"alt\":true";
-          if (modDown(vk::VirtualKey::Shift, vk::VirtualKey::LeftShift,
-                      vk::VirtualKey::RightShift))
-            d += ",\"shift\":true";
-          if (modDown(vk::VirtualKey::LeftWindows,
-                      vk::VirtualKey::RightWindows,
-                      vk::VirtualKey::LeftWindows))
-            d += ",\"meta\":true";
-          emitEvent(i->second, "key", "user", d + "}", eb->second);
+          emitKeyFor(id, e.Key());
         });
     return;
   }
@@ -1670,7 +1760,11 @@ void WinApplicator::attachEvent(int id, const std::string &event,
     };
     // ADR-0179: umbral del SO — Holding cubre touch/pen; el ratón no
     // genera Holding en WinUI3, así que lleva un timer propio
-    // (500 ms / cancela a 8 px — el estándar web del ADR).
+    // (500 ms / cancela a 8 px — el estándar web del ADR). La ruta de
+    // hit pasa por el Border: los flags van en los dos niveles.
+    if (n.border)
+      n.border.IsHoldingEnabled(true);
+    n.el.IsHoldingEnabled(true);
     n.el.Holding(
         [this, id, fireLp](auto const &,
                            muxi::HoldingRoutedEventArgs const &e) {
@@ -1858,6 +1952,90 @@ void WinApplicator::attachEvent(int id, const std::string &event,
           emitPan("end", (float)pos.X, (float)pos.Y, (float)cum.X,
                   (float)cum.Y);
         });
+    // Ratón: la manipulación de WinUI 3 desktop solo se alimenta de
+    // touch/pen — el drag de ratón se mide por PointerMoved con botón
+    // (mismo camino que GtkGestureDrag). panMoved queda tras el end:
+    // consumeGesture lo usa para negar el press del release.
+    ge.AddHandler(
+        mux::UIElement::PointerPressedEvent(),
+        winrt::box_value(muxi::PointerEventHandler(
+            [this, id, ge](auto const &,
+                           muxi::PointerRoutedEventArgs const &e) {
+              if (e.Pointer().PointerDeviceType() !=
+                  mui::PointerDeviceType::Mouse)
+                return;
+              auto i = nodes_.find(id);
+              if (i == nodes_.end())
+                return;
+              WinNode &nn = i->second;
+              nn.panMouseDown = true;
+              nn.panMoved = false;
+              auto pt = e.GetCurrentPoint(ge).Position();
+              nn.panSX = (float)pt.X;
+              nn.panSY = (float)pt.Y;
+              ge.CapturePointer(e.Pointer());
+            })),
+        true);
+    ge.AddHandler(
+        mux::UIElement::PointerMovedEvent(),
+        winrt::box_value(muxi::PointerEventHandler(
+            [this, id, ge, emitPan](
+                auto const &, muxi::PointerRoutedEventArgs const &e) {
+              auto i = nodes_.find(id);
+              if (i == nodes_.end())
+                return;
+              WinNode &nn = i->second;
+              if (!nn.panMouseDown)
+                return;
+              auto cp = e.GetCurrentPoint(ge);
+              if (!cp.Properties().IsLeftButtonPressed()) {
+                nn.panMouseDown = false;
+                return;
+              }
+              auto pt = cp.Position();
+              float ox = (float)pt.X - nn.panSX;
+              float oy = (float)pt.Y - nn.panSY;
+              if (!nn.panMoved) {
+                if (std::hypot(ox, oy) <= 8.f)
+                  return;
+                nn.panMoved = true;
+                if (nn.lpTimer)
+                  nn.lpTimer.Stop();
+                emitPan("start", (float)pt.X, (float)pt.Y, ox, oy);
+              } else {
+                emitPan("move", (float)pt.X, (float)pt.Y, ox, oy);
+              }
+            })),
+        true);
+    auto endMousePan = [this, id, ge, emitPan](
+                           muxi::PointerRoutedEventArgs const &e) {
+      auto i = nodes_.find(id);
+      if (i == nodes_.end() || !i->second.panMouseDown)
+        return;
+      WinNode &nn = i->second;
+      nn.panMouseDown = false;
+      if (!nn.panMoved)
+        return;
+      auto pt = e.GetCurrentPoint(ge).Position();
+      emitPan("end", (float)pt.X, (float)pt.Y,
+              (float)pt.X - nn.panSX, (float)pt.Y - nn.panSY);
+    };
+    ge.AddHandler(mux::UIElement::PointerReleasedEvent(),
+                  winrt::box_value(muxi::PointerEventHandler(
+                      [endMousePan](
+                          auto const &,
+                          muxi::PointerRoutedEventArgs const &e) {
+                        endMousePan(e);
+                      })),
+                  true);
+    ge.AddHandler(mux::UIElement::PointerCaptureLostEvent(),
+                  winrt::box_value(muxi::PointerEventHandler(
+                      [endMousePan](
+                          auto const &,
+                          muxi::PointerRoutedEventArgs const &e) {
+                        endMousePan(e);
+                      })),
+                  true);
     return;
   }
   if (event == "pinch" && n.el) {
@@ -2139,6 +2317,34 @@ void WinApplicator::applySticky(int id) {
       0.f, shift, 0.f));
 }
 
+void WinApplicator::emitKeyFor(int id,
+                               winrt::Windows::System::VirtualKey k) {
+  auto i = nodes_.find(id);
+  if (i == nodes_.end())
+    return;
+  auto eb = i->second.events.find("key");
+  if (eb == i->second.events.end())
+    return;
+  std::string name = domKeyName(k);
+  if (name.empty())
+    return;
+  namespace vk = winrt::Windows::System;
+  std::string d = "{\"key\":\"" + name + "\"";
+  if (modDown(vk::VirtualKey::Control, vk::VirtualKey::LeftControl,
+              vk::VirtualKey::RightControl))
+    d += ",\"ctrl\":true";
+  if (modDown(vk::VirtualKey::Menu, vk::VirtualKey::LeftMenu,
+              vk::VirtualKey::RightMenu))
+    d += ",\"alt\":true";
+  if (modDown(vk::VirtualKey::Shift, vk::VirtualKey::LeftShift,
+              vk::VirtualKey::RightShift))
+    d += ",\"shift\":true";
+  if (modDown(vk::VirtualKey::LeftWindows, vk::VirtualKey::RightWindows,
+              vk::VirtualKey::LeftWindows))
+    d += ",\"meta\":true";
+  emitEvent(i->second, "key", "user", d + "}", eb->second);
+}
+
 void WinApplicator::emitEvent(WinNode &n, const char *event,
                               const char *origin,
                               const std::string &dataJson,
@@ -2183,6 +2389,18 @@ void WinApplicator::relayout() {
         fe.Width(w);
       if (h >= 0)
         fe.Height(h);
+    }
+    // Contenedor vacío: el peer UIA deriva su BoundingRectangle del
+    // sub-árbol visual — un Canvas sin tamaño explícito colapsa a 0
+    // y el nodo queda IsOffscreen (inaccesible para el harness). El
+    // scroll tiene su propia regla abajo (extent = bbox de hijos).
+    if (nd.inner && !nd.scroll && w > 0 && h > 0) {
+      nd.inner.Width(w);
+      nd.inner.Height(h);
+    }
+    if (nd.border && w > 0 && h > 0) {
+      nd.border.Width(w);
+      nd.border.Height(h);
     }
     // El inner canvas del scroll necesita su propio tamaño de
     // contenido: ScrollViewer desplaza, el canvas recibe los rects
@@ -2617,8 +2835,20 @@ void WinApplicator::navTransition(const std::string &op, JSContext *ctx,
       muxc::Canvas::SetLeft(outgoing, detX_);
       muxc::Canvas::SetTop(outgoing, detY_);
       if (auto fe = outgoing.try_as<mux::FrameworkElement>()) {
-        fe.Width(detW_);
-        fe.Height(detH_);
+        // Restore: el remove puede preceder al primer relayout —
+        // layW/layH quedan a -1 y Width(-1) lanza E_INVALIDARG.
+        if (detW_ > 0)
+          fe.Width(detW_);
+        if (detH_ > 0)
+          fe.Height(detH_);
+      }
+      // Re-insertar un elemento ya en la colección lanza 0x800f1000;
+      // FE.Parent puede ser null aunque siga en Children (árbol lógico
+      // ≠ visual), así que se quita por IndexOf directo.
+      {
+        uint32_t oi = 0;
+        if (kids.IndexOf(outgoing, oi))
+          kids.RemoveAt(oi);
       }
       kids.InsertAt(kids.Size() - 1, outgoing);
       outFromX = detX_;
@@ -2632,8 +2862,15 @@ void WinApplicator::navTransition(const std::string &op, JSContext *ctx,
       muxc::Canvas::SetLeft(outgoing, detX_);
       muxc::Canvas::SetTop(outgoing, detY_);
       if (auto fe = outgoing.try_as<mux::FrameworkElement>()) {
-        fe.Width(detW_);
-        fe.Height(detH_);
+        if (detW_ > 0)
+          fe.Width(detW_);
+        if (detH_ > 0)
+          fe.Height(detH_);
+      }
+      {
+        uint32_t oi = 0;
+        if (kids.IndexOf(outgoing, oi))
+          kids.RemoveAt(oi);
       }
       kids.Append(outgoing);
       outFromX = detX_;
@@ -2797,6 +3034,44 @@ void WinApplicator::navTransition(const std::string &op, JSContext *ctx,
 void WinApplicator::init(const muxc::Canvas &root, const HostOptions &opts,
                          HostCallbacks cb) {
   root_ = root;
+  root.AddHandler(mux::UIElement::KeyDownEvent(),
+                  winrt::box_value(muxi::KeyEventHandler(
+                      [this](auto const &,
+                         muxi::KeyRoutedEventArgs const &e) {
+                        // XAML islands: el foco de entrada queda en la
+                        // raíz aunque el foco lógico esté en el nodo —
+                        // la tecla burbujea desde root_. Si el foco
+                        // lógico está en un nodo con `key`, emitimos
+                        // por él (misma semántica que GTK/web).
+                        if (auto xr = root_.XamlRoot()) {
+                          auto fe = muxi::FocusManager::
+                              GetFocusedElement(xr)
+                                  .try_as<mux::UIElement>();
+                          // Si el origen es fe o un descendiente, el
+                          // bubble ya pasó por su KeyDown → no duplicar.
+                          auto os = e.OriginalSource()
+                                        .try_as<mux::UIElement>();
+                          bool covered = false;
+                          for (auto anc = os; anc;) {
+                            if (anc == fe) {
+                              covered = true;
+                              break;
+                            }
+                            anc = muxm::VisualTreeHelper::GetParent(anc)
+                                      .try_as<mux::UIElement>();
+                          }
+                          if (fe && !covered) {
+                            for (auto &kv : nodes_) {
+                              if (kv.second.el == fe &&
+                                  kv.second.events.count("key")) {
+                                emitKeyFor(kv.first, e.Key());
+                                break;
+                              }
+                            }
+                          }
+                        }
+                      })),
+                  true);
   cb_ = std::move(cb);
   vpW_ = opts.width;
   vpH_ = opts.height;
