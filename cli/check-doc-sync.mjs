@@ -15,7 +15,7 @@
 // Fichas por contrato (etiqueta/decisión) viven en CONTRACT_META abajo —
 // un contrato nuevo sin ficha rompe el gate y fuerza documentarlo.
 //
-// Uso: bun cli/check-doc-sync.mjs [--check|--write] [--doc-dir <../v5-src>]
+// Uso: bun cli/check-doc-sync.mjs [--check|--write] [--doc-dir <../v6-src>]
 
 import { readdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
@@ -25,7 +25,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 const WRITE = args.includes("--write");
 const docDir = resolve(root, args.includes("--doc-dir")
-    ? args[args.indexOf("--doc-dir") + 1] : "../v5-src");
+    ? args[args.indexOf("--doc-dir") + 1] : "../v6-src");
 const data = JSON.parse(
     readFileSync(join(root, "docs/doc-data.json"), "utf8"));
 

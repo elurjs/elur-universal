@@ -87,7 +87,7 @@ dependencias (2026-10-12) verificó que ninguna fuerza la elección:
   promesa de patentes solo es visible para un tercero cuando el
   repositorio sea público.
 - **Repositorio público** — sin publicar nada de esto, la licencia
-  existe pero no la ve nadie. (La fuente del documento `v5-src/` es
+  existe pero no la ve nadie. (La fuente del documento `v6-src/` es
   interna por decisión; lo que se publica es el PDF.)
 - **npm/Maven con provenance y firma** (sigue en PENDIENTES §12).
 - **Avisos OSS en el APK**: las dependencias Android tienen licencias

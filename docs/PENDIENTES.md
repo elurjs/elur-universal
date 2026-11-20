@@ -284,7 +284,7 @@ reporte nuevo:
   degradación a views con warn). Verificado on-device: output
   píxel-equivalente al backend views. **Abierto**: renderer del árbol
   completo (hit testing, foco, IME, a11y, texto shaping, GPU) — gate de
-  ~10 condiciones (§19.3 v5.16) sin el cual `custom` no puede ser
+  ~10 condiciones (§19.3 v6.0) sin el cual `custom` no puede ser
   default. **Análisis completo de integración**:
   `docs/propuestas/skia-renderer-arbol.md` (arquitectura
   `native/skia-tree` C++ compartido sobre el mismo DL ABI, subsistemas
@@ -958,7 +958,7 @@ sigue abierto:
   evolución por postura del cliente. Estado del análisis (qué ya está
   preparado en el diseño y el espacio de opciones, visión
   agente-compilador ajustada): `SDUI.md` en la raíz del workspace —
-  interno, fuera del repo como `v5-src/`. **Núcleo implementado
+  interno, fuera del repo como `v6-src/`. **Núcleo implementado
   (ADR-0182, 2026-10-14)**:
   envelope `SDUI_VERSION` 1, expression-AST total, `when`/`switch` →
   display por computed, intents `module`/`set`/`emit`/`nav`, lowering
@@ -1200,7 +1200,7 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   JS (nativa, sin sesión). Verificado en Xiaomi: `am start -a VIEW -d
   "mareas://app/_licenses"` → pantalla con el texto completo.
 - [ ] **Repositorio público** (hoy privado). La fuente del documento
-  maestro (`v5-src/`) es interna y vive fuera del repo por decisión —
+  maestro (`v6-src/`) es interna y vive fuera del repo por decisión —
   el gate `check:doc-sync` corre local y en CI sobre `docs/*.md`;
   el build reproducible es `bun run build:spec` (ADR-0178).
 - [ ] **Gobernanza**: proceso de RFC para cambios de contrato, política

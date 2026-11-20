@@ -68,9 +68,9 @@ cerrados antes de que el guard deje de vigilar el resto del documento
 
 ### Build reproducible sobre fuente interna
 
-La fuente del documento (`v5-src/`, part1..5 + `md2docx.py`) es interna
+La fuente del documento (`v6-src/`, part1..5 + `md2docx.py`) es interna
 y vive fuera del repositorio por decisión — el gate corre igual sobre
-ella vía `--doc-dir ../v5-src` (default) y `check:doc-sync` sigue
+ella vía `--doc-dir ../v6-src` (default) y `check:doc-sync` sigue
 gateando `docs/*.md` en CI. `md2docx.py` lee la versión del H1 del
 documento en vez de tenerla duplicada, y `bun run build:spec` es el
 build reproducible (fuente → md → docx → pdf con el gate como

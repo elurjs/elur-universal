@@ -7,7 +7,7 @@
 // --run-tests / --run-parity o queda como último valor medido.
 //
 // Consumidor: cli/check-doc-sync.mjs (--write inyecta los bloques
-// `<!-- docgen:* -->` de ../v5-src/*.md (fuente interna) y docs/*.md; --check verifica que
+// `<!-- docgen:* -->` de ../v6-src/*.md (fuente interna) y docs/*.md; --check verifica que
 // no hay drift). Números en prosa fuera de bloque docgen los vigila el
 // check por regex sobre las constantes de contrato.
 //

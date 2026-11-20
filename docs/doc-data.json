@@ -1,5 +1,5 @@
 {
-  "generated": "2026-11-17",
+  "generated": "2026-11-20",
   "note": "generado por cli/gen-doc-data.mjs — fuente de los bloques docgen del documento maestro (check-doc-sync.mjs). No editar a mano.",
   "versions": {
     "IR_VERSION": 10,
@@ -32,7 +32,7 @@
     "propsCapability": 64,
     "eventsCapability": 22,
     "universalEvents": 21,
-    "unitFiles": 136,
+    "unitFiles": 137,
     "unitTests": 1286,
     "parityLanes": 57,
     "stressLanes": 1,
@@ -41,8 +41,8 @@
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 220,
-      "count": 208
+      "max": 221,
+      "count": 209
     }
   },
   "hostAbi": {
@@ -424,23 +424,15 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "approx",
-        "note": "windows: cableado (TextBox.PlaceholderText), sin medición on-device",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "windows: verificado en vivo 2026-11-19 — 'escribe aqui' visible como nombre del Edit en UIA (Win11 empaquetado)"
       },
       "value": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "approx",
-        "note": "windows: cableado en text-input (TextBox.Text), sin medición",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "windows: verificado en vivo 2026-11-19 — TextBox acepta typing real (SendKeys), ValuePattern lee el valor y `input` lo entrega al JS ('value: abc' en Win10, 'value: win11' en Win11); slider verificado antes (flechas mueven el valor)"
       },
       "checked": {
         "web": "exact",
@@ -453,8 +445,8 @@
         "web": "approx",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "web: propiedad DOM genérica (input range); windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "web: propiedad DOM genérica (input range); windows: Slider.Minimum cableado; slider interactivo verificado en retail 26H2",
         "divergence": {
           "class": "aproximacion",
           "adr": "doc:v4.1 §6.2.2"
@@ -464,8 +456,8 @@
         "web": "approx",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "web: propiedad DOM genérica (input range); windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "web: propiedad DOM genérica (input range); windows: Slider.Maximum cableado; slider interactivo verificado en retail 26H2",
         "divergence": {
           "class": "aproximacion",
           "adr": "doc:v4.1 §6.2.2"
@@ -475,12 +467,8 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "approx",
-        "note": "windows: BitmapImage+UriSource cableado, sin medición; error al fallar Uri",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "windows: BitmapImage — data: URI va por InMemoryRandomAccessStream+SetSourceAsync sin bloquear (UriSource no acepta data:; .get() congela el UI thread); emit load verificado on-device con PNG 1px (Win11 VM, 2026-11-19, uiprops)"
       },
       "url": {
         "web": "no",
@@ -519,8 +507,8 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "linux: input purpose GTK + visibility=false en password (ADR-0179); windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "linux: input purpose GTK + visibility=false en password (ADR-0179); windows: TextBox.InputScope cableado — efecto de layout IME sin medición on-device",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0220"
@@ -530,10 +518,10 @@
         "web": "exact",
         "android": "exact",
         "linux": "approx",
-        "windows": "no",
-        "note": "linux: GTK4 no tiene framework de autofill — el token se acepta sin efecto; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "linux: GTK4 no tiene framework de autofill — el token se acepta sin efecto; windows: sin autofill de sistema — el token mapea a InputScope (hint más cercano en desktop, ADR-0021)",
         "divergence": {
-          "class": "normativa",
+          "class": "aproximacion",
           "adr": "ADR-0178"
         }
       },
@@ -541,30 +529,26 @@
         "web": "exact",
         "android": "exact",
         "linux": "approx",
-        "windows": "no",
-        "note": "linux: sin teclado virtual con tecla de acción — Enter dispara `submit` (ADR-0179); windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "linux: sin teclado virtual con tecla de acción — Enter dispara `submit` (ADR-0179); windows: igual — Enter físico en TextBox dispara submit (KeyDown cableado); sin IME-action que mapear",
         "divergence": {
-          "class": "normativa",
+          "class": "aproximacion",
           "adr": "ADR-0178"
         }
       },
       "maxlength": {
         "web": "exact",
         "android": "exact",
-        "linux": "approx",
-        "windows": "no",
-        "note": "linux: gtk_entry_set_max_length cuenta code points; web/android unidades UTF-16 — difieren fuera del BMP; windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0179"
-        }
+        "linux": "exact",
+        "windows": "exact",
+        "note": "linux: enforce en insert-text (entry) y buffer insert-text (multiline) en unidades UTF-16 — verificado AT-SPI: insert de 50 → 'y'×40 en JS (GTK4 X11, 2026-11-19); windows: 'abcdef' trunca a 'abcd' con maxlength=4, leído por ValuePattern (Win10, 2026-11-19)"
       },
       "selection": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "windows: TextBox.SelectionStart/Length cableado — posición de caret/rango sin medición on-device",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0220"
@@ -574,8 +558,8 @@
         "web": "exact",
         "android": "exact",
         "linux": "approx",
-        "windows": "no",
-        "note": "linux: en `text` el accessible-name de GtkLabel es su propio texto (GTK4 no deja sobrescribirlo); resto de tipos exact; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "exact",
+        "note": "linux: en `text` el accessible-name de GtkLabel es su propio texto (GTK4 no deja sobrescribirlo); resto de tipos exact; windows: SetName verificado en UIA Win10 22H2 (un `text` con label se promueve a Group con el nombre); en 26H2 el subárbol UIA no se expone (#7321)",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0176"
@@ -585,30 +569,22 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "windows: verificado en UIA Win10 22H2 (2026-11-19) — Raw en el ElurHost + poda del subárbol vía GetChildrenCore del peer propio (los descendientes conservan su propia vista — el Raw solo no bastaba)"
       },
       "role": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "windows: SetLocalizedControlType verificado en UIA Win10 22H2 (lct='rolpersonalizado' en slider)"
       },
       "live": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "windows: AutomationProperties.SetLiveSetting cableado; la propiedad no existe en UIA gestionado de Win10 — efecto no medible con ese toolchain",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0220"
@@ -618,52 +594,36 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "windows: SelectionItemPattern del peer propio (ElurPeer) — IsSelected=True leído en UIA Win10 22H2, 2026-11-19; Select()/RemoveFromSelection() invocan el evento `action` (paridad GTK)"
       },
       "disabled": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "windows: IsEnabled=false leído del árbol UIA real (en=False en 'boton deshabilitado', Win10 22H2, 2026-11-19)"
       },
       "hint": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "windows: SetHelpText verificado en UIA Win10 22H2 (help= en slider/button/text)"
       },
       "focused": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "windows: Focus(Programmatic) inmediato + fallback DispatcherQueue(Low) — el op puede llegar antes del insert/Loaded y Focus() retorna false ahí; foco programático + foco físico por click verificados UIA (Win11 VM, 2026-11-19, uiprops)"
       },
       "focusable": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "windows: IsTabStop cableado (solo Control — un `text` no lo es, el flag no aplica ahí); estado en controles sin medición directa",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0220"
@@ -673,19 +633,15 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "windows: ExpandCollapsePattern del peer propio — estado Collapsed leído en UIA y Expand() invocado → evento `action`{action:'expand'} al JS (emit action en el run-log, Win10 22H2, 2026-11-19)"
       },
       "invalid": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "windows: AutomationProperties.SetIsDataValidForForm cableado; la propiedad no existe en UIA gestionado de Win10 — efecto no medible con ese toolchain",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0220"
@@ -695,8 +651,8 @@
         "web": "exact",
         "android": "approx",
         "linux": "exact",
-        "windows": "no",
-        "note": "android: sin flag nativo → stateDescription localizada; web: aria-required + attr required; linux: GTK_ACCESSIBLE_PROPERTY_REQUIRED; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "exact",
+        "note": "android: sin flag nativo → stateDescription localizada; web: aria-required + attr required; linux: GTK_ACCESSIBLE_PROPERTY_REQUIRED; windows: SetIsRequiredForForm verificado en UIA Win10 22H2 (req=True en slider)",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0152"
@@ -706,8 +662,8 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "windows: materializa en Slider.Minimum — RangeValuePattern lo reporta (min=0 leído en UIA, Win10 2026-11-19); UIA sin attached-prop de rango para nodos no-slider (gap)",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0220"
@@ -717,8 +673,8 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "windows: materializa en Slider.Maximum — RangeValuePattern lo reporta (max=10 leído en UIA, Win10 2026-11-19); gap igual que valueMin en no-slider",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0220"
@@ -728,8 +684,8 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "windows: materializa en Slider.Value — RangeValuePattern lo reporta (cur=4 leído en UIA, Win10 2026-11-19); gap igual que valueMin en no-slider",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0220"
@@ -739,8 +695,8 @@
         "web": "exact",
         "android": "approx",
         "linux": "exact",
-        "windows": "no",
-        "note": "android: stateDescription (sin campo de value-text nativo); linux: GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "exact",
+        "note": "android: stateDescription (sin campo de value-text nativo); linux: GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT; windows: IValueProvider del peer propio — Value='cuarenta y dos por ciento' leído en UIA Win10 22H2, 2026-11-19",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0152"
@@ -751,7 +707,7 @@
         "android": "exact",
         "linux": "approx",
         "windows": "no",
-        "note": "web: sin API DOM de acciones SR — CustomEvent programático sí despacha; linux: GAction por instancia vía muxer del widget — AT ve el id, sin canal para la etiqueta (ADR-0190); windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "note": "web: sin API DOM de acciones SR — CustomEvent programático sí despacha; linux: GAction por instancia vía muxer del widget — AT ve el id, sin canal para la etiqueta (ADR-0190); windows: UIA no tiene patrón de acciones con nombre — las derivadas de `expanded` sí entran por ExpandCollapsePattern → `action` (medido); el resto sin canal (warnOnce)",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0190"
@@ -761,19 +717,15 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "approx",
-        "note": "windows: yoga dir + FlowDirection en el wire-up, sin medición visual",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "windows: Yoga direction + FlowDirection solo en hojas (en contenedores con hijos posicionados por Yoga, FlowDirection=RTL doble-voltea Canvas.Left — verificado UIA: row rtl ordena hijos primero.x>segundo.x, Win11 VM, 2026-11-19, uiprops)"
       },
       "href": {
         "web": "exact",
         "android": "approx",
         "linux": "approx",
-        "windows": "no",
-        "note": "ADR-0133: interna → router.push (sin @press), externa → ElurBridge.openUrl (linux: GtkUriLauncher); web: enlace real con as=\"a\"; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "ADR-0133: interna → router.push (sin @press), externa → ElurBridge.openUrl (linux: GtkUriLauncher, windows: ShellExecuteW — verificado on-device 2026-11-17 vía span href → Edge); web: enlace real con as=\"a\"",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0133"
@@ -783,8 +735,8 @@
         "web": "exact",
         "android": "approx",
         "linux": "approx",
-        "windows": "no",
-        "note": "android/linux: solo h1..h6 → heading de accesibilidad; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "android/linux/windows: solo h1..h6 → heading de accesibilidad (AutomationProperties.HeadingLevel cableado 2026-11-19 — la propiedad no es legible en el UIA gestionado de Win10, wiring sin lectura de vuelta)",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0049"
@@ -795,10 +747,10 @@
         "android": "exact",
         "linux": "no",
         "windows": "no",
-        "note": "linux: la barra de tabs (BottomNavigationView) es cromo móvil sin equivalente desktop — la vía es chrome:\"none\" + barra propia (ADR-0177); windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "note": "desktop (linux+windows): la barra de tabs (BottomNavigationView) es cromo móvil sin equivalente idiomático — la vía normativa es chrome:\"none\" + barra propia de la app (ADR-0177/ADR-0221); el modelo router/shell sí funciona",
         "divergence": {
           "class": "normativa",
-          "adr": "ADR-0177"
+          "adr": "ADR-0221"
         }
       },
       "animate": {
@@ -860,30 +812,22 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "ADR-0147: {start,end,style,href} — web <span>/<a> inline, android SpannableStringBuilder, linux PangoAttrList + hit-test de enlaces (ADR-0167); windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "ADR-0147: {start,end,style,href} — web <span>/<a> inline, android SpannableStringBuilder, linux PangoAttrList + hit-test de enlaces (ADR-0167); windows: TextBlock.Inlines con Run/Span/Hyperlink nativos, verificado on-device 2026-11-17 (estilos + Click → __elur_span_href → openUrl → Edge); backgroundColor sin equivalente en Span"
       },
       "scrollTop": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "ADR-0148: restore/set puntual del offset vertical (lógicas); android list → posición+offset por rowHeight; linux: vadjustment del GtkScrolledWindow; windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "ADR-0148: restore/set puntual del offset vertical (lógicas); android list → posición+offset por rowHeight; linux: vadjustment del GtkScrolledWindow; windows: ScrollViewer.ChangeView → scrollbar nativo v=120 leído por RangeValuePattern tras press (Win11 VM, 2026-11-19, uiprops)"
       },
       "sticky": {
         "web": "exact",
         "android": "exact",
-        "linux": "no",
-        "windows": "no",
-        "note": "ADR-0150: web position:sticky+top; android translationY por tick de scroll en ElurScrollView con clamp al padre (containing block); linux: pendiente; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "linux": "approx",
+        "windows": "approx",
+        "note": "ADR-0150: web position:sticky+top; android translationY por tick de scroll en ElurScrollView con clamp al padre (containing block); linux: re-posición en GtkFixed por value-changed del adjustment ancestro con clamp al padre (mismo modelo), implementado sin medición; windows: translationY por ViewChanged del ScrollViewer ancestro con clamp al padre, cableado sin medición",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0178"
@@ -893,19 +837,15 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "ADR-0179: forma canónica ctrl+alt+shift+meta+tecla (src/ir/shortcut.ts); solo valor estático; windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "ADR-0179: forma canónica ctrl+alt+shift+meta+tecla (src/ir/shortcut.ts); solo valor estático; windows: registro {id,combo} + PreviewKeyDown en root con guarda de edición (mismo modelo GTK) — modificadores por InputKeyboardSource (CoreWindow.GetForCurrentThread es null en WinUI 3 desktop); ctrl+s → emit shortcut verificado con SendKeys (Win11 VM, 2026-11-19, uiprops)"
       },
       "maxLines": {
         "web": "exact",
         "android": "approx",
         "linux": "exact",
-        "windows": "no",
-        "note": "ADR-0201: Linux verificado en host GTK (límite de líneas en medida y pintado); Android pendiente on-device; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "exact",
+        "note": "ADR-0201: Linux verificado en host GTK (límite de líneas en medida y pintado); Android pendiente on-device; windows: TextBlock.MaxLines verificado on-device (truncación a 1 línea)",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0201"
@@ -915,8 +855,8 @@
         "web": "exact",
         "android": "approx",
         "linux": "approx",
-        "windows": "no",
-        "note": "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "exact",
+        "note": "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: TextTrimming.CharacterEllipsis verificado on-device",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0201"
@@ -926,8 +866,8 @@
         "web": "exact",
         "android": "approx",
         "linux": "approx",
-        "windows": "no",
-        "note": "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: TextBlock.IsTextSelectionEnabled cableado, sin medición",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0201"
@@ -936,9 +876,9 @@
       "multiline": {
         "web": "exact",
         "android": "approx",
-        "linux": "no",
-        "windows": "no",
-        "note": "ADR-0201: Android EditText materializa multiline/rows; Linux GtkEntry aún no; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "linux": "approx",
+        "windows": "approx",
+        "note": "ADR-0201: Android EditText materializa multiline/rows; linux: swap GtkEntry→GtkScrolledWindow+GtkTextView con paths duales de texto — verificado AT-SPI: input con newlines reales llega al JS, Enter=salto (GTK4 X11, 2026-11-19; placeholder no existe en GtkTextView — gap declarado); windows: TextBox.AcceptsReturn cableado, sin medición",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0201"
@@ -947,9 +887,9 @@
       "rows": {
         "web": "exact",
         "android": "approx",
-        "linux": "no",
-        "windows": "no",
-        "note": "ADR-0201: Android EditText materializa multiline/rows; Linux GtkEntry aún no; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "linux": "approx",
+        "windows": "approx",
+        "note": "ADR-0201: Android EditText materializa multiline/rows; linux: alto rows×(fontSize×1.35) via size_request del scrolled, implementado sin medición; windows: TextBox.MinHeight cableado, sin medición",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0201"
@@ -959,8 +899,8 @@
         "web": "exact",
         "android": "approx",
         "linux": "approx",
-        "windows": "approx",
-        "note": "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: TextBox.IsReadOnly cableado, sin medición",
+        "windows": "exact",
+        "note": "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: TextBox.IsReadOnly → ValuePattern.IsReadOnly=True + valor 'solo lectura' leído en UIA (Win11 VM, 2026-11-19, uiprops)",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0201"
@@ -981,8 +921,8 @@
         "web": "exact",
         "android": "approx",
         "linux": "approx",
-        "windows": "no",
-        "note": "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: TextBox.IsSpellCheckEnabled cableado, sin medición",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0201"
@@ -992,41 +932,29 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "approx",
-        "note": "ADR-0216: <switch variant='switch|checkbox|radio'> en web (<input>), Android (Switch/CheckBox/RadioButton) y Linux (GtkSwitch/GtkCheckButton); windows: switch|checkbox|radio todos materializan ToggleSwitch — píldora para los tres (ADR-0216 solo switch)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "ADR-0216: <switch variant='switch|checkbox|radio'> en web (<input>), Android (Switch/CheckBox/RadioButton) y Linux (GtkSwitch/GtkCheckButton); windows: ToggleSwitch/CheckBox/RadioButton nativos reales (swapVariant), verificado on-device"
       },
       "horizontal": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "approx",
-        "note": "ADR-0216: eje horizontal en scroll-view/list (web flex/overflow-x, Android ElurListView HORIZONTAL + ElurHorizontalScrollView, Linux GtkScrolledWindow + Yoga row); windows: scroll-view horizontal sin wiring (sb deshabilitada); list horizontal compone por contenedor",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "ADR-0216: eje horizontal en scroll-view/list (web flex/overflow-x, Android ElurListView HORIZONTAL + ElurHorizontalScrollView, Linux GtkScrolledWindow + Yoga row); windows: list horizontal con páginas verificado on-device (grid columns=3); scroll-view horizontal compone por ScrollViewer"
       },
       "scrollLeft": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "ADR-0216: posición horizontal lógica en scroll-view/list (espejo de scrollTop); windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "ADR-0216: posición horizontal lógica en scroll-view/list (espejo de scrollTop); windows: ScrollViewer.ChangeView → scrollbar horizontal v=150 leído por RangeValuePattern tras press (Win11 VM, 2026-11-19, uiprops)"
       },
       "paging": {
         "web": "exact",
         "android": "exact",
         "linux": "approx",
-        "windows": "no",
-        "note": "ADR-0216: web scroll-snap-type, Android PagerSnapHelper / page fling, Linux settle al múltiplo de página; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "ADR-0216: web scroll-snap-type, Android PagerSnapHelper / page fling, Linux settle al múltiplo de página; windows: list horizontal paginada renderiza (snap sin verificar — requiere input)",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0216"
@@ -1036,19 +964,15 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "approx",
-        "note": "ADR-0216: feeds anclados al final (web/Yoga column-reverse|row-reverse, Android reverseLayout+stackFromEnd, Linux ajuste final); windows: render invertido correcto (chat msg 9→0); anclaje al final sin verificar",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "ADR-0216: feeds anclados al final (web/Yoga column-reverse|row-reverse, Android reverseLayout+stackFromEnd, Linux ajuste final); windows: render invertido verificado on-device (chat msg 9→1)"
       },
       "refreshing": {
         "web": "exact",
         "android": "approx",
         "linux": "approx",
-        "windows": "no",
-        "note": "ADR-0216: indicador de pull-to-refresh activo en web/Android/Linux; calibración visual on-device pendiente; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "ADR-0216: indicador de pull-to-refresh activo en web/Android/Linux; calibración visual on-device pendiente; windows: RefreshContainer monta (pull-to-refresh sin verificar — requiere gesto táctil)",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0216"
@@ -1065,19 +989,15 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "ADR-0216: multi-columna en list (web CSS Grid, Android GridLayoutManager, Linux Yoga row+wrap 100/N%); windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "ADR-0216: multi-columna en list (web CSS Grid, Android GridLayoutManager, Linux Yoga row+wrap 100/N%); windows: grid columns=3 verificado on-device"
       },
       "fallbackSrc": {
         "web": "exact",
         "android": "approx",
         "linux": "exact",
-        "windows": "no",
-        "note": "ADR-0204: fallback + load/error implementados en web/Linux (probado en host GTK); Android compilado, verificación on-device pendiente; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "exact",
+        "note": "ADR-0204: fallback + load/error implementados en web/Linux (probado en host GTK); Android compilado, verificación on-device pendiente; windows: error {fallback:true} verificado on-device",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0204"
@@ -1128,63 +1048,43 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "ADR-0179: {x,y}; también en filas template de lista nativa (android); windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "ADR-0179: {x,y}; también en filas template de lista nativa (android); windows: Holding (touch/pen) + DispatcherTimer 500ms para ratón (Holding no dispara con ratón), cancela >8px/release/exit/capture-loss — 'emit longPress' en vivo y press suprimido por lpFired (Win11, 2026-11-19)"
       },
       "hover": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "ADR-0179: solo la entrada; android: OnHoverListener (mouse/lápiz); windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "ADR-0179: solo la entrada; android: OnHoverListener (mouse/lápiz); windows: PointerEntered — 'emit hover' en vivo por inyección de cursor (Win11, 2026-11-19)"
       },
       "focus": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "windows: GotFocus — 'evt: focus' leído del árbol UIA tras SetFocus sobre el TextBox (Win10 22H2 + Win11 empaquetado, 2026-11-19)"
       },
       "blur": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "windows: LostFocus — 'emit blur' + 'emit focus' en vivo al alternar foco entre TextBox y botón (Win11, 2026-11-19)"
       },
       "contextMenu": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "ADR-0159: payload {x,y}; android: context click (botón secundario/lápiz); linux: click secundario; windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "ADR-0159: payload {x,y}; android: context click (botón secundario/lápiz); linux: click secundario; windows: RightTapped — 'emit contextMenu' {x:36,y:16} en vivo por click derecho inyectado (Win11, 2026-11-19)"
       },
       "shortcut": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "ADR-0179: {combo}; android: Activity.dispatchKeyEvent (teclado físico); linux: key controller en captura sobre la ventana; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "ADR-0179: {combo}; android: Activity.dispatchKeyEvent (teclado físico); linux: key controller en captura sobre la ventana; windows: registro {id,combo} + PreviewKeyDown en root con guarda de edición (mismo modelo GTK), cableado sin medición",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0220"
@@ -1194,8 +1094,8 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "ADR-0179: {phase,x,y,dx,dy}; un pan iniciado no produce press; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "ADR-0179: {phase,x,y,dx,dy}; un pan iniciado no produce press; windows: ManipulationDelta en el elemento gestual profundo (el recognizer no burbujea deltas) con slop 8px + consumeGesture — sin medición gestual: el input inyectado en VM no produce deltas de manipulación (mouse_event/InjectTouchInput)",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0220"
@@ -1211,19 +1111,15 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "approx",
-        "note": "windows: TextBox.TextChanged cableado, sin medición on-device",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "windows: TextBox.TextChanged — tecleo real vía SendKeys produce 'value: abc'/'value: win11' en el JS (Win10 22H2 unpackaged + Win11 empaquetado, 2026-11-19)"
       },
       "composition": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "ADR-0109: compositionstart/update/end ↔ transiciones del span SPAN_COMPOSING; linux: GtkIMContext propio en paralelo; windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "ADR-0109: compositionstart/update/end ↔ transiciones del span SPAN_COMPOSING; linux: GtkIMContext propio en paralelo; windows: TextBox.TextComposition* cableado, sin medición (sin IME asiático en el toolchain de prueba)",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0220"
@@ -1239,23 +1135,15 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "windows: SelectionChanged con payload {start,end} real — selección por TextPattern produce sel:{start:0,end:1} en el JS (Win10, 2026-11-19)"
       },
       "submit": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "approx",
-        "note": "ADR-0179: {text}; android: OnEditorActionListener; web: Enter en <input>; linux: GtkEntry::activate; windows: Enter en TextBox → submit, sin medición",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "ADR-0179: {text}; android: OnEditorActionListener; web: Enter en <input>; linux: GtkEntry::activate; windows: Enter en TextBox → 'evt: submit' verificado en vivo (Win10, 2026-11-19)"
       },
       "action": {
         "web": "exact",
@@ -1272,30 +1160,22 @@
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "web: pointerenter/leave/move; android: hover enter/move/exit; linux: GtkEventControllerMotion → {phase,x,y}; windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "web: pointerenter/leave/move; android: hover enter/move/exit; linux: GtkEventControllerMotion → {phase,x,y}; windows: PointerEntered/Moved/Exited + AddHandler(handledToo) para down/up sobre controles que marcan handled — 'emit pointer' ×N en vivo por inyección (Win11, 2026-11-19)"
       },
       "key": {
         "web": "exact",
         "android": "exact",
         "linux": "exact",
-        "windows": "no",
-        "note": "{key,ctrl,alt,shift,meta} en vocabulario KeyboardEvent.key; android/linux traducen keycode/keyval (ADR-0179); windows: sin wiring en el aplicador WinUI (warnOnce)",
-        "divergence": {
-          "class": "aproximacion",
-          "adr": "ADR-0220"
-        }
+        "windows": "exact",
+        "note": "{key,ctrl,alt,shift,meta} en vocabulario KeyboardEvent.key; android/linux traducen keycode/keyval (ADR-0179); windows: KeyDown/KeyUp — 'evt key:{key:x}' + 'emit key' en vivo por SendKeys (Win11, 2026-11-19)"
       },
       "refresh": {
         "web": "exact",
         "android": "approx",
         "linux": "approx",
-        "windows": "no",
-        "note": "ADR-0216: pull-to-refresh (web touch/elur:refresh, Android over-pull en borde superior, Linux GtkScrolledWindow::edge-overshot); windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "ADR-0216: pull-to-refresh (web touch/elur:refresh, Android over-pull en borde superior, Linux GtkScrolledWindow::edge-overshot); windows: RefreshContainer.RefreshRequested cableado — pull sin verificar (requiere gesto táctil)",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0216"
@@ -1312,8 +1192,8 @@
         "web": "exact",
         "android": "approx",
         "linux": "exact",
-        "windows": "no",
-        "note": "ADR-0204: carga de imagen {width,height,fallback?}; web/Linux probados, Android compilado (on-device pendiente); windows: sin wiring en el aplicador WinUI (warnOnce)",
+        "windows": "approx",
+        "note": "ADR-0204: carga de imagen {width,height,fallback?}; web/Linux probados, Android compilado (on-device pendiente); windows: ImageOpened cableado (path de carga OK sin verificar — solo fallos medidos)",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0204"
@@ -1323,19 +1203,23 @@
         "web": "exact",
         "android": "approx",
         "linux": "exact",
-        "windows": "approx",
-        "note": "ADR-0204: fallo definitivo {message,fallback?}; el fallback recuperable no emite error; Android compilado (on-device pendiente); windows: emitido al fallar UriSource; rutas de fallo de red sin cubrir",
+        "windows": "exact",
+        "note": "ADR-0204: fallo definitivo {message,fallback?}; el fallback recuperable no emite error; Android compilado (on-device pendiente); windows: ImageFailed verificado on-device (error + fallback emitidos)",
         "divergence": {
           "class": "aproximacion",
           "adr": "ADR-0204"
         }
       },
       "pinch": {
-        "web": "no",
-        "android": "no",
-        "linux": "no",
-        "windows": "no",
-        "note": "ADR-0196: vocabulario declarado; sin emisor todavía; windows: sin wiring en el aplicador WinUI (warnOnce)"
+        "web": "approx",
+        "android": "approx",
+        "linux": "approx",
+        "windows": "approx",
+        "note": "ADR-0196: web sintetiza por PointerEvents (2 contactos, distancia relativa, punto medio) touch-action:none; android ScaleGestureDetector en NodeGestures, compilado sin on-device; linux GtkGestureZoom scale-changed+foco, compilado sin gesto real; windows ManipulationDelta modo Scale en el elemento gestual profundo, gateado a 2+ contactos activos — sin medición gestual en VM",
+        "divergence": {
+          "class": "aproximacion",
+          "adr": "ADR-0196"
+        }
       }
     },
     "eventClass": {
@@ -1747,7 +1631,7 @@
   "cli": {
     "commands": [
       {
-        "cmd": "`elur build --target web|android|linux [--apk --aab --release --engine hermes --splits --minify]`",
+        "cmd": "`elur build --target web|android|linux|windows [--apk --aab --release --engine hermes --splits --minify]`",
         "fn": "Build completo: bundling, lowering, assets, integración de host, Gradle",
         "estado": "Implementado",
         "sub": [
@@ -1777,7 +1661,7 @@
         ]
       },
       {
-        "cmd": "`elur dev --target web|android|linux [--json] [--ssr] [--dev-fast] [--no-serve]`",
+        "cmd": "`elur dev --target web|android|linux|windows [--json] [--ssr] [--dev-fast] [--no-serve]`",
         "fn": "Watch → rebuild → push/relaunch (web SSE reload, Android `/data/local/tmp`, Linux GTK4); `--ssr` reinicia el server generado; `--dev-fast` omite HBC/QJSC y regenera `routes.gen.ts`; eventos NDJSON",
         "estado": "Implementado (ADR-0111/0141/0213/0214)",
         "sub": [
@@ -1794,7 +1678,7 @@
       },
       {
         "cmd": "`elur create <dir> [--template default|sdui]`",
-        "fn": "Scaffold de app consumidora (composition root, `elur.app.json`; `--template sdui` genera llaves ed25519, `.gemini/settings.json`/`.mcp.json` y cliente live A2UI+SDUI)",
+        "fn": "Scaffold de app consumidora (composition root, `elur.app.json`; `--template sdui` genera llaves ed25519, `.mcp.json`/`.agents/mcp_config.json`/`.cursor/mcp.json`/`opencode.json` y cliente live A2UI+SDUI)",
         "estado": "Implementado (ADR-0103/0218)",
         "sub": [
           "create"
@@ -2796,6 +2680,10 @@
     {
       "id": "0220",
       "title": "Target Windows con host nativo WinUI 3"
+    },
+    {
+      "id": "0221",
+      "title": "`shell` kind:\"tabs\" en desktop: `chrome:\"none\"` + barra propia"
     }
   ],
   "wireOps": [
@@ -3062,12 +2950,12 @@
     }
   ],
   "divergences": {
-    "total": 91,
+    "total": 62,
     "geo": 6,
-    "capability": 79,
+    "capability": 50,
     "structural": 6,
-    "normativa": 9,
-    "aproximacion": 82,
+    "normativa": 7,
+    "aproximacion": 55,
     "bug-aceptado": 0,
     "budget": {
       "normativa": null,

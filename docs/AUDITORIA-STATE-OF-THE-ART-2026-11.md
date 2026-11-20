@@ -27,7 +27,7 @@
 > documento son el diagnóstico fechado 2026-11-07 y se conservan como
 > evidencia; el estado vigente está en `docs/ESTADO.md`.
 
-**Alcance:** `framework/` completo (`src/`, `cli/`, `packages/`, `native/`, `targets/android`, `targets/linux`, `tests/`) más el corpus documental (`docs/`, ADRs, `docs/propuestas/investigacion-apps-completas/`, documento maestro v5.16). No se auditan los repos hermanos (`@elurjs/core`, `@elurjs/kit`, `@elurjs/query`, `@elurjs/auth`, etc.) salvo su integración en este repo.
+**Alcance:** `framework/` completo (`src/`, `cli/`, `packages/`, `native/`, `targets/android`, `targets/linux`, `tests/`) más el corpus documental (`docs/`, ADRs, `docs/propuestas/investigacion-apps-completas/`, documento maestro v6.0). No se auditan los repos hermanos (`@elurjs/core`, `@elurjs/kit`, `@elurjs/query`, `@elurjs/auth`, etc.) salvo su integración en este repo.
 
 **Método:** lectura del código real, ejecución de los gates del proyecto, reproducción de fallos en QuickJS-ng, contraste con `PENDIENTES-CORE-APPS-COMPLETAS.md` (2026-10-19) y comparación con el estado del arte público a 2026-11-07.
 
@@ -96,7 +96,7 @@ bun run test -- --maxWorkers=2    # 121 files, 1203 tests passed (54.86 s)
 bun run test:parity               # 57 files: 52 OK, 5 FAIL; 114 runs: 104 OK, 10 FAIL
 bun cli/check-divergences.mjs     # OK: 9 normativas + 25 aproximaciones (presupuesto 25/25)
 bun cli/gen-doc-data.mjs --check  # exit 1: doc-data.json desincronizado
-bun cli/check-doc-sync.mjs --check # exit 1: 16 drifts en ../v5-src/part*.md
+bun cli/check-doc-sync.mjs --check # exit 1: 16 drifts en ../v6-src/part*.md
 ```
 
 ### 1.2 Drift de `doc-data.json`
@@ -645,7 +645,7 @@ horizontal/grid en Android y un list nativo en Linux).
 | P0.2 | Gate de verdad de la matriz + decisión por capacidad | `src/ir/schema.ts`, `tests/unit/test-capability-truth.test.ts`, `tests/divergences/manifest.json` | M (2-4 d) | Toda entrada `exact` tiene evidencia; `check-divergences` verde con presupuesto explícito | ADR-0196 |
 | P0.3 | A2UI: `src` en Image, label en props, tests | `src/sdui/a2ui.ts`, `src/sdui/lower.ts`, `tests/unit/test-sdui-a2ui.test.ts` | S (0.5 d) | Imagen pinta en web/Android/Linux; label llega a a11y; 3 tests nuevos | — |
 | P0.4 | CSPRNG para `getRandomValues`/`randomUUID` | ✅ `src/runtime/wintertc-globals.ts`, `native/rand/elur_random.h`, bridges Android/Linux, `hostAbi.ts` | M (1-2 d) | Token/UUID con fuente segura; fallback fail-closed; tests | ADR-0198 |
-| P0.5 | Regenerar gates de documentación | `docs/doc-data.json`, `../v5-src/*.md`, `docs/ESTADO.md`, `docs/PENDIENTES.md` | S (0.5 d) | `gen-doc-data --check` y `check-doc-sync --check` verdes | ADR-0153 |
+| P0.5 | Regenerar gates de documentación | `docs/doc-data.json`, `../v6-src/*.md`, `docs/ESTADO.md`, `docs/PENDIENTES.md` | S (0.5 d) | `gen-doc-data --check` y `check-doc-sync --check` verdes | ADR-0153 |
 | P0.6 | `elur.app.json` en los 21 ejemplos + check en `doctor` | `examples/*`, `cli/doctor.mjs` | S (0.5 d) | `find examples -name elur.app.json` = 23; doctor falla si falta | — |
 | P0.7 | Re-medir y actualizar claims (parity 114, unit 1203, props 64/events 22) | docs | S | Cifras reales en documento y README | ADR-0153 |
 

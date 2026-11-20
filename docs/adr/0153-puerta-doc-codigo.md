@@ -8,7 +8,7 @@ La revisión externa del documento maestro diagnosticó el problema
 sistémico detrás de los erratas que ella misma encontró (focus
 restoration stale en §4.3/§8.4 tras ADR-0149, `EVENT_CONTRACT_VERSION 2`
 vivo tras el bump a 3): **los números se copian a mano entre cuatro
-fuentes de verdad** (v5-src → docx/pdf, ESTADO.md, IMPLEMENTACION-NATIVA,
+fuentes de verdad** (v6-src → docx/pdf, ESTADO.md, IMPLEMENTACION-NATIVA,
 PENDIENTES.md) y ninguna herramienta impide el drift.
 
 ## Decisión
@@ -25,7 +25,7 @@ Tres piezas:
    refrescan solo con `--run-tests` — se conserva el último valor
    con su fecha.
 2. **Bloques `docgen`** — `<!-- docgen:NOMBRE -->` … `<!-- /docgen:NOMBRE -->`
-   en los .md vivos (v5-src + ESTADO + IMPLEMENTACION-NATIVA +
+   en los .md vivos (v6-src + ESTADO + IMPLEMENTACION-NATIVA +
    PENDIENTES). `cli/check-doc-sync.mjs --write` los reinyecta desde
    doc-data.json; `--check` falla con drift. Estilo inline (celda de
    tabla) y multilínea soportados.
