@@ -96,8 +96,14 @@ la forma 0.9 — soporte nominal sin semántica.
 
 - Stream 0.9 existente: cero cambios observables (los 22 tests 0.9 y el
   lane `sdui-a2ui` pasan intactos).
-- `@index`, `Slider.steps`, Video/Audio: diagnósticos explícitos —
-  pendientes si el dialecto crece (índice de fila, step).
+- Diferidos con diagnóstico explícito (trackeados en PENDIENTES §3):
+  `@index` (sin scope de índice de fila en `list{items,fields}`),
+  `Slider.steps` (sin prop `step` en el dialecto ni los cuatro
+  aplicadores), `ValidationResult.{code,severity}` sin propagar,
+  `allowedParents`/`allowedChildren` sin enforcement (el básico no los
+  declara), catálogos no-básicos sin registry externo, y el wiring de
+  `takeOutbound`/`onOutbound` al canal `sdui_actions`/gateway para
+  cerrar el ciclo RPC en producción.
 - La seguridad no se mueve: validación antes de lowering, fail-closed
   con `sdui.a2ui.*`, sin eval remoto, catálogos desconocidos → fallback
   declarativo con diagnóstico.
