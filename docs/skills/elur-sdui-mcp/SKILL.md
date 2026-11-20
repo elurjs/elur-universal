@@ -25,9 +25,11 @@ metadata:
 ## When to use this skill
 
 You are inside a project created with `elur create --template sdui`
-(markers: `opencode.json` / `.mcp.json` / `.gemini/settings.json` at the root,
-`keys/app.key`, a `gateway` script in package.json) and the user asks you to
-build, modify, or publish UI on the running app.
+(markers: `keys/app.key`, a `gateway` script in package.json, an MCP
+config at the root — `opencode.json` / `.mcp.json` /
+`.gemini/settings.json` — or the `elur-sdui` server already registered
+in your client's MCP config) and the user asks you to build, modify, or
+publish UI on the running app.
 
 ## THE RULE: publish UI only through MCP tools
 
@@ -40,11 +42,15 @@ The live surface is updated **exclusively** by MCP tools. The following are
 | `elur sdui sign` + `curl POST /publish` | Saltas la inspección (oráculo Yoga C++, reglas a11y) y la gestión de rev/seq que ya hace el MCP. |
 | Construir el envelope firmado a mano | La firma Ed25519, `rev`, `seq` y `kid` las gestiona `sdui_publish`/`a2ui_publish` con `keys/app.key`. |
 | Inventar props/nodos SDUI o mensajes A2UI | El vocabulario exacto lo da `sdui_catalog`. Nunca lo adivines. |
-| Ejecutar `elur sdui mcp` a mano en terminal | El MCP lo lanza el cliente de IA desde `opencode.json`/`.mcp.json`/`.gemini/settings.json`. Nunca es un proceso persistente del usuario. |
+| Ejecutar `elur sdui mcp` a mano en terminal | El MCP lo lanza tu cliente de IA desde su propia config MCP (es un servidor stdio hijo del cliente — ver §Configurar el servidor MCP en `AGENTS.md`). Nunca es un proceso persistente del usuario. |
 
-Si las tools `sdui_*`/`a2ui_*` **no están visibles** en tu sesión MCP, dilo al
-usuario en vez de improvisar con el CLI — significa que la herramienta no
-cargó la config MCP del proyecto, no que debas buscar otro camino.
+Si las tools `sdui_*`/`a2ui_*` **no están visibles** en tu sesión MCP,
+registra el servidor `elur-sdui` en la config MCP de tu cliente
+(descriptor canónico y rutas por cliente en `AGENTS.md` §Configurar el
+servidor MCP: `.mcp.json`, `opencode.json`, `.gemini/settings.json`,
+`~/.config/devin/mcp_config.json`, `~/.codeium/windsurf/mcp_config.json`,
+`~/.gemini/antigravity/mcp_config.json`, …) y reinicia la sesión. Si ni
+así aparecen, dilo al usuario en vez de improvisar con el CLI.
 
 ## Flujo obligatorio para cualquier cambio de UI
 

@@ -345,8 +345,39 @@ if (template === "sdui") {
 
 Este proyecto publica UI en vivo por MCP. Regla principal: los cambios de
 UI en caliente SOLO se hacen con las tools MCP \`sdui_*\`/\`a2ui_*\` (el
-cliente de IA las lanza solo desde \`opencode.json\`, \`.mcp.json\` o
-\`.gemini/settings.json\` — nunca se corre \`elur sdui mcp\` a mano).
+cliente de IA las lanza desde su propia config MCP — ver §Configurar el
+servidor MCP; nunca se corre \`elur sdui mcp\` a mano).
+
+## Configurar el servidor MCP (cualquier cliente)
+
+\`elur-sdui\` es un servidor MCP **stdio** (protocolo 2024-11-05,
+JSON-RPC 2.0): tu cliente lo lanza como proceso hijo — no es un proceso
+persistente ni un endpoint HTTP; **nunca lo corras a mano**. Este es el
+descriptor canónico que el scaffold ya escribió en las configs conocidas:
+
+\`\`\`json
+${JSON.stringify(mcpConfig, null, 2)}
+\`\`\`
+
+| Cliente | Archivo de config | Esquema |
+| --- | --- | --- |
+| Claude Code / Cursor / clientes genéricos | \`.mcp.json\` (proyecto) | \`mcpServers\` (el de arriba) |
+| OpenCode | \`opencode.json\` (proyecto) | \`mcp\` + \`type:"local"\` + \`command\` array plano |
+| Gemini CLI | \`.gemini/settings.json\` (proyecto) | \`mcpServers\` |
+| Devin | \`~/.config/devin/mcp_config.json\` | \`mcpServers\` |
+| Windsurf | \`~/.codeium/windsurf/mcp_config.json\` | \`mcpServers\` |
+| Antigravity | \`~/.gemini/antigravity/mcp_config.json\` | \`mcpServers\` |
+| VS Code | \`.vscode/mcp.json\` | \`servers\` (misma entrada) |
+
+Cualquier otro entorno: localiza dónde declara servidores MCP stdio y
+registra el mismo bloque \`elur-sdui\` (en esquema OpenCode sería
+\`{ "type": "local", "command": ["bun", ...args] }\`). Tras registrarlo
+reinicia el cliente/sesión para que cargue las tools — si las
+\`sdui_*\`/\`a2ui_*\` no aparecen en tu sesión, dilo al usuario; **no
+improvices** con el CLI ni editando envelopes.
+
+Requisito previo: \`bun install\` hecho (el server vive en el paquete) y
+\`bun run gateway\` corriendo para que publish/serve respondan.
 
 ## Prohibido para cambiar la UI en vivo
 
