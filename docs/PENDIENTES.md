@@ -1111,6 +1111,11 @@ sigue abierto:
   JSDoc; sin mapeo → `sdui.a2ui.{component,function}` (fail-loud, no
   silencio). On-device API 35: surface agente + press → a2ui.action
   `{"name":"confirmar","surface":"agente","cid":"a-42"}`.
+  **Update (ADR-0222)**: adaptador v1.0 completo — dialecto por
+  superficie (`@`-directivas/mixins, `{path}` literal + escape `@@`,
+  `null`-delete, catálogos mezclados estrictos), RPC bidireccional
+  (`callRendererFunction`/`callAgentFunction` con `callId`, sin eval),
+  `createSurface` inline, `userMessage` — paridad qjs + 25 tests.
   **Modelo de seguridad (ADR-0185, 2026-10-15)** — los cuatro huecos
   de la auditoría cerrados: la política vive en el cliente
   (`SduiPolicy` — keyring `trustedSigners` por `kid`, `lastSeq`,

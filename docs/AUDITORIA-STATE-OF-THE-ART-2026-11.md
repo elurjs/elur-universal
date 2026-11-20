@@ -53,7 +53,7 @@
 - 121 archivos / **1.203 tests unitarios verdes**; `tsc --noEmit` verde; 57 archivos de paridad en la corrida actual (5 fallan hoy; el doc-data declara 56 carriles).
 - Reconciliador DOM-free, wire binario, listas virtuales y nativas, router universal, SSR/SSG, hidratación, worklets/CESM, módulos nativos ambient, codegen, TCK, oráculo Yoga, paridad geométrica, source maps, observabilidad.
 - Capa de aplicación de octubre: ciclo de vida (`onMount/onEnter/onLeave`), `appState`, formularios universales, store/context, WinterTC, `fetch` universal, `page.data.ts`/`loading.ts`/`error.ts`, `detachedByTab`, NodeRef (parcial), i18n/kv/location.
-- SDUI/A2UI: envelope firmado, canonical JSON, anti-replay, gateway, downlevel 10→1, ETag/TTL, worklets como dato, máquinas de estado, listas nativas, adaptador A2UI v0.9, MCP stdio.
+- SDUI/A2UI: envelope firmado, canonical JSON, anti-replay, gateway, downlevel 10→1, ETag/TTL, worklets como dato, máquinas de estado, listas nativas, adaptador A2UI v0.9/v1.0 (ADR-0222), MCP stdio.
 - Linux GTK4 real, packaging AppImage/.deb/RPM/Flatpak, TCK de plataforma, perfil S/D de hilos, Skia tree en Linux, matriz de paridad multi-eje.
 
 ### 0.3 Veredicto por dimensión
@@ -229,7 +229,7 @@ La implementación real:
 | Gateway `serveEnvelope`, downlevel 10→1, ETag/TTL | ✅ |
 | `doc.worklets`, `doc.transitions`, `doc.machines` | ✅ |
 | `list.{items,fields,renderItem}` | ✅ |
-| A2UI v0.9: Text/Row/Column/Card/Button/Image/Divider/List/CheckBox/TextField/Slider/DateTimeInput | ✅ |
+| A2UI v0.9/v1.0: catálogo básico + dialecto por superficie, RPC bidireccional (ADR-0222) | ✅ |
 | A2UI: Tabs/Modal/ChoicePicker/Icon | ✅ (ADR-0206) |
 | A2UI: Video/AudioPlayer | 🔴 (sin nodo de media portable) |
 | A2UI live surface / `updateDataModel` O(1) | ✅ (ADR-0207) |

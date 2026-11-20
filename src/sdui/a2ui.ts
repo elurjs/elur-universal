@@ -3,6 +3,15 @@
 // mantiene el estado por superficie (components + data model) y
 // materializa un `SduiEnvelope` que entra por `mountEnvelope` — todo el
 // contrato existente aplica (signals, exprs, intents, fail-closed).
+// ADR-0222 — v1.0: el dialecto se fija por superficie en createSurface
+// (`version` o URL del catálogo; sin pistas → 0.9); directivas `@path`/
+// `@call`/`@index`, mixins `@checks`/`@accessibility`/`@metadata`/
+// `@catalogId`, `{path}`/`{call}` planos = literales (@@ escapa),
+// createSurface inline, `null` borra en updateDataModel, theme
+// rechazado, RPC bidireccional (callRendererFunction →
+// rendererFunctionResponse/error, callAgentFunction →
+// agentFunctionResponse) por la cola `takeOutbound`/`onOutbound` —
+// nunca eval de JS remoto: solo handlers registrados por el host.
 //
 // Mapa normativo:
 // - Data model → signals planas por path: "/contact/firstName" →
@@ -36,7 +45,8 @@ import type { Intent } from "./intents";
 import type { IRNode } from "../ir/schema";
 import type { RichNode } from "./lower";
 
-/** Mensaje del stream agente→renderer (v0.9 y v1.0 comparten nombres). */
+/** Mensaje del stream agente→renderer (v0.9 y v1.0 comparten nombres;
+ *  v1.0 añade RPC bidireccional). */
 export type A2uiMessage = {
     version?: string;
     createSurface?: {
@@ -44,6 +54,10 @@ export type A2uiMessage = {
         catalogId: string;
         sendDataModel?: boolean;
         theme?: { primaryColor?: string; iconUrl?: string; agentDisplayName?: string };
+        /** v1.0 — superficie completa en un solo mensaje. */
+        components?: Array<{ id: string; component: string } & Record<string, unknown>>;
+        dataModel?: Record<string, unknown>;
+        metadata?: Record<string, unknown>;
     };
     updateComponents?: {
         surfaceId: string;
@@ -55,14 +69,31 @@ export type A2uiMessage = {
         value?: unknown;
     };
     deleteSurface?: { surfaceId: string };
+    /** v1.0 — el agente invoca una función del renderer. */
+    callRendererFunction?: {
+        surfaceId?: string;
+        callId: string;
+        functionCall: { call: string; args?: Record<string, unknown>; catalogId?: string };
+    };
+    /** v1.0 — respuesta del agente a un `callAgentFunction` nuestro. */
+    agentFunctionResponse?: {
+        callId: string;
+        value?: unknown;
+        error?: { code?: string; message?: string };
+    };
 };
 
 export type A2uiComponent =
     { id: string; component: string } & Record<string, unknown>;
 
+/** Dialecto de entrada por superficie — se fija en `createSurface` y
+ *  no cambia (spec: los catálogos mezclados comparten versión). */
+export type A2uiSpec = "0.9" | "1.0";
+
 type A2uiSurface = {
     surfaceId: string;
     catalogId: string;
+    spec: A2uiSpec;
     sendDataModel: boolean;
     components: Record<string, A2uiComponent>;
     model: Record<string, unknown>;
@@ -71,9 +102,40 @@ type A2uiSurface = {
     diags: Diagnostic[];
 };
 
+/** Función registrada del renderer invocable por el agente (v1.0
+ *  `callRendererFunction`). Nunca evalúa JS remoto: el agente solo
+ *  nombra handlers ya declarados por el host. `args` viaja crudo. */
+export type A2uiRendererFunction =
+    (args: Record<string, unknown>) => unknown;
+
+export type A2uiRendererOpts = {
+    /** Funciones del renderer expuestas al agente (v1.0). */
+    rendererFunctions?: Record<string, A2uiRendererFunction>;
+    /** Callback push para mensajes renderer→agente (respuestas RPC,
+     *  `callAgentFunction`, `error`). Opcional; `takeOutbound()` drena
+     *  la cola en modo pull. */
+    onOutbound?: (msg: Record<string, unknown>) => void;
+    /** Generador de callIds (tests deterministas). */
+    nextCallId?: () => string;
+};
+
 export type A2uiRenderer = {
     /** Aplica un mensaje del stream; devuelve los diagnósticos nuevos. */
     apply(msg: unknown): Diagnostic[];
+    /** Versión del dialecto que la superficie declaró (null si no existe). */
+    specVersion(surfaceId: string): A2uiSpec | null;
+    /** v1.0 — invoca una función del agente: encola `callAgentFunction`
+     *  y devuelve el callId; la respuesta llega por
+     *  `agentFunctionResponse` → `onAgentResult`. */
+    callAgentFunction(
+        surfaceId: string, call: string, args: Record<string, unknown>,
+    ): string | null;
+    /** Registra el receptor de `agentFunctionResponse` (una sola). */
+    onAgentResult(
+        cb: (callId: string, ok: boolean, payload: unknown) => void,
+    ): void;
+    /** Drena la cola de mensajes renderer→agente pendientes. */
+    takeOutbound(): Record<string, unknown>[];
     /** Envelope SDUI materializado del estado vigente (null sin root). */
     envelope(surfaceId: string): SduiEnvelope | null;
     /** Snapshot del data model de la superficie (sendDataModel). */
@@ -98,9 +160,42 @@ export type A2uiRenderer = {
     dispose(surfaceId: string): void;
 };
 
-export const A2UI_VERSIONS = ["v0.9", "v0.9.1", "v1.0"] as const;
+export const A2UI_VERSIONS =
+    ["v0.9", "v0.9.1", "v1.0", "0.9", "0.9.1", "1.0"] as const;
 export const A2UI_BASIC_CATALOG =
     "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json";
+export const A2UI_BASIC_CATALOG_V1 =
+    "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+const KNOWN_CATALOGS = new Set([A2UI_BASIC_CATALOG, A2UI_BASIC_CATALOG_V1]);
+
+/** Versión → dialecto. El campo `version` del mensaje manda; si falta
+ *  se infiere de la URL del catálogo; sin pistas, 0.9 (retrocompatible). */
+function detectSpec(msg: A2uiMessage): A2uiSpec {
+    const v = String(msg.version ?? "");
+    if (v === "1.0" || v === "v1.0") return "1.0";
+    const cat = String(msg.createSurface?.catalogId ?? "");
+    if (/v1(_0|\b)|v1\.0/.test(cat)) return "1.0";
+    return "0.9";
+}
+
+/** Clave mixin del envelope de componente según dialecto: v1.0 lleva
+ *  prefijo `@` (`@checks`, `@accessibility`, `@metadata`, `@catalogId`). */
+function mx(c: A2uiComponent, spec: A2uiSpec, name: string): unknown {
+    return spec === "1.0" ? c["@" + name] : c[name];
+}
+
+/** Desescapa el prefijo `@@` → `@` en claves literales (v1.0). */
+function unescapeAt(v: unknown): unknown {
+    if (Array.isArray(v)) return v.map(unescapeAt);
+    if (v !== null && typeof v === "object") {
+        const out: Record<string, unknown> = {};
+        for (const [k, x] of Object.entries(v as object)) {
+            out[k.startsWith("@@") ? k.slice(1) : k] = unescapeAt(x);
+        }
+        return out;
+    }
+    return v;
+}
 export const A2UI_COMPONENTS = [
     "Text", "Row", "Column", "Card", "Button", "Image", "Divider",
     "List", "CheckBox", "TextField", "Slider", "DateTimeInput",
@@ -244,7 +339,8 @@ function interpFormatString(
                 cur = "";
             }
             const p = raw.slice(i + 2, end).trim();
-            parts.push(dynToExpr({ path: p }, ctx, "formatString") ??
+            const key = ctx.surface.spec === "1.0" ? "@path" : "path";
+            parts.push(dynToExpr({ [key]: p }, ctx, "formatString") ??
                 { lit: "" });
             i = end + 1;
             continue;
@@ -269,8 +365,37 @@ function dynToExpr(
     }
     if (typeof v !== "object") return null;
     const o = v as Record<string, unknown>;
-    if (typeof o.path === "string") {
-        const p = o.path;
+    const v1 = ctx.surface.spec === "1.0";
+    // Claves directivas por dialecto: 0.9 → path/call; 1.0 → @path/@call
+    // (@index extra). En 1.0 un `{path}`/`{call}` plano es LITERAL.
+    const pathKey = v1 ? "@path" : "path";
+    const callKey = v1 ? "@call" : "call";
+    if (v1) {
+        for (const k of Object.keys(o)) {
+            if (k.startsWith("@") && !k.startsWith("@@") &&
+                k !== "@path" && k !== "@call" && k !== "@index") {
+                ctx.diags.push(diagnostic("sdui.a2ui.directive", "schema",
+                    "warn", `directiva desconocida "${k}" en ${where} ` +
+                    "— objeto tratado como literal"));
+                break;
+            }
+        }
+        if (o["@index"] !== undefined) {
+            if (!ctx.rowFields) {
+                ctx.diags.push(diagnostic("sdui.a2ui.directive", "schema",
+                    "warn", `@index fuera de template de colección ` +
+                    `(${where}) — sin valor`));
+                return null;
+            }
+            ctx.diags.push(diagnostic("sdui.a2ui.index", "capability",
+                "warn", `@index sin índice de fila en el dialecto ` +
+                `(${where}) — se evalúa a null`));
+            return null;
+        }
+    }
+    const rawPath = o[pathKey];
+    if (typeof rawPath === "string") {
+        const p = rawPath;
         if (p.startsWith("/")) return { ref: a2uiSignalName(p) };
         // Relativo — dentro de template de lista es campo de fila.
         const leaf = p.split("/").map(unescapeSeg).pop() ?? p;
@@ -280,9 +405,10 @@ function dynToExpr(
         }
         return { ref: leaf };
     }
-    if (typeof o.call === "string") {
+    const rawCall = o[callKey];
+    if (typeof rawCall === "string") {
         const args = (o.args ?? {}) as Record<string, unknown>;
-        switch (o.call) {
+        switch (rawCall) {
             case "and":
                 return {
                     and: (args.values as unknown[] ?? []).map(
@@ -413,10 +539,13 @@ function dynToExpr(
             default:
                 ctx.diags.push(diagnostic("sdui.a2ui.func", "schema",
                     "warn", `función A2UI no soportada en valor: ` +
-                    `${o.call} (${where}) — se sirve args.value crudo`));
+                    `${rawCall} (${where}) — se sirve args.value crudo`));
                 return dynToExpr(args.value, ctx, where);
         }
     }
+    // 1.0 — todo lo demás (incluido `{path}`/`{call}` planos) es
+    // literal; las claves `@@x` se desescapan a `@x`.
+    if (v1) return { lit: unescapeAt(o) };
     return null;
 }
 
@@ -432,14 +561,15 @@ function actionArgs(
         surface: { lit: surfaceId },
     };
     if (context !== null && typeof context === "object") {
+        const pk = ctx.surface.spec === "1.0" ? "@path" : "path";
         for (const [k, v] of Object.entries(context as object)) {
             if (v !== null && typeof v === "object" &&
-                typeof (v as { path?: unknown }).path === "string") {
+                typeof (v as Record<string, unknown>)[pk] === "string") {
                 const e = dynToExpr(v, ctx, `action.${name}.${k}`);
                 if (e !== null && typeof e === "object") args[k] = e;
                 else args[k] = { lit: e };
             } else {
-                args[k] = { lit: v };
+                args[k] = { lit: unescapeAt(v) };
             }
         }
     }
@@ -452,18 +582,26 @@ function actionToDo(
     if (action === null || typeof action !== "object") return undefined;
     const a = action as Record<string, unknown>;
     if (a.event !== null && typeof a.event === "object") {
-        const ev = a.event as { name?: unknown; context?: unknown };
+        const ev = a.event as {
+            name?: unknown; context?: unknown; userMessage?: unknown;
+        };
         if (typeof ev.name !== "string") {
             ctx.diags.push(diagnostic("sdui.a2ui.action", "schema",
                 "warn", "action.event sin name — ignorado"));
             return undefined;
         }
-        return [{
-            emit: "a2ui.action",
-            args: actionArgs(ev.name, ev.context, surfaceId, ctx),
-        }];
+        const args = actionArgs(ev.name, ev.context, surfaceId, ctx);
+        // v1.0 — `userMessage` (DynamicString) acompaña al evento.
+        const um = dynToExpr(ev.userMessage, ctx, `action.${ev.name}.userMessage`);
+        if (um !== null) {
+            args.userMessage = typeof um === "object" ? um : { lit: um };
+        }
+        return [{ emit: "a2ui.action", args }];
     }
     if (a.functionCall !== null && typeof a.functionCall === "object") {
+        // `call`/`args`/`catalogId` de FunctionCall son campos de
+        // mensaje — sin prefijo en 1.0. Los args se resuelven por nivel
+        // (directivas dinámicas dentro de objetos viajan literales).
         const fc = a.functionCall as { call?: unknown; args?: unknown };
         if (typeof fc.call !== "string") {
             ctx.diags.push(diagnostic("sdui.a2ui.action", "schema",
@@ -472,7 +610,10 @@ function actionToDo(
         }
         return [{
             emit: "a2ui.function",
-            args: { call: { lit: fc.call }, args: { lit: fc.args ?? null } },
+            args: {
+                call: { lit: fc.call },
+                args: { lit: unescapeAt(fc.args ?? null) },
+            },
         }];
     }
     return undefined;
@@ -491,6 +632,15 @@ function dynProp(
  *  input (TextField/Slider) lleva `text`/`progress`; change (CheckBox)
  *  lleva `checked` — vocabulario src/events.ts. `{ref:"event"}` resuelve
  *  al EventEnvelope completo: el payload va bajo `data`. */
+/** Path de un binding two-way (`value:{path}`/`{"@path"}` — write-back,
+ *  campo de binding, no directiva de lectura: se aceptan ambas formas). */
+function bindingPath(v: unknown): string | undefined {
+    if (v === null || typeof v !== "object") return undefined;
+    const o = v as Record<string, unknown>;
+    const p = o.path ?? o["@path"];
+    return typeof p === "string" ? p : undefined;
+}
+
 function bindValue(
     node: RichNode, valuePath: string | undefined,
     evName: "input" | "change", evField: "text" | "checked" | "progress",
@@ -537,9 +687,22 @@ function withChecks(
         }
         const c = raw as {
             call?: unknown; args?: unknown; message?: unknown;
+            valid?: unknown; severity?: unknown;
         };
         let expr: Expr | null = null;
-        if (typeof c.call === "string") {
+        if (ctx.surface.spec === "1.0") {
+            // v1.0 — el check es un DynamicBoolean (`@call`/`@path`) o
+            // un ValidationResult literal (`{valid,code,message}`).
+            if (typeof c.valid === "boolean") {
+                expr = { lit: c.valid };
+            } else {
+                const e = dynToExpr(c, ctx, where);
+                if (e !== null && typeof e === "object" &&
+                    !("lit" in e)) {
+                    expr = e as Expr;
+                }
+            }
+        } else if (typeof c.call === "string") {
             const e = dynToExpr(
                 { call: c.call, args: c.args }, ctx,
                 `${where}.${c.call}`,
@@ -549,14 +712,15 @@ function withChecks(
         if (expr === null) {
             ctx.diags.push(diagnostic("sdui.a2ui.check", "schema",
                 "warn", `check no soportado en ${where}: ` +
-                `${String(c.call)} — ignorado`));
+                `${String(c.call ?? (raw as object)["@call" as keyof object] ?? c.valid)} — ignorado`));
             exprs.push(null);
             messages.push("");
             continue;
         }
         exprs.push(expr);
-        messages.push(typeof c.message === "string"
-            ? c.message : "Valor inválido");
+        const msgVal = dynToExpr(c.message, ctx, `${where}.message`);
+        messages.push(typeof msgVal === "string" ? msgVal
+            : "Valor inválido");
     }
     const valid = exprs.filter((e): e is Expr => e !== null);
     if (valid.length === 0) return root;
@@ -664,6 +828,7 @@ function collectRowFields(
 ): void {
     const c = ctx.surface.components[rootId];
     if (!c) return;
+    const pk = ctx.surface.spec === "1.0" ? "@path" : "path";
     const stack: unknown[] = [c];
     while (stack.length > 0) {
         const n = stack.pop();
@@ -673,8 +838,9 @@ function collectRowFields(
             continue;
         }
         const o = n as Record<string, unknown>;
-        if (typeof o.path === "string" && !o.path.startsWith("/")) {
-            const leaf = o.path.split("/").map(unescapeSeg).pop();
+        const rp = o[pk];
+        if (typeof rp === "string" && !rp.startsWith("/")) {
+            const leaf = rp.split("/").map(unescapeSeg).pop();
             if (leaf) out.add(leaf);
         }
         for (const v of Object.values(o)) stack.push(v);
@@ -732,7 +898,33 @@ function childrenOf(
     return {};
 }
 
+/** `@accessibility`/`accessibility` del envelope → props semánticas
+ *  (`label` ya viaja por update-semantics en los cuatro hosts). */
+function applyA11y(
+    node: RichNode, c: A2uiComponent | undefined,
+    ctx: TranslateCtx, where: string,
+): void {
+    if (!c) return;
+    const a = mx(c, ctx.surface.spec, "accessibility");
+    if (a === null || typeof a !== "object") return;
+    const ax = a as { label?: unknown; description?: unknown; role?: unknown };
+    const label = dynToExpr(ax.label, ctx, `${where}.@accessibility.label`);
+    const props: Record<string, unknown> = { ...(node.props ?? {}) };
+    if (label !== null) props.label = dynProp(label);
+    if (typeof ax.description === "string") props.description = ax.description;
+    if (typeof ax.role === "string") props.role = ax.role;
+    node.props = props;
+}
+
 function nodeFor(
+    id: string, ctx: TranslateCtx, depth: number,
+): RichNode | null {
+    const n = nodeForRaw(id, ctx, depth);
+    if (n) applyA11y(n, ctx.surface.components[id], ctx, id);
+    return n;
+}
+
+function nodeForRaw(
     id: string, ctx: TranslateCtx, depth: number,
 ): RichNode | null {
     if (depth > 32) {
@@ -747,6 +939,26 @@ function nodeFor(
         return null;
     }
     const kind = c.component;
+    const spec = ctx.surface.spec;
+    // Resolución estricta de catálogo: override del componente → default
+    // de superficie → error. Un catálogo ajeno no renderiza en falso.
+    const catOverride = mx(c, spec, "catalogId");
+    if (typeof catOverride === "string" && catOverride.length > 0) {
+        if (!KNOWN_CATALOGS.has(catOverride) &&
+            catOverride !== ctx.surface.catalogId) {
+            ctx.diags.push(diagnostic("sdui.a2ui.catalog", "capability",
+                "warn", `catálogo desconocido en ${id}: ${catOverride} ` +
+                "— fallback declarativo"));
+            return unsupported(ctx, `${String(kind)}@${catOverride}`, id);
+        }
+        const catSpec = /v1(_0|\b)|v1\.0/.test(catOverride) ? "1.0" : "0.9";
+        if (catSpec !== spec) {
+            ctx.diags.push(diagnostic("sdui.a2ui.catalog", "schema",
+                "warn", `${id}: @catalogId ${catOverride} de otra ` +
+                `versión que la superficie (${spec}) — error de mezcla`));
+            return unsupported(ctx, `${String(kind)}@${catOverride}`, id);
+        }
+    }
     const node: RichNode = { id, type: "column" };
 
     // Propiedades comunes de layout de fila/columna.
@@ -849,8 +1061,7 @@ function nodeFor(
                 type: "switch", style: weight,
                 props: { variant: "checkbox" },
             };
-            const vp = typeof c.value === "object" && c.value !== null
-                ? (c.value as { path?: unknown }).path : undefined;
+            const vp = bindingPath(c.value);
             if (typeof vp === "string") {
                 const sig = a2uiSignalName(vp);
                 ctx.boundPaths.set(sig, vp);
@@ -876,14 +1087,25 @@ function nodeFor(
             };
             node.children = [sw, lbl];
             node.style = { alignItems: "center", gap: 8, ...weight };
-            return withChecks(node, sw, c.checks, ctx, id);
+            return withChecks(node, sw, mx(c, spec, "checks"), ctx, id);
         }
         case "TextField": {
             node.type = "text-input";
-            node.props = {
-                placeholder: dynProp(
-                    dynToExpr(c.label, ctx, `${id}.label`)) as never,
-            };
+            node.props = {};
+            // v1.0 — `placeholder` prop dedicado; `label` queda como
+            // accesible. En 0.9 el label hacía las dos cosas.
+            const ph = dynToExpr(
+                spec === "1.0" ? (c.placeholder ?? c.label) : c.label,
+                ctx, `${id}.placeholder`);
+            node.props.placeholder = dynProp(ph) as never;
+            if (spec === "1.0" && c.label !== undefined) {
+                node.props.label = dynProp(
+                    dynToExpr(c.label, ctx, `${id}.label`));
+            }
+            if (spec === "1.0" && c.value === undefined) {
+                ctx.diags.push(diagnostic("sdui.a2ui.field", "schema",
+                    "warn", `TextField ${id}: value requerido en v1.0`));
+            }
             const v = String(c.variant ?? "shortText");
             if (v === "number") node.props.keyboard = "number";
             if (v === "obscured") node.props.keyboard = "password";
@@ -893,29 +1115,33 @@ function nodeFor(
                     node.props.rows = c.rows;
                 }
             }
-            const vp = typeof c.value === "object" && c.value !== null
-                ? (c.value as { path?: unknown }).path : undefined;
+            const vp = bindingPath(c.value);
             bindValue(node,
                 typeof vp === "string" ? vp : undefined,
                 "input", "text", ctx);
             node.style = weight;
-            return withChecks(node, node, c.checks, ctx, id);
+            return withChecks(node, node, mx(c, spec, "checks"), ctx, id);
         }
         case "Slider": {
             node.type = "slider";
             const mn = dynToExpr(c.minValue, ctx, `${id}.min`);
-            const mx = dynToExpr(c.maxValue, ctx, `${id}.max`);
+            const mxv = dynToExpr(c.maxValue, ctx, `${id}.max`);
             node.props = {
                 min: (mn === null ? 0 : dynProp(mn)) as never,
-                max: (mx === null ? 100 : dynProp(mx)) as never,
+                max: (mxv === null ? 100 : dynProp(mxv)) as never,
             };
-            const vp = typeof c.value === "object" && c.value !== null
-                ? (c.value as { path?: unknown }).path : undefined;
+            if (spec === "1.0" && c.steps !== undefined) {
+                ctx.diags.push(diagnostic("sdui.a2ui.component",
+                    "capability", "warn",
+                    `Slider ${id}: steps v1.0 sin prop step en el ` +
+                    "dialecto — continuo"));
+            }
+            const vp = bindingPath(c.value);
             bindValue(node,
                 typeof vp === "string" ? vp : undefined,
                 "input", "progress", ctx);
             node.style = weight;
-            return withChecks(node, node, c.checks, ctx, id);
+            return withChecks(node, node, mx(c, spec, "checks"), ctx, id);
         }
         case "DateTimeInput": {
             // `keyboard: date|time|datetime` es el contrato portable del
@@ -933,13 +1159,12 @@ function nodeFor(
                     dynToExpr(c.label, ctx, `${id}.label`)) as never,
                 keyboard,
             };
-            const vp = typeof c.value === "object" && c.value !== null
-                ? (c.value as { path?: unknown }).path : undefined;
+            const vp = bindingPath(c.value);
             bindValue(node,
                 typeof vp === "string" ? vp : undefined,
                 "input", "text", ctx);
             node.style = weight;
-            return withChecks(node, node, c.checks, ctx, id);
+            return withChecks(node, node, mx(c, spec, "checks"), ctx, id);
         }
         case "Tabs": {
             const tabs = Array.isArray(c.tabs)
@@ -1073,11 +1298,7 @@ function nodeFor(
                 ? c.options as Array<Record<string, unknown>> : [];
             const multiple = String(c.variant ?? "mutuallyExclusive") ===
                 "multipleSelection";
-            const valueObj = c.value !== null &&
-                typeof c.value === "object"
-                ? c.value as { path?: unknown } : null;
-            const vp = typeof valueObj?.path === "string"
-                ? valueObj.path : undefined;
+            const vp = bindingPath(c.value);
             let state: string;
             if (vp !== undefined && vp.startsWith("/")) {
                 state = a2uiSignalName(vp);
@@ -1282,9 +1503,34 @@ function nodeFor(
 }
 
 /** Crea el renderer — un estado por surfaceId, mensajes aplicados en
- *  orden de stream (el transporte garantiza el orden). */
-export function createA2uiRenderer(): A2uiRenderer {
+ *  orden de stream (el transporte garantiza el orden). v1.0: la cola
+ *  `outbound` lleva las respuestas RPC y los `callAgentFunction`. */
+export function createA2uiRenderer(opts?: A2uiRendererOpts): A2uiRenderer {
     const surfaces: Record<string, A2uiSurface> = {};
+    const outbound: Record<string, unknown>[] = [];
+    let callSeq = 0;
+    const nextCallId = opts?.nextCallId ??
+        (() => `call-${++callSeq}-${Date.now().toString(36)}`);
+    let agentResultCb:
+        ((callId: string, ok: boolean, payload: unknown) => void) | null =
+        null;
+
+    const pushOutbound = (m: Record<string, unknown>): void => {
+        outbound.push(m);
+        try {
+            opts?.onOutbound?.(m);
+        } catch {
+            // El callback del host no puede romper el renderer.
+        }
+    };
+
+    const replyError = (
+        callId: string, code: string, message: string,
+    ): void => {
+        pushOutbound({
+            error: { code, message, functionCallId: callId },
+        });
+    };
 
     const apply = (msg: unknown): Diagnostic[] => {
         const diags: Diagnostic[] = [];
@@ -1307,21 +1553,43 @@ export function createA2uiRenderer(): A2uiRenderer {
                     cs.surfaceId));
                 return diags;
             }
-            if (cs.catalogId !== BASIC_CATALOG) {
+            const spec = detectSpec(m);
+            if (!KNOWN_CATALOGS.has(cs.catalogId)) {
                 diags.push(diagnostic("sdui.a2ui.catalog", "capability",
                     "warn", `catalogId no declarado como básico: ` +
                     `${cs.catalogId} — componentes desconocidos caen a ` +
                     "fallback"));
             }
+            if (spec === "1.0" && cs.theme !== undefined) {
+                diags.push(diagnostic("sdui.a2ui.theme", "schema",
+                    "warn", "createSurface.theme eliminado en v1.0 — " +
+                    "ignorado"));
+            }
             surfaces[cs.surfaceId] = {
                 surfaceId: cs.surfaceId,
                 catalogId: cs.catalogId ?? "",
+                spec,
                 sendDataModel: cs.sendDataModel === true,
                 components: {},
                 model: {},
                 boundPaths: {},
                 diags: [],
             };
+            // v1.0 — el create puede traer la superficie completa.
+            const s = surfaces[cs.surfaceId];
+            for (const c of cs.components ?? []) {
+                if (typeof c?.id === "string" &&
+                    typeof c?.component === "string") {
+                    s.components[c.id] = c;
+                } else {
+                    diags.push(diagnostic("sdui.a2ui.component", "schema",
+                        "warn", "componente inline sin id/component " +
+                        "— omitido"));
+                }
+            }
+            if (cs.dataModel !== null && typeof cs.dataModel === "object") {
+                modelPatch(s.model, "/", cs.dataModel);
+            }
             return diags;
         }
         if (m.updateComponents) {
@@ -1353,11 +1621,82 @@ export function createA2uiRenderer(): A2uiRenderer {
                     ud.surfaceId));
                 return diags;
             }
-            modelPatch(s.model, ud.path, ud.value);
+            if (s.spec === "1.0" && !("value" in ud)) {
+                diags.push(diagnostic("sdui.a2ui.data", "schema",
+                    "warn", "updateDataModel sin value en v1.0 — " +
+                    "mensaje rechazado"));
+                return diags;
+            }
+            // v1.0: `value:null` borra la entrada (spec); 0.9 conserva
+            // el set de null. `undefined` borra en ambos.
+            if (s.spec === "1.0" && ud.value === null) {
+                modelPatch(s.model, ud.path, undefined);
+            } else {
+                modelPatch(s.model, ud.path, ud.value);
+            }
             return diags;
         }
         if (m.deleteSurface) {
             delete surfaces[m.deleteSurface.surfaceId];
+            return diags;
+        }
+        if (m.callRendererFunction) {
+            const rf = m.callRendererFunction;
+            const callId = String(rf.callId ?? "");
+            const name = rf.functionCall?.call;
+            const fn = typeof name === "string"
+                ? opts?.rendererFunctions?.[name] : undefined;
+            if (!callId || typeof name !== "string" || !fn) {
+                if (callId) {
+                    replyError(callId, "INVALID_FUNCTION_CALL",
+                        `función del renderer no registrada: ` +
+                        `${String(name ?? "?")}`);
+                }
+                diags.push(diagnostic("sdui.a2ui.rpc", "schema", "warn",
+                    `callRendererFunction inválido: ${String(name)} ` +
+                    `(${callId})`));
+                return diags;
+            }
+            const args = (rf.functionCall.args ?? {}) as
+                Record<string, unknown>;
+            try {
+                const r = fn(args);
+                if (r !== null && typeof r === "object" &&
+                    typeof (r as Promise<unknown>).then === "function") {
+                    (r as Promise<unknown>).then(
+                        (value) => pushOutbound({
+                            rendererFunctionResponse: {
+                                callId, value: value ?? null,
+                            },
+                        }),
+                        (e) => replyError(callId, "FUNCTION_ERROR",
+                            String(e)),
+                    );
+                } else {
+                    pushOutbound({
+                        rendererFunctionResponse: {
+                            callId, value: r ?? null,
+                        },
+                    });
+                }
+            } catch (e) {
+                replyError(callId, "FUNCTION_ERROR", String(e));
+            }
+            return diags;
+        }
+        if (m.agentFunctionResponse) {
+            const r = m.agentFunctionResponse;
+            const callId = String(r.callId ?? "");
+            try {
+                agentResultCb?.(callId, r.error === undefined,
+                    r.error === undefined ? r.value : r.error);
+            } catch {
+                // callback del host — no puede romper el stream.
+            }
+            if (!agentResultCb) {
+                diags.push(diagnostic("sdui.a2ui.rpc", "schema", "warn",
+                    `agentFunctionResponse sin receptor (${callId})`));
+            }
             return diags;
         }
         diags.push(diagnostic("sdui.a2ui.shape", "schema", "warn",
@@ -1438,6 +1777,22 @@ export function createA2uiRenderer(): A2uiRenderer {
     return {
         apply,
         envelope,
+        specVersion: (id) => surfaces[id]?.spec ?? null,
+        callAgentFunction: (surfaceId, call, args) => {
+            if (!surfaces[surfaceId]) return null;
+            const callId = nextCallId();
+            pushOutbound({
+                callAgentFunction: {
+                    surfaceId, callId,
+                    functionCall: { call, args },
+                },
+            });
+            return callId;
+        },
+        onAgentResult: (cb) => {
+            agentResultCb = cb;
+        },
+        takeOutbound: () => outbound.splice(0, outbound.length),
         model: (id) => surfaces[id]?.model ?? null,
         dataSignals: (id) => {
             const s = surfaces[id];

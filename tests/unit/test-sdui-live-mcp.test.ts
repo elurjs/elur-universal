@@ -135,11 +135,11 @@ describe("SDUI/A2UI live gateway, MCP tools y --template sdui (ADR-0218)", () =>
         expect(existsSync(join(appDir, "keys/app.key"))).toBe(true);
         expect(existsSync(join(appDir, "keys/app.pub"))).toBe(true);
         expect(existsSync(join(appDir, "docs/home.envelope.json"))).toBe(true);
-        expect(existsSync(join(appDir, ".gemini/settings.json"))).toBe(true);
+        expect(existsSync(join(appDir, ".agents/mcp_config.json"))).toBe(true);
         expect(existsSync(join(appDir, ".mcp.json"))).toBe(true);
 
-        const geminiCfg = JSON.parse(readFileSync(join(appDir, ".gemini/settings.json"), "utf8"));
-        expect(geminiCfg.mcpServers["elur-sdui"].args[0]).toBe(
+        const agentsCfg = JSON.parse(readFileSync(join(appDir, ".agents/mcp_config.json"), "utf8"));
+        expect(agentsCfg.mcpServers["elur-sdui"].args[0]).toBe(
             "./node_modules/@elurjs/universal/cli/elur.mjs",
         );
 

@@ -59,10 +59,13 @@ export type { SduiWorkletSpec } from "./worklets";
 export { materializeMachines, validateMachines } from "./machines";
 export type { MachineInstance, SduiMachine, SduiTransition } from "./machines";
 export {
-    A2UI_BASIC_CATALOG, A2UI_COMPONENTS, A2UI_VERSIONS,
-    a2uiActions, a2uiSignalName, createA2uiRenderer,
+    A2UI_BASIC_CATALOG, A2UI_BASIC_CATALOG_V1, A2UI_COMPONENTS,
+    A2UI_VERSIONS, a2uiActions, a2uiSignalName, createA2uiRenderer,
 } from "./a2ui";
-export type { A2uiMessage, A2uiRenderer } from "./a2ui";
+export type {
+    A2uiMessage, A2uiRenderer, A2uiRendererFunction, A2uiRendererOpts,
+    A2uiSpec,
+} from "./a2ui";
 export {
     createA2uiSurface, mountA2uiSurface,
 } from "./a2uiSurface";
