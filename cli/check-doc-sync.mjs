@@ -36,11 +36,18 @@ const D = data.divergences;
 const PLATS = data.capabilities?.platforms ?? ["web", "android"];
 const PLAT_LABELS = PLATS.map((p) =>
     ({ web: "Web", android: "Android", linux: "Linux (GTK4)" })[p] ?? p);
-const tableOf = (head, rows) => [
-    `| ${head.join(" | ")} |`,
-    `| ${head.map(() => "---").join(" | ")} |`,
-    ...rows.map((r) => `| ${r.map(cell).join(" | ")} |`),
-].join("\n");
+const missingCells = [];
+const tableOf = (head, rows) => {
+    for (const r of rows)
+        for (const c of r)
+            if (c === undefined || c === null)
+                missingCells.push(`tabla '${head[0]}': fila \`${r[0]}\` sin dato`);
+    return [
+        `| ${head.join(" | ")} |`,
+        `| ${head.map(() => "---").join(" | ")} |`,
+        ...rows.map((r) => `| ${r.map((c) => cell(c ?? "⚠ sin dato")).join(" | ")} |`),
+    ].join("\n");
+};
 const level = (l) => (l === "no" ? "**no**" : l);
 
 // Ficha editorial por contrato: el número lo pone el gate, la decisión
@@ -75,6 +82,9 @@ const BLOCKS = {
     /** Línea de divergencias con desglose por clase. */
     divergences: () =>
         `${D.total} divergencias: ${D.normativa} normativas, ${D.aproximacion} aproximaciones, ${D["bug-aceptado"]} bugs aceptados (fuentes: ${D.geo} geométricas + ${D.capability} capability + ${D.structural} structural)`,
+    /** Presupuesto del manifiesto de divergencias — §9.2. */
+    "divergence-budget": () =>
+        `aproximacion: ${(D.budget || {}).aproximacion} congelado, bug-aceptado: ${(D.budget || {})["bug-aceptado"] ?? 0}, normativa sin tope`,
     /** Celda de conteo unit (tests/unit) — formato "N archivos, M tests". */
     "test-counts": () =>
         `**${C.unitFiles} archivos${C.unitTests ? `, ${C.unitTests} tests` : ""}**`,
@@ -272,6 +282,9 @@ for (const file of targets) {
         }
     }
 }
+
+for (const m of missingCells)
+    errors.push(`docgen: ${m} — completa la fuente (catalog/semantics/schema)`);
 
 if (errors.length) {
     for (const e of errors) console.error(`  ✗ ${e}`);

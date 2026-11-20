@@ -1250,92 +1250,110 @@
     "label": {
       "web": "img → alt; resto → aria-label",
       "android": "View.contentDescription",
-      "linux": "GTK_ACCESSIBLE_PROPERTY_LABEL (en `text`, GtkLabel usa su propio texto — aprox)"
+      "linux": "GTK_ACCESSIBLE_PROPERTY_LABEL (en `text`, GtkLabel usa su propio texto — aprox)",
+      "windows": "AutomationProperties.SetName (UIA Name — verificado UIA Win10 22H2 + Win11 empaquetado)"
     },
     "accessible": {
       "web": "false → aria-hidden=\"true\"",
       "android": "IMPORTANT_FOR_ACCESSIBILITY_NO / YES",
-      "linux": "false → accessible-role NONE (fuera del árbol AT); true restaura el rol"
+      "linux": "false → accessible-role NONE (fuera del árbol AT); true restaura el rol",
+      "windows": "AutomationProperties.SetAccessibilityView (false → Raw, fuera del árbol UIA; true → Control)"
     },
     "role": {
       "web": "atributo role",
       "android": "AccessibilityNodeInfoCompat.roleDescription",
-      "linux": "accessible-role por instancia + ROLE_DESCRIPTION con el nombre ARIA"
+      "linux": "accessible-role por instancia + ROLE_DESCRIPTION con el nombre ARIA",
+      "windows": "AutomationProperties.SetLocalizedControlType + HeadingLevel en text h1-h6"
     },
     "live": {
       "web": "aria-live",
       "android": "View.accessibilityLiveRegion (1=polite, 2=assertive)",
-      "linux": "gtk_accessible_announce al cambiar el texto (polite/assertive)"
+      "linux": "gtk_accessible_announce al cambiar el texto (polite/assertive)",
+      "windows": "AutomationProperties.SetLiveSetting (polite/assertive → evento UIA LiveRegionChanged)"
     },
     "checked": {
       "web": "input → .checked (a11y nativa; \"mixed\" → indeterminate); resto → aria-checked",
       "android": "CompoundButton.isChecked + nodeInfo.checkable/checked; \"mixed\" → stateDescription",
-      "linux": "GtkSwitch.active + GTK_ACCESSIBLE_STATE_CHECKED (\"mixed\" → tristate nativo)"
+      "linux": "GtkSwitch.active + GTK_ACCESSIBLE_STATE_CHECKED (\"mixed\" → tristate nativo)",
+      "windows": "IsOn/IsChecked del control → patrón Toggle UIA (\"mixed\" → indeterminate)"
     },
     "selected": {
       "web": "aria-selected",
       "android": "View.isSelected",
-      "linux": "GTK_ACCESSIBLE_STATE_SELECTED"
+      "linux": "GTK_ACCESSIBLE_STATE_SELECTED",
+      "windows": "peer ElurA11y → patrón SelectionItem"
     },
     "disabled": {
       "web": "aria-disabled + atributo disabled en form elements",
       "android": "View.isEnabled = !v",
-      "linux": "gtk_widget_set_sensitive + GTK_ACCESSIBLE_STATE_DISABLED"
+      "linux": "gtk_widget_set_sensitive + GTK_ACCESSIBLE_STATE_DISABLED",
+      "windows": "Control.IsEnabled = !v + IsHitTestVisible (UIA lo hereda del control)"
     },
     "hint": {
       "web": "input/textarea → aria-placeholder; resto → aria-description",
       "android": "nodeInfo.hintText",
-      "linux": "GTK_ACCESSIBLE_PROPERTY_DESCRIPTION"
+      "linux": "GTK_ACCESSIBLE_PROPERTY_DESCRIPTION",
+      "windows": "AutomationProperties.SetHelpText (UIA HelpText)"
     },
     "focused": {
       "web": "el.focus() / el.blur()",
       "android": "requestFocus() / clearFocus()",
-      "linux": "gtk_widget_grab_focus / gtk_root_set_focus(NULL)"
+      "linux": "gtk_widget_grab_focus / gtk_root_set_focus(NULL)",
+      "windows": "Focus(Programmatic) del control interno (difere a Loaded si el nodo aún no está en el árbol)"
     },
     "focusable": {
       "web": "tabindex=0 | -1; null retira",
       "android": "View.isFocusable",
-      "linux": "gtk_widget_set_focusable; null → default del widget"
+      "linux": "gtk_widget_set_focusable; null → default del widget",
+      "windows": "IsTabStop del control interno"
     },
     "expanded": {
       "web": "aria-expanded",
       "android": "nodeInfo.addAction(ACTION_EXPAND|ACTION_COLLAPSE) → evento `action`",
-      "linux": "GTK_ACCESSIBLE_STATE_EXPANDED"
+      "linux": "GTK_ACCESSIBLE_STATE_EXPANDED",
+      "windows": "peer ElurA11y → patrón ExpandCollapse"
     },
     "invalid": {
       "web": "aria-invalid",
       "android": "nodeInfo.setContentInvalid(on)",
-      "linux": "GTK_ACCESSIBLE_STATE_INVALID (true/grammar/spelling)"
+      "linux": "GTK_ACCESSIBLE_STATE_INVALID (true/grammar/spelling)",
+      "windows": "AutomationProperties.SetIsDataValidForForm(!v) (≡ aria-invalid)"
     },
     "required": {
       "web": "aria-required + atributo required en input/textarea/select",
       "android": "nodeInfo.stateDescription (aprox — sin flag nativo)",
-      "linux": "GTK_ACCESSIBLE_PROPERTY_REQUIRED"
+      "linux": "GTK_ACCESSIBLE_PROPERTY_REQUIRED",
+      "windows": "AutomationProperties.SetIsRequiredForForm"
     },
     "valueMin": {
       "web": "aria-valuemin",
       "android": "nodeInfo.rangeInfo.min (RangeInfoCompat — requiere min+max+now)",
-      "linux": "GTK_ACCESSIBLE_PROPERTY_VALUE_MIN"
+      "linux": "GTK_ACCESSIBLE_PROPERTY_VALUE_MIN",
+      "windows": "peer ElurA11y → patrón RangeValue (min)"
     },
     "valueMax": {
       "web": "aria-valuemax",
       "android": "nodeInfo.rangeInfo.max (RangeInfoCompat — requiere min+max+now)",
-      "linux": "GTK_ACCESSIBLE_PROPERTY_VALUE_MAX"
+      "linux": "GTK_ACCESSIBLE_PROPERTY_VALUE_MAX",
+      "windows": "peer ElurA11y → patrón RangeValue (max)"
     },
     "valueNow": {
       "web": "aria-valuenow",
       "android": "nodeInfo.rangeInfo.current (RangeInfoCompat — requiere min+max+now)",
-      "linux": "GTK_ACCESSIBLE_PROPERTY_VALUE_NOW"
+      "linux": "GTK_ACCESSIBLE_PROPERTY_VALUE_NOW",
+      "windows": "peer ElurA11y → patrón RangeValue (current)"
     },
     "valueText": {
       "web": "aria-valuetext",
       "android": "nodeInfo.stateDescription (aprox — TalkBack lo lee como estado)",
-      "linux": "GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT"
+      "linux": "GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT",
+      "windows": "peer ElurA11y → patrón Value (texto del valor)"
     },
     "actions": {
       "web": "sin equivalente DOM (evento `elur:action` sí enlaza)",
       "android": "nodeInfo.addAction(AccessibilityActionCompat) → performAccessibilityAction → `action`",
-      "linux": "GAction por instancia (muxer del widget, grupo 'elur') → AT-SPI Action.DoAction → `action` — AT anuncia 'elur.<id>', sin canal para la etiqueta (ADR-0190)"
+      "linux": "GAction por instancia (muxer del widget, grupo 'elur') → AT-SPI Action.DoAction → `action` — AT anuncia 'elur.<id>', sin canal para la etiqueta (ADR-0190)",
+      "windows": "sin canal UIA por instancia — gap declarado (acciones custom por peer pendiente)"
     }
   },
   "elements": {
