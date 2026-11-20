@@ -26,10 +26,10 @@ metadata:
 
 You are inside a project created with `elur create --template sdui`
 (markers: `keys/app.key`, a `gateway` script in package.json, an MCP
-config at the root — `opencode.json` / `.mcp.json` /
-`.gemini/settings.json` — or the `elur-sdui` server already registered
-in your client's MCP config) and the user asks you to build, modify, or
-publish UI on the running app.
+config in the project — `opencode.json` / `.mcp.json` /
+`.agents/mcp_config.json` / `.cursor/mcp.json` — or the `elur-sdui`
+server already registered in your client's MCP config) and the user
+asks you to build, modify, or publish UI on the running app.
 
 ## THE RULE: publish UI only through MCP tools
 
@@ -47,9 +47,10 @@ The live surface is updated **exclusively** by MCP tools. The following are
 Si las tools `sdui_*`/`a2ui_*` **no están visibles** en tu sesión MCP,
 registra el servidor `elur-sdui` en la config MCP de tu cliente
 (descriptor canónico y rutas por cliente en `AGENTS.md` §Configurar el
-servidor MCP: `.mcp.json`, `opencode.json`, `.gemini/settings.json`,
+servidor MCP: `.mcp.json`, `opencode.json`, `.agents/mcp_config.json`,
+`.cursor/mcp.json`, `~/.gemini/config/mcp_config.json`,
 `~/.config/devin/mcp_config.json`, `~/.codeium/windsurf/mcp_config.json`,
-`~/.gemini/antigravity/mcp_config.json`, …) y reinicia la sesión. Si ni
+…) y reinicia la sesión. Si ni
 así aparecen, dilo al usuario en vez de improvisar con el CLI.
 
 ## Flujo obligatorio para cualquier cambio de UI

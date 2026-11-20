@@ -165,7 +165,8 @@ writeFileSync(join(dest, "elur.app.json"), JSON.stringify({
 if (template === "sdui") {
     mkdirSync(join(dest, "keys"), { recursive: true });
     mkdirSync(join(dest, "docs"), { recursive: true });
-    mkdirSync(join(dest, ".gemini"), { recursive: true });
+    mkdirSync(join(dest, ".agents"), { recursive: true });
+    mkdirSync(join(dest, ".cursor"), { recursive: true });
 
     const { privateKey, publicKey } = generateKeyPairSync("ed25519");
     const privPem = privateKey.export({ format: "pem", type: "pkcs8" });
@@ -275,7 +276,7 @@ if (template === "sdui") {
                                 when: { ref: "showGuide" },
                                 then: {
                                     type: "text",
-                                    text: "1) bun run gateway  2) bun run dev  3) ejecuta gemini/opencode/claude en esta carpeta: las tools MCP publican en vivo sin recompilar.",
+                                    text: "1) bun run gateway  2) bun run dev  3) ejecuta antigravity/opencode/claude en esta carpeta: las tools MCP publican en vivo sin recompilar.",
                                     style: { color: "#FFD166", fontSize: 13 },
                                 },
                             },
@@ -313,15 +314,22 @@ if (template === "sdui") {
         },
     };
     writeFileSync(
-        join(dest, ".gemini/settings.json"),
-        JSON.stringify(mcpConfig, null, 2) + "\n",
-    );
-    writeFileSync(
         join(dest, ".mcp.json"),
         JSON.stringify(mcpConfig, null, 2) + "\n",
     );
-    // OpenCode usa su propio esquema: raíz "mcp" + type "local" +
-    // command como array plano (no command/args separados).
+    // Antigravity (App/IDE/CLI comparten config): mcpServers estándar en
+    // el archivo MCP del workspace.
+    writeFileSync(
+        join(dest, ".agents/mcp_config.json"),
+        JSON.stringify(mcpConfig, null, 2) + "\n",
+    );
+    // Cursor: config de proyecto en .cursor/mcp.json — mismo esquema.
+    writeFileSync(
+        join(dest, ".cursor/mcp.json"),
+        JSON.stringify(mcpConfig, null, 2) + "\n",
+    );
+    // OpenCode v2 usa su propio esquema: "mcp"."servers".<nombre> +
+    // type "local" + command como array plano (no command/args separados).
     const oc = mcpConfig.mcpServers["elur-sdui"];
     writeFileSync(
         join(dest, "opencode.json"),
@@ -329,10 +337,11 @@ if (template === "sdui") {
             {
                 $schema: "https://opencode.ai/config.json",
                 mcp: {
-                    "elur-sdui": {
-                        type: "local",
-                        command: [oc.command, ...oc.args],
-                        enabled: true,
+                    servers: {
+                        "elur-sdui": {
+                            type: "local",
+                            command: [oc.command, ...oc.args],
+                        },
                     },
                 },
             },
@@ -361,20 +370,21 @@ ${JSON.stringify(mcpConfig, null, 2)}
 
 | Cliente | Archivo de config | Esquema |
 | --- | --- | --- |
-| Claude Code / Cursor / clientes genéricos | \`.mcp.json\` (proyecto) | \`mcpServers\` (el de arriba) |
-| OpenCode | \`opencode.json\` (proyecto) | \`mcp\` + \`type:"local"\` + \`command\` array plano |
-| Gemini CLI | \`.gemini/settings.json\` (proyecto) | \`mcpServers\` |
+| Claude Code / clientes genéricos | \`.mcp.json\` (proyecto) — ya generado | \`mcpServers\` (el de arriba) |
+| Antigravity (App / IDE / CLI \`agy\`) | \`.agents/mcp_config.json\` (workspace) — ya generado; global: \`~/.gemini/config/mcp_config.json\` | \`mcpServers\` |
+| Cursor | \`.cursor/mcp.json\` (proyecto) — ya generado; global: \`~/.cursor/mcp.json\` | \`mcpServers\` |
+| OpenCode | \`opencode.json\` (proyecto) — ya generado | \`mcp.servers.<nombre>\` + \`type:"local"\` + \`command\` array |
 | Devin | \`~/.config/devin/mcp_config.json\` | \`mcpServers\` |
 | Windsurf | \`~/.codeium/windsurf/mcp_config.json\` | \`mcpServers\` |
-| Antigravity | \`~/.gemini/antigravity/mcp_config.json\` | \`mcpServers\` |
 | VS Code | \`.vscode/mcp.json\` | \`servers\` (misma entrada) |
 
 Cualquier otro entorno: localiza dónde declara servidores MCP stdio y
 registra el mismo bloque \`elur-sdui\` (en esquema OpenCode sería
-\`{ "type": "local", "command": ["bun", ...args] }\`). Tras registrarlo
-reinicia el cliente/sesión para que cargue las tools — si las
-\`sdui_*\`/\`a2ui_*\` no aparecen en tu sesión, dilo al usuario; **no
-improvices** con el CLI ni editando envelopes.
+\`{ "type": "local", "command": ["bun", ...args] }\` bajo
+\`mcp.servers\`). Tras registrarlo reinicia el cliente/sesión para que
+cargue las tools — si las \`sdui_*\`/\`a2ui_*\` no aparecen en tu
+sesión, dilo al usuario; **no improvices** con el CLI ni editando
+envelopes.
 
 Requisito previo: \`bun install\` hecho (el server vive en el paquete) y
 \`bun run gateway\` corriendo para que publish/serve respondan.

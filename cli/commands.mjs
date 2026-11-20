@@ -38,7 +38,7 @@ export const CLI_COMMANDS = [
     },
     {
         cmd: "`elur create <dir> [--template default|sdui]`",
-        fn: "Scaffold de app consumidora (composition root, `elur.app.json`; `--template sdui` genera llaves ed25519, `.gemini/settings.json`/`.mcp.json` y cliente live A2UI+SDUI)",
+        fn: "Scaffold de app consumidora (composition root, `elur.app.json`; `--template sdui` genera llaves ed25519, `.mcp.json`/`.agents/mcp_config.json`/`.cursor/mcp.json`/`opencode.json` y cliente live A2UI+SDUI)",
         estado: "Implementado (ADR-0103/0218)", sub: ["create"],
     },
     {

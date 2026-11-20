@@ -38,7 +38,8 @@ bun add @elurjs/universal
   prerequisitos por plataforma, qué hace cada script dev/build y las
   reglas del proyecto (en `sdui` además el contrato MCP completo).
 - `--template sdui` añade llaves Ed25519, `docs/home.envelope.json`
-  firmado, `.gemini/settings.json`/`.mcp.json`/`opencode.json` apuntando
+  firmado, `.mcp.json`/`.agents/mcp_config.json`/`.cursor/mcp.json`/
+  `opencode.json` apuntando
   al MCP del paquete, `docs/skills/elur-sdui-mcp/` y el cliente live
   (ADR-0218).
 
