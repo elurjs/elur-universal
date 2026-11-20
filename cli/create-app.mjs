@@ -144,6 +144,28 @@ Referencia completa: \`docs/INSTALACION-Y-DEV.md\` (las rutas
 \`cli/\`/\`targets/\`/\`native/\` que cita son del paquete instalado —
 \`node_modules/@elurjs/universal/\`).`;
 
+// Sección responsive compartida — modelo vigente en código y docs.
+const agentsResponsive = `## Responsive
+
+- Signals de entorno DOM-free (\`src/runtime/environment.ts\`):
+  \`viewport\` = \`{width, height, breakpoint, fontScale}\` con
+  breakpoints fijos — compact <600, medium <840, expanded ≥840;
+  \`windowInsets\` (safe-area + \`imeBottom\` del teclado) y
+  \`reducedMotion\`. El host las actualiza en resize/rotación/a11y; se
+  consumen como cualquier signal (\`computed\` + interpolación en
+  \`ui\`\`). No hay media queries: el modelo es breakpoint-signal +
+  Yoga flexbox, igual en los 4 targets.
+- Bifurcación por SO: \`Platform.select({android, web, …})\`.
+- En documentos SDUI el \`style\` es el mismo Yoga (\`flex\`, \`%\`,
+  \`flexWrap\`, \`minWidth\`/\`maxWidth\`, \`aspectRatio\`,
+  \`columns\` en \`list\`) — la mayoría del responsive es intrínseco.
+  Para layout estructural por tamaño: declara una signal en el doc
+  (\`"signals": {"vw": 0}\`), aliméntala desde \`viewport\` en el
+  código (\`mounted.signals["vw"].value = viewport.value.width\` o
+  \`updateDataModel\` en A2UI) y usa \`when\`/\`switch\` con
+  \`gte\`/\`lt\`. Ojo: el handshake \`profile\` solo lleva
+  platform/ir/sdui — el gateway no conoce el tamaño de pantalla.`;
+
 writeFileSync(join(dest, "package.json"), JSON.stringify({
     name: appName.toLowerCase().replace(/\s+/g, "-"),
     private: true,
@@ -213,7 +235,7 @@ if (template === "sdui") {
                             },
                             {
                                 type: "text",
-                                text: "Abre tu agente (Gemini CLI / Cursor / Claude) en esta carpeta y pídele crear una pantalla A2UI o SDUI.",
+                                text: "Abre tu agente (Antigravity / Cursor / Claude Code) en esta carpeta y pídele crear una pantalla A2UI o SDUI.",
                                 style: { color: "#9FD4E8", fontSize: 14 },
                             },
                             {
@@ -417,7 +439,29 @@ Requisito previo: \`bun install\` hecho (el server vive en el paquete) y
 - Refs de evento: \`{ref:"event"}.data.text\` / \`.data.checked\` /
   \`.data.progress\` (es un EventEnvelope, no un valor plano).
 
+## Arquitectura: código + superficie
+
+- El shell compilado (\`src/app.ts\`) envuelve la región viva: el body
+  se interpola como \`\${body}\` dentro del \`ui\`\`.
+  \`fetchServed\` + \`materializeServed\` convierten el envelope firmado
+  en \`{document, signals, handlers}\` (el mismo shape que produce
+  \`ui\`\`); \`mountA2uiSurface\` hace lo propio con mensajes A2UI.
+- Patrones válidos: doc como ruta entre rutas de código; doc embebido
+  como sección dentro de una página compilada; N regiones vivas cada
+  una con su propio ciclo de publicación.
+- Puente de datos — doc→código: \`emitAction\` recibe intents
+  \`{emit:"nombre", args:{…}}\` (formularios, taps → lógica, \`router\`,
+  \`kv\`). Código→doc: \`updateDataModel\` con \`append:true\` (parche
+  O(1) sin remount) o escritura en \`mounted.signals\`. El loop:
+  doc emite → tu lógica resuelve → reescribes el dataModel.
+- Estado: signals del doc (\`set\`/\`send\`/máquinas) viven dentro del
+  documento; signals de la app viven en el código. El doc es **dato** —
+  solo nodos del catálogo — así que los componentes de código
+  contienen regiones de doc, nunca al revés.
+
 ${agentsDev}
+
+${agentsResponsive}
 
 ## Fronteras
 
@@ -828,6 +872,8 @@ declarativo que \`mountApp\` aplica al backend de cada plataforma
 (web/android/linux/windows).
 
 ${agentsDev}
+
+${agentsResponsive}
 
 ## Reglas
 
