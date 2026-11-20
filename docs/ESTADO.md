@@ -576,8 +576,9 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   backends (ADR-0109).
   Detalle completo en `docs/IMPLEMENTACION-NATIVA-v5.md`.
 - **Residuales no bloqueantes**: firma de publicación real (del
-  publisher, R7.1); publicación externa de paquetes
-  npm/AAR (`deuda/i18n-libreria-separada.md` §residual);
+  publisher, R7.1); ~~publicación externa de paquetes npm~~ (resuelto
+  2026-11 — `@elurjs/universal` público en registry.npmjs.org;
+  queda AAR/Maven — `deuda/i18n-libreria-separada.md` §residual);
   aceptación final de la matriz R7.8.
   (R7.3 cerrado 2026-09-30: el host loguea `dlAbi`/`moduleAbi`/
   engine/fp del manifiesto al init — `MainActivity.kt`).

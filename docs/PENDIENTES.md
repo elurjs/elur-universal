@@ -62,9 +62,10 @@ también el documento afectado en el mismo commit.
 
 - [ ] **Repositorio público** — hoy privado; la fuente del documento
   quedó interna por decisión. Detalle: §12.
-- [ ] **Firma OWFa + publicación npm** (`@elurjs/*` sigue
-  `private: true`) **+ proceso RFC + registro de reportes `run-tck`**
-  de terceros. Detalle: §12.
+- [ ] **Firma OWFa + proceso RFC + registro de reportes `run-tck`**
+  de terceros. Detalle: §12. *(npm resuelto 2026-11:
+  `@elurjs/universal` público en registry.npmjs.org — el scaffold
+  `elur create` funciona desde el tarball.)*
 - [ ] **Un tercero real** implementando un host desde el documento —
   el estándar de conformidad está listo (TCK gate de versiones +
   reporte JSON), falta el tercero. Detalle: §12.
@@ -397,9 +398,12 @@ reporte nuevo:
 
 - iOS completo (ADR-0010, requiere Mac; spec lista en
   `toolchain-y-distribucion.md` §9/T-7).
-- Desktop nativo — Linux implementado (GTK4); Windows siguiente;
-  macOS y ChromeOS pendientes (ADR-0180 — Tauri descartado).
-- Publicación npm pública de `@elurjs/*`.
+- Desktop nativo — Linux (GTK4) y Windows (WinUI 3, ADR-0220)
+  implementados; macOS y ChromeOS pendientes (ADR-0180 — Tauri
+  descartado).
+- ~~Publicación npm pública de `@elurjs/*`~~ — resuelto 2026-11
+  (`@elurjs/universal` público, `elur create` verificado desde el
+  tarball).
 - SPM/xcframework (depende de iOS).
 - Firma real de release (plumbing implementado, keystore del publisher).
 - Maven Central/Sonatype real (repo remoto por env ya soportado).
@@ -1244,8 +1248,9 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   el build reproducible es `bun run build:spec` (ADR-0178).
 - [ ] **Gobernanza**: proceso de RFC para cambios de contrato, política
   de versiones publicada, registro de reportes de conformidad.
-- [ ] **Publicación y firma**: npm `@elurjs/*` (hoy `private: true`,
-  exports a `.ts`), AAR en Maven, provenance; **device farm** para T6.
+- [ ] **Publicación y firma**: ~~npm `@elurjs/*`~~ (resuelto
+  2026-11 — público en registry, exports a `.ts`), AAR en Maven,
+  provenance; **device farm** para T6.
 - [x] **Mapeo estilo→Yoga en `native/layout`** (ADR-0174,
   2026-10-13): tabla única en `native/layout/elur_layout_style.{h,cpp}`
   — Android, Linux y el oráculo la compilan y llaman (corpus 31/31,
