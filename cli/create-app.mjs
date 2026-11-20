@@ -83,8 +83,8 @@ if (template === "sdui") {
 }
 
 // Contexto de entorno/dev/build embebido en el AGENTS.md de todo
-// scaffold — condensa docs/INSTALACION-Y-DEV.md (que además se copia
-// íntegra a docs/ del proyecto).
+// scaffold — condensa docs/INSTALACION-Y-DEV.md (la doc completa vive
+// en el paquete instalado; no se copia al proyecto).
 const agentsDev = `## Entorno, desarrollo y build
 
 Toolchain: el paquete instala el binario \`elur\`
