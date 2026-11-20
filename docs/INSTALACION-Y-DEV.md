@@ -34,9 +34,13 @@ bun add @elurjs/universal
 - `targets/android/` — copia propia del proyecto Gradle (applicationId,
   scheme y marcadores `BEGIN/END ELUR MODULE *` sustituidos; sin outputs
   ni `local.properties`, que se genera si hay SDK detectable).
+- `AGENTS.md` + `docs/INSTALACION-Y-DEV.md` — contexto para agentes:
+  prerequisitos por plataforma, qué hace cada script dev/build y las
+  reglas del proyecto (en `sdui` además el contrato MCP completo).
 - `--template sdui` añade llaves Ed25519, `docs/home.envelope.json`
   firmado, `.gemini/settings.json`/`.mcp.json`/`opencode.json` apuntando
-  al MCP del paquete y el cliente live (ADR-0218).
+  al MCP del paquete, `docs/skills/elur-sdui-mcp/` y el cliente live
+  (ADR-0218).
 
 `elur doctor` verifica el entorno tras instalar (exit ≠ 0 si falta algo
 requerido): bun, JDK, `ANDROID_HOME`/SDK (+`ndk/`, `cmake/` del SDK,

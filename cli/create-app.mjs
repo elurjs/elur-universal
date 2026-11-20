@@ -82,6 +82,68 @@ if (template === "sdui") {
         "elur sdui inspect docs/home.envelope.json";
 }
 
+// Contexto de entorno/dev/build embebido en el AGENTS.md de todo
+// scaffold — condensa docs/INSTALACION-Y-DEV.md (que además se copia
+// íntegra a docs/ del proyecto).
+const agentsDev = `## Entorno, desarrollo y build
+
+Toolchain: el paquete instala el binario \`elur\`
+(\`node_modules/.bin\`); los scripts de \`package.json\` ya lo invocan.
+\`bun run doctor\` valida el entorno (web/android — linux/windows no
+tienen checks aún).
+
+Prerequisitos por plataforma:
+- web — bun + navegador.
+- android — JDK 17+, Android SDK (\`ANDROID_HOME\`/\`ANDROID_SDK_ROOT\`
+  o \`targets/android/local.properties\` \`sdk.dir\`), \`cmake\` del
+  SDK, Gradle via wrapper. Loop dev: device/emulador + \`adb\`; sin
+  device online el bundle queda generado sin push.
+- linux — \`libgtk-4-dev\`, \`libsoup-3.0\` dev, \`fontconfig\`,
+  \`cmake\`, \`pkg-config\`, compilador C++20, X11/Wayland. El host se
+  compila aparte: \`cmake -B targets/linux/build && cmake --build
+  targets/linux/build\` (el scaffold no copia \`targets/linux\` — el
+  source está en \`node_modules/@elurjs/universal/targets/linux\`).
+- windows — host remoto por SSH: \`ELUR_WIN_SSH=user@host[:port]\`
+  habilita el relanzado (scp a \`ELUR_WIN_DIR\` + \`schtasks /run
+  /tn ELUR_WIN_TASK\`, ADR-0220).
+
+Qué hace cada script:
+- \`bun run dev\` — web: \`targets/web/dist\` + servidor en
+  http://localhost:3419 con SSE auto-reload; \`--dev-fast\` omite
+  ES5/HBC/QJSC (el host cae a source JS).
+- \`bun run dev:android\` — sin dev-fast (genera además HBC/QJSC); hot
+  path: \`adb push generated/elurApp.js\` → \`am start …dev -e appAsset
+  elurApp.dev.js -e devSeq <ms>\` — hot reload con snapshot nav+app
+  preservado (ADR-0111). Exige el APK \`.dev\` instalado una vez
+  (\`bun run build:android\` + \`adb install\`, o \`elur dev --target
+  android --full\` que compila, instala y lanza).
+- \`bun run dev:linux\` — \`generated/elurApp.js\` + relanza
+  \`targets/linux/build/elur-linux\` si hay binario + display;
+  \`--full\` además corre \`cmake --build\` del host.
+- \`bun run gen:routes\` — regenera \`src/routes.gen.ts\` cuando hay
+  \`app/\` con \`page.ts\` (\`elur dev\` lo corre solo al detectarlo).
+- Builds — \`build:web\` → \`targets/web/dist\` (app.js IIFE +
+  index.html; \`--ssr\`/\`--ssg\` emiten aparte); \`build:android\` →
+  assets JS + .hbc/.qjsc + APK debug (\`--aab\`/\`--release\`/
+  \`--splits\`/\`--minify\`; release exige \`--engine\`);
+  \`build:linux\` → \`generated/\` + registrar de módulos; packaging
+  linux: \`bun node_modules/@elurjs/universal/cli/package-linux.mjs
+  --format appimage|deb|rpm|flatpak\` (ADR-0186).
+- \`elur dev --target <p>\` watch-reconstruye \`src/\`, \`packages/\` y
+  el entry (debounce 400 ms); flags: \`--dev-fast\`, \`--no-serve\`,
+  \`--full\`, \`--json\` (NDJSON).
+
+Estructura: \`elur.app.json\` (identidad T-2), \`src/entry.ts\`
+(composition root — \`mountApp\` resuelve \`mount.<plataforma>.ts\` en
+build, ADR-0101), \`src/app.ts\` (pantalla raíz con el tag \`\` ui\` \`\`),
+\`generated/\` (salida de build — nunca editar), \`targets/android/\`
+(proyecto Gradle propio; los módulos de paquetes se reintegran en cada
+build por los marcadores BEGIN/END ELUR MODULE *).
+
+Referencia completa: \`docs/INSTALACION-Y-DEV.md\` (las rutas
+\`cli/\`/\`targets/\`/\`native/\` que cita son del paquete instalado —
+\`node_modules/@elurjs/universal/\`).`;
+
 writeFileSync(join(dest, "package.json"), JSON.stringify({
     name: appName.toLowerCase().replace(/\s+/g, "-"),
     private: true,
@@ -313,6 +375,8 @@ cliente de IA las lanza solo desde \`opencode.json\`, \`.mcp.json\` o
   úsalo para cambios solo de datos.
 - Refs de evento: \`{ref:"event"}.data.text\` / \`.data.checked\` /
   \`.data.progress\` (es un EventEnvelope, no un valor plano).
+
+${agentsDev}
 
 ## Fronteras
 
@@ -702,6 +766,35 @@ import { mountApp } from "@elurjs/universal/app/mount";
 import { createApp } from "./app";
 
 void mountApp(createApp());
+`);
+}
+
+// Contexto para agentes: la referencia completa de install/dev/build
+// viaja en docs/ del proyecto (las rutas que cita son del paquete
+// instalado — el AGENTS.md lo aclara).
+mkdirSync(join(dest, "docs"), { recursive: true });
+cpSync(
+    join(root, "docs/INSTALACION-Y-DEV.md"),
+    join(dest, "docs/INSTALACION-Y-DEV.md"),
+);
+
+if (template !== "sdui") {
+    writeFileSync(join(dest, "AGENTS.md"), `# AGENTS — Elur project
+
+App consumidora de \`@elurjs/universal\` (scaffold \`elur create\`,
+ADR-0103). La UI vive en \`src/\` con el tag \`\` ui\` \`\` → IR
+declarativo que \`mountApp\` aplica al backend de cada plataforma
+(web/android/linux/windows).
+
+${agentsDev}
+
+## Reglas
+
+- \`generated/\` y \`targets/*/dist/\` son salida de build — nunca
+  editarlos.
+- El toolchain está en el paquete:
+  \`node_modules/@elurjs/universal/cli/\` (los scripts de
+  \`package.json\` ya lo invocan).
 `);
 }
 
