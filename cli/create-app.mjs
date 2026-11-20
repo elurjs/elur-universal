@@ -490,8 +490,8 @@ function swapBody(mounted: MountedSdui): void {
     });
 }
 
-/** HUD de desarrollo (rev · firma · mounts): false u oculta el bloque en producción. */
-const SHOW_HUD = true;
+/** HUD de desarrollo (rev · firma · mounts): true muestra la barra de diagnóstico. */
+const SHOW_HUD = false;
 
 function renderShell(): UIResult {
     const header = computed(() =>

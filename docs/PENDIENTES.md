@@ -1385,15 +1385,16 @@ paths duales), `maxlength` UTF-16 (entry+buffer), android `pinch`
   runner cierra `CloseMainWindow` antes de `Stop-Process` (el swapchain
   de un WinUI matado a la fuerza deja la presentación del siguiente
   launch en blanco hasta reiniciar el adaptador/VM).
-- [ ] **`shell` prop (normativa)** — hoy `no` en linux+windows por
-  diseño: la barra de tabs es cromo móvil. Decisión pendiente: tabs
-  desktop = `NavigationView` (winui) / `GtkStackSwitcher` (gtk)
-  anclado top/side, o `no` permanente con ADR. El *tipo* shell
-  (viewport nav) ya existe en los 3 nativos.
-- [ ] **Web/linux/windows `pinch`** — android ya emite; web puede
-  usar `touch`+`gesturechange`/PointerEvents (2 pointers);
-  linux `GtkGestureZoom`; windows `ManipulationDelta` con
-  `ManipulationMode::Scale`. ~medio día cada uno.
+- [x] **`shell` prop (normativa)** — CERRADO 2026-11-19 (ADR-0221):
+  `no` permanente en linux+windows — el chrome de tabs inferior es
+  idioma móvil; la vía es `chrome:"none"` + barra propia de la app
+  (misma decisión que ADR-0177 en linux). El *tipo* shell y el modelo
+  router/tabs funcionan en los 3 nativos.
+- [x] **Web/linux/windows `pinch`** — CERRADO 2026-11-19: emitido en
+  los 4 backends (web PointerEvents×2, android ScaleGestureDetector,
+  linux GtkGestureZoom, windows ManipulationDelta·Scale). Gestión
+  gestual real no medible con input inyectado — mismo gap que `pan`
+  (ADR-0220), pendiente hardware real.
 - [x] **Linux multiline — verificación GTK** — CERRADO 2026-11-19
   (ver §"Actualización 2026-11-19 noche" — AT-SPI medido).
 - [x] **`accessible=false` windows** — CERRADO 2026-11-19 con el

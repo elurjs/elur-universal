@@ -892,8 +892,8 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     shell: {
         web: "exact", android: "exact", linux: "no",
         windows: "no",
-        note: "linux: la barra de tabs (BottomNavigationView) es cromo móvil sin equivalente desktop — la vía es chrome:\"none\" + barra propia (ADR-0177); windows: sin wiring en el aplicador WinUI (warnOnce)",
-        divergence: { class: "normativa", adr: "ADR-0177" },
+        note: "desktop (linux+windows): la barra de tabs (BottomNavigationView) es cromo móvil sin equivalente idiomático — la vía normativa es chrome:\"none\" + barra propia de la app (ADR-0177/ADR-0221); el modelo router/shell sí funciona",
+        divergence: { class: "normativa", adr: "ADR-0221" },
     },
     animate: {
         web: "exact", android: "approx", linux: "approx",
