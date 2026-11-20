@@ -140,9 +140,9 @@ build, ADR-0101), \`src/app.ts\` (pantalla raíz con el tag \`\` ui\` \`\`),
 (proyecto Gradle propio; los módulos de paquetes se reintegran en cada
 build por los marcadores BEGIN/END ELUR MODULE *).
 
-Referencia completa: \`docs/INSTALACION-Y-DEV.md\` (las rutas
-\`cli/\`/\`targets/\`/\`native/\` que cita son del paquete instalado —
-\`node_modules/@elurjs/universal/\`).`;
+Referencia completa: \`node_modules/@elurjs/universal/docs/INSTALACION-Y-DEV.md\`
+— y \`docs/RESPONSIVE.md\` del mismo paquete para el modelo
+viewport/breakpoints.`;
 
 writeFileSync(join(dest, "package.json"), JSON.stringify({
     name: appName.toLowerCase().replace(/\s+/g, "-"),
@@ -433,7 +433,8 @@ ${agentsDev}
 - Guía detallada del flujo y anti-patrones:
   \`docs/skills/elur-sdui-mcp/SKILL.md\`
 - Arquitectura código+superficie y modelo responsive:
-  \`docs/SDUI-ARQUITECTURA.md\` + \`docs/RESPONSIVE.md\`
+  \`node_modules/@elurjs/universal/docs/SDUI-ARQUITECTURA.md\` +
+  \`node_modules/@elurjs/universal/docs/RESPONSIVE.md\`
 `);
 
     cpSync(join(root, "docs/skills"), join(dest, "docs/skills"), {
@@ -812,15 +813,8 @@ void mountApp(createApp());
 `);
 }
 
-// Contexto para agentes: las referencias de install/dev/build,
-// responsive y arquitectura SDUI viajan en docs/ del proyecto (las
-// rutas que citan son del paquete instalado — el AGENTS.md lo aclara).
-mkdirSync(join(dest, "docs"), { recursive: true });
-const scaffoldDocs = ["INSTALACION-Y-DEV.md", "RESPONSIVE.md",
-    ...(template === "sdui" ? ["SDUI-ARQUITECTURA.md"] : [])];
-for (const doc of scaffoldDocs) {
-    cpSync(join(root, "docs", doc), join(dest, "docs", doc));
-}
+// La documentación vive en el paquete instalado
+// (node_modules/@elurjs/universal/docs/) — no se copia al proyecto.
 
 if (template !== "sdui") {
     writeFileSync(join(dest, "AGENTS.md"), `# AGENTS — Elur project
@@ -839,8 +833,8 @@ ${agentsDev}
 - El toolchain está en el paquete:
   \`node_modules/@elurjs/universal/cli/\` (los scripts de
   \`package.json\` ya lo invocan).
-- Modelo responsive (viewport/breakpoints, código y documentos):
-  \`docs/RESPONSIVE.md\`
+- Docs del framework: \`node_modules/@elurjs/universal/docs/\`
+  (INSTALACION-Y-DEV, RESPONSIVE — modelo viewport/breakpoints).
 `);
 }
 
