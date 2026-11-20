@@ -2,7 +2,7 @@
 
 Estado: implementado (2026-10-12). OWFa 1.0 suscrito por el titular
 (`/s/` + fecha en `OWFA-1.0-Elur-Universal.md`, versionado en este
-repo). Pendiente la publicación del repositorio.
+repo). El repositorio es público.
 
 ## Contexto
 
@@ -83,12 +83,12 @@ dependencias (2026-10-12) verificó que ninguna fuerza la elección:
 
 ## Pendiente
 
-- **Publicación**: el OWFa está suscrito (`/s/` + 2026-10-12) pero la
-  promesa de patentes solo es visible para un tercero cuando el
-  repositorio sea público.
-- **Repositorio público** — sin publicar nada de esto, la licencia
-  existe pero no la ve nadie. (La fuente del documento `v6-src/` es
-  interna por decisión; lo que se publica es el PDF.)
+- **Publicación**: el OWFa está suscrito (`/s/` + 2026-10-12) y la
+  promesa de patentes es visible para terceros ahora que el
+  repositorio es público.
+- **Repositorio público** — resuelto: la licencia es visible para
+  cualquiera. (La fuente del documento `v6-src/` sigue interna por
+  decisión; lo que se publica es el PDF.)
 - **npm/Maven con provenance y firma** (sigue en PENDIENTES §12).
 - **Avisos OSS en el APK**: las dependencias Android tienen licencias
   visibles en `THIRD_PARTY_NOTICES.md`, pero el paquete no muestra una

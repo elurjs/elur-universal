@@ -30,7 +30,7 @@ también el documento afectado en el mismo commit.
 
 - [ ] **Spike iOS** — plan fase 0 acordado (2026-10-07): QuickJS-ng
   vendoreado, ObjC++ thin bridge, UIKit. Ejecutable sin Mac hasta
-  T1–T5 vía runner `macos-*` de CI (repo privado paga minutos ×10).
+  T1–T5 vía runner `macos-*` de CI (los minutos macOS facturan ×10).
   Detalle: §5, item «Spike iOS».
 - [ ] **Windows nativo** — siguiente target (ADR-0180). El más caro:
   WinUI 3 no cross-compila con mingw, necesita Windows real o runner
@@ -60,8 +60,8 @@ también el documento afectado en el mismo commit.
 
 ### Bloqueado por el autor (gobernanza, no técnico)
 
-- [ ] **Repositorio público** — hoy privado; la fuente del documento
-  quedó interna por decisión. Detalle: §12.
+- [x] **Repositorio público** — resuelto. La fuente del documento
+  (`v6-src/`) sigue interna por decisión (ADR-0178). Detalle: §12.
 - [ ] **Firma OWFa + proceso RFC + registro de reportes `run-tck`**
   de terceros. Detalle: §12. *(npm resuelto 2026-11:
   `@elurjs/universal` público en registry.npmjs.org — el scaffold
@@ -745,8 +745,8 @@ sigue abierto:
   `StateListDrawable`, `layoutParams` y `lineHeight` están calibrados
   contra TextView. No hace falta hardware propio: runner macOS de CI
   (GitHub `macos-*` — Apple Silicon con Xcode+Simulator) basta para
-  T1–T5 y la paridad geométrica en simulador; caveat: repo privado
-  paga minutos ×10 y el ciclo push→CI es lento. Linux ya llegó
+  T1–T5 y la paridad geométrica en simulador; caveat: los minutos
+  macOS facturan ×10 y el ciclo push→CI es lento. Linux ya llegó
   primero con `native/Yoga` extraído y el ABI `ElurBridge`
   especificado y ejercido por dos hosts.
 
@@ -1233,16 +1233,16 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   especificación bajo CC-BY-4.0 + OWFa 1.0 (`LICENSE-SPEC.md`,
   `OWFA-1.0-Elur-Universal.md`); `TRADEMARKS.md`; DCO 1.1 en
   `CONTRIBUTING.md`; OWFa 1.0 suscrito por el titular
-  (`OWFA-1.0-Elur-Universal.md`, `/s/` + 2026-10-12). **Pendiente:**
-  publicación del repo — sin publicar, la licencia existe pero no la
-  ve nadie.
+  (`OWFA-1.0-Elur-Universal.md`, `/s/` + 2026-10-12). **Resuelto:**
+  publicación del repo — el repositorio es público y la licencia es
+  visible para terceros.
 - [x] **Avisos OSS dentro del APK** (2026-10-13): `THIRD_PARTY_NOTICES.md`
   → `assets/oss-notices.txt` (gen-host-integration, cubierto por el gate
   `--check`) + `ElurLicensesActivity` nativa. Deep link reservado
   `scheme://app/_licenses` — MainActivity lo intercepta antes del router
   JS (nativa, sin sesión). Verificado en Xiaomi: `am start -a VIEW -d
   "mareas://app/_licenses"` → pantalla con el texto completo.
-- [ ] **Repositorio público** (hoy privado). La fuente del documento
+- [x] **Repositorio público** (resuelto). La fuente del documento
   maestro (`v6-src/`) es interna y vive fuera del repo por decisión —
   el gate `check:doc-sync` corre local y en CI sobre `docs/*.md`;
   el build reproducible es `bun run build:spec` (ADR-0178).

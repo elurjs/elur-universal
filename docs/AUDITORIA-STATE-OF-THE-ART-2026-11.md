@@ -70,7 +70,7 @@
 | DX y tooling | **B−** | Build/doctor/visual parity muy buenos; dev loop, templates, assets y testing harness faltan |
 | Ecosistema / plugins | **D** | Solo i18n/kv/location; el resto es trabajo de paquetes |
 | Seguridad | **B** | Firma/anti-replay/grants sólidos; CSPRNG host-backed ya implementado (ADR-0198); CRL/OCSP pendientes |
-| Gobernanza / conformidad | **C** | Licencia y TCK listos; repo privado, npm sin publicar, cero terceros |
+| Gobernanza / conformidad | **C** | Licencia y TCK listos; npm publicado + repo público; cero terceros aún |
 
 ### 0.4 Recomendación estratégica
 
@@ -559,7 +559,7 @@ Lo que ya está es el mayor diferenciador del proyecto. Lo que falta:
 - Sin PWA/service worker/offline.
 - Sin OTA firmada con rollback (Zipline/Expo Updates como referencia).
 - Sin brownfield (`ElurView`/`ElurFragment`).
-- npm sin publicar; repo privado; sin RFC; sin reportes de terceros.
+- npm publicado; repo público; sin RFC; sin reportes de terceros.
 
 **Recomendación:** `elur assets` + PWA es un fin de semana y desbloquea apps web completas; OTA/brownfield son P2; publicación/gobernanza es decisión del autor, no técnica.
 
