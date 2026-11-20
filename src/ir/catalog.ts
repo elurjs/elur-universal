@@ -60,7 +60,7 @@ export const ELEMENT_CATALOG: Readonly<Record<IRNodeType, {
         web: "`<input type=range>`",
         android: "`SeekBar`",
         linux: "`GtkScale`",
-        windows: "— (caja genérica; slider sin wiring)",
+        windows: "`Slider` (min/max/value verificado UIA)",
     },
     "scroll-view": {
         web: "`<div>` overflow",
