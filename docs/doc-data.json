@@ -33,7 +33,7 @@
     "eventsCapability": 22,
     "universalEvents": 21,
     "unitFiles": 138,
-    "unitTests": 1286,
+    "unitTests": 1494,
     "parityLanes": 58,
     "stressLanes": 1,
     "wireCorpusCases": 12,
@@ -2985,5 +2985,5 @@
       "bug-aceptado": 0
     }
   },
-  "unitTestsMeasured": "2026-11-16"
+  "unitTestsMeasured": "2026-11-20"
 }

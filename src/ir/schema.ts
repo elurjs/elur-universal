@@ -718,13 +718,13 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     min: {
         web: "approx", android: "exact", linux: "exact",
         windows: "approx",
-        note: "web: propiedad DOM genérica (input range); windows: Slider.Minimum cableado; slider interactivo verificado en retail 26H2",
+        note: "web: propiedad DOM genérica (input range); windows: Slider.Minimum cableado; slider interactivo verificado en Win11 empaquetado (2026-11-19)",
         divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.2" },
     },
     max: {
         web: "approx", android: "exact", linux: "exact",
         windows: "approx",
-        note: "web: propiedad DOM genérica (input range); windows: Slider.Maximum cableado; slider interactivo verificado en retail 26H2",
+        note: "web: propiedad DOM genérica (input range); windows: Slider.Maximum cableado; slider interactivo verificado en Win11 empaquetado (2026-11-19)",
         divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.2" },
     },
     src: { web: "exact", android: "exact", linux: "exact",
