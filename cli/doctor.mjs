@@ -3,7 +3,7 @@
 // entorno de desarrollo y reporta ok/falta por pieza. Exit ≠ 0 si
 // falta algo requerido para el target indicado.
 //
-//   bun cli/elur.mjs doctor [--target android|web]
+//   bun cli/elur.mjs doctor [--target web|android|linux|windows]
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -162,6 +162,57 @@ if (target === "android" || !target) {
         }
         if (!misaligned) ok(`${reported.size} .so alineados a 16KB`);
     }
+}
+
+if (target === "linux" || !target) {
+    console.log("[doctor] linux");
+    const pkgConfig = cmdVersion("pkg-config");
+    if (!pkgConfig) {
+        fail("pkg-config no encontrado — el host GTK4 lo requiere");
+    } else {
+        ok(`pkg-config ${pkgConfig}`);
+        const pkgHas = (name) => {
+            try {
+                execFileSync("pkg-config", ["--exists", name],
+                    { stdio: "ignore" });
+                return cmdVersion("pkg-config", ["--modversion", name]);
+            } catch { return null; }
+        };
+        const gtk4 = pkgHas("gtk4");
+        gtk4 ? ok(`gtk4 ${gtk4}`)
+            : fail("libgtk-4-dev ausente (pkg-config --exists gtk4)");
+        const soup = pkgHas("libsoup-3.0");
+        soup ? ok(`libsoup-3.0 ${soup}`)
+            : warn("libsoup-3.0 dev ausente — ImageService no compila");
+        const fc = pkgHas("fontconfig");
+        fc ? ok(`fontconfig ${fc}`) : warn("fontconfig dev ausente");
+    }
+    const cmake = cmdVersion("cmake");
+    cmake ? ok(`${cmake}`) : fail("cmake requerido (build del host GTK4)");
+    const cxx = cmdVersion("c++") ?? cmdVersion("g++")
+        ?? cmdVersion("clang++");
+    cxx ? ok(`compilador C++ ${cxx}`)
+        : fail("compilador C++20 ausente (c++/g++/clang++)");
+    (process.env.DISPLAY || process.env.WAYLAND_DISPLAY)
+        ? ok(`display ${process.env.WAYLAND_DISPLAY ? "wayland" : "x11"}`)
+        : warn("sin DISPLAY/WAYLAND_DISPLAY — dev:linux construye pero no lanza");
+}
+
+if (target === "windows" || !target) {
+    console.log("[doctor] windows");
+    // El host WinUI 3 corre remoto (ADR-0220): lo que se verifica aquí
+    // es el lado cliente del loop dev.
+    process.env.ELUR_WIN_SSH
+        ? ok(`ELUR_WIN_SSH=${process.env.ELUR_WIN_SSH} — push+relaunch remoto`)
+        : warn("ELUR_WIN_SSH sin definir — dev:windows solo emite el bundle");
+    const ssh = cmdVersion("ssh", ["-V"]);
+    ssh ? ok(`ssh presente (${ssh})`)
+        : warn("ssh ausente — scp/relaunch remoto no disponible");
+    const scp = cmdVersion("scp", ["-V"]);
+    scp ? ok("scp presente") : warn("scp ausente — el bundle no viaja");
+    cmdVersion("msbuild", ["-version"])
+        ? ok("msbuild presente — build del host local")
+        : warn("msbuild no resoluble aquí (normal: el host se compila en la máquina Windows)");
 }
 
 // ── Firma de release (T-6/3.4): qué fuente resuelve el signingConfig

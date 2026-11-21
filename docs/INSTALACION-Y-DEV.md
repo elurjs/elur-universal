@@ -25,8 +25,8 @@ bun add @elurjs/universal
 
 - `package.json` — dep `@elurjs/universal` (semver publicado; `--local`
   enlaza el checkout del framework) + scripts `doctor`, `dev`,
-  `dev:android`, `dev:linux`, `build:web`, `build:android`,
-  `build:linux`, `gen:routes`.
+  `dev:android`, `dev:linux`, `dev:windows`, `build:web`,
+  `build:android`, `build:linux`, `build:windows`, `gen:routes`.
 - `elur.app.json` — identidad T-2: `name`, `applicationId`, `bundleId`,
   `scheme`, `engine` (`hermes` por defecto), `versionName`/`versionCode`.
 - `src/entry.ts` — composition root único (`mountApp`, ADR-0101) y
@@ -111,7 +111,7 @@ Scripts del scaffold (`create-app.mjs`):
   `generated/` sin lanzar. `--full` además corre `cmake --build
   targets/linux/build -j4`. Sin dev-fast el host carga
   `elurApp.es5.qjsc` (bytecode) si existe.
-- `elur dev --target windows` (ADR-0220): el host corre en otra
+- `bun run dev:windows` → `elur dev --target windows` (ADR-0220): el host corre en otra
   máquina/VM vía SSH — `ELUR_WIN_SSH=user@host[:port]` habilita el
   relanzado: `scp` de `elurSignals.js`+bundle a `ELUR_WIN_DIR`
   (default `C:/elur/generated`) y `schtasks /run /tn ELUR_WIN_TASK`

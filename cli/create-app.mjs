@@ -67,10 +67,12 @@ const baseScripts = {
     dev: "elur dev --target web --app src/entry.ts --dev-fast",
     "dev:android": "elur dev --target android --app src/entry.ts",
     "dev:linux": "elur dev --target linux --app src/entry.ts --dev-fast",
+    "dev:windows": "elur dev --target windows --app src/entry.ts --dev-fast",
     "build:web": "elur build --target web --app src/entry.ts",
     "build:android":
         "elur build --target android --apk --app src/entry.ts",
     "build:linux": "elur build --target linux --app src/entry.ts",
+    "build:windows": "elur build --target windows --app src/entry.ts",
     "gen:routes": "elur gen-routes --app src/app",
     "sdui:catalog": "elur sdui catalog",
 };
@@ -89,8 +91,8 @@ const agentsDev = `## Entorno, desarrollo y build
 
 Toolchain: el paquete instala el binario \`elur\`
 (\`node_modules/.bin\`); los scripts de \`package.json\` ya lo invocan.
-\`bun run doctor\` valida el entorno (web/android — linux/windows no
-tienen checks aún).
+\`bun run doctor\` valida el entorno de los cuatro targets
+(web/android/linux/windows — \`--target <p>\` acota).
 
 Prerequisitos por plataforma:
 - web — bun + navegador.
@@ -120,6 +122,10 @@ Qué hace cada script:
 - \`bun run dev:linux\` — \`generated/elurApp.js\` + relanza
   \`targets/linux/build/elur-linux\` si hay binario + display;
   \`--full\` además corre \`cmake --build\` del host.
+- \`bun run dev:windows\` — bundle a \`generated/\` + push remoto:
+  con \`ELUR_WIN_SSH\` hace scp a \`ELUR_WIN_DIR\` y relanza por
+  \`schtasks /tn elur-app-dev\` (ADR-0220); sin la var, solo deja
+  el bundle (el host WinUI 3 corre en la máquina Windows).
 - \`bun run gen:routes\` — regenera \`src/routes.gen.ts\` cuando hay
   \`app/\` con \`page.ts\` (\`elur dev\` lo corre solo al detectarlo).
 - Builds — \`build:web\` → \`targets/web/dist\` (app.js IIFE +
@@ -128,7 +134,9 @@ Qué hace cada script:
   \`--splits\`/\`--minify\`; release exige \`--engine\`);
   \`build:linux\` → \`generated/\` + registrar de módulos; packaging
   linux: \`bun node_modules/@elurjs/universal/cli/package-linux.mjs
-  --format appimage|deb|rpm|flatpak\` (ADR-0186).
+  --format appimage|deb|rpm|flatpak\` (ADR-0186);
+  \`build:windows\` → \`generated/elurApp.{js,es5.qjsc}\` (el host
+  WinUI 3 se compila aparte en la máquina Windows, ADR-0220).
 - \`elur dev --target <p>\` watch-reconstruye \`src/\`, \`packages/\` y
   el entry (debounce 400 ms); flags: \`--dev-fast\`, \`--no-serve\`,
   \`--full\`, \`--json\` (NDJSON).
@@ -434,8 +442,9 @@ ${agentsDev}
 - Cada proyecto firma con sus llaves: documentos de otro proyecto se
   rechazan (\`Ed25519 FAIL\`).
 - Prerequisitos: \`bun run gateway\` corriendo + un cliente abierto
-  (\`bun run dev\`, \`dev:android\` con APK instalado, o \`dev:linux\`
-  con el binario en \`targets/linux/build/elur-linux\`).
+  (\`bun run dev\`, \`dev:android\` con APK instalado, \`dev:linux\`
+  con el binario en \`targets/linux/build/elur-linux\`, o
+  \`dev:windows\` con \`ELUR_WIN_SSH\` + el host remoto).
 - Guía detallada del flujo y anti-patrones:
   \`docs/skills/elur-sdui-mcp/SKILL.md\`
 - Arquitectura código+superficie y modelo responsive:
