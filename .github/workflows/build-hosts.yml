@@ -1,0 +1,88 @@
+name: build-hosts
+
+# Builds the generic native hosts as downloadable artifacts. Run it from
+# Actions → build-hosts → Run workflow. The binaries are app-agnostic:
+# `elur dev --target <p>` finds them under targets/<p>/… or the package.
+on:
+  workflow_dispatch:
+
+env:
+  # Mismo pin que ci.yml / targets (ADR-0156, BC 28).
+  QJS_REF: 60984dc07cbb6b7885303b9542944b114203e918
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone quickjs-ng (pin ADR-0156)
+        run: |
+          git clone --depth 1 https://github.com/quickjs-ng/quickjs $env:GITHUB_WORKSPACE/../quickjs-ng
+          cd $env:GITHUB_WORKSPACE/../quickjs-ng
+          git fetch --depth 1 origin $env:QJS_REF
+          git checkout $env:QJS_REF
+
+      - name: Build qjs.lib + qjs-libc.lib
+        run: |
+          cmake -B ../quickjs-ng/build -S ../quickjs-ng -DQJS_ENABLE_LIBC=ON
+          cmake --build ../quickjs-ng/build --config Release
+
+      - name: MSBuild elur-windows (Release x64)
+        run: >
+          msbuild targets/windows/elur-windows.vcxproj /restore
+          /p:Configuration=Release /p:Platform=x64
+          /p:ElurQjsDir=$env:GITHUB_WORKSPACE/../quickjs-ng
+
+      - name: Verify exe
+        run: |
+          $exe = "targets/windows/x64/Release/elur-windows.exe"
+          if (-not (Test-Path $exe)) { throw "elur-windows.exe no producido" }
+          Get-Item $exe | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: elur-windows-x64
+          path: targets/windows/x64/Release/
+          compression-level: 9
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Host deps (GTK4 toolchain)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libsoup-3.0-dev \
+            libfontconfig-dev cmake pkg-config g++ xvfb
+
+      - name: Clone quickjs-ng (pin ADR-0156)
+        run: |
+          git clone --depth 1 https://github.com/quickjs-ng/quickjs "$GITHUB_WORKSPACE/../quickjs-ng"
+          cd "$GITHUB_WORKSPACE/../quickjs-ng"
+          git fetch --depth 1 origin "$QJS_REF"
+          git checkout "$QJS_REF"
+
+      - name: Build elur-linux
+        run: |
+          cmake -B targets/linux/build -S targets/linux \
+            -DELUR_QJS_DIR="$GITHUB_WORKSPACE/../quickjs-ng"
+          cmake --build targets/linux/build -j"$(nproc)"
+
+      - name: Bundle de ejemplo + smoke (xvfb)
+        run: |
+          bun install --frozen-lockfile || bun install
+          bun cli/gen-signals.mjs
+          bun cli/gen-bundle.mjs examples/mareas/entry.ts generated/elurApp.js --platform linux
+          xvfb-run -a targets/linux/build/elur-linux \
+            --dir generated --app elurApp.js --shot
+          ldd targets/linux/build/elur-linux | head -40
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: elur-linux-x64
+          path: targets/linux/build/elur-linux
+          compression-level: 9
