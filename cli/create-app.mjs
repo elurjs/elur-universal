@@ -102,9 +102,11 @@ Prerequisitos por plataforma:
   device online el bundle queda generado sin push.
 - linux — \`libgtk-4-dev\`, \`libsoup-3.0\` dev, \`fontconfig\`,
   \`cmake\`, \`pkg-config\`, compilador C++20, X11/Wayland. El host se
-  compila aparte: \`cmake -B targets/linux/build && cmake --build
-  targets/linux/build\` (el scaffold no copia \`targets/linux\` — el
-  source está en \`node_modules/@elurjs/universal/targets/linux\`).
+  compila aparte dentro del paquete: \`cmake -B node_modules/@elurjs/
+  universal/targets/linux/build -S node_modules/@elurjs/universal/
+  targets/linux && cmake --build node_modules/@elurjs/universal/
+  targets/linux/build -j4\` → \`…/targets/linux/build/elur-linux\`
+  (o simplemente \`bun run build:linux\`, que lo hace solo).
 - windows — nativo: VS Build Tools 2022 (VCTools + MSBuild + Windows
   11 SDK) + clone de \`quickjs-ng\` (el host enlaza \`qjs.lib\`);
   \`msbuild node_modules/@elurjs/universal/targets/windows/

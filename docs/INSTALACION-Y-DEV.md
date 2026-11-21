@@ -144,9 +144,11 @@ Scripts del scaffold (`create-app.mjs`):
   `--splits` (APK por ABI + universal), `--minify` (R8 +
   shrinkResources). Sin credenciales release firma debug.
 - **linux** → `generated/elurApp.js` + `elurApp.es5.qjsc` +
-  `targets/linux/generated/` (registrar/sources de módulos). El host se
-  compila con `cmake -B targets/linux/build && cmake --build
-  targets/linux/build` → `targets/linux/build/elur-linux`.
+  `targets/linux/generated/` (registrar/sources de módulos) **+ el
+  binario del host**: en Linux `build:linux` corre `cmake -B
+  node_modules/@elurjs/universal/targets/linux/build -S …/targets/linux`
+  + `cmake --build … -j4` → `node_modules/@elurjs/universal/targets/
+  linux/build/elur-linux`.
   Distribución (ADR-0186): `bun cli/package-linux.mjs --format
   appimage|deb|rpm|flatpak|all --app <bundle.js> --name n --title T
   --version X.Y.Z` → AppDir autocontenido (pila GTK4 por `ldd`, loaders
