@@ -1,103 +1,111 @@
 # Elur Universal — framework
 
-Un solo framework: **un IR, un reconciler, backends puros**. Documento maestro:
-`../Elur-Universal-Documento-Arquitectura-v6.0.pdf` (la propuesta v5 vive en
+A single framework: **one IR, one reconciler, pure backends**. Master document:
+`../Elur-Universal-Documento-Arquitectura-v6.0.pdf` (the v5 proposal lives in
 `../planes/PROPUESTA-DOCUMENTO-MAESTRO-v5.md`).
 
-Estado vigente: `docs/ESTADO.md` (fuente viva por commit) · pendientes y
-diferidos: `docs/PENDIENTES.md` · implementación nativa consolidada:
-`docs/IMPLEMENTACION-NATIVA-v5.md` · auditoría SOTA y hoja de ruta:
+Current status: `docs/ESTADO.md` (living source per commit) · pending and
+deferred work: `docs/PENDIENTES.md` · consolidated native implementation:
+`docs/IMPLEMENTACION-NATIVA-v5.md` · SOTA audit and roadmap:
 `docs/AUDITORIA-STATE-OF-THE-ART-2026-11.md`.
 
-## Estructura
+## Structure
 
 ```text
 src/
-  ir/            IRNode/IRDocument, irVersion, builder ui``, semantics.ts
+  ir/            IRNode/IRDocument, irVersion, ui`` builder, semantics.ts
   reconciler/    IR + signals → DisplayOps (DOM-free, engine-agnostic)
-  transport/     Display List binario (runtime) + JSON (debug)
-  router/        Router universal — core DOM-free + adapters
-  adapters/      Integración con Kit (bridge, SSR, request, history, nav)
-  ssr/           Aplicador SSR (createHtmlApplicator) + render-page
-  hydration/     Reservado (data-elur / hydrate() pendiente de consumidor)
-  backends/      Capa JS de los aplicadores: web/ (DOM) + android/
-                 (marshaling a ElurBridge) + textInputProtocol.ts
-  native/        Contrato de módulos nativos: def/manifest, registry wire,
+  transport/     Binary Display List (runtime) + JSON (debug)
+  router/        Universal router — DOM-free core + adapters
+  adapters/      Kit integration (bridge, SSR, request, history, nav)
+  ssr/           SSR applicator (createHtmlApplicator) + render-page
+  hydration/     Reserved (data-elur / hydrate() pending consumer)
+  sdui/          Server-driven UI: envelope, lowering, A2UI renderer
+                 (v0.9 + v1.0), gateway live (/serve + /publish + MCP)
+  backends/      JS side of the applicators: web/ (DOM) + native/
+                 (marshaling to the ElurBridge host object)
+  native/        Native module contract: def/manifest, wire registry,
                  codegen (TS/Kotlin/mock), sharedMemory (CESM facade +
                  ring), binaryCodec, platformView, trace, tck, webModule
-  animations/    Worklets: runner main-thread + UIThreadRunner, gestos,
-                 scroll, binds compositor, capture check
-  app/           mountApp/mountEmbeddedApp, host embebido, snapshot de estado
+  animations/    Worklets: main-thread + UIThreadRunner, gestures,
+                 scroll, compositor binds, capture check
+  app/           mountApp/mountEmbeddedApp, embedded host, state snapshot
   platform.ts    Escape hatch: platform({ web, native, default })
-  layout/        Reservado (la instancia Yoga vive en el target)
+  layout/        Reserved (the Yoga instance lives in the target)
 
 cli/             Toolchain: elur build/dev/doctor/create/debug/engines,
-                 plugin manifest|check|sync|codegen|create|add, gen-es5
-                 (Babel ie11), gen-hbc (hermesc HBC 99), gen-bundle,
-                 gen-host-integration, layout-oracle, run-tck/run-parity
+                 sdui (gateway/mcp/sign), plugin manifest|check|sync|codegen|
+                 create|add, gen-es5 (Babel ie11), gen-hbc (hermesc HBC 99),
+                 gen-qjsc, gen-bundle, gen-host-integration, layout-oracle,
+                 run-tck/run-parity
 
 targets/
-  android/       Shell Kotlin + JNI/C++ (bridges QuickJS/Hermes, renderers
-                 Platform Views, Yoga 3.2.1 vendored, CESM glue)
-  ios/           Futuro — spec lista (ADR-0010, requiere Mac)
-  web/           Vite/SSR server de referencia
+  android/       Kotlin shell + JNI/C++ (QuickJS/Hermes bridges, Platform
+                 Views renderers, vendored Yoga 3.2.1, CESM glue)
+  linux/         Native GTK4 host (GtkFixed applicator, Pango measure,
+                 AT-SPI a11y, platform views, packaging appimage/deb/rpm)
+  windows/       Native WinUI 3 host (C++/WinRT, UIA a11y, unpackaged
+                 self-contained)
+  ios/           Future — spec ready (ADR-0010, requires Mac)
+  web/           Reference Vite/SSR server
 
-native/          C++ host compartido, platform+engine agnóstico:
-                 cesm/ (core+adapters qjs/hermes, tests host) y
-                 layout-oracle/ (binario contra el Yoga vendored)
+native/          Shared host C++, platform+engine agnostic:
+                 cesm/ (core + qjs/hermes adapters, host tests) and
+                 layout-oracle/ (binary against vendored Yoga)
 
-packages/        Librerías de dominio sobre el contrato de módulos:
+packages/        Domain libraries on the module contract:
                  @elurjs/i18n, @elurjs/kv, @elurjs/location
 
-tests/           unit (vitest+jsdom) · parity (mismos tests en QuickJS-ng y
-                 Hermes reales) · stress · e2e (Playwright) · tck ·
+tests/           unit (vitest+jsdom) · parity (same tests on QuickJS-ng and
+                 real Hermes) · stress · e2e (Playwright) · tck ·
                  wire corpus · layout corpus · i18n corpus · bench
 
-docs/adr/        ADR-0013 … ADR-0110 (índice en docs/adr/README.md)
+docs/adr/        ADR-0013 … ADR-0222 (index in docs/adr/README.md)
 ```
 
-## Reglas de oro (de los ADRs / A.7)
+## Golden rules (from the ADRs / A.7)
 
-- `src/reconciler`, `src/router`, `src/ir`, `src/transport`: **cero imports
-  de DOM/plataforma**. Deben transpilar a ES5 y correr igual en V8,
-  QuickJS-ng y Hermes — verificado por los lanes de paridad.
-- No `TextEncoder`/`TextDecoder`/`SharedArrayBuffer`/class fields en código
-  embebido → encode binario va en `src/transport/` con encoder nativo en
+- `src/reconciler`, `src/router`, `src/ir`, `src/transport`: **zero
+  DOM/platform imports**. They must transpile to ES5 and run identically on
+  V8, QuickJS-ng and Hermes — enforced by the parity lanes.
+- No `TextEncoder`/`TextDecoder`/`SharedArrayBuffer`/class fields in embedded
+  code → binary encoding lives in `src/transport/` with a native encoder in
   targets.
-- `effect()` corre síncrono al registrarse: render pass ≠ update pass; el
-  flush es del reconciler/backend, nunca del effect.
-- `remove-child` = detach (conserva nodo/estado); `delete-node` = destroy
-  (libera recursos e índices auxiliares).
-- El árbol del reconciler es la única fuente de verdad del orden de hijos.
-- Logging por frame prohibido en benchmarks.
+- `effect()` runs synchronously on registration: render pass ≠ update pass;
+  the flush belongs to the reconciler/backend, never to the effect.
+- `remove-child` = detach (keeps node/state); `delete-node` = destroy
+  (frees resources and auxiliary indexes).
+- The reconciler's tree is the single source of truth for child order.
+- Per-frame logging is forbidden in benchmarks.
 
-## Construir tu app
+## Build your app
 
 ```bash
-bun cli/elur.mjs create mi-app          # scaffold consumidor
-bun cli/elur.mjs build --target android --app path/to/entry.ts [--apk|--aab]
-bun cli/elur.mjs build --target web     --app path/to/entry.ts
-bun cli/elur.mjs dev --target android   # watch → rebuild → push assets
-bun cli/elur.mjs doctor                 # sanidad del entorno
+bunx @elurjs/universal create mi-app      # consumer scaffold
+elur build --target android --app src/entry.ts [--apk|--aab]
+elur build --target web     --app src/entry.ts
+elur build --target linux   --app src/entry.ts   # JS + elur-linux (cmake)
+elur build --target windows --app src/entry.ts   # JS + elur-windows.exe (msbuild, on Windows)
+elur dev --target <web|android|linux|windows>    # watch → rebuild → relaunch/push
+elur doctor                                # environment check (all targets)
 ```
 
-`--app` es el composition root: `mountApp()` resuelve a
-`mount.<plataforma>.ts` en build (ADR-0101). Plugins nativos:
-`bun add @elurjs/x` + `import { createX }` — el import auto-declara el
-módulo (ADR-0099/0100); `elur build` genera `ElurModuleRegistrar.kt`, el
-merge de permisos y los sourceSets (ADR-0102/0103).
+`--app` is the composition root: `mountApp()` resolves to
+`mount.<platform>.ts` at build time (ADR-0101). Native plugins:
+`bun add @elurjs/x` + `import { createX }` — the import auto-declares the
+module (ADR-0099/0100); `elur build` generates `ElurModuleRegistrar.kt`,
+the permission merge and the sourceSets (ADR-0102/0103).
 
-## Licencia
+## License
 
-Código (framework, hosts, CLI, paquetes y TCK): **Apache-2.0** —
-ver `LICENSE`, `NOTICE` y `THIRD_PARTY_NOTICES.md` (ADR-0173).
+Code (framework, hosts, CLI, packages and TCK): **Apache-2.0** —
+see `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md` (ADR-0173).
 
-La **especificación** (Documento Maestro de Arquitectura) se publica
-bajo **CC-BY-4.0**, con el **OWFa 1.0** del titular para quien
-implementa hosts — ver `LICENSE-SPEC.md` y
-`OWFA-1.0-Elur-Universal.md`.
+The **specification** (Master Architecture Document) is published under
+**CC-BY-4.0**, with the owner's **OWFa 1.0** for host implementers —
+see `LICENSE-SPEC.md` and `OWFA-1.0-Elur-Universal.md`.
 
-"Elur" no se licencia: uso de la marca en `TRADEMARKS.md` — declararse
-"compatible con Elur" exige un reporte `run-tck` público en verde.
+"Elur" is not licensed: trademark usage in `TRADEMARKS.md` — claiming to
+be "Elur compatible" requires a public green `run-tck` report.
 
-Contribuciones: `CONTRIBUTING.md` (DCO 1.1 — `git commit -s`).
+Contributions: `CONTRIBUTING.md` (DCO 1.1 — `git commit -s`).
