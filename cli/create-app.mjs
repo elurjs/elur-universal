@@ -106,8 +106,10 @@ Prerequisitos por plataforma:
   targets/linux/build\` (el scaffold no copia \`targets/linux\` — el
   source está en \`node_modules/@elurjs/universal/targets/linux\`).
 - windows — nativo: VS Build Tools 2022 (VCTools + MSBuild + Windows
-  11 SDK); NuGet resuelve WindowsAppSDK/CppWinRT con \`msbuild
-  targets/windows/elur-windows.vcxproj /restore\`. El loop dev es
+  11 SDK) + clone de \`quickjs-ng\` (el host enlaza \`qjs.lib\`);
+  \`msbuild node_modules/@elurjs/universal/targets/windows/
+  elur-windows.vcxproj /restore /p:ElurQjsDir=<clone>\` compila el
+  exe y resuelve los NuGet (WindowsAppSDK/CppWinRT). El loop dev es
   local — \`dev:windows\` relanza \`elur-windows.exe\`. Desde
   Linux/macOS hacia un host remoto: \`ELUR_WIN_SSH=user@host[:port]\`
   habilita scp + relanzado por \`schtasks\` (ADR-0220).

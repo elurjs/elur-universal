@@ -113,10 +113,13 @@ Scripts del scaffold (`create-app.mjs`):
   `elurApp.es5.qjsc` (bytecode) si existe.
 - `bun run dev:windows` → `elur dev --target windows` (ADR-0220): en
   Windows el loop es **nativo local** — relanza `elur-windows.exe`
-  (`targets/windows/x64/{Release,Debug}/` o el del paquete) igual que
-  el loop GTK en Linux. Toolchain: VS Build Tools 2022 (VCTools +
-  MSBuild + Windows 11 SDK); `msbuild elur-windows.vcxproj /restore`
-  resuelve los NuGet (WindowsAppSDK 1.6+, CppWinRT 2.0+). Desde
+  (`node_modules/@elurjs/universal/targets/windows/x64/{Release,Debug}/`)
+  igual que el loop GTK en Linux. Toolchain: VS Build Tools 2022
+  (VCTools + MSBuild + Windows 11 SDK) + clone de `quickjs-ng` (el host
+  enlaza `qjs.lib`/`qjs-libc.lib` — `cmake -B build -DQJS_ENABLE_LIBC=ON`
+  dentro del clone); `msbuild node_modules/@elurjs/universal/targets/
+  windows/elur-windows.vcxproj /restore /p:ElurQjsDir=<clone>` compila
+  el exe y resuelve los NuGet (WindowsAppSDK 1.6+, CppWinRT 2.0+). Desde
   Linux/macOS el host corre remoto: `ELUR_WIN_SSH=user@host[:port]`
   habilita `scp` de `elurSignals.js`+bundle a `ELUR_WIN_DIR` (default
   `C:/elur/generated`) + `schtasks /run /tn ELUR_WIN_TASK` (default

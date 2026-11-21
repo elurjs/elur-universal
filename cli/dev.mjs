@@ -440,7 +440,7 @@ function rebuild() {
                     : launched === "ssh"
                         ? "bundle Windows copiado + app relanzada (SSH)"
                         : process.platform === "win32"
-                            ? "bundle Windows en generated/ (host sin compilar: msbuild elur-windows.vcxproj /restore)"
+                            ? "bundle Windows en generated/ (host sin compilar: msbuild node_modules/@elurjs/universal/targets/windows/elur-windows.vcxproj /restore — exige clone quickjs-ng, /p:ElurQjsDir=…)"
                             : "bundle Windows en generated/ (ELUR_WIN_SSH no definido)",
             });
             return;

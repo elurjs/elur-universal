@@ -383,10 +383,24 @@ if (target === "web" && args.includes("--ssr")) {
         if (existsSync(staleQjsc)) rmSync(staleQjsc, { force: true });
         console.log(`[elur] ${target} (dev-fast) → generated/elurApp.js`);
     } else {
-        run("bun", pkg("cli/gen-es5.mjs"),
-            "generated/elurApp.js", "generated/elurApp.es5.js");
-        run("bun", pkg("cli/gen-qjsc.mjs"), "generated/elurApp.es5.js");
-        console.log(`[elur] ${target} → generated/elurApp.{js,es5.qjsc}`);
+        // QJSC es optimización (init −40%, ADR-0157): sin qjsc disponible
+        // el host cae a source JS — misma política graceful que android.
+        let qjscOk = false;
+        try {
+            run("bun", pkg("cli/gen-es5.mjs"),
+                "generated/elurApp.js", "generated/elurApp.es5.js");
+            run("bun", pkg("cli/gen-qjsc.mjs"), "generated/elurApp.es5.js");
+            qjscOk = true;
+        } catch (e) {
+            const stale = join(project, "generated/elurApp.es5.qjsc");
+            if (existsSync(stale)) rmSync(stale, { force: true });
+            if (requireQjsc) {
+                console.error(`[elur] gen:qjsc FALLÓ con --require-qjsc: ${e.message?.split("\n")[0]}`);
+                process.exit(1);
+            }
+            console.warn(`[elur] gen:qjsc omitido (${e.message?.split("\n")[0]}) — el host cargará source JS`);
+        }
+        console.log(`[elur] ${target} → generated/elurApp.js${qjscOk ? " + elurApp.es5.qjsc" : " (source — sin qjsc)"}`);
     }
 } else {
     console.error(`[elur] target desconocido: ${target} (web|android|linux|ios|windows)`);

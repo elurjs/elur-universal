@@ -1,6 +1,6 @@
 {
   "name": "@elurjs/universal",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./src/index.ts",
@@ -38,6 +38,10 @@
     "targets/android/gradle",
     "targets/android/gradlew",
     "targets/android/gradlew.bat",
+    "targets/windows",
+    "targets/linux",
+    "!targets/linux/build*",
+    "!targets/linux/skia-libs",
     "NOTICE",
     "THIRD_PARTY_NOTICES.md",
     "!docs/benchmarks",
