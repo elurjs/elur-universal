@@ -408,7 +408,7 @@ function rebuild() {
         if (target === "linux") {
             run("bun", join(__dirname, "elur.mjs"), "build", "--target", "linux",
                 "--app", appEntry,
-                ...(devFast ? ["--dev-fast"] : []));
+                ...(devFast ? ["--dev-fast"] : []), "--skip-host");
             if (full) {
                 const linuxBuildDir = existsSync(join(process.cwd(), "targets/linux/build"))
                     ? join(process.cwd(), "targets/linux/build")
@@ -430,7 +430,8 @@ function rebuild() {
         if (target === "windows") {
             run("bun", join(__dirname, "elur.mjs"), "build", "--target", "windows",
                 "--app", appEntry,
-                ...(devFast ? ["--dev-fast"] : []));
+                ...(devFast ? ["--dev-fast"] : []),
+                ...(full ? [] : ["--skip-host"]));
             const launched = restartWindowsHost();
             log("dev.build.end", {
                 ok: true, ms: Date.now() - t0,

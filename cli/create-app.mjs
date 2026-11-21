@@ -138,11 +138,14 @@ Qué hace cada script:
   index.html; \`--ssr\`/\`--ssg\` emiten aparte); \`build:android\` →
   assets JS + .hbc/.qjsc + APK debug (\`--aab\`/\`--release\`/
   \`--splits\`/\`--minify\`; release exige \`--engine\`);
-  \`build:linux\` → \`generated/\` + registrar de módulos; packaging
-  linux: \`bun node_modules/@elurjs/universal/cli/package-linux.mjs
+  \`build:linux\` → \`generated/\` + registrar de módulos + en Linux
+  compila \`elur-linux\` por cmake (configure+build del host GTK4);
+  packaging linux: \`bun node_modules/@elurjs/universal/cli/package-linux.mjs
   --format appimage|deb|rpm|flatpak\` (ADR-0186);
-  \`build:windows\` → \`generated/elurApp.{js,es5.qjsc}\` (el host
-  WinUI 3 se compila aparte en la máquina Windows, ADR-0220).
+  \`build:windows\` → \`generated/elurApp.{js,es5.qjsc}\` + en
+  Windows compila \`elur-windows.exe\` por msbuild (paridad con
+  el APK de android; fuera de Windows solo emite el JS — el exe
+  lo produce la máquina Windows, ADR-0220).
 - \`elur dev --target <p>\` watch-reconstruye \`src/\`, \`packages/\` y
   el entry (debounce 400 ms); flags: \`--dev-fast\`, \`--no-serve\`,
   \`--full\`, \`--json\` (NDJSON).

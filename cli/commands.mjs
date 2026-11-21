@@ -13,7 +13,7 @@
 export const CLI_COMMANDS = [
     {
         cmd: "`elur build --target web|android|linux|windows [--apk --aab --release --engine hermes --splits --minify]`",
-        fn: "Build completo: bundling, lowering, assets, integración de host, Gradle; windows emite `generated/elurApp.{js,es5.qjsc}` + host por `msbuild`",
+        fn: "Build completo: bundling, lowering, assets, integración de host, Gradle; windows emite `generated/elurApp.{js,es5.qjsc}` y compila el exe por `msbuild` cuando corre en Windows (`--skip-host` lo omite — lo usa `dev`)",
         estado: "Implementado", sub: ["build"],
     },
     {

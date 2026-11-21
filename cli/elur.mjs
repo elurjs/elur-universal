@@ -402,6 +402,48 @@ if (target === "web" && args.includes("--ssr")) {
         }
         console.log(`[elur] ${target} → generated/elurApp.js${qjscOk ? " + elurApp.es5.qjsc" : " (source — sin qjsc)"}`);
     }
+    // Host nativo: el binario se compila una vez por máquina — build
+    // lo invoca (paridad con el APK de android); el loop dev pasa
+    // --skip-host porque el exe no cambia con cada save de JS.
+    if (target === "linux" && !args.includes("--skip-host")) {
+        const hostDir = [
+            join(project, "targets/linux"),
+            pkg("targets/linux"),
+        ].find((d) => existsSync(join(d, "CMakeLists.txt")));
+        if (process.platform === "linux") {
+            if (!hostDir) {
+                console.warn("[elur] targets/linux no encontrado — host sin compilar");
+            } else {
+                const buildDir = join(hostDir, "build");
+                if (!existsSync(join(buildDir, "CMakeCache.txt"))) {
+                    run("cmake", "-B", buildDir, "-S", hostDir,
+                        ...(process.env.ELUR_QJS_DIR ? [`-DELUR_QJS_DIR=${process.env.ELUR_QJS_DIR}`] : []));
+                }
+                run("cmake", "--build", buildDir, "-j4");
+                console.log(`[elur] host → ${buildDir}/elur-linux`);
+            }
+        } else if (hostDir) {
+            console.log("[elur] host linux sin compilar aquí — el binario lo produce cmake en la máquina Linux");
+        }
+    }
+    if (target === "windows" && !args.includes("--skip-host")) {
+        const vcxproj = [
+            join(project, "targets/windows/elur-windows.vcxproj"),
+            pkg("targets/windows/elur-windows.vcxproj"),
+        ].find(existsSync);
+        if (process.platform === "win32") {
+            if (!vcxproj) {
+                console.warn("[elur] elur-windows.vcxproj no encontrado — host sin compilar");
+            } else {
+                run("msbuild", vcxproj,
+                    "/p:Configuration=Release", "/p:Platform=x64", "/restore",
+                    ...(process.env.ELUR_QJS_DIR ? [`/p:ElurQjsDir=${process.env.ELUR_QJS_DIR}`] : []));
+                console.log("[elur] host → targets/windows/x64/Release/elur-windows.exe");
+            }
+        } else if (vcxproj) {
+            console.log("[elur] host windows sin compilar aquí — el .exe lo produce msbuild en la máquina Windows (o un host remoto)");
+        }
+    }
 } else {
     console.error(`[elur] target desconocido: ${target} (web|android|linux|ios|windows)`);
     process.exit(1);
