@@ -105,9 +105,12 @@ Prerequisitos por plataforma:
   compila aparte: \`cmake -B targets/linux/build && cmake --build
   targets/linux/build\` (el scaffold no copia \`targets/linux\` — el
   source está en \`node_modules/@elurjs/universal/targets/linux\`).
-- windows — host remoto por SSH: \`ELUR_WIN_SSH=user@host[:port]\`
-  habilita el relanzado (scp a \`ELUR_WIN_DIR\` + \`schtasks /run
-  /tn ELUR_WIN_TASK\`, ADR-0220).
+- windows — nativo: VS Build Tools 2022 (VCTools + MSBuild + Windows
+  11 SDK); NuGet resuelve WindowsAppSDK/CppWinRT con \`msbuild
+  targets/windows/elur-windows.vcxproj /restore\`. El loop dev es
+  local — \`dev:windows\` relanza \`elur-windows.exe\`. Desde
+  Linux/macOS hacia un host remoto: \`ELUR_WIN_SSH=user@host[:port]\`
+  habilita scp + relanzado por \`schtasks\` (ADR-0220).
 
 Qué hace cada script:
 - \`bun run dev\` — web: \`targets/web/dist\` + servidor en
@@ -122,10 +125,11 @@ Qué hace cada script:
 - \`bun run dev:linux\` — \`generated/elurApp.js\` + relanza
   \`targets/linux/build/elur-linux\` si hay binario + display;
   \`--full\` además corre \`cmake --build\` del host.
-- \`bun run dev:windows\` — bundle a \`generated/\` + push remoto:
-  con \`ELUR_WIN_SSH\` hace scp a \`ELUR_WIN_DIR\` y relanza por
-  \`schtasks /tn elur-app-dev\` (ADR-0220); sin la var, solo deja
-  el bundle (el host WinUI 3 corre en la máquina Windows).
+- \`bun run dev:windows\` — en Windows relanza
+  \`elur-windows.exe\` compilado (loop local nativo); desde
+  Linux/macOS con \`ELUR_WIN_SSH\` hace scp a \`ELUR_WIN_DIR\` y
+  relanza remoto por \`schtasks\` (ADR-0220); sin host disponible
+  solo deja el bundle en \`generated/\`.
 - \`bun run gen:routes\` — regenera \`src/routes.gen.ts\` cuando hay
   \`app/\` con \`page.ts\` (\`elur dev\` lo corre solo al detectarlo).
 - Builds — \`build:web\` → \`targets/web/dist\` (app.js IIFE +
@@ -444,7 +448,8 @@ ${agentsDev}
 - Prerequisitos: \`bun run gateway\` corriendo + un cliente abierto
   (\`bun run dev\`, \`dev:android\` con APK instalado, \`dev:linux\`
   con el binario en \`targets/linux/build/elur-linux\`, o
-  \`dev:windows\` con \`ELUR_WIN_SSH\` + el host remoto).
+  \`dev:windows\` con el host compilado en Windows o remoto por
+  \`ELUR_WIN_SSH\`).
 - Guía detallada del flujo y anti-patrones:
   \`docs/skills/elur-sdui-mcp/SKILL.md\`
 - Arquitectura código+superficie y modelo responsive:

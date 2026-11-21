@@ -7,7 +7,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 
 const args = process.argv.slice(2);
 const target = args.includes("--target")
@@ -22,6 +22,18 @@ function cmdVersion(cmd, argv = ["--version"]) {
     try {
         return execFileSync(cmd, argv, { stdio: ["ignore", "pipe", "ignore"] })
             .toString().split("\n")[0].trim();
+    } catch { return null; }
+}
+
+// Binarios cuya versión sale por stderr (ssh -V, scp -V) o cuyo éxito es
+// simplemente resolver — devuelve la primera línea de cualquier stream.
+function cmdProbe(cmd, argv) {
+    try {
+        const r = spawnSync(cmd, argv, { stdio: ["ignore", "pipe", "pipe"] });
+        if (r.error) return null;
+        const out = (r.stdout?.toString() || r.stderr?.toString() || "")
+            .split("\n")[0].trim();
+        return out || "presente";
     } catch { return null; }
 }
 
@@ -200,19 +212,33 @@ if (target === "linux" || !target) {
 
 if (target === "windows" || !target) {
     console.log("[doctor] windows");
-    // El host WinUI 3 corre remoto (ADR-0220): lo que se verifica aquí
-    // es el lado cliente del loop dev.
-    process.env.ELUR_WIN_SSH
-        ? ok(`ELUR_WIN_SSH=${process.env.ELUR_WIN_SSH} — push+relaunch remoto`)
-        : warn("ELUR_WIN_SSH sin definir — dev:windows solo emite el bundle");
-    const ssh = cmdVersion("ssh", ["-V"]);
-    ssh ? ok(`ssh presente (${ssh})`)
-        : warn("ssh ausente — scp/relaunch remoto no disponible");
-    const scp = cmdVersion("scp", ["-V"]);
-    scp ? ok("scp presente") : warn("scp ausente — el bundle no viaja");
-    cmdVersion("msbuild", ["-version"])
-        ? ok("msbuild presente — build del host local")
-        : warn("msbuild no resoluble aquí (normal: el host se compila en la máquina Windows)");
+    if (process.platform === "win32") {
+        // Desarrollo nativo (ADR-0220): VS Build Tools 2022 —
+        // VCTools + MSBuild + Windows 11 SDK; NuGet resuelve
+        // WindowsAppSDK/CppWinRT con msbuild /restore.
+        const msbuild = cmdVersion("msbuild", ["-version"])
+            ?? cmdVersion("vswhere", ["-latest", "-property", "installationVersion"]);
+        msbuild ? ok(`msbuild/vswhere ${msbuild}`)
+            : fail("VS Build Tools 2022 ausente — msbuild no resoluble en PATH");
+        const cmakeW = cmdVersion("cmake");
+        cmakeW ? ok(`${cmakeW}`)
+            : warn("cmake ausente — solo se usa para quickjs.lib (prebuilt ya enlazado)");
+        const exe = existsSync("targets/windows/x64/Release/elur-windows.exe")
+            || existsSync("targets/windows/x64/Debug/elur-windows.exe");
+        exe ? ok("elur-windows.exe compilado — dev:windows lo relanza")
+            : warn("host sin compilar: msbuild targets/windows/elur-windows.vcxproj /restore");
+    } else {
+        // Desarrollo hacia un host remoto (VM/otra máquina): el loop por
+        // SSH es opción, no requisito — en Windows el loop es local.
+        process.env.ELUR_WIN_SSH
+            ? ok(`ELUR_WIN_SSH=${process.env.ELUR_WIN_SSH} — push+relaunch remoto`)
+            : warn("ELUR_WIN_SSH sin definir — dev:windows solo emite el bundle (loop remoto opcional)");
+        const ssh = cmdProbe("ssh", ["-V"]);
+        ssh ? ok(`ssh presente (${ssh})`)
+            : warn("ssh ausente — scp/relaunch remoto no disponible");
+        const scp = cmdProbe("scp", ["-V"]);
+        scp ? ok("scp presente") : warn("scp ausente — el bundle no viaja");
+    }
 }
 
 // ── Firma de release (T-6/3.4): qué fuente resuelve el signingConfig

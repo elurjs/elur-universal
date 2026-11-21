@@ -111,12 +111,16 @@ Scripts del scaffold (`create-app.mjs`):
   `generated/` sin lanzar. `--full` además corre `cmake --build
   targets/linux/build -j4`. Sin dev-fast el host carga
   `elurApp.es5.qjsc` (bytecode) si existe.
-- `bun run dev:windows` → `elur dev --target windows` (ADR-0220): el host corre en otra
-  máquina/VM vía SSH — `ELUR_WIN_SSH=user@host[:port]` habilita el
-  relanzado: `scp` de `elurSignals.js`+bundle a `ELUR_WIN_DIR`
-  (default `C:/elur/generated`) y `schtasks /run /tn ELUR_WIN_TASK`
-  (default `elur-app-dev`; la tarea debe existir y lanzar
-  `elur-windows.exe`).
+- `bun run dev:windows` → `elur dev --target windows` (ADR-0220): en
+  Windows el loop es **nativo local** — relanza `elur-windows.exe`
+  (`targets/windows/x64/{Release,Debug}/` o el del paquete) igual que
+  el loop GTK en Linux. Toolchain: VS Build Tools 2022 (VCTools +
+  MSBuild + Windows 11 SDK); `msbuild elur-windows.vcxproj /restore`
+  resuelve los NuGet (WindowsAppSDK 1.6+, CppWinRT 2.0+). Desde
+  Linux/macOS el host corre remoto: `ELUR_WIN_SSH=user@host[:port]`
+  habilita `scp` de `elurSignals.js`+bundle a `ELUR_WIN_DIR` (default
+  `C:/elur/generated`) + `schtasks /run /tn ELUR_WIN_TASK` (default
+  `elur-app-dev`; la tarea debe existir y lanzar `elur-windows.exe`).
 
 ## 4. Build y distribución
 
