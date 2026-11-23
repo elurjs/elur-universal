@@ -152,7 +152,7 @@ export async function buildUniversalStatic(
     opts: BuildUniversalStaticOpts,
 ): Promise<UniversalStaticResult> {
     const importer = opts.importer ?? ((p: string) => import(/* @vite-ignore */ p));
-    const routes = kitRoutesToUniversal(opts.pages);
+    const routes = kitRoutesToUniversal(opts.pages, importer);
     const fontFaceTag = opts.fonts?.length
         ? `<style data-elur-fonts>${generateFontFaceCss(opts.fonts)}</style>`
         : null;

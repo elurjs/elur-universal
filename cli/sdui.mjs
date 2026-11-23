@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 // cli/sdui.mjs — herramientas del dialecto SDUI (ADR-0182, P2 del diseño
 // SDUI.md): vocabulario para el agente + validación + lowering local.
 //

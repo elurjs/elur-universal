@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 /**
  * Sincroniza versiones en lockstep y empaqueta los artefactos de plataforma
  * desde `targets/*` hacia `packages/{android,linux,linux-x64,windows,windows-x64}`

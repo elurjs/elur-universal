@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import {
-    existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
+    existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -130,4 +130,97 @@ describe("paquetes modulares por plataforma (ADR-0223)", () => {
         expect(findWindowsHostBin(tmp, ROOT)).toBe(fakeExe);
         expect(findLinuxHostBin(tmp, ROOT)).toBe(fakeLin);
     });
+
+    it("ejecuta create, doctor, add, sdui y build web/nativo bajo Node puro sin bun en PATH (ADR-0224)", () => {
+        const nodeVer = spawnSync("node", ["--version"], { encoding: "utf8" });
+        const nodeBinRes = spawnSync(
+            process.platform === "win32" ? "where" : "which",
+            ["node"],
+            { encoding: "utf8" },
+        );
+        const nodeBin = nodeBinRes.stdout?.trim().split(/\r?\n/)[0];
+        expect(nodeVer.status).toBe(0);
+        expect(nodeBin).toBeTruthy();
+
+        const binDir = mkdtempSync(join(tmpdir(), "elur-nobun-bin-"));
+        const tmp = mkdtempSync(join(tmpdir(), "elur-nobun-app-"));
+        tempDirs.push(binDir, tmp);
+
+        // PATH aislado que contiene solo directorios del sistema sin `bun`
+        const sep = process.platform === "win32" ? ";" : ":";
+        const cleanPath = (process.env.PATH ?? "")
+            .split(sep)
+            .filter((d) => d && !existsSync(join(d, process.platform === "win32" ? "bun.exe" : "bun")))
+            .join(sep);
+        const envNoBun = {
+            ...process.env,
+            PATH: cleanPath,
+            npm_config_user_agent: "npm/10.9.0 node/v22.0.0 linux x64",
+        };
+
+        const appDir = join(tmp, "node-only-app");
+        const cr = spawnSync(nodeBin!, [
+            ELUR_CLI, "create", appDir, "--template", "sdui", "--local",
+        ], { cwd: ROOT, encoding: "utf8", env: envNoBun });
+        expect(cr.status, cr.stderr).toBe(0);
+        expect(cr.stdout).toContain("npm install && npm run dev");
+
+        const mcp = JSON.parse(readFileSync(join(appDir, ".mcp.json"), "utf8"));
+        expect(mcp.mcpServers["elur-sdui"].command).toBe("node");
+
+        // Error limpio (sin stacktrace de child_process) al crear sobre dir existente
+        const dup = spawnSync(nodeBin!, [ELUR_CLI, "create", appDir], {
+            cwd: ROOT, encoding: "utf8", env: envNoBun,
+        });
+        expect(dup.status).toBe(1);
+        expect(dup.stderr).toContain("existe y no está vacío");
+        expect(dup.stderr).not.toContain("genericNodeError");
+
+        // Simular layout real de node_modules tras `npm install`
+        mkdirSync(join(appDir, "node_modules/@elurjs"), { recursive: true });
+        const symType = process.platform === "win32" ? "junction" : "dir";
+        symlinkSync(ROOT, join(appDir, "node_modules/@elurjs/universal"), symType);
+        symlinkSync(
+            join(ROOT, "node_modules/@elurjs/core"),
+            join(appDir, "node_modules/@elurjs/core"),
+            symType,
+        );
+
+        const doc = spawnSync(nodeBin!, [ELUR_CLI, "doctor", "--target", "web"], {
+            cwd: appDir, encoding: "utf8", env: envNoBun,
+        });
+        expect(doc.status, doc.stdout + doc.stderr).toBe(0);
+        expect(doc.stdout).toContain("node ");
+
+        const cat = spawnSync(nodeBin!, [ELUR_CLI, "sdui", "catalog", "--json"], {
+            cwd: appDir, encoding: "utf8", env: envNoBun,
+        });
+        expect(cat.status, cat.stderr).toBe(0);
+        const catJson = JSON.parse(cat.stdout);
+        expect(Array.isArray(catJson.exprOps)).toBe(true);
+        expect(catJson.a2ui?.components?.length).toBeGreaterThan(0);
+
+        const webBuild = spawnSync(nodeBin!, [
+            ELUR_CLI, "build", "--target", "web", "--app", "src/entry.ts",
+        ], { cwd: appDir, encoding: "utf8", env: envNoBun });
+        expect(webBuild.status, webBuild.stderr).toBe(0);
+        expect(existsSync(join(appDir, "targets/web/dist/app.js"))).toBe(true);
+
+        const addWin = spawnSync(nodeBin!, [
+            ELUR_CLI, "add", "windows", "--local", "--no-install",
+        ], { cwd: appDir, encoding: "utf8", env: envNoBun });
+        expect(addWin.status, addWin.stderr).toBe(0);
+        symlinkSync(
+            join(ROOT, "packages/windows"),
+            join(appDir, "node_modules/@elurjs/windows"),
+            symType,
+        );
+
+        const winBuild = spawnSync(nodeBin!, [
+            ELUR_CLI, "build", "--target", "windows", "--app", "src/entry.ts", "--dev-fast", "--skip-host",
+        ], { cwd: appDir, encoding: "utf8", env: envNoBun });
+        expect(winBuild.status, winBuild.stderr).toBe(0);
+        expect(existsSync(join(appDir, "generated/elurApp.js"))).toBe(true);
+        expect(existsSync(join(appDir, "generated/elurSignals.js"))).toBe(true);
+    }, 30_000);
 });

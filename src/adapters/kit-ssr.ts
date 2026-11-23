@@ -188,8 +188,9 @@ export async function createUniversalSsrHandler(
     if (!opts.prescanned && !opts.appDir) {
         throw new Error("[elur:ssr] createUniversalSsrHandler requiere appDir o prescanned");
     }
+    const importer = opts.importer ?? ((p: string) => import(/* @vite-ignore */ p));
     const scanned = opts.prescanned?.routes ?? await scanRoutes(opts.appDir!);
-    const routes = kitRoutesToUniversal(scanned.pages);
+    const routes = kitRoutesToUniversal(scanned.pages, importer);
     const actions = opts.prescanned?.actions
         ?? await scanActions(opts.appDir!);
     // Solo nombres públicos por página (actionNames de kit no es export
@@ -198,8 +199,6 @@ export async function createUniversalSsrHandler(
     for (const [page, pageActions] of Object.entries(actions)) {
         publicActionNames[page] = Object.keys(pageActions);
     }
-
-    const importer = opts.importer ?? ((p: string) => import(/* @vite-ignore */ p));
 
     // Réplica del createActionResolver de kit handler.ts: resuelve el
     // page scope a la ruta patrón ("/items/7" → "/items/:id") y busca

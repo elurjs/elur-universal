@@ -1,6 +1,6 @@
 {
   "name": "@elurjs/windows-x64",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "Apache-2.0",
   "type": "module",
   "description": "Elur Universal — Prebuilt Windows x64 WinUI 3 native host binary.",

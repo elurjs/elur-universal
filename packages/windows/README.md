@@ -5,7 +5,7 @@ Windows WinUI 3 native target for `@elurjs/universal`. Automatically pulls `@elu
 ## Usage
 
 ```bash
-bunx elur add windows
-bun run dev:windows
-bun run build:windows
+npx elur add windows
+npm run dev:windows
+npm run build:windows
 ```

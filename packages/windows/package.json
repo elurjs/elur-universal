@@ -1,6 +1,6 @@
 {
   "name": "@elurjs/windows",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "Apache-2.0",
   "type": "module",
   "description": "Elur Universal — Windows native target (WinUI 3 + QuickJS-ng + Yoga).",
@@ -23,9 +23,9 @@
     "@babel/preset-env": "^8.0.5"
   },
   "optionalDependencies": {
-    "@elurjs/windows-x64": "0.2.0"
+    "@elurjs/windows-x64": "0.2.1"
   },
   "peerDependencies": {
-    "@elurjs/universal": "0.2.0"
+    "@elurjs/universal": "0.2.1"
   }
 }

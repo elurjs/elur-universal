@@ -1,4 +1,9 @@
 export const ADDABLE_TARGETS: readonly ("android" | "linux" | "windows")[];
+export type PmName = "npm" | "bun" | "pnpm" | "yarn";
+export function detectPm(dir: string): PmName;
+export function pmCommands(pm: PmName): { install: string; run: string; exec: string };
+export function pmBin(pm: PmName): string;
+export function resolveJsRuntime(rootDir?: string): { cmd: string; prefixArgs: string[] };
 export const TARGET_SCRIPTS: Record<string, Record<string, string>>;
 export function resolveElurPkgDir(name: string, project: string, root: string): string | null;
 export function importToolchainModule(specifier: string, project: string, root: string): Promise<any>;

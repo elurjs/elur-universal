@@ -88,15 +88,19 @@ automatic OS/CPU prebuilt host binaries (`@elurjs/windows-x64`,
 `@elurjs/linux-x64`) so consumers do not need MSVC or a GTK4 C++ toolchain to
 develop and run:
 
+The `elur` CLI runs directly on **Node.js 20+** (or Bun) with no extra runtime
+required, and works with any package manager (`npm`, `bun`, `pnpm`, `yarn`) —
+`elur add` detects yours from the lockfile:
+
 ```bash
-bunx @elurjs/universal create my-app      # lightweight Web + Core scaffold
-cd my-app && bun install
-bun run dev                               # Web dev server + SSE reload
+npx @elurjs/universal@latest create my-app  # lightweight Web + Core scaffold
+cd my-app && npm install
+npm run dev                               # Web dev server + SSE reload
 
 # Add only the native platforms you need:
-bunx elur add windows                     # @elurjs/windows (+ prebuilt .exe on win32-x64)
-bunx elur add linux                       # @elurjs/linux   (+ prebuilt host on linux-x64)
-bunx elur add android                     # @elurjs/android (+ scaffolds targets/android/)
+npx elur add windows                      # @elurjs/windows (+ prebuilt .exe on win32-x64)
+npx elur add linux                        # @elurjs/linux   (+ prebuilt host on linux-x64)
+npx elur add android                      # @elurjs/android (+ scaffolds targets/android/)
 
 elur build --target web     --app src/entry.ts
 elur build --target windows --app src/entry.ts   # dist/windows/elur-windows.exe + bundle
@@ -108,7 +112,7 @@ elur doctor                                # checks enabled platforms
 
 `--app` is the composition root: `mountApp()` resolves to
 `mount.<platform>.ts` at build time (ADR-0101). Native plugins:
-`bun add @elurjs/x` + `import { createX }` — the import auto-declares the
+`npm install @elurjs/x` + `import { createX }` — the import auto-declares the
 module (ADR-0099/0100); `elur build` generates `ElurModuleRegistrar.kt`,
 the permission merge and the sourceSets (ADR-0102/0103).
 

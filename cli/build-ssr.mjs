@@ -4,8 +4,8 @@
 //          [--shells <module.ts>] [--title <t>] [--lang <l>] [--port 8080]
 //          [--scheme-cookie <name>]
 //
-// Emite un servidor autocontenido y reubicable:
-//   outDir/server.js        — Bun.serve con el handler universal +
+// Emite un servidor autocontenido y reubicable (Node 20+ / Bun):
+//   outDir/server.js        — node:http con el handler universal +
 //                              rutas/acciones embebidas + importer
 //                              estático (los módulos viajan en chunks
 //                              del propio bundle)
@@ -14,16 +14,19 @@
 //                              /_elur/fonts/<file>)
 //   outDir/public/* → raíz  — assets estáticos de la app
 //
-// Uso: `bun outDir/server.js` (PORT=… para otro puerto).
+// Uso: `node outDir/server.js` (PORT=… para otro puerto).
 
+import { spawnSync } from "node:child_process";
 import {
     cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync,
-    readdirSync, statSync,
+    readdirSync,
 } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { scanRoutes, scanActions } from "@elurjs/kit";
+import { bundleToDir, bundleToString } from "./bundler.mjs";
 import { copyFontLicenses } from "./font-license.mjs";
+import { resolveJsRuntime } from "./lib-platforms.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
@@ -105,15 +108,18 @@ const impEntries = [...modulePaths]
 
 const serverGen = `// Generado por elur build --ssr — no editar.
 import { createUniversalSsrHandler } from ${JSON.stringify(toSpec(resolve(root, "src/adapters/kit-ssr.ts")))};
+import { incomingMessageToRequest, sendWebResponse } from "@elurjs/kit/runtime";
+import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const SCANNED = ${JSON.stringify(scanned)};
 const ACTIONS = ${JSON.stringify(actions)};
 const MODULES = {
 ${impEntries}
 };
-const dir = new URL(".", import.meta.url).pathname;
+const dir = fileURLToPath(new URL(".", import.meta.url));
 const MIME = {
     js: "text/javascript; charset=utf-8",
     css: "text/css; charset=utf-8",
@@ -159,46 +165,69 @@ const handler = await createUniversalSsrHandler({
     ...(await MODULES[${JSON.stringify(headKey)}]()),` : ""}
 });
 
-Bun.serve({
-    port: Number(process.env.PORT ?? ${port}),
-    async fetch(req) {
-        const url = new URL(req.url);
+function readBody(req) {
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        req.on("data", (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+        req.on("end", () => resolve(Buffer.concat(chunks)));
+        req.on("error", reject);
+    });
+}
+
+const listenPort = Number(process.env.PORT ?? ${port});
+createServer(async (req, res) => {
+    try {
+        const url = new URL(req.url ?? "/", "http://" + (req.headers.host ?? "localhost"));
         if (url.pathname === "/_elur/client.js") {
-            return new Response(await readFile(join(dir, "_elur/client.js")), {
-                headers: { "Content-Type": mime("js") },
-            });
+            const buf = await readFile(join(dir, "_elur/client.js"));
+            res.writeHead(200, { "Content-Type": mime("js") });
+            res.end(buf);
+            return;
         }
         if (PUBLIC.includes(url.pathname)) {
             try {
-                const f = join(dir, "public" + url.pathname);
-                return new Response(await readFile(f), {
-                    headers: { "Content-Type": mime(url.pathname) },
-                });
+                const buf = await readFile(join(dir, "public" + url.pathname));
+                res.writeHead(200, { "Content-Type": mime(url.pathname) });
+                res.end(buf);
             } catch {
-                return new Response("Not Found", { status: 404 });
+                res.writeHead(404);
+                res.end("Not Found");
             }
+            return;
         }
-        return handler(req);
-    },
+        const body = req.method !== "GET" && req.method !== "HEAD"
+            ? await readBody(req)
+            : undefined;
+        const webReq = incomingMessageToRequest(req, body);
+        const webRes = await handler(webReq);
+        await sendWebResponse(res, webRes);
+    } catch (e) {
+        console.error("[elur:ssr]", e);
+        res.writeHead(500);
+        res.end("Internal Server Error");
+    }
+}).listen(listenPort, () => {
+    console.log("[elur:ssr] http://localhost:" + listenPort);
 });
-console.log("[elur:ssr] http://localhost:" + (process.env.PORT ?? ${port}));
 `;
 
-const genPath = join(tmpDir, "server.gen.ts");
+const genPath = join(tmpDir, "server.ts");
 writeFileSync(genPath, serverGen);
 
 // Cliente de hidratación (endpoint vivo — NO --static).
 const tmpClient = join(tmpDir, "client.gen.ts");
-const gen = Bun.spawnSync([
-    "bun", join(__dirname, "gen-ssr-client.mjs"),
+const jsRt = resolveJsRuntime(root);
+const gen = spawnSync(jsRt.cmd, [
+    ...jsRt.prefixArgs,
+    join(__dirname, "gen-ssr-client.mjs"),
     "--app", appDir, "--out", tmpClient,
     "--framework",
     arg("--framework") ??
     relative(tmpDir, join(root, "src/backends/web/hydrate.ts"))
         .replaceAll(sep, "/").replace(/\.ts$/, ""),
-]);
-if (gen.exitCode !== 0) {
-    console.error(new TextDecoder().decode(gen.stderr));
+], { stdio: ["ignore", "inherit", "pipe"] });
+if (gen.status !== 0) {
+    if (gen.stderr?.length) console.error(gen.stderr.toString("utf8"));
     rmSync(tmpDir, { recursive: true, force: true });
     process.exit(1);
 }
@@ -206,51 +235,65 @@ if (gen.exitCode !== 0) {
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(join(outDir, "_elur"), { recursive: true });
 
-const platform = await import("./platform-plugin.ts");
+const platform = await import("./platform-plugin.mjs");
 
-// Server: target bun, splitting — las páginas quedan en chunks cargables
-// bajo demanda (importer perezoso igual que en dev). Toolchain de kit
-// (vite/devtools) queda external: son peers opcionales que solo se
-// resuelven si la integración dev se invoca — el server nunca los toca.
+// Stub para peers opcionales de build/test re-exportados en el barrel de
+// @elurjs/kit (vite/playwright/vitest): en ESM de Node un `external`
+// dejaría `import ... from "vite"` estático en server.js y fallaría al
+// desplegar dist/ssr/ sin node_modules.
+const optionalDevPeersPlugin = {
+    name: "elur-optional-dev-peers",
+    setup(build) {
+        build.onResolve(
+            { filter: /^(vite|@vitejs\/.*|playwright|@playwright\/.*|vitest|@vitest\/.*)$/ },
+            (args) => ({ path: args.path, namespace: "elur-optional-peer" }),
+        );
+        build.onLoad({ filter: /.*/, namespace: "elur-optional-peer" }, () => ({
+            contents: "module.exports = {};",
+            loader: "js",
+        }));
+    },
+};
+
+// Server: target node ESM, splitting — las páginas quedan en chunks cargables
+// bajo demanda (importer perezoso igual que en dev).
 const serverOut = join(tmpDir, "out");
-const built = await Bun.build({
-    entrypoints: [genPath],
-    outdir: serverOut,
-    target: "bun",
-    format: "esm",
-    splitting: true,
-    minify: true,
-    external: ["vite", "@vitejs/*", "playwright", "@playwright/*", "vitest", "@vitest/*"],
-    plugins: [platform.platformResolvePlugin("web")],
-    define: platform.platformDefines("web"),
-});
-if (!built.success) {
-    for (const l of built.logs) console.error("[ssr]", l);
+try {
+    await bundleToDir({
+        entrypoints: [genPath],
+        outdir: serverOut,
+        platform: "node",
+        format: "esm",
+        splitting: true,
+        minify: true,
+        plugins: [optionalDevPeersPlugin, platform.platformResolvePlugin("web")],
+        define: platform.platformDefines("web"),
+        logPrefix: "[ssr]",
+    });
+} catch {
     rmSync(tmpDir, { recursive: true, force: true });
     process.exit(1);
 }
-for (const out of built.outputs) {
-    const rel = relative(serverOut, out.path);
-    const dst = join(outDir, rel === "server.gen.js" ? "server.js" : rel);
-    mkdirSync(dirname(dst), { recursive: true });
-    writeFileSync(dst, await out.text());
-}
+cpSync(serverOut, outDir, { recursive: true });
 
 // Cliente: target browser, archivo único.
-const client = await Bun.build({
-    entrypoints: [tmpClient],
-    target: "browser",
-    format: "esm",
-    minify: true,
-    plugins: [platform.platformResolvePlugin("web")],
-    define: platform.platformDefines("web"),
-});
-rmSync(tmpDir, { recursive: true, force: true });
-if (!client.success) {
-    for (const l of client.logs) console.error("[ssr]", l);
+let clientCode;
+try {
+    clientCode = await bundleToString({
+        entrypoint: tmpClient,
+        platform: "browser",
+        format: "esm",
+        minify: true,
+        plugins: [platform.platformResolvePlugin("web")],
+        define: platform.platformDefines("web"),
+        logPrefix: "[ssr]",
+    });
+} catch {
     process.exit(1);
+} finally {
+    rmSync(tmpDir, { recursive: true, force: true });
 }
-writeFileSync(join(outDir, "_elur/client.js"), await client.outputs[0].text());
+writeFileSync(join(outDir, "_elur/client.js"), clientCode);
 
 for (const f of config.fonts ?? []) {
     if (!f.family || !f.src) continue;
@@ -270,7 +313,7 @@ if (existsSync(join(appRoot, "public"))) {
 }
 
 console.log(
-    `[elur] ssr → ${outDir}  (bun ${join(outDir, "server.js")}` +
+    `[elur] ssr → ${outDir}  (node ${join(outDir, "server.js")}` +
     `${existsSync(join(outDir, "public")) ? " +public" : ""}` +
     `${fonts.length ? " +fuentes" : ""})`,
 );

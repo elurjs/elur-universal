@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 // elur inspect — overlay de inspección en dev (docs §3.16): cajas con
 // el id del Display List sobre cada nodo + avisos strict.
 //

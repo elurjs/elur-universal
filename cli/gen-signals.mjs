@@ -17,6 +17,7 @@ import { existsSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { bundleToString } from "./bundler.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
@@ -38,7 +39,7 @@ function resolveCoreSubpath(subpath, distFile) {
 const srcPath = resolveCoreSubpath("signals", "signals.js");
 const ctxPath = resolveCoreSubpath("context", "context.js");
 if (!srcPath || !ctxPath) {
-    console.error("[gen-signals] @elurjs/core no resolvible — ¿bun install hecho?");
+    console.error("[gen-signals] @elurjs/core no resolvible — ¿'npm install' hecho?");
     process.exit(1);
 }
 
@@ -73,18 +74,19 @@ writeFileSync(entryTmp,
     `    _pushContextScopeResolver, _setContextScopeResolver,\n` +
     `} from ${JSON.stringify(ctxPath)};\n`);
 
-const built = await Bun.build({
-    entrypoints: [entryTmp],
-    format: "esm",
-    target: "bun",
-});
-rmSync(entryTmp, { force: true });
-if (!built.success) {
-    for (const l of built.logs) console.error("[gen-signals]", l);
+let bundledSrc;
+try {
+    bundledSrc = await bundleToString({
+        entrypoint: entryTmp,
+        format: "esm",
+        platform: "browser",
+        logPrefix: "[gen-signals]",
+    });
+} catch {
     process.exit(1);
+} finally {
+    rmSync(entryTmp, { force: true });
 }
-
-const bundledSrc = await built.outputs[0].text();
 
 const exportMatch = bundledSrc.match(/^export\s*\{([^}]+)\};\s*$/m);
 if (!exportMatch) {

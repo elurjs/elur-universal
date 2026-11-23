@@ -14,16 +14,19 @@
 // páginas `html`` (kit) se saltan — para ellas existe `kit build`.
 // Las server actions no existen en un host estático (documentado).
 
+import { spawnSync } from "node:child_process";
 import {
-    cpSync, existsSync, mkdirSync, readFileSync, readdirSync,
+    cpSync, existsSync, mkdirSync, readFileSync,
     rmSync, writeFileSync,
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { scanRoutes } from "@elurjs/kit";
 import { generateSitemapFromRoutes } from "@elurjs/kit/seo";
 import { buildUniversalStatic } from "../src/adapters/kit-ssg.ts";
+import { bundleToString } from "./bundler.mjs";
 import { copyFontLicenses } from "./font-license.mjs";
+import { resolveJsRuntime } from "./lib-platforms.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
@@ -55,7 +58,7 @@ const publicDir = join(appRoot, "public");
 let shells;
 const shellsPath = arg("--shells");
 if (shellsPath) {
-    const mod = await import(resolve(project, shellsPath));
+    const mod = await import(pathToFileURL(resolve(project, shellsPath)).href);
     shells = mod.shells;
 }
 
@@ -65,7 +68,7 @@ const clientEntry = "/_elur/hydrate.js";
 const result = await buildUniversalStatic({
     pages: scanned.pages,
     shells,
-    importer: (p) => import(resolve(project, p)),
+    importer: (p) => import(pathToFileURL(resolve(project, p)).href),
     title: arg("--title") ?? config.name,
     lang: arg("--lang") ?? config.lang,
     fonts,
@@ -83,32 +86,37 @@ for (const s of result.skipped) {
 }
 
 // Cliente de hidratación en modo estático: gen-ssr-client --static →
-// tmp → Bun.build → _elur/hydrate.js (único JS que viaja).
+// tmp → esbuild → _elur/hydrate.js (único JS que viaja).
 const tmpClient = join(appRoot, ".ssg-client.gen.ts");
-const gen = Bun.spawnSync([
-    "bun", join(__dirname, "gen-ssr-client.mjs"),
+const jsRt = resolveJsRuntime(root);
+const gen = spawnSync(jsRt.cmd, [
+    ...jsRt.prefixArgs,
+    join(__dirname, "gen-ssr-client.mjs"),
     "--app", appDir, "--out", tmpClient, "--static",
     "--framework",
     arg("--framework") ??
     relative(appRoot, join(root, "src/backends/web/hydrate.ts"))
         .replaceAll("\\", "/").replace(/\.ts$/, ""),
-]);
-if (gen.exitCode !== 0) {
-    console.error(new TextDecoder().decode(gen.stderr));
+], { stdio: ["ignore", "inherit", "pipe"] });
+if (gen.status !== 0) {
+    if (gen.stderr?.length) console.error(gen.stderr.toString("utf8"));
     process.exit(1);
 }
-const client = await Bun.build({
-    entrypoints: [tmpClient],
-    target: "browser",
-    format: "esm",
-});
-rmSync(tmpClient, { force: true });
-if (!client.success) {
-    for (const l of client.logs) console.error("[ssg]", l);
+let clientCode;
+try {
+    clientCode = await bundleToString({
+        entrypoint: tmpClient,
+        platform: "browser",
+        format: "esm",
+        logPrefix: "[ssg]",
+    });
+} catch {
     process.exit(1);
+} finally {
+    rmSync(tmpClient, { force: true });
 }
 mkdirSync(join(outDir, "_elur"), { recursive: true });
-writeFileSync(join(outDir, "_elur/hydrate.js"), await client.outputs[0].text());
+writeFileSync(join(outDir, "_elur/hydrate.js"), clientCode);
 
 // Fuentes (ADR-0135): mismos archivos que sirve /_elur/fonts/ en SSR.
 for (const f of fonts) {

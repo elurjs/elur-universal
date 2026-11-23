@@ -125,8 +125,8 @@ No mezcles catálogos de versiones distintas en una misma superficie.
 
 ## Prerequisitos del entorno
 
-- `bun run gateway` corriendo en el proyecto (puerto 8471 por defecto).
-- Al menos un cliente abierto para ver el efecto: `bun run dev` (Web),
+- `npm run gateway` corriendo en el proyecto (puerto 8471 por defecto).
+- Al menos un cliente abierto para ver el efecto: `npm run dev` (Web),
   `dev:android` (emulador/dispositivo con APK instalado), `dev:linux`
   (requiere binario host en `targets/linux/build/elur-linux`).
 - Cada proyecto tiene **sus propias llaves** — un documento publicado en el

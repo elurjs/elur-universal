@@ -1,9 +1,9 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 // cli/dev.mjs — loop de desarrollo (T-8): watch → rebuild → relaunch.
 //
-//   bun cli/elur.mjs dev --target android [--app entry.ts] [--engine X]
-//   bun cli/elur.mjs dev --target web [--app entry.ts]
-//   bun cli/elur.mjs dev --target web --ssr --app <appDir> [--port 3418]
+//   elur dev --target android [--app entry.ts] [--engine X]
+//   elur dev --target web [--app entry.ts]
+//   elur dev --target web --ssr --app <appDir> [--port 3418]
 //        [--config cfg] [--shells m] [--scheme-cookie n] [--out dir]
 //   --full   fuerza rebuild APK + adb install (Kotlin/manifest/plugins)
 //   --no-serve  no levanta el servidor estático web con auto-reload
@@ -17,9 +17,10 @@
 // — el refresh del navegador es del usuario.
 
 import { execFileSync, spawn } from "node:child_process";
+import { createServer as httpCreateServer } from "node:http";
 import { createServer as netCreateServer } from "node:net";
 import {
-    existsSync, readdirSync, readFileSync, statSync, watch,
+    createReadStream, existsSync, readdirSync, readFileSync, statSync, watch,
 } from "node:fs";
 import { resolve, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,7 +42,7 @@ const opt = (n) => {
 const target = opt("--target") ?? "android";
 if ((target === "android" || target === "linux" || target === "windows") &&
     !isPlatformInstalled(target, process.cwd(), root)) {
-    console.error(`[dev] plataforma '${target}' no instalada en este proyecto — ejecuta: bunx elur add ${target}`);
+    console.error(`[dev] plataforma '${target}' no instalada en este proyecto — ejecuta: npx elur add ${target}`);
     process.exit(1);
 }
 const appEntry = opt("--app") ??
@@ -86,7 +87,7 @@ const ssrOutDir = () =>
 function restartSsrServer() {
     ssrProc?.kill("SIGTERM");
     const serverJs = join(ssrOutDir(), "server.js");
-    ssrProc = spawn("bun", [serverJs], {
+    ssrProc = spawn(process.execPath, [serverJs], {
         cwd: process.cwd(),
         env: { ...process.env, PORT: String(ssrPortResolved) },
         stdio: jsonLogs ? ["ignore", 2, 2] : "inherit",
@@ -172,7 +173,7 @@ const killWin = () => { try { winProc?.kill(); } catch { } };
 const stopWeb = () => {
     for (const c of webClients) c.close();
     webClients.clear();
-    try { webServer?.stop(true); } catch { }
+    try { webServer?.close(); } catch { }
     webServer = null;
 };
 process.on("exit", () => { killSsr(); killLinux(); killWin(); stopWeb(); });
@@ -204,95 +205,99 @@ function withReloadScript(html) {
         ? html.replace("</body>", script + "</body>")
         : html + script;
 }
-async function webFetch(req) {
+function handleWebRequest(req, res) {
     const dist = WEB_DIST();
-    const url = new URL(req.url);
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
     if (url.pathname === "/__elur_dev") {
-        let entry = null;
-        const stream = new ReadableStream({
-            start(controller) {
-                entry = {
-                    send(msg) {
-                        try {
-                            controller.enqueue(
-                                webEncoder.encode(`data: ${msg}\n\n`));
-                        } catch { /* cliente cerrado */ }
-                    },
-                    close() {
-                        try { controller.close(); } catch { }
-                    },
-                };
-                webClients.add(entry);
-                entry.send("connected");
-                req.signal?.addEventListener("abort", () => {
-                    if (entry) webClients.delete(entry);
-                    entry?.close();
-                });
-            },
-            cancel() {
-                if (entry) webClients.delete(entry);
-            },
+        res.writeHead(200, {
+            "content-type": "text/event-stream",
+            "cache-control": "no-cache",
+            "connection": "keep-alive",
         });
-        return new Response(stream, {
-            headers: {
-                "content-type": "text/event-stream",
-                "cache-control": "no-cache",
-                "connection": "keep-alive",
+        const entry = {
+            send(msg) {
+                try { res.write(`data: ${msg}\n\n`); } catch { }
             },
+            close() {
+                try { res.end(); } catch { }
+            },
+        };
+        webClients.add(entry);
+        entry.send("connected");
+        req.on("close", () => {
+            webClients.delete(entry);
         });
+        return;
     }
     let pathname = decodeURIComponent(url.pathname);
+    if (pathname === "/favicon.ico" && !existsSync(join(dist, "favicon.ico"))) {
+        res.writeHead(204);
+        res.end();
+        return;
+    }
     if (pathname === "/" || pathname.endsWith("/")) {
         pathname += "index.html";
     }
     const targetFile = resolve(dist, "." + pathname);
     if (targetFile !== dist &&
         !targetFile.startsWith(dist + sep)) {
-        return new Response("forbidden", { status: 403 });
+        res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+        res.end("forbidden");
+        return;
     }
     const fallback = join(dist, "index.html");
-    const file = existsSync(targetFile) ? targetFile : fallback;
+    const file = existsSync(targetFile) && statSync(targetFile).isFile()
+        ? targetFile
+        : fallback;
     if (!existsSync(file)) {
-        return new Response("not found", { status: 404 });
+        res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+        res.end("not found");
+        return;
     }
     if (file.endsWith(".html")) {
-        return new Response(
-            withReloadScript(readFileSync(file, "utf8")),
-            { headers: { "content-type": WEB_MIME[".html"] } });
+        res.writeHead(200, { "content-type": WEB_MIME[".html"] });
+        res.end(withReloadScript(readFileSync(file, "utf8")));
+        return;
     }
     const ext = file.slice(file.lastIndexOf("."));
-    return new Response(Bun.file(file), {
-        headers: {
-            "content-type": WEB_MIME[ext] ?? "application/octet-stream",
-        },
+    res.writeHead(200, {
+        "content-type": WEB_MIME[ext] ?? "application/octet-stream",
     });
+    createReadStream(file).pipe(res);
 }
 let webPortResolved = Number(webPort);
-function startWebServer() {
+async function startWebServer() {
     if (ssr || target !== "web" || noServe || webServer) return;
     const dist = WEB_DIST();
     if (!existsSync(dist)) return;
     const base = Number(webPort);
     const span = strictPort ? 1 : 20;
-    let lastErr = null;
-    for (let p = base; p < base + span; p++) {
-        try {
-            webServer = Bun.serve({ port: p, fetch: webFetch });
-            webPortResolved = p;
-            break;
-        } catch (e) { lastErr = e; }
+    const picked = await pickFreePort(base, span);
+    if (picked == null) {
+        log("dev.web", {
+            ok: false,
+            error: `EADDRINUSE ${base}..${base + span - 1}`,
+            msg: `ningún puerto libre en ${base}..${base + span - 1} — sigue el rebuild`,
+        });
+        return;
     }
-    if (webServer) {
+    const srv = httpCreateServer(handleWebRequest);
+    try {
+        await new Promise((okListen, failListen) => {
+            srv.once("error", failListen);
+            srv.listen(picked, () => okListen());
+        });
+        webServer = srv;
+        webPortResolved = picked;
         log("dev.web", {
             url: `http://localhost:${webPortResolved}`,
             msg: `sirviendo dist/ con reload en :${webPortResolved}` +
                 (webPortResolved !== base ? ` (:${base} ocupado)` : ""),
         });
-    } else {
+    } catch (e) {
         log("dev.web", {
-            ok: false, error: String(lastErr?.message ?? lastErr),
-            msg: `ningún puerto libre en ${base}..${base + span - 1}` +
-                ` — sigue el rebuild`,
+            ok: false, error: String(e?.message ?? e),
+            msg: `falló listen en :${picked} — sigue el rebuild`,
         });
     }
 }
@@ -351,7 +356,7 @@ function hasPage(dir, depth = 0) {
 function genRoutesIfNeeded() {
     if (!routesAppDir || !hasPage(routesAppDir)) return;
     try {
-        run("bun", join(__dirname, "elur.mjs"),
+        run(process.execPath, join(__dirname, "elur.mjs"),
             "gen-routes", "--app", routesAppDir);
         log("dev.routes", {
             app: routesAppDir, msg: "routes.gen.ts regenerado"
@@ -391,7 +396,7 @@ function deviceOnline() {
     return !!out && out.split("\n").some((l) => l.trim().endsWith("device"));
 }
 
-function rebuild() {
+async function rebuild() {
     const t0 = Date.now();
     log("dev.build.start", { target, app: appEntry, msg: "rebuilding" });
     genRoutesIfNeeded();
@@ -407,7 +412,7 @@ function rebuild() {
                     const v = opt(f);
                     if (v) ssrArgs.push(f, v);
                 }
-                run("bun", join(__dirname, "elur.mjs"), ...ssrArgs);
+                run(process.execPath, join(__dirname, "elur.mjs"), ...ssrArgs);
                 restartSsrServer();
                 log("dev.build.end", {
                     ok: true, ms: Date.now() - t0,
@@ -416,9 +421,9 @@ function rebuild() {
                 });
                 return;
             }
-            run("bun", join(__dirname, "elur.mjs"), "build", "--target", "web",
+            run(process.execPath, join(__dirname, "elur.mjs"), "build", "--target", "web",
                 "--app", appEntry);
-            startWebServer();
+            await startWebServer();
             broadcastReload();
             log("dev.build.end", {
                 ok: true, ms: Date.now() - t0,
@@ -430,7 +435,7 @@ function rebuild() {
             return;
         }
         if (target === "linux") {
-            run("bun", join(__dirname, "elur.mjs"), "build", "--target", "linux",
+            run(process.execPath, join(__dirname, "elur.mjs"), "build", "--target", "linux",
                 "--app", appEntry,
                 ...(devFast ? ["--dev-fast"] : []), "--skip-host");
             if (full) {
@@ -451,7 +456,7 @@ function rebuild() {
             return;
         }
         if (target === "windows") {
-            run("bun", join(__dirname, "elur.mjs"), "build", "--target", "windows",
+            run(process.execPath, join(__dirname, "elur.mjs"), "build", "--target", "windows",
                 "--app", appEntry,
                 ...(devFast ? ["--dev-fast"] : []),
                 ...(full ? [] : ["--skip-host"]));
@@ -464,13 +469,13 @@ function rebuild() {
                     : launched === "ssh"
                         ? "bundle Windows copiado + app relanzada (SSH)"
                         : process.platform === "win32"
-                            ? "bundle Windows en generated/ (host no encontrado — ejecuta 'bun install' para @elurjs/windows-x64 o 'elur build --target windows --compile-host')"
+                            ? "bundle Windows en generated/ (host no encontrado — ejecuta 'npx elur add windows' para @elurjs/windows-x64 o 'elur build --target windows --compile-host')"
                             : "bundle Windows en generated/ (ELUR_WIN_SSH no definido)",
             });
             return;
         }
         if (full) {
-            run("bun", join(__dirname, "elur.mjs"), "build", "--target", "android",
+            run(process.execPath, join(__dirname, "elur.mjs"), "build", "--target", "android",
                 "--app", appEntry, "--apk",
                 ...(engineExtra ? ["--engine", engineExtra] : []),
                 ...(devFast ? ["--dev-fast"] : []));
@@ -490,7 +495,7 @@ function rebuild() {
         }
         // Path caliente: rebuild JS → push a /data/local/tmp → relaunch con
         // -e appAsset — sin gradle ni install (U13 dev path).
-        run("bun", join(__dirname, "elur.mjs"), "build", "--target", "android",
+        run(process.execPath, join(__dirname, "elur.mjs"), "build", "--target", "android",
             "--app", appEntry,
             ...(engineExtra ? ["--engine", engineExtra] : []),
             ...(devFast ? ["--dev-fast"] : []));
@@ -570,7 +575,7 @@ if (ssr && !strictPort) {
     const free = await pickFreePort(Number(ssrPort));
     if (free != null) ssrPortResolved = free;
 }
-rebuild();
+await rebuild();
 
 let timer = null;
 const watchers = [];
@@ -585,8 +590,7 @@ function arm() {
                     file: `${relative(root, d)}${sep}${name}`,
                     msg: `cambio en ${relative(root, d)}${sep}${name}`
                 });
-                rebuild();
-                arm(); // re-escanear dirs (pueden haber aparecido nuevos)
+                void rebuild().then(() => arm());
             }, 400);
         }));
     }

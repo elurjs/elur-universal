@@ -12,13 +12,12 @@
 //
 // Externals por defecto: @elurjs/core/signals → globalThis.{signal,computed,effect,batch,untrack,watch,nextTick,Signal}
 
-import { writeFileSync, readFileSync, mkdirSync, rmSync } from "node:fs";
+import { writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { resolve, dirname, basename } from "node:path";
-import { fileURLToPath } from "node:url";
+import { bundleToString } from "./bundler.mjs";
 import { injectWorkletSrc } from "./gen-worklet-src.mjs";
-import { platformDefines, platformResolvePlugin } from "./platform-plugin.ts";
+import { platformDefines, platformResolvePlugin } from "./platform-plugin.mjs";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
 // entry/out son rutas del invocador (la app) → cwd; recursos del
 // toolchain (platform-plugin, helpers) resuelven por import/relative.
 const project = process.cwd();
@@ -66,23 +65,32 @@ const contextShim = `{ ${CONTEXT_API.map((n) => `${n}: globalThis.${n}`).join(",
 
 mkdirSync(dirname(outPath), { recursive: true });
 
-// 1. Bun.build → IIFE. Externals: los subpaths de @elurjs/core con
-//    estado de módulo singleton (/signals y /context — su stack de DI
-//    vive en elurSignals.js). El resto de subpaths DOM-free (form,
-//    store, plugins — factories sin singleton) sí se bundlean en el
-//    artefacto, y sus imports internos "./signals.js"/"./context.js"
-//    los redirige el plugin al external correspondiente.
+// 1. esbuild → IIFE. Los subpaths de @elurjs/core con estado de módulo
+//    singleton (/signals y /context — su stack de DI vive en
+//    elurSignals.js) se resuelven a módulos virtuales que leen de
+//    globalThis. El resto de subpaths DOM-free (form, store, plugins —
+//    factories sin singleton) sí se bundlean en el artefacto, y sus
+//    imports internos "./signals.js"/"./context.js" se redirigen igual.
 const coreSingletonExternalPlugin = {
     name: "elur-core-singleton-external",
     setup(build) {
-        build.onResolve({ filter: /^\.\/(signals|context)\.js$/ }, (args) => {
-            if (args.importer && args.importer.includes("@elurjs")) {
-                return {
-                    path: `@elurjs/core/${args.path === "./context.js" ? "context" : "signals"}`,
-                    external: true,
-                };
-            }
-            return undefined;
+        build.onResolve(
+            { filter: /^(@elurjs\/core(\/(signals|context))?|\.\/(signals|context)\.js)$/ },
+            (args) => {
+                if (args.path.startsWith("./") &&
+                    !(args.importer && args.importer.includes("@elurjs"))) {
+                    return undefined;
+                }
+                const kind = args.path.includes("context") ? "context" : "signals";
+                return { path: kind, namespace: "elur-core-global" };
+            },
+        );
+        build.onLoad({ filter: /.*/, namespace: "elur-core-global" }, (args) => {
+            const api = args.path === "context" ? CONTEXT_API : SIGNAL_API;
+            return {
+                contents: api.map((n) => `export var ${n} = globalThis.${n};`).join("\n"),
+                loader: "js",
+            };
         });
     },
 };
@@ -104,24 +112,21 @@ if (exposeTmp) {
     );
 }
 
-let result;
+let code;
 try {
-    result = await Bun.build({
-        entrypoints: [exposeTmp ?? entryPath],
+    code = await bundleToString({
+        entrypoint: exposeTmp ?? entryPath,
         format: "iife",
-        target: "bun",
-        external: ["@elurjs/core/signals", "@elurjs/core/context"],
+        platform: "browser",
         plugins,
-        ...(platform ? { define: platformDefines(platform) } : {}),
+        define: platform ? platformDefines(platform) : undefined,
+        logPrefix: "[gen-bundle]",
     });
+} catch {
+    process.exit(1);
 } finally {
     if (exposeTmp) rmSync(exposeTmp, { force: true });
 }
-if (!result.success) {
-    for (const l of result.logs) console.error("[gen-bundle]", l);
-    process.exit(1);
-}
-const code = await result.outputs[0].text();
 
 // 1.5 Worklets (ADR-0088): extrae el src literal de cada
 // `worklet(fnLit, opts)` del bundle emitido → `__src` en opts, y

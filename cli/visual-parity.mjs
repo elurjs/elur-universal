@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 // visual-parity — runner de paridad geométrica web ↔ Android (docs §3.16).
 //
 // Renderiza la MISMA app en Chromium (Playwright) y en un dispositivo

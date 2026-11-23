@@ -1,9 +1,9 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 // cli/doctor.mjs — diagnóstico del toolchain (ADR-0103): verifica el
 // entorno de desarrollo y reporta ok/falta por pieza. Exit ≠ 0 si
 // falta algo requerido para el target indicado.
 //
-//   bun cli/elur.mjs doctor [--target web|android|linux|windows]
+//   elur doctor [--target web|android|linux|windows]
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -90,21 +90,21 @@ function findSo(dir, out = []) {
 }
 
 console.log("[doctor] toolchain");
+const nodeV = cmdVersion("node");
 const bunV = cmdVersion("bun");
-bunV ? ok(`bun ${bunV}`) : fail("bun no encontrado — toolchain JS del framework");
-
-if (target === "web" || !target) {
-    const node = cmdVersion("node");
-    node ? ok(`node ${node} (tests/dev)`) : warn("node no encontrado — solo vitest/playwright lo usan");
+if (nodeV) ok(`node ${nodeV}`);
+if (bunV) ok(`bun ${bunV}`);
+if (!nodeV && !bunV) {
+    fail("se requiere Node.js 20+ (o Bun) en PATH para ejecutar el toolchain");
 }
 
 if (target === "android" || !target) {
     console.log("[doctor] android");
     if (!target && !isPlatformInstalled("android", project, root)) {
-        warn("plataforma no añadida — usa 'bunx elur add android' cuando la necesites");
+        warn("plataforma no añadida — usa 'npx elur add android' cuando la necesites");
     } else {
         if (target === "android" && !isPlatformInstalled("android", project, root)) {
-            warn("@elurjs/android no instalado en este proyecto (bunx elur add android)");
+            warn("@elurjs/android no instalado en este proyecto (npx elur add android)");
         }
         const javac = cmdVersion("javac");
         javac ? ok(`${javac}`)
@@ -138,7 +138,7 @@ if (target === "android" || !target) {
         const gradlew = join(project, "targets/android/gradlew");
         existsSync(gradlew)
             ? ok("gradlew presente — Gradle via wrapper, nada que instalar")
-            : warn("targets/android/gradlew ausente (ejecuta 'bunx elur add android')");
+            : warn("targets/android/gradlew ausente (ejecuta 'npx elur add android')");
         const hermesc = cmdVersion("hermesc")
             ?? (resolveHermescBin(project, root) ? "npm pkg" : null);
         hermesc
@@ -190,7 +190,7 @@ if (target === "android" || !target) {
 if (target === "linux" || !target) {
     console.log("[doctor] linux");
     if (!target && !isPlatformInstalled("linux", project, root)) {
-        warn("plataforma no añadida — usa 'bunx elur add linux' cuando la necesites");
+        warn("plataforma no añadida — usa 'npx elur add linux' cuando la necesites");
     } else {
         const prebuilt = findLinuxHostBin(project, root);
         if (prebuilt) {
@@ -238,7 +238,7 @@ if (target === "linux" || !target) {
 if (target === "windows" || !target) {
     console.log("[doctor] windows");
     if (!target && !isPlatformInstalled("windows", project, root)) {
-        warn("plataforma no añadida — usa 'bunx elur add windows' cuando la necesites");
+        warn("plataforma no añadida — usa 'npx elur add windows' cuando la necesites");
     } else if (process.platform === "win32") {
         const exe = findWindowsHostBin(project, root);
         if (exe) {
@@ -249,7 +249,7 @@ if (target === "windows" || !target) {
         msbuild ? ok(`msbuild/vswhere ${msbuild}`)
             : (exe
                 ? warn("VS Build Tools ausente — no requerido con el prebuilt @elurjs/windows-x64")
-                : fail("VS Build Tools 2022 ausente y sin prebuilt — ejecuta 'bun install' o instala MSBuild"));
+                : fail("VS Build Tools 2022 ausente y sin prebuilt — ejecuta 'npx elur add windows' o instala MSBuild"));
         const cmakeW = cmdVersion("cmake");
         cmakeW ? ok(`${cmakeW}`)
             : warn("cmake ausente — solo se usa para compilar quickjs.lib desde fuente");

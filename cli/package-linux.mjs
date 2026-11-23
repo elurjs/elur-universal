@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 // cli/package-linux.mjs — empaqueta el host Linux como AppDir → AppImage
 // (fase 2 de packaging, ADR-0159/0186).
 //

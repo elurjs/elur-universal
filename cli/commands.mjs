@@ -18,7 +18,7 @@ export const CLI_COMMANDS = [
     },
     {
         cmd: "`elur build --target web --ssr`",
-        fn: "Emite `dist/ssr/` autocontenido: `server.js` Bun + `_elur/` + `elur.client.js` + `fonts/`",
+        fn: "Emite `dist/ssr/` autocontenido: `server.js` Node/Bun + `_elur/` + `elur.client.js` + `fonts/`",
         estado: "Implementado (ADR-0141)", sub: ["build"], scripts: ["build-ssr.mjs"],
     },
     {

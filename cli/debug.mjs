@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 // cli/debug.mjs — inspección del tráfico de módulos (ADR-0106).
 //
 //   bun cli/elur.mjs debug                    # logcat filtrado (módulos + JS)

@@ -1,6 +1,6 @@
 {
   "name": "@elurjs/android",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "Apache-2.0",
   "type": "module",
   "description": "Elur Universal — Android target (Gradle/Kotlin/JNI template + ES5/Hermes toolchain).",
@@ -26,6 +26,6 @@
     "hermes-compiler": "260318099.0.2"
   },
   "peerDependencies": {
-    "@elurjs/universal": "0.2.0"
+    "@elurjs/universal": "0.2.1"
   }
 }

@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 // cli/gen-host-integration.mjs — integración de paquetes con el host
 // Android (ADR-0102/0103): lee los elur.plugin.json del grafo y
 //  1. materializa los PermissionDecl.android como bloque gestionado en

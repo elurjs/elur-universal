@@ -1,15 +1,16 @@
-#!/usr/bin/env bun
-// cli/elur.mjs — entrypoint del toolchain Elur Universal
+#!/usr/bin/env node
+// cli/elur.mjs — entrypoint del toolchain Elur Universal (Node 20+ / Bun)
 //
-//   bun cli/elur.mjs build --target web      → targets/web/dist/
-//   bun cli/elur.mjs build --target android  → generated/ + assets de targets/android
-//   bun cli/elur.mjs build --target android --apk → + gradle assembleDebug
-//   bun cli/elur.mjs build --target linux    → generated/elurApp.{js,qjsc} (host fase 1)
+//   elur build --target web      → targets/web/dist/
+//   elur build --target android  → generated/ + assets de targets/android
+//   elur build --target android --apk → + gradle assembleDebug
+//   elur build --target linux    → generated/elurApp.{js,qjsc} + dist/linux/
 
-import { execFileSync, execSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, existsSync, readdirSync, readFileSync, rmSync, renameSync, writeFileSync } from "node:fs";
-import { resolve, dirname, join } from "node:path";
+import { basename, resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { bundleToString } from "./bundler.mjs";
 import {
     findAndroidTemplateDir,
     findLinuxHostBin,
@@ -17,6 +18,7 @@ import {
     findWindowsHostBin,
     findWindowsHostVcxproj,
     isPlatformInstalled,
+    resolveJsRuntime,
     scaffoldAndroidTarget,
 } from "./lib-platforms.mjs";
 
@@ -32,98 +34,130 @@ const args = process.argv.slice(2);
 const cmd = args[0];
 
 const pkg = (p) => join(root, p);
-const run = (cmd, ...a) =>
-    execFileSync(cmd, a.filter(Boolean), { cwd: project, stdio: "inherit" });
+const jsRt = resolveJsRuntime(root);
+const spawnQuiet = (cmd, a, cwd = project) =>
+    spawnSync(cmd, a.filter(Boolean), {
+        cwd,
+        stdio: "inherit",
+        shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(cmd),
+    });
+const gradlewBin = () =>
+    process.platform === "win32" ? "gradlew.bat" : "./gradlew";
+const stepError = (cmd, a, r) => {
+    const clean = a.filter(Boolean);
+    const labelIdx = clean[0] === "--import" ? 2 : 0;
+    const err = new Error(
+        `${basename(cmd)} ${basename(clean[labelIdx] ?? clean[0] ?? "")} falló` +
+        (r.signal ? ` (señal ${r.signal})` : ` (exit ${r.status})`));
+    err.status = r.status ?? 1;
+    err.signal = r.signal;
+    err.cli = true;
+    return err;
+};
+// Paso interno del pipeline de build: lanza error marcado para que el
+// handler de más abajo imprima una línea limpia en vez del stack de
+// spawn — los try/catch de HBC/QJSC sí capturan el fallo.
+const run = (cmd, ...a) => {
+    const r = spawnQuiet(cmd, a);
+    if (r.error) throw r.error;
+    if (r.signal || r.status !== 0) throw stepError(cmd, a, r);
+};
+const runJs = (script, ...a) => run(jsRt.cmd, ...jsRt.prefixArgs, script, ...a);
+// Sub-CLI directo (create/add/doctor/dev/…): su diagnóstico ya salió por
+// stdio heredado — propagamos su código sin volcar el error de spawn.
+const delegate = (...a) => {
+    const r = spawnQuiet(jsRt.cmd, [...jsRt.prefixArgs, ...a]);
+    if (r.error) {
+        console.error(`[elur] ${r.error.message}`);
+        process.exit(1);
+    }
+    if (r.signal) {
+        process.exit(r.signal === "SIGINT" || r.signal === "SIGTERM" ? 0 : 1);
+    }
+    if (r.status === 130 || r.status === 143) process.exit(0);
+    process.exit(r.status ?? 0);
+};
+process.on("uncaughtException", (e) => {
+    if (e?.cli) {
+        console.error(`[elur] ${e.message}`);
+        process.exit(e.status ?? 1);
+    }
+    console.error(e);
+    process.exit(1);
+});
 
 if (cmd === "gen-route-types") {
     // --app <dir> (src/app default) --out <file> (.elur/routes.d.ts)
-    run("bun", pkg("cli/gen-route-types.mjs"), ...args.slice(1));
-    process.exit(0);
+    delegate(pkg("cli/gen-route-types.mjs"), ...args.slice(1));
 }
 
 if (cmd === "gen-ssr-client") {
     // --app <dir> --out <file> (default <app>/../client.gen.ts)
-    run("bun", pkg("cli/gen-ssr-client.mjs"), ...args.slice(1));
-    process.exit(0);
+    delegate(pkg("cli/gen-ssr-client.mjs"), ...args.slice(1));
 }
 
 if (cmd === "gen-routes") {
     // ADR-0133 — tabla RouteRecord[] desde app/ (fuente única).
     // --app <dir> --out <file> (default <app>/../routes.gen.ts)
-    run("bun", pkg("cli/gen-routes.mjs"), ...args.slice(1));
-    process.exit(0);
+    delegate(pkg("cli/gen-routes.mjs"), ...args.slice(1));
 }
 
 if (cmd === "plugin") {
     // ADR-0077 — elur.plugin.json: gen | check | sync
-    run("bun", pkg("cli/plugin-manifest.mjs"), ...args.slice(1));
-    process.exit(0);
+    delegate(pkg("cli/plugin-manifest.mjs"), ...args.slice(1));
 }
 
 if (cmd === "create") {
     // ADR-0103/0223 — scaffold ligero (core + web); plataformas nativas se añaden con `elur add`.
-    run("bun", pkg("cli/create-app.mjs"), ...args.slice(1));
-    process.exit(0);
+    delegate(pkg("cli/create-app.mjs"), ...args.slice(1));
 }
 
 if (cmd === "add") {
     // ADR-0223 — añade plataformas nativas modulares (@elurjs/android|linux|windows).
-    run("bun", pkg("cli/add-platform.mjs"), ...args.slice(1));
-    process.exit(0);
+    delegate(pkg("cli/add-platform.mjs"), ...args.slice(1));
 }
 
 if (cmd === "doctor") {
     // ADR-0103 — diagnóstico de toolchain del entorno.
-    run("bun", pkg("cli/doctor.mjs"), ...args.slice(1));
-    process.exit(0);
+    delegate(pkg("cli/doctor.mjs"), ...args.slice(1));
 }
 
 if (cmd === "dev") {
     // Loop de desarrollo (T-8): watch → rebuild → install/relaunch.
-    // --json → logs NDJSON (ADR-0106). Ctrl+C/pkill del hijo no debe
-    // imprimir un stack del wrapper.
-    try {
-        run("bun", pkg("cli/dev.mjs"), ...args.slice(1));
-    } catch (e) {
-        if (e?.signal || e?.status === 130 || e?.status === 143) {
-            process.exit(0);
-        }
-        throw e;
-    }
-    process.exit(0);
+    // --json → logs NDJSON (ADR-0106). Ctrl+C del hijo sale limpio
+    // porque delegate propaga señales sin stack.
+    delegate(pkg("cli/dev.mjs"), ...args.slice(1));
 }
 
 if (cmd === "debug") {
     // ADR-0106 — inspección del tráfico de módulos vía logcat.
-    run("bun", pkg("cli/debug.mjs"), ...args.slice(1));
-    process.exit(0);
+    delegate(pkg("cli/debug.mjs"), ...args.slice(1));
 }
 
 if (cmd === "inspect") {
     // Docs §3.16 — overlay de cajas+ids: `?__inspect=1` en web,
     // `-e inspect true` en Android.
-    run("bun", pkg("cli/inspect.mjs"), ...args.slice(1));
-    process.exit(0);
+    delegate(pkg("cli/inspect.mjs"), ...args.slice(1));
 }
 
 if (cmd === "sdui") {
     // ADR-0182 — herramientas del dialecto SDUI:
     //   catalog (vocabulario del agente) · validate · lower
-    run("bun", pkg("cli/sdui.mjs"), ...args.slice(1));
-    process.exit(0);
+    delegate(pkg("cli/sdui.mjs"), ...args.slice(1));
 }
 
 if (cmd === "visual-parity") {
     // Docs §3.16 — paridad geométrica web↔Android por data-elur-id.
-    run("bun", pkg("cli/visual-parity.mjs"), ...args.slice(1));
-    process.exit(0);
+    delegate(pkg("cli/visual-parity.mjs"), ...args.slice(1));
 }
 
 if (cmd === "engines") {
     // T-5: publica los binarios de motor como AAR a dist/maven (repo
     // dir local — el remoto es la pieza pendiente de publicación).
-    execSync("./gradlew :engines:hermesvm:publishAllPublicationsToDistRepository",
-        { cwd: join(root, "targets/android"), stdio: "inherit" });
+    const gr = spawnQuiet(gradlewBin(),
+        [":engines:hermesvm:publishAllPublicationsToDistRepository"],
+        join(root, "targets/android"));
+    if (gr.error || gr.status !== 0) process.exit(gr.status ?? 1);
     console.log("[elur] hermesvm AAR → dist/maven (consumidor: maven repo + implementation)");
     process.exit(0);
 }
@@ -207,7 +241,7 @@ if (target === "web" && args.includes("--ssr")) {
         const i = args.indexOf(f);
         if (i >= 0 && args[i + 1]) ssrArgs.push(f, args[i + 1]);
     }
-    run("bun", pkg("cli/build-ssr.mjs"), ...ssrArgs);
+    runJs(pkg("cli/build-ssr.mjs"), ...ssrArgs);
 } else if (target === "web" && args.includes("--ssg")) {
     // ADR-0137: SSG universal — --shells/--site/--out/--lang/--title
     // pasan tal cual a build-ssg.
@@ -218,38 +252,40 @@ if (target === "web" && args.includes("--ssr")) {
         const i = args.indexOf(f);
         if (i >= 0 && args[i + 1]) ssgArgs.push(f, args[i + 1]);
     }
-    run("bun", pkg("cli/build-ssg.mjs"), ...ssgArgs);
+    runJs(pkg("cli/build-ssg.mjs"), ...ssgArgs);
 } else if (target === "web") {
     const dist = join(project, "targets/web/dist");
     mkdirSync(dist, { recursive: true });
     // ADR-0101: el bundle web lleva resolución X.web.ts + define
     // __ELUR_PLATFORM__="web" — mismo pipeline que los nativos.
     const { platformResolvePlugin, platformDefines } =
-        await import("./platform-plugin.ts");
-    const result = await Bun.build({
-        entrypoints: [resolve(project, appEntry ?? defaultAppEntry)],
-        target: "browser",
-        format: "iife",
-        plugins: [platformResolvePlugin("web")],
-        define: platformDefines("web"),
-    });
-    if (!result.success) {
-        for (const l of result.logs) console.error("[elur]", l);
+        await import("./platform-plugin.mjs");
+    let code;
+    try {
+        code = await bundleToString({
+            entrypoint: resolve(project, appEntry ?? defaultAppEntry),
+            platform: "browser",
+            format: "iife",
+            plugins: [platformResolvePlugin("web")],
+            define: platformDefines("web"),
+            logPrefix: "[elur]",
+        });
+    } catch {
         process.exit(1);
     }
-    writeFileSync(join(dist, "app.js"), await result.outputs[0].text());
+    writeFileSync(join(dist, "app.js"), code);
     copyFileSync(join(root, "targets/web/index.html"), join(dist, "index.html"));
     console.log(`[elur] web → ${dist}  (abre dist/index.html o sirve con un server)`);
 } else if (target === "android") {
     if (!isPlatformInstalled("android", project, root)) {
-        console.error("[elur] plataforma 'android' no instalada en este proyecto — ejecuta: bunx elur add android");
+        console.error("[elur] plataforma 'android' no instalada en este proyecto — ejecuta: npx elur add android");
         process.exit(1);
     }
     if (!existsSync(join(project, "targets/android/app/build.gradle.kts")) &&
         resolve(project) !== resolve(root)) {
         const tplDir = findAndroidTemplateDir(project, root);
         if (!tplDir) {
-            console.error("[elur] falta targets/android — ejecuta: bunx elur add android");
+            console.error("[elur] falta targets/android — ejecuta: npx elur add android");
             process.exit(1);
         }
         const appName = appCfg?.name ?? "App";
@@ -268,12 +304,12 @@ if (target === "web" && args.includes("--ssr")) {
     // ADR-0102/0103: integración de paquetes con el host — merge de
     // permisos al AndroidManifest + ElurModuleRegistrar.kt generado +
     // keep-rules + identidad de app (elur.app.json, T-2).
-    run("bun", pkg("cli/gen-host-integration.mjs"), "--root", project,
+    runJs(pkg("cli/gen-host-integration.mjs"), "--root", project,
         ...(appCfg ? ["--config", configPath] : []));
 
     // 1. signals + app bundle (reconciler + ui + host + counter en un solo IIFE)
-    run("bun", pkg("cli/gen-signals.mjs"));
-    run("bun", pkg("cli/gen-bundle.mjs"),
+    runJs(pkg("cli/gen-signals.mjs"));
+    runJs(pkg("cli/gen-bundle.mjs"),
         appEntry ?? defaultAppEntry, "generated/elurApp.js",
         "--platform", "android");
     // bundle de verificación on-device (P1-ENC): se carga con
@@ -283,7 +319,7 @@ if (target === "web" && args.includes("--ssr")) {
     if (!devFast) {
         const encParitySrc = join(root, "tests/device/enc-parity.ts");
         if (existsSync(encParitySrc)) {
-            run("bun", pkg("cli/gen-bundle.mjs"),
+            runJs(pkg("cli/gen-bundle.mjs"),
                 encParitySrc, "generated/elurEncParity.js",
                 "--platform", "android");
         }
@@ -291,7 +327,7 @@ if (target === "web" && args.includes("--ssr")) {
         // am start -e appAsset elurStress.js -e benchmark true
         const stressSrc = join(root, "tests/device/stress.ts");
         if (existsSync(stressSrc)) {
-            run("bun", pkg("cli/gen-bundle.mjs"),
+            runJs(pkg("cli/gen-bundle.mjs"),
                 stressSrc, "generated/elurStress.js",
                 "--platform", "android");
         }
@@ -325,8 +361,8 @@ if (target === "web" && args.includes("--ssr")) {
         hbcOk = true;
         try {
             for (const b of ["elurSignals", "elurApp"]) {
-                run("bun", pkg("cli/gen-es5.mjs"), `generated/${b}.js`, `generated/${b}.es5.js`);
-                run("bun", pkg("cli/gen-hbc.mjs"), `generated/${b}.es5.js`);
+                runJs(pkg("cli/gen-es5.mjs"), `generated/${b}.js`, `generated/${b}.es5.js`);
+                runJs(pkg("cli/gen-hbc.mjs"), `generated/${b}.es5.js`);
                 copyFileSync(join(project, "generated", `${b}.es5.hbc`), join(staging, `${b}.hbc`));
             }
         } catch (e) {
@@ -351,7 +387,7 @@ if (target === "web" && args.includes("--ssr")) {
         qjscOk = true;
         try {
             for (const b of ["elurSignals", "elurApp"]) {
-                run("bun", pkg("cli/gen-qjsc.mjs"), `generated/${b}.es5.js`);
+                runJs(pkg("cli/gen-qjsc.mjs"), `generated/${b}.es5.js`);
                 copyFileSync(join(project, "generated", `${b}.es5.qjsc`), join(staging, `${b}.qjsc`));
             }
         } catch (e) {
@@ -381,7 +417,7 @@ if (target === "web" && args.includes("--ssr")) {
 
     // 5. Manifiesto de la combinación declarada (V16): versiones +
     //    sha256 de cada asset — un checkout limpio debe reproducirlo.
-    run("bun", pkg("cli/gen-manifest.mjs"), "--dir", assets,
+    runJs(pkg("cli/gen-manifest.mjs"), "--dir", assets,
         ...(engineArg ? ["--engine", engineArg] : []),
         ...(surfaceArg ? ["--surface", surfaceArg] : []));
 
@@ -396,14 +432,15 @@ if (target === "web" && args.includes("--ssr")) {
         const props = [
             withSplits ? "-Pelur.splits=true" : null,
             withMinify ? "-Pelur.minify=true" : null,
-        ].filter(Boolean).join(" ");
-        execSync(`./gradlew ${props ? props + " " : ""}${task}`,
-            { cwd: join(project, "targets/android"), stdio: "inherit" });
+        ].filter(Boolean);
+        const gr = spawnQuiet(gradlewBin(), [...props, task],
+            join(project, "targets/android"));
+        if (gr.error || gr.status !== 0) process.exit(gr.status ?? 1);
     }
 } else if (target === "linux" || target === "ios" || target === "windows") {
     if ((target === "linux" || target === "windows") &&
         !isPlatformInstalled(target, project, root)) {
-        console.error(`[elur] plataforma '${target}' no instalada en este proyecto — ejecuta: bunx elur add ${target}`);
+        console.error(`[elur] plataforma '${target}' no instalada en este proyecto — ejecuta: npx elur add ${target}`);
         process.exit(1);
     }
     // Targets nativos (propuesta targets-nativos-nuevos): el bundle
@@ -411,11 +448,11 @@ if (target === "web" && args.includes("--ssr")) {
     // → base). Linux además integra bindings.linux de los paquetes
     // (ADR-0103 port) → targets/linux/generated/{registrar,sources}.
     if (target === "linux") {
-        run("bun", pkg("cli/gen-host-integration.mjs"), "--target", "linux",
+        runJs(pkg("cli/gen-host-integration.mjs"), "--target", "linux",
             "--root", project);
     }
-    run("bun", pkg("cli/gen-signals.mjs"));
-    run("bun", pkg("cli/gen-bundle.mjs"),
+    runJs(pkg("cli/gen-signals.mjs"));
+    runJs(pkg("cli/gen-bundle.mjs"),
         appEntry ?? defaultAppEntry, "generated/elurApp.js",
         "--platform", target);
     if (devFast) {
@@ -427,9 +464,9 @@ if (target === "web" && args.includes("--ssr")) {
         // el host cae a source JS — misma política graceful que android.
         let qjscOk = false;
         try {
-            run("bun", pkg("cli/gen-es5.mjs"),
+            runJs(pkg("cli/gen-es5.mjs"),
                 "generated/elurApp.js", "generated/elurApp.es5.js");
-            run("bun", pkg("cli/gen-qjsc.mjs"), "generated/elurApp.es5.js");
+            runJs(pkg("cli/gen-qjsc.mjs"), "generated/elurApp.es5.js");
             qjscOk = true;
         } catch (e) {
             const stale = join(project, "generated/elurApp.es5.qjsc");

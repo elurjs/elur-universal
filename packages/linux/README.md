@@ -5,7 +5,7 @@ Linux GTK4 native target for `@elurjs/universal`. Automatically pulls `@elurjs/l
 ## Usage
 
 ```bash
-bunx elur add linux
-bun run dev:linux
-bun run build:linux
+npx elur add linux
+npm run dev:linux
+npm run build:linux
 ```

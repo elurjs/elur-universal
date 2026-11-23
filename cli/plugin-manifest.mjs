@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 // cli/plugin-manifest.mjs — capa 2 del contrato de módulos (ADR-0077,
 // §8.4/§14): genera y verifica `elur.plugin.json` desde el def TS
 // (fuente de autoría — D-A).
@@ -30,9 +30,10 @@
 //            permisos, sourceSets) — el equivalente al autolinking.
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { detectPm, pmBin, resolveJsRuntime } from "./lib-platforms.mjs";
 
 const __dirnameCli = dirname(fileURLToPath(import.meta.url));
 import {
@@ -82,7 +83,7 @@ function isDef(v) {
 }
 
 async function loadDefs(defFile) {
-    const mod = await import(resolve(defFile));
+    const mod = await import(pathToFileURL(resolve(defFile)).href);
     const found = [];
     for (const k of Object.keys(mod)) {
         if (isDef(mod[k])) found.push({ exportName: k, def: mod[k] });
@@ -553,12 +554,23 @@ function cmdAdd() {
         console.error("[plugin] add <pkg> — nombre npm o path");
         process.exit(1);
     }
-    execFileSync("bun", ["add", pkg], { stdio: "inherit" });
+    const pm = detectPm(process.cwd());
+    const bin = pmBin(pm);
+    const addVerb = pm === "npm" ? "install" : "add";
+    const r = spawnSync(bin, [addVerb, pkg], {
+        stdio: "inherit",
+        shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(bin),
+    });
+    if (r.error || r.status !== 0) process.exit(r.status ?? 1);
     const kts = join(process.cwd(), "targets/android/app/build.gradle.kts");
     if (existsSync(kts)) {
-        execFileSync("bun",
-            [join(__dirnameCli, "gen-host-integration.mjs")],
-            { stdio: "inherit" });
+        const jsRt = resolveJsRuntime(resolve(__dirnameCli, ".."));
+        const ir = spawnSync(
+            jsRt.cmd,
+            [...jsRt.prefixArgs, join(__dirnameCli, "gen-host-integration.mjs")],
+            { stdio: "inherit" },
+        );
+        if (ir.error || ir.status !== 0) process.exit(ir.status ?? 1);
     } else {
         console.log("[plugin] sin targets/android — integración omitida");
     }

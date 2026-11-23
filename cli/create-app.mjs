@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 // cli/create-app.mjs — scaffold ligero de app consumidora (ADR-0103/0223):
 // materializa un proyecto Elur limpio en <dir> con solo Core + Web —
 // `package.json` + `elur.app.json` + `src/{app,entry}.ts`. Las
@@ -22,7 +22,9 @@ import { sigPayload } from "../src/sdui/sign.ts";
 import {
     ADDABLE_TARGETS,
     TARGET_SCRIPTS,
+    detectPm,
     findAndroidTemplateDir,
+    pmCommands,
     scaffoldAndroidTarget,
 } from "./lib-platforms.mjs";
 
@@ -50,6 +52,12 @@ if (existsSync(dest) && readdirSync(dest).length) {
     console.error(`[create] ${dest} existe y no está vacío`);
     process.exit(1);
 }
+// PM del proyecto nuevo: en un dir fresco manda el user-agent del
+// invocador (`npx` → npm, `bunx` → bun); los hints y docs generados
+// usan sus comandos.
+const pmName = detectPm(dest);
+const pm = pmCommands(pmName);
+const mcpRuntimeCmd = pmName === "bun" ? "bun" : "node";
 
 const appName = opt("--name") ?? basename(dest);
 const appId = opt("--id") ??
@@ -107,21 +115,23 @@ if (template === "sdui") {
 const agentsDev = `## Entorno, desarrollo y build
 
 Toolchain: \`@elurjs/universal\` instala el binario \`elur\`
-(\`node_modules/.bin\`) con soporte Web + SDUI ligero de entrada.
+(\`node_modules/.bin\`) con soporte Web + SDUI ligero de entrada; corre
+directo sobre **Node.js 20+** (o Bun) sin requerir herramientas extra, y
+los scripts funcionan con cualquier package manager.
 Las plataformas nativas viven en paquetes separados al estilo Capacitor
 (ADR-0223) y se agregan cuando las necesites:
 
 \`\`\`bash
-bunx elur add windows   # instala @elurjs/windows (+ prebuilt @elurjs/windows-x64 en Windows x64)
-bunx elur add linux     # instala @elurjs/linux (+ prebuilt @elurjs/linux-x64 en Linux x64)
-bunx elur add android   # instala @elurjs/android y genera targets/android/
+${pm.exec} elur add windows   # instala @elurjs/windows (+ prebuilt @elurjs/windows-x64 en Windows x64)
+${pm.exec} elur add linux     # instala @elurjs/linux (+ prebuilt @elurjs/linux-x64 en Linux x64)
+${pm.exec} elur add android   # instala @elurjs/android y genera targets/android/
 \`\`\`
 
-\`bun run doctor\` valida el entorno de las plataformas añadidas
+\`${pm.run} doctor\` valida el entorno de las plataformas añadidas
 (\`--target web|android|linux|windows\` acota).
 
 Prerequisitos por plataforma:
-- web — bun + navegador (incluido por defecto).
+- web — Node.js 20+ (o Bun) + navegador (incluido por defecto).
 - windows (\`elur add windows\`) — en Windows x64 descarga automáticamente
   el host prebuilt \`@elurjs/windows-x64\` (\`elur-windows.exe\` +
   Bootstrap DLL, ~2.1 MB): corre directo sin Visual Studio ni MSBuild.
@@ -136,20 +146,20 @@ Prerequisitos por plataforma:
   \`cmake\` del SDK, Gradle via wrapper; \`adb\` + device/emulador en dev.
 
 Qué hace cada script:
-- \`bun run dev\` — web: \`targets/web/dist\` + servidor en
+- \`${pm.run} dev\` — web: \`targets/web/dist\` + servidor en
   http://localhost:3419 (auto-incrementa si está ocupado) con SSE reload.
-- \`bun run dev:windows\` *(tras \`elur add windows\`)* — relanza
+- \`${pm.run} dev:windows\` *(tras \`elur add windows\`)* — relanza
   \`elur-windows.exe\` local en Windows (o por SSH con \`ELUR_WIN_SSH\`).
-- \`bun run dev:linux\` *(tras \`elur add linux\`)* — relanza
+- \`${pm.run} dev:linux\` *(tras \`elur add linux\`)* — relanza
   \`elur-linux\` si hay display X11/Wayland.
-- \`bun run dev:android\` *(tras \`elur add android\`)* — \`adb push\` +
+- \`${pm.run} dev:android\` *(tras \`elur add android\`)* — \`adb push\` +
   hot reload preservando snapshot nav+app (ADR-0111).
-- \`bun run gen:routes\` — regenera \`src/routes.gen.ts\` cuando hay
+- \`${pm.run} gen:routes\` — regenera \`src/routes.gen.ts\` cuando hay
   \`app/\` con \`page.ts\` (\`elur dev\` lo corre solo al detectarlo).
 - Builds — \`build:web\` → \`targets/web/dist\`; \`build:windows\` →
   \`dist/windows/elur-windows.exe\` + \`generated/\`; \`build:linux\` →
   \`dist/linux/elur-linux\` + \`generated/\` (packaging AppImage/.deb/
-  .rpm/Flatpak: \`bun node_modules/@elurjs/universal/cli/package-linux.mjs
+  .rpm/Flatpak: \`node node_modules/@elurjs/universal/cli/package-linux.mjs
   --format appimage|deb|rpm|flatpak\`); \`build:android\` → APK/AAB.
 
 Estructura inicial: \`elur.app.json\` (identidad T-2), \`src/entry.ts\`
@@ -293,7 +303,7 @@ if (template === "sdui") {
                                 when: { ref: "showGuide" },
                                 then: {
                                     type: "text",
-                                    text: "1) bun run gateway  2) bun run dev  3) ejecuta antigravity/opencode/claude en esta carpeta: las tools MCP publican en vivo sin recompilar.",
+                                    text: `1) ${pm.run} gateway  2) ${pm.run} dev  3) ejecuta antigravity/opencode/claude en esta carpeta: las tools MCP publican en vivo sin recompilar.`,
                                     style: { color: "#FFD166", fontSize: 13 },
                                 },
                             },
@@ -315,7 +325,7 @@ if (template === "sdui") {
     const mcpConfig = {
         mcpServers: {
             "elur-sdui": {
-                command: "bun",
+                command: mcpRuntimeCmd,
                 args: [
                     "./node_modules/@elurjs/universal/cli/elur.mjs",
                     "sdui",
@@ -397,14 +407,14 @@ ${JSON.stringify(mcpConfig, null, 2)}
 
 Cualquier otro entorno: localiza dónde declara servidores MCP stdio y
 registra el mismo bloque \`elur-sdui\` (en esquema OpenCode sería
-\`{ "type": "local", "command": ["bun", ...args] }\` bajo
+\`{ "type": "local", "command": ["${mcpRuntimeCmd}", ...args] }\` bajo
 \`mcp.servers\`). Tras registrarlo reinicia el cliente/sesión para que
 cargue las tools — si las \`sdui_*\`/\`a2ui_*\` no aparecen en tu
 sesión, dilo al usuario; **no improvices** con el CLI ni editando
 envelopes.
 
-Requisito previo: \`bun install\` hecho (el server vive en el paquete) y
-\`bun run gateway\` corriendo para que publish/serve respondan.
+Requisito previo: \`${pm.install}\` hecho (el server vive en el paquete)
+y \`${pm.run} gateway\` corriendo para que publish/serve respondan.
 
 ## Prohibido para cambiar la UI en vivo
 
@@ -450,8 +460,8 @@ ${agentsDev}
 - Nunca tocar \`keys/app.key\` (privada), \`generated/\` ni el gateway.
 - Cada proyecto firma con sus llaves: documentos de otro proyecto se
   rechazan (\`Ed25519 FAIL\`).
-- Prerequisitos: \`bun run gateway\` corriendo + un cliente abierto
-  (\`bun run dev\`, \`dev:android\` con APK instalado, \`dev:linux\`
+- Prerequisitos: \`${pm.run} gateway\` corriendo + un cliente abierto
+  (\`${pm.run} dev\`, \`dev:android\` con APK instalado, \`dev:linux\`
   con el binario en \`targets/linux/build/elur-linux\`, o
   \`dev:windows\` con el host compilado en Windows o remoto por
   \`ELUR_WIN_SSH\`).
@@ -558,7 +568,7 @@ let currentBody: UIResult = ui\`
             Conectando con elur sdui gateway…
         </text>
         <text style=\${{ color: "#9FD4E8", fontSize: 13 }}>
-            Ejecuta "bun run gateway" en tu proyecto.
+            Ejecuta "${pm.run} gateway" en tu proyecto.
         </text>
     </column>
 \`;
@@ -892,29 +902,30 @@ targets/android/app/src/main/assets/elur*
 writeFileSync(join(dest, "README.md"), `# ${appName}
 
 App Elur Universal — generada por \`elur create\` (ADR-0103 / ADR-0223).
+Corre sobre **Node.js 20+** (o Bun) con cualquier package manager.
 
 ## Setup y desarrollo Web (incluido por defecto)
 
 \`\`\`bash
-bun install
-bun run dev               # web → http://localhost:3419 con auto-reload
-bun run build:web         # bundle desplegable → targets/web/dist
+${pm.install}
+${pm.run} dev               # web → http://localhost:3419 con auto-reload
+${pm.run} build:web         # bundle desplegable → targets/web/dist
 \`\`\`
 
 ## Añadir plataformas nativas (estilo Capacitor)
 
 \`\`\`bash
-bunx elur add windows     # instala @elurjs/windows (+ prebuilt en Windows x64)
-bunx elur add linux       # instala @elurjs/linux (+ prebuilt en Linux x64)
-bunx elur add android     # instala @elurjs/android y genera targets/android/
+${pm.exec} elur add windows     # instala @elurjs/windows (+ prebuilt en Windows x64)
+${pm.exec} elur add linux       # instala @elurjs/linux (+ prebuilt en Linux x64)
+${pm.exec} elur add android     # instala @elurjs/android y genera targets/android/
 \`\`\`
 
 Una vez añadidas:
 
 \`\`\`bash
-bun run dev:windows       # o dev:linux / dev:android
-bun run build:windows     # o build:linux / build:android
-bun run doctor            # verifica el entorno de las plataformas añadidas
+${pm.run} dev:windows       # o dev:linux / dev:android
+${pm.run} build:windows     # o build:linux / build:android
+${pm.run} doctor            # verifica el entorno de las plataformas añadidas
 \`\`\`
 
 ## Estructura
@@ -922,10 +933,10 @@ bun run doctor            # verifica el entorno de las plataformas añadidas
 - \`elur.app.json\` — identidad (\`name\`, \`applicationId\`, \`scheme\`, \`engine\`, \`surface\`).
 - \`src/entry.ts\` — composition root único (\`mountApp\`).
 - \`src/app.ts\` — pantalla raíz (template tag \`\` ui\`\` \`\` — IR declarativo).
-- \`targets/android/\` — se genera solo cuando ejecutas \`bunx elur add android\`.
+- \`targets/android/\` — se genera solo cuando ejecutas \`${pm.exec} elur add android\`.
 `);
 
 console.log(`[create] ${appName} → ${dest}`);
 console.log(`  id=${appId} scheme=${scheme}://app${initPlatforms.length ? ` platforms=${initPlatforms.join(",")}` : " (core + web ligero)"}`);
-console.log(`  siguiente: cd ${basename(dest)} && bun install && bun run dev`);
-console.log(`  nativo opcional: bunx elur add windows | linux | android`);
+console.log(`  siguiente: cd ${basename(dest)} && ${pm.install} && ${pm.run} dev`);
+console.log(`  nativo opcional: ${pm.exec} elur add windows | linux | android`);

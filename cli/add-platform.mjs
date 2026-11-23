@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 /**
  * Añade una o varias plataformas nativas a un proyecto consumidor al estilo
  * Capacitor (ADR-0223): instala `@elurjs/<target>`, registra los scripts
@@ -8,16 +8,18 @@
  * Uso:
  *   elur add <android|linux|windows|all> [--local] [--no-install] [--force]
  */
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
     ADDABLE_TARGETS,
     TARGET_SCRIPTS,
+    detectPm,
     findAndroidTemplateDir,
     findLinuxHostBin,
     findWindowsHostBin,
+    pmBin,
     scaffoldAndroidTarget,
 } from "./lib-platforms.mjs";
 
@@ -54,6 +56,7 @@ if (!existsSync(pkgJsonPath)) {
 }
 
 const frameworkVersion = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
+const pm = detectPm(project);
 const pkgJson = JSON.parse(readFileSync(pkgJsonPath, "utf8"));
 pkgJson.scripts ??= {};
 pkgJson.devDependencies ??= {};
@@ -77,7 +80,16 @@ writeFileSync(pkgJsonPath, JSON.stringify(pkgJson, null, 4) + "\n");
 
 if (!noInstall) {
     console.log(`[add] instalando ${requested.map((t) => `@elurjs/${t}`).join(", ")}…`);
-    execFileSync("bun", ["install"], { cwd: project, stdio: "inherit" });
+    const bin = pmBin(pm);
+    const r = spawnSync(bin, ["install"], {
+        cwd: project,
+        stdio: "inherit",
+        shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(bin),
+    });
+    if (r.error || r.status !== 0) {
+        console.error(`[add] '${pm} install' falló — instala las dependencias manualmente y reintenta`);
+        process.exit(r.status ?? 1);
+    }
 }
 
 const appCfgPath = join(project, "elur.app.json");
@@ -95,7 +107,7 @@ for (const t of requested) {
         if (!existsSync(androidGradle) || force) {
             const tplDir = findAndroidTemplateDir(project, root);
             if (!tplDir) {
-                console.error("[add] plantilla @elurjs/android no encontrada — ejecuta 'bun install' primero");
+                console.error(`[add] plantilla @elurjs/android no encontrada — ejecuta '${pm} install' primero`);
                 process.exit(1);
             }
             scaffoldAndroidTarget({

@@ -14,6 +14,77 @@ import { pathToFileURL } from "node:url";
 
 export const ADDABLE_TARGETS = ["android", "linux", "windows"];
 
+/**
+ * Package manager del proyecto consumidor: manda el lockfile; sin
+ * lockfile, el user-agent del invocador (`npx`/`bunx`/`pnpm dlx`) y por
+ * defecto npm. El binario `elur` corre siempre sobre bun — esto solo
+ * gobierna `install`/`run` de la app consumidora.
+ */
+export function detectPm(dir) {
+    if (existsSync(join(dir, "bun.lock")) ||
+        existsSync(join(dir, "bun.lockb"))) return "bun";
+    if (existsSync(join(dir, "pnpm-lock.yaml"))) return "pnpm";
+    if (existsSync(join(dir, "yarn.lock"))) return "yarn";
+    if (existsSync(join(dir, "package-lock.json"))) return "npm";
+    const ua = process.env.npm_config_user_agent ?? "";
+    if (ua.startsWith("bun")) return "bun";
+    if (ua.startsWith("pnpm")) return "pnpm";
+    if (ua.startsWith("yarn")) return "yarn";
+    return "npm";
+}
+
+/** Comandos equivalentes por PM para hints y documentación generada. */
+export function pmCommands(pm) {
+    switch (pm) {
+        case "bun":
+            return { install: "bun install", run: "bun run", exec: "bunx" };
+        case "pnpm":
+            return { install: "pnpm install", run: "pnpm", exec: "pnpm dlx" };
+        case "yarn":
+            return { install: "yarn", run: "yarn", exec: "yarn dlx" };
+        default:
+            return { install: "npm install", run: "npm run", exec: "npx" };
+    }
+}
+
+/** Binario ejecutable del PM — en Windows npm/pnpm/yarn son `.cmd`. */
+export function pmBin(pm) {
+    return process.platform === "win32" && pm !== "bun" ? `${pm}.cmd` : pm;
+}
+
+/**
+ * Runtime JS actual para invocar scripts internos de `cli/*.mjs` (incluyendo
+ * aquellos que importan fuentes `.ts`). Si ya corremos sobre Bun usa `bun`
+ * directo; sobre Node registra `tsx` vía `--import` para no exigir Bun
+ * instalado en la máquina del consumidor.
+ */
+export function resolveJsRuntime(rootDir) {
+    if (process.versions?.bun) {
+        return { cmd: process.execPath, prefixArgs: [] };
+    }
+    const bases = [rootDir, process.cwd()].filter(Boolean);
+    for (const b of bases) {
+        const pj = join(b, "package.json");
+        if (!existsSync(pj)) continue;
+        try {
+            const tsxEntry = createRequire(pj).resolve("tsx");
+            return {
+                cmd: process.execPath,
+                prefixArgs: ["--import", pathToFileURL(tsxEntry).href],
+            };
+        } catch { }
+    }
+    try {
+        const tsxEntry = createRequire(import.meta.url).resolve("tsx");
+        return {
+            cmd: process.execPath,
+            prefixArgs: ["--import", pathToFileURL(tsxEntry).href],
+        };
+    } catch {
+        return { cmd: process.execPath, prefixArgs: [] };
+    }
+}
+
 export const TARGET_SCRIPTS = {
     android: {
         "dev:android": "elur dev --target android --app src/entry.ts",

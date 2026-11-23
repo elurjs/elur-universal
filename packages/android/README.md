@@ -5,7 +5,7 @@ Android platform target for `@elurjs/universal` (Platform Views / Skia opt-in, Q
 ## Usage
 
 ```bash
-bunx elur add android
-bun run dev:android
-bun run build:android
+npx elur add android
+npm run dev:android
+npm run build:android
 ```

@@ -41,8 +41,8 @@
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 223,
-      "count": 211
+      "max": 224,
+      "count": 212
     }
   },
   "hostAbi": {
@@ -1658,7 +1658,7 @@
       },
       {
         "cmd": "`elur build --target web --ssr`",
-        "fn": "Emite `dist/ssr/` autocontenido: `server.js` Bun + `_elur/` + `elur.client.js` + `fonts/`",
+        "fn": "Emite `dist/ssr/` autocontenido: `server.js` Node/Bun + `_elur/` + `elur.client.js` + `fonts/`",
         "estado": "Implementado (ADR-0141)",
         "sub": [
           "build"
@@ -2726,6 +2726,10 @@
     {
       "id": "0223",
       "title": "Distribución modular por plataforma (`elur add`) y binarios prebuilt por SO/CPU"
+    },
+    {
+      "id": "0224",
+      "title": "Toolchain `elur` ejecutable sobre Node.js 20+ sin requerir Bun instalado"
     }
   ],
   "wireOps": [

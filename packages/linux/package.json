@@ -1,6 +1,6 @@
 {
   "name": "@elurjs/linux",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "Apache-2.0",
   "type": "module",
   "description": "Elur Universal — Linux native target (GTK4 + QuickJS-ng + Yoga).",
@@ -23,9 +23,9 @@
     "@babel/preset-env": "^8.0.5"
   },
   "optionalDependencies": {
-    "@elurjs/linux-x64": "0.2.0"
+    "@elurjs/linux-x64": "0.2.1"
   },
   "peerDependencies": {
-    "@elurjs/universal": "0.2.0"
+    "@elurjs/universal": "0.2.1"
   }
 }

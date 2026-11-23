@@ -1,12 +1,12 @@
 {
   "name": "@elurjs/universal",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "bin": {
-    "elur": "./cli/elur.mjs"
+    "elur": "cli/elur.mjs"
   },
   "exports": {
     ".": "./src/index.ts",
@@ -72,7 +72,9 @@
   },
   "dependencies": {
     "@elurjs/core": "^4.0.5",
-    "@elurjs/kit": "^2.6.1"
+    "@elurjs/kit": "^2.6.1",
+    "esbuild": "0.28.2",
+    "tsx": "4.23.13"
   },
   "devDependencies": {
     "@babel/cli": "^7.29.7",

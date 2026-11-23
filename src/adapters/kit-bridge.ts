@@ -13,16 +13,20 @@ import type { PageRoute } from "./kit-types";
  *
  * El componente se mapea a un import() lazy del pagePath.
  */
-export function kitRoutesToUniversal(pages: PageRoute[]): RouteRecord[] {
+export function kitRoutesToUniversal(
+    pages: PageRoute[],
+    importer?: (path: string) => Promise<any>,
+): RouteRecord[] {
+    const load = importer ?? ((p: string) => import(/* @vite-ignore */ p));
     return pages.map((page) => {
         const path = kitPathToUniversal(page.path);
 
         const record: RouteRecord = {
             path,
             component: async () => {
-                // En SSR, Kit resuelve el import en servidor.
-                // En cliente, el bundler code-splits.
-                return import(/* @vite-ignore */ page.pagePath);
+                // En SSR, Kit resuelve el import en servidor (o desde el
+                // importer pre-empaquetado). En cliente, el bundler code-splits.
+                return load(page.pagePath);
             },
         };
 

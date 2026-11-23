@@ -33,19 +33,20 @@ mano**. El archivo de configuración de cada cliente (`.mcp.json`,
 `.agents/mcp_config.json`, `.cursor/mcp.json`, `opencode.json`) lo
 levanta como proceso hijo cuando abres tu herramienta de IA en la
 carpeta del proyecto. Lo único que dejas corriendo tú es el gateway
-(`bun run gateway`, el puente en `:8471`) y las ventanas donde quieres
+(`npm run gateway`, el puente en `:8471`) y las ventanas donde quieres
 ver la app.
 
 ## Requisitos
 
-Elur funciona con Bun o npm indistintamente (los comandos de abajo usan
-Bun; con npm cambia `bunx`→`npx`, `bun install`→`npm install`,
-`bun run`→`npm run`). Si usas npm, cambia `"command": "bun"` por
-`"node"` en las configs MCP que genera el scaffold.
+Elur corre directamente sobre **Node.js 20+** (o Bun) sin requerir Bun
+instalado, y funciona con cualquier package manager (los comandos de
+abajo usan npm; con bun cambia `npx`→`bunx`, `npm install`→`bun install`,
+`npm run`→`bun run`). El scaffold genera las configs MCP con
+`"command": "node"` (o `"bun"` si lo creaste con `bunx`).
 
 | Target | Herramientas |
 | :--- | :--- |
-| Web | Bun o Node 20+. Nada más. |
+| Web | Node.js 20+ (o Bun). Nada más. |
 | Android | JDK 17, Android SDK + NDK, `adb`. `elur doctor` lo verifica. |
 | Linux | GTK4 dev, libsoup-3.0 dev, CMake, pkg-config, C++ (`sudo apt install build-essential cmake pkg-config libgtk-4-dev libsoup-3.0-dev`). O el AppImage del host, sin compilar. |
 | Windows | VS Build Tools 2022, Windows 11 SDK, CMake, Windows App SDK 1.6+, NuGet/CppWinRT. O el `elur-windows.exe` precompilado. |
@@ -56,9 +57,9 @@ instalado — no se instala nada en vivo.
 ## 1. Crear el proyecto desde npm
 
 ```bash
-bunx @elurjs/universal create mi-demo --template sdui
+npx @elurjs/universal@latest create mi-demo --template sdui
 cd mi-demo
-bun install
+npm install
 ```
 
 El scaffold deja el proyecto completo y firmado:
@@ -90,20 +91,20 @@ cero rutas de la máquina de quien generó el scaffold.
 
 ```bash
 # Terminal A — el puente agente ↔ dispositivos
-bun run gateway
+npm run gateway
 # [sdui] gateway :8471 — POST /serve + /publish + /stream + /poll (firma exigida)
 
 # Terminal B — Web (http://localhost:3419)
-bun run dev
+npm run dev
 ```
 
 Targets opcionales, cada uno en su terminal:
 
 - **Linux** — con el host en `targets/linux/build/elur-linux` (AppImage
   descargado o compilado desde `node_modules/@elurjs/universal/targets/linux`):
-  `bun run dev:linux`. Abre la ventana GTK4 y la reabre sola en cada
+  `npm run dev:linux`. Abre la ventana GTK4 y la reabre sola en cada
   rebuild.
-- **Android** — primera vez `bun run dev:android --full` (compila APK,
+- **Android** — primera vez `npm run dev:android --full` (compila APK,
   instala, lanza); después, `dev:android` solo empuja el bundle (~3 s).
 - **Windows** — host remoto por SSH: `ELUR_WIN_SSH=usuario@host` +
   `elur dev --target windows` (rebuild + `scp` + relanzado), o copia
@@ -210,7 +211,7 @@ nativos en el resto; habla A2UI de serie y lo extiende con SDUI.
 
 **5–10 · Crear el proyecto en vivo.** Pantalla dividida: terminal a la
 izquierda, Chrome + emulador + ventana GTK4 (+ WinUI 3 si está lista) a
-la derecha. `bunx @elurjs/universal create devfest-live --template
+la derecha. `npx @elurjs/universal@latest create devfest-live --template
 sdui` delante de la sala — el proyecto nace con llaves y MCP ya
 registrado. Luego pasas a la instancia que ya tiene el APK instalado
 para no compilar Gradle en vivo.
@@ -235,11 +236,11 @@ solo el motor de pintado. Q&A.
 Los asistentes no necesitan el repo ni el NDK. Cada uno, en su laptop:
 
 ```bash
-bunx @elurjs/universal create mi-devfest --template sdui
+npx @elurjs/universal@latest create mi-devfest --template sdui
 cd mi-devfest
-bun install
-bun run gateway      # terminal 1
-bun run dev          # terminal 2 → http://localhost:3419
+npm install
+npm run gateway      # terminal 1
+npm run dev          # terminal 2 → http://localhost:3419
 # terminal 3: su cliente de IA (ya tiene el MCP registrado por la config)
 ```
 
