@@ -84,10 +84,12 @@ if (!noInstall) {
     const r = spawnSync(bin, ["install"], {
         cwd: project,
         stdio: "inherit",
-        shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(bin),
+        // win32: bun/npm pueden ser shims .cmd (npm -g) y Node ≥20.12
+        // rechaza spawn .cmd sin shell (EINVAL, CVE-2024-27980).
+        shell: process.platform === "win32",
     });
     if (r.error || r.status !== 0) {
-        console.error(`[add] '${pm} install' falló — instala las dependencias manualmente y reintenta`);
+        console.error(`[add] '${pm} install' falló (${r.error?.message ?? `exit ${r.status}`}) — instala las dependencias manualmente y reintenta`);
         process.exit(r.status ?? 1);
     }
 }

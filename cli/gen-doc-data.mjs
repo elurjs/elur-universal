@@ -225,6 +225,8 @@ if (args.includes("--run-tests")) {
     const r = spawnSync("bun", ["run", "test", "--", "--maxWorkers=2"], {
         cwd: root, encoding: "utf8", timeout: 600_000,
         env: { ...process.env, CI: "1", NO_COLOR: "1", FORCE_COLOR: "0" },
+        // win32: bun puede ser shim .cmd si se instaló vía npm -g.
+        shell: process.platform === "win32",
     });
     const plain = ((r.stdout ?? "") + (r.stderr ?? "")).replace(/\x1b\[[0-9;]*m/g, "");
     const line = plain.match(/^\s*Tests\s+(.*\(\d+\))\s*$/m)?.[1];

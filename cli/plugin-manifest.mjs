@@ -557,10 +557,11 @@ function cmdAdd() {
     const pm = detectPm(process.cwd());
     const bin = pmBin(pm);
     const addVerb = pm === "npm" ? "install" : "add";
-    const r = spawnSync(bin, [addVerb, pkg], {
-        stdio: "inherit",
-        shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(bin),
-    });
+    // win32: el PM puede ser shim .cmd — shell:true lo resuelve y el spec
+    // va comillado por si es un path con espacios.
+    const r = process.platform === "win32"
+        ? spawnSync(`${bin} ${addVerb} "${pkg}"`, { stdio: "inherit", shell: true })
+        : spawnSync(bin, [addVerb, pkg], { stdio: "inherit" });
     if (r.error || r.status !== 0) process.exit(r.status ?? 1);
     const kts = join(process.cwd(), "targets/android/app/build.gradle.kts");
     if (existsSync(kts)) {

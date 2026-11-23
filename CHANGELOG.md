@@ -8,6 +8,19 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 `@elurjs/linux-x64`, `@elurjs/windows`, `@elurjs/windows-x64`) are
 released in lockstep with `@elurjs/universal` (ADR-0223).
 
+## [0.2.2] — 2026-11-23
+
+### Fixed
+
+- **`elur add` / `elur plugin add` on Windows no longer die silently**
+  when the package manager resolves to a `.cmd` shim (e.g. Bun installed
+  via `npm i -g bun`, which only provides `bun.cmd`). Node ≥ 20.12
+  refuses to spawn `.cmd` files without a shell (CVE-2024-27980), so
+  package-manager spawns now go through `cmd.exe` on Windows, which
+  resolves `.exe`/`.cmd`/`.bat` via PATHEXT.
+- The `elur add` failure message now reports the real spawn error
+  instead of only printing a generic hint.
+
 ## [0.2.1] — 2026-11-23
 
 ### Changed
