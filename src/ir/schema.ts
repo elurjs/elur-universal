@@ -1158,7 +1158,7 @@ export const EVENTS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
     submit: {
         web: "exact", android: "exact", linux: "exact",
         windows: "exact",
-        note: "ADR-0179: {text}; android: OnEditorActionListener; web: Enter en <input>; linux: GtkEntry::activate; windows: Enter en TextBox → 'evt: submit' verificado en vivo (Win10, 2026-11-19)",
+        note: "ADR-0179: {text}; android: OnEditorActionListener; web: Enter en `<input>`; linux: GtkEntry::activate; windows: Enter en TextBox → 'evt: submit' verificado en vivo (Win10, 2026-11-19)",
     },
     // ADR-0152: invocación de acción a11y — Android la dispara desde
     // performAccessibilityAction; web despacha el CustomEvent

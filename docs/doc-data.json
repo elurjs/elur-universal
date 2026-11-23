@@ -1143,7 +1143,7 @@
         "android": "exact",
         "linux": "exact",
         "windows": "exact",
-        "note": "ADR-0179: {text}; android: OnEditorActionListener; web: Enter en <input>; linux: GtkEntry::activate; windows: Enter en TextBox → 'evt: submit' verificado en vivo (Win10, 2026-11-19)"
+        "note": "ADR-0179: {text}; android: OnEditorActionListener; web: Enter en `<input>`; linux: GtkEntry::activate; windows: Enter en TextBox → 'evt: submit' verificado en vivo (Win10, 2026-11-19)"
       },
       "action": {
         "web": "exact",
@@ -1352,7 +1352,7 @@
     "actions": {
       "web": "sin equivalente DOM (evento `elur:action` sí enlaza)",
       "android": "nodeInfo.addAction(AccessibilityActionCompat) → performAccessibilityAction → `action`",
-      "linux": "GAction por instancia (muxer del widget, grupo 'elur') → AT-SPI Action.DoAction → `action` — AT anuncia 'elur.<id>', sin canal para la etiqueta (ADR-0190)",
+      "linux": "GAction por instancia (muxer del widget, grupo 'elur') → AT-SPI Action.DoAction → `action` — AT anuncia `elur.<id>`, sin canal para la etiqueta (ADR-0190)",
       "windows": "sin canal UIA por instancia — gap declarado (acciones custom por peer pendiente)"
     }
   },
