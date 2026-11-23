@@ -596,6 +596,24 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
 
 ## Cierres recientes
 
+- **Primera app de terceros** (2026-11-20) — **PetRutine** (`mi-demo`,
+  `com.example.midemo`): aplicación construida por un desarrollador
+  externo al autor usando únicamente los paquetes npm públicos
+  (`elur create --template sdui` sobre `@elurjs/universal@0.1.13`).
+  El mismo `src/app.ts` corre en web (`targets/web/dist`), Android
+  (`targets/android` materializado) y Windows nativo
+  (`elur-windows.exe` WinUI 3 compilado y lanzado — `hostInit ok`,
+  `eval app 1` en `elur-run.log`). Cierra el hueco «nadie externo ha
+  construido algo con Elur»; el estándar de conformidad de terceros
+  (§12 de PENDIENTES) sigue abierto solo en su parte de **host**
+  (aplicador propio + reporte `run-tck --host`).
+- **Distribución modular + CLI sin Bun** (2026-11) — 6 paquetes
+  `@elurjs/{universal,android,linux,linux-x64,windows,windows-x64}@0.2.1`
+  públicos en npm: `elur add <plataforma>` estilo Capacitor, hosts
+  prebuilt x64 (`elur-windows.exe` + `elur-linux` sin compilar) y el
+  toolchain completo (`create`/`dev`/`build`/`sdui`/SSR/gateway) corriendo
+  sobre Node.js 20+ con cualquier package manager — Bun ya no es
+  requisito del consumidor (ADR-0223/0224).
 - **App de referencia Mareas** (2026-10-05) — `examples/mareas`: tablas de
   marea de 11 puertos con SSR web (páginas file-based en `app/`,
   metadata por página, `<a href>` + hidratación) y Android (`entry.ts` +

@@ -66,9 +66,11 @@ también el documento afectado en el mismo commit.
   de terceros. Detalle: §12. *(npm resuelto 2026-11:
   `@elurjs/universal` público en registry.npmjs.org — el scaffold
   `elur create` funciona desde el tarball.)*
-- [ ] **Un tercero real** implementando un host desde el documento —
+- [ ] **Un tercero real** implementando un **host** desde el documento —
   el estándar de conformidad está listo (TCK gate de versiones +
-  reporte JSON), falta el tercero. Detalle: §12.
+  reporte JSON), falta el host de terceros. Detalle: §12. *(El carril
+  consumidor sí quedó falsado: PetRutine, primera app de terceros desde
+  npm en web+Android+Windows — 2026-11-20.)*
 
 ## 1. Contradicciones documentales a corregir
 
@@ -1226,8 +1228,17 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   bajo xvfb con el reporte como artefacto).
 - [x] **`ElurBridge.bridgeAbi`** declarado por Android y Linux con
   fail-loud en `createEmbeddedHost`.
-- [ ] **Un tercero real** implementa un host desde el documento y
+- [ ] **Un tercero real** implementa un **host** desde el documento y
   publica su reporte `run-tck`. Nada en el repo lo sustituye.
+- [x] **Primera app de terceros** (2026-11-20): **PetRutine** (`mi-demo`)
+  — app consumidora construida por un desarrollador externo únicamente
+  con los paquetes npm públicos (`elur create --template sdui` sobre
+  `@elurjs/universal@0.1.13`, sin acceso al repo); el mismo `src/app.ts`
+  corre en web (`targets/web/dist`), Android (`targets/android` Gradle)
+  y Windows nativo (`elur-windows.exe` WinUI 3 lanzado — `elur-run.log`
+  con `hostInit ok`/`eval app 1`). Falsifica el carril
+  `create → install → dev → build` en manos ajenas; no sustituye el
+  host de terceros del ítem anterior (usa los hosts publicados).
 - [x] **Licencia** (ADR-0173) — código bajo Apache-2.0 (`LICENSE`,
   `NOTICE`, `THIRD_PARTY_NOTICES.md`, `license` en los `package.json`);
   especificación bajo CC-BY-4.0 + OWFa 1.0 (`LICENSE-SPEC.md`,
