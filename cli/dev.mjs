@@ -201,7 +201,8 @@ const WEB_MIME = {
 };
 function withReloadScript(html) {
     const script = `<script>(()=>{const es=new EventSource("/__elur_dev");` +
-        `es.onmessage=e=>{if(e.data==="reload")location.reload();};})();</script>`;
+        `es.onmessage=e=>{if(e.data==="reload")location.reload();};` +
+        `addEventListener("beforeunload",()=>es.close());})();</script>`;
     return html.includes("</body>")
         ? html.replace("</body>", script + "</body>")
         : html + script;

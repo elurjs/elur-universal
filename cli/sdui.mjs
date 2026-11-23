@@ -635,6 +635,15 @@ if (sub === "gateway") {
         const urlObj = new URL(req.url ?? "/", "http://127.0.0.1");
         const pathname = urlObj.pathname;
 
+        if (req.method === "GET" &&
+            (pathname === "/" || pathname === "/favicon.ico")) {
+            return send(200, {
+                ok: true, rev,
+                rutas: "POST /serve | POST /publish | GET /poll | " +
+                    "GET /stream | POST /action | GET /actions",
+            });
+        }
+
         if (req.method === "GET" && pathname === "/poll") {
             const since = Number(urlObj.searchParams.get("since") ?? "0");
             if (rev > since && liveItem) {
