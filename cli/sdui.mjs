@@ -549,6 +549,8 @@ if (sub === "gateway") {
     //   POST /action     → registra acciones de vuelta desde la app (a2ui.action / intents)
     //   GET  /actions    → devuelve cola reciente de acciones para inspección del agente
     const port = Number(flag("port") ?? "8471");
+    // --strict-port fija el puerto; si no, se avanza hasta uno libre.
+    const strictPort = args.includes("--strict-port");
     const docsDir = flag("dir");
     const keyFile = flag("key");
     const defaultKid = flag("kid") ?? "app";
@@ -886,11 +888,23 @@ if (sub === "gateway") {
             });
         }
     });
-    srv.listen(port, () => {
-        console.error(`[sdui] gateway :${port} — POST /serve + /publish + GET /stream + /poll ` +
-            `${requireSig ? "(firma exigida)" : "(sin firma)"}` +
-            (docsDir ? ` almacén=${resolve(docsDir)}` : " (sin --dir: memoria/inline)"));
-    });
+    const tryListen = (p, left) => {
+        srv.once("error", (e) => {
+            if (e?.code === "EADDRINUSE" && left > 0) {
+                console.error(`[sdui] :${p} ocupado — probando :${p + 1}`);
+                tryListen(p + 1, left - 1);
+                return;
+            }
+            throw e;
+        });
+        srv.listen(p, () => {
+            console.error(`[sdui] gateway :${p} — POST /serve + /publish + GET /stream + /poll ` +
+                `${requireSig ? "(firma exigida)" : "(sin firma)"}` +
+                (docsDir ? ` almacén=${resolve(docsDir)}` : " (sin --dir: memoria/inline)") +
+                (p !== port ? ` (auto — :${port} ocupado)` : ""));
+        });
+    };
+    tryListen(port, strictPort ? 0 : 20);
 }
 
 if (sub === "mcp") {

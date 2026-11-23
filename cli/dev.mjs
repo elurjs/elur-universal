@@ -17,6 +17,7 @@
 // — el refresh del navegador es del usuario.
 
 import { execFileSync, spawn } from "node:child_process";
+import { createServer as netCreateServer } from "node:net";
 import {
     existsSync, readdirSync, readFileSync, statSync, watch,
 } from "node:fs";
@@ -44,11 +45,26 @@ const devFast = args.includes("--dev-fast");
 // ADR-0142: --ssr en web sirve el SSR real en dev — rebuild del bundle
 // server+client y restart del proceso bun por cambio.
 const ssr = target === "web" && args.includes("--ssr");
+// Puerto fijo solo con --strict-port; si no, se avanza hasta uno libre.
+const strictPort = args.includes("--strict-port");
 const ssrPort = opt("--port") ?? "3418";
+let ssrPortResolved = Number(ssrPort);
 // ADR-0214 — servidor estático dev con SSE de reload (SPA). `--no-serve`
 // conserva el comportamiento anterior (solo rebuild de dist/).
 const noServe = args.includes("--no-serve");
 const webPort = opt("--port") ?? "3419";
+const webEncoder = new TextEncoder();
+function pickFreePort(start, span = 20) {
+    return new Promise((done) => {
+        const probe = (p) => {
+            if (p >= start + span) return done(null);
+            const s = netCreateServer();
+            s.once("error", () => probe(p + 1));
+            s.listen(p, () => s.close(() => done(p)));
+        };
+        probe(start);
+    });
+}
 let webServer = null;
 const webClients = new Set();
 let ssrProc = null;
@@ -61,7 +77,7 @@ function restartSsrServer() {
     const serverJs = join(ssrOutDir(), "server.js");
     ssrProc = spawn("bun", [serverJs], {
         cwd: process.cwd(),
-        env: { ...process.env, PORT: ssrPort },
+        env: { ...process.env, PORT: String(ssrPortResolved) },
         stdio: jsonLogs ? ["ignore", 2, 2] : "inherit",
     });
     ssrProc.on("exit", () => { /* el restart del próximo rebuild cubre */ });
@@ -190,85 +206,95 @@ function withReloadScript(html) {
         ? html.replace("</body>", script + "</body>")
         : html + script;
 }
+async function webFetch(req) {
+    const dist = WEB_DIST();
+    const url = new URL(req.url);
+    if (url.pathname === "/__elur_dev") {
+        let entry = null;
+        const stream = new ReadableStream({
+            start(controller) {
+                entry = {
+                    send(msg) {
+                        try {
+                            controller.enqueue(
+                                webEncoder.encode(`data: ${msg}\n\n`));
+                        } catch { /* cliente cerrado */ }
+                    },
+                    close() {
+                        try { controller.close(); } catch { }
+                    },
+                };
+                webClients.add(entry);
+                entry.send("connected");
+                req.signal?.addEventListener("abort", () => {
+                    if (entry) webClients.delete(entry);
+                    entry?.close();
+                });
+            },
+            cancel() {
+                if (entry) webClients.delete(entry);
+            },
+        });
+        return new Response(stream, {
+            headers: {
+                "content-type": "text/event-stream",
+                "cache-control": "no-cache",
+                "connection": "keep-alive",
+            },
+        });
+    }
+    let pathname = decodeURIComponent(url.pathname);
+    if (pathname === "/" || pathname.endsWith("/")) {
+        pathname += "index.html";
+    }
+    const targetFile = resolve(dist, "." + pathname);
+    if (targetFile !== dist &&
+        !targetFile.startsWith(dist + sep)) {
+        return new Response("forbidden", { status: 403 });
+    }
+    const fallback = join(dist, "index.html");
+    const file = existsSync(targetFile) ? targetFile : fallback;
+    if (!existsSync(file)) {
+        return new Response("not found", { status: 404 });
+    }
+    if (file.endsWith(".html")) {
+        return new Response(
+            withReloadScript(readFileSync(file, "utf8")),
+            { headers: { "content-type": WEB_MIME[".html"] } });
+    }
+    const ext = file.slice(file.lastIndexOf("."));
+    return new Response(Bun.file(file), {
+        headers: {
+            "content-type": WEB_MIME[ext] ?? "application/octet-stream",
+        },
+    });
+}
+let webPortResolved = Number(webPort);
 function startWebServer() {
     if (ssr || target !== "web" || noServe || webServer) return;
     const dist = WEB_DIST();
     if (!existsSync(dist)) return;
-    const encoder = new TextEncoder();
-    try {
-        webServer = Bun.serve({
-            port: Number(webPort),
-            async fetch(req) {
-                const url = new URL(req.url);
-                if (url.pathname === "/__elur_dev") {
-                    let entry = null;
-                    const stream = new ReadableStream({
-                        start(controller) {
-                            entry = {
-                                send(msg) {
-                                    try {
-                                        controller.enqueue(
-                                            encoder.encode(`data: ${msg}\n\n`));
-                                    } catch { /* cliente cerrado */ }
-                                },
-                                close() {
-                                    try { controller.close(); } catch { }
-                                },
-                            };
-                            webClients.add(entry);
-                            entry.send("connected");
-                            req.signal?.addEventListener("abort", () => {
-                                if (entry) webClients.delete(entry);
-                                entry?.close();
-                            });
-                        },
-                        cancel() {
-                            if (entry) webClients.delete(entry);
-                        },
-                    });
-                    return new Response(stream, {
-                        headers: {
-                            "content-type": "text/event-stream",
-                            "cache-control": "no-cache",
-                            "connection": "keep-alive",
-                        },
-                    });
-                }
-                let pathname = decodeURIComponent(url.pathname);
-                if (pathname === "/" || pathname.endsWith("/")) {
-                    pathname += "index.html";
-                }
-                const targetFile = resolve(dist, "." + pathname);
-                if (targetFile !== dist &&
-                    !targetFile.startsWith(dist + sep)) {
-                    return new Response("forbidden", { status: 403 });
-                }
-                const fallback = join(dist, "index.html");
-                const file = existsSync(targetFile) ? targetFile : fallback;
-                if (!existsSync(file)) {
-                    return new Response("not found", { status: 404 });
-                }
-                if (file.endsWith(".html")) {
-                    return new Response(
-                        withReloadScript(readFileSync(file, "utf8")),
-                        { headers: { "content-type": WEB_MIME[".html"] } });
-                }
-                const ext = file.slice(file.lastIndexOf("."));
-                return new Response(Bun.file(file), {
-                    headers: {
-                        "content-type": WEB_MIME[ext] ?? "application/octet-stream",
-                    },
-                });
-            },
-        });
+    const base = Number(webPort);
+    const span = strictPort ? 1 : 20;
+    let lastErr = null;
+    for (let p = base; p < base + span; p++) {
+        try {
+            webServer = Bun.serve({ port: p, fetch: webFetch });
+            webPortResolved = p;
+            break;
+        } catch (e) { lastErr = e; }
+    }
+    if (webServer) {
         log("dev.web", {
-            url: `http://localhost:${webPort}`,
-            msg: `sirviendo dist/ con reload en :${webPort}`,
+            url: `http://localhost:${webPortResolved}`,
+            msg: `sirviendo dist/ con reload en :${webPortResolved}` +
+                (webPortResolved !== base ? ` (:${base} ocupado)` : ""),
         });
-    } catch (e) {
+    } else {
         log("dev.web", {
-            ok: false, error: String(e?.message ?? e),
-            msg: `no se pudo abrir :${webPort} (¿ocupado?) — sigue el rebuild`,
+            ok: false, error: String(lastErr?.message ?? lastErr),
+            msg: `ningún puerto libre en ${base}..${base + span - 1}` +
+                ` — sigue el rebuild`,
         });
     }
 }
@@ -387,8 +413,8 @@ function rebuild() {
                 restartSsrServer();
                 log("dev.build.end", {
                     ok: true, ms: Date.now() - t0,
-                    port: ssrPort,
-                    msg: `SSR rebuild + server reiniciado (:${ssrPort})`
+                    port: ssrPortResolved,
+                    msg: `SSR rebuild + server reiniciado (:${ssrPortResolved})`
                 });
                 return;
             }
@@ -398,9 +424,9 @@ function rebuild() {
             broadcastReload();
             log("dev.build.end", {
                 ok: true, ms: Date.now() - t0,
-                port: webServer ? webPort : null,
+                port: webServer ? webPortResolved : null,
                 msg: webServer
-                    ? `dist/ actualizado + reload (:${webPort})`
+                    ? `dist/ actualizado + reload (:${webPortResolved})`
                     : "dist/ actualizado — refresca el navegador",
             });
             return;
@@ -543,6 +569,10 @@ log("dev.start", {
     msg: `target=${target} app=${appEntry}${full ? " (full)" : ""}` +
         `${devFast ? " (fast)" : ""}`
 });
+if (ssr && !strictPort) {
+    const free = await pickFreePort(Number(ssrPort));
+    if (free != null) ssrPortResolved = free;
+}
 rebuild();
 
 let timer = null;

@@ -2,7 +2,8 @@
 // elur inspect — overlay de inspección en dev (docs §3.16): cajas con
 // el id del Display List sobre cada nodo + avisos strict.
 //
-//   bun cli/elur.mjs inspect --target web --url http://localhost:3418/
+//   bun cli/elur.mjs inspect --target web [--url http://localhost:3419/]
+//       (3419 = dev SPA; para el servidor SSR pasa --url …:3418)
 //       → imprime la URL con ?__inspect=1 (con --open la abre en Chrome)
 //   bun cli/elur.mjs inspect --target android [--serial id] \
 //       [--config examples/mareas/elur.app.json | --package <id.dev>] \
@@ -17,7 +18,7 @@ const opt = (n, d) => { const i = args.indexOf(`--${n}`); return i >= 0 && i + 1
 const flag = (n) => args.includes(`--${n}`);
 
 const target = opt("target", "web");
-const url = opt("url", "http://localhost:3418/");
+const url = opt("url", "http://localhost:3419/");
 const serial = opt("serial", null);
 // Mismo convenio que visual-parity: el dev host instala con
 // <applicationId>.dev — --config evita lanzar el paquete de otra app.
