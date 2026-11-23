@@ -28,13 +28,13 @@ export const CLI_COMMANDS = [
     },
     {
         cmd: "`elur dev --target web|android|linux|windows [--json] [--ssr] [--dev-fast] [--no-serve]`",
-        fn: "Watch → rebuild → push/relaunch (web SSE reload, Android `/data/local/tmp`, Linux GTK4, Windows remoto por `ELUR_WIN_SSH`+`schtasks`); `--ssr` reinicia el server generado; `--dev-fast` omite HBC/QJSC y regenera `routes.gen.ts`; eventos NDJSON",
-        estado: "Implementado (ADR-0111/0141/0213/0214/0220)", sub: ["dev"],
+        fn: "Watch → rebuild → push/relaunch (web SSE reload `node:http`, Android `/data/local/tmp`, Linux GTK4 prebuilt/local, Windows WinUI 3 prebuilt local o remoto por `ELUR_WIN_SSH`+`schtasks`); `--ssr` reinicia el server generado; `--dev-fast` omite HBC/QJSC y regenera `routes.gen.ts`; eventos NDJSON",
+        estado: "Implementado (ADR-0111/0141/0213/0214/0220/0223/0224)", sub: ["dev"],
     },
     {
         cmd: "`elur doctor`",
-        fn: "Entorno: toolchains, NDK, alineación 16 KB de `.so`, estado de firma release",
-        estado: "Implementado", sub: ["doctor"],
+        fn: "Entorno por plataforma instalada: Node.js 20+ / Bun, binarios host prebuilt (`@elurjs/{linux,windows}-x64`) o compiladores C++, Android SDK/NDK, alineación 16 KB de `.so` y estado de firma release",
+        estado: "Implementado (ADR-0223/0224)", sub: ["doctor"],
     },
     {
         cmd: "`elur create <dir> [--template default|sdui] [--platforms android,linux,windows]`",
