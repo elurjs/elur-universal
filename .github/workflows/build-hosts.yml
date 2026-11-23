@@ -29,6 +29,15 @@ jobs:
           cmake --build ../quickjs-ng/build --config Release
 
       - uses: microsoft/setup-msbuild@v2
+      - uses: NuGet/setup-nuget@v2
+
+      # packages.config no lo restaura msbuild /restore (eso es solo
+      # PackageReference): hay que bajar los paquetes a targets/windows/packages
+      - name: NuGet restore (packages.config)
+        run: >
+          nuget install targets/windows/packages.config
+          -OutputDirectory targets/windows/packages
+          -NonInteractive -DirectDownload
 
       - name: MSBuild elur-windows (Release x64)
         run: >
