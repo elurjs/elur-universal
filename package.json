@@ -1,6 +1,10 @@
 {
   "name": "@elurjs/universal",
   "version": "0.2.1",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/elurjs/elur-universal-framework.git"
+  },
   "license": "Apache-2.0",
   "type": "module",
   "main": "./src/index.ts",

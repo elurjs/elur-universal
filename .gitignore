@@ -36,6 +36,10 @@ targets/android/keystore/
 examples/sdui-demo/keys/
 vendor/skia/
 
+# Raw benchmark evidence (perfetto traces, logcat) — local only, ~30 MB.
+# Los resúmenes fechados sí van en git (docs/benchmarks/*.md).
+docs/benchmarks/raw/
+
 # Graphify — grafo local de conocimiento (no versionar por defecto)
 graphify-out/
 

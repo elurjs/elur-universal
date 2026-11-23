@@ -2,6 +2,11 @@
   "name": "@elurjs/windows-x64",
   "version": "0.2.1",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/elurjs/elur-universal-framework.git",
+    "directory": "packages/windows-x64"
+  },
   "type": "module",
   "description": "Elur Universal — Prebuilt Windows x64 WinUI 3 native host binary.",
   "os": [

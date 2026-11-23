@@ -1,0 +1,59 @@
+name: Bug report
+description: Something in Elur Universal behaves incorrectly
+title: "bug: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. For security issues, use
+        **Security → Advisories → Report a vulnerability** instead
+        (see `SECURITY.md`).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Expected vs actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction steps
+      description: Minimal steps or code that triggers the bug.
+      placeholder: |
+        1. npx @elurjs/universal@latest create app
+        2. …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Package version
+      description: e.g. @elurjs/universal 0.2.1 — run `npm ls @elurjs/universal`
+      placeholder: "0.2.1"
+    validations:
+      required: true
+  - type: checkboxes
+    id: targets
+    attributes:
+      label: Affected target(s)
+      options:
+        - label: Web (DOM backend)
+        - label: Android (native host)
+        - label: Linux (GTK4 host)
+        - label: Windows (WinUI 3 host)
+        - label: CLI / toolchain
+        - label: SDUI / A2UI / gateway / MCP
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS and version, runtime (node/bun version), engine if native (quickjs/hermes), device/emulator
+      placeholder: "Windows 11 23H2, node 22.12, hermes (HBC 99), Pixel 7 API 34"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs / screenshots
+      description: Console output, `elur doctor` output, host log, screenshots. Wrap in ``` fences.
+      render: text

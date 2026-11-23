@@ -1,0 +1,42 @@
+name: Feature request
+description: Propose a capability or improvement
+title: "feat: "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: The use case or pain point — not the solution yet.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: What you would like Elur to do, and on which platforms/backends.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds or other designs you evaluated.
+  - type: checkboxes
+    id: contract
+    attributes:
+      label: Contract impact
+      description: |
+        Tick any contract this would touch — those need an ADR
+        (`docs/adr/`) plus a version bump before code is written.
+        See `CONTRIBUTING.md`.
+      options:
+        - label: IR schema (`IR_VERSION`)
+        - label: Display List ABI (`DL_ABI_VERSION`)
+        - label: Wire codec
+        - label: Event vocabulary (`EVENT_CONTRACT`)
+        - label: NavState payload (`NAV_STATE_VERSION`)
+        - label: Module manifest / native modules ABI (`NATIVE_ABI_VERSION`)
+        - label: Host object ABI (`ElurBridge`)
+        - label: SDUI / A2UI envelope
+        - label: None — tooling/DX only

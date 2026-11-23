@@ -2,6 +2,11 @@
   "name": "@elurjs/windows",
   "version": "0.2.1",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/elurjs/elur-universal-framework.git",
+    "directory": "packages/windows"
+  },
   "type": "module",
   "description": "Elur Universal — Windows native target (WinUI 3 + QuickJS-ng + Yoga).",
   "main": "./index.mjs",

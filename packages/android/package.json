@@ -2,6 +2,11 @@
   "name": "@elurjs/android",
   "version": "0.2.1",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/elurjs/elur-universal-framework.git",
+    "directory": "packages/android"
+  },
   "type": "module",
   "description": "Elur Universal — Android target (Gradle/Kotlin/JNI template + ES5/Hermes toolchain).",
   "main": "./index.mjs",

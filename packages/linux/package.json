@@ -2,6 +2,11 @@
   "name": "@elurjs/linux",
   "version": "0.2.1",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/elurjs/elur-universal-framework.git",
+    "directory": "packages/linux"
+  },
   "type": "module",
   "description": "Elur Universal — Linux native target (GTK4 + QuickJS-ng + Yoga).",
   "main": "./index.mjs",

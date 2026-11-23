@@ -2,6 +2,11 @@
   "name": "@elurjs/linux-x64",
   "version": "0.2.1",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/elurjs/elur-universal-framework.git",
+    "directory": "packages/linux-x64"
+  },
   "type": "module",
   "description": "Elur Universal — Prebuilt Linux x64 GTK4 native host binary.",
   "os": [
