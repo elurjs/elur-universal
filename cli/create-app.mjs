@@ -1,15 +1,14 @@
 #!/usr/bin/env bun
-// cli/create-app.mjs — scaffold de app consumidora (ADR-0103,
-// ownership híbrido): materializa un proyecto Elur en <dir> —
-// package.json + elur.app.json + src/{app,entry}.ts + copia del
-// template targets/android con applicationId/scheme sustituidos.
+// cli/create-app.mjs — scaffold ligero de app consumidora (ADR-0103/0223):
+// materializa un proyecto Elur limpio en <dir> con solo Core + Web —
+// `package.json` + `elur.app.json` + `src/{app,entry}.ts`. Las
+// plataformas nativas viven en paquetes separados (`@elurjs/android`,
+// `@elurjs/linux`, `@elurjs/windows`) y se añaden bajo demanda con
+// `elur add <android|linux|windows|all>` (o `--platforms` al crear).
 //
 //   bun cli/elur.mjs create <dir> [--name "Mi App"] [--id com.x.app]
-//       [--scheme miapp] [--template default|sdui] [--local]
-//
-// La copia del proyecto Android excluye outputs (.gradle/, build/,
-// assets generados, local.properties — el SDK local nunca viaja). El
-// proyecto copiado es del usuario: editable pero regenerable.
+//       [--scheme miapp] [--template default|sdui]
+//       [--platforms android,linux,windows] [--local]
 
 import {
     cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync,
@@ -17,10 +16,15 @@ import {
 import {
     createPublicKey, generateKeyPairSync, sign as cryptoSign,
 } from "node:crypto";
-import { homedir } from "node:os";
 import { resolve, dirname, join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sigPayload } from "../src/sdui/sign.ts";
+import {
+    ADDABLE_TARGETS,
+    TARGET_SCRIPTS,
+    findAndroidTemplateDir,
+    scaffoldAndroidTarget,
+} from "./lib-platforms.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
@@ -34,7 +38,7 @@ const opt = (n) => {
 
 if (!dest) {
     console.error(
-        "uso: elur create <dir> [--name 'Mi App'] [--id com.x.app] [--scheme miapp] [--template default|sdui]");
+        "uso: elur create <dir> [--name 'Mi App'] [--id com.x.app] [--scheme miapp] [--template default|sdui] [--platforms android,linux,windows]");
     process.exit(1);
 }
 const template = opt("--template") ?? "default";
@@ -60,22 +64,35 @@ const pkgVersion =
 const universalDep = args.includes("--local")
     ? `file:${root}` : `^${pkgVersion}`;
 
+const rawPlatforms = opt("--platforms");
+const initPlatforms = !rawPlatforms
+    ? []
+    : rawPlatforms === "all"
+        ? [...ADDABLE_TARGETS]
+        : rawPlatforms.split(",").map((s) => s.trim()).filter(Boolean);
+for (const p of initPlatforms) {
+    if (!ADDABLE_TARGETS.includes(p)) {
+        console.error(`[create] plataforma desconocida en --platforms: ${p} (${ADDABLE_TARGETS.join("|")}|all)`);
+        process.exit(1);
+    }
+}
+
 mkdirSync(join(dest, "src"), { recursive: true });
 
 const baseScripts = {
     doctor: "elur doctor",
     dev: "elur dev --target web --app src/entry.ts --dev-fast",
-    "dev:android": "elur dev --target android --app src/entry.ts",
-    "dev:linux": "elur dev --target linux --app src/entry.ts --dev-fast",
-    "dev:windows": "elur dev --target windows --app src/entry.ts --dev-fast",
     "build:web": "elur build --target web --app src/entry.ts",
-    "build:android":
-        "elur build --target android --apk --app src/entry.ts",
-    "build:linux": "elur build --target linux --app src/entry.ts",
-    "build:windows": "elur build --target windows --app src/entry.ts",
     "gen:routes": "elur gen-routes --app src/app",
     "sdui:catalog": "elur sdui catalog",
 };
+const devDeps = {};
+for (const p of initPlatforms) {
+    Object.assign(baseScripts, TARGET_SCRIPTS[p]);
+    devDeps[`@elurjs/${p}`] = args.includes("--local")
+        ? `file:${join(root, "packages", p)}`
+        : `^${pkgVersion}`;
+}
 
 if (template === "sdui") {
     baseScripts.gateway =
@@ -89,79 +106,59 @@ if (template === "sdui") {
 // en el paquete instalado; no se copia al proyecto).
 const agentsDev = `## Entorno, desarrollo y build
 
-Toolchain: el paquete instala el binario \`elur\`
-(\`node_modules/.bin\`); los scripts de \`package.json\` ya lo invocan.
-\`bun run doctor\` valida el entorno de los cuatro targets
-(web/android/linux/windows — \`--target <p>\` acota).
+Toolchain: \`@elurjs/universal\` instala el binario \`elur\`
+(\`node_modules/.bin\`) con soporte Web + SDUI ligero de entrada.
+Las plataformas nativas viven en paquetes separados al estilo Capacitor
+(ADR-0223) y se agregan cuando las necesites:
+
+\`\`\`bash
+bunx elur add windows   # instala @elurjs/windows (+ prebuilt @elurjs/windows-x64 en Windows x64)
+bunx elur add linux     # instala @elurjs/linux (+ prebuilt @elurjs/linux-x64 en Linux x64)
+bunx elur add android   # instala @elurjs/android y genera targets/android/
+\`\`\`
+
+\`bun run doctor\` valida el entorno de las plataformas añadidas
+(\`--target web|android|linux|windows\` acota).
 
 Prerequisitos por plataforma:
-- web — bun + navegador.
-- android — JDK 17+, Android SDK (\`ANDROID_HOME\`/\`ANDROID_SDK_ROOT\`
-  o \`targets/android/local.properties\` \`sdk.dir\`), \`cmake\` del
-  SDK, Gradle via wrapper. Loop dev: device/emulador + \`adb\`; sin
-  device online el bundle queda generado sin push.
-- linux — \`libgtk-4-dev\`, \`libsoup-3.0\` dev, \`fontconfig\`,
-  \`cmake\`, \`pkg-config\`, compilador C++20, X11/Wayland. El host se
-  compila aparte dentro del paquete: \`cmake -B node_modules/@elurjs/
-  universal/targets/linux/build -S node_modules/@elurjs/universal/
-  targets/linux && cmake --build node_modules/@elurjs/universal/
-  targets/linux/build -j4\` → \`…/targets/linux/build/elur-linux\`
-  (o simplemente \`bun run build:linux\`, que lo hace solo).
-- windows — nativo: VS Build Tools 2022 (VCTools + MSBuild + Windows
-  11 SDK) + clone de \`quickjs-ng\` (el host enlaza \`qjs.lib\`);
-  \`msbuild node_modules/@elurjs/universal/targets/windows/
-  elur-windows.vcxproj /restore /p:ElurQjsDir=<clone>\` compila el
-  exe y resuelve los NuGet (WindowsAppSDK/CppWinRT). El loop dev es
-  local — \`dev:windows\` relanza \`elur-windows.exe\`. Desde
-  Linux/macOS hacia un host remoto: \`ELUR_WIN_SSH=user@host[:port]\`
-  habilita scp + relanzado por \`schtasks\` (ADR-0220).
+- web — bun + navegador (incluido por defecto).
+- windows (\`elur add windows\`) — en Windows x64 descarga automáticamente
+  el host prebuilt \`@elurjs/windows-x64\` (\`elur-windows.exe\` +
+  Bootstrap DLL, ~2.1 MB): corre directo sin Visual Studio ni MSBuild.
+  Solo si compilas desde fuente (\`--compile-host\`) necesitas VS Build
+  Tools 2022 + Windows 11 SDK + clone \`quickjs-ng\`.
+- linux (\`elur add linux\`) — en Linux x64 descarga automáticamente el
+  host prebuilt \`@elurjs/linux-x64\` (\`elur-linux\`); requiere GTK4 /
+  libsoup-3.0 del sistema en runtime. \`libgtk-4-dev\` + \`cmake\` solo
+  si compilas desde fuente (\`--compile-host\`).
+- android (\`elur add android\`) — JDK 17+, Android SDK
+  (\`ANDROID_HOME\`/\`ANDROID_SDK_ROOT\` o \`targets/android/local.properties\`),
+  \`cmake\` del SDK, Gradle via wrapper; \`adb\` + device/emulador en dev.
 
 Qué hace cada script:
 - \`bun run dev\` — web: \`targets/web/dist\` + servidor en
-  http://localhost:3419 con SSE auto-reload; \`--dev-fast\` omite
-  ES5/HBC/QJSC (el host cae a source JS).
-- \`bun run dev:android\` — sin dev-fast (genera además HBC/QJSC); hot
-  path: \`adb push generated/elurApp.js\` → \`am start …dev -e appAsset
-  elurApp.dev.js -e devSeq <ms>\` — hot reload con snapshot nav+app
-  preservado (ADR-0111). Exige el APK \`.dev\` instalado una vez
-  (\`bun run build:android\` + \`adb install\`, o \`elur dev --target
-  android --full\` que compila, instala y lanza).
-- \`bun run dev:linux\` — \`generated/elurApp.js\` + relanza
-  \`targets/linux/build/elur-linux\` si hay binario + display;
-  \`--full\` además corre \`cmake --build\` del host.
-- \`bun run dev:windows\` — en Windows relanza
-  \`elur-windows.exe\` compilado (loop local nativo); desde
-  Linux/macOS con \`ELUR_WIN_SSH\` hace scp a \`ELUR_WIN_DIR\` y
-  relanza remoto por \`schtasks\` (ADR-0220); sin host disponible
-  solo deja el bundle en \`generated/\`.
+  http://localhost:3419 (auto-incrementa si está ocupado) con SSE reload.
+- \`bun run dev:windows\` *(tras \`elur add windows\`)* — relanza
+  \`elur-windows.exe\` local en Windows (o por SSH con \`ELUR_WIN_SSH\`).
+- \`bun run dev:linux\` *(tras \`elur add linux\`)* — relanza
+  \`elur-linux\` si hay display X11/Wayland.
+- \`bun run dev:android\` *(tras \`elur add android\`)* — \`adb push\` +
+  hot reload preservando snapshot nav+app (ADR-0111).
 - \`bun run gen:routes\` — regenera \`src/routes.gen.ts\` cuando hay
   \`app/\` con \`page.ts\` (\`elur dev\` lo corre solo al detectarlo).
-- Builds — \`build:web\` → \`targets/web/dist\` (app.js IIFE +
-  index.html; \`--ssr\`/\`--ssg\` emiten aparte); \`build:android\` →
-  assets JS + .hbc/.qjsc + APK debug (\`--aab\`/\`--release\`/
-  \`--splits\`/\`--minify\`; release exige \`--engine\`);
-  \`build:linux\` → \`generated/\` + registrar de módulos + en Linux
-  compila \`elur-linux\` por cmake (configure+build del host GTK4);
-  packaging linux: \`bun node_modules/@elurjs/universal/cli/package-linux.mjs
-  --format appimage|deb|rpm|flatpak\` (ADR-0186);
-  \`build:windows\` → \`generated/elurApp.{js,es5.qjsc}\` + en
-  Windows compila \`elur-windows.exe\` por msbuild (paridad con
-  el APK de android; fuera de Windows solo emite el JS — el exe
-  lo produce la máquina Windows, ADR-0220).
-- \`elur dev --target <p>\` watch-reconstruye \`src/\`, \`packages/\` y
-  el entry (debounce 400 ms); flags: \`--dev-fast\`, \`--no-serve\`,
-  \`--full\`, \`--json\` (NDJSON).
+- Builds — \`build:web\` → \`targets/web/dist\`; \`build:windows\` →
+  \`dist/windows/elur-windows.exe\` + \`generated/\`; \`build:linux\` →
+  \`dist/linux/elur-linux\` + \`generated/\` (packaging AppImage/.deb/
+  .rpm/Flatpak: \`bun node_modules/@elurjs/universal/cli/package-linux.mjs
+  --format appimage|deb|rpm|flatpak\`); \`build:android\` → APK/AAB.
 
-Estructura: \`elur.app.json\` (identidad T-2), \`src/entry.ts\`
-(composition root — \`mountApp\` resuelve \`mount.<plataforma>.ts\` en
-build, ADR-0101), \`src/app.ts\` (pantalla raíz con el tag \`\` ui\` \`\`),
-\`generated/\` (salida de build — nunca editar), \`targets/android/\`
-(proyecto Gradle propio; los módulos de paquetes se reintegran en cada
-build por los marcadores BEGIN/END ELUR MODULE *).
+Estructura inicial: \`elur.app.json\` (identidad T-2), \`src/entry.ts\`
+(composition root — \`mountApp\`), \`src/app.ts\` (pantalla raíz con
+\`\` ui\` \`\`), \`generated/\` (salida de build — nunca editar).
+\`targets/android/\` solo se crea al ejecutar \`elur add android\`.
 
 Referencia completa: \`node_modules/@elurjs/universal/docs/INSTALACION-Y-DEV.md\`
-— y \`docs/RESPONSIVE.md\` del mismo paquete para el modelo
-viewport/breakpoints.`;
+— y \`docs/RESPONSIVE.md\` del mismo paquete.`;
 
 writeFileSync(join(dest, "package.json"), JSON.stringify({
     name: appName.toLowerCase().replace(/\s+/g, "-"),
@@ -169,6 +166,7 @@ writeFileSync(join(dest, "package.json"), JSON.stringify({
     type: "module",
     scripts: baseScripts,
     dependencies: { "@elurjs/universal": universalDep },
+    ...(Object.keys(devDeps).length ? { devDependencies: devDeps } : {}),
 }, null, 4) + "\n");
 
 writeFileSync(join(dest, "elur.app.json"), JSON.stringify({
@@ -865,98 +863,17 @@ ${agentsDev}
 `);
 }
 
-// Copia del host Android (template del framework — excluye outputs).
-const tpl = join(root, "targets/android");
-const out = join(dest, "targets/android");
-mkdirSync(out, { recursive: true });
-cpSync(tpl, out, {
-    recursive: true,
-    filter: (src) => {
-        const rel = src.slice(tpl.length);
-        return !/[/\\](\.gradle|build|captures|\.idea|\.cxx)([/\\]|$)/
-            .test(rel) &&
-            !/local\.properties$/.test(rel) &&
-            !/[/\\]assets[/\\]elur/.test(rel) && // assets son por build
-            !/[/\\]\.kotlin[/\\]/.test(rel) &&
-            // tooling del repo — no de la app consumidora
-            !/[/\\](benchmark|engines)([/\\]|$)/.test(rel) &&
-            // artefactos Skia locales (gitignored, opt-in) — el cap
-            // `skia` reporta false y el host degrada a Platform Views
-            !/[/\\]skia-libs([/\\]|$)/.test(rel);
-    },
-});
-
-// Sustituciones de identidad de app (ADR-0103 §2 — marcadores) y limpieza
-// de módulos del monorepo para que la app consumidora arranque sin depender
-// de plugins opcionales (@elurjs/i18n, @elurjs/kv, @elurjs/location).
-const ktsPath = join(out, "app/build.gradle.kts");
-writeFileSync(ktsPath, readFileSync(ktsPath, "utf8")
-    .replace('applicationId = "com.elur.universal"',
-        `applicationId = "${appId}"`)
-    .replace(
-        /\/\/ BEGIN ELUR MODULE SOURCES[\s\S]*?\/\/ END ELUR MODULE SOURCES/,
-        "// BEGIN ELUR MODULE SOURCES (generated — do not edit)\n" +
-        "            // END ELUR MODULE SOURCES",
-    ));
-
-const stringsPath = join(out, "app/src/main/res/values/strings.xml");
-writeFileSync(stringsPath, readFileSync(stringsPath, "utf8")
-    .replace(">Elur Universal<", `>${appName}<`));
-
-const manifestPath = join(out, "app/src/main/AndroidManifest.xml");
-writeFileSync(manifestPath, readFileSync(manifestPath, "utf8")
-    .replace('android:scheme="elur"', `android:scheme="${scheme}"`)
-    .replace(
-        /<!-- BEGIN ELUR MODULE PERMISSIONS[\s\S]*?<!-- END ELUR MODULE PERMISSIONS -->/,
-        "<!-- BEGIN ELUR MODULE PERMISSIONS (generated — do not edit) -->\n" +
-        "    <!-- END ELUR MODULE PERMISSIONS -->",
-    ));
-
-const registrarPath = join(
-    out, "app/src/main/java/com/elur/universal/ElurModuleRegistrar.kt");
-if (existsSync(registrarPath)) {
-    writeFileSync(registrarPath, `// Generated by cli/gen-host-integration.mjs — do not edit.
-package com.elur.universal
-
-import android.app.Activity
-
-object ElurModuleRegistrar {
-    fun registerAll(renderer: ElurHostRenderer, activity: Activity) {
+if (initPlatforms.includes("android")) {
+    const tpl = findAndroidTemplateDir(dest, root);
+    if (tpl) {
+        scaffoldAndroidTarget({
+            tplDir: tpl,
+            destDir: dest,
+            appName,
+            appId,
+            scheme,
+        });
     }
-}
-`);
-}
-
-// El scaffold consumidor solo lleva :app — :engines:hermesvm (publicación
-// AAR) y :benchmark (macrobenchmark) son tooling del repo del framework.
-const settingsPath = join(out, "settings.gradle.kts");
-writeFileSync(settingsPath, readFileSync(settingsPath, "utf8")
-    .split("\n")
-    .filter((l) => !/include\(":(engines|benchmark)/.test(l))
-    .join("\n"));
-
-// CMakeLists resuelve framework/native subiendo 6 niveles desde cpp/ —
-// en una app consumidora native/ vive dentro del paquete instalado.
-const cmakePath = join(out, "app/src/main/cpp/CMakeLists.txt");
-writeFileSync(cmakePath, readFileSync(cmakePath, "utf8")
-    .replace("${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../native",
-        "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../node_modules/" +
-        "@elurjs/universal/native"));
-
-// local.properties nunca se copia del template — si el entorno de quien
-// ejecuta `elur create` tiene SDK Android local, se genera apuntando a
-// su ruta y queda cubierto por .gitignore.
-const sdkCandidate = [
-    process.env.ANDROID_HOME,
-    process.env.ANDROID_SDK_ROOT,
-    join(homedir(), "Android/Sdk"),
-    join(homedir(), "Library/Android/sdk"),
-].find((p) => p && existsSync(p));
-if (sdkCandidate) {
-    writeFileSync(
-        join(out, "local.properties"),
-        `sdk.dir=${sdkCandidate.replace(/\\/g, "\\\\")}\n`,
-    );
 }
 
 writeFileSync(join(dest, ".gitignore"), `node_modules/
@@ -974,38 +891,41 @@ targets/android/app/src/main/assets/elur*
 
 writeFileSync(join(dest, "README.md"), `# ${appName}
 
-App Elur Universal — generada por \`elur create\` (ADR-0103).
+App Elur Universal — generada por \`elur create\` (ADR-0103 / ADR-0223).
 
-## Setup
+## Setup y desarrollo Web (incluido por defecto)
 
 \`\`\`bash
 bun install
-bun run doctor            # verifica toolchain (SDK/NDK Android, engines)
+bun run dev               # web → http://localhost:3419 con auto-reload
+bun run build:web         # bundle desplegable → targets/web/dist
 \`\`\`
 
-\`targets/android/local.properties\` con \`sdk.dir\` — el scaffold no lo
-crea (ruta local de cada máquina).
-
-## Desarrollo y build
+## Añadir plataformas nativas (estilo Capacitor)
 
 \`\`\`bash
-bun run dev               # web → targets/web/dist (abre dist/index.html)
-bun run dev:android       # rebuild + push JS al device (app .dev instalada)
-bun run build:web         # bundle web → targets/web/dist
-bun run build:android     # assets JS/HBC/QJSC + APK debug
+bunx elur add windows     # instala @elurjs/windows (+ prebuilt en Windows x64)
+bunx elur add linux       # instala @elurjs/linux (+ prebuilt en Linux x64)
+bunx elur add android     # instala @elurjs/android y genera targets/android/
+\`\`\`
+
+Una vez añadidas:
+
+\`\`\`bash
+bun run dev:windows       # o dev:linux / dev:android
+bun run build:windows     # o build:linux / build:android
+bun run doctor            # verifica el entorno de las plataformas añadidas
 \`\`\`
 
 ## Estructura
 
-- \`elur.app.json\` — identidad (name, applicationId, scheme, engine,
-  surface: native|custom|auto).
+- \`elur.app.json\` — identidad (\`name\`, \`applicationId\`, \`scheme\`, \`engine\`, \`surface\`).
 - \`src/entry.ts\` — composition root único (\`mountApp\`).
 - \`src/app.ts\` — pantalla raíz (template tag \`\` ui\`\` \`\` — IR declarativo).
-- \`targets/android/\` — proyecto nativo propio: editable, regenerable.
-  Los módulos de paquetes se reintegran en cada \`elur build\`
-  (BEGIN/END ELUR MODULE SOURCES en app/build.gradle.kts).
+- \`targets/android/\` — se genera solo cuando ejecutas \`bunx elur add android\`.
 `);
 
 console.log(`[create] ${appName} → ${dest}`);
-console.log(`  id=${appId} scheme=${scheme}://app — targets/android copiado`);
-console.log(`  siguiente: bun install && elur doctor && elur build --target android`);
+console.log(`  id=${appId} scheme=${scheme}://app${initPlatforms.length ? ` platforms=${initPlatforms.join(",")}` : " (core + web ligero)"}`);
+console.log(`  siguiente: cd ${basename(dest)} && bun install && bun run dev`);
+console.log(`  nativo opcional: bunx elur add windows | linux | android`);

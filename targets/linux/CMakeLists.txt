@@ -22,7 +22,14 @@ pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4 fontconfig libsoup-3.0)
 # no se compila ni registra y negocia unavailable (fail-loud, no stub).
 pkg_check_modules(LIBCRYPTO IMPORTED_TARGET libcrypto)
 
-set(ELUR_NATIVE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../native)
+set(ELUR_NATIVE_DIR "" CACHE PATH "directorio native compartido")
+if(NOT ELUR_NATIVE_DIR)
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/../../native/yoga)
+        set(ELUR_NATIVE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../native)
+    elseif(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/../../universal/native/yoga)
+        set(ELUR_NATIVE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../universal/native)
+    endif()
+endif()
 
 # ── QuickJS-ng ─────────────────────────────────────────────────────
 set(ELUR_QJS_DIR "" CACHE PATH "clone local de quickjs-ng (default ../../quickjs-ng)")

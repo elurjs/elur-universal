@@ -27,8 +27,16 @@
 // argumento no-literal (variable, call) no se extrae — cae a
 // fn.toString() en runtime y se emite diagnóstico.
 
-import * as babel from "@babel/core";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { validateWorkletSrc } from "../src/animations/captureCheck";
+import { importToolchainModule } from "./lib-platforms.mjs";
+
+const babel = await importToolchainModule(
+    "@babel/core",
+    process.cwd(),
+    resolve(dirname(fileURLToPath(import.meta.url)), ".."),
+);
 
 const isFnLit = (n) =>
     n && (n.type === "FunctionExpression" || n.type === "ArrowFunctionExpression");

@@ -12,9 +12,9 @@
  */
 export const CLI_COMMANDS = [
     {
-        cmd: "`elur build --target web|android|linux|windows [--apk --aab --release --engine hermes --splits --minify]`",
-        fn: "Build completo: bundling, lowering, assets, integración de host, Gradle; windows emite `generated/elurApp.{js,es5.qjsc}` y compila el exe por `msbuild` cuando corre en Windows (`--skip-host` lo omite — lo usa `dev`)",
-        estado: "Implementado", sub: ["build"],
+        cmd: "`elur build --target web|android|linux|windows [--apk --aab --release --engine hermes --splits --minify --compile-host]`",
+        fn: "Build completo: web → `targets/web/dist/`; android → assets + APK/AAB; linux/windows → `dist/<target>/` con el host prebuilt (`@elurjs/{linux,windows}-x64`) + `generated/` sin requerir compilador C++ (`--compile-host` fuerza CMake/MSBuild desde fuente; `--skip-host` lo omite en `dev`)",
+        estado: "Implementado (ADR-0223)", sub: ["build"],
     },
     {
         cmd: "`elur build --target web --ssr`",
@@ -37,9 +37,14 @@ export const CLI_COMMANDS = [
         estado: "Implementado", sub: ["doctor"],
     },
     {
-        cmd: "`elur create <dir> [--template default|sdui]`",
-        fn: "Scaffold de app consumidora (composition root, `elur.app.json`, `AGENTS.md` con contexto install/dev/build; `--template sdui` genera llaves ed25519, envelope semilla, `docs/skills/elur-sdui-mcp`, cliente live A2UI+SDUI con HUD opt-in y configs MCP por cliente: `.mcp.json`/`.agents/mcp_config.json`/`.cursor/mcp.json`/`opencode.json` v2)",
-        estado: "Implementado (ADR-0103/0218)", sub: ["create"],
+        cmd: "`elur create <dir> [--template default|sdui] [--platforms android,linux,windows]`",
+        fn: "Scaffold ligero (core + web) de app consumidora (`elur.app.json`, `AGENTS.md`; `--template sdui` genera llaves ed25519, envelope semilla, skill y configs MCP por cliente); sin arrastrar targets nativos por defecto",
+        estado: "Implementado (ADR-0103/0218/0223)", sub: ["create"], scripts: ["create-app.mjs"],
+    },
+    {
+        cmd: "`elur add <android|linux|windows|all>`",
+        fn: "Añade plataformas nativas modulares al estilo Capacitor: instala `@elurjs/<target>` (con binario prebuilt `@elurjs/{linux,windows}-x64` por SO/CPU), registra scripts `dev:<target>`/`build:<target>` y materializa `targets/android/` cuando aplica",
+        estado: "Implementado (ADR-0223)", sub: ["add"], scripts: ["add-platform.mjs", "lib-platforms.mjs", "sync-platform-packages.mjs"],
     },
     {
         cmd: "`elur engines`",

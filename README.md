@@ -53,14 +53,16 @@ native/          Shared host C++, platform+engine agnostic:
                  cesm/ (core + qjs/hermes adapters, host tests) and
                  layout-oracle/ (binary against vendored Yoga)
 
-packages/        Domain libraries on the module contract:
-                 @elurjs/i18n, @elurjs/kv, @elurjs/location
+packages/        Workspace packages (lockstep platform targets + domain modules):
+                 Platforms: @elurjs/android, @elurjs/linux (+ @elurjs/linux-x64),
+                            @elurjs/windows (+ @elurjs/windows-x64)
+                 Modules:   @elurjs/i18n, @elurjs/kv, @elurjs/location
 
 tests/           unit (vitest+jsdom) · parity (same tests on QuickJS-ng and
                  real Hermes) · stress · e2e (Playwright) · tck ·
                  wire corpus · layout corpus · i18n corpus · bench
 
-docs/adr/        ADR-0013 … ADR-0222 (index in docs/adr/README.md)
+docs/adr/        ADR-0013 … ADR-0223 (index in docs/adr/README.md)
 ```
 
 ## Golden rules (from the ADRs / A.7)
@@ -80,14 +82,28 @@ docs/adr/        ADR-0013 … ADR-0222 (index in docs/adr/README.md)
 
 ## Build your app
 
+`@elurjs/universal` ships lightweight Core + Web + SDUI out of the box. Native
+targets live in separate lockstep packages (Capacitor-style, ADR-0223) with
+automatic OS/CPU prebuilt host binaries (`@elurjs/windows-x64`,
+`@elurjs/linux-x64`) so consumers do not need MSVC or a GTK4 C++ toolchain to
+develop and run:
+
 ```bash
-bunx @elurjs/universal create mi-app      # consumer scaffold
-elur build --target android --app src/entry.ts [--apk|--aab]
+bunx @elurjs/universal create my-app      # lightweight Web + Core scaffold
+cd my-app && bun install
+bun run dev                               # Web dev server + SSE reload
+
+# Add only the native platforms you need:
+bunx elur add windows                     # @elurjs/windows (+ prebuilt .exe on win32-x64)
+bunx elur add linux                       # @elurjs/linux   (+ prebuilt host on linux-x64)
+bunx elur add android                     # @elurjs/android (+ scaffolds targets/android/)
+
 elur build --target web     --app src/entry.ts
-elur build --target linux   --app src/entry.ts   # JS + elur-linux (cmake)
-elur build --target windows --app src/entry.ts   # JS + elur-windows.exe (msbuild, on Windows)
+elur build --target windows --app src/entry.ts   # dist/windows/elur-windows.exe + bundle
+elur build --target linux   --app src/entry.ts   # dist/linux/elur-linux + bundle
+elur build --target android --app src/entry.ts [--apk|--aab]
 elur dev --target <web|android|linux|windows>    # watch → rebuild → relaunch/push
-elur doctor                                # environment check (all targets)
+elur doctor                                # checks enabled platforms
 ```
 
 `--app` is the composition root: `mountApp()` resolves to

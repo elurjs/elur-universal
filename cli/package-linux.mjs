@@ -30,19 +30,23 @@ import {
 import { execSync, spawnSync } from "node:child_process";
 import { resolve, join, basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { findLinuxHostBin } from "./lib-platforms.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const project = process.cwd();
 const args = process.argv.slice(2);
 const opt = (n, d) =>
     args.includes(`--${n}`) ? args[args.indexOf(`--${n}`) + 1] : d;
 const has = (n) => args.includes(`--${n}`);
 
-const BUNDLE = opt("app", "elurMareas.js");
+const BUNDLE = opt("app", existsSync(join(project, "generated/elurApp.js")) ? "elurApp.js" : "elurMareas.js");
 const NAME = opt("name", BUNDLE.replace(/\.js$/, "").toLowerCase());
 const TITLE = opt("title", "Elur " + NAME);
-const OUT = resolve(opt("out", join(root, "dist")));
-const HOST = join(root, "targets/linux/build/elur-linux");
-const GEN = join(root, "generated");
+const OUT = resolve(opt("out", join(project, "dist")));
+const HOST = findLinuxHostBin(project, root) ?? join(root, "targets/linux/build/elur-linux");
+const GEN = existsSync(join(project, "generated", BUNDLE))
+    ? join(project, "generated")
+    : join(root, "generated");
 const APPIMAGETOOL =
     process.env.ELUR_APPIMAGETOOL ??
     spawnSync("which", ["appimagetool"], { encoding: "utf8" }).stdout.trim();

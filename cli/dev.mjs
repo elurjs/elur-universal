@@ -23,6 +23,12 @@ import {
 } from "node:fs";
 import { resolve, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+    findLinuxHostBin as resolveLinuxHostBin,
+    findLinuxHostSource,
+    findWindowsHostBin as resolveWindowsHostBin,
+    isPlatformInstalled,
+} from "./lib-platforms.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
@@ -33,6 +39,11 @@ const opt = (n) => {
 };
 
 const target = opt("--target") ?? "android";
+if ((target === "android" || target === "linux" || target === "windows") &&
+    !isPlatformInstalled(target, process.cwd(), root)) {
+    console.error(`[dev] plataforma '${target}' no instalada en este proyecto — ejecuta: bunx elur add ${target}`);
+    process.exit(1);
+}
 const appEntry = opt("--app") ??
     (existsSync(join(process.cwd(), "src/entry.ts"))
         ? "src/entry.ts" : "examples/entry.ts");
@@ -83,13 +94,7 @@ function restartSsrServer() {
     ssrProc.on("exit", () => { /* el restart del próximo rebuild cubre */ });
 }
 function findLinuxHostBin() {
-    for (const p of [
-        join(process.cwd(), "targets/linux/build/elur-linux"),
-        join(root, "targets/linux/build/elur-linux"),
-    ]) {
-        if (existsSync(p)) return p;
-    }
-    return null;
+    return resolveLinuxHostBin(process.cwd(), root);
 }
 function restartLinuxHost() {
     if (noServe) return false;
@@ -116,15 +121,7 @@ function restartLinuxHost() {
 // ELUR_WIN_TASK (debe existir y ejecutar elur-windows.exe sin --shot).
 let winProc = null;
 function findWindowsHostBin() {
-    for (const p of [
-        join(process.cwd(), "targets/windows/x64/Release/elur-windows.exe"),
-        join(process.cwd(), "targets/windows/x64/Debug/elur-windows.exe"),
-        join(root, "targets/windows/x64/Release/elur-windows.exe"),
-        join(root, "targets/windows/x64/Debug/elur-windows.exe"),
-    ]) {
-        if (existsSync(p)) return p;
-    }
-    return null;
+    return resolveWindowsHostBin(process.cwd(), root);
 }
 function winSshTarget() {
     const raw = process.env.ELUR_WIN_SSH;
@@ -437,10 +434,9 @@ function rebuild() {
                 "--app", appEntry,
                 ...(devFast ? ["--dev-fast"] : []), "--skip-host");
             if (full) {
-                const linuxBuildDir = existsSync(join(process.cwd(), "targets/linux/build"))
-                    ? join(process.cwd(), "targets/linux/build")
-                    : join(root, "targets/linux/build");
-                if (existsSync(linuxBuildDir)) {
+                const linuxSrc = findLinuxHostSource(process.cwd(), root);
+                const linuxBuildDir = linuxSrc ? join(linuxSrc, "build") : null;
+                if (linuxBuildDir && existsSync(linuxBuildDir)) {
                     run("cmake", "--build", linuxBuildDir, "-j4");
                 }
             }
@@ -468,7 +464,7 @@ function rebuild() {
                     : launched === "ssh"
                         ? "bundle Windows copiado + app relanzada (SSH)"
                         : process.platform === "win32"
-                            ? "bundle Windows en generated/ (host sin compilar: msbuild node_modules/@elurjs/universal/targets/windows/elur-windows.vcxproj /restore — exige clone quickjs-ng, /p:ElurQjsDir=…)"
+                            ? "bundle Windows en generated/ (host no encontrado — ejecuta 'bun install' para @elurjs/windows-x64 o 'elur build --target windows --compile-host')"
                             : "bundle Windows en generated/ (ELUR_WIN_SSH no definido)",
             });
             return;

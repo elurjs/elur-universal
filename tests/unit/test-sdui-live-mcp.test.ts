@@ -146,6 +146,12 @@ describe("SDUI/A2UI live gateway, MCP tools y --template sdui (ADR-0218)", () =>
         const pkgJson = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
         expect(pkgJson.dependencies["@elurjs/universal"]).toMatch(/^\^/);
         expect(pkgJson.dependencies["@elurjs/kv"]).toBeUndefined();
+        expect(existsSync(join(appDir, "targets/android"))).toBe(false);
+
+        const addRes = spawnSync("bun", [
+            ELUR_CLI, "add", "android", "--local", "--no-install",
+        ], { cwd: appDir, encoding: "utf8" });
+        expect(addRes.status).toBe(0);
 
         const registrar = readFileSync(
             join(appDir, "targets/android/app/src/main/java/com/elur/universal/ElurModuleRegistrar.kt"),

@@ -15,16 +15,14 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, resolve, dirname, basename, extname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { resolveHermescBin } from "./lib-platforms.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
 const project = process.cwd();
 
-// hermesc puede estar nested en el paquete o hoisted en el proyecto.
-const HERMESC = [
-    join(root, "node_modules", "hermes-compiler", "hermesc", "linux64-bin", "hermesc"),
-    join(project, "node_modules", "hermes-compiler", "hermesc", "linux64-bin", "hermesc"),
-].find((p) => existsSync(p));
+// hermesc puede estar nested en @elurjs/android, en root o hoisted en el proyecto.
+const HERMESC = resolveHermescBin(project, root);
 const EXPECTED_HBC = parseInt(process.env.ELUR_HBC_VERSION ?? "99", 10);
 
 if (!HERMESC) {

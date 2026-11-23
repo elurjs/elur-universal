@@ -1,0 +1,23 @@
+{
+  "name": "@elurjs/windows-x64",
+  "version": "0.2.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Elur Universal — Prebuilt Windows x64 WinUI 3 native host binary.",
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.mjs",
+    "bin",
+    "README.md"
+  ]
+}

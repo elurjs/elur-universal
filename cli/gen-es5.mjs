@@ -8,15 +8,17 @@
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { resolve, dirname, join, extname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
+import { importToolchainModule } from "./lib-platforms.mjs";
 
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // in/out son rutas del invocador → cwd (proyecto consumidor o repo).
 const project = process.cwd();
 
 const [, , input, output] = process.argv;
 
 async function transform(inPath, outPath) {
-    const babel = await import("@babel/core");
-    const presetMod = await import("@babel/preset-env");
+    const babel = await importToolchainModule("@babel/core", project, root);
+    const presetMod = await importToolchainModule("@babel/preset-env", project, root);
     const presetEnv = presetMod.default ?? presetMod;
     const src = readFileSync(inPath, "utf-8");
     const result = babel.transformSync(src, {

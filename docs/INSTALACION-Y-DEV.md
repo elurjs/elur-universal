@@ -1,72 +1,71 @@
 # Instalación y desarrollo — app consumidora
 
-Cómo se instala `@elurjs/universal`, qué exige cada plataforma y qué
-hacen exactamente `elur dev` / `elur build` sobre un proyecto creado
-con `elur create`. Todo lo verificado contra `cli/elur.mjs`,
-`cli/dev.mjs`, `cli/create-app.mjs`, `cli/doctor.mjs`,
-`cli/package-linux.mjs` y los `targets/`.
+Cómo se instala `@elurjs/universal`, cómo se agregan plataformas nativas
+con `elur add` (estilo Capacitor, ADR-0223), qué exige cada plataforma y
+qué hacen exactamente `elur dev` / `elur build` sobre un proyecto creado
+con `elur create`. Todo verificado contra `cli/elur.mjs`, `cli/add-platform.mjs`,
+`cli/lib-platforms.mjs`, `cli/dev.mjs`, `cli/create-app.mjs` y `cli/doctor.mjs`.
 
-## 1. Instalación
+## 1. Instalación y arquitectura de paquetes (ADR-0223)
 
-El paquete publica un único binario `elur` (`bin: cli/elur.mjs`,
-shebang `#!/usr/bin/env bun`) — aterriza en `node_modules/.bin` y lo
-invocan los scripts del proyecto o `bunx`.
+El ecosistema distribuye versiones sincronizadas (lockstep):
+
+- **`@elurjs/universal`** — Core + Web + SDUI/A2UI + CLI ligero (`bin: elur`).
+  No arrastra `hermes-compiler`, `@babel/*` ni plantillas nativas.
+- **`@elurjs/windows`** (+ **`@elurjs/windows-x64`** automático en Windows x64) —
+  host WinUI 3 precompilado (`elur-windows.exe` + `Bootstrap.dll`, ~2.1 MB) +
+  fuentes MSBuild de respaldo.
+- **`@elurjs/linux`** (+ **`@elurjs/linux-x64`** automático en Linux x64) —
+  host GTK4 precompilado (`elur-linux`, ~3.3 MB) + fuentes CMake de respaldo.
+- **`@elurjs/android`** — plantilla Gradle/Kotlin/JNI + `@babel/*` +
+  `hermes-compiler` (HBC 99).
 
 ```bash
-# Scaffold desde npm (no hace falta tener el repo del framework):
+# 1. Crear proyecto limpio (solo Core + Web de entrada):
 bunx @elurjs/universal create mi-app --name "Mi App" --id com.acme.miapp --scheme miapp
 cd mi-app && bun install
-# En un proyecto ya creado, el paquete entra como dependencia normal:
-bun add @elurjs/universal
+
+# 2. Añadir únicamente las plataformas nativas necesarias:
+bunx elur add windows     # instala @elurjs/windows (+ prebuilt en win32-x64) y scripts *:windows
+bunx elur add linux       # instala @elurjs/linux   (+ prebuilt en linux-x64) y scripts *:linux
+bunx elur add android     # instala @elurjs/android, genera targets/android/ y scripts *:android
 ```
 
 `elur create <dir> [--name N] [--id com.x.app] [--scheme s]
-[--template default|sdui] [--local]` (ADR-0103) materializa:
+[--template default|sdui] [--platforms android,linux,windows] [--local]`
+materializa:
 
-- `package.json` — dep `@elurjs/universal` (semver publicado; `--local`
-  enlaza el checkout del framework) + scripts `doctor`, `dev`,
-  `dev:android`, `dev:linux`, `dev:windows`, `build:web`,
-  `build:android`, `build:linux`, `build:windows`, `gen:routes`.
+- `package.json` — dep `@elurjs/universal` + scripts base (`doctor`, `dev`,
+  `build:web`, `gen:routes`, `sdui:catalog`). Los scripts nativos se
+  agregan con `elur add <target>` (o pasando `--platforms`).
 - `elur.app.json` — identidad T-2: `name`, `applicationId`, `bundleId`,
   `scheme`, `engine` (`hermes` por defecto), `versionName`/`versionCode`.
 - `src/entry.ts` — composition root único (`mountApp`, ADR-0101) y
   `src/app.ts` — pantalla raíz con el tag `` ui` ``.
-- `targets/android/` — copia propia del proyecto Gradle (applicationId,
-  scheme y marcadores `BEGIN/END ELUR MODULE *` sustituidos; sin outputs
-  ni `local.properties`, que se genera si hay SDK detectable).
-- `AGENTS.md` — contexto para agentes: prerequisitos por plataforma,
-  qué hace cada script dev/build y reglas del proyecto. En `sdui`
-  además: contrato MCP completo y tabla de configs por cliente
+- `targets/android/` — **no** se crea en `elur create` salvo que pases
+  `--platforms android`; la materializa `elur add android` (sustituyendo
+  `applicationId`, `scheme` y marcadores `BEGIN/END ELUR MODULE *`).
+- `AGENTS.md` — contexto para agentes con flujo `elur add`, scripts y
+  reglas. En `sdui` además: contrato MCP completo y configs por cliente
   (`.mcp.json`, `.agents/mcp_config.json`, `.cursor/mcp.json`,
-  `opencode.json` + rutas globales). La documentación de referencia no
-  se copia: se lee del paquete instalado
-  (`node_modules/@elurjs/universal/docs/` — esta misma doc,
-  `RESPONSIVE.md`, `SDUI-ARQUITECTURA.md`).
+  `opencode.json`).
 - `--template sdui` añade llaves Ed25519, `docs/home.envelope.json`
-  firmado, `.mcp.json`/`.agents/mcp_config.json`/`.cursor/mcp.json`/
-  `opencode.json` apuntando
-  al MCP del paquete, `docs/skills/elur-sdui-mcp/` y el cliente live
+  firmado, configs MCP, `docs/skills/elur-sdui-mcp/` y el cliente live
   (ADR-0218).
 
-`elur doctor` verifica el entorno tras instalar (exit ≠ 0 si falta algo
-requerido): bun, JDK, `ANDROID_HOME`/SDK (+`ndk/`, `cmake/` del SDK,
-`adb`), `hermesc`, alineación 16 KB de los `.so` y credenciales de
-firma release (`targets/android/keystore/release.properties` o env
-`ELUR_STORE_FILE`/`ELUR_STORE_PASSWORD`/`ELUR_KEY_ALIAS`/`ELUR_KEY_PASSWORD`).
+`elur doctor` verifica únicamente las plataformas instaladas en el
+proyecto (`--target web|android|linux|windows` fuerza una específica). En
+Linux y Windows, si el binario prebuilt está presente, no exige tener
+instalado CMake ni Visual Studio / MSBuild.
 
 ## 2. Prerequisitos por plataforma
 
-| Plataforma | Requerido | Opcional / notas |
+| Plataforma | Con binario prebuilt (por defecto en x64) | Compilación desde fuente (`--compile-host` / Android) |
 |---|---|---|
-| web | bun + navegador | node solo para vitest/playwright |
-| android | JDK 17+, Android SDK (`ANDROID_HOME`/`ANDROID_SDK_ROOT` o `local.properties sdk.dir`), `cmake` del SDK (externalNativeBuild), Gradle via wrapper (nada que instalar), device/emulador + `adb` para el loop dev | NDK (C++/CESM), `hermesc` (npm `hermes-compiler`, HBC 99), credenciales release |
-| linux | `libgtk-4-dev`, `libsoup-3.0` dev, `fontconfig`, `cmake`, `pkg-config`, compilador C++20, X11/Wayland | `libcrypto` (módulo `crypto` Ed25519; sin él negocia `unavailable`), `libskia.a` en `targets/linux/skia-libs` (renderer opt-in), `freetype2`/`epoxy` con Skia |
-| windows | Windows 10 1809+/11 x64, VS Build Tools 2022 (workloads `VCTools` + `MSBuildTools`, componente `Windows11SDK.22621`), WindowsAppSDK 1.6+ + CppWinRT 2.0+ (NuGet vía `msbuild /restore` de `packages.config`), runtime WindowsAppSDK (host framework-dependent), clone `quickjs-ng` compilado con `cmake -B build -DQJS_ENABLE_LIBC=ON` | `msbuild /p:ElurQjsDir=<ruta>` (default `C:\elur\src\quickjs-ng` — de allí salen includes y `build\Release\{qjs,qjs-libc}.lib`) |
-
-Linux: QuickJS-ng se toma del clone `../../../quickjs-ng` (pin BC 28,
-ADR-0156); `-DELUR_QJS_DIR=` apunta a otro clone o cae a FetchContent
-del tarball pineado. `elur doctor` solo comprueba web/android — los
-checks de linux/windows no existen aún en `cli/doctor.mjs`.
+| web | `bun` + navegador | `node` solo para vitest/playwright |
+| windows (`elur add windows`) | Windows 10 1809+/11 x64 + Windows App Runtime instalado (usa `@elurjs/windows-x64` directo, **sin Visual Studio**) | VS Build Tools 2022 (`VCTools` + `MSBuild` + Windows 11 SDK), NuGet restore + clone `quickjs-ng` (`ElurQjsDir`) |
+| linux (`elur add linux`) | Linux x64 con librerías runtime `gtk4`, `libsoup-3.0`, `fontconfig` y X11/Wayland (usa `@elurjs/linux-x64` directo) | `libgtk-4-dev`, `libsoup-3.0-dev`, `libfontconfig-dev`, `cmake`, `pkg-config`, `g++`/`clang++` C++20 |
+| android (`elur add android`) | — (Gradle compila el APK `.dev` una vez y `dev:android` hace push caliente del JS) | JDK 17+, Android SDK (`ANDROID_HOME`/`ANDROID_SDK_ROOT` o `local.properties`), `cmake` del SDK, NDK, `adb` |
 
 ## 3. Desarrollo diario — `elur dev`
 
@@ -102,69 +101,45 @@ Scripts del scaffold (`create-app.mjs`):
   `adb install`, o `elur dev --target android --full` que compila el
   APK, instala y lanza); sin device online el bundle queda generado y
   no hay push.
-- `bun run dev:linux` → `elur dev --target linux --app src/entry.ts
-  --dev-fast`: emite solo `generated/elurApp.js` (dev-fast borra el
-  `.qjsc` stale) y relanza `targets/linux/build/elur-linux --dir
-  generated --app elurApp.js` — con display (DISPLAY/WAYLAND_DISPLAY) y
-  binario presente. El binario se busca en
-  `<proyecto>/targets/linux/build/elur-linux` y luego en el paquete
-  instalado; el scaffold **no** copia `targets/linux` — el host se
-  compila aparte (§4). Sin binario/display el bundle queda en
-  `generated/` sin lanzar. `--full` además corre `cmake --build
-  targets/linux/build -j4`. Sin dev-fast el host carga
-  `elurApp.es5.qjsc` (bytecode) si existe.
-- `bun run dev:windows` → `elur dev --target windows` (ADR-0220): en
-  Windows el loop es **nativo local** — relanza `elur-windows.exe`
-  (`node_modules/@elurjs/universal/targets/windows/x64/{Release,Debug}/`)
-  igual que el loop GTK en Linux. Toolchain: VS Build Tools 2022
-  (VCTools + MSBuild + Windows 11 SDK) + clone de `quickjs-ng` (el host
-  enlaza `qjs.lib`/`qjs-libc.lib` — `cmake -B build -DQJS_ENABLE_LIBC=ON`
-  dentro del clone); `msbuild node_modules/@elurjs/universal/targets/
-  windows/elur-windows.vcxproj /restore /p:ElurQjsDir=<clone>` compila
-  el exe y resuelve los NuGet (WindowsAppSDK 1.6+, CppWinRT 2.0+). Desde
-  Linux/macOS el host corre remoto: `ELUR_WIN_SSH=user@host[:port]`
-  habilita `scp` de `elurSignals.js`+bundle a `ELUR_WIN_DIR` (default
-  `C:/elur/generated`) + `schtasks /run /tn ELUR_WIN_TASK` (default
-  `elur-app-dev`; la tarea debe existir y lanzar `elur-windows.exe`).
+- `bun run dev:linux` *(tras `elur add linux`)* → `elur dev --target linux
+  --app src/entry.ts --dev-fast`: emite `generated/elurApp.js` y relanza
+  `elur-linux --dir generated --app elurApp.js` resolviendo primero
+  `targets/linux/build/elur-linux` del proyecto y después el binario
+  prebuilt de `@elurjs/linux-x64` (o `host/build/elur-linux` de
+  `@elurjs/linux`). `--full` recompila si hay build CMake local.
+- `bun run dev:windows` *(tras `elur add windows`)* → `elur dev --target
+  windows --app src/entry.ts --dev-fast` (ADR-0220 / ADR-0223): en Windows
+  relanza localmente `elur-windows.exe` desde `@elurjs/windows-x64` (sin
+  necesidad de Visual Studio ni MSBuild) o desde `targets/windows/` si
+  existe build propio. Desde Linux/macOS hacia un host remoto,
+  `ELUR_WIN_SSH=user@host[:port]` habilita `scp` a `ELUR_WIN_DIR` +
+  `schtasks /run /tn ELUR_WIN_TASK`.
 
 ## 4. Build y distribución
 
-`elur build --target <p> [--app src/entry.ts]` (cli/elur.mjs; sin
-`--app` cae a `src/entry.ts` si existe):
+`elur build --target <p> [--app src/entry.ts]` (`cli/elur.mjs`):
 
 - **web** → `targets/web/dist/` (`app.js` IIFE + `index.html`; plugin
   `X.web.ts` + `__ELUR_PLATFORM__="web"`, ADR-0101). `--ssr` →
   `dist/ssr/` autocontenido (`server.js` Bun, ADR-0142); `--ssg` →
   sitio estático con `generateStaticParams` (ADR-0137).
-- **android** → integración de host (`gen-host-integration`: merge de
-  permisos, `ElurModuleRegistrar.kt`, keep-rules, fuentes), bundles
-  `elurSignals.js`/`elurApp.js` (+`elurEncParity`/`elurStress` salvo
-  dev-fast), ES5→`.hbc` (HBC 99) y `.qjsc` (BC 28) staging atómico en
-  `targets/android/app/src/main/assets/` + manifiesto sha256.
-  `--apk`→`assembleDebug`, `--aab`→`bundle*`; `--release` exige
-  `--engine hermes|quickjs` e implica `--require-*` del engine;
-  `--splits` (APK por ABI + universal), `--minify` (R8 +
-  shrinkResources). Sin credenciales release firma debug.
-- **linux** → `generated/elurApp.js` + `elurApp.es5.qjsc` +
-  `targets/linux/generated/` (registrar/sources de módulos) **+ el
-  binario del host**: en Linux `build:linux` corre `cmake -B
-  node_modules/@elurjs/universal/targets/linux/build -S …/targets/linux`
-  `+` `cmake --build … -j4` → `node_modules/@elurjs/universal/targets/
-  linux/build/elur-linux`.
-  Distribución (ADR-0186): `bun cli/package-linux.mjs --format
-  appimage|deb|rpm|flatpak|all --app <bundle.js> --name n --title T
-  --version X.Y.Z` → AppDir autocontenido (pila GTK4 por `ldd`, loaders
-  gdk-pixbuf, módulos GIO, fuentes, `.desktop`) → `dist/`: AppImage
-  (o tarball+install.sh sin appimagetool), `.deb` real por `dpkg-deb`,
-  receta `.spec`+staging para `rpmbuild`, manifest Flatpak+metainfo.
-- **windows** → `generated/elurApp.{js,es5.qjsc}`; el host:
-  `msbuild elur-windows.vcxproj /p:Configuration=Release
-  /p:Platform=x64 /restore` → `x64/Release/elur-windows.exe`
-  unpackaged framework-dependent (`WindowsPackageType=None`,
-  `WindowsAppSDKSelfContained=false` — exige el runtime WASDK
-  instalado). `Package.appxmanifest` está presente pero el pipeline
-  MSIX (firma + dev-register) queda declarado pendiente
-  (ADR-0180/0220, PENDIENTES T-10).
+- **android** *(exige `@elurjs/android`)* → integración de host
+  (`gen-host-integration`: merge de permisos, `ElurModuleRegistrar.kt`,
+  keep-rules, fuentes), bundles `elurSignals.js`/`elurApp.js`, ES5→`.hbc`
+  (HBC 99) y `.qjsc` (BC 28) en `targets/android/app/src/main/assets/` +
+  manifiesto sha256. `--apk`→`assembleDebug`, `--aab`→`bundle*`;
+  `--release` exige `--engine hermes|quickjs`; `--splits`, `--minify`.
+- **linux** *(exige `@elurjs/linux`)* → `generated/elurApp.{js,es5.qjsc}`
+  `+` si está presente el prebuilt `@elurjs/linux-x64`, genera
+  `dist/linux/` autocontenido (`elur-linux` + `generated/`). Con
+  `--compile-host` (o sin prebuilt) compila desde `host/` vía `cmake`.
+  Distribución (ADR-0186): `bun node_modules/@elurjs/universal/cli/package-linux.mjs
+  --format appimage|deb|rpm|flatpak|all --name n --title T --version X.Y.Z`.
+- **windows** *(exige `@elurjs/windows`)* → `generated/elurApp.{js,es5.qjsc}`
+  `+` con `@elurjs/windows-x64` genera `dist/windows/` listo para ejecutar
+  (`elur-windows.exe` + `Microsoft.WindowsAppRuntime.Bootstrap.dll` +
+  `generated/`, sin requerir MSBuild). Con `--compile-host` (o sin prebuilt)
+  invoca `msbuild elur-windows.vcxproj /p:Configuration=Release /p:Platform=x64 /restore`.
 - **ios** → solo el bundle `generated/elurApp.*` (host futuro,
   ADR-0010).
 

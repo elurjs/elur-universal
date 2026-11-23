@@ -7,9 +7,18 @@
 //   bun cli/elur.mjs build --target linux    → generated/elurApp.{js,qjsc} (host fase 1)
 
 import { execFileSync, execSync } from "node:child_process";
-import { copyFileSync, mkdirSync, existsSync, readdirSync, readFileSync, rmSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, existsSync, readdirSync, readFileSync, rmSync, renameSync, writeFileSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+    findAndroidTemplateDir,
+    findLinuxHostBin,
+    findLinuxHostSource,
+    findWindowsHostBin,
+    findWindowsHostVcxproj,
+    isPlatformInstalled,
+    scaffoldAndroidTarget,
+} from "./lib-platforms.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // root = el paquete (repo framework o node_modules/@elurjs/universal);
@@ -52,9 +61,14 @@ if (cmd === "plugin") {
 }
 
 if (cmd === "create") {
-    // ADR-0103 — scaffold de app consumidora (ownership híbrido):
-    //   elur create <dir> [--name "Mi App"] [--id com.x.app] [--scheme miapp]
+    // ADR-0103/0223 — scaffold ligero (core + web); plataformas nativas se añaden con `elur add`.
     run("bun", pkg("cli/create-app.mjs"), ...args.slice(1));
+    process.exit(0);
+}
+
+if (cmd === "add") {
+    // ADR-0223 — añade plataformas nativas modulares (@elurjs/android|linux|windows).
+    run("bun", pkg("cli/add-platform.mjs"), ...args.slice(1));
     process.exit(0);
 }
 
@@ -115,7 +129,7 @@ if (cmd === "engines") {
 }
 
 if (cmd !== "build") {
-    console.error(`uso: elur build --target web|android|linux|ios|windows [--app entry.ts] [--apk|--aab] [--release] [--engine quickjs|hermes] [--splits] [--minify] [--require-hbc] [--require-qjsc] [--config elur.app.json] | elur build --target web --ssg|--ssr --app <appDir> [--shells m] [--site url|--scheme-cookie n] [--out dir] | elur dev … | elur gen-routes [--app dir] [--out file] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file] [--static] | elur plugin manifest|check|sync|codegen|create|add …`);
+    console.error(`uso: elur add <android|linux|windows|all> | elur create <dir> | elur build --target web|android|linux|ios|windows [--app entry.ts] [--apk|--aab] [--release] [--engine quickjs|hermes] [--splits] [--minify] [--require-hbc] [--require-qjsc] [--compile-host] [--config elur.app.json] | elur build --target web --ssg|--ssr --app <appDir> [--shells m] [--site url|--scheme-cookie n] [--out dir] | elur dev … | elur doctor … | elur inspect … | elur sdui … | elur gen-routes [--app dir] [--out file] | elur gen-route-types [--app dir] [--out file] | elur gen-ssr-client [--app dir] [--out file] [--static] | elur plugin manifest|check|sync|codegen|create|add …`);
     process.exit(1);
 }
 
@@ -227,6 +241,27 @@ if (target === "web" && args.includes("--ssr")) {
     copyFileSync(join(root, "targets/web/index.html"), join(dist, "index.html"));
     console.log(`[elur] web → ${dist}  (abre dist/index.html o sirve con un server)`);
 } else if (target === "android") {
+    if (!isPlatformInstalled("android", project, root)) {
+        console.error("[elur] plataforma 'android' no instalada en este proyecto — ejecuta: bunx elur add android");
+        process.exit(1);
+    }
+    if (!existsSync(join(project, "targets/android/app/build.gradle.kts")) &&
+        resolve(project) !== resolve(root)) {
+        const tplDir = findAndroidTemplateDir(project, root);
+        if (!tplDir) {
+            console.error("[elur] falta targets/android — ejecuta: bunx elur add android");
+            process.exit(1);
+        }
+        const appName = appCfg?.name ?? "App";
+        const slug = appName.toLowerCase().replace(/[^a-z0-9]+/g, "") || "app";
+        scaffoldAndroidTarget({
+            tplDir,
+            destDir: project,
+            appName,
+            appId: appCfg?.applicationId ?? `com.example.${slug}`,
+            scheme: appCfg?.scheme ?? slug,
+        });
+    }
     const assets = join(project, "targets/android/app/src/main/assets");
     mkdirSync(assets, { recursive: true });
 
@@ -366,6 +401,11 @@ if (target === "web" && args.includes("--ssr")) {
             { cwd: join(project, "targets/android"), stdio: "inherit" });
     }
 } else if (target === "linux" || target === "ios" || target === "windows") {
+    if ((target === "linux" || target === "windows") &&
+        !isPlatformInstalled(target, project, root)) {
+        console.error(`[elur] plataforma '${target}' no instalada en este proyecto — ejecuta: bunx elur add ${target}`);
+        process.exit(1);
+    }
     // Targets nativos (propuesta targets-nativos-nuevos): el bundle
     // compartido resuelve por PLATFORM_FILE_ORDER (.<plat>. → .native.
     // → base). Linux además integra bindings.linux de los paquetes
@@ -405,43 +445,81 @@ if (target === "web" && args.includes("--ssr")) {
     // Host nativo: el binario se compila una vez por máquina — build
     // lo invoca (paridad con el APK de android); el loop dev pasa
     // --skip-host porque el exe no cambia con cada save de JS.
+    const compileHost = args.includes("--compile-host");
+    const stageNativeBundle = (outDir) => {
+        const outGen = join(outDir, "generated");
+        mkdirSync(outGen, { recursive: true });
+        for (const f of ["elurSignals.js", "elurApp.js", "elurApp.es5.qjsc"]) {
+            const s = join(project, "generated", f);
+            if (existsSync(s)) copyFileSync(s, join(outGen, f));
+        }
+    };
     if (target === "linux" && !args.includes("--skip-host")) {
-        const hostDir = [
-            join(project, "targets/linux"),
-            pkg("targets/linux"),
-        ].find((d) => existsSync(join(d, "CMakeLists.txt")));
-        if (process.platform === "linux") {
-            if (!hostDir) {
-                console.warn("[elur] targets/linux no encontrado — host sin compilar");
-            } else {
-                const buildDir = join(hostDir, "build");
-                if (!existsSync(join(buildDir, "CMakeCache.txt"))) {
-                    run("cmake", "-B", buildDir, "-S", hostDir,
-                        ...(process.env.ELUR_QJS_DIR ? [`-DELUR_QJS_DIR=${process.env.ELUR_QJS_DIR}`] : []));
+        const localCmake = existsSync(join(project, "targets/linux/CMakeLists.txt")) &&
+            resolve(project) !== resolve(root);
+        const prebuilt = !compileHost && !localCmake
+            ? findLinuxHostBin(project, root)
+            : null;
+        if (prebuilt) {
+            const distLinux = join(project, "dist/linux");
+            mkdirSync(distLinux, { recursive: true });
+            const dstBin = join(distLinux, "elur-linux");
+            copyFileSync(prebuilt, dstBin);
+            chmodSync(dstBin, 0o755);
+            stageNativeBundle(distLinux);
+            console.log(`[elur] host → ${dstBin} (prebuilt listo)`);
+        } else {
+            const hostDir = findLinuxHostSource(project, root);
+            if (process.platform === "linux") {
+                if (!hostDir) {
+                    console.warn("[elur] fuentes de @elurjs/linux no encontradas — host sin compilar");
+                } else {
+                    const buildDir = join(hostDir, "build");
+                    if (!existsSync(join(buildDir, "CMakeCache.txt"))) {
+                        run("cmake", "-B", buildDir, "-S", hostDir,
+                            `-DELUR_NATIVE_DIR=${join(root, "native")}`,
+                            ...(process.env.ELUR_QJS_DIR ? [`-DELUR_QJS_DIR=${process.env.ELUR_QJS_DIR}`] : []));
+                    }
+                    run("cmake", "--build", buildDir, "-j4");
+                    console.log(`[elur] host → ${buildDir}/elur-linux`);
                 }
-                run("cmake", "--build", buildDir, "-j4");
-                console.log(`[elur] host → ${buildDir}/elur-linux`);
+            } else if (hostDir) {
+                console.log("[elur] host linux sin compilar aquí — el binario lo produce cmake en Linux o @elurjs/linux-x64");
             }
-        } else if (hostDir) {
-            console.log("[elur] host linux sin compilar aquí — el binario lo produce cmake en la máquina Linux");
         }
     }
     if (target === "windows" && !args.includes("--skip-host")) {
-        const vcxproj = [
-            join(project, "targets/windows/elur-windows.vcxproj"),
-            pkg("targets/windows/elur-windows.vcxproj"),
-        ].find(existsSync);
-        if (process.platform === "win32") {
-            if (!vcxproj) {
-                console.warn("[elur] elur-windows.vcxproj no encontrado — host sin compilar");
-            } else {
-                run("msbuild", vcxproj,
-                    "/p:Configuration=Release", "/p:Platform=x64", "/restore",
-                    ...(process.env.ELUR_QJS_DIR ? [`/p:ElurQjsDir=${process.env.ELUR_QJS_DIR}`] : []));
-                console.log("[elur] host → targets/windows/x64/Release/elur-windows.exe");
+        const localVcx = existsSync(join(project, "targets/windows/elur-windows.vcxproj")) &&
+            resolve(project) !== resolve(root);
+        const prebuilt = !compileHost && !localVcx
+            ? findWindowsHostBin(project, root)
+            : null;
+        if (prebuilt) {
+            const distWin = join(project, "dist/windows");
+            mkdirSync(distWin, { recursive: true });
+            const dstExe = join(distWin, "elur-windows.exe");
+            copyFileSync(prebuilt, dstExe);
+            const bootDll = join(dirname(prebuilt), "Microsoft.WindowsAppRuntime.Bootstrap.dll");
+            if (existsSync(bootDll)) {
+                copyFileSync(bootDll, join(distWin, "Microsoft.WindowsAppRuntime.Bootstrap.dll"));
             }
-        } else if (vcxproj) {
-            console.log("[elur] host windows sin compilar aquí — el .exe lo produce msbuild en la máquina Windows (o un host remoto)");
+            stageNativeBundle(distWin);
+            console.log(`[elur] host → ${dstExe} (prebuilt listo, sin MSBuild)`);
+        } else {
+            const vcxproj = findWindowsHostVcxproj(project, root);
+            if (process.platform === "win32") {
+                if (!vcxproj) {
+                    console.warn("[elur] elur-windows.vcxproj no encontrado — host sin compilar");
+                } else {
+                    run("msbuild", vcxproj,
+                        "/p:Configuration=Release", "/p:Platform=x64", "/restore",
+                        `/p:ElurNativeDir=${join(root, "native")}`,
+                        ...(process.env.ELUR_QJS_DIR ? [`/p:ElurQjsDir=${process.env.ELUR_QJS_DIR}`] : []));
+                    console.log(`[elur] host → ${join(dirname(vcxproj), "x64/Release/elur-windows.exe")}`);
+                }
+            } else if (vcxproj) {
+                console.log("[elur] host windows sin compilar aquí — en Windows usa @elurjs/windows-x64 prebuilt o msbuild");
+            }
         }
     }
 } else {

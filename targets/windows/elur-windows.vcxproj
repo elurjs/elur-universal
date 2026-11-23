@@ -64,6 +64,9 @@
     <!-- quickjs-ng compilado en la máquina de build (cmake -B build).
          Sobreescribible: msbuild /p:ElurQjsDir=D:\quickjs-ng -->
     <ElurQjsDir Condition="'$(ElurQjsDir)'==''">C:\elur\src\quickjs-ng</ElurQjsDir>
+    <ElurNativeDir Condition="'$(ElurNativeDir)'=='' and Exists('$(ProjectDir)..\..\native\yoga')">$(ProjectDir)..\..\native</ElurNativeDir>
+    <ElurNativeDir Condition="'$(ElurNativeDir)'=='' and Exists('$(ProjectDir)..\..\universal\native\yoga')">$(ProjectDir)..\..\universal\native</ElurNativeDir>
+    <ElurNativeDir Condition="'$(ElurNativeDir)'==''">$(ProjectDir)..\..\native</ElurNativeDir>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
@@ -76,7 +79,7 @@
       <ForceSynchronousPDBWrites>true</ForceSynchronousPDBWrites>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>
-        $(ProjectDir)..\..\native;$(ElurQjsDir);%(AdditionalIncludeDirectories)
+        $(ElurNativeDir);$(ElurQjsDir);%(AdditionalIncludeDirectories)
       </AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
@@ -100,10 +103,10 @@
     <ClCompile Include="src\elur_state_module.cpp" />
     <ClCompile Include="src\elur_yoga.cpp" />
     <!-- Compartido: mirror Yoga + tabla estilo→Yoga (native/, ADR-0174) -->
-    <ClCompile Include="..\..\native\yoga\**\*.cpp" />
-    <ClCompile Include="..\..\native\layout\*.cpp" />
+    <ClCompile Include="$(ElurNativeDir)\yoga\**\*.cpp" />
+    <ClCompile Include="$(ElurNativeDir)\layout\*.cpp" />
     <!-- TweetNaCl vendored: código upstream, no aplicar SDL ni warnings de conversión -->
-    <ClCompile Include="..\..\native\ed25519\tweetnacl.c">
+    <ClCompile Include="$(ElurNativeDir)\ed25519\tweetnacl.c">
       <SDLCheck>false</SDLCheck>
       <DisableSpecificWarnings>4244;4018;4146;4267;%(DisableSpecificWarnings)</DisableSpecificWarnings>
     </ClCompile>

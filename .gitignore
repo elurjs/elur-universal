@@ -41,3 +41,10 @@ graphify-out/
 
 # demo DevFest local (no versionar)
 examples/devfest/
+
+# Staging de paquetes de plataforma (generados desde targets/* + CI por sync-platform-packages.mjs)
+packages/android/template/
+packages/linux/host/
+packages/linux-x64/bin/
+packages/windows/host/
+packages/windows-x64/bin/

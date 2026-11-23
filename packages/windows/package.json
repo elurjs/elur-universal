@@ -1,0 +1,31 @@
+{
+  "name": "@elurjs/windows",
+  "version": "0.2.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Elur Universal — Windows native target (WinUI 3 + QuickJS-ng + Yoga).",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.mjs",
+    "host",
+    "README.md"
+  ],
+  "scripts": {
+    "prepack": "bun ../../cli/sync-platform-packages.mjs --only windows"
+  },
+  "dependencies": {
+    "@babel/core": "^8.0.5",
+    "@babel/parser": "8.0.5",
+    "@babel/preset-env": "^8.0.5"
+  },
+  "optionalDependencies": {
+    "@elurjs/windows-x64": "0.2.0"
+  },
+  "peerDependencies": {
+    "@elurjs/universal": "0.2.0"
+  }
+}

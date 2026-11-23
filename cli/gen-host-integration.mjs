@@ -20,6 +20,7 @@ import {
 import { resolve, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { copyFontLicenses } from "./font-license.mjs";
+import { findLinuxHostSource } from "./lib-platforms.mjs";
 import {
     applyAppConfigGradle,
     applyAppConfigManifestScheme,
@@ -142,31 +143,45 @@ const manifests = [];
 // ── Linux: bindings.linux → registrar.cpp + module_sources.cmake ───
 // (ADR-0103 port — el merge de permisos/manifests es solo Android).
 if (target === "linux") {
-    const genDir = join(root, "targets/linux/generated");
+    const frameworkRoot = resolve(__dirname, "..");
+    const isMonorepo = resolve(root) === frameworkRoot;
+    const hostSrc = findLinuxHostSource(root, frameworkRoot);
+    const genDir = isMonorepo || existsSync(join(root, "targets/linux/CMakeLists.txt"))
+        ? join(root, "targets/linux/generated")
+        : hostSrc
+            ? join(hostSrc, "generated")
+            : null;
     const bindings = [];
     for (const m of manifests) {
         const b = m.bindings?.linux;
         if (!b?.register || !m.platforms?.includes("linux")) continue;
+        const baseDir = genDir ? dirname(genDir) : root;
         const sources = (b.sources ?? []).map((s) =>
-            relative(root, join(m.__dir, s)).replaceAll("\\", "/"));
+            isMonorepo
+                ? relative(root, join(m.__dir, s)).replaceAll("\\", "/")
+                : relative(baseDir, join(m.__dir, s)).replaceAll("\\", "/"));
         for (const s of sources) {
-            if (!existsSync(join(root, s))) {
+            const probe = isMonorepo ? join(root, s) : resolve(baseDir, s);
+            if (!existsSync(probe)) {
                 console.warn(
                     `[host-integration] ${m.name}: fuente ${s} no existe — omitida`);
             }
         }
         bindings.push({
             register: b.register,
-            sources: sources.filter((s) => existsSync(join(root, s))),
+            sources: sources.filter((s) =>
+                existsSync(isMonorepo ? join(root, s) : resolve(baseDir, s))),
         });
     }
-    const art = generateLinuxModuleArtifacts(bindings);
-    mkdirSync(genDir, { recursive: true });
-    for (const [file, content] of [
-        ["elur_module_registrar.cpp", art.registrar],
-        ["module_sources.cmake", art.sources],
-    ]) {
-        emit(join(genDir, file), content);
+    if (genDir && (isMonorepo || bindings.length > 0)) {
+        const art = generateLinuxModuleArtifacts(bindings);
+        mkdirSync(genDir, { recursive: true });
+        for (const [file, content] of [
+            ["elur_module_registrar.cpp", art.registrar],
+            ["module_sources.cmake", art.sources],
+        ]) {
+            emit(join(genDir, file), content);
+        }
     }
     console.log(
         `[host-integration] linux: ${bindings.length} binding(s) ` +

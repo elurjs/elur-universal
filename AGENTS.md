@@ -34,13 +34,20 @@ ADR-0078).
 - **`cli/`** = toolchain (gen-*, elur build). `examples/` = apps compartidas —
   cada ejemplo lleva su `elur.app.json` (identidad T-2: name/applicationId/
   scheme/engine/version*/surface (ADR-0194: native|custom|auto)); un ejemplo nuevo sin él queda incompleto.
-- **`packages/<lib>/`** = librerías de dominio sobre el contrato de
-  módulos (ADR-0076/0077): `src/` DOM-free + `<plataforma>/` con el
-  binding host + `elur.plugin.json` en la raíz (generado del def,
-  verificado por `elur plugin sync`). `bindings.android.class` declara
-  la clase host — `elur build` genera `ElurModuleRegistrar.kt` y los
-  sourceSets (ADR-0103): importar el paquete en JS es toda la
-  instalación; el registro manual queda como escape.
+- **`packages/<lib>/`** = dos familias en el workspace Bun:
+  - Plataformas modulares en lockstep con `@elurjs/universal` (ADR-0223):
+    `packages/android` (`@elurjs/android`), `packages/linux` +
+    `packages/linux-x64` (`@elurjs/linux*`), `packages/windows` +
+    `packages/windows-x64` (`@elurjs/windows*`). `targets/*` sigue siendo
+    la fuente única en Git; `bun run sync:platforms` sincroniza versiones y
+    empaqueta `template/`/`host/`/`bin/`.
+  - Librerías de dominio sobre el contrato de módulos (ADR-0076/0077):
+    `src/` DOM-free + `<plataforma>/` con el binding host +
+    `elur.plugin.json` en la raíz (generado del def, verificado por
+    `elur plugin sync`). `bindings.android.class` declara la clase host —
+    `elur build` genera `ElurModuleRegistrar.kt` y los sourceSets
+    (ADR-0103): importar el paquete en JS es toda la instalación; el
+    registro manual queda como escape.
 - **`tests/`** = unit (vitest) + parity/stress (qjs) + e2e (playwright).
 
 ## Comandos
@@ -66,7 +73,9 @@ bun run build:android  # elur build --target android --apk → assets + APK
 bun cli/elur.mjs build --target android --aab --release --engine hermes [--splits] [--minify]
 bun cli/elur.mjs dev --target web|android      # watch → rebuild → push assets dev
 bun cli/elur.mjs doctor                        # entorno + alineación 16KB de .so
-bun cli/elur.mjs create <dir>                  # scaffold app consumidora
+bun cli/elur.mjs create <dir>                  # scaffold ligero (core + web, ADR-0223)
+bun cli/elur.mjs add <android|linux|windows>   # añade plataforma modular al consumidor
+bun run sync:platforms                         # sincroniza versiones lockstep + staging packages/*
 bun cli/elur.mjs engines                       # publica hermesvm AAR → dist/maven
 bun cli/elur.mjs plugin create <dir> --name @s/x --module x [--class FQN]
 bun cli/elur.mjs plugin add <spec>             # bun add + re-integración de host

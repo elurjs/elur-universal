@@ -54,7 +54,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: elur-windows-x64
-          path: targets/windows/x64/Release/
+          path: |
+            targets/windows/x64/Release/elur-windows.exe
+            targets/windows/x64/Release/Microsoft.WindowsAppRuntime.Bootstrap.dll
           compression-level: 9
 
   linux:
@@ -96,4 +98,41 @@ jobs:
         with:
           name: elur-linux-x64
           path: targets/linux/build/elur-linux
+          compression-level: 9
+
+  packages:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: elur-windows-x64
+          path: .artifacts/windows-x64
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: elur-linux-x64
+          path: .artifacts/linux-x64
+
+      - name: Stage modular platform packages (lockstep version)
+        run: |
+          chmod +x .artifacts/linux-x64/elur-linux
+          bun cli/sync-platform-packages.mjs \
+            --linux-bin .artifacts/linux-x64/elur-linux \
+            --windows-bin-dir .artifacts/windows-x64
+          mkdir -p dist/npm-packs
+          npm pack --pack-destination dist/npm-packs
+          for p in android linux linux-x64 windows windows-x64; do
+            (cd "packages/$p" && npm pack --pack-destination ../../dist/npm-packs)
+          done
+          ls -lh dist/npm-packs
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: elur-npm-packages
+          path: dist/npm-packs/*.tgz
           compression-level: 9

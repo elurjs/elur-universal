@@ -131,8 +131,9 @@ globalThis.createScope = function createScope(parent) {
 };
 `;
 
-const babel = await import("@babel/core");
-const presetMod = await import("@babel/preset-env");
+const { importToolchainModule } = await import("./lib-platforms.mjs");
+const babel = await importToolchainModule("@babel/core", process.cwd(), root);
+const presetMod = await importToolchainModule("@babel/preset-env", process.cwd(), root);
 const presetEnv = presetMod.default ?? presetMod;
 const transpiled = babel.transformSync(rawGlobalScript, {
     configFile: false,
