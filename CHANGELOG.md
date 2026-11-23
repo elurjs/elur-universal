@@ -8,6 +8,8 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 `@elurjs/linux-x64`, `@elurjs/windows`, `@elurjs/windows-x64`) are
 released in lockstep with `@elurjs/universal` (ADR-0223).
 
+<!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
+
 ## [0.2.2] — 2026-11-23
 
 ### Fixed
