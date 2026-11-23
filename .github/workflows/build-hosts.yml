@@ -89,7 +89,7 @@ jobs:
           bun cli/gen-signals.mjs
           bun cli/gen-bundle.mjs examples/mareas/entry.ts generated/elurApp.js --platform linux
           xvfb-run -a targets/linux/build/elur-linux \
-            --dir generated --app elurApp.js --shot
+            --dir generated --app elurApp.js --shot generated/elur-linux-smoke.png
           ldd targets/linux/build/elur-linux | head -40
 
       - uses: actions/upload-artifact@v4
