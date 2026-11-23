@@ -38,3 +38,6 @@ vendor/skia/
 
 # Graphify — grafo local de conocimiento (no versionar por defecto)
 graphify-out/
+
+# demo DevFest local (no versionar)
+examples/devfest/
