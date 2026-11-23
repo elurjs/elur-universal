@@ -20,7 +20,7 @@ sin cruzar el bridge.
 Cinco claves nuevas en `StyleKey` y `STRICT_FLEXBOX_KEYS`:
 
 | Clave | Unidad | Web (CSS) | Android (View) |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `translateX`, `translateY` | unidad lógica | `transform: translateX/Y(px)` | `translationX/Y` × density |
 | `scaleX`, `scaleY` | factor | `transform: scale(x, y)` | `scaleX/Y` |
 | `rotate` | grados | `transform: rotate(deg)` | `rotation` |

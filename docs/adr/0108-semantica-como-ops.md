@@ -29,7 +29,7 @@ de props en el punto de emisión — `update-props` ya no las lleva
 materialización por plataforma:
 
 | Clave | Web | Android |
-|---|---|---|
+| --- | --- | --- |
 | `label` | img→`alt`, resto→`aria-label` | `View.contentDescription` |
 | `accessible` | `false`→`aria-hidden` | `IMPORTANT_FOR_ACCESSIBILITY_NO` |
 | `role` | attr `role` | `AccessibilityNodeInfoCompat.roleDescription` |

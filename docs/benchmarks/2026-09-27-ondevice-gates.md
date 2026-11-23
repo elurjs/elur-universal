@@ -26,7 +26,7 @@ aplicado → `dumpsys gfxinfo framestats` (nanos, mismo reloj uptime) →
 primer `FrameCompleted` posterior al apply. 8 taps válidos sobre `rowToggle`:
 
 | tap | touch→click | touch→apply | touch→present |
-|-----|-------------|-------------|---------------|
+| --- | --- | --- | --- |
 | 1 | 19 ms | 36 ms | 47.5 ms |
 | 2 | 18 ms | 51 ms | 62.7 ms |
 | 3 | 14 ms | 46 ms | 58.4 ms |
@@ -48,7 +48,7 @@ del hardware) — gfxinfo lo reporta en dominio distinto en este MIUI.
 6 flings (swipe 540,1900→540,700 @250 ms) por estado, `gfxinfo reset` antes:
 
 | Estado | frames | jank | p50 | p95 | p99 | MissedVsync |
-|--------|--------|------|-----|-----|-----|-------------|
+| --- | --- | --- | --- | --- | --- | --- |
 | mutaciones live ON  | 510 | **0.00%** | 8 ms | 13 ms | 18 ms | 0 |
 | mutaciones live OFF | 504 | **0.00%** | 8 ms | 10 ms | 12 ms | 0 |
 
@@ -123,7 +123,7 @@ TalkBack restaurado a OFF tras la sesión.
 ## Estado de gates tras esta sesión
 
 | Gate | Estado |
-|------|--------|
+| --- | --- |
 | Tap físico trazado E2E | ✅ (re-verificado hoy) |
 | Carril nativo vs JS | ✅ (ayer) |
 | Input→visible correlacionado | ✅ p50≈58ms / p95≈65ms |

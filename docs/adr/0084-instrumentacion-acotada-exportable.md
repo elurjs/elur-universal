@@ -83,7 +83,7 @@ frame.
 ### Atribución de tiempo resultante
 
 | Tramo | Campo | Lado |
-|---|---|---|
+| --- | --- | --- |
 | emit→flush (cola JS, coalesce, defer por ack) | `queueWaitMs` | JS |
 | cbs de frame + encode + envío | `jsActiveMs`, `encodeMs` | JS |
 | post→apply start (cola main) | `queueWaitMs` (CommitRec) | host |

@@ -17,7 +17,7 @@ gate en `tests/unit/test-semantics.test.ts`): un corpus determinista de
 45 probes ejecutado en 4 lanes con el par Hermes declarado (ADR-0072):
 
 | Lane | Artefacto | Rol |
-|---|---|---|
+| --- | --- | --- |
 | qjs-source | source JS | referencia de semántica nativa |
 | hermes-source | HBC del source | divergencias nativas del runtime |
 | qjs-es5 | ES5 bajado | artefacto de producción |

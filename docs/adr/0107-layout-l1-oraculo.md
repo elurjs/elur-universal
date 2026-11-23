@@ -28,7 +28,7 @@ Vocabulario certificado del corpus `tests/layout/corpus/`:
 ### Divergencia L1 vs CSS (normativa, medida)
 
 | Regla CSS | L1 (Yoga sin useWebDefaults) |
-|---|---|
+| --- | --- |
 | `flex-shrink: 1` default | `flexShrink: 0` — sin shrink implícito, el overflow desborda. El corpus lo certifica (`no-shrink-by-default-overflow`). |
 | `margin %` contra border-box del padre | contra **content-box** (200-20padding=180 → 18) — igual que CSS real, pero documentado porque es la trampa clásica. |
 

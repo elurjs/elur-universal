@@ -36,7 +36,7 @@ Reporte en `docs/benchmarks/tck-platform-linux-<fecha>/`.
 ## Gaps de plataforma descubiertos (documentados, no fail)
 
 | Gap | Evidencia | Estado |
-|---|---|---|
+| --- | --- | --- |
 | `label` en `text` no sobreescribe el accessible-name | AT name = texto visible ("TCK plataforma"), no `tck:title`. GtkLabel es su propia fuente de nombre en GTK4. Funciona en image/text-input. | Gap declarado — el check localiza `text` por contenido |
 | `dir` prop sin soporte | Host log: `prop sin soporte aún: dir@row` | Gap declarado — TCK-RTL = INFO |
 | `as` prop sin soporte | `prop-pendiente sin soporte aún: as@text` — sin rol heading | Gap declarado |

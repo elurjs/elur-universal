@@ -47,7 +47,7 @@ Medida entre `touch down` (MotionEvent) y el log del hop destino —
 **cota superior** (incluye emisión de logcat, ~ms de grano):
 
 | Carril | n | touch→handler p50 | touch→commit/adapter p50 | max |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | nativo | 4 | 23 ms | 43 ms (adapter) | 46 ms |
 | JS | 6 | 17 ms | 46 ms (commit) | 85 ms |
 
@@ -62,7 +62,7 @@ intent), 8 swipes idénticos (540,1800→540,700, 250 ms) + feed con ticker
 LIVE activo. `benchmark=true` (sin `[binary-perf]` ni traza).
 
 | Métrica (gfxinfo) | nativo r1/r2/r3 | JS r1/r2/r3 |
-|---|---|---|
+| --- | --- | --- |
 | Frames renderizados | 1583 / 1583 / 1577 | 1543 / 1567 / 1551 |
 | Janky frames | 2 (0.13%) ×3 | 5 (0.32%) ×3 |
 | p50 | 9 / 9 / 9 ms | 9 / 9 / 8 ms |

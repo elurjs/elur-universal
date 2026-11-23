@@ -50,7 +50,7 @@ tag-sentinela `"elur-program"` para declararse.
 ### 3. Payload tipado por vocabulario — `EventDataMap`
 
 | evento   | data                                        |
-|----------|---------------------------------------------|
+| --- | --- |
 | press    | `{}`                                        |
 | input    | `{text, progress?, composing}` — progress solo en sliders |
 | change   | `{checked}`                                 |

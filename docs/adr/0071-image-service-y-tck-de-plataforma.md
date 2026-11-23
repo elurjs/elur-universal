@@ -72,7 +72,7 @@ harness que los verifica con **evidencia real** (uiautomator dump +
 screencap con pixel-checks vía PIL + logcat + dumpsys), no "no crashea":
 
 | Carril | Verificación |
-|---|---|
+| --- | --- |
 | boot | `engine ready` + `caps=…,nativeList` en logcat |
 | img remote | pixel verde (server del harness en 10.0.2.2:8377) |
 | img slow | headers+body streameado 8s: placeholder→bitmap (waiters) |

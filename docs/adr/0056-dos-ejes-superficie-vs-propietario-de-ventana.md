@@ -35,7 +35,7 @@ una lista ya no elige widget ni ventana.
 **`list.materialization` es el eje de propietario de la ventana:**
 
 | Valor | Quién posee ventana/reciclaje/bind | Requisitos |
-|---|---|---|
+| --- | --- | --- |
 | `"host"` | Widget de colección del host. El reconciler emite ops a nivel item (`set-list-template`, `set-list-items`, `list-splice`, `list-move`, `list-update`); cero ops de vista por fila durante scroll | cap `native-list` + filas **template** + superficie de views |
 | `"js"` | Ventana virtual + pool estructural en el reconciler (ADR-0031/0033/0053): las filas son ops de vista normales | ninguno — es el único camino en hosts sin cap (web) |
 | `"auto"` (default) | `host` si se reúnen los requisitos; si no, `js` silencioso | — |
@@ -43,7 +43,7 @@ una lista ya no elige widget ni ventana.
 **Matriz completa:**
 
 | renderPolicy | materialization | Resultado |
-|---|---|---|
+| --- | --- | --- |
 | `native`/`auto` | `host` | RecyclerView/UICollectionView (cap `native-list`) |
 | `native`/`auto` | `js` | vistas nativas materializadas por la ventana JS |
 | `custom` | `host` | lista Skia — filas = replay `CanvasCmd[]` sobre la superficie Skia; la cap `canvas-list` no existe aún → fallback `js` con motivo |

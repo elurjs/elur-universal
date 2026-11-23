@@ -40,7 +40,7 @@ Simétrico al flujo `.hbc`, con la diferencia de API que QuickJS impone
 Init (logcat `[perf]`, mismo bundle `elurApp` de Mareas):
 
 | Camino | signals | app | total |
-|---|---:|---:|---:|
+| --- | --- | --- | --- |
 | quickjs source (.js) | 2.36 ms | 70.10 ms | 72.5 ms |
 | **quickjs .qjsc** | 0.52 ms | 43.00 ms | **43.5 ms (−40 %)** |
 | hermes .hbc | 0.11 ms | 6.86 ms | 7.0 ms |
@@ -51,7 +51,7 @@ del bundle — el resto es costo inherent de correr el IIFE.
 Tamaño de assets (mismo input `.es5.js`):
 
 | Asset | source | qjsc | hbc | qjsc vs hbc |
-|---|---:|---:|---:|---:|
+| --- | --- | --- | --- | --- |
 | elurApp | 225,650 | 168,144 | 229,890 | **−26.9 %** |
 | elurSignals | 5,947 | 8,991 | 15,966 | −43.7 % |
 | elurMareas (gen dir) | 420,898 | 248,065 | 332,582 | −25.4 % |

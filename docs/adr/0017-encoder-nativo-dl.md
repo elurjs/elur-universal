@@ -43,7 +43,7 @@ unicode + transitions + f32 — **byte-exact en ambos engines**
 Perf, 500 encodes × 21 ops:
 
 | engine | js | nativo | speedup |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | QuickJS-ng | 829 ms | 93 ms | **8,9×** |
 | Hermes V1  | 89 ms  | 38 ms | **2,3×** |
 

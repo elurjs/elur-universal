@@ -11,7 +11,7 @@
 ## 1. Bugs de host encontrados y corregidos con esta evidencia
 
 | Bug | Síntoma | Fix |
-|---|---|---|
+| --- | --- | --- |
 | `swapSwitchVariantIfNeeded`/`swapScrollOrientationIfNeeded` copiaban `layoutParams` nulo | NPE fatal al montar (`update-props` antes que `insert-child`) | copiar params solo si no nulos — `ElurRenderer.kt` |
 | `yogaRowLayout` forzaba el ancho raíz al spec de Android | filas `WRAP_CONTENT` horizontal medían 0 (UNSPECIFIED→0) o pantalla completa (AT_MOST) | `ElurRowYoga.layout` recibe `forceWidth` solo con `EXACTLY`; `elurYoga.cpp` deja el ancho al template y clampea al bound |
 | Hojas `switch` medidas por `tryMeasureTextOffUi` | `CompoundButton` es `TextView` con texto vacío → 0×0, invisibles | excluir `CompoundButton` del path off-UI |
@@ -21,7 +21,7 @@
 ## 2. Resultados verificados
 
 | Feature | Evidencia |
-|---|---|
+| --- | --- |
 | `NodeRef.measureInWindow` | `rect: x=14 y=97 w=363 h=17` (tap en "Medir") |
 | Payload scroll completo | `campos: y,x=true vh=true vw=true ch=true cw=true` |
 | Lista horizontal + paging | swipe → snap a "Página 2" … "Página 6" (`PagerSnapHelper`) |
@@ -38,7 +38,7 @@
 `elur-linux` (host GTK4 real, `examples/natprobe` → `elurApp.js`):
 
 | Feature | Evidencia |
-|---|---|
+| --- | --- |
 | Montaje + widgets | ventana GTK viva, `switch → true` por toggle real |
 | Lista horizontal | filas en x=8,324,640… dentro de GtkScrolledWindow propio |
 | `scrollLeft` lista | `listX` en vivo 0→1526→0 con gesto real (`cw=1888 vw=392`) |

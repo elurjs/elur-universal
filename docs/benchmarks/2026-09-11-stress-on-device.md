@@ -23,7 +23,7 @@ Lado UI: `dumpsys gfxinfo` (frame stats) + `dumpsys meminfo`.
 ## Resultados (run limpio, benchmark=on) — baseline
 
 | Escenario | Cifra | Lectura |
-|---|---|---|
+| --- | --- | --- |
 | `mount-500` | build+reconcile **674ms**, flush 124ms, **8010 ops** | ~2000 nodos → 0.33ms/nodo en QuickJS |
 | `burst-mount-300` | 32ms, 1203 ops | montaje medio |
 | `burst-300` ×5 | writes+reconcile **7–11ms**, flush 1ms | 300 update-text/frame son baratos |
@@ -45,7 +45,7 @@ un hijo sin cambio propio no re-emite — la View viaja con su padre).
 Fix interno del encoder — el wire/ABI no cambian.
 
 | Escenario | Baseline | Post-fix | Δ |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `mount-500` wall | 799ms | 562ms | **−30%** |
 | `burst-300` ×5 wall | 389ms | 100ms | **−74%** |
 | `churn-300` ×20 wall | 2454ms | 1683ms | **−31%** |

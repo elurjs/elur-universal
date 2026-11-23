@@ -26,7 +26,7 @@ comportamental, no solo geométrica).
 Tabla normativa única (misma constante en los cuatro evaluadores):
 
 | Nombre | cubic-bezier |
-|---|---|
+| --- | --- |
 | `linear` | (0, 0, 1, 1) |
 | `ease` | (0.25, 0.1, 0.25, 1) |
 | `ease-in` | (0.42, 0, 1, 1) |

@@ -19,7 +19,7 @@ construcciones y el error era latente.
 punto de resolución para parity y bench:
 
 | Par | Compilador | Runtime | Uso |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `clone` | `../hermes/build/bin/hermesc` | `../hermes/build/bin/hermes` | lane de escritorio — mismo build, consistente |
 | `env` | `HERMESC_BIN` | `HERMES_BIN` | override explícito del usuario (ambos requeridos) |
 | `npm+device` | `node_modules/hermes-compiler` | `hermes-android` | **producción** — certificado on-device por el TCK |

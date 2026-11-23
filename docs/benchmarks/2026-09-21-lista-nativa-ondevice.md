@@ -76,7 +76,7 @@ agregado de heurística — la evidencia de presentación por frame está en
 ## Coste JS por op — `bun cli/run-bench.mjs` (commit `bc80afd`, linux/x64, 3 réplicas alternadas, correctness OK)
 
 | benchmark | quickjs | hermes |
-|---|---|---|
+| --- | --- | --- |
 | diff-refresh-n400 | 26.0 µs/op · 26.0 µs/item | 14.5 µs/op · 14.5 µs/item |
 | diff-reverse-n1600 (1599 ops/update) | 169.9 µs/op · 169.8 µs/item | 17.8 µs/op · 17.8 µs/item |
 | diff-reverse-n200 (199 ops/update) | 44.7 µs/op · 44.5 µs/item | 11.6 µs/op · 11.5 µs/item |
@@ -106,7 +106,7 @@ verificado por sesión en cada réplica (`caps=` + `[natlist] attach` +
 toggles log). Raw en `docs/benchmarks/raw/2026-09-24-ab-nativeList/`.
 
 | carril | réplica | frames | janky | p50 | p90 | p99 | deadline missed | native heap |
-|---|---|---|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | native | r1 | 761 | 1.05% | 17ms | 22ms | 27ms | 8 | 25.4MB |
 | native | r2 | 801 | 1.00% | 16ms | 23ms | 31ms | 8 | 24.7MB |
 | native | r3 | 804 | 0.87% | 21ms | 23ms | 31ms | 7 | 25.1MB |

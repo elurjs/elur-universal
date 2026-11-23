@@ -54,7 +54,7 @@ variante percent en la API C de Yoga — string no porcentual se ignora.
 ## Matriz de capacidades (R4.6) — estado publicado
 
 | Superficie | Web (DOM) | Android (Views+Yoga) | Nota |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Flexbox completo | exacto | exacto | Yoga = mismo motor |
 | Dimensiones `number` | exacto (px) | exacto (dp→px·density) | unidad lógica |
 | Dimensiones `"%"`/`auto` | exacto | **exacto tras este ADR** | antes: 0 |

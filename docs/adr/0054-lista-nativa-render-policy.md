@@ -16,7 +16,7 @@ UI.
 Toda plataforma nativa tiene el widget equivalente:
 
 | Plataforma | Widget |
-|---|---|
+| --- | --- |
 | Android | RecyclerView (+ prefetch GapWorker) |
 | iOS | UICollectionView / UITableView |
 | macOS | NSCollectionView / NSTableView |
@@ -34,7 +34,7 @@ código de aplicación no cambia; `renderPolicy` decide quién ejecuta la
 virtualización:
 
 | `renderPolicy` | Materialización | Bind por fila |
-|---|---|---|
+| --- | --- | --- |
 | `"auto"` (default) | nativa si el host declara cap `native-list` Y las filas son template; si no, JS | según materialización |
 | `"native"` | widget de lista nativo del host (RecyclerView en Android) | el host escribe los `fields` en views reciclados — cero JS por fila |
 | `"custom"` | superficie Skia: filas = replay de `CanvasCmd[]` (modelo Flutter) | repintar comandos con valores — cero views por fila |
