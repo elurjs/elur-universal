@@ -5,7 +5,7 @@
 // TweetNaCl (native/ed25519, dominio público) con randombytes sobre
 // BCryptGenRandom.
 //
-// Comando "verify": input { payload, signature(b64url), pubkey(b64url) }
+// Comando "verify": input { payload, sig(b64url), key(b64url) }
 // → output { ok }.
 
 #include "elur_modules.h"
@@ -89,10 +89,14 @@ public:
     std::string payload;
     if (auto *p = args.get("payload"))
       payload = p->asStr();
+    // Contrato (src/sdui/cryptoModule.ts): { payload, sig, key };
+    // `signature`/`pubkey` quedan como alias heredados.
+    auto *sigArg = args.get("sig") ? args.get("sig") : args.get("signature");
+    auto *keyArg = args.get("key") ? args.get("key") : args.get("pubkey");
     std::vector<unsigned char> sig, pub;
-    bool ok = args.get("signature") && args.get("pubkey") &&
-              b64urlDecode(args.get("signature")->asStr(), sig) &&
-              b64urlDecode(args.get("pubkey")->asStr(), pub) &&
+    bool ok = sigArg && keyArg &&
+              b64urlDecode(sigArg->asStr(), sig) &&
+              b64urlDecode(keyArg->asStr(), pub) &&
               verifyEd25519(payload, sig, pub);
     reply(true, std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
   }

@@ -67,6 +67,10 @@ wu::Color parseColor(const std::string &s, bool &ok) {
     return -1;
   };
   auto dup = [](int h) { return h * 16 + h; };
+  if (s == "transparent") {
+    ok = true;
+    return wu::Color{0, 0, 0, 0};
+  }
   if (s.size() == 4 && s[0] == '#') {
     // #rgb shorthand — Color.parseColor (android) y gdk_rgba_parse
     // (GTK) lo aceptan; el wire lo emite verbatim.
@@ -107,6 +111,15 @@ wu::Color parseColor(const std::string &s, bool &ok) {
     c.B = (uint8_t)v[3];
     ok = true;
     return c;
+  }
+  if (s.rfind("rgba(", 0) == 0 && s.size() > 6) {
+    int r = 0, g = 0, b = 0;
+    double a = 1.0;
+    if (sscanf_s(s.c_str() + 5, "%d,%d,%d,%lf", &r, &g, &b, &a) == 4) {
+      ok = true;
+      int alpha = std::clamp((int)std::lround(a * 255.0), 0, 255);
+      return wu::Color{(uint8_t)alpha, (uint8_t)r, (uint8_t)g, (uint8_t)b};
+    }
   }
   if (s.rfind("rgb(", 0) == 0 && s.size() > 5) {
     int r = 0, g = 0, b = 0;
@@ -452,6 +465,14 @@ void WinApplicator::createNode(int id, const std::string &type) {
   auto withHost = [&](mux::UIElement content) {
     auto hostImpl = winrt::make_self<ElurHost>();
     n.host = *hostImpl;
+    // ContentControl alinea Left/Top por defecto: sin Stretch el control
+    // interior (Button/TextBox/Slider) queda en su DesiredSize mínimo
+    // en (0,0) en vez de cubrir el rect w×h calculado por Yoga.
+    n.host.Padding(Thickness{0, 0, 0, 0});
+    n.host.MinWidth(0);
+    n.host.MinHeight(0);
+    n.host.HorizontalContentAlignment(mux::HorizontalAlignment::Stretch);
+    n.host.VerticalContentAlignment(mux::VerticalAlignment::Stretch);
     if (content)
       n.host.Content(content);
     n.el = n.host;
@@ -473,6 +494,24 @@ void WinApplicator::createNode(int id, const std::string &type) {
     withBorder(n.textBlock);
   } else if (type == "button") {
     n.button = muxc::Button();
+    // ADR-0125: neutraliza el cromo WinUI (borde 1px, CornerRadius 4,
+    // fondo gris, padding 11,5,11,6 y visuales hover/press opacos) —
+    // la apariencia sale íntegra del estilo Elur, igual que Android/GTK.
+    auto clear = muxm::SolidColorBrush(wu::Color{0, 0, 0, 0});
+    n.button.MinWidth(0);
+    n.button.MinHeight(0);
+    n.button.Padding(Thickness{0, 0, 0, 0});
+    n.button.BorderThickness(Thickness{0, 0, 0, 0});
+    n.button.CornerRadius(mux::CornerRadius{0, 0, 0, 0});
+    n.button.Background(clear);
+    n.button.BorderBrush(clear);
+    auto res = n.button.Resources();
+    res.Insert(winrt::box_value(L"ButtonBackgroundPointerOver"), clear);
+    res.Insert(winrt::box_value(L"ButtonBackgroundPressed"), clear);
+    res.Insert(winrt::box_value(L"ButtonBackgroundDisabled"), clear);
+    res.Insert(winrt::box_value(L"ButtonBorderBrushPointerOver"), clear);
+    res.Insert(winrt::box_value(L"ButtonBorderBrushPressed"), clear);
+    res.Insert(winrt::box_value(L"ButtonBorderBrushDisabled"), clear);
     withHost(n.button);
   } else if (type == "text-input") {
     n.input = muxc::TextBox();
@@ -1283,11 +1322,16 @@ void WinApplicator::updateStyle(WinNode &n, JSContext *ctx,
     std::string key = jsStr(ctx, keyv);
     JS_FreeValue(ctx, keyv);
     JSValue val = JS_GetProperty(ctx, style, atom);
-    if (JS_IsNumber(val)) {
+    if (JS_IsNull(val) || JS_IsUndefined(val)) {
+      yoga::nodeSetStyle(n.id, key, false, 0, "");
+      n.visual.erase(key);
+    } else if (JS_IsNumber(val)) {
       double num = 0;
       JS_ToFloat64(ctx, &num, val);
       yoga::nodeSetStyle(n.id, key, true, num, "");
-      n.visual.erase(key);
+      char buf[40];
+      snprintf(buf, sizeof(buf), "%.6g", num);
+      n.visual[key] = buf;
     } else {
       std::string s = jsStr(ctx, val);
       yoga::nodeSetStyle(n.id, key, false, 0, s);
@@ -1310,13 +1354,24 @@ void WinApplicator::applyVisual(WinNode &n) {
     if (auto b = brushOf(*bg)) {
       if (n.border)
         n.border.Background(b);
-      else if (n.button)
+      else if (n.button) {
         n.button.Background(b);
-      else if (n.input)
+        auto res = n.button.Resources();
+        res.Insert(winrt::box_value(L"ButtonBackgroundPointerOver"), b);
+        res.Insert(winrt::box_value(L"ButtonBackgroundPressed"), b);
+        res.Insert(winrt::box_value(L"ButtonBackgroundDisabled"), b);
+      } else if (n.input)
         n.input.Background(b);
       else if (n.sw)
         n.sw.Background(b);
     }
+  } else if (n.button) {
+    auto clear = muxm::SolidColorBrush(wu::Color{0, 0, 0, 0});
+    n.button.Background(clear);
+    auto res = n.button.Resources();
+    res.Insert(winrt::box_value(L"ButtonBackgroundPointerOver"), clear);
+    res.Insert(winrt::box_value(L"ButtonBackgroundPressed"), clear);
+    res.Insert(winrt::box_value(L"ButtonBackgroundDisabled"), clear);
   }
   if (const std::string *fg = find("color")) {
     if (auto b = brushOf(*fg)) {
@@ -1381,6 +1436,33 @@ void WinApplicator::applyVisual(WinNode &n) {
     // Padding visual: Yoga lo lleva en el árbol para contenedores;
     // en hojas con measureFunc lo suma la medida (padVals), como en
     // GTK — aquí no lo duplicamos.
+  } else if (n.button) {
+    double r = 0;
+    if (const std::string *br = find("borderRadius"))
+      r = pxOf(*br);
+    n.button.CornerRadius(mux::CornerRadius{r, r, r, r});
+    const std::string *bc = find("borderColor");
+    const std::string *bw = find("borderWidth");
+    if (bc || bw) {
+      double t = bw ? pxOf(*bw, 0) : 1;
+      n.button.BorderThickness(Thickness{t, t, t, t});
+      auto bb = bc ? brushOf(*bc) : nullptr;
+      if (!bb)
+        bb = muxm::SolidColorBrush(wu::Color{0, 0, 0, 0});
+      n.button.BorderBrush(bb);
+      auto res = n.button.Resources();
+      res.Insert(winrt::box_value(L"ButtonBorderBrushPointerOver"), bb);
+      res.Insert(winrt::box_value(L"ButtonBorderBrushPressed"), bb);
+      res.Insert(winrt::box_value(L"ButtonBorderBrushDisabled"), bb);
+    } else {
+      auto clear = muxm::SolidColorBrush(wu::Color{0, 0, 0, 0});
+      n.button.BorderThickness(Thickness{0, 0, 0, 0});
+      n.button.BorderBrush(clear);
+      auto res = n.button.Resources();
+      res.Insert(winrt::box_value(L"ButtonBorderBrushPointerOver"), clear);
+      res.Insert(winrt::box_value(L"ButtonBorderBrushPressed"), clear);
+      res.Insert(winrt::box_value(L"ButtonBorderBrushDisabled"), clear);
+    }
   }
   if (const std::string *op = find("opacity")) {
     if (n.el)
@@ -1425,9 +1507,15 @@ void WinApplicator::measureLeaf(int id, float w, int wMode, float h,
   mux::UIElement probe{nullptr};
   if (n.textBlock)
     probe = n.textBlock;
-  else if (n.button)
-    probe = n.button;
-  else if (n.swEl)
+  else if (n.button) {
+    if (n.absorbedTextId != 0) {
+      auto ti = nodes_.find(n.absorbedTextId);
+      if (ti != nodes_.end() && ti->second.textBlock)
+        probe = ti->second.textBlock;
+    }
+    if (!probe)
+      probe = n.button;
+  } else if (n.swEl)
     probe = n.swEl;
   else if (n.slider)
     probe = n.slider;
@@ -1451,7 +1539,7 @@ void WinApplicator::measureLeaf(int id, float w, int wMode, float h,
       d = Size{20, 20};
     else if (n.input)
       d = Size{120, 32};
-    else if (n.button)
+    else if (n.button && (!n.textValue.empty() || n.absorbedTextId != 0))
       d = Size{88, 32};
     else if (n.slider)
       d = Size{120, 32};
@@ -2398,9 +2486,21 @@ void WinApplicator::relayout() {
       nd.inner.Width(w);
       nd.inner.Height(h);
     }
-    if (nd.border && w > 0 && h > 0) {
+    if (nd.border && w >= 0 && h >= 0) {
       nd.border.Width(w);
       nd.border.Height(h);
+    }
+    if (nd.button && w >= 0 && h >= 0) {
+      nd.button.Width(w);
+      nd.button.Height(h);
+    }
+    if (nd.input && w >= 0 && h >= 0) {
+      nd.input.Width(w);
+      nd.input.Height(h);
+    }
+    if (nd.slider && w >= 0 && h >= 0) {
+      nd.slider.Width(w);
+      nd.slider.Height(h);
     }
     // El inner canvas del scroll necesita su propio tamaño de
     // contenido: ScrollViewer desplaza, el canvas recibe los rects
@@ -2535,11 +2635,33 @@ void WinApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
       if (ci != nodes_.end() && ci->second.el) {
         muxc::Canvas target = surfaceOf(parentId);
         detachVisual(ci->second.el);
-        // Button absorbe hijos text como label (paridad GTK).
-        if (pi != nodes_.end() && pi->second.button &&
-            ci->second.textBlock) {
-          pi->second.button.Content(ci->second.el);
-          yoga::absorbIntoButton(childId, parentId);
+        // Button absorbe hijos text como label (paridad GTK); si recibe
+        // hijos compuestos (p.ej. A2UI Button→Column), materializa un
+        // Canvas interno como Content para posicionarlos con Yoga.
+        if (pi != nodes_.end() && pi->second.button) {
+          if (ci->second.textBlock && !pi->second.inner) {
+            pi->second.button.HorizontalContentAlignment(
+                mux::HorizontalAlignment::Center);
+            pi->second.button.VerticalContentAlignment(
+                mux::VerticalAlignment::Center);
+            pi->second.button.Content(ci->second.el);
+            pi->second.absorbedTextId = childId;
+            yoga::absorbIntoButton(childId, parentId);
+          } else {
+            if (!pi->second.inner) {
+              pi->second.inner = muxc::Canvas();
+              pi->second.button.HorizontalContentAlignment(
+                  mux::HorizontalAlignment::Stretch);
+              pi->second.button.VerticalContentAlignment(
+                  mux::VerticalAlignment::Stretch);
+              pi->second.button.Content(pi->second.inner);
+            }
+            auto count = pi->second.inner.Children().Size();
+            uint32_t idx =
+                index < 0 ? count
+                          : std::min<uint32_t>((uint32_t)index, count);
+            pi->second.inner.Children().InsertAt(idx, ci->second.el);
+          }
         } else if (target) {
           auto count = target.Children().Size();
           uint32_t idx =
@@ -2561,6 +2683,8 @@ void WinApplicator::applyFrame(JSContext *ctx, JSValueConst v) {
         // re-inserta como overlay parallax (ADR-0013). WinRT retiene
         // la referencia — su delete-node puede llegar antes de la op.
         auto pi = nodes_.find(parentId);
+        if (pi != nodes_.end() && pi->second.absorbedTextId == childId)
+          pi->second.absorbedTextId = 0;
         if (pi != nodes_.end() && pi->second.type == "shell") {
           clearDetached();
           detachedEl_ = ci->second.el;

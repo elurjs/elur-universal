@@ -209,9 +209,10 @@ void nodeInsert(int parentId, int childId, int index) {
   if (p == g_nodes.end() || c == g_nodes.end())
     return;
   YGNodeRef parent = p->second.node;
-  // button absorbe todo hijo como label: no entra al árbol; el padre
-  // pasa a medirse como hoja (paridad con yogaInsertChild Android).
-  if (p->second.type == "button") {
+  // button absorbe hijos text como label: no entran al árbol y el padre
+  // se mide como hoja (paridad Android/GTK). Hijos compuestos (column/
+  // row, p.ej. A2UI Button) sí entran al árbol Yoga bajo el button.
+  if (p->second.type == "button" && c->second.type == "text") {
     YGNodeSetMeasureFunc(p->second.node, measureLeaf);
     g_absorbedByButton[childId] = parentId;
     clearPadding(p->second.node);

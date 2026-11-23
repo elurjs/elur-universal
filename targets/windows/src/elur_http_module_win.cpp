@@ -190,9 +190,11 @@ std::pair<bool, std::string> runRequest(const Request &r) {
       WinHttpCloseHandle(ses);
       return fail("net_error", "WinHttpOpenRequest failed");
     }
+    // lpBuffer debe apuntar a un DWORD con el flag (no el flag como
+    // puntero): pasar (LPVOID)WINHTTP_DISABLE_REDIRECTS hacía leer 0x2.
+    DWORD disableFeature = WINHTTP_DISABLE_REDIRECTS;
     WinHttpSetOption(req, WINHTTP_OPTION_DISABLE_FEATURE,
-                     (LPVOID)WINHTTP_DISABLE_REDIRECTS,
-                     sizeof(WINHTTP_DISABLE_REDIRECTS));
+                     &disableFeature, sizeof(disableFeature));
 
     std::wstring extra;
     for (auto &kv : r.headers)

@@ -76,6 +76,7 @@ struct WinNode {
   std::unordered_map<std::string, EventBind> events;
   std::unordered_map<std::string, std::string> visual;
   std::string textValue;
+  int absorbedTextId = 0;
   bool suppressSignal = false;
   bool alignSet = false;
   float fontSizePx = 0;
