@@ -28,6 +28,8 @@ jobs:
           cmake -B ../quickjs-ng/build -S ../quickjs-ng -DQJS_ENABLE_LIBC=ON
           cmake --build ../quickjs-ng/build --config Release
 
+      - uses: microsoft/setup-msbuild@v2
+
       - name: MSBuild elur-windows (Release x64)
         run: >
           msbuild targets/windows/elur-windows.vcxproj /restore
