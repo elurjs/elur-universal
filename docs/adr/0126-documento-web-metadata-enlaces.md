@@ -7,7 +7,7 @@ de props portables (aditivo); el resto es API del handler SSR y del backend web.
 
 Construyendo `examples/mareas` con SSR (propuesta `dx-y-paridad.md`):
 
-1. Toda página universal (`ui```) se servía con `<title>Elur Universal</title>`:
+1. Toda página universal (`ui`) se servía con `<title>Elur Universal</title>`:
    no había forma de declarar título, descripción, canonical u Open Graph — las
    páginas `html``` de kit sí podían (`generateMetadata`).
 2. El handler no permitía añadir nada al `<head>` (hoja de estilos global,

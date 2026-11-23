@@ -12,7 +12,7 @@ fijo por llamada, pero Mareas mantenía la regla de horario de verano de
 la UE **a mano** (`lastSundayUtc` en `i18n.ts` + `ports.ts`), duplicada
 entre SSR y cliente. Además `i18n.locale` era un getter síncrono no
 reactivo — cambiar de idioma no re-renderizaba los `${() => i18n.t()}`
-de `ui``` — y el arranque normal era asíncrono, rompiendo la
+de `ui` — y el arranque normal era asíncrono, rompiendo la
 hidratación determinista.
 
 ## Decisión
@@ -32,7 +32,7 @@ hidratación determinista.
   dejando al host la del dispositivo por defecto.
 - **Locale reactivo**: `createI18n`/`createI18nSync` mantienen locale,
   `tzOffsetMinutes` y hostInfo en signals internos; `t()`, `date()`,
-  `number()` y `plural()` los leen — `${() => i18n.t(k)}` en `ui``` se
+  `number()` y `plural()` los leen — `${() => i18n.t(k)}` en `ui` se
   suscribe y re-renderiza solo al `setLocale`/`setHostInfo`.
 - **`createI18nSync(opts)`**: constructor síncrono con `messages`
   inline (sin fetch) — el path determinista para SSR/hidratación.

@@ -1,4 +1,4 @@
-# ADR-0019 — SSR universal: `ui`` → HTML semántico + hidratación por adopción
+# ADR-0019 — SSR universal: `ui` → HTML semántico + hidratación por adopción
 
 **Estado**: Resuelto (Phase 1 · §1.5) — contrato nuevo, sin cambio de ABI del
 Display List (los data-elur-id usan los ids numéricos que el stream ya tiene).
@@ -8,7 +8,7 @@ Display List (los data-elur-id usan los ids numéricos que el stream ya tiene).
 El resolver SSR (`adapters/ssr-resolver.ts`) ya devolvía el `elur-nav-state`
 (stack/params/shell/tab serializados), pero el **body** de las páginas
 universales no existía como HTML: kit solo renderiza `html`` via
-`renderToString`, y las páginas `ui`` devuelven `UIResult` (IR + signals +
+`renderToString`, y las páginas `ui` devuelven `UIResult` (IR + signals +
 handlers). Para SSR web se necesitaba un aplicador que consumiera el MISMO
 stream de DisplayOps que el backend DOM y produjera HTML.
 
@@ -124,7 +124,7 @@ la semántica de navegación universal y el árbol de la página**.
 - Cliente: `callAction` de `@elurjs/kit/action` (subpath — el index de
   kit arrastra deps de build que no bundlean en browser).
 
-### Convivencia `ui``/`html`` (delegación a kit)
+### Convivencia `ui`/`html`` (delegación a kit)
 
 - Kit 2.5 define `ElurKitIntegration` (hooks `config`/`routes`/
   `request`/`render`/`build`), pero solo el CLI invoca `config`/
@@ -146,7 +146,7 @@ la semántica de navegación universal y el árbol de la página**.
   kit), no-op durante el replay inicial. Nativo la ignora (o web-view).
 - Layout dual: un `layout.ts` puede recibir `children: UIResult |
   ElurTemplate` — discriminar por `__isElurTemplate` y devolver el tipo
-  que cada pipeline espera (`ui`` vs `html``).
+  que cada pipeline espera (`ui` vs `html``).
 - `host.settled()`: `router.push` no espera al `sync()` async — la
   hidratación espera los `renderEntry` en vuelo antes de `flushSync`
   (cierra una raza donde el contenido llegaba después del flush).
@@ -161,7 +161,7 @@ la semántica de navegación universal y el árbol de la página**.
   página con sus `data-elur-id`) + `elur-nav-state` + `elur-data` del
   loader + script que swapea el boundary y dispara `elur:rendered`
   (mismo contrato que `buildResolvedChunk` de kit).
-- El loading module puede ser `ui`` (→ `renderUIResultFragment`:
+- El loading module puede ser `ui` (→ `renderUIResultFragment`:
   reconciler + aplicador sin router/shell — el boundary lo reemplaza
   entero, sus ids son irrelevantes) o `html`` (→ `renderToString`
   de kit).

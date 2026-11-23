@@ -78,7 +78,7 @@ también el documento afectado en el mismo commit.
 `propuestas/dx-y-paridad.md` §7):
 
 - [x] Documento maestro v5.0 §13.1 y `IMPLEMENTACION-NATIVA-v5.md` D03:
-  declaran SSG implementado — no existe para páginas ``ui`` (solo el
+  declaran SSG implementado — no existe para páginas `ui` (solo el
   `build()` de kit para `html```). Corregir al cerrar §8 (SSG) o
   rebajar a "pendiente". → SSG universal implementado (ADR-0137,
   `generateStaticParams` + `staticSite`); el documento maestro refleja
@@ -468,7 +468,7 @@ metadata, `<head>`, enlaces (ADR-0126).
 
 **Fase B — autoría** *(implementada 2026-10-06)*
 
-- [x] §3.4 `${() => expr}` en ``ui`` — **ADR-0130** (texto, props,
+- [x] §3.4 `${() => expr}` en `ui` — **ADR-0130** (texto, props,
   estilo por clave, regiones dinámicas `() => cond ? ui : null`).
 - [x] §3.5 Fragmentos disueltos y `list` no virtual `display:contents` —
   **ADR-0128**. `repeat` tipa `ReadonlySignal`.
@@ -505,7 +505,7 @@ metadata, `<head>`, enlaces (ADR-0126).
   (UE/EEUU/fijas) en `zones.ts`, precedencia `tzOffsetMinutes` > `zone`
   > host; locale/hostInfo reactivos por signals; `createI18nSync` para
   SSR determinista.
-- [x] §3.13 Lista nativa con plantillas ``ui`` — **ADR-0138**
+- [x] §3.13 Lista nativa con plantillas `ui` — **ADR-0138**
   (`repeat({template})`, `row.*` → `kind:"field"`).
 - [x] §3.14 SSG universal — **ADR-0137**: `buildUniversalStatic` +
   `generateStaticParams` + `elur build --target web --ssg` +

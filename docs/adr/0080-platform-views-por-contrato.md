@@ -19,7 +19,7 @@ correspondieran a un `platformViews` del def negociado.
 ### JS — `platformView(entry, view, init)` (`src/native/platformView.ts`)
 
 Factoría DOM-free que produce un fragmento `UIResult` mergeable en
-ui`` (el reconciler emite las mismas ops que para `<platform-view>`
+`ui` (el reconciler emite las mismas ops que para `<platform-view>`
 literal — el nodo resultante es idéntico; la factoría solo añade
 **validación y cableado de eventos por contrato**):
 

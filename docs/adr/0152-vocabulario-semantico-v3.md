@@ -33,7 +33,7 @@ normativa; los valores siguen siendo escalares — `null` retira):
 
 Nueva entrada en el vocabulario universal de eventos (`discrete`,
 payload `{action: string}`). El handler se enlaza con `attach-event`
-como cualquier otro evento (`@action` en `ui```). En Android la
+como cualquier otro evento (`@action` en `ui`). En Android la
 invocación viene de `performAccessibilityAction` del delegate a11y:
 
 - Acciones de sistema derivadas de `expanded` (`ACTION_EXPAND` →

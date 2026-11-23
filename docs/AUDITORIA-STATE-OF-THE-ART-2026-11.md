@@ -190,7 +190,7 @@ La implementación real:
 
 | Pieza | Estado | Evidencia |
 | --- | --- | --- |
-| IR / builder `ui``` | ✅ | `src/ir/`, `src/ir/ui.ts`, tests IR |
+| IR / builder `ui`| ✅ | `src/ir/`, `src/ir/ui.ts`, tests IR |
 | Reconciliador transaccional | ✅ | `src/reconciler/reconciler.ts`, keyed diff, scopes |
 | Display List binario | ✅ | `DL_ABI 11`, corpus byte-exacto, `tests/parity/transport-encode.js` |
 | Router universal | ✅ | `src/router/`, paridad y stress 3315 asserts |

@@ -15,7 +15,7 @@ shell llenara el viewport. Además:
   absoluto del saliente se anclaba al viewport (shell sin
   `position:relative` ni recorte) y, en push, se re-insertaba **encima**
   de la entrante que se estaba animando.
-- **Fragmentos rompían el layout**: interpolar un `ui``` con varios
+- **Fragmentos rompían el layout**: interpolar un `ui` con varios
   nodos raíz dentro de un `<row gap=…>` envolvía todo en una columna
   sintética que capturaba el `gap`/`flexWrap` del padre.
 
@@ -36,7 +36,7 @@ shell llenara el viewport. Además:
   `nav-pop` → el **saliente** queda arriba (es el que se retira). En jsdom
   `animate()` mockeado puede no devolver `finished` — la limpieza tolera
   su ausencia.
-- **Fragmentos disueltos** (`ui```): interpolar un UIResult con varios
+- **Fragmentos disueltos** (`ui`): interpolar un UIResult con varios
   nodos raíz inserta los hijos directamente (la antigua columna sintética
   desaparece). Una `list` **no virtual** emite `display:contents` — sus
   filas participan del layout del padre (gap, wrap, columnas).

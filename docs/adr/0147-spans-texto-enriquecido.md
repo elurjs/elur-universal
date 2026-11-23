@@ -43,7 +43,7 @@ spans=[{ start: 0, end: 12, style: { fontWeight: "bold" } },
   textDecoration, letterSpacing) — rechazo estructural por
   `validateTextSpans` (orden, enteros, claves, anidación) en el
   reconciler y de nuevo en los backends (la vía binding es dinámica).
-- `href`: misma semántica que `href` de nodo (ADR-0133). ```ui```
+- `href`: misma semántica que `href` de nodo (ADR-0133). `ui`
   `finalizeNode` registra el handler interno `__elur_span_href`
   (payload = url); web despacha same-origin por él con
   `preventDefault` (los externos navegan por el `<a>` nativo) y Android

@@ -1909,7 +1909,7 @@
     },
     {
       "id": "0019",
-      "title": "SSR universal: `ui`` → HTML semántico + hidratación por adopción"
+      "title": "SSR universal: `ui` → HTML semántico + hidratación por adopción"
     },
     {
       "id": "0020",
@@ -1941,7 +1941,7 @@
     },
     {
       "id": "0027",
-      "title": "ui`` acepta arrays de hijos + scope de signals por fila"
+      "title": "`ui` acepta arrays de hijos + scope de signals por fila"
     },
     {
       "id": "0028",
@@ -2353,7 +2353,7 @@
     },
     {
       "id": "0130",
-      "title": "`${() => expr}` en `ui```: expresiones reactivas y regiones dinámicas"
+      "title": "`${() => expr}` en `ui`: expresiones reactivas y regiones dinámicas"
     },
     {
       "id": "0131",
@@ -2385,7 +2385,7 @@
     },
     {
       "id": "0138",
-      "title": "Plantillas de fila `ui``` con `row.*` para la lista nativa"
+      "title": "Plantillas de fila `ui` con `row.*` para la lista nativa"
     },
     {
       "id": "0139",

@@ -15,7 +15,7 @@ pulsó sin extender el payload de eventos (contrato nativo).
 `renderItem: IRNode | ListItemFactory` — la factory `(item) => UIResult` se
 invoca por item en `renderListItem`:
 
-- Cada fila produce su propio `ui`` → sus `signals` se mergean al scope del
+- Cada fila produce su propio `ui` → sus `signals` se mergean al scope del
   reconciler y sus `handlers` al registry compartido (nombres `hN`/`sN`
   globales — sin colisiones entre filas ni pantallas).
 - El handler de la fila cierra sobre el item REAL:
@@ -32,7 +32,7 @@ interpolarse como hijo.
 - **Payload con nodeId** (`callHandlerWithString(h, viewId)` + mapa
   id→item): requería cambiar el contrato de eventos nativo y exponer ids
   internos a la app.
-- **Proxy `item.field` con hint de nombre**: complicaba ui`` (bindings por
+- **Proxy `item.field` con hint de nombre**: complicaba `ui` (bindings por
   nombre de campo) sin resolver los handlers por item.
 - **Re-render por item sin diff**: perdía la virtualización/keyed diff.
 

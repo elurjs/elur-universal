@@ -1,4 +1,4 @@
-# Stress on-device — pipeline `ui`` → reconciler → DL → JNI → Views
+# Stress on-device — pipeline `ui` → reconciler → DL → JNI → Views
 
 - **Fecha**: 2026-09-11
 - **Entorno**: emulador `sdk_gphone64_x86_64` (Pixel 7 AVD), Android 15

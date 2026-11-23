@@ -1,4 +1,4 @@
-# ADR-0027 — ui`` acepta arrays de hijos + scope de signals por fila
+# ADR-0027 — `ui` acepta arrays de hijos + scope de signals por fila
 
 Estado: aceptado — 2026-09-12
 
@@ -10,7 +10,7 @@ suite automática había cubierto:
 
 1. **Arrays de hijos interpolados.** `${items.map(i => ui`…`)}` — el patrón
    estándar de composición — caía a `String(v)` y renderizaba
-   `[object Object],…` en pantalla. `ui`` ya soportaba UIResult/IRNode
+   `[object Object],…` en pantalla. `ui` ya soportaba UIResult/IRNode
    sueltos; faltaba el array.
 2. **Scope de signals en filas de lista.** `renderListItem` (path factory
    `render: (it) => ui`…``) hace merge de las signals de la fila sobre
@@ -22,7 +22,7 @@ suite automática había cubierto:
 
 ## Decisión
 
-1. `ui`` acepta `unknown[]` en posición de hijo: cada elemento pasa por el
+1. `ui` acepta `unknown[]` en posición de hijo: cada elemento pasa por el
    mismo pipeline que una interpolación individual (UIResult → splice+merge
    de registries; IRNode → hijo, con `__repeat`; Signal → text expr;
    escalar → chunk de texto). Los arrays no anidan un contenedor extra.
@@ -48,7 +48,7 @@ suite automática había cubierto:
 
 ## Consecuencias
 
-- `ui`` DSL: `UIResult[]`, `IRNode[]`, arrays mixtos y anidados soportados en
+- `ui` DSL: `UIResult[]`, `IRNode[]`, arrays mixtos y anidados soportados en
   posición de hijo. Sin cambio de ABI ni de IR (azúcar del template).
 - Updates reactivos dentro de `repeat` con factory funcionan para text,
   style y props — antes solo el mount era correcto.

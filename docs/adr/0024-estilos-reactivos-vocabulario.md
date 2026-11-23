@@ -25,7 +25,7 @@ El prop `style` existía desde M0 pero con dos gaps reales:
 ### Bindings por clave (`StyleInput`)
 
 `IRNode.style` pasa de `Style` a `StyleInput`: cada `StyleKey` admite
-`number | string | Binding`. `ui`` convierte signals dentro del objeto
+`number | string | Binding`. `ui` convierte signals dentro del objeto
 style en `{kind:"signal"}` por clave — mismo mecanismo que props. El
 reconciler suscribe cada binding y emite `update-style` **parcial**
 (`{[key]: value}`) en cada cambio; el mount emite el valor resuelto
@@ -95,6 +95,6 @@ el literal universal — el mismo `"#e34"` funciona en los 3 paths.
 
 ## Verificación
 
-`test-style-reactive.test.ts` (4 tests: binding en ui``, mount+update
+`test-style-reactive.test.ts` (4 tests: binding en `ui`, mount+update
 en reconciler, merge parcial en web, nuevas claves → CSS) +
 `tests/parity/style-reactive.js` (qjs + hermes).

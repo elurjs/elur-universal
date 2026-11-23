@@ -16,7 +16,7 @@ defectos medidos en dispositivo (feedstress, emulador x86_64):
 - **Pool solo por key**: ADR-0031 aparca filas removidas indexadas por
   key de item, lo que solo sirve al volver atrás. Además solo filas
   template-mode (`fields`) entraban al pool; las filas factory
-  (`render: (it) => ui`` `) tenían `fields === undefined` →
+  (`render: (it) => `ui` `) tenían `fields === undefined` →
   `destroySubtree` completo por fila en cada detach. Un salto de ventana
   de ~35 filas costaba ~2500 ops de display (~85 ms de apply) más la
   re-invocación de factory + inflación de ~8 Views por fila.

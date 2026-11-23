@@ -34,7 +34,7 @@ maestro §A.3.1.
 | ADR-0024 | estilos reactivos por clave + vocabulario `StyleKey` expandido | Resuelto (Phase 1 · IR_VERSION 4) |
 | ADR-0025 | worklets: contrato `worklet()`/`.worklet` + runner pluggable con fallback | Aceptado (UIThreadRunner nativo: ADR-0087) |
 | ADR-0026 | threading Android: runtime JS en `HandlerThread` dedicado | Aceptado (implementado — prerequisito de UIThreadRunner) |
-| ADR-0027 | ui`` acepta arrays de hijos + scope de signals por fila | Aceptado (implementado) |
+| ADR-0027 | `ui` acepta arrays de hijos + scope de signals por fila | Aceptado (implementado) |
 | ADR-0028 | commit por frame en host embebido (batching real, F02) | Aceptado (implementado — verificado en host Android 2026-09-29) |
 | ADR-0029 | render commit latest-wins en ScreenHost (F07) | Aceptado (implementado) |
 | ADR-0030 | destrucción recursiva explícita + IDs monotónicos (F01/R1.3/R1.4) | Aceptado (implementado) |
@@ -137,7 +137,7 @@ maestro §A.3.1.
 | ADR-0127 | Perfil L1 en ambos motores: `ELUR_BASE_CSS` aplica L1 en web, shorthand `flex`→longhands y herencia de estilos de texto resueltos en el reconciler — IR_VERSION 10 | Implementado |
 | ADR-0128 | Pantallas que llenan: defaults `screenRoot`/`scroll-view`, shell web recortado (`position:relative; overflow-x:clip`) con layering de transición corregido, fragmentos disueltos y `list` no virtual `display:contents` | Implementado |
 | ADR-0129 | Paridad residual: `content-visibility:auto` solo en filas de `list`; `canvas` Android en unidades lógicas (escala por densidad una vez) | Implementado |
-| ADR-0130 | `${() => expr}` en ```ui```: expresiones reactivas (texto/prop/style por clave) y regiones dinámicas `() => cond ? ui : null` como `list` keyed | Implementado |
+| ADR-0130 | `${() => expr}` en `ui`: expresiones reactivas (texto/prop/style por clave) y regiones dinámicas `() => cond ? ui : null` como `list` keyed | Implementado |
 | ADR-0131 | `stateStyle` (pressed/hovered/focused/selected/disabled): solo claves visuales, hoja gestionada compartida web/SSR, StateListDrawable/ColorStateList/StateListAnimator en Android | Implementado |
 | ADR-0132 | `createTheme`: modos nombrados con tokens-signal, `initial:"system"` siguiendo `systemColorScheme` (matchMedia web / uiMode Android), persist opcional por kv ambient | Implementado |
 | ADR-0133 | Navegación: `app/` fuente única con `elur gen-routes` → `routes.gen.ts` lazy, `href` navega sin `@press` (router interno / `openUrl` externo), `ShellDef.chrome:"none"` | Implementado |
@@ -145,7 +145,7 @@ maestro §A.3.1.
 | ADR-0135 | Registro de fuentes: `elur.app.json` `fonts[]` (+ plugins) → assets Android + `fonts.json` + `ElurFontRegistry` (stack CSS × peso × cursiva por vista); web `/_elur/fonts/` + `@font-face` en SSR | Implementado |
 | ADR-0136 | i18n: `DateOpts.zone` con tabla DST mínima (UE/EEUU/fijas) en `zones.ts`, precedencia `tzOffsetMinutes` > `zone` > host; locale/hostInfo reactivos por signals; `createI18nSync` para SSR determinista | Implementado |
 | ADR-0137 | SSG universal: `buildUniversalStatic` sobre el pipeline SSR (streaming off), `generateStaticParams` expande dinámicas, `elur build --target web --ssg`, `staticSite` → document nav sin endpoint de data, metadata en streaming por swap `data-elur-head` | Implementado |
-| ADR-0138 | Plantillas de fila ```ui``` para la lista nativa: `repeat({template})` con `row.*` (FieldRef → binding `kind:"field"`, `list.renderItem`) | Implementado |
+| ADR-0138 | Plantillas de fila `ui` para la lista nativa: `repeat({template})` con `row.*` (FieldRef → binding `kind:"field"`, `list.renderItem`) | Implementado |
 | ADR-0139 | Paridad geométrica e inspector: reloj determinista (`setDebugNow`/`?__now`/`-e now`→`debugNow`), `elur visual-parity` (rects por `data-elur-id` ↔ `[rect]` de ElurTrace, ±1dp), overlay `?__inspect=1`/`-e inspect`, avisos strict (row+wrap basis-sin-shrink, texto largo en row, scroll sin contenido) | Implementado |
 | ADR-0140 | Medida de `lineHeight` unitless como caja CSS exacta (`lineCount × lh × fontSize`) en el path off-UI de Android; `EditText` incluido; `measureKey` con tipografía; `--config` deriva el paquete dev | Implementado |
 | ADR-0141 | Build SSR autocontenido (`--ssr` en `elur build`/`dev --target web`) | Implementado |

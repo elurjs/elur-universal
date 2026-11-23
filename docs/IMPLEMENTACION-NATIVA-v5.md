@@ -212,7 +212,7 @@ cobertura; "diferida" = decisión tomada con criterio de reactivación.
 | ID | Decisión | Estado |
 | --- | --- | --- |
 | D01 Perfil de Core | **Implementada** — Core 4.x pineado (`@elurjs/core`), guard `isSignal` por API pública (ADR-0070); una sola instancia reactiva por sesión. | ✔ |
-| D02 Autoría/lifecycle común | **Implementada** — `ui`` ` (IR authoring) separado de `html`` ` de Kit; sin alias falso; cleanup por scope del reconciler (`trackBinding`/`dispose`). | ✔ |
+| D02 Autoría/lifecycle común | **Implementada** — `ui` (IR authoring) separado de `html`` ` de Kit; sin alias falso; cleanup por scope del reconciler (`trackBinding`/`dispose`). | ✔ |
 | D03 SPA/SSG/SSR/híbrido | **Implementada** — `createHtmlApplicator` SSR + modo por ruta vía `gen-ssr-client`; islands/streaming evaluadas (Kit). | ✔ |
 | D04 Integración con Core | **Implementada** — protocolo signals de Core directo (sin wrapper). | ✔ |
 | D05 Sesión/scopes | **Implementada** — EmbeddedHost con sessionId, suspend/resume/close, counters `droppedAfterClose`, reinit limpio (TCK sesión). | ✔ |

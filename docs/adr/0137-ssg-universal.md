@@ -9,7 +9,7 @@ de wire ni de contratos existentes.
 
 El documento v5.0 §13 y `IMPLEMENTACION-NATIVA-v5.md` D03 declaraban SSG
 implementado, pero `build()` de kit solo cubre páginas `html``` — nada
-pre-renderizaba páginas `ui```. Una app universal no podía publicarse en
+pre-renderizaba páginas `ui`. Una app universal no podía publicarse en
 hosting estático (Netlify/S3/Pages) sin servidor SSR.
 
 ## Decisión

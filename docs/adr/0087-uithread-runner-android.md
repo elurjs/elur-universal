@@ -139,7 +139,7 @@ sticky headers que no despiertan el JsThread por evento de scroll.
   saber del spec: el mismo canal sirve a toda lista nativa.
 
 **Gesture-worklets** (`kind:"drag"`): `node.dragFx` (atributo
-`dragFx={wk}` del template `ui`` `) declara un worklet conducido por el
+`dragFx={wk}` del template `ui`) declara un worklet conducido por el
 canal táctil nativo — drag/dismiss interpretado en el hilo UI sin
 despachar cada move al JsThread.
 

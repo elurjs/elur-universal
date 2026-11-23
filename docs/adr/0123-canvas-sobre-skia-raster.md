@@ -30,7 +30,7 @@ el MISMO draw-list sobre `SkCanvas` raster (CPU) dentro de un Bitmap del
 tamaño de la View.
 
 - **`renderPolicy` llega por dos caminos**: como prop portable
-  (`renderPolicy=${"custom"}` en `ui`` — vocabulario nuevo en la tabla,
+  (`renderPolicy=${"custom"}` en `ui` — vocabulario nuevo en la tabla,
   `web:"approx"` pues el canvas DOM es su única superficie y la ignora
   explícita) y como campo IR (`node.renderPolicy` — el reconciler lo
   emite como update-props en nodos `canvas`, con warn si `custom` y la

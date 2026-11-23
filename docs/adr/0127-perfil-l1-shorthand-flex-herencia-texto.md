@@ -6,7 +6,7 @@ aplicación: L1 es el perfil de *ambos* backends, no solo de Yoga).
 
 ## Contexto
 
-Mareas destapó tres divergencias que hacían que el mismo árbol `ui```
+Mareas destapó tres divergencias que hacían que el mismo árbol `ui`
 pintara distinto en web y Android:
 
 1. **Defaults de flexbox distintos.** ADR-0107 declaró L1 normativo

@@ -26,7 +26,7 @@ declaraba dos veces y podían divergir. Además:
   en el mismo orden que el SSR (el más profundo envuelve primero) y
   **omite los `page.data` server-only** — nunca entran al bundle nativo.
   Una fuente para SSR, hidratación, SPA y `mountApp`.
-- **`href` navegable sin `@press`** (`ui```): si el autor no declaró
+- **`href` navegable sin `@press`** (`ui`): si el autor no declaró
   `@press`, `href` instala un navigator (`setLinkNavigator`) que el
   screen-host conecta al router — interna → `router.push`, externa →
   `ElurBridge.openUrl` (Android: `Intent.ACTION_VIEW`; web: navegación

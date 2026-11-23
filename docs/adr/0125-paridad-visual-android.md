@@ -7,7 +7,7 @@ que pinten lo mismo que el backend web con el mismo Display List.
 ## Contexto
 
 La app de referencia `examples/mareas` (propuesta `dx-y-paridad.md`) pintó por
-primera vez un diseño real en ambos targets. El mismo árbol `ui``` dio en
+primera vez un diseño real en ambos targets. El mismo árbol `ui` dio en
 Android seis diferencias que ningún test detectaba:
 
 1. `Button` heredaba del tema Material el texto en mayúsculas, la elevación al

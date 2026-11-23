@@ -1,15 +1,15 @@
-# ADR-0130 — `${() => expr}` en `ui```: expresiones reactivas y regiones dinámicas
+# ADR-0130 — `${() => expr}` en `ui`: expresiones reactivas y regiones dinámicas
 
-Estado: implementado — 2026-10-06. Cambio en el tag `ui``` (no en el IR):
+Estado: implementado — 2026-10-06. Cambio en el tag `ui` (no en el IR):
 los documentos generados usan los bindings `signal`/`list` ya definidos.
 Sin bump de ABI.
 
 ## Contexto
 
-En `ui``` toda reactividad exigía escribir `computed(() => …)` a mano y
+En `ui` toda reactividad exigía escribir `computed(() => …)` a mano y
 pasar el signal — Mareas estaba llena de `${computed(() => …)}`. Elur
 core (`html```) ya aceptaba `${() => expr}` envolviendo en `computed`;
-`ui``` no. Además no había forma de alternar subárboles (`cond ? ui`…` :
+`ui` no. Además no había forma de alternar subárboles (`cond ? ui`…` :
 null`) sin recurrir a `display: computed(...)`, que oculta pero sigue
 midiendo la caja.
 
@@ -52,4 +52,4 @@ Todo valor interpolado que sea **función** se envuelve en `computed`:
 
 - `tests/unit/test-ui-dynamic.test.ts` (texto/prop/style/regiones) y
   `tests/parity/dx-authoring.js` (35 asserts en QuickJS-ng y Hermes).
-- Mareas sin un solo `computed` en `ui``` ni `display` condicional.
+- Mareas sin un solo `computed` en `ui` ni `display` condicional.
