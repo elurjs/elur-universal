@@ -10,6 +10,38 @@ released in lockstep with `@elurjs/universal` (ADR-0223).
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [Unreleased]
+
+### Added
+
+- **`sdui` scaffold: agent-friendly defaults.** `elur create --template sdui`
+  now writes `.vscode/mcp.json` (VS Code MCP), `.cursorignore` +
+  `.codeiumignore` (AI indexers skip `node_modules/`/`generated/`), an
+  `AGENTS.md` section that bans reading `node_modules/` and documents
+  `elur sdui catalog` as the no-MCP way to get the vocabulary, and an
+  `README.md` SDUI section (gateway, catalog, inspect).
+- **The Yoga oracle ships prebuilt** inside `@elurjs/universal`
+  (`native/layout-oracle/prebuilt/<platform>-<arch>/`): `sdui_inspect` /
+  `a2ui_inspect` get geometry diagnostics on Linux, Windows and macOS
+  without cmake or a C++ toolchain on the consumer machine. Lookup order:
+  `ELUR_ORACLE_BIN` → package prebuilt → `@elurjs/oracle-*` optional
+  package → local cmake build (now also MSVC multi-config paths and
+  `.exe`).
+- **The `sdui gateway` persists its state** (`docs/.sdui-state.json`,
+  gitignored): published docs, `rev`, `seq` floor, A2UI history and the
+  action log survive a gateway restart instead of falling back to the
+  on-disk seed.
+
+### Fixed
+
+- Clients no longer freeze on a stale page after a gateway restart: a
+  `rev` regression is treated as a new epoch — the app resets its seq
+  floor and refetches the live document (previously `rev <= revNum` was
+  ignored forever and a restart reverted the UI to the seed page).
+- `sdui.oracle` binary resolution on Windows: `yoga_oracle.exe` and
+  multi-config build dirs (`build/Release`, `build/Debug`) were never
+  found, so inspect degraded silently to `oracleAvailable:false`.
+
 ## [0.2.2] — 2026-11-23
 
 ### Fixed

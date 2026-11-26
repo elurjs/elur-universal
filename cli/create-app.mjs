@@ -194,6 +194,7 @@ if (template === "sdui") {
     mkdirSync(join(dest, "docs"), { recursive: true });
     mkdirSync(join(dest, ".agents"), { recursive: true });
     mkdirSync(join(dest, ".cursor"), { recursive: true });
+    mkdirSync(join(dest, ".vscode"), { recursive: true });
 
     const { privateKey, publicKey } = generateKeyPairSync("ed25519");
     const privPem = privateKey.export({ format: "pem", type: "pkcs8" });
@@ -355,6 +356,11 @@ if (template === "sdui") {
         join(dest, ".cursor/mcp.json"),
         JSON.stringify(mcpConfig, null, 2) + "\n",
     );
+    // VS Code: .vscode/mcp.json usa la clave "servers" con la misma entrada.
+    writeFileSync(
+        join(dest, ".vscode/mcp.json"),
+        JSON.stringify({ servers: mcpConfig.mcpServers }, null, 2) + "\n",
+    );
     // OpenCode v2 usa su propio esquema: "mcp"."servers".<nombre> +
     // type "local" + command como array plano (no command/args separados).
     const oc = mcpConfig.mcpServers["elur-sdui"];
@@ -416,6 +422,17 @@ envelopes.
 Requisito previo: \`${pm.install}\` hecho (el server vive en el paquete)
 y \`${pm.run} gateway\` corriendo para que publish/serve respondan.
 
+## No explorar \`node_modules/\`
+
+Todo lo que necesitas ya está en la raíz del proyecto — **nunca** saques
+el contrato de \`node_modules/\` (es código interno, no la spec):
+
+- Vocabulario: la tool \`sdui_catalog\` o, sin MCP en tu sesión,
+  \`${pm.run} sdui:catalog\` — imprime el mismo JSON (nodos IR, props,
+  \`Expr\`, intents, \`when\`/\`switch\`, componentes A2UI).
+- Flujo y anti-patrones: \`docs/skills/elur-sdui-mcp/SKILL.md\`.
+- Semilla firmada de referencia: \`docs/home.envelope.json\`.
+
 ## Prohibido para cambiar la UI en vivo
 
 - Editar \`docs/*.envelope.json\`: el gateway sirve el último documento
@@ -430,7 +447,10 @@ y \`${pm.run} gateway\` corriendo para que publish/serve respondan.
 1. \`sdui_catalog\` si no conoces el vocabulario de esta versión.
 2. Construir el envelope SDUI o los mensajes A2UI.
 3. \`sdui_inspect\` / \`a2ui_inspect\` — oráculo Yoga C++ + reglas
-   layout/a11y; corrige lo que reporte ANTES de publicar.
+   layout/a11y; corrige lo que reporte ANTES de publicar. El binario
+   ya viene compilado en el paquete (prebuilt por plataforma); si falta,
+   la primera llamada lo compila con cmake (~1-2 min) y sin toolchain
+   degrada a \`oracleAvailable:false\` + warn \`sdui.oracle.cmake_missing\`.
 4. \`sdui_publish\` / \`a2ui_publish\` — verás \`rev=N+1\` y
    \`Ed25519 OK\` en la barra de estado de la app.
 5. \`sdui_actions\` — polléala para leer las acciones que el usuario
@@ -557,7 +577,7 @@ const dataPatches = signal(0);
 const structuralMounts = signal(0);
 const lastActionText = signal("");
 
-const seqStore = createMemorySeqStore();
+let seqStore = createMemorySeqStore();
 const verify = createUniversalVerifier();
 const a2uiRenderer = createA2uiRenderer();
 let activeSurface: A2uiSurfaceHandle | null = null;
@@ -684,7 +704,7 @@ async function applySduiDoc(docName: string, rev: number): Promise<void> {
         verify,
         policy,
     });
-    if (res.mode === "notModified") return;
+    if (res.mode === "notModified") { revNum.value = rev; return; }
     activeSurface?.destroy();
     activeSurface = null;
     activeSurfaceId = "";
@@ -740,6 +760,13 @@ function applyA2uiEvent(ev: {
 async function handleGatewayEvent(ev: Record<string, unknown>): Promise<void> {
     if (!ev || ev.changed !== true) return;
     const nextRev = typeof ev.rev === "number" ? ev.rev : 0;
+    if (nextRev < revNum.value) {
+        // El rev del gateway retrocedió = reinicio sin estado persistido;
+        // el doc servido puede ser otro — refetch forzado y piso de seq
+        // reseteado (el gateway es la autoridad de la época).
+        revNum.value = -1;
+        seqStore = createMemorySeqStore();
+    }
     if (nextRev <= revNum.value) return;
     try {
         if (ev.kind === "a2ui") {
@@ -890,6 +917,7 @@ writeFileSync(join(dest, ".gitignore"), `node_modules/
 generated/
 dist/
 keys/*.key
+docs/.sdui-state.json
 targets/web/dist/
 targets/android/.gradle/
 targets/android/**/build/
@@ -898,6 +926,34 @@ targets/android/local.properties
 targets/android/keystore/
 targets/android/app/src/main/assets/elur*
 `);
+
+// Indexadores de IA: excluyen node_modules y salida de build para que el
+// agente no lea el paquete interno en vez del contrato del proyecto.
+writeFileSync(join(dest, ".cursorignore"), `node_modules/
+generated/
+dist/
+targets/
+`);
+writeFileSync(join(dest, ".codeiumignore"), `node_modules/
+generated/
+dist/
+targets/
+`);
+
+const sduiReadme = template === "sdui" ? `## SDUI / A2UI en vivo (este template)
+
+\`\`\`bash
+${pm.run} gateway           # gateway local :8471 — sirve el doc publicado + verifica Ed25519 (keys/)
+${pm.run} sdui:catalog      # vocabulario completo: nodos IR, props, Expr, intents, A2UI
+${pm.run} sdui:inspect      # valida docs/home.envelope.json (oráculo Yoga C++ — la 1ª vez compila con cmake)
+\`\`\`
+
+La UI en caliente la publica tu agente de IA por MCP — \`elur-sdui\` ya
+está registrado en \`.mcp.json\`, \`.cursor/mcp.json\`,
+\`.agents/mcp_config.json\`, \`.vscode/mcp.json\` y \`opencode.json\`.
+Reglas del flujo: \`AGENTS.md\` + \`docs/skills/elur-sdui-mcp/SKILL.md\`.
+
+` : "";
 
 writeFileSync(join(dest, "README.md"), `# ${appName}
 
@@ -912,7 +968,7 @@ ${pm.run} dev               # web → http://localhost:3419 con auto-reload
 ${pm.run} build:web         # bundle desplegable → targets/web/dist
 \`\`\`
 
-## Añadir plataformas nativas (estilo Capacitor)
+${sduiReadme}## Añadir plataformas nativas (estilo Capacitor)
 
 \`\`\`bash
 ${pm.exec} elur add windows     # instala @elurjs/windows (+ prebuilt en Windows x64)
@@ -933,7 +989,10 @@ ${pm.run} doctor            # verifica el entorno de las plataformas añadidas
 - \`elur.app.json\` — identidad (\`name\`, \`applicationId\`, \`scheme\`, \`engine\`, \`surface\`).
 - \`src/entry.ts\` — composition root único (\`mountApp\`).
 - \`src/app.ts\` — pantalla raíz (template tag \`\` ui\`\` \`\` — IR declarativo).
-- \`targets/android/\` — se genera solo cuando ejecutas \`${pm.exec} elur add android\`.
+- \`targets/android/\` — se genera solo cuando ejecutas \`${pm.exec} elur add android\`.${template === "sdui" ? `
+- \`docs/home.envelope.json\` — documento SDUI semilla (firmado Ed25519).
+- \`keys/\` — par Ed25519 del proyecto (\`app.key\` es privada, gitignored).
+- \`docs/skills/elur-sdui-mcp/SKILL.md\` — guía MCP vendored para tu agente.` : ""}
 `);
 
 console.log(`[create] ${appName} → ${dest}`);

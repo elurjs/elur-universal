@@ -250,32 +250,60 @@ if (sub === "serve") {
 // usan medida de texto estimada (src/sdui/oracle.ts §contrato).
 
 const ORACLE_DIR = join(__dirname, "../native/layout-oracle");
-const ORACLE_BIN = join(ORACLE_DIR, "build/yoga_oracle");
+const ORACLE_EXE = process.platform === "win32" ? ".exe" : "";
 let oracleBuildAttempted = false;
 
+// Orden de búsqueda: ELUR_ORACLE_BIN → prebuilt empaquetado
+// (native/layout-oracle/prebuilt/<plat>-<arch> — CI lo compila por SO y
+// viaja en el tarball) → @elurjs/oracle-<plat>-<arch> (ADR-0223,
+// opcional) → salidas cmake locales (single-config y multi-config
+// MSVC/Xcode: build/<Config>/yoga_oracle[.exe]).
+function oracleBin() {
+    const candidates = [];
+    if (process.env.ELUR_ORACLE_BIN) {
+        candidates.push(process.env.ELUR_ORACLE_BIN);
+    }
+    const npmPlat =
+        `${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`;
+    candidates.push(join(ORACLE_DIR,
+        `prebuilt/${npmPlat}/yoga_oracle${ORACLE_EXE}`));
+    candidates.push(resolve(__dirname,
+        `../../oracle-${npmPlat}/bin/yoga_oracle${ORACLE_EXE}`));
+    for (const cfg of ["", "Debug", "Release", "RelWithDebInfo", "MinSizeRel"]) {
+        candidates.push(join(ORACLE_DIR,
+            cfg ? `build/${cfg}/yoga_oracle${ORACLE_EXE}` : `build/yoga_oracle${ORACLE_EXE}`));
+    }
+    for (const c of candidates) {
+        if (c && existsSync(c)) return c;
+    }
+    return null;
+}
+
 function tryEnsureOracle() {
-    if (existsSync(ORACLE_BIN)) return true;
-    if (oracleBuildAttempted) return false;
+    const found = oracleBin();
+    if (found) return found;
+    if (oracleBuildAttempted) return null;
     oracleBuildAttempted = true;
     const check = spawnSync("cmake", ["--version"], { encoding: "utf8" });
-    if (check.error || check.status !== 0) return false;
+    if (check.error || check.status !== 0) return null;
     try {
         console.error("[sdui] compilando yoga_oracle (vendored, host-side)…");
         execFileSync("cmake", ["-B", "build", "-S", ORACLE_DIR],
             { cwd: ORACLE_DIR, stdio: ["ignore", 2, 2] });
-        execFileSync("cmake", ["--build", "build"],
+        execFileSync("cmake", ["--build", "build", "--config", "Release"],
             { cwd: ORACLE_DIR, stdio: ["ignore", 2, 2] });
-        return existsSync(ORACLE_BIN);
+        return oracleBin();
     } catch {
-        return false;
+        return null;
     }
 }
 
 function tryRunOracle(lines) {
-    if (!tryEnsureOracle()) {
+    const bin = tryEnsureOracle();
+    if (!bin) {
         return { available: false, rects: {} };
     }
-    const r = spawnSync(ORACLE_BIN, [],
+    const r = spawnSync(bin, [],
         { input: lines.join("\n") + "\n", encoding: "utf8" });
     if (r.error || r.status !== 0) {
         return {
@@ -567,6 +595,22 @@ if (sub === "gateway") {
     let seqFloor = 1;
     let liveItem = null;
 
+    // Estado persistente del gateway: reiniciarlo no debe "volver" al seed
+    // de disco ni resetear rev (los clientes ignorarían revs menores).
+    const stateFile = docsDir
+        ? join(resolve(docsDir), ".sdui-state.json") : null;
+    const saveState = () => {
+        if (!stateFile) return;
+        try {
+            writeFileSync(stateFile, JSON.stringify({
+                rev, seqFloor, liveItem,
+                docs: Object.fromEntries(docsMem),
+                a2uiHistory: Object.fromEntries(a2uiHistory),
+                actions: actionsLog,
+            }));
+        } catch { /* docs/ no escribible — el estado queda solo en memoria */ }
+    };
+
     const loadDiskDoc = (doc) => {
         if (!docsDir || !docIdRe.test(doc)) return null;
         const p = join(resolve(docsDir), doc + ".envelope.json");
@@ -591,6 +635,29 @@ if (sub === "gateway") {
             envelope: seedHome,
             updatedAt: Date.now(),
         };
+    }
+
+    if (stateFile && existsSync(stateFile)) {
+        try {
+            const st = JSON.parse(readFileSync(stateFile, "utf-8"));
+            if (typeof st.rev === "number" && st.rev > rev) rev = st.rev;
+            if (typeof st.seqFloor === "number" && st.seqFloor > seqFloor) {
+                seqFloor = st.seqFloor;
+            }
+            if (st.docs && typeof st.docs === "object") {
+                for (const [d, e] of Object.entries(st.docs)) {
+                    if (docIdRe.test(d)) docsMem.set(d, e);
+                }
+            }
+            for (const [sid, msgs] of Object.entries(st.a2uiHistory ?? {})) {
+                if (Array.isArray(msgs)) a2uiHistory.set(sid, msgs);
+            }
+            if (Array.isArray(st.actions)) actionsLog.push(...st.actions.slice(-50));
+            if (st.liveItem && typeof st.liveItem === "object") {
+                liveItem = st.liveItem;
+            }
+            console.error(`[sdui] estado restaurado (rev=${rev}) ← ${stateFile}`);
+        } catch { /* estado corrupto — arranque limpio */ }
     }
 
     const CORS_HEADERS = {
@@ -697,6 +764,7 @@ if (sub === "gateway") {
             const entry = { ts: Date.now(), ...act };
             actionsLog.push(entry);
             if (actionsLog.length > 50) actionsLog.shift();
+            saveState();
             console.error(`[sdui] action ← ${JSON.stringify(entry)}`);
             return send(200, { ok: true, count: actionsLog.length });
         }
@@ -760,6 +828,7 @@ if (sub === "gateway") {
                     snapshotMessages,
                     updatedAt: Date.now(),
                 };
+                saveState();
                 broadcastLive({ ...liveItem, changed: true });
                 return send(200, {
                     ok: true, rev, kind: "a2ui", surfaceId, diagnostics: diags,
@@ -808,6 +877,7 @@ if (sub === "gateway") {
                 envelope: env,
                 updatedAt: Date.now(),
             };
+            saveState();
             broadcastLive({ ...liveItem, changed: true });
             return send(200, {
                 ok: true,

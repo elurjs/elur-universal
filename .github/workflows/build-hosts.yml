@@ -51,12 +51,27 @@ jobs:
           if (-not (Test-Path $exe)) { throw "elur-windows.exe no producido" }
           Get-Item $exe | Select-Object Name, Length
 
+      # Oráculo Yoga host-side (sdui_inspect) — viaja prebuilt en
+      # @elurjs/universal: native/layout-oracle/prebuilt/<plat>-<arch>/
+      - name: Build yoga_oracle (Release)
+        run: |
+          cmake -B native/layout-oracle/build -S native/layout-oracle
+          cmake --build native/layout-oracle/build --config Release
+          if (-not (Test-Path "native/layout-oracle/build/Release/yoga_oracle.exe")) { throw "yoga_oracle.exe no producido" }
+          Copy-Item native/layout-oracle/build/Release/yoga_oracle.exe yoga_oracle-windows-x64.exe
+
       - uses: actions/upload-artifact@v4
         with:
           name: elur-windows-x64
           path: |
             targets/windows/x64/Release/elur-windows.exe
             targets/windows/x64/Release/Microsoft.WindowsAppRuntime.Bootstrap.dll
+          compression-level: 9
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oracle-windows-x64
+          path: yoga_oracle-windows-x64.exe
           compression-level: 9
 
   linux:
@@ -94,14 +109,54 @@ jobs:
             --dir generated --app elurApp.js --shot generated/elur-linux-smoke.png
           ldd targets/linux/build/elur-linux | head -40
 
+      - name: Build yoga_oracle
+        run: |
+          cmake -B native/layout-oracle/build -S native/layout-oracle \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build native/layout-oracle/build -j"$(nproc)"
+          strip -o yoga_oracle-linux-x64 native/layout-oracle/build/yoga_oracle
+
       - uses: actions/upload-artifact@v4
         with:
           name: elur-linux-x64
           path: targets/linux/build/elur-linux
           compression-level: 9
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oracle-linux-x64
+          path: yoga_oracle-linux-x64
+          compression-level: 9
+
+  # macOS no tiene host Elur pero sí necesita el oráculo (dev-tool del
+  # CLI en cualquier máquina): macos-13 = Intel (x64), macos-latest = arm64.
+  macos:
+    strategy:
+      matrix:
+        include:
+          - os: macos-13
+            plat: darwin-x64
+          - os: macos-latest
+            plat: darwin-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build yoga_oracle
+        run: |
+          cmake -B native/layout-oracle/build -S native/layout-oracle \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build native/layout-oracle/build -j"$(sysctl -n hw.ncpu)"
+          strip -o "yoga_oracle-${{ matrix.plat }}" native/layout-oracle/build/yoga_oracle
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oracle-${{ matrix.plat }}
+          path: yoga_oracle-${{ matrix.plat }}
+          compression-level: 9
+
   packages:
-    needs: [windows, linux]
+    needs: [windows, linux, macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -117,6 +172,27 @@ jobs:
         with:
           name: elur-linux-x64
           path: .artifacts/linux-x64
+
+      - name: Descargar oráculos prebuilt
+        uses: actions/download-artifact@v4
+        with:
+          pattern: oracle-*
+          path: .artifacts/oracle
+          merge-multiple: true
+
+      - name: Stage oráculos en native/layout-oracle/prebuilt/<plat>-<arch>/
+        run: |
+          set -e
+          for p in linux-x64 darwin-x64 darwin-arm64; do
+            mkdir -p "native/layout-oracle/prebuilt/$p"
+            cp ".artifacts/oracle/yoga_oracle-$p" \
+              "native/layout-oracle/prebuilt/$p/yoga_oracle"
+            chmod +x "native/layout-oracle/prebuilt/$p/yoga_oracle"
+          done
+          mkdir -p native/layout-oracle/prebuilt/windows-x64
+          cp .artifacts/oracle/yoga_oracle-windows-x64.exe \
+            native/layout-oracle/prebuilt/windows-x64/yoga_oracle.exe
+          ls -lhR native/layout-oracle/prebuilt/
 
       - name: Stage modular platform packages (lockstep version)
         run: |

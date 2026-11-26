@@ -21,6 +21,7 @@ native/cesm/tests/build/
 
 # Oráculo de layout (binario cmake local)
 native/layout-oracle/build/
+native/layout-oracle/prebuilt/
 
 # Android / Gradle
 targets/android/.gradle/
