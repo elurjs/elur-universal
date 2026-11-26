@@ -23,6 +23,9 @@ native/cesm/tests/build/
 native/layout-oracle/build/
 native/layout-oracle/prebuilt/
 
+# Descarga local de artifacts CI (gh run download → stage de prebuilts/tgz)
+.artifacts/
+
 # Android / Gradle
 targets/android/.gradle/
 targets/android/**/build/
