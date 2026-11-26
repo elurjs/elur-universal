@@ -192,6 +192,40 @@ VirtualBox corriendo (entonces solo TCG, ~10 min de boot). Simular tablet:
 - Backends (`src/backends/*`, `targets/*`) son aplicadores puros: reciben ops,
   no toman decisiones de estructura.
 
+## Release (checklist obligatorio)
+
+Cada release de `@elurjs/*` — sin excepción, siempre que se pida "subir/
+publicar una versión":
+
+1. **CHANGELOG.md** — mueve la entrada `[Unreleased]` a
+   `## [X.Y.Z] — AAAA-MM-DD` (o escríbela si falta). Sin esto el release
+   está incompleto.
+2. **Bump lockstep** — las 6 líneas `version` + los pins internos se
+   sincronizan con un solo comando (no editar a mano):
+
+   ```bash
+   # con binarios frescos de CI (build-hosts):
+   bun cli/sync-platform-packages.mjs --version X.Y.Z \
+     --linux-bin <elur-linux> --windows-bin-dir <dir-con-exe-y-dll>
+   # o solo versiones:  bun cli/sync-platform-packages.mjs --version X.Y.Z
+   ```
+
+   Lockstep = `package.json` + `packages/{android,linux,linux-x64,
+   windows,windows-x64}` y sus `peer/optionalDependencies`
+   `@elurjs/* → X.Y.Z`. (`packages/i18n|kv|location` NO van en
+   lockstep — versionan aparte.)
+3. **Binarios en el tarball** — `native/layout-oracle/prebuilt/` se
+   stagea desde los artifacts `oracle-*` de `build-hosts.yml` (local:
+   `gh run download` + copia a `prebuilt/<plat>-<arch>/`, gitignored).
+   `packages/linux-x64/bin/` y `packages/windows-x64/bin/` se rellenan
+   con `--linux-bin`/`--windows-bin-dir` en el paso 2. Verifica antes de
+   publicar: `npm pack --dry-run` debe listar los `prebuilt/`.
+4. **Commit sin marca de agua** (regla 6) + push.
+5. **Publish — `cd` en cada dir** (`npm publish --prefix` republica la
+   raíz por error): universal primero (los demás lo referencian por
+   peer), luego `android`, `linux`, `linux-x64`, `windows`,
+   `windows-x64`. Verificar `npm view <pkg> version` tras cada uno.
+
 ## Referencia
 
 - Documento maestro: `../../Elur-Universal-Documento-Arquitectura-v6.0.pdf`

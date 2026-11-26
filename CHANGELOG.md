@@ -10,7 +10,7 @@ released in lockstep with `@elurjs/universal` (ADR-0223).
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
-## [Unreleased]
+## [0.2.3] — 2026-11-26
 
 ### Added
 
@@ -20,6 +20,12 @@ released in lockstep with `@elurjs/universal` (ADR-0223).
   `AGENTS.md` section that bans reading `node_modules/` and documents
   `elur sdui catalog` as the no-MCP way to get the vocabulary, and an
   `README.md` SDUI section (gateway, catalog, inspect).
+- **Every scaffold now emits per-client "always-on" rule files** so any
+  AI agent loads the project rules on its very first prompt, whichever
+  IDE/CLI it runs in: `CLAUDE.md` and `GEMINI.md` (`@AGENTS.md` import),
+  `.github/copilot-instructions.md` (VS Code Copilot auto-attaches it)
+  and `.cursor/rules/elur.mdc` (`alwaysApply: true`) — the latter two
+  carrying the digest inline (no file-read required).
 - **The Yoga oracle ships prebuilt** inside `@elurjs/universal`
   (`native/layout-oracle/prebuilt/<platform>-<arch>/`): `sdui_inspect` /
   `a2ui_inspect` get geometry diagnostics on Linux, Windows and macOS

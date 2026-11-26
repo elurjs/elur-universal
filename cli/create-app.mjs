@@ -940,6 +940,50 @@ dist/
 targets/
 `);
 
+// Reglas "always-on" por cliente: cada agente IDE/CLI carga su archivo
+// canónico en el primer prompt sin que nadie se lo pida. AGENTS.md ya lo
+// leen Devin/Windsurf/Cursor/OpenCode/Codex; los demás reciben un
+// puntero (@import donde el cliente lo soporta) o el digest completo.
+const agentsDigest = template === "sdui" ? `App Elur SDUI/A2UI — la UI en vivo se publica SOLO con las tools
+MCP \`sdui_*\`/\`a2ui_*\` del servidor \`elur-sdui\` (ya registrado en las
+configs MCP del proyecto).
+
+- NUNCA edites \`docs/*.envelope.json\` ni firmes envelopes a mano —
+  \`*_publish\` firma Ed25519 y gestiona rev/seq.
+- NUNCA explores \`node_modules/\` para el contrato: el vocabulario lo
+  da la tool \`sdui_catalog\` o \`${pm.run} sdui:catalog\`.
+- Flujo: catalog → construir → \`sdui_inspect\`/\`a2ui_inspect\`
+  (corrige lo que reporte ANTES) → \`*_publish\` → \`sdui_actions\`.
+- Requisitos: \`${pm.run} gateway\` + \`${pm.run} dev\` corriendo.
+- Contrato completo: \`AGENTS.md\` + \`docs/skills/elur-sdui-mcp/SKILL.md\`.
+` : `App Elur Universal — la UI vive en \`src/\` con el tag \`\` ui\` \`\`
+→ IR declarativo que \`mountApp\` aplica al backend de cada plataforma.
+
+- NUNCA edites \`generated/\` ni \`targets/*/dist/\` (salida de build) y
+  no explores \`node_modules/\` para el contrato.
+- Toolchain: el binario \`elur\` se invoca vía los scripts de
+  \`package.json\` (\`dev\`, \`build:*\`, \`doctor\`, \`sdui:catalog\`).
+- Contrato completo: \`AGENTS.md\`.
+`;
+
+// Claude Code y Gemini CLI soportan import de memoria con @ruta.
+writeFileSync(join(dest, "CLAUDE.md"), `# CLAUDE\n\n@./AGENTS.md\n`);
+writeFileSync(join(dest, "GEMINI.md"), `# GEMINI\n\n@./AGENTS.md\n`);
+
+// VS Code Copilot adjunta .github/copilot-instructions.md a cada prompt.
+mkdirSync(join(dest, ".github"), { recursive: true });
+writeFileSync(join(dest, ".github/copilot-instructions.md"),
+    `# ${appName} — Copilot instructions\n\n${agentsDigest}`);
+
+// Cursor: regla con alwaysApply (entra en contexto desde el primer prompt).
+mkdirSync(join(dest, ".cursor/rules"), { recursive: true });
+writeFileSync(join(dest, ".cursor/rules/elur.mdc"), `---
+description: Reglas Elur ${template === "sdui" ? "SDUI/A2UI — UI en vivo via tools MCP" : "— app ui-tag → IR por plataforma"}
+alwaysApply: true
+---
+
+${agentsDigest}`);
+
 const sduiReadme = template === "sdui" ? `## SDUI / A2UI en vivo (este template)
 
 \`\`\`bash
