@@ -210,10 +210,12 @@ publicar una versión":
    # o solo versiones:  bun cli/sync-platform-packages.mjs --version X.Y.Z
    ```
 
-   Lockstep = `package.json` + `packages/{android,linux,linux-x64,
-   windows,windows-x64}` y sus `peer/optionalDependencies`
-   `@elurjs/* → X.Y.Z`. (`packages/i18n|kv|location` NO van en
-   lockstep — versionan aparte.)
+   Lockstep = **todos los paquetes de plataforma publicados**:
+   `@elurjs/universal` (raíz) + `@elurjs/{android,linux,linux-x64,
+   windows,windows-x64}` — libs y paquetes de binarios a la misma
+   `X.Y.Z`, incluyendo las `peer/optionalDependencies` internas
+   `@elurjs/* → X.Y.Z`. Nunca publicar uno sin los otros; el resto de
+   `packages/` no entra en el release.
 3. **Binarios en el tarball** — `native/layout-oracle/prebuilt/` se
    stagea desde los artifacts `oracle-*` de `build-hosts.yml` (local:
    `gh run download` + copia a `prebuilt/<plat>-<arch>/`, gitignored).
