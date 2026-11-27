@@ -34,6 +34,13 @@ import {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
 const args = process.argv.slice(2);
+if (args.includes("--help") || args.includes("-h")) {
+    console.log(
+        "uso: elur dev [--target web|android|linux|windows] [--app src/entry.ts] " +
+        "[--port 3419] [--strict-port] [--full] [--no-serve] [--dev-fast] [--json]",
+    );
+    process.exit(0);
+}
 const opt = (n) => {
     const i = args.indexOf(n);
     return i >= 0 ? args[i + 1] : undefined;

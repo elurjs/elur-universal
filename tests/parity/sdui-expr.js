@@ -27,6 +27,9 @@ assert(evalExpr({ div: [{ ref: "a" }, 0] }, read) === null, "div/0 → null (tot
 assert(evalExpr({ concat: ["v=", { ref: "a" }] }, read) === "v=7", "concat");
 assert(evalExpr({ if: [{ eq: [{ ref: "a" }, 7] }, "si", "no"] }, read) === "si", "if");
 assert(evalExpr({ get: [{ lit: { x: 3 } }, "x"] }, read) === 3, "get");
+assert(evalExpr({ get: [{ lit: ["a", "b", "c", "d", "e", "f", "g", "h"] }, { ref: "a" }] }, read) === "h", "get con índice dinámico Expr (ADR-0226)");
+assert(evalExpr({ get: [{ lit: { k7: 99 } }, { concat: ["k", { ref: "a" }] }] }, read) === 99, "get con clave dinámica Expr (ADR-0226)");
+assert(evalExpr({ get: [{ lit: {} }, "constructor"] }, read) === null, "get bloquea prototipo");
 assert(evalExpr({ len: [1, 2, 3] }, read) === null, "len de literal array → null");
 assert(evalExpr({ len: { lit: [1, 2, 3] } }, read) === 3, "len de lit array");
 assert(evalExpr({ "nope": 1 }, read) === null, "op desconocida → null");

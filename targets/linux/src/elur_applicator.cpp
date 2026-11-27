@@ -2818,8 +2818,9 @@ void Applicator::applyStyle(int id, const std::string &key, bool isNum,
     n.padR = orf(pv("paddingRight"), rtl_ ? start : end);
     n.padT = orf(pv("paddingTop"), orf(pv("paddingBlockStart"), blk));
     n.padB = orf(pv("paddingBottom"), orf(pv("paddingBlockEnd"), blk));
-    if (n.type == "text" || n.type == "button" || n.type == "text-input" ||
-        n.type == "switch" || n.type == "slider" || n.type == "image") {
+    if (n.type == "text" || (n.type == "button" && !n.inner) ||
+        n.type == "text-input" || n.type == "switch" ||
+        n.type == "slider" || n.type == "image") {
       char t0[24], t1[24], t2[24], t3[24];
       char b[96];
       snprintf(b, sizeof(b), "%spx %spx %spx %spx", cssNum(n.padT, t0),
@@ -4341,9 +4342,11 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
         auto pi = nodes_.find(parentId);
         if (pi != nodes_.end())
           parent = &pi->second;
-        // Absorción en button: el hijo text va como child del
-        // botón (su label) — Yoga ya lo marcó absorbido.
-        if (parent && parent->type == "button") {
+        // Absorción en button: hijo text único va como label directo;
+        // hijos compuestos (row/column, ADR-0226) montan sobre un
+        // GtkFixed interno posicionado por Yoga (paridad Windows).
+        if (parent && parent->type == "button" && child.type == "text" &&
+            !parent->inner) {
           gtk_button_set_child(GTK_BUTTON(parent->w), child.w);
           child.absorbedBy = parentId;
           // El label nace con xalign/yalign=0 (texto fluye arriba-
@@ -4355,6 +4358,13 @@ void Applicator::applyFrame(JSContext *ctx, JSValueConst v) {
           if (GTK_IS_LABEL(child.w))
             gtk_label_set_yalign(GTK_LABEL(child.w), 0.5f);
         } else {
+          if (parent && parent->type == "button" && !parent->inner) {
+            parent->inner = gtk_fixed_new();
+            gtk_widget_add_css_class(parent->inner, "elur-node");
+            gtk_button_set_child(GTK_BUTTON(parent->w), parent->inner);
+            if (parent->visual.erase("__pad") > 0)
+              applyVisualCss(*parent);
+          }
           GtkWidget *surf = surfaceOf(parentId);
           if (GTK_IS_FIXED(surf)) {
             // GtkFixed no tiene z-index: el orden de

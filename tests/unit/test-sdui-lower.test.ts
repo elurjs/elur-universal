@@ -214,6 +214,42 @@ describe("sdui lower (ADR-0182)", () => {
         expect(diagnostics.some((d) => d.rule === "sdui.node.catalog"))
             .toBe(true);
     });
+
+    it("ADR-0226: when+else propaga flex de ramas y valida props.text / style kebab-case", async () => {
+        const r = mountEnvelope({
+            sdui: SDUI_VERSION,
+            signals: { vw: 390 },
+            doc: {
+                root: {
+                    when: { gte: [{ ref: "vw" }, 840] },
+                    then: { type: "row", style: { flex: 1 }, children: [{ type: "text", text: "wide" }] },
+                    else: { type: "scroll-view", style: { flex: 1 }, children: [{ type: "text", text: "compact" }] },
+                },
+            },
+        }, {});
+        expect(r.document.root.style?.flex).toBe(1);
+
+        const vText = validateEnvelope({
+            sdui: SDUI_VERSION,
+            doc: { root: { type: "text", props: { text: "equivocado" } } },
+        });
+        expect(vText.ok).toBe(false);
+        expect(vText.diagnostics.some((d) => d.rule === "sdui.prop.text")).toBe(true);
+
+        const vStyleInProps = validateEnvelope({
+            sdui: SDUI_VERSION,
+            doc: { root: { type: "text", text: "ok", props: { fontSize: 16 } } },
+        });
+        expect(vStyleInProps.ok).toBe(false);
+        expect(vStyleInProps.diagnostics.some((d) => d.rule === "sdui.prop.style_in_props")).toBe(true);
+
+        const vKebab = validateEnvelope({
+            sdui: SDUI_VERSION,
+            doc: { root: { type: "column", style: { "background-color": "#111" } as never } },
+        });
+        expect(vKebab.ok).toBe(false);
+        expect(vKebab.diagnostics.some((d) => d.rule === "sdui.style.kebab")).toBe(true);
+    });
 });
 
 describe("sdui list — each/listas del dialecto (ADR-0182 §each)", () => {

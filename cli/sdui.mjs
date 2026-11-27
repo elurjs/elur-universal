@@ -35,7 +35,8 @@ import {
     irToOracleInput, layoutRules, a11yRules, parseOracleRects,
     EXPR_OPS, EXPR_SIGNATURES,
     A2UI_BASIC_CATALOG, A2UI_BASIC_CATALOG_V1, A2UI_CATALOG_SPEC,
-    A2UI_COMPONENTS, A2UI_VERSIONS,
+    A2UI_COMPONENTS, A2UI_VERSIONS, A2UI_WIRE_VERSION,
+    a2uiSigPayload, verifyA2uiSignature,
     createA2uiRenderer, diagnostic,
 } from "../src/sdui/index.ts";
 import { CAPABILITY_PLATFORMS } from "../src/ir/schema.ts";
@@ -46,6 +47,29 @@ const args = process.argv.slice(2);
 const sub = args[0];
 const asJson = args.includes("--json");
 const isStatic = args.includes("--static");
+
+if (!sub || sub === "help" || sub === "--help" || sub === "-h" ||
+    args.includes("--help") || args.includes("-h")) {
+    console.log(
+        "uso: elur sdui <subcomando> [opciones]\n\n" +
+        "Subcomandos:\n" +
+        "  catalog [--json]                     Vocabulario SDUI + A2UI\n" +
+        "  validate <file> [--require-sig ...]  Valida esquema, intents y firma\n" +
+        "  lower <file> [--platform <p>]        Baja el envelope a IRDocument\n" +
+        "  render <file> [--viewport WxH]       Rects por nodo con yoga_oracle\n" +
+        "  inspect <file> [--viewport WxH]      Render + reglas layout/a11y\n" +
+        "  trace <file> [--json]                Ops del Display List al montar\n" +
+        "  parity <file> [--platforms ...]      Compara rects entre perfiles\n" +
+        "  serve <file> [--platform <p>]        Payload servido por perfil\n" +
+        "  keygen [--out <prefijo>]             Genera par Ed25519 (.key/.pub)\n" +
+        "  sign <file> --key <pem> [--kid id]   Firma un envelope con Ed25519\n" +
+        "  gateway [--dir docs] [--port 8471]   Servidor HTTP vivo SDUI/A2UI\n" +
+        "          [--key k.key --pubkey k.pub --require-sig] [--port-fallback]\n" +
+        "  mcp [--key k.key --kid app]          Servidor MCP stdio JSON-RPC\n" +
+        "      [--gateway http://127.0.0.1:8471]",
+    );
+    process.exit(0);
+}
 
 const die = (msg) => { console.error(msg); process.exit(2); };
 
@@ -125,6 +149,18 @@ function signEnvelopeWithPem(env, privPem, kid) {
     const clone = { ...env };
     delete clone.sig;
     const payload = sigPayload(clone);
+    const sig = cryptoSign(null, Buffer.from(payload, "utf8"), priv)
+        .toString("base64url");
+    clone.sig = { alg: "ed25519", key: pub, sig, ...(kid ? { kid } : {}) };
+    return clone;
+}
+
+function signA2uiWithPem(frame, privPem, kid) {
+    const priv = createPrivateKey(privPem);
+    const pub = createPublicKey(priv).export({ format: "jwk" }).x;
+    const clone = { ...frame, a2ui: frame.a2ui ?? A2UI_WIRE_VERSION };
+    delete clone.sig;
+    const payload = a2uiSigPayload(clone);
     const sig = cryptoSign(null, Buffer.from(payload, "utf8"), priv)
         .toString("base64url");
     clone.sig = { alg: "ed25519", key: pub, sig, ...(kid ? { kid } : {}) };
@@ -586,16 +622,47 @@ const DEFAULT_A2UI_MANIFEST = {
     },
 };
 
+const A2UI_REJECT_RULES = new Set([
+    "sdui.a2ui.shape",
+    "sdui.a2ui.surface",
+    "sdui.a2ui.data",
+    "sdui.a2ui.message",
+]);
+
+function promoteA2uiRejects(diags) {
+    return diags.map((d) =>
+        A2UI_REJECT_RULES.has(d.rule) && d.severity !== "error"
+            ? { ...d, severity: "error" }
+            : d);
+}
+
+function inferA2uiSurfaceId(messages, explicit) {
+    if (typeof explicit === "string" && explicit.length > 0) return explicit;
+    if (Array.isArray(messages)) {
+        for (const m of messages) {
+            const sid = m?.createSurface?.surfaceId ??
+                m?.updateComponents?.surfaceId ??
+                m?.updateDataModel?.surfaceId ??
+                m?.deleteSurface?.surfaceId;
+            if (typeof sid === "string" && sid.length > 0) return sid;
+        }
+    }
+    return null;
+}
+
 function inspectA2uiMessages(messages, opts = {}) {
     if (!Array.isArray(messages) || messages.length === 0) {
         throw new Error("messages debe ser un array no vacío de mensajes A2UI");
     }
     const r = createA2uiRenderer();
-    const applyDiags = [];
-    for (const m of messages) {
-        applyDiags.push(...r.apply(m));
+    for (const bm of opts.baselineMessages ?? []) {
+        r.apply(bm);
     }
-    const targetSurface = opts.surfaceId ?? r.surfaces()[0] ?? "default";
+    const applyDiags = promoteA2uiRejects(
+        messages.flatMap((m) => r.apply(m)),
+    );
+    const targetSurface = inferA2uiSurfaceId(messages, opts.surfaceId) ??
+        r.surfaces()[0] ?? "default";
     const env = r.envelope(targetSurface);
     const transDiags = r.envelopeDiagnostics(targetSurface);
     if (!env) {
@@ -638,8 +705,10 @@ if (sub === "gateway") {
     //   POST /action     → registra acciones de vuelta desde la app (a2ui.action / intents)
     //   GET  /actions    → devuelve cola reciente de acciones para inspección del agente
     const port = Number(flag("port") ?? "8471");
-    // --strict-port fija el puerto; si no, se avanza hasta uno libre.
-    const strictPort = args.includes("--strict-port");
+    // ADR-0226: puerto estricto por defecto — clientes y MCP fijan :8471;
+    // avanzar en silencio los dejaba hablando con otro proceso.
+    const allowPortFallback = args.includes("--port-fallback");
+    const epoch = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const docsDir = flag("dir");
     const keyFile = flag("key");
     const defaultKid = flag("kid") ?? "app";
@@ -647,9 +716,11 @@ if (sub === "gateway") {
         ? readFileSync(resolve(keyFile), "utf-8")
         : null;
     const docIdRe = /^[A-Za-z0-9_-]+$/;
+    const actionKindRe = /^[A-Za-z0-9_.:-]{1,64}$/;
     const docsMem = new Map();
     const a2uiRenderer = createA2uiRenderer();
     const a2uiHistory = new Map();
+    const a2uiFrames = new Map();
     const actionsLog = [];
     const sseClients = new Set();
     let rev = 0;
@@ -667,6 +738,7 @@ if (sub === "gateway") {
                 rev, seqFloor, liveItem,
                 docs: Object.fromEntries(docsMem),
                 a2uiHistory: Object.fromEntries(a2uiHistory),
+                a2uiFrames: Object.fromEntries(a2uiFrames),
                 actions: actionsLog,
             }));
         } catch { /* docs/ no escribible — el estado queda solo en memoria */ }
@@ -711,7 +783,13 @@ if (sub === "gateway") {
                 }
             }
             for (const [sid, msgs] of Object.entries(st.a2uiHistory ?? {})) {
-                if (Array.isArray(msgs)) a2uiHistory.set(sid, msgs);
+                if (Array.isArray(msgs)) {
+                    a2uiHistory.set(sid, msgs);
+                    for (const m of msgs) a2uiRenderer.apply(m);
+                }
+            }
+            for (const [sid, flist] of Object.entries(st.a2uiFrames ?? {})) {
+                if (Array.isArray(flist)) a2uiFrames.set(sid, flist);
             }
             if (Array.isArray(st.actions)) actionsLog.push(...st.actions.slice(-50));
             if (st.liveItem && typeof st.liveItem === "object") {
@@ -735,20 +813,21 @@ if (sub === "gateway") {
     };
 
     const maxBodyBytes = Math.max(4096, Number(flag("max-body") ?? String(1024 * 1024)));
-    const readJsonBody = (req) => new Promise((resolveBody, rejectBody) => {
+    const maxActionBytes = 64 * 1024;
+    const readJsonBody = (req, limit = maxBodyBytes) => new Promise((resolveBody, rejectBody) => {
         let body = "";
         let byteLen = 0;
         let tooLarge = false;
         req.on("data", (c) => {
             byteLen += typeof c === "string" ? Buffer.byteLength(c) : c.length;
-            if (byteLen > maxBodyBytes) {
+            if (byteLen > limit) {
                 if (!tooLarge) {
                     tooLarge = true;
-                    const err = new Error(`body supera el límite de ${maxBodyBytes} bytes`);
+                    const err = new Error(`body supera el límite de ${limit} bytes`);
                     err.code = "BODY_TOO_LARGE";
                     rejectBody(err);
                 }
-                if (byteLen > maxBodyBytes * 16) req.destroy();
+                if (byteLen > limit * 16) req.destroy();
                 return;
             }
             body += c;
@@ -783,25 +862,75 @@ if (sub === "gateway") {
         if (req.method === "GET" &&
             (pathname === "/" || pathname === "/favicon.ico")) {
             return send(200, {
-                ok: true, rev, seqFloor,
+                ok: true, rev, seqFloor, epoch,
+                dir: docsDir ? resolve(docsDir) : null,
                 rutas: "POST /serve | POST /publish | GET /poll | " +
                     "GET /stream | POST /action | GET /actions",
             });
         }
 
         if (req.method === "GET" && pathname === "/poll") {
-            const since = Number(urlObj.searchParams.get("since") ?? "0");
-            if (rev > since && liveItem) {
+            const qSid = urlObj.searchParams.get("surfaceId");
+            if (qSid && a2uiHistory.has(qSid)) {
+                const flist = a2uiFrames.get(qSid) ?? [];
+                return send(200, {
+                    rev,
+                    epoch,
+                    changed: true,
+                    kind: "a2ui",
+                    surfaceId: qSid,
+                    append: false,
+                    messages: a2uiHistory.get(qSid) ?? [],
+                    snapshotMessages: a2uiHistory.get(qSid) ?? [],
+                    frames: flist.map((x) => x.frame),
+                });
+            }
+            const rawSince = Number(urlObj.searchParams.get("since") ?? "0");
+            const since = Number.isFinite(rawSince) && rawSince >= 0 ? rawSince : 0;
+            const clientEpoch = urlObj.searchParams.get("epoch") ?? "";
+            const regressed = rawSince > rev ||
+                (clientEpoch.length > 0 && clientEpoch !== epoch);
+            if ((rev > since || regressed) && liveItem) {
+                if (liveItem.kind === "a2ui") {
+                    const flist = a2uiFrames.get(liveItem.surfaceId) ?? [];
+                    const full = since === 0 || regressed ||
+                        (flist.length > 0 && since < flist[0].rev);
+                    const picked = full
+                        ? flist.map((x) => x.frame)
+                        : flist.filter((x) => x.rev > since).map((x) => x.frame);
+                    const framesOut = picked.length > 0
+                        ? picked
+                        : (liveItem.frame ? [liveItem.frame] : []);
+                    const mergedMsgs = full
+                        ? liveItem.snapshotMessages
+                        : framesOut.flatMap((f) => f.messages);
+                    const isAppend = !full && framesOut.length > 0 &&
+                        framesOut.every((f) => f.append === true);
+                    return send(200, {
+                        ...liveItem,
+                        rev,
+                        epoch,
+                        reset: regressed,
+                        changed: true,
+                        append: isAppend,
+                        messages: mergedMsgs,
+                        frames: framesOut,
+                    });
+                }
                 return send(200, {
                     ...liveItem,
                     rev,
+                    epoch,
+                    reset: regressed,
                     changed: true,
-                    ...(since === 0 && liveItem.kind === "a2ui"
-                        ? { append: false, messages: liveItem.snapshotMessages }
-                        : {}),
                 });
             }
-            return send(200, { rev, changed: false });
+            return send(200, {
+                rev,
+                epoch,
+                ...(regressed ? { reset: true } : {}),
+                changed: false,
+            });
         }
 
         if (req.method === "GET" && pathname === "/stream") {
@@ -811,16 +940,26 @@ if (sub === "gateway") {
                 "cache-control": "no-cache, no-transform",
                 connection: "keep-alive",
             });
+            const flist = liveItem?.kind === "a2ui"
+                ? (a2uiFrames.get(liveItem.surfaceId) ?? []).map((x) => x.frame)
+                : [];
             const initial = liveItem
                 ? {
                     ...liveItem,
                     rev,
+                    epoch,
                     changed: true,
                     ...(liveItem.kind === "a2ui"
-                        ? { append: false, messages: liveItem.snapshotMessages }
+                        ? {
+                            append: false,
+                            messages: liveItem.snapshotMessages,
+                            frames: flist.length > 0
+                                ? flist
+                                : (liveItem.frame ? [liveItem.frame] : []),
+                        }
                         : {}),
                 }
-                : { rev, changed: false };
+                : { rev, epoch, changed: false };
             res.write(`data: ${JSON.stringify(initial)}\n\n`);
             sseClients.add(res);
             req.on("close", () => { sseClients.delete(res); });
@@ -830,19 +969,58 @@ if (sub === "gateway") {
         if (req.method === "GET" && pathname === "/actions") {
             const clear = urlObj.searchParams.get("clear") === "1";
             const copy = actionsLog.slice();
-            if (clear) actionsLog.length = 0;
+            if (clear) {
+                actionsLog.length = 0;
+                saveState();
+            }
             return send(200, { actions: copy });
         }
 
         if (req.method === "POST" && pathname === "/action") {
             let act;
-            try { act = await readJsonBody(req); } catch (err) {
+            try { act = await readJsonBody(req, maxActionBytes); } catch (err) {
                 if (err?.code === "BODY_TOO_LARGE") {
-                    return send(413, { error: err.message });
+                    return send(413, {
+                        ok: false,
+                        diagnostics: [{
+                            rule: "sdui.gateway.body_too_large", class: "schema",
+                            severity: "error", message: err.message,
+                        }],
+                    });
                 }
-                return send(400, { error: "body no es JSON" });
+                return send(400, {
+                    ok: false,
+                    diagnostics: [{
+                        rule: "sdui.gateway.body", class: "schema",
+                        severity: "error", message: "body no es JSON",
+                    }],
+                });
             }
-            const entry = { ts: Date.now(), ...act };
+            const validKind = act !== null && typeof act === "object" &&
+                !Array.isArray(act) &&
+                typeof act.kind === "string" && actionKindRe.test(act.kind);
+            const validPlatform = act?.platform === undefined ||
+                (typeof act.platform === "string" && act.platform.length <= 32);
+            const validPayload = act?.payload === undefined ||
+                (act.payload !== null && typeof act.payload === "object" &&
+                    !Array.isArray(act.payload));
+            if (!validKind || !validPlatform || !validPayload) {
+                return send(400, {
+                    ok: false,
+                    diagnostics: [{
+                        rule: "sdui.gateway.action",
+                        class: "schema",
+                        severity: "error",
+                        message: "action exige objeto {kind:string, platform?:string, payload?:object}",
+                    }],
+                });
+            }
+            const entry = {
+                ts: Date.now(),
+                kind: act.kind,
+                ...(act.platform !== undefined ? { platform: act.platform } : {}),
+                ...(act.payload !== undefined ? { payload: act.payload } : {}),
+            };
             actionsLog.push(entry);
             if (actionsLog.length > 50) actionsLog.shift();
             saveState();
@@ -873,6 +1051,7 @@ if (sub === "gateway") {
                 const msgs = pub?.messages;
                 if (!Array.isArray(msgs) || msgs.length === 0) {
                     return send(400, {
+                        ok: false,
                         diagnostics: [{
                             rule: "sdui.a2ui.messages", class: "schema",
                             severity: "error", message: "messages[] requerido para kind=a2ui",
@@ -880,26 +1059,21 @@ if (sub === "gateway") {
                     });
                 }
                 const append = pub?.append === true;
-                let surfaceId = typeof pub?.surfaceId === "string" ? pub.surfaceId : null;
-                for (const m of msgs) {
-                    const sid = m?.createSurface?.surfaceId ??
-                        m?.updateComponents?.surfaceId ??
-                        m?.updateDataModel?.surfaceId ??
-                        m?.deleteSurface?.surfaceId;
-                    if (!surfaceId && typeof sid === "string") surfaceId = sid;
-                }
-                surfaceId = surfaceId ?? "agente";
-                if (!append) {
-                    a2uiRenderer.dispose(surfaceId);
-                    a2uiHistory.set(surfaceId, []);
-                }
-                const diags = [];
-                for (const m of msgs) diags.push(...a2uiRenderer.apply(m));
-                const prevHist = a2uiHistory.get(surfaceId) ?? [];
-                const snapshotMessages = [...prevHist, ...msgs];
-                a2uiHistory.set(surfaceId, snapshotMessages);
-                const env = a2uiRenderer.envelope(surfaceId);
-                diags.push(...a2uiRenderer.envelopeDiagnostics(surfaceId));
+                const surfaceId = inferA2uiSurfaceId(msgs, pub?.surfaceId) ?? "agente";
+                const prevHist = append ? (a2uiHistory.get(surfaceId) ?? []) : [];
+
+                // Validación transaccional en renderer temporal: un lote con
+                // errores o mensajes rechazados no muta estado ni consume rev.
+                const scratch = createA2uiRenderer();
+                for (const bm of prevHist) scratch.apply(bm);
+                const applyDiags = promoteA2uiRejects(
+                    msgs.flatMap((m) => scratch.apply(m)),
+                );
+                const diags = [
+                    ...applyDiags,
+                    ...scratch.envelopeDiagnostics(surfaceId),
+                ];
+                const env = scratch.envelope(surfaceId);
                 if (env) {
                     const effManifest = pub?.manifest && typeof pub.manifest === "object"
                         ? pub.manifest : (manifest ?? DEFAULT_A2UI_MANIFEST);
@@ -909,20 +1083,85 @@ if (sub === "gateway") {
                 if (diags.some((d) => d.severity === "error")) {
                     return send(400, { ok: false, diagnostics: diags });
                 }
+
+                let frame = {
+                    a2ui: A2UI_WIRE_VERSION,
+                    surfaceId,
+                    append,
+                    messages: msgs,
+                    ...(typeof pub?.seq === "number" ? { seq: pub.seq } : {}),
+                    ...(typeof pub?.notAfter === "number" ? { notAfter: pub.notAfter } : {}),
+                    ...(pub?.sig ? { sig: pub.sig } : {}),
+                };
+                if (gatewayPrivPem && (!frame.sig || pub?.sign === true)) {
+                    const nextSeq = typeof frame.seq === "number" && frame.seq >= seqFloor
+                        ? frame.seq : seqFloor;
+                    seqFloor = nextSeq + 1;
+                    frame.seq = nextSeq;
+                    frame = signA2uiWithPem(
+                        frame, gatewayPrivPem, pub?.kid ?? frame.sig?.kid ?? defaultKid);
+                } else if (typeof frame.seq === "number") {
+                    if (frame.seq < seqFloor) {
+                        return send(409, {
+                            ok: false,
+                            diagnostics: [{
+                                rule: "sdui.env.rollback",
+                                class: "intent-auth",
+                                severity: "error",
+                                message: `seq ${frame.seq} < seqFloor ${seqFloor} del gateway`,
+                                expected: `>= ${seqFloor}`,
+                                actual: String(frame.seq),
+                            }],
+                        });
+                    }
+                    seqFloor = frame.seq + 1;
+                }
+                if (requireSig) {
+                    const v = await verifyA2uiSignature(frame, makeVerifier(pubkey));
+                    if (!v.ok) {
+                        return send(400, { ok: false, diagnostics: v.diagnostics });
+                    }
+                }
+
+                if (!append) {
+                    a2uiRenderer.dispose(surfaceId);
+                    a2uiHistory.set(surfaceId, []);
+                    a2uiFrames.set(surfaceId, []);
+                }
+                for (const m of msgs) a2uiRenderer.apply(m);
+                const snapshotMessages = [...prevHist, ...msgs];
+                a2uiHistory.set(surfaceId, snapshotMessages);
                 rev += 1;
+                const nextFrames = [...(a2uiFrames.get(surfaceId) ?? []), { rev, frame }];
+                a2uiFrames.set(surfaceId, nextFrames);
                 liveItem = {
                     rev,
                     kind: "a2ui",
+                    a2ui: A2UI_WIRE_VERSION,
                     surfaceId,
                     append,
                     messages: msgs,
                     snapshotMessages,
+                    seq: frame.seq ?? null,
+                    ...(frame.sig ? { sig: frame.sig } : {}),
+                    frame,
                     updatedAt: Date.now(),
                 };
                 saveState();
-                broadcastLive({ ...liveItem, changed: true });
+                broadcastLive({
+                    ...liveItem,
+                    epoch,
+                    frames: [frame],
+                    changed: true,
+                });
                 return send(200, {
-                    ok: true, rev, kind: "a2ui", surfaceId, diagnostics: diags,
+                    ok: true,
+                    rev,
+                    seq: frame.seq ?? null,
+                    signed: Boolean(frame.sig),
+                    kind: "a2ui",
+                    surfaceId,
+                    diagnostics: diags,
                 });
             }
 
@@ -985,7 +1224,7 @@ if (sub === "gateway") {
                 updatedAt: Date.now(),
             };
             saveState();
-            broadcastLive({ ...liveItem, changed: true });
+            broadcastLive({ ...liveItem, epoch, changed: true });
             return send(200, {
                 ok: true,
                 rev,
@@ -1084,10 +1323,18 @@ if (sub === "gateway") {
     });
     const tryListen = (p, left) => {
         srv.once("error", (e) => {
-            if (e?.code === "EADDRINUSE" && left > 0) {
-                console.error(`[sdui] :${p} ocupado — probando :${p + 1}`);
-                tryListen(p + 1, left - 1);
-                return;
+            if (e?.code === "EADDRINUSE") {
+                if (left > 0) {
+                    console.error(`[sdui] :${p} ocupado — probando :${p + 1}`);
+                    tryListen(p + 1, left - 1);
+                    return;
+                }
+                console.error(
+                    `[sdui] error: el puerto :${p} ya está ocupado ` +
+                    `(¿otro gateway corriendo?). Detén el proceso previo ` +
+                    `o usa --port <N> / --port-fallback.`,
+                );
+                process.exit(1);
             }
             throw e;
         });
@@ -1098,7 +1345,7 @@ if (sub === "gateway") {
                 (p !== port ? ` (auto — :${port} ocupado)` : ""));
         });
     };
-    tryListen(port, strictPort ? 0 : 20);
+    tryListen(port, allowPortFallback ? 20 : 0);
 }
 
 if (sub === "mcp") {
@@ -1189,13 +1436,15 @@ if (sub === "mcp") {
         {
             name: "a2ui_inspect",
             description: "Traduce mensajes Google A2UI (v0.9/v1.0: createSurface, " +
-                "updateComponents, updateDataModel) al dialecto SDUI y ejecuta " +
+                "updateComponents, updateDataModel — completos o deltas sobre una " +
+                "superficie ya publicada en el gateway) al dialecto SDUI y ejecuta " +
                 "el oráculo Yoga C++ + reglas layout/a11y",
             inputSchema: {
                 type: "object",
                 properties: {
                     messages: { type: "array", items: { type: "object" } },
                     surfaceId: { type: "string" },
+                    gateway: { type: "string" },
                     viewport: { type: "string" },
                     platform: { type: "string" },
                 },
@@ -1272,16 +1521,53 @@ if (sub === "mcp") {
         }
         return out;
     };
+    const hydrateA2uiBaseline = async (messages, explicitSid, gwUrl) => {
+        if (!Array.isArray(messages) || messages.length === 0) return [];
+        const targetSid = inferA2uiSurfaceId(messages, explicitSid);
+        const hasCreate = messages.some((m) =>
+            m?.createSurface !== undefined &&
+            (!targetSid || m.createSurface?.surfaceId === targetSid));
+        if (hasCreate) return [];
+        const gw = String(gwUrl ?? defaultGateway).replace(/\/+$/, "");
+        const qs = targetSid ? `&surfaceId=${encodeURIComponent(targetSid)}` : "";
+        try {
+            const r = await fetch(`${gw}/poll?since=0${qs}`, {
+                signal: AbortSignal.timeout(1500),
+            });
+            if (!r.ok) return [];
+            const data = await r.json();
+            return Array.isArray(data?.snapshotMessages) ? data.snapshotMessages : [];
+        } catch {
+            return [];
+        }
+    };
+    const syncMcpSeq = async (gw, explicitSeq) => {
+        try {
+            const info = await (await fetch(`${gw}/`, {
+                signal: AbortSignal.timeout(1500),
+            })).json();
+            if (typeof info?.seqFloor === "number" && info.seqFloor > mcpSeq) {
+                mcpSeq = info.seqFloor;
+            }
+        } catch { /* gateway offline o sin seqFloor — usa mcpSeq local */ }
+        const nextSeq = typeof explicitSeq === "number" && explicitSeq >= mcpSeq
+            ? explicitSeq : mcpSeq;
+        mcpSeq = nextSeq + 1;
+        return nextSeq;
+    };
     const callTool = async (name, a) => {
         if (name === "sdui_catalog") {
             return buildCatalog(a ?? {});
         }
         if (name === "a2ui_inspect") {
+            const baselineMessages = await hydrateA2uiBaseline(
+                a?.messages, a?.surfaceId, a?.gateway);
             return inspectA2uiMessages(a?.messages, {
                 surfaceId: a?.surfaceId,
                 viewport: a?.viewport,
                 platform: a?.platform,
                 manifest: a?.manifest,
+                baselineMessages,
             });
         }
         if (name === "sdui_actions") {
@@ -1292,13 +1578,18 @@ if (sub === "mcp") {
         }
         if (name === "a2ui_publish") {
             const append = a?.append === true;
+            const gw = String(a?.gateway ?? defaultGateway).replace(/\/+$/, "");
+            const baselineMessages = append
+                ? await hydrateA2uiBaseline(a?.messages, a?.surfaceId, gw)
+                : [];
             let checkDiags = [];
-            if (!append) {
+            if (!append || baselineMessages.length > 0) {
                 const check = inspectA2uiMessages(a?.messages, {
                     surfaceId: a?.surfaceId,
                     platform: a?.platform,
                     viewport: a?.viewport,
                     manifest: a?.manifest,
+                    baselineMessages,
                 });
                 checkDiags = check.diagnostics;
                 if (!check.ok) {
@@ -1309,15 +1600,24 @@ if (sub === "mcp") {
                     };
                 }
             }
-            const gw = String(a?.gateway ?? defaultGateway).replace(/\/+$/, "");
+            const surfaceId = inferA2uiSurfaceId(a?.messages, a?.surfaceId) ?? "agente";
+            let frame = {
+                a2ui: A2UI_WIRE_VERSION,
+                surfaceId,
+                append,
+                messages: a?.messages,
+            };
+            if (mcpPrivPem) {
+                frame.seq = await syncMcpSeq(gw, a?.seq);
+                frame = signA2uiWithPem(frame, mcpPrivPem, a?.kid ?? defaultKid);
+            }
             const r = await fetch(`${gw}/publish`, {
                 method: "POST",
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify({
                     kind: "a2ui",
-                    surfaceId: a?.surfaceId,
-                    append,
-                    messages: a?.messages,
+                    ...frame,
+                    kid: a?.kid ?? defaultKid,
                     ...(a?.manifest ? { manifest: a.manifest } : {}),
                 }),
             });
@@ -1379,17 +1679,8 @@ if (sub === "mcp") {
             const docName = typeof a.doc === "string" && a.doc ? a.doc : "home";
             const gw = String(a?.gateway ?? defaultGateway).replace(/\/+$/, "");
             if (mcpPrivPem) {
-                try {
-                    const info = await (await fetch(`${gw}/`)).json();
-                    if (typeof info?.seqFloor === "number" && info.seqFloor > mcpSeq) {
-                        mcpSeq = info.seqFloor;
-                    }
-                } catch { /* gateway offline o sin seqFloor — usa mcpSeq local */ }
-                const nextSeq = typeof outEnv.seq === "number" && outEnv.seq >= mcpSeq
-                    ? outEnv.seq : mcpSeq;
-                mcpSeq = nextSeq + 1;
-                outEnv.seq = nextSeq;
-                if (!outEnv.etag) outEnv.etag = `${docName}@${nextSeq}`;
+                outEnv.seq = await syncMcpSeq(gw, outEnv.seq);
+                if (!outEnv.etag) outEnv.etag = `${docName}@${outEnv.seq}`;
                 outEnv = signEnvelopeWithPem(
                     outEnv, mcpPrivPem, a.kid ?? outEnv.sig?.kid ?? defaultKid);
             }

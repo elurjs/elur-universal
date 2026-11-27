@@ -438,9 +438,11 @@ void yogaInsertChild(int parentId, int childId, int index) {
     auto p = g_nodes.find(parentId);
     if (p == g_nodes.end())
       return;
-    // button absorbe el hijo text como label (mismo caso que Kotlin):
-    // no entra al árbol; el padre pasa a medirse como hoja.
-    if (p->second.type == "button") {
+    // button absorbe el hijo text único como label (mismo caso que Kotlin):
+    // no entra al árbol; el padre pasa a medirse como hoja. Hijos compuestos
+    // (row/column, ADR-0226) sí entran al árbol Yoga bajo el button.
+    if (p->second.type == "button" && c->second.type == "text" &&
+        YGNodeGetChildCount(p->second.node) == 0) {
       YGNodeSetMeasureFunc(p->second.node, measureLeaf);
       YGNodeSetBaselineFunc(p->second.node, baselineLeaf);
       g_absorbedByButton[childId] = parentId;

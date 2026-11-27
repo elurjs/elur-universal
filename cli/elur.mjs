@@ -32,6 +32,20 @@ const project = process.cwd();
 const args = process.argv.slice(2);
 
 const cmd = args[0];
+if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
+    console.log(
+        "uso: elur <comando> [opciones]\n\n" +
+        "Comandos principales:\n" +
+        "  create <dir> [--template default|sdui] [--platforms android,linux,windows]\n" +
+        "  add <android|linux|windows|all> [--local] [--no-install]\n" +
+        "  dev [--target web|android|linux|windows] [--app src/entry.ts]\n" +
+        "  build --target web|android|linux|windows [--apk|--aab] [--release]\n" +
+        "  sdui <catalog|validate|lower|render|inspect|gateway|mcp|keygen|sign>\n" +
+        "  doctor [--target web|android|linux|windows]\n" +
+        "  gen-routes | gen-route-types | gen-ssr-client | plugin | inspect",
+    );
+    process.exit(0);
+}
 
 const pkg = (p) => join(root, p);
 const jsRt = resolveJsRuntime(root);

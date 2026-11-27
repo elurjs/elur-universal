@@ -170,5 +170,49 @@ assert(
     "0.9 {path} → ref"
 );
 
+// ── ADR-0226: metadata.theme dark en v1.0 + surfaceId implícito en mountA2uiSurface ──
+r.apply({
+    version: "1.0",
+    createSurface: {
+        surfaceId: "darkSurf",
+        catalogId: CAT1,
+        metadata: {
+            theme: {
+                colorScheme: "dark",
+                primaryColor: "#38BDF8",
+                padding: 16,
+            },
+        },
+        components: [
+            { id: "root", component: "Column", children: ["c1"] },
+            { id: "c1", component: "Card", child: "b1" },
+            { id: "b1", component: "Button", child: "t1" },
+            { id: "t1", component: "Text", text: "Buscar" },
+        ],
+    },
+});
+var darkEnv = r.envelope("darkSurf");
+var darkJson = JSON.stringify(darkEnv.doc.root);
+assert(darkJson.indexOf('"#0F172A"') >= 0, "dark theme backgroundColor/contraste");
+assert(darkJson.indexOf('"#1E293B"') >= 0, "dark theme Card surface");
+assert(darkJson.indexOf('"#38BDF8"') >= 0, "dark theme primaryColor en Button");
+
+var surfHandle = mountA2uiSurface(createA2uiRenderer(), "autoSid", {
+    mount: function () { },
+});
+surfHandle.apply({
+    version: "1.0",
+    createSurface: {
+        surfaceId: "autoSid",
+        catalogId: CAT1,
+        components: [{ id: "root", component: "Text", text: { "@path": "/vw" } }],
+    },
+});
+var vwDiags = surfHandle.apply({
+    updateDataModel: { path: "/vw", value: 920 },
+});
+assert(vwDiags.length === 0 && surfHandle.mounted().signals.vw.value === 920,
+    "mountA2uiSurface.apply inyecta surfaceId+version implícitos (ADR-0226)");
+
 console.log("PARITY-END sdui-a2ui-v1 passed=" + passed + " failed=" + failed);
 if (failed > 0) { throw new Error("parity failed"); }

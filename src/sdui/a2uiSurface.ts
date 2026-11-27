@@ -119,6 +119,7 @@ export function mountA2uiSurface(
                 nav: opts.nav,
                 warn: opts.warn,
                 actions: actionsForMount(),
+                onEmit: opts.onEmit,
                 format: opts.format,
             }, opts.validate);
             mounted = m;
@@ -145,10 +146,27 @@ export function mountA2uiSurface(
 
     const apply = (msg: unknown): Diagnostic[] => {
         if (destroyed) return [];
-        const obj = msg !== null && typeof msg === "object"
+        let obj = msg !== null && typeof msg === "object"
             ? msg as Record<string, unknown> : null;
+        if (obj !== null) {
+            // ADR-0226 — completa surfaceId implícito en parches locales
+            // (p.ej. puente viewport `/vw`/`/vh` del shell consumidor).
+            for (const key of ["updateDataModel", "updateComponents", "deleteSurface"] as const) {
+                const inner = obj[key];
+                if (inner !== null && typeof inner === "object" &&
+                    (inner as { surfaceId?: unknown }).surfaceId === undefined) {
+                    const spec = renderer.specVersion(surfaceId);
+                    obj = {
+                        ...(spec && obj.version === undefined ? { version: spec } : {}),
+                        ...obj,
+                        [key]: { surfaceId, ...(inner as object) },
+                    };
+                    break;
+                }
+            }
+        }
         const structural = obj !== null && isStructural(obj);
-        const diags = renderer.apply(msg);
+        const diags = renderer.apply(obj ?? msg);
         all.push(...diags);
 
         if (structural) {

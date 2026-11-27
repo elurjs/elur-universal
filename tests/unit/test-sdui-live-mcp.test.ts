@@ -454,5 +454,115 @@ describe("SDUI/A2UI live gateway, MCP tools y --template sdui (ADR-0218)", () =>
         });
         expect(pubAfterRestart.published).toBe(true);
         expect(pubAfterRestart.seq).toBeGreaterThan(pubSdui.seq);
+
+        // ADR-0226 — S1/V1/V3/V6/F3/D2/D5: firma A2UI, rechazo de mensajes inválidos,
+        // validación de /action, a2ui_inspect stateful sobre deltas, /poll regresión y --help.
+        const helpRes = spawnSync("bun", [ELUR_CLI, "sdui", "gateway", "--help"], {
+            cwd: ROOT,
+            encoding: "utf8",
+            timeout: 5000,
+        });
+        expect(helpRes.status).toBe(0);
+        expect(helpRes.stdout).toContain("gateway");
+
+        const dupGw = spawnSync("bun", [ELUR_CLI, "sdui", "gateway", "--port", String(port)], {
+            cwd: ROOT,
+            encoding: "utf8",
+            timeout: 5000,
+        });
+        expect(dupGw.status).toBe(1);
+        expect(dupGw.stderr).toContain("ocupado");
+
+        const badAction = await fetch(`${gwUrl}/action`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ bad: 1 }),
+        });
+        expect(badAction.status).toBe(400);
+
+        const pubV1 = await mcp.callTool<{
+            ok: boolean;
+            published: boolean;
+            signed: boolean;
+            rev: number;
+            seq: number;
+        }>("a2ui_publish", {
+            surfaceId: "meteo",
+            messages: [{
+                version: "1.0",
+                createSurface: {
+                    surfaceId: "meteo",
+                    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+                    metadata: { theme: { colorScheme: "dark", primaryColor: "#38BDF8", padding: 16 } },
+                    dataModel: { city: "Cartagena" },
+                    components: [
+                        { id: "root", component: "Column", children: ["t"] },
+                        { id: "t", component: "Text", text: { "@path": "/city" } },
+                    ],
+                },
+            }],
+        });
+        expect(pubV1.published).toBe(true);
+        expect(pubV1.signed).toBe(true);
+        expect(typeof pubV1.seq).toBe("number");
+
+        // V6: a2ui_inspect de un delta updateDataModel sin createSurface hidrata desde el gateway
+        const deltaInspect = await mcp.callTool<{ ok: boolean; diagnostics: unknown[] }>(
+            "a2ui_inspect",
+            {
+                surfaceId: "meteo",
+                messages: [{
+                    version: "1.0",
+                    updateDataModel: { surfaceId: "meteo", path: "/city", value: "Bogotá" },
+                }],
+            },
+        );
+        expect(deltaInspect.ok).toBe(true);
+
+        // V3: updateDataModel sin value en v1.0 falla cerrado y NO consume rev
+        const revBeforeInvalid = pubV1.rev;
+        const badPatch = await mcp.callTool<{ ok: boolean; published: boolean; diagnostics: Array<{ rule: string }> }>(
+            "a2ui_publish",
+            {
+                surfaceId: "meteo",
+                append: true,
+                messages: [{
+                    version: "1.0",
+                    updateDataModel: { surfaceId: "meteo", path: "/city" },
+                }],
+            },
+        );
+        expect(badPatch.ok).toBe(false);
+        expect(badPatch.published).toBe(false);
+        expect(badPatch.diagnostics.some((d) => d.rule === "sdui.a2ui.data")).toBe(true);
+
+        const pollCheckRev = await (await fetch(`${gwUrl}/poll?since=0`)).json() as { rev: number };
+        expect(pollCheckRev.rev).toBe(revBeforeInvalid);
+
+        // S1: frame A2UI con firma falsificada al gateway --require-sig se rechaza (400)
+        const forgedA2ui = await fetch(`${gwUrl}/publish`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+                kind: "a2ui",
+                a2ui: 1,
+                surfaceId: "meteo",
+                append: true,
+                seq: 9999,
+                messages: [{ version: "1.0", updateDataModel: { surfaceId: "meteo", path: "/city", value: "Pwned" } }],
+                sig: { alg: "ed25519", key: "AAAA", kid: "app", sig: "BBBB" },
+            }),
+        });
+        expect(forgedA2ui.status).toBe(400);
+
+        // F3: cliente adelantado (since > rev) recibe reset:true y snapshot para recuperarse
+        const regressedPoll = await (await fetch(`${gwUrl}/poll?since=999999`)).json() as {
+            changed: boolean;
+            reset: boolean;
+            rev: number;
+        };
+        expect(regressedPoll.changed).toBe(true);
+        expect(regressedPoll.reset).toBe(true);
+        expect(regressedPoll.rev).toBe(revBeforeInvalid);
     }, 30000);
 });

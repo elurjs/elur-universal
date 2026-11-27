@@ -18,10 +18,11 @@ export {
 } from "./oracle";
 export type { OracleInput, OracleNode, OracleRect } from "./oracle";
 export {
-    canonicalJson, checkSigShape, checkTrustedSigner, sigPayload,
+    A2UI_WIRE_VERSION, a2uiSigPayload, canonicalJson, checkSigShape,
+    checkTrustedSigner, sigPayload, verifyA2uiSignature,
     verifyEnvelopeSignature,
 } from "./sign";
-export type { SduiSig, VerifyFn } from "./sign";
+export type { SduiSig, SignedA2uiFrame, VerifyFn } from "./sign";
 export {
     CRYPTO_MODULE, cryptoModuleDef, moduleVerifier, verifyEnvelopeViaModule,
 } from "./cryptoModule";
@@ -34,7 +35,7 @@ export { lowerDocument } from "./lower";
 export type { LoweredDoc, LowerCtx, RichEvent, RichNode, RichValue } from "./lower";
 export {
     envelopeFresh, fetchAndMaterialize, fetchServed, materializeServed,
-    SduiClientError,
+    SduiClientError, verifyA2uiFrames,
 } from "./client";
 export type { ServedResult, SduiPolicy, SduiTransport } from "./client";
 export {
@@ -65,7 +66,7 @@ export {
 } from "./a2ui";
 export type {
     A2uiMessage, A2uiRenderer, A2uiRendererFunction, A2uiRendererOpts,
-    A2uiSpec,
+    A2uiSpec, A2uiSurfaceTheme,
 } from "./a2ui";
 export {
     createA2uiSurface, mountA2uiSurface,

@@ -132,6 +132,14 @@ describe("sdui expr (ADR-0182)", () => {
         expect(evalExpr({ get: [{ ref: "obj" }, "missing"] }, read))
             .toBe(null);
         expect(evalExpr({ get: [{ ref: "list" }, 0] }, read)).toBe(1);
+        expect(evalExpr({ get: [{ ref: "list" }, { add: [1, 1] }] }, read))
+            .toBe(3);
+        expect(evalExpr({ get: [{ ref: "obj" }, { concat: ["x"] }] }, read))
+            .toBe(1);
+        expect(evalExpr({ get: [{ ref: "obj" }, "constructor"] }, read))
+            .toBe(null);
+        expect(collectRefs({ get: [{ ref: "list" }, { ref: "idx" }] }))
+            .toEqual(["list", "idx"]);
         expect(evalExpr({ get: ["nonobject", "k"] }, read)).toBe(null);
         expect(evalExpr({ len: { ref: "list" } }, read)).toBe(3);
         expect(evalExpr({ len: { ref: "name" } }, read)).toBe(5);

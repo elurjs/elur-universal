@@ -32,6 +32,13 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
 
 const args = process.argv.slice(2);
+if (args.includes("--help") || args.includes("-h")) {
+    console.log(
+        "uso: elur create <dir> [--name 'Mi App'] [--id com.x.app] [--scheme miapp] " +
+        "[--template default|sdui] [--platforms android,linux,windows|all] [--local]",
+    );
+    process.exit(0);
+}
 const dest = args[0] && !args[0].startsWith("--") ? resolve(args[0]) : null;
 const opt = (n) => {
     const i = args.indexOf(n);
@@ -208,6 +215,8 @@ if (template === "sdui") {
         etag: "home@1",
         ttl: 300,
         signals: {
+            vw: 390,
+            vh: 844,
             pings: 0,
             showGuide: false,
         },
@@ -542,15 +551,17 @@ export function createUniversalVerifier(): VerifyFn {
 `);
 
     writeFileSync(join(dest, "src/app.ts"), `import {
-    computed, createRouter, defineRoutes, HTTP_MODULE, httpTransport,
-    IR_VERSION, signal, ui, type HttpRequest, type HttpResponse, type UIResult,
+    computed, createRouter, defineRoutes, effect, HTTP_MODULE, httpTransport,
+    IR_VERSION, signal, ui, viewport,
+    type HttpRequest, type HttpResponse, type UIResult,
 } from "@elurjs/universal";
 import { resolveModule } from "@elurjs/universal/native";
 import { Platform } from "@elurjs/universal/platform";
 import {
     a2uiActions, createA2uiRenderer, createMemorySeqStore, fetchServed,
-    materializeServed, mountA2uiSurface, SDUI_VERSION,
-    type A2uiSurfaceHandle, type MountedSdui,
+    materializeServed, mountA2uiSurface, SDUI_VERSION, verifyA2uiFrames,
+    type A2uiSurfaceHandle, type MountedSdui, type SduiSig,
+    type SignedA2uiFrame,
 } from "@elurjs/universal/sdui";
 import { createUniversalVerifier } from "./verify";
 
@@ -578,6 +589,8 @@ const structuralMounts = signal(0);
 const lastActionText = signal("");
 
 let seqStore = createMemorySeqStore();
+let gatewayEpoch = "";
+let stopViewportBridge: (() => void) | null = null;
 const verify = createUniversalVerifier();
 const a2uiRenderer = createA2uiRenderer();
 let activeSurface: A2uiSurfaceHandle | null = null;
@@ -641,7 +654,50 @@ const routes = defineRoutes([
 
 export const router = createRouter({ routes });
 
+function clearViewportBridge(): void {
+    if (stopViewportBridge) {
+        stopViewportBridge();
+        stopViewportBridge = null;
+    }
+}
+
+function wireSduiViewport(mounted: MountedSdui): void {
+    clearViewportBridge();
+    stopViewportBridge = effect(() => {
+        const w = Math.round(viewport.value.width);
+        const h = Math.round(viewport.value.height);
+        if (w > 0 && mounted.signals.vw) mounted.signals.vw.value = w;
+        if (h > 0 && mounted.signals.vh) mounted.signals.vh.value = h;
+    });
+}
+
+function wireA2uiViewport(surface: A2uiSurfaceHandle, sid: string): void {
+    clearViewportBridge();
+    stopViewportBridge = effect(() => {
+        const w = Math.round(viewport.value.width);
+        const h = Math.round(viewport.value.height);
+        if (w > 0) {
+            surface.apply({
+                updateDataModel: { surfaceId: sid, path: "/vw", value: w },
+            });
+        }
+        if (h > 0) {
+            surface.apply({
+                updateDataModel: { surfaceId: sid, path: "/vh", value: h },
+            });
+        }
+    });
+}
+
 function swapBody(mounted: MountedSdui): void {
+    const rootStyle = (mounted.document.root.style ?? {}) as Record<string, unknown>;
+    if (rootStyle.flex === undefined && rootStyle.flexGrow === undefined &&
+        rootStyle.height === undefined) {
+        mounted.document.root.style = {
+            flex: 1,
+            ...rootStyle,
+        } as typeof mounted.document.root.style;
+    }
     currentBody = {
         document: mounted.document,
         signals: mounted.signals,
@@ -712,7 +768,11 @@ async function applySduiDoc(docName: string, rev: number): Promise<void> {
         actions: {
             emitAction: (args) => { void reportAction("sdui.emit", args); },
         },
+        onEmit: (name, args) => {
+            void reportAction("sdui.emit", { name, ...args });
+        },
     }, undefined, policy);
+    wireSduiViewport(mounted);
     revNum.value = rev;
     modeBadge.value = "SDUI Signed";
     const seq = res.mode === "live" ? res.envelope.seq : "-";
@@ -720,68 +780,116 @@ async function applySduiDoc(docName: string, rev: number): Promise<void> {
     swapBody(mounted);
 }
 
-function applyA2uiEvent(ev: {
+async function applyA2uiEvent(ev: {
     rev: number;
     surfaceId?: string;
     append?: boolean;
     messages?: unknown[];
-}): void {
+    seq?: number;
+    notAfter?: number;
+    sig?: SduiSig;
+    frames?: SignedA2uiFrame[];
+}): Promise<void> {
     const sid = ev.surfaceId ?? "agente";
-    const msgs = ev.messages ?? [];
-    if (!ev.append || activeSurfaceId !== sid || !activeSurface) {
-        activeSurface?.destroy();
-        a2uiRenderer.dispose(sid);
-        activeSurfaceId = sid;
-        activeSurface = mountA2uiSurface(a2uiRenderer, sid, {
-            actions: a2uiActions({
-                onAction: (a) => { void reportAction("a2ui.action", a); },
-                onFunction: (f) => { void reportAction("a2ui.function", f); },
-            }),
-            mount: (m) => {
-                swapBody(m);
-            },
-        });
-        for (const m of msgs) activeSurface.apply(m);
-        revNum.value = ev.rev;
-        modeBadge.value = "A2UI Live";
-        statusText.value = \`Surface "\${sid}" montada (\${msgs.length} msgs)\`;
-        return;
-    }
-    const prevMounts = structuralMounts.value;
-    for (const m of msgs) activeSurface.apply(m);
-    if (structuralMounts.value === prevMounts) {
-        dataPatches.value += msgs.length;
+    const frames: SignedA2uiFrame[] = Array.isArray(ev.frames) && ev.frames.length > 0
+        ? ev.frames
+        : [{
+            a2ui: 1,
+            surfaceId: sid,
+            append: ev.append === true,
+            messages: ev.messages ?? [],
+            ...(typeof ev.seq === "number" ? { seq: ev.seq } : {}),
+            ...(typeof ev.notAfter === "number" ? { notAfter: ev.notAfter } : {}),
+            ...(ev.sig ? { sig: ev.sig } : {}),
+        }];
+    await verifyA2uiFrames(frames, {
+        verify,
+        policy: {
+            requireSig: true,
+            trustedSigners: TRUSTED_SIGNERS,
+            seqs: seqStore,
+        },
+    });
+    for (const frame of frames) {
+        const fSid = frame.surfaceId || sid;
+        const msgs = frame.messages ?? [];
+        if (!frame.append || activeSurfaceId !== fSid || !activeSurface) {
+            clearViewportBridge();
+            activeSurface?.destroy();
+            a2uiRenderer.dispose(fSid);
+            activeSurfaceId = fSid;
+            activeSurface = mountA2uiSurface(a2uiRenderer, fSid, {
+                actions: a2uiActions({
+                    onAction: (a) => { void reportAction("a2ui.action", a); },
+                    onFunction: (f) => { void reportAction("a2ui.function", f); },
+                }),
+                onEmit: (name, args) => {
+                    void reportAction("sdui.emit", { name, ...args });
+                },
+                mount: (m) => {
+                    swapBody(m);
+                },
+            });
+            const diags = msgs.flatMap((m) => activeSurface!.apply(m));
+            wireA2uiViewport(activeSurface, fSid);
+            const errDiag = diags.find((d) => d.severity === "error");
+            statusText.value = errDiag
+                ? \`Diagnóstico A2UI: \${errDiag.message}\`
+                : \`Ed25519 OK · surface="\${fSid}" (\${msgs.length} msgs · seq=\${frame.seq ?? "-"})\`;
+        } else {
+            const prevMounts = structuralMounts.value;
+            const diags = msgs.flatMap((m) => activeSurface!.apply(m));
+            if (structuralMounts.value === prevMounts) {
+                dataPatches.value += msgs.length;
+            }
+            const errDiag = diags.find((d) => d.severity === "error");
+            statusText.value = errDiag
+                ? \`Diagnóstico A2UI: \${errDiag.message}\`
+                : \`Ed25519 OK · surface="\${fSid}" O(1) · seq=\${frame.seq ?? "-"}\`;
+        }
     }
     revNum.value = ev.rev;
-    modeBadge.value = "A2UI Live";
-    statusText.value = \`Surface "\${sid}" actualizada O(1) · \${lastActionText.value || "en vivo"}\`;
+    modeBadge.value = "A2UI Signed";
 }
 
 async function handleGatewayEvent(ev: Record<string, unknown>): Promise<void> {
-    if (!ev || ev.changed !== true) return;
+    if (!ev) return;
+    const evEpoch = typeof ev.epoch === "string" ? ev.epoch : "";
     const nextRev = typeof ev.rev === "number" ? ev.rev : 0;
-    if (nextRev < revNum.value) {
-        // El rev del gateway retrocedió = reinicio sin estado persistido;
-        // el doc servido puede ser otro — refetch forzado y piso de seq
-        // reseteado (el gateway es la autoridad de la época).
+    const epochChanged = Boolean(gatewayEpoch && evEpoch && evEpoch !== gatewayEpoch);
+    if (ev.reset === true || epochChanged || nextRev < revNum.value) {
         revNum.value = -1;
         seqStore = createMemorySeqStore();
+        clearViewportBridge();
+        activeSurface?.destroy();
+        activeSurface = null;
+        activeSurfaceId = "";
+    }
+    if (evEpoch) gatewayEpoch = evEpoch;
+    if (ev.changed !== true) {
+        if (revNum.value < 0) revNum.value = nextRev;
+        return;
     }
     if (nextRev <= revNum.value) return;
     try {
         if (ev.kind === "a2ui") {
-            applyA2uiEvent({
+            await applyA2uiEvent({
                 rev: nextRev,
                 surfaceId: typeof ev.surfaceId === "string" ? ev.surfaceId : undefined,
                 append: ev.append === true,
                 messages: Array.isArray(ev.messages) ? ev.messages : [],
+                seq: typeof ev.seq === "number" ? ev.seq : undefined,
+                notAfter: typeof ev.notAfter === "number" ? ev.notAfter : undefined,
+                sig: ev.sig && typeof ev.sig === "object" ? (ev.sig as SduiSig) : undefined,
+                frames: Array.isArray(ev.frames) ? (ev.frames as SignedA2uiFrame[]) : undefined,
             });
         } else {
             const doc = typeof ev.doc === "string" ? ev.doc : "home";
             await applySduiDoc(doc, nextRev);
         }
     } catch (err) {
-        statusText.value = "Rechazado: " + (err instanceof Error ? err.message : String(err));
+        statusText.value = "Ed25519 FAIL / Rechazado: " +
+            (err instanceof Error ? err.message : String(err));
     }
 }
 
@@ -811,9 +919,10 @@ export function startLiveSync(): void {
         if (busy) return;
         busy = true;
         const t = makeTransport(gatewayUrl.value);
+        const ep = gatewayEpoch ? "&epoch=" + encodeURIComponent(gatewayEpoch) : "";
         void t({
             method: "GET",
-            url: gatewayUrl.value + "/poll?since=" + revNum.value,
+            url: gatewayUrl.value + "/poll?since=" + revNum.value + ep,
         })
             .then((r) => {
                 if (r.status === 200 && r.body) {

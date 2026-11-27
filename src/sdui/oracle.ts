@@ -37,6 +37,10 @@ export type OracleNode = {
     text?: string;
     /** El rect usa medida de texto estimada — no certificación. */
     est?: boolean;
+    /** ADR-0226 — widget nativo sin dimensiones explícitas ni hijos: el
+     *  oráculo no conoce su medida de plataforma (omite zero-size/touch
+     *  sobre ejes 0 derivados). */
+    unmeasured?: boolean;
     interactive: boolean;
     /** props.label/accessible para el carril a11y. */
     label?: string;
@@ -198,7 +202,10 @@ export function irToOracleInput(
         // (AT_MOST envuelve, EXACTLY gana) — igual que la remedia de
         // vistas hoja del host. width:40 + texto largo → N líneas.
         let est: boolean | undefined;
-        if (node.type === "text" && text !== undefined) {
+        let unmeasured: boolean | undefined;
+        const hasChildren = (node.children?.length ?? 0) > 0;
+        if ((node.type === "text" || (node.type === "button" && !hasChildren)) &&
+            text !== undefined) {
             const ls = Number(eff.letterSpacing) || 0;
             const estW = Math.max(1,
                 text.length * (fontSize * GLYPH_ADVANCE + ls));
@@ -208,11 +215,14 @@ export function irToOracleInput(
                 `measure=${r2(estW)}x${r2(lineH)}x${r2(lineH)}x${maxLines}`);
             est = true;
         } else if (
-            (node.type === "button" || node.type === "text-input" ||
+            ((node.type === "button" && !hasChildren) ||
+                node.type === "text-input" ||
                 node.type === "switch" || node.type === "slider" ||
                 node.type === "image" || node.type === "platform-view") &&
             style.width === undefined && style.height === undefined &&
-            style.minWidth === undefined && style.minHeight === undefined) {
+            style.minWidth === undefined && style.minHeight === undefined &&
+            style.flex === undefined && style.flexGrow === undefined) {
+            unmeasured = true;
             diags.push(diagnostic(
                 "sdui.oracle.unmeasured", "layout", "info",
                 `${node.type} sin width/height — su tamaño de plataforma ` +
@@ -235,7 +245,7 @@ export function irToOracleInput(
             `node ${id} ${parent ?? "-"} ${props.join(",")}`.trimEnd());
         nodes.push({
             id, type: node.type, parent,
-            text, est, interactive, label, accessible,
+            text, est, unmeasured, interactive, label, accessible,
             fontSize: TEXT_BEARING.has(node.type) ? fontSize : undefined,
             display: typeof display === "string" ? display : undefined,
             scroll,
@@ -315,7 +325,7 @@ export function layoutRules(
                     hint: "restrinja width/height o aloje bajo scroll-view"
                 }));
         }
-        if ((n.text || n.interactive) && (r.w < 1 || r.h < 1)) {
+        if (!n.unmeasured && (n.text || n.interactive) && (r.w < 1 || r.h < 1)) {
             diags.push(diagnostic(
                 "sdui.layout.zero-size", "layout", "warn",
                 "nodo visible con área <1pt y contenido/interacción",
@@ -376,7 +386,9 @@ export function a11yRules(
     for (const n of nodes) {
         const r = rects[n.id];
         if (!visible(n, r)) continue;
-        if (n.interactive && (r.w < MIN_TOUCH || r.h < MIN_TOUCH)) {
+        const badTouchW = !(n.unmeasured && r.w < 1) && r.w < MIN_TOUCH;
+        const badTouchH = !(n.unmeasured && r.h < 1) && r.h < MIN_TOUCH;
+        if (n.interactive && (badTouchW || badTouchH)) {
             diags.push(diagnostic(
                 "sdui.a11y.touch-target", "a11y", "warn",
                 `objetivo táctil ${r2(r.w)}×${r2(r.h)} < ${MIN_TOUCH}pt`,

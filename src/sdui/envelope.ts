@@ -8,9 +8,10 @@
 import { signal, type Signal } from "@elurjs/core/signals";
 import { ELEMENT_CATALOG } from "../ir/catalog";
 import {
-    PROPS_CAPABILITY, type CapabilityPlatform, type HandlerDescriptor,
-    type IRDocument,
+    PROPS_CAPABILITY, STRICT_FLEXBOX_KEYS, isPortableProp,
+    type CapabilityPlatform, type HandlerDescriptor, type IRDocument,
 } from "../ir/schema";
+import { isSemanticProp } from "../ir/semantics";
 import {
     registerTransition, type TransitionDef,
 } from "../router/transitions";
@@ -178,6 +179,46 @@ function walkRich(
                 "error", `type "${node.type}" sin materialización en ` +
             `${opts.platform}`,
                 { nodeId, profile: opts.platform, actual: mat }));
+        }
+    }
+    if (node.props && node.type !== "platform-view") {
+        for (const k of Object.keys(node.props)) {
+            if (k === "text") {
+                diags.push(diagnostic("sdui.prop.text", "schema", "error",
+                    'prop "text" no existe; el contenido textual va en el campo directo `text` del nodo',
+                    {
+                        nodeId,
+                        hint: 'usa { "type": "text", "text": "..." } fuera de props',
+                    }));
+                continue;
+            }
+            if (!isPortableProp(k) && !isSemanticProp(k) &&
+                k !== "as" && k !== "dir" && k !== "layoutParams" &&
+                STRICT_FLEXBOX_KEYS.has(k)) {
+                diags.push(diagnostic("sdui.prop.style_in_props", "schema", "error",
+                    `"${k}" es una clave de estilo, no de props`,
+                    { nodeId, hint: `mueve "${k}" a node.style` }));
+            }
+        }
+    }
+    if (node.style) {
+        for (const k of Object.keys(node.style)) {
+            if (!STRICT_FLEXBOX_KEYS.has(k)) {
+                if (k.includes("-")) {
+                    const camel = k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+                    diags.push(diagnostic("sdui.style.kebab", "schema", "error",
+                        `clave de estilo en kebab-case "${k}" — el vocabulario exige camelCase`,
+                        {
+                            nodeId,
+                            ...(STRICT_FLEXBOX_KEYS.has(camel) ? { expected: camel } : {}),
+                            hint: `usa "${camel}" en node.style`,
+                        }));
+                } else {
+                    diags.push(diagnostic("sdui.style.unknown", "schema", "warn",
+                        `clave de estilo desconocida "${k}" — ignorada en hosts nativos`,
+                        { nodeId, hint: "consulta styleKeys en sdui_catalog" }));
+                }
+            }
         }
     }
     if (opts?.platform && node.props) {

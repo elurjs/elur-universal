@@ -32,7 +32,8 @@ export type Expr =
     /** ADR-0206 — concat de arrays (los escalares se anexan). */
     | { arrayConcat: Expr[] }
     | { if: [Expr, Expr, Expr] }
-    | { get: [Expr, string | number] }
+    /** ADR-0226 — clave o índice dinámico evaluado recursivamente. */
+    | { get: [Expr, Expr] }
     /** ADR-0208 — validación A2UI (pura y total). */
     | { required: Expr }
     | { numeric: Expr }
@@ -416,10 +417,22 @@ function evalInner(e: unknown, read: ExprRead, depth: number): unknown {
     if ("get" in o) {
         const t = o.get;
         if (!Array.isArray(t) || t.length !== 2) return null;
-        const key = t[1];
+        const key = evalInner(t[1], read, d);
         if (typeof key !== "string" && typeof key !== "number") return null;
+        if (typeof key === "number" && !Number.isFinite(key)) return null;
+        if (typeof key === "string" &&
+            (key === "__proto__" || key === "constructor" || key === "prototype")) {
+            return null;
+        }
         const obj = evalInner(t[0], read, d);
         if (obj === null || typeof obj !== "object") return null;
+        if (Array.isArray(obj)) {
+            const idx = typeof key === "number" ? key : Number(key);
+            if (!Number.isInteger(idx) || idx < 0 || idx >= obj.length) return null;
+            const v = obj[idx];
+            return v === undefined ? null : v;
+        }
+        if (!Object.prototype.hasOwnProperty.call(obj, key)) return null;
         const v = (obj as Record<string | number, unknown>)[key];
         return v === undefined ? null : v;
     }
@@ -555,7 +568,7 @@ export const EXPR_SIGNATURES: Readonly<Record<(typeof EXPR_OPS)[number], string>
     concat: "{ concat: Expr[] }",
     arrayConcat: "{ arrayConcat: Expr[] }",
     if: "{ if: [condExpr, thenExpr, elseExpr] }",
-    get: "{ get: [objExpr, \"key\" | index] }",
+    get: "{ get: [objOrArrayExpr, keyOrIndexExpr] }",
     includes: "{ includes: [arrayOrStringExpr, itemOrSubstrExpr] }",
     len: "{ len: Expr }",
     required: "{ required: Expr }",

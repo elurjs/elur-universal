@@ -578,7 +578,7 @@ const NUM_ONLY = new Set([
 ]);
 const STRING_FREE = new Set([
     "fontFamily", "boxShadow", "color", "backgroundColor", "backgroundGradient",
-    "borderColor", "cursor", "layout",
+    "borderColor", "cursor", "layout", "accentColor",
 ]);
 const ENUMS: Record<string, ReadonlySet<string>> = {
     flexDirection: new Set(["row", "column", "row-reverse", "column-reverse"]),
@@ -651,6 +651,7 @@ export const STRICT_FLEXBOX_KEYS: ReadonlySet<string> = new Set<string>([
     "fontFamily", "fontStyle", "textTransform", "textAlign",
     "textDecoration", "letterSpacing",
     "opacity", "boxShadow", "objectFit", "backgroundGradient", "cursor",
+    "accentColor",
     "borderRadius",
     "borderTopLeftRadius", "borderTopRightRadius",
     "borderBottomRightRadius", "borderBottomLeftRadius",

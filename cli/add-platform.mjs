@@ -28,6 +28,10 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
 const project = process.cwd();
 const args = process.argv.slice(2);
+if (args.includes("--help") || args.includes("-h")) {
+    console.log("uso: elur add <android|linux|windows|all> [--local] [--no-install] [--force]");
+    process.exit(0);
+}
 
 const positional = args.filter((a) => !a.startsWith("--"));
 const isLocal = args.includes("--local");

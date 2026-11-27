@@ -34,6 +34,21 @@ export type SduiSig = {
     sig: string;
 };
 
+export const A2UI_WIRE_VERSION = 1;
+
+/** ADR-0226 — frame A2UI autenticado en tránsito: cubre superficie, modo
+ *  incremental (`append`), mensajes y contador monótono `seq` con la
+ *  misma firma Ed25519 que `SduiEnvelope`. */
+export type SignedA2uiFrame = {
+    a2ui: number;
+    surfaceId: string;
+    append: boolean;
+    messages: unknown[];
+    seq?: number;
+    notAfter?: number;
+    sig?: SduiSig;
+};
+
 /** JSON canónico: claves ordenadas recursivamente, sin espacios —
  *  determinista entre motores (mismo canon para digests y firmas). */
 export function canonicalJson(v: unknown): string {
@@ -55,6 +70,21 @@ export function sigPayload(env: SduiEnvelope): string {
         if (k !== "sig") rest[k] = v;
     }
     return canonicalJson(rest);
+}
+
+/** ADR-0226 — payload canónico firmado de un frame A2UI. Acota las
+ *  claves cubiertas para que metadatos de transporte (`rev`, `changed`)
+ *  no invaliden la firma original del emisor. */
+export function a2uiSigPayload(frame: SignedA2uiFrame): string {
+    const obj: Record<string, unknown> = {
+        a2ui: frame.a2ui ?? A2UI_WIRE_VERSION,
+        surfaceId: frame.surfaceId,
+        append: frame.append === true,
+        messages: frame.messages,
+    };
+    if (frame.seq !== undefined) obj.seq = frame.seq;
+    if (frame.notAfter !== undefined) obj.notAfter = frame.notAfter;
+    return canonicalJson(obj);
 }
 
 /** Verificador inyectable — sync o async (módulo host en embebidos,
@@ -147,6 +177,49 @@ export async function verifyEnvelopeSignature(
     if (!valid) {
         diags.push(diagnostic("sdui.sig.invalid", "intent-auth", "error",
             "firma no verifica — documento alterado o clave distinta"));
+    }
+    if (valid && trusted) {
+        diags.push(...checkTrustedSigner(sig, trusted));
+    }
+    return { ok: valid && diags.length === 0, diagnostics: diags };
+}
+
+/** ADR-0226 — verificación criptográfica de un `SignedA2uiFrame`. */
+export async function verifyA2uiSignature(
+    frame: SignedA2uiFrame,
+    verify: VerifyFn,
+    trusted?: Record<string, string> | string[],
+): Promise<{ ok: boolean; diagnostics: Diagnostic[] }> {
+    const diags: Diagnostic[] = [];
+    if (!frame || typeof frame !== "object") {
+        return {
+            ok: false,
+            diagnostics: [diagnostic("sdui.a2ui.shape", "schema", "error",
+                "frame A2UI no es objeto")],
+        };
+    }
+    if ((frame.a2ui ?? A2UI_WIRE_VERSION) !== A2UI_WIRE_VERSION) {
+        diags.push(diagnostic("sdui.a2ui.version", "schema", "error",
+            `a2ui wire=${String(frame.a2ui)} no soportada`,
+            { expected: String(A2UI_WIRE_VERSION), actual: String(frame.a2ui) }));
+    }
+    if (typeof frame.surfaceId !== "string" || frame.surfaceId.length === 0 ||
+        !Array.isArray(frame.messages)) {
+        diags.push(diagnostic("sdui.a2ui.shape", "schema", "error",
+            "frame A2UI exige surfaceId:string y messages:array"));
+    }
+    diags.push(...checkSigShape(frame as unknown as SduiEnvelope, true));
+    if (diags.length > 0) return { ok: false, diagnostics: diags };
+    const sig = frame.sig!;
+    let valid = false;
+    try {
+        valid = await verify(a2uiSigPayload(frame), sig);
+    } catch {
+        valid = false;
+    }
+    if (!valid) {
+        diags.push(diagnostic("sdui.sig.invalid", "intent-auth", "error",
+            "firma A2UI no verifica — mensajes alterados o clave distinta"));
     }
     if (valid && trusted) {
         diags.push(...checkTrustedSigner(sig, trusted));

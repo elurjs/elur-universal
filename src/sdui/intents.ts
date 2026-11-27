@@ -39,6 +39,9 @@ export type IntentContext = {
     ) => Promise<unknown>;
     /** Registry de acciones declaradas por la app (`emit`). */
     actions?: Record<string, (args: Record<string, unknown>) => void>;
+    /** ADR-0226 — receptor fallback para `emit` cuyo nombre no está en
+     *  `actions` (p.ej. puente genérico hacia `POST /action` del gateway). */
+    onEmit?: (name: string, args: Record<string, unknown>) => void;
     /** Navegación inyectada por la app (`nav`) — `opts` espeja
      *  NavigateOptions del router. */
     nav?: (
@@ -142,13 +145,18 @@ export async function runIntents(
             continue;
         }
         if ("emit" in it && typeof it.emit === "string") {
+            const args = evalArgs(it.args, read, ctx.format);
             const fn = ctx.actions?.[it.emit];
-            if (!fn) {
-                warnOnce(ctx, "intent.emit." + it.emit,
-                    `[elur/sdui] emit sin acción registrada: ${it.emit}`);
+            if (fn) {
+                fn(args);
                 continue;
             }
-            fn(evalArgs(it.args, read, ctx.format));
+            if (ctx.onEmit) {
+                ctx.onEmit(it.emit, args);
+                continue;
+            }
+            warnOnce(ctx, "intent.emit." + it.emit,
+                `[elur/sdui] emit sin acción registrada: ${it.emit}`);
             continue;
         }
         if ("nav" in it) {

@@ -10,6 +10,55 @@ released in lockstep with `@elurjs/universal` (ADR-0223).
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [Unreleased]
+
+### Added
+
+- **Firma Ed25519 + anti-replay `seq` extremo a extremo en A2UI (ADR-0226).**
+  `SignedA2uiFrame`, `a2uiSigPayload`, `verifyA2uiSignature` y
+  `verifyA2uiFrames` autentican lotes completos y deltas `append:true`;
+  `a2ui_publish` firma con la llave del proyecto y el gateway con
+  `--require-sig` verifica firmas y hace cumplir `seqFloor` sin perder parches
+  intermedios en `/poll`.
+- **Tokens de tema por superficie en A2UI (`metadata.theme` en v1.0 / `theme`
+  en v0.9, ADR-0226).** Soporta `colorScheme: "light"|"dark"`, `primaryColor`,
+  `backgroundColor`, `cardColor`, `textColor`, `mutedTextColor`, `borderColor`
+  y `padding` con contraste automático en labels de `Button`.
+- **`Expr` `get` dinámico y `IntentContext.onEmit` (ADR-0226).** `{ get: [objExpr, keyOrIndexExpr] }`
+  evalúa expresiones en la clave/índice bloqueando propiedades de prototipo;
+  `onEmit(name, args)` recibe acciones `emit` no registradas explícitamente en
+  `actions`.
+- **`a2ui_inspect` con hidratación de deltas desde el gateway (ADR-0226).**
+  Permite inspeccionar parches `updateDataModel`/`updateComponents` contra
+  superficies ya publicadas sin reenviar `createSurface`.
+
+### Fixed
+
+- **Propagación de `flex` en wrappers `when`/`switch` (ADR-0226).** Los
+  wrappers multi-rama propagan reactivamente `flex`/`flexGrow` de la rama
+  activa sin colapsar a `0px` en Web/hosts reales, convergiendo con
+  `yoga_oracle`.
+- **`<button>` con hijos compuestos (`Row`/`Column`/`Icon+Text`) en Android y
+  Linux + `borderRadius` en `<image>` Android (ADR-0226).** La absorción como
+  label se limita a hijo único `text` (paridad Windows); hijos compuestos
+  posicionan por Yoga dentro del botón, y `ElurImageView` recorta esquinas
+  redondeadas por hardware (`ViewOutlineProvider` + `clipPath`).
+- **Recuperación anti-regresión en `/poll` por `epoch` y puerto estricto en
+  `elur sdui gateway` (ADR-0226).** Los clientes polling se recuperan
+  automáticamente cuando el gateway reinicia con `rev < since` o nuevo `epoch`;
+  el gateway falla cerrado ante `EADDRINUSE` salvo `--port-fallback`, y
+  `--help`/`-h` imprime ayuda sin levantar procesos.
+- **Validación estricta en `validateEnvelope`, `POST /action` y `a2ui_publish`
+  (ADR-0226).** Reporta `props.text` (`sdui.prop.text`), claves de estilo en
+  `props` o en kebab-case (`sdui.style.kebab`), corrige `paddingInline`/
+  `paddingBlock` en `TextField`/`DateTimeInput` A2UI, suprime cascadas falsas
+  `zero-size`/`touch-target` en nodos `unmeasured`, valida el esquema de
+  `/action` y evita que mensajes A2UI rechazados se publiquen o consuman `rev`.
+- **Scaffold `--template sdui` y `mountA2uiSurface.apply` (ADR-0226).** Cablea
+  de fábrica `vw`/`vh` reactivos en SDUI y A2UI, autocompleta `surfaceId` en
+  parches locales, reenvía `onEmit` a `/action`, verifica firmas A2UI en el
+  cliente y corrige `docs/RESPONSIVE.md`.
+
 ## [0.2.5] — 2026-11-27
 
 ### Added

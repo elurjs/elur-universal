@@ -692,7 +692,7 @@ it("ADR-0225 — tokens de diseño: Button filled, TextField boxed, acento en Sl
         expect(fld.type).toBe("text-input");
         expect(fld.style).toMatchObject({
             borderWidth: 1, borderColor: "#C6CBD6", borderRadius: 8,
-            backgroundColor: "#FFFFFF", paddingHorizontal: 12, minHeight: 44,
+            backgroundColor: "#FFFFFF", paddingInline: 12, paddingBlock: 8, minHeight: 44,
         });
 
         const sld = kids[2];

@@ -2551,7 +2551,7 @@ class ElurRenderer(
                     "switch:checkbox" -> android.widget.CheckBox(container.context)
                     "switch:radio" -> android.widget.RadioButton(container.context)
                     "slider" -> android.widget.SeekBar(container.context)
-                    "image" -> android.widget.ImageView(container.context)
+                    "image" -> ElurImageView(container.context)
                     "list" ->
                             FrameLayout(container.context).apply {
                                 // Contenedor lógico (repeat): sus hijas pueden
@@ -4114,6 +4114,38 @@ class ElurRenderer(
                     boxDrawable(style, density, view)
                 }
         view.background = drawable
+        if (view is android.widget.ImageView) {
+            val baseRad = ((style["borderRadius"] as? Number)?.toFloat() ?: 0f) * density
+            val tl = (style["borderTopLeftRadius"] as? Number)?.let { it.toFloat() * density }
+            val tr = (style["borderTopRightRadius"] as? Number)?.let { it.toFloat() * density }
+            val br = (style["borderBottomRightRadius"] as? Number)?.let { it.toFloat() * density }
+            val bl = (style["borderBottomLeftRadius"] as? Number)?.let { it.toFloat() * density }
+            val hasPerCorner = tl != null || tr != null || br != null || bl != null
+            if (hasPerCorner) {
+                val rtlPx = tl ?: baseRad
+                val rtrPx = tr ?: baseRad
+                val rbrPx = br ?: baseRad
+                val rblPx = bl ?: baseRad
+                val radii = floatArrayOf(rtlPx, rtlPx, rtrPx, rtrPx, rbrPx, rbrPx, rblPx, rblPx)
+                (view as? ElurImageView)?.setUnevenRadii(if (radii.any { it > 0f }) radii else null)
+                view.clipToOutline = false
+                view.outlineProvider = android.view.ViewOutlineProvider.BOUNDS
+            } else if (baseRad > 0f) {
+                (view as? ElurImageView)?.setUnevenRadii(null)
+                view.outlineProvider =
+                        object : android.view.ViewOutlineProvider() {
+                            override fun getOutline(v: View, out: android.graphics.Outline) {
+                                out.setRoundRect(0, 0, v.width, v.height, baseRad)
+                            }
+                        }
+                view.clipToOutline = true
+                view.invalidateOutline()
+            } else {
+                (view as? ElurImageView)?.setUnevenRadii(null)
+                view.clipToOutline = false
+                view.outlineProvider = android.view.ViewOutlineProvider.BOUNDS
+            }
+        }
         val bgColor = parseElurColor(style["backgroundColor"], 0)
         backgroundByView[view] = bgColor
         (view.parent as? ElurShellView)?.let { syncSystemBars(it) }
@@ -4383,35 +4415,75 @@ class ElurRenderer(
         view.stateListAnimator = if (any) sla else null
     }
 
+    private val pressChannels = mutableMapOf<Int, InputChannel>()
+
+    /** ADR-0226 — promueve un `Button` hoja a `FrameLayout` clicable accesible
+     *  cuando recibe un hijo compuesto (`Row`/`Column`/`Image`), conservando
+     *  estilo, animadores de estado, rol a11y y listener `press`. */
+    private fun promoteButtonToContainer(id: Int, oldBtn: Button): FrameLayout {
+        val box =
+                object : FrameLayout(oldBtn.context) {
+                    override fun getAccessibilityClassName(): CharSequence =
+                            Button::class.java.name
+                }.apply {
+                    clipChildren = false
+                    clipToPadding = false
+                    isEnabled = oldBtn.isEnabled
+                    isSelected = oldBtn.isSelected
+                    isFocusable = oldBtn.isFocusable
+                    visibility = oldBtn.visibility
+                    alpha = oldBtn.alpha
+                    contentDescription = oldBtn.contentDescription
+                    importantForAccessibility = oldBtn.importantForAccessibility
+                }
+        oldBtn.layoutParams?.let { box.layoutParams = it }
+        val par = oldBtn.parent as? ViewGroup
+        if (par != null) {
+            val idx = par.indexOfChild(oldBtn)
+            par.removeViewAt(idx)
+            par.addView(box, idx)
+        }
+        views[id] = box
+        styleStates[id]?.let { applyStyleOnView(box, it, id) }
+        stateStyles[id]?.let { applyStateStyle(id, box, it) }
+        pressChannels[id]?.let { ch ->
+            attachEvent(id, "press", ch.handler, ch.continuous, ch.payload)
+        } ?: handlers[id]?.let { h ->
+            attachEvent(id, "press", h, false, null)
+        }
+        return box
+    }
+
     private fun insertChild(parentId: Int, childId: Int, index: Int) {
         // parentId 0 = container del host (sentinel del wire, ADR-0002) —
         // el segundo mount de un documento (swap SDUI) o un overlay se
         // adjunta aquí. Sin este alias el insert era no-op: la raíz solo
         // llegaba al layout por ser g_root, y la vista nunca entraba al
         // árbol de Views.
-        val parent = if (parentId == 0) container else views[parentId]
+        var parent = if (parentId == 0) container else views[parentId]
         val child = views[childId] ?: return
         // El doc root inicial ES el container (id=1): insert(0→1) sería
         // auto-parent — ciclo de Views → StackOverflow en layout.
         if (child === parent) return
 
-        // Button special case: text child becomes button label, not a separate view
+        // Button special case: single text child becomes button label;
+        // composite children (Row/Column, ADR-0226) promote Button to container.
         if (parent is Button) {
-            absorbedByButton[childId] = parentId
-            val text = (child as? TextView)?.text?.toString() ?: ""
-            // El reconciler emite insert-child(button→text) ANTES que
-            // (row→button) — el Button aún no está attachado y
-            // mLayoutParams es null: setText → checkForRelayout → NPE.
-            if (parent.layoutParams == null) {
-                parent.layoutParams =
-                        FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.WRAP_CONTENT,
-                                FrameLayout.LayoutParams.WRAP_CONTENT,
-                        )
+            if (child is TextView && child !is EditText) {
+                absorbedByButton[childId] = parentId
+                val text = child.text?.toString() ?: ""
+                if (parent.layoutParams == null) {
+                    parent.layoutParams =
+                            FrameLayout.LayoutParams(
+                                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                            )
+                }
+                parent.text = text
+                styleStates[childId]?.let { forwardTextStyle(parentId, it) }
+                return
             }
-            parent.text = text
-            styleStates[childId]?.let { forwardTextStyle(parentId, it) }
-            return
+            parent = promoteButtonToContainer(parentId, parent)
         }
 
         // View tree — add to ViewGroup (el árbol Yoga C++ se espeja solo).
@@ -4674,6 +4746,7 @@ class ElurRenderer(
         when (event) {
             "press" -> {
                 handlers[id] = handler
+                pressChannels[id] = InputChannel(handler, continuous, payload)
                 val view = views[id]
                 if (view != null) {
                     view.isClickable = true
@@ -5147,6 +5220,7 @@ class ElurRenderer(
         when (event) {
             "press" -> {
                 handlers.remove(id)
+                pressChannels.remove(id)
                 views[id]?.let {
                     it.setOnClickListener(null)
                     // R4.7: la zona táctil expandida no sobrevive al handler.
@@ -5592,6 +5666,7 @@ class ElurRenderer(
         views.remove(id)
         a11yMeta.remove(view)
         handlers.remove(id)
+        pressChannels.remove(id)
         pvNodes.remove(id)
         pvHandlers.keys.removeAll { it.startsWith("$id:") }
         focusHandlers.remove(id)
@@ -6213,3 +6288,33 @@ internal fun parseElurColor(value: Any?, fallback: Int): Int {
         else -> fallback
     }
 }
+
+/** ADR-0226 — recorte de esquinas por esquina (`borderTopLeftRadius`…) en
+ *  `<image>` cuando los cuatro radios no son uniformes; el caso uniforme
+ *  usa `ViewOutlineProvider` + `clipToOutline` por hardware. */
+private class ElurImageView(context: android.content.Context) : android.widget.ImageView(context) {
+    private var unevenRadii: FloatArray? = null
+    private val clipPath = android.graphics.Path()
+    private val clipRect = android.graphics.RectF()
+
+    fun setUnevenRadii(radii: FloatArray?) {
+        unevenRadii = radii
+        invalidate()
+    }
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        val r = unevenRadii
+        if (r != null && width > 0 && height > 0) {
+            val save = canvas.save()
+            clipRect.set(0f, 0f, width.toFloat(), height.toFloat())
+            clipPath.reset()
+            clipPath.addRoundRect(clipRect, r, android.graphics.Path.Direction.CW)
+            canvas.clipPath(clipPath)
+            super.onDraw(canvas)
+            canvas.restoreToCount(save)
+        } else {
+            super.onDraw(canvas)
+        }
+    }
+}
+

@@ -261,7 +261,50 @@ flush().then(function () {
             assert(Array.isArray(EXPR_OPS) && EXPR_OPS.length === 37,
                 "EXPR_OPS expone las 37 operaciones del AST");
 
-            console.log("PARITY-END sdui-lower passed=" + passed + " failed=" + failed);
-            if (failed > 0) { throw new Error("parity failed"); }
+            // ADR-0226: propagación de flex en when+else, validación props.text/kebab y onEmit
+            var respEnv = {
+                sdui: SDUI_VERSION,
+                signals: { vw: 390 },
+                doc: {
+                    root: {
+                        when: { gte: [{ ref: "vw" }, 840] },
+                        then: { type: "row", style: { flex: 1 }, children: [{ type: "text", text: "wide" }] },
+                        else: { type: "scroll-view", style: { flex: 1 }, children: [{ type: "text", text: "compact" }] },
+                    },
+                },
+            };
+            var mResp = mountEnvelope(respEnv, {});
+            assert(mResp.document.root.style && mResp.document.root.style.flex === 1,
+                "when+else propaga flex:1 al wrapper (ADR-0226)");
+
+            var badPropText = validateEnvelope({
+                sdui: SDUI_VERSION,
+                doc: { root: { type: "text", props: { text: "mal" } } },
+            });
+            assert(badPropText.ok === false && badPropText.diagnostics.some(function (d) {
+                return d.rule === "sdui.prop.text";
+            }), "props.text rechazado con sdui.prop.text");
+
+            var badKebab = validateEnvelope({
+                sdui: SDUI_VERSION,
+                doc: { root: { type: "column", style: { "background-color": "#000" } } },
+            });
+            assert(badKebab.ok === false && badKebab.diagnostics.some(function (d) {
+                return d.rule === "sdui.style.kebab";
+            }), "kebab-case en style rechazado con sdui.style.kebab");
+
+            var emittedFallback = [];
+            return runIntents([{ emit: "pulse.playback.toggle", args: { track: { lit: 2 } } }], {
+                signals: {},
+                onEmit: function (name, a) { emittedFallback.push([name, a]); },
+                warn: function () { },
+            }).then(function () {
+                assert(emittedFallback.length === 1 &&
+                    emittedFallback[0][0] === "pulse.playback.toggle" &&
+                    emittedFallback[0][1].track === 2,
+                    "onEmit captura acciones no declaradas en actions (ADR-0226)");
+                console.log("PARITY-END sdui-lower passed=" + passed + " failed=" + failed);
+                if (failed > 0) { throw new Error("parity failed"); }
+            });
         });
 });

@@ -90,11 +90,45 @@ export type A2uiComponent =
  *  no cambia (spec: los catálogos mezclados comparten versión). */
 export type A2uiSpec = "0.9" | "1.0";
 
+/** ADR-0226 — tokens declarativos de tema por superficie (`theme` en v0.9;
+ *  `metadata.theme` en v1.0, donde `createSurface.theme` fue retirado por
+ *  la spec). Sin declaración se conservan los tokens por defecto ADR-0225. */
+export type A2uiSurfaceTheme = {
+    colorScheme?: "light" | "dark";
+    primaryColor?: string;
+    accentColor?: string;
+    backgroundColor?: string;
+    cardColor?: string;
+    surfaceColor?: string;
+    textColor?: string;
+    mutedTextColor?: string;
+    borderColor?: string;
+    padding?: number;
+    iconUrl?: string;
+    agentDisplayName?: string;
+};
+
+type ResolvedA2uiTheme = {
+    custom: boolean;
+    accent: string;
+    buttonText: string;
+    backgroundColor?: string;
+    padding?: number;
+    cardBg: string;
+    cardBorder?: string;
+    textColor?: string;
+    captionColor: string;
+    fieldBg: string;
+    fieldBorder: string;
+    dividerColor: string;
+};
+
 type A2uiSurface = {
     surfaceId: string;
     catalogId: string;
     spec: A2uiSpec;
     sendDataModel: boolean;
+    theme: ResolvedA2uiTheme;
     components: Record<string, A2uiComponent>;
     model: Record<string, unknown>;
     /** ADR-0207 — signal plana → JSON Pointer de los bindings two-way. */
@@ -298,27 +332,94 @@ const VARIANT_STYLE: Record<string, Record<string, unknown>> = {
 // para campos y propagación explícita del color del label del botón
 // (Android no hereda color entre Views como lo hace CSS).
 const A2UI_ACCENT = "#2563EB";
-const A2UI_FIELD_STYLE: Record<string, unknown> = {
-    borderWidth: 1, borderColor: "#C6CBD6", borderRadius: 8,
-    backgroundColor: "#FFFFFF", paddingHorizontal: 12, paddingVertical: 8,
-};
 
-/** Propaga `color`/`fontWeight` blancos a los Text descendientes sin
+function contrastOnHex(hex: string): string {
+    const h = hex.trim().replace(/^#/, "");
+    const full = h.length === 3
+        ? h[0] + h[0] + h[1] + h[1] + h[2] + h[2]
+        : h.slice(0, 6);
+    if (!/^[0-9a-fA-F]{6}$/.test(full)) return "#FFFFFF";
+    const r = parseInt(full.slice(0, 2), 16) / 255;
+    const g = parseInt(full.slice(2, 4), 16) / 255;
+    const b = parseInt(full.slice(4, 6), 16) / 255;
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return lum > 0.58 ? "#0F172A" : "#FFFFFF";
+}
+
+function resolveSurfaceTheme(raw: unknown): ResolvedA2uiTheme {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        return {
+            custom: false,
+            accent: A2UI_ACCENT,
+            buttonText: "#FFFFFF",
+            cardBg: "#FFFFFF",
+            captionColor: "#666666",
+            fieldBg: "#FFFFFF",
+            fieldBorder: "#C6CBD6",
+            dividerColor: "#808080",
+        };
+    }
+    const t = raw as A2uiSurfaceTheme;
+    const dark = t.colorScheme === "dark";
+    const accent = typeof t.primaryColor === "string" && t.primaryColor
+        ? t.primaryColor
+        : typeof t.accentColor === "string" && t.accentColor
+            ? t.accentColor
+            : dark ? "#38BDF8" : A2UI_ACCENT;
+    const bg = typeof t.backgroundColor === "string" && t.backgroundColor
+        ? t.backgroundColor
+        : dark ? "#0F172A" : undefined;
+    const cardBg = typeof t.cardColor === "string" && t.cardColor
+        ? t.cardColor
+        : typeof t.surfaceColor === "string" && t.surfaceColor
+            ? t.surfaceColor
+            : dark ? "#1E293B" : "#FFFFFF";
+    const border = typeof t.borderColor === "string" && t.borderColor
+        ? t.borderColor
+        : dark ? "#334155" : undefined;
+    const textColor = typeof t.textColor === "string" && t.textColor
+        ? t.textColor
+        : dark ? "#F8FAFC" : undefined;
+    const captionColor = typeof t.mutedTextColor === "string" && t.mutedTextColor
+        ? t.mutedTextColor
+        : dark ? "#94A3B8" : "#666666";
+    const padding = typeof t.padding === "number" && Number.isFinite(t.padding) && t.padding >= 0
+        ? t.padding : undefined;
+    return {
+        custom: true,
+        accent,
+        buttonText: contrastOnHex(accent),
+        backgroundColor: bg,
+        padding,
+        cardBg,
+        cardBorder: border,
+        textColor,
+        captionColor,
+        fieldBg: dark ? "#0F172A" : "#FFFFFF",
+        fieldBorder: border ?? "#C6CBD6",
+        dividerColor: border ?? "#808080",
+    };
+}
+
+/** Propaga `color`/`fontWeight` de contraste a los Text descendientes sin
  *  color explícito — el label de un Button filled es ilegible oscuro
  *  sobre acento en Android, donde el color no hereda entre Views. */
-function tintButtonTexts(node: RichNode): void {
+function tintButtonTexts(node: RichNode, labelColor = "#FFFFFF"): void {
     if (node.type === "text") {
         const st = { ...(node.style as Record<string, unknown> | undefined) };
-        if (st.color === undefined) st.color = "#FFFFFF";
+        if (st.color === undefined || st._a2uiThemeText === true) {
+            st.color = labelColor;
+        }
+        delete st._a2uiThemeText;
         if (st.fontWeight === undefined) st.fontWeight = "500";
         node.style = st as never;
     }
-    for (const ch of node.children ?? []) tintButtonTexts(ch);
-    if (node.then) tintButtonTexts(node.then);
-    if (node.else) tintButtonTexts(node.else);
-    if (node.fallback) tintButtonTexts(node.fallback);
+    for (const ch of node.children ?? []) tintButtonTexts(ch, labelColor);
+    if (node.then) tintButtonTexts(node.then, labelColor);
+    if (node.else) tintButtonTexts(node.else, labelColor);
+    if (node.fallback) tintButtonTexts(node.fallback, labelColor);
     for (const branch of Object.values(node.cases ?? {})) {
-        tintButtonTexts(branch);
+        tintButtonTexts(branch, labelColor);
     }
 }
 
@@ -908,7 +1009,7 @@ const COMPONENT_PROP_KEYS: Readonly<Record<string, readonly string[]>> = {
  *  mensajes, bindings por versión, acciones, iconos y props por componente. */
 export const A2UI_CATALOG_SPEC = {
     messages: {
-        createSurface: "{ version?: \"0.9\"|\"1.0\", createSurface: { surfaceId: string, catalogId: string, sendDataModel?: boolean, dataModel?: object, components?: A2uiComponent[] /* inline en v1.0 */ } }",
+        createSurface: "{ version?: \"0.9\"|\"1.0\", createSurface: { surfaceId: string, catalogId: string, sendDataModel?: boolean, dataModel?: object, components?: A2uiComponent[] /* inline en v1.0 */, metadata?: { theme?: { colorScheme?: \"light\"|\"dark\", primaryColor?: string, backgroundColor?: string, cardColor?: string, textColor?: string, mutedTextColor?: string, borderColor?: string, padding?: number } } } }",
         updateComponents: "{ version?: \"0.9\"|\"1.0\", updateComponents: { surfaceId: string, components: Array<{ id: string, component: string, ...props }> /* el nodo id:\"root\" monta la superficie */ } }",
         updateDataModel: "{ version?: \"0.9\"|\"1.0\", updateDataModel: { surfaceId: string, path?: \"/json/pointer\", value?: any /* requerido en v1.0; null borra en v1.0, omitir borra en v0.9 */ } }",
         deleteSurface: "{ deleteSurface: { surfaceId: string } }",
@@ -1124,13 +1225,31 @@ function nodeForRaw(
         }
     }
 
+    const thm = ctx.surface.theme;
+    const fieldStyle = (): Record<string, unknown> => ({
+        borderWidth: 1,
+        borderColor: thm.fieldBorder,
+        borderRadius: 8,
+        backgroundColor: thm.fieldBg,
+        paddingInline: 12,
+        paddingBlock: 8,
+        ...(thm.textColor ? { color: thm.textColor } : {}),
+    });
+
     switch (kind) {
         case "Text": {
             node.type = "text";
             node.text = dynProp(
                 dynToExpr(c.text, ctx, `${id}.text`)) as never;
+            const variant = String(c.variant ?? "body");
+            const baseVar = VARIANT_STYLE[variant] ?? {};
             node.style = {
-                ...VARIANT_STYLE[String(c.variant ?? "body")] ?? {},
+                ...baseVar,
+                ...(variant === "caption"
+                    ? { color: thm.captionColor }
+                    : thm.textColor
+                        ? { color: thm.textColor, _a2uiThemeText: true }
+                        : {}),
                 ...weight,
             };
             break;
@@ -1150,7 +1269,9 @@ function nodeForRaw(
             node.children = child ? [child] : [];
             node.style = {
                 padding: 16, borderRadius: 12,
-                backgroundColor: "#FFFFFF", ...weight,
+                backgroundColor: thm.cardBg,
+                ...(thm.cardBorder ? { borderWidth: 1, borderColor: thm.cardBorder } : {}),
+                ...weight,
             };
             break;
         }
@@ -1158,14 +1279,14 @@ function nodeForRaw(
             node.type = "button";
             const child = c.child !== undefined
                 ? nodeFor(String(c.child), ctx, depth + 1) : null;
-            if (child) tintButtonTexts(child);
+            if (child) tintButtonTexts(child, thm.buttonText);
             node.children = child ? [child] : [];
             const intents = actionToDo(c.action, ctx.surface.surfaceId, ctx, `Button(${id})`);
             if (intents) node.events = { press: { do: intents } };
             node.style = {
                 padding: 12, minHeight: 44, minWidth: 44,
                 justifyContent: "center", alignItems: "center",
-                backgroundColor: A2UI_ACCENT, borderRadius: 999,
+                backgroundColor: thm.accent, borderRadius: 999,
                 ...weight,
             };
             break;
@@ -1193,8 +1314,8 @@ function nodeForRaw(
         case "Divider": {
             const axis = String(c.axis ?? "horizontal");
             node.style = axis === "vertical"
-                ? { width: 1, alignSelf: "stretch", backgroundColor: "#808080" }
-                : { height: 1, alignSelf: "stretch", backgroundColor: "#808080" };
+                ? { width: 1, alignSelf: "stretch", backgroundColor: thm.dividerColor }
+                : { height: 1, alignSelf: "stretch", backgroundColor: thm.dividerColor };
             Object.assign(node.style, weight);
             break;
         }
@@ -1226,7 +1347,7 @@ function nodeForRaw(
             // Android y Linux la materializan desde ADR-0195/P1).
             const sw: RichNode = {
                 type: "switch",
-                style: { width: 44, height: 44, accentColor: A2UI_ACCENT },
+                style: { width: 44, height: 44, accentColor: thm.accent },
                 props: { variant: "checkbox", label: lblProp },
             };
             const vp = bindingPath(c.value);
@@ -1252,6 +1373,7 @@ function nodeForRaw(
             const lbl: RichNode = {
                 type: "text",
                 text: dynProp(lblVal),
+                ...(thm.textColor ? { style: { color: thm.textColor } } : {}),
             };
             node.children = [sw, lbl];
             node.style = { minHeight: 44, alignItems: "center", gap: 8, ...weight };
@@ -1290,7 +1412,7 @@ function nodeForRaw(
             bindValue(node,
                 typeof vp === "string" ? vp : undefined,
                 "input", "text", ctx);
-            node.style = { minHeight: minH, ...A2UI_FIELD_STYLE, ...weight };
+            node.style = { minHeight: minH, ...fieldStyle(), ...weight };
             return withChecks(node, node, mx(c, spec, "checks"), ctx, id);
         }
         case "Slider": {
@@ -1314,7 +1436,7 @@ function nodeForRaw(
             bindValue(node,
                 typeof vp === "string" ? vp : undefined,
                 "input", "progress", ctx);
-            node.style = { minHeight: 44, accentColor: A2UI_ACCENT, ...weight };
+            node.style = { minHeight: 44, accentColor: thm.accent, ...weight };
             return withChecks(node, node, mx(c, spec, "checks"), ctx, id);
         }
         case "DateTimeInput": {
@@ -1338,7 +1460,7 @@ function nodeForRaw(
             bindValue(node,
                 typeof vp === "string" ? vp : undefined,
                 "input", "text", ctx);
-            node.style = { minHeight: 44, ...A2UI_FIELD_STYLE, ...weight };
+            node.style = { minHeight: 44, ...fieldStyle(), ...weight };
             return withChecks(node, node, mx(c, spec, "checks"), ctx, id);
         }
         case "Tabs": {
@@ -1741,11 +1863,15 @@ export function createA2uiRenderer(opts?: A2uiRendererOpts): A2uiRenderer {
                     "warn", "createSurface.theme eliminado en v1.0 — " +
                     "ignorado"));
             }
+            const themeRaw = spec === "1.0"
+                ? (cs.metadata as { theme?: unknown } | undefined)?.theme
+                : cs.theme;
             surfaces[cs.surfaceId] = {
                 surfaceId: cs.surfaceId,
                 catalogId: cs.catalogId ?? "",
                 spec,
                 sendDataModel: cs.sendDataModel === true,
+                theme: resolveSurfaceTheme(themeRaw),
                 components: {},
                 model: {},
                 boundPaths: {},
@@ -1898,6 +2024,31 @@ export function createA2uiRenderer(opts?: A2uiRendererOpts): A2uiRenderer {
         if (!root) {
             return null;
         }
+        if (s.theme.custom) {
+            const rst = { ...(root.style as Record<string, unknown> | undefined) };
+            if (s.theme.backgroundColor && rst.backgroundColor === undefined) {
+                rst.backgroundColor = s.theme.backgroundColor;
+            }
+            if (s.theme.padding !== undefined && rst.padding === undefined) {
+                rst.padding = s.theme.padding;
+            }
+            root.style = rst as never;
+        }
+        const stripInternal = (n: RichNode): void => {
+            if (n.style && "_a2uiThemeText" in n.style) {
+                const copy = { ...(n.style as Record<string, unknown>) };
+                delete copy._a2uiThemeText;
+                n.style = copy as never;
+            }
+            for (const ch of n.children ?? []) stripInternal(ch);
+            if (n.then) stripInternal(n.then);
+            if (n.else) stripInternal(n.else);
+            if (n.default) stripInternal(n.default);
+            for (const br of Object.values(n.cases ?? {})) stripInternal(br);
+            const rt = (n.list as { renderItem?: unknown } | undefined)?.renderItem;
+            if (rt && typeof rt === "object") stripInternal(rt as RichNode);
+        };
+        stripInternal(root);
         const signals = flattenModel(s.model);
         // ADR-0206 — estado local del renderer (tab/modal/query/choice)
         // solo si el data model no aporta la misma clave.

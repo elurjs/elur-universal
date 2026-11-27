@@ -41,8 +41,10 @@ import {
 import type { MountedSdui, SduiEnvelope, ValidateOpts } from "./envelope";
 import type { SduiProfile } from "./gateway";
 import type { IntentContext } from "./intents";
-import { verifyEnvelopeSignature } from "./sign";
-import type { VerifyFn } from "./sign";
+import {
+    A2UI_WIRE_VERSION, verifyA2uiSignature, verifyEnvelopeSignature,
+} from "./sign";
+import type { SignedA2uiFrame, VerifyFn } from "./sign";
 import type { SignerGrants } from "./envelope";
 import type { SeqStore } from "./seqStore";
 import type { HttpRequest, HttpResponse } from "./httpModule";
@@ -367,4 +369,119 @@ export async function fetchAndMaterialize(opts: {
             mounted.diagnostics);
     }
     return mounted;
+}
+
+/** ADR-0226 — verifica una secuencia de `SignedA2uiFrame` recibidos por
+ *  `/poll` o `/stream` bajo la misma `SduiPolicy` que `fetchServed`:
+ *  firma Ed25519 por frame, keyring `trustedSigners`, `notAfter` y piso
+ *  anti-rollback por superficie (`a2ui:<surfaceId>:<signer>`). Lanza
+ *  `SduiClientError` si algún frame falla cerrado. */
+export async function verifyA2uiFrames(
+    frames: readonly SignedA2uiFrame[],
+    opts: {
+        verify?: VerifyFn;
+        requireSig?: boolean;
+        policy?: SduiPolicy;
+    },
+): Promise<void> {
+    if (!Array.isArray(frames) || frames.length === 0) {
+        throw new SduiClientError(
+            "[elur/sdui] client: entrega A2UI sin frames",
+            [diagnostic("sdui.a2ui.shape", "schema", "error",
+                "entrega A2UI vacía")]);
+    }
+    const policy = opts.policy;
+    const requireSig = policy?.requireSig ?? opts.requireSig ?? false;
+    const nowMs = policy?.nowMs ?? Date.now();
+    let prevSeq: number | null = null;
+
+    for (const frame of frames) {
+        if (!frame || typeof frame !== "object" ||
+            typeof frame.surfaceId !== "string" ||
+            !Array.isArray(frame.messages)) {
+            throw new SduiClientError(
+                "[elur/sdui] client: frame A2UI mal formado",
+                [diagnostic("sdui.a2ui.shape", "schema", "error",
+                    "frame A2UI sin surfaceId o messages[]")]);
+        }
+        if ((frame.a2ui ?? A2UI_WIRE_VERSION) !== A2UI_WIRE_VERSION) {
+            throw new SduiClientError(
+                "[elur/sdui] client: versión wire A2UI no soportada",
+                [diagnostic("sdui.a2ui.version", "schema", "error",
+                    `a2ui=${String(frame.a2ui)} no soportada`)]);
+        }
+        if (requireSig && !frame.sig) {
+            throw new SduiClientError(
+                "[elur/sdui] client: firma A2UI ausente exigida",
+                [diagnostic("sdui.sig.absent", "intent-auth", "error",
+                    "la política exige sig y el frame A2UI no la trae")]);
+        }
+        if (frame.sig) {
+            if (!opts.verify) {
+                throw new SduiClientError(
+                    "[elur/sdui] client: frame A2UI firmado sin VerifyFn",
+                    [diagnostic("sdui.sig.unavailable", "intent-auth",
+                        "error", "frame A2UI firmado sin VerifyFn inyectado")]);
+            }
+            const v = await verifyA2uiSignature(
+                frame, opts.verify, policy?.trustedSigners);
+            if (!v.ok) {
+                throw new SduiClientError(
+                    "[elur/sdui] client: firma A2UI rechazada", v.diagnostics);
+            }
+        } else if (policy?.trustedSigners) {
+            throw new SduiClientError(
+                "[elur/sdui] client: keyring declarado con frame A2UI sin firma",
+                [diagnostic("sdui.sig.absent", "intent-auth", "error",
+                    "trustedSigners exige frame A2UI firmado")]);
+        }
+        if (typeof frame.notAfter === "number" && nowMs > frame.notAfter) {
+            throw new SduiClientError(
+                "[elur/sdui] client: frame A2UI caducado",
+                [diagnostic("sdui.env.expired", "intent-auth", "error",
+                    `notAfter ${frame.notAfter} < ahora`)]);
+        }
+        if (policy?.lastSeq !== undefined || policy?.seqs) {
+            if (typeof frame.seq !== "number" || !isFinite(frame.seq) ||
+                frame.seq < 0 || Math.floor(frame.seq) !== frame.seq) {
+                throw new SduiClientError(
+                    "[elur/sdui] client: política seq sin entero válido en A2UI",
+                    [diagnostic("sdui.env.seq", "intent-auth", "error",
+                        "anti-rollback activo y el frame A2UI no declara seq")]);
+            }
+            if (prevSeq !== null && frame.seq <= prevSeq) {
+                throw new SduiClientError(
+                    "[elur/sdui] client: orden seq no monótono en lote A2UI",
+                    [diagnostic("sdui.env.rollback", "intent-auth", "error",
+                        `seq ${frame.seq} <= previo ${prevSeq} en lote A2UI`)]);
+            }
+            prevSeq = frame.seq;
+        }
+    }
+
+    if (policy?.lastSeq !== undefined || policy?.seqs) {
+        const last = frames[frames.length - 1];
+        const signer = last.sig?.kid ?? last.sig?.key ?? "";
+        const scopeKey = `a2ui:${last.surfaceId}:${signer}`;
+        const stored = policy?.seqs ? await policy.seqs.read(scopeKey) : null;
+        const floor = Math.max(policy?.lastSeq ?? -1, stored ?? -1);
+        if ((last.seq as number) <= floor) {
+            throw new SduiClientError(
+                "[elur/sdui] client: rollback A2UI rechazado",
+                [diagnostic("sdui.env.rollback", "intent-auth", "error",
+                    `seq ${String(last.seq)} <= último aceptado ${floor}`,
+                    { expected: `> ${floor}` })]);
+        }
+        if (last.sig && policy?.seqs) {
+            try {
+                await policy.seqs.write(scopeKey, last.seq as number);
+            } catch (e) {
+                throw new SduiClientError(
+                    "[elur/sdui] client: piso seq A2UI no persistido",
+                    [diagnostic("sdui.env.seq.persist", "intent-auth", "error",
+                        "el store rechazó la escritura del piso A2UI",
+                        { actual: e instanceof Error ? e.message : String(e) })]);
+            }
+        }
+    }
 }

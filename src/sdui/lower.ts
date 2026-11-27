@@ -162,6 +162,78 @@ export function lowerDocument(
         };
     }
 
+    /** ADR-0226 — propaga `flex`/`flexGrow` de las ramas condicionales al
+     *  wrapper `<column>` cuando el autor no fijó dimensiones en el wrapper,
+     *  evitando que ramas con `flex:1` (`flexBasis:0`) colapsen a 0px. */
+    function resolveBranchFlex(
+        branch: RichNode | undefined,
+    ): number | null {
+        const st = branch?.style;
+        if (!st) return null;
+        const raw = st.flex ?? st.flexGrow;
+        if (typeof raw === "number" && raw > 0) return raw;
+        if (isExprSlot(raw)) {
+            const v = evalExpr(raw.expr, read, ctx.intents.format);
+            return typeof v === "number" && v > 0 ? v : null;
+        }
+        return null;
+    }
+
+    function applyWrapperStyle(
+        wrapper: IRNode,
+        rawStyle: Record<string, RichValue> | undefined,
+        branches: Array<{ pred: () => boolean; raw: RichNode }>,
+    ): void {
+        const lowered: Record<string, unknown> = {};
+        if (rawStyle) {
+            for (const [k, v] of Object.entries(rawStyle)) {
+                const lv = lowerValue(v);
+                if (lv !== undefined) lowered[k] = lv;
+            }
+        }
+        const hasOwnSize = lowered.flex !== undefined ||
+            lowered.flexGrow !== undefined ||
+            lowered.height !== undefined;
+        if (!hasOwnSize) {
+            const staticFlexes = branches.map((b) => {
+                const f = b.raw.style?.flex ?? b.raw.style?.flexGrow;
+                return typeof f === "number" && f > 0 ? f : null;
+            });
+            const anyDynamicOrPositive = branches.some((b) => {
+                const f = b.raw.style?.flex ?? b.raw.style?.flexGrow;
+                return (typeof f === "number" && f > 0) || isExprSlot(f);
+            });
+            if (anyDynamicOrPositive) {
+                const first = staticFlexes[0];
+                const allSameStatic = first !== null &&
+                    staticFlexes.every((x) => x === first);
+                if (allSameStatic) {
+                    lowered.flex = first;
+                } else {
+                    const gName = fresh("fg");
+                    const sName = fresh("fs");
+                    const bName = fresh("fb");
+                    ctx.signals[gName] = computed(() => {
+                        for (const b of branches) {
+                            if (b.pred()) return resolveBranchFlex(b.raw) ?? 0;
+                        }
+                        return 0;
+                    });
+                    ctx.signals[sName] = computed(() =>
+                        (ctx.signals[gName].value as number) > 0 ? 1 : 0);
+                    ctx.signals[bName] = computed(() =>
+                        (ctx.signals[gName].value as number) > 0 ? 0 : "auto");
+                    lowered.flexGrow = { kind: "signal", signal: gName };
+                    lowered.flexShrink = { kind: "signal", signal: sName };
+                    lowered.flexBasis = { kind: "signal", signal: bName };
+                }
+            }
+        }
+        if (Object.keys(lowered).length > 0) {
+            wrapper.style = lowered as IRNode["style"];
+        }
+    }
+
     /** Referencia desnuda `{ref}` — la única forma expr permitida dentro
      *  de un template de fila: el host rebinding por campo exige que el
      *  binding sea una signal con nombre, no una derivada (U06). */
@@ -359,19 +431,26 @@ export function lowerDocument(
                     ? { type: "column", id: n.id } as IRNode
                     : lowerNode(picked, path + (on ? "/then" : "/else"));
             }
+            const thenPred = () => truthy(evalExpr(n.when, read, ctx.intents.format));
             const thenN = lowerNode(n.then, path + "/then");
             if (!thenN) return null;
-            bindDisplay(thenN, () => truthy(evalExpr(n.when, read, ctx.intents.format)));
+            bindDisplay(thenN, thenPred);
             if (n.else !== undefined) {
+                const elsePred = () => !truthy(evalExpr(n.when, read, ctx.intents.format));
                 const elseN = lowerNode(n.else, path + "/else");
                 if (!elseN) return null;
-                bindDisplay(elseN, () => !truthy(evalExpr(n.when, read, ctx.intents.format)));
+                bindDisplay(elseN, elsePred);
                 // Wrapper `column` transparente: Yoga ignora display:none,
-                // solo una rama es visible a la vez (ADR-0182).
-                return {
+                // solo una rama es visible a la vez (ADR-0182/0226).
+                const wrap = {
                     type: "column", id: n.id,
                     children: [thenN, elseN],
                 } as IRNode;
+                applyWrapperStyle(wrap, n.style, [
+                    { pred: thenPred, raw: n.then },
+                    { pred: elsePred, raw: n.else },
+                ]);
+                return wrap;
             }
             return thenN;
         }
@@ -386,20 +465,25 @@ export function lowerDocument(
                     : lowerNode(picked, `${path}/case:${v}`);
             }
             const kids: IRNode[] = [];
+            const branchSpecs: Array<{ pred: () => boolean; raw: RichNode }> = [];
             for (const key of keys) {
                 const c = lowerNode(cases[key], `${path}/case:${key}`);
                 if (c) {
-                    bindDisplay(c, () =>
-                        String(evalExpr(n.switch, read, ctx.intents.format)) === key);
+                    const pred = () =>
+                        String(evalExpr(n.switch, read, ctx.intents.format)) === key;
+                    bindDisplay(c, pred);
                     kids.push(c);
+                    branchSpecs.push({ pred, raw: cases[key] });
                 }
             }
             if (n.default !== undefined) {
                 const d = lowerNode(n.default, path + "/default");
                 if (d) {
-                    bindDisplay(d, () =>
-                        !keys.includes(String(evalExpr(n.switch, read, ctx.intents.format))));
+                    const defPred = () =>
+                        !keys.includes(String(evalExpr(n.switch, read, ctx.intents.format)));
+                    bindDisplay(d, defPred);
                     kids.push(d);
+                    branchSpecs.push({ pred: defPred, raw: n.default });
                 }
             }
             if (kids.length === 0) {
@@ -407,7 +491,9 @@ export function lowerDocument(
                     "`switch` sin casos", { nodeId: n.id }));
                 return null;
             }
-            return { type: "column", id: n.id, children: kids } as IRNode;
+            const wrap = { type: "column", id: n.id, children: kids } as IRNode;
+            applyWrapperStyle(wrap, n.style, branchSpecs);
+            return wrap;
         }
         if (typeof n.type !== "string") {
             diags.push(diagnostic("sdui.node.type", "schema", "error",

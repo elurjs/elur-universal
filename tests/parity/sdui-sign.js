@@ -136,6 +136,36 @@ verifyEnvelopeSignature(signed, function () { return true; })
         assert(r.diagnostics.some(function (d) {
             return d.rule === "sdui.sig.unavailable";
         }), "sdui.sig.unavailable tipado");
-        console.log("PARITY-END sdui-sign passed=" + passed +
-            " failed=" + failed);
+
+        // ADR-0226 — firma y anti-rollback de frames A2UI
+        var a2Frame = {
+            a2ui: A2UI_WIRE_VERSION,
+            surfaceId: "meteo",
+            append: false,
+            messages: [{ version: "1.0", createSurface: { surfaceId: "meteo", catalogId: "cat" } }],
+            seq: 5,
+            sig: { alg: "ed25519", key: "PUB_OK", kid: "app", sig: "SIG_OK" },
+        };
+        assert(a2uiSigPayload(a2Frame).indexOf('"sig"') === -1, "a2uiSigPayload excluye sig");
+        var seqs = createMemorySeqStore();
+        return verifyA2uiFrames([a2Frame], {
+            verify: function (p, s) { return p === a2uiSigPayload(a2Frame) && s.sig === "SIG_OK"; },
+            policy: { requireSig: true, trustedSigners: { app: "PUB_OK" }, seqs: seqs },
+        }).then(function () {
+            passed++;
+            return verifyA2uiFrames([a2Frame], {
+                verify: function () { return true; },
+                policy: { requireSig: true, trustedSigners: { app: "PUB_OK" }, seqs: seqs },
+            }).then(function () {
+                assert(false, "replay A2UI seq=5 debió fallar");
+            }, function (err) {
+                assert(err && err.diagnostics && err.diagnostics.some(function (d) {
+                    return d.rule === "sdui.env.rollback";
+                }), "replay A2UI rechazado con sdui.env.rollback");
+            });
+        }).then(function () {
+            console.log("PARITY-END sdui-sign passed=" + passed +
+                " failed=" + failed);
+            if (failed > 0) { throw new Error("parity failed"); }
+        });
     });

@@ -56,26 +56,47 @@ En móvil apila; con ancho sobrante acomoda dos o más por fila.
 ## En documentos — responsive estructural
 
 Cuando el layout cambia de forma (no solo de medida), el doc declara
-una signal y **el código se la alimenta** — los docs no ven el entorno
-por sí solos:
+signals `vw`/`vh` y el shell se las alimenta (**el scaffold
+`elur create --template sdui` ya lo trae cableado de fábrica** tanto en
+SDUI como en A2UI):
 
 ```json
-"signals": { "vw": 0 },
+"signals": { "vw": 390, "vh": 844 },
 "doc": { "root": {
-    "switch": { "gte": [{ "ref": "vw" }, 840] },
-    "then": { "type": "row",   "children": [/* 2 columnas */] },
-    "else": { "type": "column","children": [/* apilado */] }
+    "when": { "gte": [{ "ref": "vw" }, 840] },
+    "then": { "type": "row", "style": { "flex": 1 }, "children": [/* 2 columnas */] },
+    "else": { "type": "column", "style": { "flex": 1 }, "children": [/* apilado */] }
 }}
 ```
 
+Para tres o más tramos por clave discreta, usa el wrapper `switch` con
+`cases`/`default` (mutuamente excluyente con `when`, y sin `type` en el
+wrapper):
+
+```json
+{
+    "switch": {
+        "if": [{ "gte": [{ "ref": "vw" }, 840] }, "expanded",
+            { "if": [{ "gte": [{ "ref": "vw" }, 600] }, "medium", "compact"] }]
+    },
+    "cases": {
+        "expanded": { "type": "row", "style": { "flex": 1 }, "children": [] },
+        "medium":   { "type": "column", "style": { "flex": 1 }, "children": [] }
+    },
+    "default": { "type": "column", "style": { "flex": 1 }, "children": [] }
+}
+```
+
 ```ts
-// Código → signal del documento (puente tras materializeServed):
+// En un shell propio (ya incluido en --template sdui):
 effect(() => {
-    mounted.signals["vw"].value = viewport.value.width;
+    const { width, height } = viewport.value;
+    if (mounted.signals.vw) mounted.signals.vw.value = width;
+    if (mounted.signals.vh) mounted.signals.vh.value = height;
 });
-// En A2UI, el equivalente:
+// En A2UI, el equivalente sobre mountA2uiSurface:
 // activeSurface.apply({ updateDataModel:
-//     { path: "/vw", append: true, value: viewport.value.width }});
+//     { surfaceId: activeSurface.surfaceId, path: "/vw", value: viewport.value.width }});
 ```
 
 Cada resize re-escribe la signal → `when`/`switch`/Expr (`gte`/`lt`/
