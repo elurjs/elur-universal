@@ -1,13 +1,16 @@
 # Elur Universal — framework
 
-A single framework: **one IR, one reconciler, pure backends**. Master document:
-`../Elur-Universal-Documento-Arquitectura-v6.0.pdf` (the v5 proposal lives in
-`../planes/PROPUESTA-DOCUMENTO-MAESTRO-v5.md`).
+A single framework: **one IR, one reconciler, pure backends**. The
+architecture is specified in the Master Architecture Document (CC-BY-4.0,
+see [License](#license)) and evolved through the ADRs in
+[docs/adr/](docs/adr/README.md).
 
-Current status: `docs/ESTADO.md` (living source per commit) · pending and
-deferred work: `docs/PENDIENTES.md` · consolidated native implementation:
-`docs/IMPLEMENTACION-NATIVA-v5.md` · SOTA audit and roadmap:
-`docs/AUDITORIA-STATE-OF-THE-ART-2026-11.md`.
+Current status: [docs/ESTADO.md](docs/ESTADO.md) (living source per commit) ·
+pending and deferred work: [docs/PENDIENTES.md](docs/PENDIENTES.md) ·
+consolidated native implementation:
+[docs/IMPLEMENTACION-NATIVA-v5.md](docs/IMPLEMENTACION-NATIVA-v5.md) ·
+SOTA audit and roadmap:
+[docs/AUDITORIA-STATE-OF-THE-ART-2026-11.md](docs/AUDITORIA-STATE-OF-THE-ART-2026-11.md).
 
 ## Structure
 
@@ -119,13 +122,15 @@ the permission merge and the sourceSets (ADR-0102/0103).
 ## License
 
 Code (framework, hosts, CLI, packages and TCK): **Apache-2.0** —
-see `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md` (ADR-0173).
+see [LICENSE](LICENSE), [NOTICE](NOTICE) and
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (ADR-0173).
 
 The **specification** (Master Architecture Document) is published under
 **CC-BY-4.0**, with the owner's **OWFa 1.0** for host implementers —
-see `LICENSE-SPEC.md` and `OWFA-1.0-Elur-Universal.md`.
+see [LICENSE-SPEC.md](LICENSE-SPEC.md) and
+[OWFA-1.0-Elur-Universal.md](OWFA-1.0-Elur-Universal.md).
 
-"Elur" is not licensed: trademark usage in `TRADEMARKS.md` — claiming to
-be "Elur compatible" requires a public green `run-tck` report.
+"Elur" is not licensed: trademark usage in [TRADEMARKS.md](TRADEMARKS.md) —
+claiming to be "Elur compatible" requires a public green `run-tck` report.
 
-Contributions: `CONTRIBUTING.md` (DCO 1.1 — `git commit -s`).
+Contributions: [CONTRIBUTING.md](CONTRIBUTING.md) (DCO 1.1 — `git commit -s`).
