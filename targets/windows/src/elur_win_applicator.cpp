@@ -1383,6 +1383,54 @@ void WinApplicator::applyVisual(WinNode &n) {
         n.input.Foreground(b);
     }
   }
+  // accentColor (ADR-0225): WinUI no expone tinte directo — se override
+  // el theme resource por instancia (mismo patrón que el cromo de Button).
+  // Tinte uniforme en todos los estados, paridad con el ColorStateList
+  // de Android; sin la clave se retiran los overrides y vuelve el tema.
+  {
+    static const wchar_t *kSliderKeys[] = {
+        L"SliderTrackValueFill", L"SliderTrackValueFillPointerOver",
+        L"SliderTrackValueFillPressed", L"SliderTrackValueFillDisabled",
+        L"SliderThumbBackground", L"SliderThumbBackgroundPointerOver",
+        L"SliderThumbBackgroundPressed", L"SliderThumbBackgroundDisabled"};
+    static const wchar_t *kCheckKeys[] = {
+        L"CheckBoxCheckBackgroundFillChecked",
+        L"CheckBoxCheckBackgroundFillCheckedPointerOver",
+        L"CheckBoxCheckBackgroundFillCheckedPressed",
+        L"CheckBoxCheckBackgroundFillCheckedDisabled",
+        L"CheckBoxCheckBackgroundStrokeChecked",
+        L"CheckBoxCheckBackgroundStrokeCheckedPointerOver",
+        L"CheckBoxCheckBackgroundStrokeCheckedPressed",
+        L"CheckBoxCheckBackgroundStrokeCheckedDisabled"};
+    static const wchar_t *kSwitchKeys[] = {
+        L"ToggleSwitchFillOn", L"ToggleSwitchFillOnPointerOver",
+        L"ToggleSwitchFillOnPressed", L"ToggleSwitchFillOnDisabled"};
+    const std::string *ac = find("accentColor");
+    muxm::Brush accent = nullptr;
+    if (ac)
+      accent = brushOf(*ac);
+    auto tintKeys = [&](mux::ResourceDictionary res, const wchar_t *const *keys,
+                        size_t count) {
+      if (!res)
+        return;
+      for (size_t i = 0; i < count; i++) {
+        auto key = winrt::box_value(keys[i]);
+        if (accent)
+          res.Insert(key, accent);
+        else if (res.HasKey(key))
+          res.Remove(key);
+      }
+    };
+    if (n.slider)
+      tintKeys(n.slider.Resources(), kSliderKeys,
+               sizeof(kSliderKeys) / sizeof(kSliderKeys[0]));
+    if (n.check)
+      tintKeys(n.check.Resources(), kCheckKeys,
+               sizeof(kCheckKeys) / sizeof(kCheckKeys[0]));
+    if (n.sw)
+      tintKeys(n.sw.Resources(), kSwitchKeys,
+               sizeof(kSwitchKeys) / sizeof(kSwitchKeys[0]));
+  }
   if (const std::string *fs = find("fontSize")) {
     double px = pxOf(*fs);
     if (px > 0) {

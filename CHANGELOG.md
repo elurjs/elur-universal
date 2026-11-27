@@ -10,6 +10,19 @@ released in lockstep with `@elurjs/universal` (ADR-0223).
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.2.5] — 2026-11-27
+
+### Added
+
+- **`accentColor` en el host Windows (ADR-0225).** El aplicador WinUI
+  override los theme resources por instancia de `Slider`
+  (`SliderTrackValueFill*`, `SliderThumbBackground*`), `CheckBox`
+  (`CheckBoxCheckBackgroundFill/StrokeChecked*`) y `ToggleSwitch`
+  (`ToggleSwitchFillOn*`) — tinte uniforme en todos los estados, paridad
+  con el `ColorStateList` de Android. Sin la clave los overrides se
+  retiran y vuelve el tema de la plataforma. Con esto las cuatro
+  plataformas implementan el contrato completo.
+
 ## [0.2.4] — 2026-11-26
 
 ### Added
