@@ -1,6 +1,6 @@
 {
   "name": "@elurjs/universal",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/elurjs/elur-universal-framework.git"
