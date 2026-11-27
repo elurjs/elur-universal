@@ -222,6 +222,17 @@ function buildCatalog(filter = {}) {
         intents: ["module", "set", "emit", "nav", "send"],
         wrappers: ["when", "switch"],
         sections: ["worklets", "machines", "transitions"],
+        responsive: {
+            summary: "el shell de la app alimenta el viewport en vivo — el autor no publica nada",
+            sdui: "declara vw/vh en envelope.signals y el shell las mantiene actualizadas (enteros px) en cada resize; combina con when/switch en el root: {\"when\":{\"gte\":[{\"ref\":\"vw\"},840]},\"then\":<expanded>,\"else\":<compact>} — la rama activa propaga flex al wrapper",
+            a2ui: "el shell escribe /vw y /vh en el dataModel de cada superficie en resize — referenciables con {\"@path\":\"/vw\"} o dentro de formatString",
+            notes: [
+                "valores enteros en px (dp lógicos en android)",
+                "re-evaluación en vivo al redimensionar la ventana — sin reload ni republish",
+                "lineHeight unitless es multiplicador CSS (no px): usa 1.4-1.6, no valores de píxel",
+                "detalle completo en docs/RESPONSIVE.md del proyecto",
+            ],
+        },
         a2ui: a2uiBlock,
     };
     if (typeof filter?.section === "string" && filter.section) {

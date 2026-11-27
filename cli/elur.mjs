@@ -32,7 +32,8 @@ const project = process.cwd();
 const args = process.argv.slice(2);
 
 const cmd = args[0];
-if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
+const HELP_FLAGS = new Set(["--help", "-h", "help"]);
+if (!cmd || HELP_FLAGS.has(cmd)) {
     console.log(
         "uso: elur <comando> [opciones]\n\n" +
         "Comandos principales:\n" +

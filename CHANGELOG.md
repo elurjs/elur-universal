@@ -10,6 +10,32 @@ released in lockstep with `@elurjs/universal` (ADR-0223).
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [Unreleased]
+
+### Added
+
+- **Descubribilidad responsive para agentes.** `sdui_catalog` emite una
+  sección `responsive` con el contrato viewport (`vw`/`vh`
+  auto-alimentados por el shell en signals SDUI y `/vw`//`/vh` en
+  dataModel A2UI, enteros px, ejemplo `when`/`switch` y la trampa de
+  `lineHeight` unitless como multiplicador). El scaffold `--template
+  sdui` copia `docs/RESPONSIVE.md`, `docs/SDUI-ARQUITECTURA.md` y
+  `docs/INSTALACION-Y-DEV.md` al proyecto consumidor y el `AGENTS.md`
+  generado documenta el modelo responsive inline en vez de remitir a
+  documentos dentro de `node_modules/`.
+
+### Fixed
+
+- **Referencias a ADRs internos eliminadas de los archivos del
+  consumidor.** Los ADRs no viajan en el tarball npm (`docs/adr` está
+  excluido), así que las menciones en `src/entry.ts`, `README.md` y
+  `AGENTS.md` generados eran links muertos para el consumidor; el
+  scaffold ya no las emite.
+- **Catálogo del CLI desfasado por las meta-flags de ayuda.** El
+  dispatch de `--help`/`-h`/`help` deja de usar el patrón literal
+  `cmd === "…"` para que el test normativo de `CLI_COMMANDS` vuelva a
+  pasar (fallo introducido en 0.2.6).
+
 ## [0.2.6] — 2026-11-27
 
 ### Added

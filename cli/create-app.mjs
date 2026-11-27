@@ -126,7 +126,7 @@ Toolchain: \`@elurjs/universal\` instala el binario \`elur\`
 directo sobre **Node.js 20+** (o Bun) sin requerir herramientas extra, y
 los scripts funcionan con cualquier package manager.
 Las plataformas nativas viven en paquetes separados al estilo Capacitor
-(ADR-0223) y se agregan cuando las necesites:
+y se agregan cuando las necesites:
 
 \`\`\`bash
 ${pm.exec} elur add windows   # instala @elurjs/windows (+ prebuilt @elurjs/windows-x64 en Windows x64)
@@ -160,7 +160,7 @@ Qué hace cada script:
 - \`${pm.run} dev:linux\` *(tras \`elur add linux\`)* — relanza
   \`elur-linux\` si hay display X11/Wayland.
 - \`${pm.run} dev:android\` *(tras \`elur add android\`)* — \`adb push\` +
-  hot reload preservando snapshot nav+app (ADR-0111).
+  hot reload preservando el snapshot de navegación y estado de la app.
 - \`${pm.run} gen:routes\` — regenera \`src/routes.gen.ts\` cuando hay
   \`app/\` con \`page.ts\` (\`elur dev\` lo corre solo al detectarlo).
 - Builds — \`build:web\` → \`targets/web/dist\`; \`build:windows\` →
@@ -174,8 +174,8 @@ Estructura inicial: \`elur.app.json\` (identidad T-2), \`src/entry.ts\`
 \`\` ui\` \`\`), \`generated/\` (salida de build — nunca editar).
 \`targets/android/\` solo se crea al ejecutar \`elur add android\`.
 
-Referencia completa: \`node_modules/@elurjs/universal/docs/INSTALACION-Y-DEV.md\`
-— y \`docs/RESPONSIVE.md\` del mismo paquete.`;
+Referencia completa: \`docs/INSTALACION-Y-DEV.md\` (copiada en este proyecto)
+— y \`docs/RESPONSIVE.md\` para el modelo viewport/breakpoints.`;
 
 writeFileSync(join(dest, "package.json"), JSON.stringify({
     name: appName.toLowerCase().replace(/\s+/g, "-"),
@@ -479,6 +479,24 @@ el contrato de \`node_modules/\` (es código interno, no la spec):
   \`value\` en v1.0 y \`null\` borra. Detalle completo:
   \`docs/skills/elur-sdui-mcp/SKILL.md\` → "A2UI: versiones".
 
+## Responsive pre-cableado
+
+El shell de la app ya alimenta el viewport en vivo — no necesitas
+publicar ni cablear nada:
+
+- **SDUI**: declara \`vw\`/\`vh\` en \`envelope.signals\` y la shell las
+  mantiene actualizadas (enteros px) en cada resize. Combínalas con
+  \`when\`/\`switch\` en el root para layout adaptativo:
+  \`{ "when": { "gte": [{ "ref": "vw" }, 840] }, "then": …expanded…, "else": …compact… }\`
+  — la rama activa propaga \`flex\` al wrapper, no hacen falta alturas
+  manuales.
+- **A2UI**: \`/vw\` y \`/vh\` se escriben solos en el dataModel de cada
+  superficie — referencia con \`{ "@path": "/vw" }\` o en
+  \`formatString\`.
+- Ojo con \`lineHeight\`: unitless es **multiplicador** CSS (usa
+  1.4–1.6), no píxeles.
+- Detalle completo: \`docs/RESPONSIVE.md\` (copiada en este proyecto).
+
 ${agentsDev}
 
 ## Fronteras
@@ -497,13 +515,16 @@ ${agentsDev}
 - Guía detallada del flujo y anti-patrones:
   \`docs/skills/elur-sdui-mcp/SKILL.md\`
 - Arquitectura código+superficie y modelo responsive:
-  \`node_modules/@elurjs/universal/docs/SDUI-ARQUITECTURA.md\` +
-  \`node_modules/@elurjs/universal/docs/RESPONSIVE.md\`
+  \`docs/SDUI-ARQUITECTURA.md\` + \`docs/RESPONSIVE.md\` (copiadas en
+  este proyecto).
 `);
 
     cpSync(join(root, "docs/skills"), join(dest, "docs/skills"), {
         recursive: true,
     });
+    for (const doc of ["RESPONSIVE.md", "SDUI-ARQUITECTURA.md"]) {
+        cpSync(join(root, "docs", doc), join(dest, "docs", doc));
+    }
 
     writeFileSync(join(dest, "src/verify.ts"), `import { ElurTextEncoder } from "@elurjs/universal";
 import { resolveModule } from "@elurjs/universal/native";
@@ -975,8 +996,8 @@ export function createApp() {
 }
 `);
 
-    writeFileSync(join(dest, "src/entry.ts"), `// Entry único (ADR-0101): mountApp resuelve la plataforma en
-// build — este archivo sirve a web y Android tal cual.
+    writeFileSync(join(dest, "src/entry.ts"), `// Entry único: mountApp resuelve la plataforma en build —
+// este archivo sirve a todas las plataformas tal cual.
 import { mountApp } from "@elurjs/universal/app/mount";
 import { createApp } from "./app";
 
@@ -984,15 +1005,19 @@ void mountApp(createApp());
 `);
 }
 
-// La documentación vive en el paquete instalado
-// (node_modules/@elurjs/universal/docs/) — no se copia al proyecto.
+// La doc de referencia se copia al proyecto para que los agentes la
+// lean sin entrar en node_modules.
+cpSync(
+    join(root, "docs/INSTALACION-Y-DEV.md"),
+    join(dest, "docs/INSTALACION-Y-DEV.md"),
+);
 
 if (template !== "sdui") {
     writeFileSync(join(dest, "AGENTS.md"), `# AGENTS — Elur project
 
-App consumidora de \`@elurjs/universal\` (scaffold \`elur create\`,
-ADR-0103). La UI vive en \`src/\` con el tag \`\` ui\` \`\` → IR
-declarativo que \`mountApp\` aplica al backend de cada plataforma
+App consumidora de \`@elurjs/universal\` (scaffold \`elur create\`).
+La UI vive en \`src/\` con el tag \`\` ui\` \`\` → IR declarativo que
+\`mountApp\` aplica al backend de cada plataforma
 (web/android/linux/windows).
 
 ${agentsDev}
@@ -1110,7 +1135,7 @@ Reglas del flujo: \`AGENTS.md\` + \`docs/skills/elur-sdui-mcp/SKILL.md\`.
 
 writeFileSync(join(dest, "README.md"), `# ${appName}
 
-App Elur Universal — generada por \`elur create\` (ADR-0103 / ADR-0223).
+App Elur Universal — generada por \`elur create\`.
 Corre sobre **Node.js 20+** (o Bun) con cualquier package manager.
 
 ## Setup y desarrollo Web (incluido por defecto)
