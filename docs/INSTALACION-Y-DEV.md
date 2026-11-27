@@ -1,12 +1,12 @@
 # Instalación y desarrollo — app consumidora
 
 Cómo se instala `@elurjs/universal`, cómo se agregan plataformas nativas
-con `elur add` (estilo Capacitor, ADR-0223), qué exige cada plataforma y
+con `elur add` (estilo Capacitor), qué exige cada plataforma y
 qué hacen exactamente `elur dev` / `elur build` sobre un proyecto creado
 con `elur create`. Todo verificado contra `cli/elur.mjs`, `cli/add-platform.mjs`,
 `cli/lib-platforms.mjs`, `cli/dev.mjs`, `cli/create-app.mjs` y `cli/doctor.mjs`.
 
-## 1. Instalación y arquitectura de paquetes (ADR-0223)
+## 1. Instalación y arquitectura de paquetes
 
 El ecosistema distribuye versiones sincronizadas (lockstep):
 
@@ -46,7 +46,7 @@ materializa:
   agregan con `elur add <target>` (o pasando `--platforms`).
 - `elur.app.json` — identidad T-2: `name`, `applicationId`, `bundleId`,
   `scheme`, `engine` (`hermes` por defecto), `versionName`/`versionCode`.
-- `src/entry.ts` — composition root único (`mountApp`, ADR-0101) y
+- `src/entry.ts` — composition root único (`mountApp`) y
   `src/app.ts` — pantalla raíz con el tag `` ui` ``.
 - `targets/android/` — **no** se crea en `elur create` salvo que pases
   `--platforms android`; la materializa `elur add android` (sustituyendo
@@ -56,8 +56,7 @@ materializa:
   (`.mcp.json`, `.agents/mcp_config.json`, `.cursor/mcp.json`,
   `opencode.json`).
 - `--template sdui` añade llaves Ed25519, `docs/home.envelope.json`
-  firmado, configs MCP, `docs/skills/elur-sdui-mcp/` y el cliente live
-  (ADR-0218).
+  firmado, configs MCP, `docs/skills/elur-sdui-mcp/` y el cliente live.
 
 `elur doctor` verifica únicamente las plataformas instaladas en el
 proyecto (`--target web|android|linux|windows` fuerza una específica). En
@@ -79,17 +78,17 @@ instalado CMake ni Visual Studio / MSBuild.
 directorio sobre `src/` del framework, `packages/`, el dir del entry y
 `src/` del proyecto (debounce 400 ms, re-escaneo para dirs nuevos).
 Antes de cada rebuild regenera `routes.gen.ts` si el entry tiene
-`app/` con algún `page.ts` (ADR-0213). Flags comunes: `--json` (logs
-NDJSON, ADR-0106), `--dev-fast` (omite ES5/HBC/QJSC y los bundles de
+`app/` con algún `page.ts`. Flags comunes: `--json` (logs
+NDJSON), `--dev-fast` (omite ES5/HBC/QJSC y los bundles de
 verificación on-device; el host cae a source JS — incompatible con
-`--release`/`--require-hbc`/`--require-qjsc`, ADR-0213), `--no-serve`
+`--release`/`--require-hbc`/`--require-qjsc`), `--no-serve`
 (sin relanzado de host/servidor), `--full` (fuerza rebuild del host).
 
 Scripts del scaffold (`create-app.mjs`):
 
 - `npm run dev` → `elur dev --target web --app src/entry.ts --dev-fast`:
-  rebuja `targets/web/dist/` y levanta servidor estático en
-  `http://localhost:3419` con SSE de auto-reload (ADR-0214) — cada
+  regenera `targets/web/dist/` y levanta servidor estático en
+  `http://localhost:3419` con SSE de auto-reload — cada
   rebuild empuja `reload` a los navegadores conectados. `--ssr` cambia
   al servidor SSR real en `:3418` (rebuild server+client y restart del
   proceso Node/Bun). Si el puerto está ocupado el dev busca el siguiente
@@ -102,7 +101,7 @@ Scripts del scaffold (`create-app.mjs`):
   `am start -n <applicationId>.dev/com.elur.universal.MainActivity
   -e appAsset elurApp.dev.js -e devSeq <ms>` — sin Gradle ni reinstall:
   el host lee el asset de `/data/local/tmp` primero y `devSeq` dispara
-  hot reload con el snapshot nav+app preservado (ADR-0111). Exige el
+  hot reload con el snapshot nav+app preservado. Exige el
   APK `.dev` instalado una vez (`npm run build:android` +
   `adb install`, o `elur dev --target android --full` que compila el
   APK, instala y lanza); sin device online el bundle queda generado y
@@ -114,7 +113,7 @@ Scripts del scaffold (`create-app.mjs`):
   prebuilt de `@elurjs/linux-x64` (o `host/build/elur-linux` de
   `@elurjs/linux`). `--full` recompila si hay build CMake local.
 - `npm run dev:windows` *(tras `elur add windows`)* → `elur dev --target
-  windows --app src/entry.ts --dev-fast` (ADR-0220 / ADR-0223): en Windows
+  windows --app src/entry.ts --dev-fast`: en Windows
   relanza localmente `elur-windows.exe` desde `@elurjs/windows-x64` (sin
   necesidad de Visual Studio ni MSBuild) o desde `targets/windows/` si
   existe build propio. Desde Linux/macOS hacia un host remoto,
@@ -126,9 +125,9 @@ Scripts del scaffold (`create-app.mjs`):
 `elur build --target <p> [--app src/entry.ts]` (`cli/elur.mjs`):
 
 - **web** → `targets/web/dist/` (`app.js` IIFE + `index.html`; plugin
-  `X.web.ts` + `__ELUR_PLATFORM__="web"`, ADR-0101). `--ssr` →
-  `dist/ssr/` autocontenido (`server.js` Node/Bun, ADR-0142); `--ssg` →
-  sitio estático con `generateStaticParams` (ADR-0137).
+  `X.web.ts` + `__ELUR_PLATFORM__="web"`). `--ssr` →
+  `dist/ssr/` autocontenido (`server.js` Node/Bun); `--ssg` →
+  sitio estático con `generateStaticParams`.
 - **android** *(exige `@elurjs/android`)* → integración de host
   (`gen-host-integration`: merge de permisos, `ElurModuleRegistrar.kt`,
   keep-rules, fuentes), bundles `elurSignals.js`/`elurApp.js`, ES5→`.hbc`
@@ -139,21 +138,21 @@ Scripts del scaffold (`create-app.mjs`):
   `+` si está presente el prebuilt `@elurjs/linux-x64`, genera
   `dist/linux/` autocontenido (`elur-linux` + `generated/`). Con
   `--compile-host` (o sin prebuilt) compila desde `host/` vía `cmake`.
-  Distribución (ADR-0186): `node node_modules/@elurjs/universal/cli/package-linux.mjs
+  Distribución: `node node_modules/@elurjs/universal/cli/package-linux.mjs
   --format appimage|deb|rpm|flatpak|all --name n --title T --version X.Y.Z`.
 - **windows** *(exige `@elurjs/windows`)* → `generated/elurApp.{js,es5.qjsc}`
   `+` con `@elurjs/windows-x64` genera `dist/windows/` listo para ejecutar
   (`elur-windows.exe` + `Microsoft.WindowsAppRuntime.Bootstrap.dll` +
   `generated/`, sin requerir MSBuild). Con `--compile-host` (o sin prebuilt)
   invoca `msbuild elur-windows.vcxproj /p:Configuration=Release /p:Platform=x64 /restore`.
-- **ios** → solo el bundle `generated/elurApp.*` (host futuro,
-  ADR-0010).
+- **ios** → solo el bundle `generated/elurApp.*` (host futuro).
 
 ## 5. Referencia
 
-- Toolchain completo: `cli/commands.mjs` (catálogo ADR-0178) +
-  `AGENTS.md` §Comandos.
-- Loop dev y hot reload: ADR-0111 (devSeq/snapshot), ADR-0213
-  (dev-fast + auto gen-routes), ADR-0214 (SSE reload web).
-- Packaging Linux: `targets/linux/README.md` + ADR-0177/0186.
-- Host Windows: `targets/windows/README.md` + ADR-0220.
+- Toolchain completo: `node_modules/@elurjs/universal/cli/commands.mjs`
+  (catálogo de comandos y flags).
+- Loop dev y hot reload: el watcher preserva el snapshot de navegación
+  y estado entre rebuilds; `--dev-fast` omite la generación de
+  bytecode; web recarga sola por SSE.
+- Packaging Linux y host Windows: los README de los paquetes de
+  plataforma correspondientes (`@elurjs/linux`, `@elurjs/windows`).
