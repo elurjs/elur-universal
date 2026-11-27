@@ -804,7 +804,19 @@ function bindValue(
     if (valuePath === undefined || !valuePath.startsWith("/")) return;
     const sig = a2uiSignalName(valuePath);
     ctx.boundPaths.set(sig, valuePath);
-    node.props = { ...node.props, value: { expr: { ref: sig } } };
+    // null (path ausente en el dataModel) no debe pintar el literal
+    // "null" en campos de texto — coalesce a "" solo para bindings de
+    // texto; progress/checked conservan el ref directo (numérico/bool).
+    const valueExpr: Expr = evField === "text"
+        ? {
+            if: [
+                { neq: [{ ref: sig }, null] },
+                { ref: sig },
+                { lit: "" },
+            ],
+        } as never
+        : ({ ref: sig } as never);
+    node.props = { ...node.props, value: { expr: valueExpr } };
     node.events = {
         ...node.events,
         [evName]: {

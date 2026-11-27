@@ -10,7 +10,7 @@ released in lockstep with `@elurjs/universal` (ADR-0223).
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
-## [Unreleased]
+## [0.2.9] — 2026-11-28
 
 ### Fixed
 
@@ -35,6 +35,10 @@ released in lockstep with `@elurjs/universal` (ADR-0223).
 - **Linux GTK: borde del CheckBox unchecked invisible.** Solo el estado
   `:checked` recibía el `accentColor`; el borde del unchecked sale
   ahora teñido también, en paridad con el buttonTint de Android.
+- **A2UI: los campos de texto pintaban el literal `null`.** Cuando la
+  path bindeada de un `TextField` no existía en el dataModel, la signal
+  valía `null` y el campo mostraba "null" en vez de vacío. El binding
+  de texto hace ahora coalesce null→"" (numéricos/booleanos intactos).
 - **`sdui_inspect` no reportaba los strict flex smells.** Las reglas
   `row+wrap con flexBasis sin flexShrink` y `texto largo en row sin
   flexShrink` solo aparecían como `console.warn` en runtime — el

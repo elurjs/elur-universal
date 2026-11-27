@@ -758,3 +758,32 @@ describe("A2UI theme — textos de componentes compuestos heredan textColor", ()
         }
     });
 });
+
+describe("A2UI bindings — null coalesce en campos de texto", () => {
+    it("TextField: value coalesce null→\"\"; Slider conserva ref directo", () => {
+        const r = createA2uiRenderer();
+        r.apply({ version: "v0.9", createSurface: { surfaceId: "t", catalogId: CAT } });
+        r.apply({
+            version: "v0.9",
+            updateComponents: {
+                surfaceId: "t",
+                components: [
+                    { id: "root", component: "Column", children: ["fld", "sld"] },
+                    { id: "fld", component: "TextField", label: "Notas", value: { path: "/notas" } },
+                    { id: "sld", component: "Slider", label: "N", value: { path: "/n" } },
+                ],
+            },
+        });
+        const env = r.envelope("t")!;
+        const kids = (env.doc!.root as Record<string, unknown>)
+            .children as Array<Record<string, unknown>>;
+        const fldVal = (kids[0].props as Record<string, unknown>).value as never;
+        const sig = { ref: "notas" };
+        expect(fldVal).toEqual({
+            expr: { if: [{ neq: [sig, null] }, sig, { lit: "" }] },
+        });
+        // slider: ref directo, sin coalesce (progress numérico)
+        const sldVal = (kids[1].props as Record<string, unknown>).value as never;
+        expect(sldVal).toEqual({ expr: { ref: "n" } });
+    });
+});
