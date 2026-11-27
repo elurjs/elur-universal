@@ -292,6 +292,36 @@ const VARIANT_STYLE: Record<string, Record<string, unknown>> = {
     body: {},
 };
 
+// ADR-0225 — tokens del design system por defecto del dialecto. A2UI es
+// semántico puro (sin style): el lowering materializa el aspecto, y debe
+// ser idéntico en web/Android/Linux — de ahí acento único, caja unificada
+// para campos y propagación explícita del color del label del botón
+// (Android no hereda color entre Views como lo hace CSS).
+const A2UI_ACCENT = "#2563EB";
+const A2UI_FIELD_STYLE: Record<string, unknown> = {
+    borderWidth: 1, borderColor: "#C6CBD6", borderRadius: 8,
+    backgroundColor: "#FFFFFF", paddingHorizontal: 12, paddingVertical: 8,
+};
+
+/** Propaga `color`/`fontWeight` blancos a los Text descendientes sin
+ *  color explícito — el label de un Button filled es ilegible oscuro
+ *  sobre acento en Android, donde el color no hereda entre Views. */
+function tintButtonTexts(node: RichNode): void {
+    if (node.type === "text") {
+        const st = { ...(node.style as Record<string, unknown> | undefined) };
+        if (st.color === undefined) st.color = "#FFFFFF";
+        if (st.fontWeight === undefined) st.fontWeight = "500";
+        node.style = st as never;
+    }
+    for (const ch of node.children ?? []) tintButtonTexts(ch);
+    if (node.then) tintButtonTexts(node.then);
+    if (node.else) tintButtonTexts(node.else);
+    if (node.fallback) tintButtonTexts(node.fallback);
+    for (const branch of Object.values(node.cases ?? {})) {
+        tintButtonTexts(branch);
+    }
+}
+
 const JUSTIFY: Record<string, string> = {
     start: "flex-start", end: "flex-end", center: "center",
     spaceBetween: "space-between", spaceAround: "space-around",
@@ -457,6 +487,14 @@ function dynToExpr(
                 return { length: out };
             }
             case "formatNumber": {
+                const allowed = new Set(["value", "decimals", "grouping"]);
+                for (const optKey of Object.keys(args)) {
+                    if (!allowed.has(optKey)) {
+                        ctx.diags.push(diagnostic("sdui.a2ui.func",
+                            "schema", "warn",
+                            `formatNumber: arg desconocido "${optKey}" en ${where} (válidos: value, decimals, grouping)`));
+                    }
+                }
                 const out: {
                     value: Expr; decimals?: number; grouping?: boolean;
                 } = {
@@ -476,6 +514,14 @@ function dynToExpr(
                 return { formatNumber: out };
             }
             case "formatCurrency": {
+                const allowed = new Set(["value", "currency", "decimals", "grouping"]);
+                for (const optKey of Object.keys(args)) {
+                    if (!allowed.has(optKey)) {
+                        ctx.diags.push(diagnostic("sdui.a2ui.func",
+                            "schema", "warn",
+                            `formatCurrency: arg desconocido "${optKey}" en ${where} (válidos: value, currency, decimals, grouping)`));
+                    }
+                }
                 const currency = typeof args.currency === "string"
                     ? args.currency : "";
                 if (typeof args.currency !== "string") {
@@ -577,11 +623,16 @@ function actionArgs(
 }
 
 function actionToDo(
-    action: unknown, surfaceId: string, ctx: TranslateCtx,
+    action: unknown, surfaceId: string, ctx: TranslateCtx, where = "Button",
 ): Intent[] | undefined {
-    if (action === null || typeof action !== "object") return undefined;
+    if (action === undefined || action === null) return undefined;
+    if (typeof action !== "object" || Array.isArray(action)) {
+        ctx.diags.push(diagnostic("sdui.a2ui.action", "schema",
+            "warn", `${where}.action inválida — use {event:{name,context?}} o {functionCall:{call,args?}}`));
+        return undefined;
+    }
     const a = action as Record<string, unknown>;
-    if (a.event !== null && typeof a.event === "object") {
+    if (a.event !== undefined && a.event !== null && typeof a.event === "object") {
         const ev = a.event as {
             name?: unknown; context?: unknown; userMessage?: unknown;
         };
@@ -598,7 +649,7 @@ function actionToDo(
         }
         return [{ emit: "a2ui.action", args }];
     }
-    if (a.functionCall !== null && typeof a.functionCall === "object") {
+    if (a.functionCall !== undefined && a.functionCall !== null && typeof a.functionCall === "object") {
         // `call`/`args`/`catalogId` de FunctionCall son campos de
         // mensaje — sin prefijo en 1.0. Los args se resuelven por nivel
         // (directivas dinámicas dentro de objetos viajan literales).
@@ -616,6 +667,9 @@ function actionToDo(
             },
         }];
     }
+    ctx.diags.push(diagnostic("sdui.a2ui.action", "schema",
+        "warn",
+        `${where}.action sin "event" ni "functionCall" (${Object.keys(a).join(",") || "vacío"}) — use {event:{name,context?}} o {functionCall:{call,args?}}`));
     return undefined;
 }
 
@@ -821,6 +875,86 @@ const ICON_GLYPHS: Record<string, string> = {
     volumeMute: "🔇", volumeOff: "🔇", volumeUp: "🔊", warning: "⚠",
 };
 
+export const A2UI_ICON_NAMES = Object.keys(ICON_GLYPHS);
+
+const COMMON_COMPONENT_KEYS = new Set([
+    "id", "component", "weight",
+    "accessibility", "@accessibility",
+    "checks", "@checks",
+    "metadata", "@metadata",
+    "catalogId", "@catalogId",
+]);
+
+const COMPONENT_PROP_KEYS: Readonly<Record<string, readonly string[]>> = {
+    Text: ["text", "variant"],
+    Row: ["children", "child", "justify", "align", "gap"],
+    Column: ["children", "child", "justify", "align", "gap"],
+    Card: ["child"],
+    Button: ["child", "action", "variant"],
+    Image: ["url", "fit", "description", "variant"],
+    Divider: ["axis"],
+    List: ["children", "child", "axis", "direction", "justify", "align", "gap"],
+    CheckBox: ["label", "value"],
+    TextField: ["label", "placeholder", "value", "variant", "rows"],
+    Slider: ["value", "minValue", "maxValue", "steps", "label"],
+    DateTimeInput: ["label", "value", "type", "mode", "enableDate", "enableTime"],
+    Tabs: ["tabs"],
+    Modal: ["trigger", "content"],
+    ChoicePicker: ["label", "options", "value", "variant", "displayStyle", "filterable"],
+    Icon: ["name"],
+};
+
+/** Esquema normativo del catálogo básico A2UI para `sdui_catalog` (MCP/CLI):
+ *  mensajes, bindings por versión, acciones, iconos y props por componente. */
+export const A2UI_CATALOG_SPEC = {
+    messages: {
+        createSurface: "{ version?: \"0.9\"|\"1.0\", createSurface: { surfaceId: string, catalogId: string, sendDataModel?: boolean, dataModel?: object, components?: A2uiComponent[] /* inline en v1.0 */ } }",
+        updateComponents: "{ version?: \"0.9\"|\"1.0\", updateComponents: { surfaceId: string, components: Array<{ id: string, component: string, ...props }> /* el nodo id:\"root\" monta la superficie */ } }",
+        updateDataModel: "{ version?: \"0.9\"|\"1.0\", updateDataModel: { surfaceId: string, path?: \"/json/pointer\", value?: any /* requerido en v1.0; null borra en v1.0, omitir borra en v0.9 */ } }",
+        deleteSurface: "{ deleteSurface: { surfaceId: string } }",
+        callRendererFunction: "{ version: \"1.0\", callRendererFunction: { surfaceId?: string, callId: string, functionCall: { call: string, args?: object } } }",
+        agentFunctionResponse: "{ version: \"1.0\", agentFunctionResponse: { callId: string, value?: any, error?: { code?: string, message?: string } } }",
+    },
+    dynamicValues: {
+        "0.9": {
+            pathBinding: "{ path: \"/user/name\" }",
+            functionCall: "{ call: \"formatString\"|\"formatNumber\"|\"formatCurrency\"|\"formatDate\"|\"pluralize\"|\"and\"|\"or\"|\"not\"|\"required\"|\"numeric\"|\"email\"|\"regex\"|\"length\", args: object }",
+        },
+        "1.0": {
+            pathBinding: "{ \"@path\": \"/user/name\" } /* {path} sin @ es literal en v1.0 */",
+            functionCall: "{ \"@call\": \"formatString\"|..., args: object }",
+        },
+    },
+    actions: {
+        event: "{ event: { name: string, context?: Record<string, DynamicValue | literal>, userMessage?: DynamicString } } /* emite a2ui.action leída con sdui_actions */",
+        functionCall: "{ functionCall: { call: string, args?: object } } /* emite a2ui.function */",
+    },
+    mixins: {
+        common: ["id", "component", "weight"],
+        "0.9": ["accessibility", "checks", "metadata", "catalogId"],
+        "1.0": ["@accessibility", "@checks", "@metadata", "@catalogId"],
+    },
+    icons: A2UI_ICON_NAMES,
+    componentSchemas: {
+        Text: { required: ["text"], props: { text: "DynamicString", variant: ["h1", "h2", "h3", "h4", "h5", "body", "caption"] } },
+        Row: { required: ["children"], props: { children: "string[] | { path: string, componentId: string }", justify: Object.keys(JUSTIFY), align: Object.keys(ALIGN), gap: "number?" } },
+        Column: { required: ["children"], props: { children: "string[] | { path: string, componentId: string }", justify: Object.keys(JUSTIFY), align: Object.keys(ALIGN), gap: "number?" } },
+        Card: { required: ["child"], props: { child: "string (id de componente)" } },
+        Button: { required: ["child"], props: { child: "string (id de Text/Row/...)", action: "{ event: { name, context? } } | { functionCall: { call, args? } }", variant: ["primary", "borderless"] } },
+        Image: { required: ["url"], props: { url: "DynamicString", description: "DynamicString (alt/a11y)", fit: ["contain", "cover", "fill", "none", "scaleDown"] } },
+        Divider: { required: [], props: { axis: ["horizontal", "vertical"] } },
+        List: { required: ["children"], props: { children: "string[] (scrollable estático) | { path: \"/items\", componentId: \"tplId\" } (lista virtual)", axis: ["vertical", "horizontal"], gap: "number?" } },
+        CheckBox: { required: ["label", "value"], props: { label: "DynamicString", value: "{ path: \"/bool\" } | { \"@path\": \"/bool\" }" } },
+        TextField: { required: ["label"], props: { label: "DynamicString", placeholder: "DynamicString (v1.0)", value: "{ path: \"/str\" } | { \"@path\": \"/str\" }", variant: ["shortText", "longText", "number", "obscured"], rows: "number? (longText)" } },
+        Slider: { required: ["value"], props: { value: "{ path: \"/num\" } | { \"@path\": \"/num\" }", minValue: "DynamicNumber (default 0)", maxValue: "DynamicNumber (default 100)", label: "DynamicString?" } },
+        DateTimeInput: { required: ["value"], props: { label: "DynamicString?", value: "{ path: \"/iso\" } | { \"@path\": \"/iso\" }", type: ["date", "time", "datetime"] } },
+        Tabs: { required: ["tabs"], props: { tabs: "Array<{ title: DynamicString, child: string }>" } },
+        Modal: { required: ["trigger", "content"], props: { trigger: "string (id de Button)", content: "string (id de contenido)" } },
+        ChoicePicker: { required: ["options"], props: { label: "DynamicString?", options: "Array<{ label: DynamicString, value: string }>", value: "{ path: \"/arr\" } | string[]", variant: ["mutuallyExclusive", "multipleSelection"], displayStyle: ["checkbox", "chips"], filterable: "boolean?" } },
+        Icon: { required: ["name"], props: { name: "IconName | DynamicString" } },
+    },
+} as const;
+
 /** Recoge los paths relativos que un template de lista usa como campos
  *  de fila (primera pasada — el translate real los re-registra). */
 function collectRowFields(
@@ -968,9 +1102,27 @@ function nodeForRaw(
         const a = ALIGN[String(c.align ?? "")];
         if (j) st.justifyContent = j;
         if (a) st.alignItems = a;
+        if (typeof c.gap === "number" && Number.isFinite(c.gap)) st.gap = c.gap;
         return st;
     };
     const weight = typeof c.weight === "number" ? { flex: c.weight } : {};
+
+    const knownProps = COMPONENT_PROP_KEYS[kind];
+    if (knownProps) {
+        for (const key of Object.keys(c)) {
+            if (!COMMON_COMPONENT_KEYS.has(key) && !knownProps.includes(key)) {
+                ctx.diags.push(diagnostic(
+                    "sdui.a2ui.prop", "schema", "warn",
+                    `${kind} (${id}): prop desconocida "${key}" — ignorada en A2UI`,
+                    {
+                        nodeId: id,
+                        expected: knownProps.join(","),
+                        hint: `props válidas de ${kind}: ${knownProps.join(", ")}`,
+                    },
+                ));
+            }
+        }
+    }
 
     switch (kind) {
         case "Text": {
@@ -1006,10 +1158,16 @@ function nodeForRaw(
             node.type = "button";
             const child = c.child !== undefined
                 ? nodeFor(String(c.child), ctx, depth + 1) : null;
+            if (child) tintButtonTexts(child);
             node.children = child ? [child] : [];
-            const intents = actionToDo(c.action, ctx.surface.surfaceId, ctx);
+            const intents = actionToDo(c.action, ctx.surface.surfaceId, ctx, `Button(${id})`);
             if (intents) node.events = { press: { do: intents } };
-            node.style = { padding: 12, ...weight };
+            node.style = {
+                padding: 12, minHeight: 44, minWidth: 44,
+                justifyContent: "center", alignItems: "center",
+                backgroundColor: A2UI_ACCENT, borderRadius: 999,
+                ...weight,
+            };
             break;
         }
         case "Image": {
@@ -1042,24 +1200,34 @@ function nodeForRaw(
         }
         case "List": {
             const ch = childrenOf(c, ctx, depth);
+            const horiz = String(c.axis ?? c.direction ?? "vertical") === "horizontal";
             if (ch.list) {
                 node.type = "list";
                 node.list = ch.list;
+                if (horiz) node.props = { horizontal: true };
             } else {
                 // List estática = contenedor scrollable.
                 node.type = "scroll-view";
                 node.children = ch.children ?? [];
+                if (horiz) node.props = { horizontal: true };
             }
-            node.style = weight;
+            node.style = {
+                ...(horiz ? { flexDirection: "row" } : {}),
+                ...layoutStyle(),
+                ...weight,
+            };
             break;
         }
         case "CheckBox": {
             node.type = "row";
+            const lblVal = dynToExpr(c.label, ctx, `${id}.label`);
+            const lblProp = lblVal !== null ? dynProp(lblVal) : id;
             // `variant` convierte el switch en casilla nativa (web,
             // Android y Linux la materializan desde ADR-0195/P1).
             const sw: RichNode = {
-                type: "switch", style: weight,
-                props: { variant: "checkbox" },
+                type: "switch",
+                style: { width: 44, height: 44, accentColor: A2UI_ACCENT },
+                props: { variant: "checkbox", label: lblProp },
             };
             const vp = bindingPath(c.value);
             if (typeof vp === "string") {
@@ -1083,25 +1251,25 @@ function nodeForRaw(
             }
             const lbl: RichNode = {
                 type: "text",
-                text: dynProp(dynToExpr(c.label, ctx, `${id}.label`)),
+                text: dynProp(lblVal),
             };
             node.children = [sw, lbl];
-            node.style = { alignItems: "center", gap: 8, ...weight };
+            node.style = { minHeight: 44, alignItems: "center", gap: 8, ...weight };
             return withChecks(node, sw, mx(c, spec, "checks"), ctx, id);
         }
         case "TextField": {
             node.type = "text-input";
             node.props = {};
             // v1.0 — `placeholder` prop dedicado; `label` queda como
-            // accesible. En 0.9 el label hacía las dos cosas.
+            // accesible. En 0.9 el label alimenta placeholder y label a11y.
             const ph = dynToExpr(
                 spec === "1.0" ? (c.placeholder ?? c.label) : c.label,
                 ctx, `${id}.placeholder`);
             node.props.placeholder = dynProp(ph) as never;
-            if (spec === "1.0" && c.label !== undefined) {
-                node.props.label = dynProp(
-                    dynToExpr(c.label, ctx, `${id}.label`));
-            }
+            const rawLbl = c.label !== undefined
+                ? dynToExpr(c.label, ctx, `${id}.label`)
+                : ph;
+            node.props.label = rawLbl !== null ? dynProp(rawLbl) : id;
             if (spec === "1.0" && c.value === undefined) {
                 ctx.diags.push(diagnostic("sdui.a2ui.field", "schema",
                     "warn", `TextField ${id}: value requerido en v1.0`));
@@ -1109,26 +1277,32 @@ function nodeForRaw(
             const v = String(c.variant ?? "shortText");
             if (v === "number") node.props.keyboard = "number";
             if (v === "obscured") node.props.keyboard = "password";
+            let minH = 44;
             if (v === "longText") {
                 node.props.multiline = true;
+                const rows = typeof c.rows === "number" && c.rows > 0 ? c.rows : 3;
                 if (typeof c.rows === "number" && c.rows > 0) {
                     node.props.rows = c.rows;
                 }
+                minH = Math.max(44, rows * 22 + 16);
             }
             const vp = bindingPath(c.value);
             bindValue(node,
                 typeof vp === "string" ? vp : undefined,
                 "input", "text", ctx);
-            node.style = weight;
+            node.style = { minHeight: minH, ...A2UI_FIELD_STYLE, ...weight };
             return withChecks(node, node, mx(c, spec, "checks"), ctx, id);
         }
         case "Slider": {
             node.type = "slider";
             const mn = dynToExpr(c.minValue, ctx, `${id}.min`);
             const mxv = dynToExpr(c.maxValue, ctx, `${id}.max`);
+            const sLbl = c.label !== undefined
+                ? dynToExpr(c.label, ctx, `${id}.label`) : null;
             node.props = {
                 min: (mn === null ? 0 : dynProp(mn)) as never,
                 max: (mxv === null ? 100 : dynProp(mxv)) as never,
+                label: sLbl !== null ? dynProp(sLbl) : id,
             };
             if (spec === "1.0" && c.steps !== undefined) {
                 ctx.diags.push(diagnostic("sdui.a2ui.component",
@@ -1140,7 +1314,7 @@ function nodeForRaw(
             bindValue(node,
                 typeof vp === "string" ? vp : undefined,
                 "input", "progress", ctx);
-            node.style = weight;
+            node.style = { minHeight: 44, accentColor: A2UI_ACCENT, ...weight };
             return withChecks(node, node, mx(c, spec, "checks"), ctx, id);
         }
         case "DateTimeInput": {
@@ -1153,17 +1327,18 @@ function nodeForRaw(
                 rawKind.includes("date_time")
                 ? "datetime"
                 : rawKind.includes("time") ? "time" : "date";
+            const dtLbl = dynToExpr(c.label, ctx, `${id}.label`);
             node.type = "text-input";
             node.props = {
-                placeholder: dynProp(
-                    dynToExpr(c.label, ctx, `${id}.label`)) as never,
+                placeholder: dynProp(dtLbl) as never,
+                label: dtLbl !== null ? dynProp(dtLbl) : id,
                 keyboard,
             };
             const vp = bindingPath(c.value);
             bindValue(node,
                 typeof vp === "string" ? vp : undefined,
                 "input", "text", ctx);
-            node.style = weight;
+            node.style = { minHeight: 44, ...A2UI_FIELD_STYLE, ...weight };
             return withChecks(node, node, mx(c, spec, "checks"), ctx, id);
         }
         case "Tabs": {
@@ -1194,7 +1369,7 @@ function nodeForRaw(
                         press: { do: [{ set: state, value: { lit: i } }] },
                     },
                     children: [{ type: "text", text: title }],
-                    style: { padding: 8 },
+                    style: { padding: 8, minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center" },
                 });
                 const cid = typeof t.child === "string" ? t.child : "";
                 const child = cid ? nodeFor(cid, ctx, depth + 1) : null;
@@ -1261,7 +1436,7 @@ function nodeForRaw(
                     press: { do: [{ set: state, value: { lit: 0 } }] },
                 },
                 children: [{ type: "text", text: "×" }],
-                style: { padding: 8 },
+                style: { padding: 8, minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center" },
             };
             node.type = "column";
             node.style = weight;
@@ -1375,7 +1550,7 @@ function nodeForRaw(
                         },
                     },
                     children: [{ type: "text", text: label }],
-                    style: { padding: 8 },
+                    style: { padding: 8, minHeight: 44, minWidth: 44, justifyContent: "center" },
                 };
             });
             const chips = String(c.displayStyle ?? "checkbox") === "chips";
@@ -1398,6 +1573,7 @@ function nodeForRaw(
                     type: "text-input",
                     props: {
                         placeholder: "Buscar",
+                        label: "Buscar",
                         value: { expr: { ref: query } },
                     },
                     events: {
@@ -1411,7 +1587,7 @@ function nodeForRaw(
                             }],
                         },
                     },
-                    style: { height: 36 },
+                    style: { minHeight: 44 },
                 });
                 // Filtro declarativo (substring, sin lower): cada opción
                 // se oculta si la query no aparece en su label.

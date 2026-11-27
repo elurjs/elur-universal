@@ -10,6 +10,77 @@ released in lockstep with `@elurjs/universal` (ADR-0223).
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [Unreleased]
+
+### Added
+
+- **Rich `sdui_catalog` for A2UI and `Expr`.** `sdui catalog` / `sdui_catalog`
+  now includes `exprSignatures` (exact shapes for all 37 `Expr` ops),
+  complete A2UI message schemas, v0.9 vs v1.0 dynamic-value bindings,
+  `Button.action` (`event` / `functionCall`) contracts, all 56 `Icon` names,
+  per-component prop schemas, and optional `section` / `component` / `node` /
+  `version` query filters.
+- **`accentColor` style key (ADR-0225).** Tints the native interactive
+  control under the node — slider track/thumb, checkbox/switch when checked:
+  CSS `accent-color` on web, `progressTintList`/`thumbTintList`/
+  `buttonTintList` on Android, per-node GTK CSS on Linux. Additive key (no
+  `IR_VERSION` bump); backends that don't implement it ignore it.
+- **A2UI default design tokens (ADR-0225).** The A2UI adapter now lowers
+  components with a consistent cross-platform look instead of leaking each
+  platform's native widget chrome: `Button` is filled (`#2563EB`, pill
+  radius, white label propagated to descendant `Text` nodes — Android does
+  not inherit color between Views), `TextField`/`DateTimeInput` get a
+  unified box (border `#C6CBD6`, radius 8, white background, padding),
+  `Slider`/`CheckBox` emit `accentColor`.
+- **Web base font.** `ELUR_BASE_CSS` sets `font-family: system-ui` on
+  `html` — without it the browser fell back to its factory serif (Times)
+  while Android/Linux rendered the system sans for the same document.
+
+### Fixed
+
+- **Cross-platform control parity (ADR-0225).** Linux `<slider>` now accepts
+  the `value` prop (previously only `progress` — Android/Web accept both, so
+  A2UI sliders stayed pinned at 0 on Linux); Linux `entry`/`textview` no
+  longer inherit the desktop dark theme's near-black background behind
+  `#111` text (missing `background` reset in `BASE_CSS`); Android
+  `ElurEditText` drops the Material underline/background chrome so the
+  document style owns the box like on web/Linux; the Linux slider trough is
+  normalized to light gray when `accentColor` is set (the dark desktop theme
+  painted it black).
+- **Linux desktop live-sync freeze when unfocused (ADR-0197 regression).**
+  `targets/linux` wired `GtkWindow::notify::is-active` (keyboard focus) to
+  `__elur_suspend`, halting `setInterval` timers (`/poll`) and frame flushes
+  whenever the user clicked an IDE/browser next to the open window. Switched
+  to `GdkToplevel::notify::state` (`MINIMIZED | SUSPENDED`).
+- **Linux Ed25519 signature rejection on decimal floats under non-English
+  locales (`es_*`, `fr_*`, `de_*`).** `gtk_init` reset `LC_NUMERIC` to the
+  user locale after `main()`, causing QuickJS-ng float parsing/formatting in
+  `canonicalJson` to corrupt decimals (e.g. `0.8`) and fail signature checks.
+  `LC_NUMERIC=C` is now re-enforced after `gtk_init` (`onActivate`/`bootJs`).
+- **Android `ScrollView can host only one direct child` crash.**
+  `ElurScrollView` and `ElurHorizontalScrollView` now host children inside an
+  internal `contentView` (`FrameLayout`, matching Linux `GtkFixed` and
+  Windows `Canvas`), allowing `<scroll-view>` and static A2UI `List` roots to
+  mount any number of direct children without crashing.
+- **Multi-target bundle isolation (`elurApp.<target>.js`).** Concurrent
+  `dev:linux`, `dev:windows`, and `dev:android` loops no longer overwrite each
+  other's `generated/elurApp.js` platform bundle (`10.0.2.2` vs `127.0.0.1`).
+- **Android first-run DX & clean crypto logs.** `elur add android` seeds
+  initial JS assets so standalone Gradle/Android Studio builds do not fail
+  with `FileNotFoundException: elurSignals.js`; `elur dev --target android`
+  auto-builds and installs the debug APK on first run when absent on the
+  device; `ElurCryptoModule` logs expected per-provider JCA misses at debug
+  level instead of `Log.e`.
+- **SDUI/A2UI MCP & gateway hardening.** Gateway enforces a request body size
+  limit (`413 sdui.gateway.body_too_large`, default 1 MiB, `--max-body`);
+  `sdui_publish` syncs `seqFloor` from the gateway across MCP restarts (fixing
+  client anti-rollback rejections) and propagates `manifest` without
+  overwriting diagnostics; A2UI interactive controls (`Button`, `TextField`,
+  `Slider`, `CheckBox`, `DateTimeInput`) emit ≥44pt touch-target styles and
+  labels cleanly under `a2ui_inspect`; unknown A2UI props (`sdui.a2ui.prop`),
+  malformed `Button.action` (`sdui.a2ui.action`), and unknown `Expr` config
+  options (`sdui.expr.option`) now emit actionable warnings.
+
 ## [0.2.3] — 2026-11-26
 
 ### Added

@@ -211,7 +211,8 @@ export function irToOracleInput(
             (node.type === "button" || node.type === "text-input" ||
                 node.type === "switch" || node.type === "slider" ||
                 node.type === "image" || node.type === "platform-view") &&
-            style.width === undefined && style.height === undefined) {
+            style.width === undefined && style.height === undefined &&
+            style.minWidth === undefined && style.minHeight === undefined) {
             diags.push(diagnostic(
                 "sdui.oracle.unmeasured", "layout", "info",
                 `${node.type} sin width/height — su tamaño de plataforma ` +

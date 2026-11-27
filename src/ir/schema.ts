@@ -273,6 +273,13 @@ export type StyleKey =
     | "textDecoration" | "letterSpacing"
     // Visual
     | "opacity" | "boxShadow" | "objectFit" | "backgroundGradient" | "cursor"
+    // ADR-0225: accentColor — tinte del control interactivo nativo
+    // (slider track/thumb, checkbox/switch marcado). Web: CSS
+    // accent-color; Android: tintList del SeekBar/CompoundButton; Linux:
+    // CSS por nodo sobre scale/checkbutton/switch. Sin efecto en nodos
+    // no interactivos; aditivo (backends que no lo implementan lo
+    // ignoran — no requiere bump de IR_VERSION).
+    | "accentColor"
     // Bordes (widths por edge: Yoga reserva el espacio; Android dibuja
     // el trazo por lado con ElurBoxDrawable — ADR-0131; web: CSS)
     | "borderRadius"

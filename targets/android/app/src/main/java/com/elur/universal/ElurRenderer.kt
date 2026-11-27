@@ -2575,7 +2575,10 @@ class ElurRenderer(
                                 // completo de una vez; -1/ausente = sin fling.
                                 fun reportScroll() {
                                     val h = scrollHandlers[id] ?: return
-                                    val c = if (childCount > 0) getChildAt(0) else null
+                                    val c =
+                                            if (contentView.childCount == 1)
+                                                    contentView.getChildAt(0)
+                                            else null
                                     if (c?.tag === ElurScrollView.NATIVE_LIST_CHILD) return
                                     val ty = flingTargetY
                                     val yL = (scrollY / density).toDouble()
@@ -3627,6 +3630,22 @@ class ElurRenderer(
                         )
                     }
                 }
+                // ADR-0225: tinte del control interactivo — track+thumb del
+                // SeekBar y casilla del CompoundButton; sin él quedan con el
+                // acento del tema Material (morado), divergente de web/Linux.
+                "accentColor" -> {
+                    val tint =
+                            android.content.res.ColorStateList.valueOf(
+                                    parseElurColor(value, 0xFF2563EB.toInt())
+                            )
+                    when (view) {
+                        is android.widget.SeekBar -> {
+                            view.progressTintList = tint
+                            view.thumbTintList = tint
+                        }
+                        is android.widget.CompoundButton -> view.buttonTintList = tint
+                    }
+                }
                 "fontSize" -> {
                     val size =
                             (value as? Number)?.toFloat()
@@ -3800,6 +3819,25 @@ class ElurRenderer(
         }
         if (view is TextView && style.keys.any { it in LEAF_PADDING_KEYS }) {
             applyLeafPadding(view, merged, density)
+        }
+        if ((view is ElurScrollView || view is ElurHorizontalScrollView) &&
+                style.keys.any { it in LEAF_PADDING_KEYS }) {
+            fun numPad(k: String): Float? = (merged[k] as? Number)?.toFloat()
+            val all = numPad("padding") ?: 0f
+            val inline = numPad("paddingInline") ?: all
+            val block = numPad("paddingBlock") ?: all
+            val rtl = view.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            val start = numPad("paddingInlineStart") ?: inline
+            val end = numPad("paddingInlineEnd") ?: inline
+            val right = numPad("paddingRight") ?: if (rtl) start else end
+            val bottom = numPad("paddingBottom") ?: numPad("paddingBlockEnd") ?: block
+            if (view is ElurScrollView) {
+                view.padBottomPx = (bottom * density).toInt()
+                view.syncContentExtent()
+            } else if (view is ElurHorizontalScrollView) {
+                view.padRightPx = (right * density).toInt()
+                view.syncContentExtent()
+            }
         }
         // ADR-0131: el estilo base llega/después del stateStyle — rebuild
         // de color/animador con la nueva base cuando hay spec viva.
@@ -4376,32 +4414,26 @@ class ElurRenderer(
             return
         }
 
-        // View tree — add to ViewGroup (el árbol Yoga C++ se espeja solo)
-        val group = parent as? ViewGroup ?: return
+        // View tree — add to ViewGroup (el árbol Yoga C++ se espeja solo).
+        // ScrollView / HorizontalScrollView montan sus hijos en `contentView`
+        // (FrameLayout interno) para soportar N hijos directos sin crash.
+        val group = surfaceGroup(parent) ?: return
         // Re-parenting/reorder: insert-child sobre un hijo ya montado es
         // legal (popPreview del swipe-back, move-child) — detach primero
         // para mantener el árbol de Views en sync con Yoga.
         (child.parent as? ViewGroup)?.removeView(child)
 
-        // ScrollView / HorizontalScrollView special case
-        if (group is android.widget.ScrollView) {
+        if (child.tag === ElurScrollView.NATIVE_LIST_CHILD) {
             val lp =
                     android.widget.FrameLayout.LayoutParams(
                             android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                            60000
+                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                     )
-            group.addView(child, lp)
-        } else if (group is android.widget.HorizontalScrollView) {
-            val lp =
-                    android.widget.FrameLayout.LayoutParams(
-                            60000,
-                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT
-                    )
-            group.addView(child, lp)
+            group.addView(child, minOf(index, group.childCount), lp)
         } else {
             group.addView(child, minOf(index, group.childCount))
         }
-        if (group is ElurShellView) syncSystemBars(group)
+        if (parent is ElurShellView) syncSystemBars(parent)
         // ADR-0122: orden de hijos para el delegado de layout — sigue
         // al árbol de Views (los absorbidos por button no entran).
         val order = childOrder.getOrPut(parentId) { java.util.concurrent.CopyOnWriteArrayList() }
@@ -5309,16 +5341,19 @@ class ElurRenderer(
                 }
         oldView.layoutParams?.let { newScroller.layoutParams = it }
         newScroller.visibility = oldView.visibility
-        if (oldView is ViewGroup && oldView.childCount > 0) {
-            val child = oldView.getChildAt(0)
-            oldView.removeView(child)
-            val lp =
-                    if (horizontal) {
-                        FrameLayout.LayoutParams(60000, FrameLayout.LayoutParams.MATCH_PARENT)
-                    } else {
-                        FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, 60000)
-                    }
-            newScroller.addView(child, lp)
+        val oldSurface = surfaceGroup(oldView)
+        val newSurface = surfaceGroup(newScroller)
+        if (oldSurface != null && newSurface != null) {
+            while (oldSurface.childCount > 0) {
+                val child = oldSurface.getChildAt(0)
+                val lp = child.layoutParams
+                oldSurface.removeViewAt(0)
+                if (lp != null) newSurface.addView(child, lp) else newSurface.addView(child)
+            }
+        }
+        when (newScroller) {
+            is ElurScrollView -> newScroller.syncContentExtent()
+            is ElurHorizontalScrollView -> newScroller.syncContentExtent()
         }
         val parent = oldView.parent as? ViewGroup
         if (parent != null) {
@@ -5661,9 +5696,18 @@ class ElurRenderer(
                 .start()
     }
 
+    private fun surfaceGroup(view: View?): ViewGroup? =
+            when (view) {
+                is ElurScrollView -> view.contentView
+                is ElurHorizontalScrollView -> view.contentView
+                is ViewGroup -> view
+                else -> null
+            }
+
     private fun removeChild(parentId: Int, childId: Int) {
         // parentId 0 = container (mismo alias que insertChild).
         val parent = if (parentId == 0) container else views[parentId]
+        val group = surfaceGroup(parent)
         val child = views[childId]
 
         // Hijo absorbido: nunca montó vista — se des-absorbe, el label queda
@@ -5675,7 +5719,7 @@ class ElurRenderer(
         }
         childOrder[parentId]?.remove(childId)
 
-        if (parent is ViewGroup && child != null) {
+        if (group != null && child != null) {
             // ADR-0023: un hijo con exit-spec pasa al ViewOverlay del
             // container — si quedara en su padre, el re-layout sin el nodo
             // muerto colapsa los bounds del padre y clipChildren oculta la
@@ -5700,7 +5744,11 @@ class ElurRenderer(
                 if (ElurTrace.enabled)
                         Log.i("ElurTrace", "[exit] overlay child=$childId parent=$parentId")
             } else {
-                parent.removeView(child)
+                group.removeView(child)
+            }
+            when (parent) {
+                is ElurScrollView -> parent.syncContentExtent()
+                is ElurHorizontalScrollView -> parent.syncContentExtent()
             }
             // ADR-0013 parallax: detach del screen saliente (sigue vivo
             // en views) — la op nav-* de este frame lo re-añade como
@@ -5765,9 +5813,10 @@ class ElurRenderer(
             order.add(minOf(index, order.size), childId)
         }
         // View tree: remove and re-add at new index
-        if (parent is ViewGroup && child != null) {
-            parent.removeView(child)
-            parent.addView(child, minOf(index, parent.childCount))
+        val group = surfaceGroup(parent)
+        if (group != null && child != null) {
+            group.removeView(child)
+            group.addView(child, minOf(index, group.childCount))
         }
     }
 
@@ -5787,22 +5836,20 @@ class ElurRenderer(
         val hp = Math.round(h * density)
 
         val parent = view.parent
-        if (parent is android.widget.ScrollView) {
+        val hostScroller = (parent as? View)?.parent
+        if (view.tag === ElurScrollView.NATIVE_LIST_CHILD &&
+                (hostScroller is ElurScrollView || hostScroller is ElurHorizontalScrollView)) {
             val lp =
-                    view.layoutParams as? android.widget.FrameLayout.LayoutParams
-                            ?: android.widget.FrameLayout.LayoutParams(wp, hp)
-            lp.width = android.widget.FrameLayout.LayoutParams.MATCH_PARENT
-            lp.height = hp
+                    view.layoutParams as? FrameLayout.LayoutParams
+                            ?: FrameLayout.LayoutParams(
+                                    FrameLayout.LayoutParams.MATCH_PARENT,
+                                    FrameLayout.LayoutParams.MATCH_PARENT,
+                            )
+            lp.width = FrameLayout.LayoutParams.MATCH_PARENT
+            lp.height = FrameLayout.LayoutParams.MATCH_PARENT
+            lp.leftMargin = 0
+            lp.topMargin = 0
             view.layoutParams = lp
-            view.setMinimumHeight(hp)
-        } else if (parent is android.widget.HorizontalScrollView) {
-            val lp =
-                    view.layoutParams as? android.widget.FrameLayout.LayoutParams
-                            ?: android.widget.FrameLayout.LayoutParams(wp, hp)
-            lp.width = wp
-            lp.height = android.widget.FrameLayout.LayoutParams.MATCH_PARENT
-            view.layoutParams = lp
-            view.setMinimumWidth(wp)
         } else {
             val params =
                     view.layoutParams as? FrameLayout.LayoutParams
@@ -5818,6 +5865,10 @@ class ElurRenderer(
             // debe ser LEFT fija para que leftMargin/topMargin sean literales.
             params.gravity = android.view.Gravity.TOP or android.view.Gravity.LEFT
             view.layoutParams = params
+            when (hostScroller) {
+                is ElurScrollView -> hostScroller.syncContentExtent()
+                is ElurHorizontalScrollView -> hostScroller.syncContentExtent()
+            }
         }
         if (ElurTrace.enabled) {
             Log.i("ElurTrace", "[trace] layout id=$id x=$x y=$y w=$w h=$h px=$l,$t,$wp,$hp")

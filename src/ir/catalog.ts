@@ -157,8 +157,9 @@ export const STYLE_KEY_GROUPS: readonly StyleKeyGroup[] = [
     },
     {
         group: "Visual",
-        keys: ["opacity", "boxShadow", "objectFit", "backgroundGradient", "cursor"],
+        keys: ["opacity", "boxShadow", "objectFit", "backgroundGradient", "cursor", "accentColor"],
         route: "aplicador",
+        note: "`accentColor` tiñe el control interactivo nativo (slider/checkbox/switch) — CSS accent-color en web, tintList en Android, CSS por nodo en Linux (ADR-0225)",
     },
     {
         group: "Bordes",

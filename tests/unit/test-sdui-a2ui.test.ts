@@ -657,4 +657,54 @@ describe("sdui A2UI adapter — stream → envelope", () => {
             .toBeTruthy();
         expect(JSON.stringify(env.doc).includes("no soportado")).toBe(false);
     });
+it("ADR-0225 — tokens de diseño: Button filled, TextField boxed, acento en Slider/CheckBox", () => {
+        const r = createA2uiRenderer();
+        r.apply({ version: "v0.9", createSurface: { surfaceId: "t", catalogId: CAT } });
+        r.apply({
+            version: "v0.9",
+            updateComponents: {
+                surfaceId: "t",
+                components: [
+                    { id: "root", component: "Column", children: ["btn", "fld", "sld", "chk"] },
+                    { id: "btn", component: "Button", child: "bl" },
+                    { id: "bl", component: "Text", text: "Guardar" },
+                    { id: "fld", component: "TextField", label: "Meta", value: { path: "/goal" } },
+                    { id: "sld", component: "Slider", label: "Vasos", value: { path: "/n" } },
+                    { id: "chk", component: "CheckBox", label: "Rec", value: { path: "/on" } },
+                ],
+            },
+        });
+        const env = r.envelope("t")!;
+        const root = env.doc!.root as Record<string, unknown>;
+        const kids = root.children as Array<Record<string, unknown>>;
+
+        const btn = kids[0];
+        expect(btn.type).toBe("button");
+        expect(btn.style).toMatchObject({
+            backgroundColor: "#2563EB", borderRadius: 999,
+        });
+        // label blanco propagado (Android no hereda color entre Views)
+        const bl = (btn.children as Array<Record<string, unknown>>)[0];
+        expect(bl.type).toBe("text");
+        expect(bl.style).toMatchObject({ color: "#FFFFFF", fontWeight: "500" });
+
+        const fld = kids[1];
+        expect(fld.type).toBe("text-input");
+        expect(fld.style).toMatchObject({
+            borderWidth: 1, borderColor: "#C6CBD6", borderRadius: 8,
+            backgroundColor: "#FFFFFF", paddingHorizontal: 12, minHeight: 44,
+        });
+
+        const sld = kids[2];
+        expect(sld.type).toBe("slider");
+        expect(sld.style).toMatchObject({ accentColor: "#2563EB", minHeight: 44 });
+
+        // CheckBox: row con switch interno tintado
+        const chk = kids[3];
+        expect(chk.type).toBe("row");
+        const sw = (chk.children as Array<Record<string, unknown>>)[0];
+        expect(sw.type).toBe("switch");
+        expect(sw.style).toMatchObject({ accentColor: "#2563EB" });
+    });
 });
+

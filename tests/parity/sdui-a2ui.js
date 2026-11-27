@@ -408,6 +408,40 @@ Promise.all(fns.map(function (fn) { return fn({}); })).then(function () {
     assert(d.some(function (x) { return x.rule === "sdui.a2ui.surface"; }),
         "update a superficie inexistente → diagnóstico");
 
+    // Props desconocidas, action malformada y alturas táctiles ≥44pt
+    var r6 = createA2uiRenderer();
+    r6.apply({ version: "v0.9", createSurface: { surfaceId: "audit", catalogId: CAT } });
+    r6.apply({
+        version: "v0.9",
+        updateComponents: {
+            surfaceId: "audit",
+            components: [
+                { id: "root", component: "Column", gap: 8, children: ["btn", "sl", "tf", "cb"] },
+                { id: "btn", component: "Button", child: "bt", style: { width: 10 }, action: { name: "bad" } },
+                { id: "bt", component: "Text", text: "Tap" },
+                { id: "sl", component: "Slider", label: "Nivel", value: { path: "/lvl" } },
+                { id: "tf", component: "TextField", label: "Nota", value: { path: "/nt" } },
+                { id: "cb", component: "CheckBox", label: "Ok", value: { path: "/ok" } },
+            ],
+        },
+    });
+    var env6 = r6.envelope("audit");
+    var diags6 = r6.envelopeDiagnostics("audit");
+    assert(diags6.some(function (x) { return x.rule === "sdui.a2ui.prop"; }),
+        "prop desconocida A2UI → sdui.a2ui.prop");
+    assert(diags6.some(function (x) { return x.rule === "sdui.a2ui.action"; }),
+        "action sin event/functionCall → sdui.a2ui.action");
+    var slNode = findNode(env6.doc.root, function (n) { return n.id === "sl"; });
+    var tfNode = findNode(env6.doc.root, function (n) { return n.id === "tf"; });
+    assert(slNode && slNode.style && slNode.style.minHeight >= 44,
+        "Slider A2UI tiene minHeight >= 44");
+    assert(tfNode && tfNode.style && tfNode.style.minHeight >= 44,
+        "TextField A2UI tiene minHeight >= 44");
+
+    var optDiag = validateExpr({ formatNumber: { value: 9.8, maximumFractionDigits: 1 } });
+    assert(optDiag.some(function (x) { return x.rule === "sdui.expr.option"; }),
+        "formatNumber con opción desconocida → sdui.expr.option");
+
     console.log("PARITY-END sdui-a2ui passed=" + passed + " failed=" + failed);
     if (failed > 0) { throw new Error("parity failed"); }
 });

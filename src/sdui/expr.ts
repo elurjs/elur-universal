@@ -535,6 +535,54 @@ export const EXPR_OPS = [
     "min", "max", "abs", "clamp", "lerp", "interpolate",
 ] as const;
 
+export const EXPR_SIGNATURES: Readonly<Record<(typeof EXPR_OPS)[number], string>> = {
+    lit: "{ lit: any }",
+    ref: "{ ref: \"signalName\" }",
+    not: "{ not: Expr }",
+    and: "{ and: Expr[] }",
+    or: "{ or: Expr[] }",
+    eq: "{ eq: [Expr, Expr] }",
+    neq: "{ neq: [Expr, Expr] }",
+    lt: "{ lt: [Expr, Expr] }",
+    lte: "{ lte: [Expr, Expr] }",
+    gt: "{ gt: [Expr, Expr] }",
+    gte: "{ gte: [Expr, Expr] }",
+    add: "{ add: Expr[] }",
+    sub: "{ sub: [Expr, Expr] }",
+    mul: "{ mul: Expr[] }",
+    div: "{ div: [Expr, Expr] }",
+    mod: "{ mod: [Expr, Expr] }",
+    concat: "{ concat: Expr[] }",
+    arrayConcat: "{ arrayConcat: Expr[] }",
+    if: "{ if: [condExpr, thenExpr, elseExpr] }",
+    get: "{ get: [objExpr, \"key\" | index] }",
+    includes: "{ includes: [arrayOrStringExpr, itemOrSubstrExpr] }",
+    len: "{ len: Expr }",
+    required: "{ required: Expr }",
+    numeric: "{ numeric: Expr }",
+    email: "{ email: Expr }",
+    regex: "{ regex: [valueExpr, \"pattern\"] }",
+    length: "{ length: { value: Expr, min?: number, max?: number } }",
+    formatNumber: "{ formatNumber: { value: Expr, decimals?: number, grouping?: boolean } }",
+    formatCurrency: "{ formatCurrency: { value: Expr, currency: string, decimals?: number, grouping?: boolean } }",
+    formatDate: "{ formatDate: { value: Expr, format: string } }",
+    pluralize: "{ pluralize: { value: Expr, forms: { zero?: Expr, one?: Expr, other: Expr } } }",
+    min: "{ min: Expr[] }",
+    max: "{ max: Expr[] }",
+    abs: "{ abs: Expr }",
+    clamp: "{ clamp: [valueExpr, minExpr, maxExpr] }",
+    lerp: "{ lerp: [aExpr, bExpr, tExpr] }",
+    interpolate: "{ interpolate: [xExpr, x0Expr, x1Expr, y0Expr, y1Expr] }",
+};
+
+const CONFIG_OP_KEYS: Readonly<Record<string, readonly string[]>> = {
+    length: ["value", "min", "max"],
+    formatNumber: ["value", "decimals", "grouping"],
+    formatCurrency: ["value", "currency", "decimals", "grouping"],
+    formatDate: ["value", "format"],
+    pluralize: ["value", "forms"],
+};
+
 const KNOWN_OPS = new Set<string>(EXPR_OPS);
 
 /** Referencias `ref` del AST — para validar contra signals declaradas. */
@@ -622,6 +670,22 @@ export function validateExpr(e: unknown, nodeId?: string): Diagnostic[] {
                 typeof (v as { forms?: unknown }).forms !== "object")) {
             diags.push(diagnostic("sdui.expr.arity", "schema", "error",
                 "`pluralize` exige forms:objeto", { nodeId }));
+        }
+        if (k in CONFIG_OP_KEYS && v !== null && typeof v === "object" && !Array.isArray(v)) {
+            const allowed = CONFIG_OP_KEYS[k];
+            for (const optKey of Object.keys(v as object)) {
+                if (!allowed.includes(optKey)) {
+                    diags.push(diagnostic(
+                        "sdui.expr.option", "schema", "warn",
+                        `opción desconocida en \`${k}\`: "${optKey}" — ignorada`,
+                        {
+                            nodeId,
+                            expected: allowed.join(","),
+                            hint: `forma: ${EXPR_SIGNATURES[k as (typeof EXPR_OPS)[number]]}`,
+                        },
+                    ));
+                }
+            }
         }
         if (["and", "or", "add", "mul", "concat", "arrayConcat",
             "min", "max"].includes(k) && !Array.isArray(v)) {

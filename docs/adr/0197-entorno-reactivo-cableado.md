@@ -31,7 +31,9 @@ a rotación/resize. Era una API pública “de papel”.
    `setOnApplyWindowInsetsListener` (system bars + IME, en dp).
 4. **Linux**: `main.cpp` emite `__elur_viewport` en `notify::default-width/
    height` (GTK ya usa píxeles lógicos). Insets 0 (sin barras de sistema).
-   `notify::is-active` emite `__elur_resume`/`__elur_suspend` (appState) y
+   `GdkToplevel:state` (`MINIMIZED | SUSPENDED`, nunca pérdida de foco
+   `is-active` — en desktop una ventana sin foco sigue visible) emite
+   `__elur_suspend`/`__elur_resume` (appState) y
    `GtkSettings:gtk-enable-animations` emite `__elur_reduced_motion` al
    arrancar y en cada cambio.
 5. La matriz de `safeArea`/`keyboardAvoiding` sigue en `approx` hasta

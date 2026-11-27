@@ -105,9 +105,13 @@ function restartLinuxHost() {
     if (!bin) return false;
     try { linuxProc?.kill("SIGTERM"); } catch { }
     const genDir = join(process.cwd(), "generated");
-    const appName = !devFast && existsSync(join(genDir, "elurApp.es5.qjsc"))
-        ? "elurApp.es5.qjsc"
-        : "elurApp.js";
+    const appName = !devFast && existsSync(join(genDir, "elurApp.linux.es5.qjsc"))
+        ? "elurApp.linux.es5.qjsc"
+        : existsSync(join(genDir, "elurApp.linux.js"))
+            ? "elurApp.linux.js"
+            : !devFast && existsSync(join(genDir, "elurApp.es5.qjsc"))
+                ? "elurApp.es5.qjsc"
+                : "elurApp.js";
     linuxProc = spawn(bin, ["--dir", genDir, "--app", appName], {
         cwd: process.cwd(),
         stdio: jsonLogs ? ["ignore", 2, 2] : "inherit",
@@ -136,9 +140,13 @@ function winSshTarget() {
 function restartWindowsHost() {
     if (noServe) return false;
     const genDir = join(process.cwd(), "generated");
-    const appName = !devFast && existsSync(join(genDir, "elurApp.es5.qjsc"))
-        ? "elurApp.es5.qjsc"
-        : "elurApp.js";
+    const appName = !devFast && existsSync(join(genDir, "elurApp.windows.es5.qjsc"))
+        ? "elurApp.windows.es5.qjsc"
+        : existsSync(join(genDir, "elurApp.windows.js"))
+            ? "elurApp.windows.js"
+            : !devFast && existsSync(join(genDir, "elurApp.es5.qjsc"))
+                ? "elurApp.es5.qjsc"
+                : "elurApp.js";
     if (process.platform === "win32") {
         const bin = findWindowsHostBin();
         if (!bin) return false;
@@ -155,11 +163,12 @@ function restartWindowsHost() {
     const winDir = process.env.ELUR_WIN_DIR ?? "C:/elur/generated";
     const task = process.env.ELUR_WIN_TASK ?? "elur-app-dev";
     const scpArgs = ["-P", sshT.port];
+    const remoteName = appName.endsWith(".qjsc") ? "elurApp.es5.qjsc" : "elurApp.js";
     try {
         run("scp", ...scpArgs, join(genDir, "elurSignals.js"),
             `${sshT.dest}:${winDir}/`);
         run("scp", ...scpArgs, join(genDir, appName),
-            `${sshT.dest}:${winDir}/`);
+            `${sshT.dest}:${winDir}/${remoteName}`);
         run("ssh", "-p", sshT.port, sshT.dest,
             `taskkill /f /im elur-windows.exe 2>nul & schtasks /run /tn ${task}`);
         return "ssh";
@@ -396,6 +405,12 @@ function deviceOnline() {
     return !!out && out.split("\n").some((l) => l.trim().endsWith("device"));
 }
 
+function deviceHasPackage(pkgId) {
+    if (!pkgId) return false;
+    const out = tryRun("adb", "shell", "pm", "path", pkgId);
+    return !!out && out.includes("package:");
+}
+
 async function rebuild() {
     const t0 = Date.now();
     log("dev.build.start", { target, app: appEntry, msg: "rebuilding" });
@@ -494,12 +509,18 @@ async function rebuild() {
             return;
         }
         // Path caliente: rebuild JS → push a /data/local/tmp → relaunch con
-        // -e appAsset — sin gradle ni install (U13 dev path).
+        // -e appAsset — sin gradle ni install si el APK ya está en el device.
+        // Primer arranque tras `elur add android` (APK ausente en el device):
+        // compila e instala el APK automáticamente para no fallar en silencio.
+        const id = debugAppId();
+        const online = deviceOnline();
+        const needsInitialApk = online && id && !deviceHasPackage(id);
         run(process.execPath, join(__dirname, "elur.mjs"), "build", "--target", "android",
             "--app", appEntry,
+            ...(needsInitialApk ? ["--apk"] : []),
             ...(engineExtra ? ["--engine", engineExtra] : []),
             ...(devFast ? ["--dev-fast"] : []));
-        if (!deviceOnline()) {
+        if (!online) {
             log("dev.build.end", {
                 ok: true, ms: Date.now() - t0,
                 push: false,
@@ -507,10 +528,16 @@ async function rebuild() {
             });
             return;
         }
+        if (needsInitialApk) {
+            const apk = join(process.cwd(),
+                "targets/android/app/build/outputs/apk/debug/app-debug.apk");
+            tryRun("adb", "install", "-r", apk);
+        }
         const devAsset = "elurApp.dev.js";
-        tryRun("adb", "push",
-            join(process.cwd(), "generated/elurApp.js"), `/data/local/tmp/${devAsset}`);
-        const id = debugAppId();
+        const androidBundle = existsSync(join(process.cwd(), "generated/elurApp.android.js"))
+            ? join(process.cwd(), "generated/elurApp.android.js")
+            : join(process.cwd(), "generated/elurApp.js");
+        tryRun("adb", "push", androidBundle, `/data/local/tmp/${devAsset}`);
         if (id) {
             // ADR-0111: devSeq único por rebuild — onNewIntent lo usa de
             // trigger de relaunch aunque asset/engine sean idénticos, y

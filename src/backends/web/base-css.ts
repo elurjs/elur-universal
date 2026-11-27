@@ -25,6 +25,11 @@ import type { StateStyleSpec } from "../../ir/schema";
 export const ELUR_BASE_CSS =
     "*,*::before,*::after{box-sizing:border-box;border:0 solid;margin:0;padding:0}" +
     "html,body,#app,#root,[data-elur-root]{height:100%}" +
+    // Paridad tipográfica (ADR-0125): sin esta base el navegador cae en
+    // su serif de fábrica (Times) mientras Android/Linux usan la sans
+    // del sistema — system-ui resuelve a la sans del sistema en todos.
+    "html{font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;" +
+    "-webkit-text-size-adjust:100%}" +
     "[data-elur-type]{flex-shrink:0;min-width:0;min-height:0}" +
     "[data-elur-type=\"shell\"]{display:flex;flex-direction:column;height:100%;" +
     "position:relative;overflow-x:clip}" +

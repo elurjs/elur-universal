@@ -52,7 +52,13 @@ button.elur-node {
 .elur-node > label,
 .elur-node > * > label { padding: 0; }
 scrolledwindow.elur-node { border: none; }
-entry.elur-node { border: none; box-shadow: none; }
+/* entry/textview: el tema oscuro del escritorio pinta un fondo casi
+   negro bajo el texto #111 — mismo reset que web (ADR-0125): el fondo
+   y el borde los decide el estilo Elur del documento, no el cromo. */
+entry.elur-node { border: none; box-shadow: none; background: none; }
+textview.elur-node, textview.elur-node text {
+  border: none; box-shadow: none; background: none;
+}
 checkbutton.elur-radio > check { border-radius: 9999px; }
 )css";
 
@@ -110,18 +116,34 @@ void onAnimationsChanged(GtkSettings *, GParamSpec *, gpointer) {
   if (g_booted) emitReducedMotion();
 }
 
-void onActiveChanged(GtkWindow *w, GParamSpec *, gpointer) {
+bool g_windowSuspended = false;
+
+void onToplevelStateChanged(GdkToplevel *top, GParamSpec *, gpointer) {
   if (!g_booted) return;
-  if (gtk_window_is_active(w))
-    elur::hostCallHandler("__elur_resume");
-  else
-    elur::hostCallHandler("__elur_suspend");
+  GdkToplevelState st = gdk_toplevel_get_state(top);
+  bool hidden = (st & (GDK_TOPLEVEL_STATE_MINIMIZED |
+                       GDK_TOPLEVEL_STATE_SUSPENDED)) != 0;
+  if (hidden == g_windowSuspended) return;
+  g_windowSuspended = hidden;
+  elur::hostCallHandler(hidden ? "__elur_suspend" : "__elur_resume");
+}
+
+void onWindowRealize(GtkWidget *w, gpointer) {
+  GdkSurface *surf = gtk_native_get_surface(GTK_NATIVE(w));
+  if (surf && GDK_IS_TOPLEVEL(surf)) {
+    g_signal_connect(surf, "notify::state",
+                     G_CALLBACK(onToplevelStateChanged), nullptr);
+  }
 }
 
 void bootJs() {
   if (g_booted)
     return;
   g_booted = true;
+  // Re-fijar LC_NUMERIC=C tras gtk_init: QuickJS-ng usa strtod/snprintf de C
+  // en JSON.parse/Number.toString; con LC_NUMERIC=es_* un float como 0.8 se
+  // trunca o formatea con coma y rompe canonicalJson/Ed25519 en SDUI.
+  setlocale(LC_NUMERIC, "C");
   elur::hostInit(g_window, g_rootFixed, g_opts);
   elur::hostFlushPending();
   // ADR-0197 — estado inicial de la preferencia de animaciones.
@@ -129,6 +151,7 @@ void bootJs() {
 }
 
 void onActivate(GtkApplication *app, gpointer) {
+  setlocale(LC_NUMERIC, "C");
   // CSS neutralizador a nivel display.
   GtkCssProvider *base = gtk_css_provider_new();
   gtk_css_provider_load_from_string(base, BASE_CSS);
@@ -182,9 +205,10 @@ void onActivate(GtkApplication *app, gpointer) {
                    nullptr);
   g_signal_connect(g_window, "notify::default-height",
                    G_CALLBACK(onSizeChanged), nullptr);
-  // ADR-0197 — foreground/background y reducedMotion del SO.
-  g_signal_connect(g_window, "notify::is-active",
-                   G_CALLBACK(onActiveChanged), nullptr);
+  // ADR-0197 — visibilidad real (minimizado/suspendido por compositor, no
+  // pérdida de foco de teclado: en desktop una ventana sin foco sigue visible)
+  // y reducedMotion del SO.
+  g_signal_connect(g_window, "realize", G_CALLBACK(onWindowRealize), nullptr);
   if (GtkSettings *settings = gtk_settings_get_default()) {
     g_signal_connect(settings, "notify::gtk-enable-animations",
                      G_CALLBACK(onAnimationsChanged), nullptr);

@@ -307,11 +307,16 @@ if (target === "web" && args.includes("--ssr")) {
     runJs(pkg("cli/gen-host-integration.mjs"), "--root", project,
         ...(appCfg ? ["--config", configPath] : []));
 
-    // 1. signals + app bundle (reconciler + ui + host + counter en un solo IIFE)
+    // 1. signals + app bundle (aislado en elurApp.android.js para no pisar
+    //    dev:linux / dev:windows concurrentes, con copia a elurApp.js).
     runJs(pkg("cli/gen-signals.mjs"));
     runJs(pkg("cli/gen-bundle.mjs"),
-        appEntry ?? defaultAppEntry, "generated/elurApp.js",
+        appEntry ?? defaultAppEntry, "generated/elurApp.android.js",
         "--platform", "android");
+    copyFileSync(
+        join(project, "generated/elurApp.android.js"),
+        join(project, "generated/elurApp.js"),
+    );
     // bundle de verificación on-device (P1-ENC): se carga con
     // am start -e appAsset elurEncParity.js
     // ADR-0213 — dev-fast no genera los bundles de verificación
@@ -345,7 +350,9 @@ if (target === "web" && args.includes("--ssr")) {
         ? ["elurSignals.js", "elurApp.js"]
         : ["elurSignals.js", "elurApp.js", "elurEncParity.js", "elurStress.js"];
     for (const f of assetFiles) {
-        const src = join(project, "generated", f);
+        const src = f === "elurApp.js"
+            ? join(project, "generated/elurApp.android.js")
+            : join(project, "generated", f);
         if (existsSync(src)) copyFileSync(src, join(staging, f));
     }
 
@@ -361,9 +368,11 @@ if (target === "web" && args.includes("--ssr")) {
         hbcOk = true;
         try {
             for (const b of ["elurSignals", "elurApp"]) {
-                runJs(pkg("cli/gen-es5.mjs"), `generated/${b}.js`, `generated/${b}.es5.js`);
-                runJs(pkg("cli/gen-hbc.mjs"), `generated/${b}.es5.js`);
-                copyFileSync(join(project, "generated", `${b}.es5.hbc`), join(staging, `${b}.hbc`));
+                const srcJs = b === "elurApp" ? "generated/elurApp.android.js" : `generated/${b}.js`;
+                const outEs5 = b === "elurApp" ? "generated/elurApp.android.es5.js" : `generated/${b}.es5.js`;
+                runJs(pkg("cli/gen-es5.mjs"), srcJs, outEs5);
+                runJs(pkg("cli/gen-hbc.mjs"), outEs5);
+                copyFileSync(join(project, `${outEs5.replace(/\.js$/, "")}.hbc`), join(staging, `${b}.hbc`));
             }
         } catch (e) {
             hbcOk = false;
@@ -387,8 +396,9 @@ if (target === "web" && args.includes("--ssr")) {
         qjscOk = true;
         try {
             for (const b of ["elurSignals", "elurApp"]) {
-                runJs(pkg("cli/gen-qjsc.mjs"), `generated/${b}.es5.js`);
-                copyFileSync(join(project, "generated", `${b}.es5.qjsc`), join(staging, `${b}.qjsc`));
+                const outEs5 = b === "elurApp" ? "generated/elurApp.android.es5.js" : `generated/${b}.es5.js`;
+                runJs(pkg("cli/gen-qjsc.mjs"), outEs5);
+                copyFileSync(join(project, `${outEs5.replace(/\.js$/, "")}.qjsc`), join(staging, `${b}.qjsc`));
             }
         } catch (e) {
             qjscOk = false;
@@ -451,33 +461,39 @@ if (target === "web" && args.includes("--ssr")) {
         runJs(pkg("cli/gen-host-integration.mjs"), "--target", "linux",
             "--root", project);
     }
+    const targetBundle = `generated/elurApp.${target}.js`;
+    const targetEs5 = `generated/elurApp.${target}.es5.js`;
+    const targetQjsc = `generated/elurApp.${target}.es5.qjsc`;
     runJs(pkg("cli/gen-signals.mjs"));
     runJs(pkg("cli/gen-bundle.mjs"),
-        appEntry ?? defaultAppEntry, "generated/elurApp.js",
+        appEntry ?? defaultAppEntry, targetBundle,
         "--platform", target);
+    copyFileSync(join(project, targetBundle), join(project, "generated/elurApp.js"));
     if (devFast) {
-        const staleQjsc = join(project, "generated/elurApp.es5.qjsc");
-        if (existsSync(staleQjsc)) rmSync(staleQjsc, { force: true });
-        console.log(`[elur] ${target} (dev-fast) → generated/elurApp.js`);
+        for (const stale of [join(project, targetQjsc), join(project, "generated/elurApp.es5.qjsc")]) {
+            if (existsSync(stale)) rmSync(stale, { force: true });
+        }
+        console.log(`[elur] ${target} (dev-fast) → ${targetBundle}`);
     } else {
         // QJSC es optimización (init −40%, ADR-0157): sin qjsc disponible
         // el host cae a source JS — misma política graceful que android.
         let qjscOk = false;
         try {
-            runJs(pkg("cli/gen-es5.mjs"),
-                "generated/elurApp.js", "generated/elurApp.es5.js");
-            runJs(pkg("cli/gen-qjsc.mjs"), "generated/elurApp.es5.js");
+            runJs(pkg("cli/gen-es5.mjs"), targetBundle, targetEs5);
+            runJs(pkg("cli/gen-qjsc.mjs"), targetEs5);
+            copyFileSync(join(project, targetQjsc), join(project, "generated/elurApp.es5.qjsc"));
             qjscOk = true;
         } catch (e) {
-            const stale = join(project, "generated/elurApp.es5.qjsc");
-            if (existsSync(stale)) rmSync(stale, { force: true });
+            for (const stale of [join(project, targetQjsc), join(project, "generated/elurApp.es5.qjsc")]) {
+                if (existsSync(stale)) rmSync(stale, { force: true });
+            }
             if (requireQjsc) {
                 console.error(`[elur] gen:qjsc FALLÓ con --require-qjsc: ${e.message?.split("\n")[0]}`);
                 process.exit(1);
             }
             console.warn(`[elur] gen:qjsc omitido (${e.message?.split("\n")[0]}) — el host cargará source JS`);
         }
-        console.log(`[elur] ${target} → generated/elurApp.js${qjscOk ? " + elurApp.es5.qjsc" : " (source — sin qjsc)"}`);
+        console.log(`[elur] ${target} → ${targetBundle}${qjscOk ? ` + ${targetQjsc}` : " (source — sin qjsc)"}`);
     }
     // Host nativo: el binario se compila una vez por máquina — build
     // lo invoca (paridad con el APK de android); el loop dev pasa
@@ -486,10 +502,12 @@ if (target === "web" && args.includes("--ssr")) {
     const stageNativeBundle = (outDir) => {
         const outGen = join(outDir, "generated");
         mkdirSync(outGen, { recursive: true });
-        for (const f of ["elurSignals.js", "elurApp.js", "elurApp.es5.qjsc"]) {
-            const s = join(project, "generated", f);
-            if (existsSync(s)) copyFileSync(s, join(outGen, f));
-        }
+        const sigSrc = join(project, "generated/elurSignals.js");
+        if (existsSync(sigSrc)) copyFileSync(sigSrc, join(outGen, "elurSignals.js"));
+        const appSrc = join(project, targetBundle);
+        if (existsSync(appSrc)) copyFileSync(appSrc, join(outGen, "elurApp.js"));
+        const qjscSrc = join(project, targetQjsc);
+        if (existsSync(qjscSrc)) copyFileSync(qjscSrc, join(outGen, "elurApp.es5.qjsc"));
     };
     if (target === "linux" && !args.includes("--skip-host")) {
         const localCmake = existsSync(join(project, "targets/linux/CMakeLists.txt")) &&

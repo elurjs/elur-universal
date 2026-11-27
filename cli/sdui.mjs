@@ -33,7 +33,9 @@ import {
     SDUI_VERSION, mountEnvelope, serveEnvelope, sigPayload,
     validateEnvelope, verifyEnvelopeSignature, applyPlatformFallbacks,
     irToOracleInput, layoutRules, a11yRules, parseOracleRects,
-    EXPR_OPS, A2UI_BASIC_CATALOG, A2UI_COMPONENTS, A2UI_VERSIONS,
+    EXPR_OPS, EXPR_SIGNATURES,
+    A2UI_BASIC_CATALOG, A2UI_BASIC_CATALOG_V1, A2UI_CATALOG_SPEC,
+    A2UI_COMPONENTS, A2UI_VERSIONS,
     createA2uiRenderer, diagnostic,
 } from "../src/sdui/index.ts";
 import { CAPABILITY_PLATFORMS } from "../src/ir/schema.ts";
@@ -53,7 +55,7 @@ const flag = (name) => {
 };
 const VALUE_FLAGS = new Set(["manifest", "platform", "profile",
     "viewport", "platforms", "tol", "out", "key", "pubkey", "dir",
-    "port", "gateway", "kid"]);
+    "port", "gateway", "kid", "max-body"]);
 const file = args.find((a, i) => i > 0 && !a.startsWith("--") &&
     !VALUE_FLAGS.has(args[i - 1]?.slice(2)));
 
@@ -129,24 +131,73 @@ function signEnvelopeWithPem(env, privPem, kid) {
     return clone;
 }
 
-function buildCatalog() {
-    return {
+function buildCatalog(filter = {}) {
+    const specVer = filter?.version === "1.0" || filter?.version === "v1.0"
+        ? "1.0"
+        : filter?.version === "0.9" || filter?.version === "v0.9"
+            ? "0.9"
+            : null;
+    const a2uiBlock = {
+        catalogId: A2UI_BASIC_CATALOG,
+        catalogIdV1: A2UI_BASIC_CATALOG_V1,
+        versions: [...A2UI_VERSIONS],
+        components: [...A2UI_COMPONENTS],
+        fallbackOnly: ["Video", "AudioPlayer"],
+        ...A2UI_CATALOG_SPEC,
+        ...(specVer ? {
+            dynamicValues: { [specVer]: A2UI_CATALOG_SPEC.dynamicValues[specVer] },
+            mixins: {
+                common: A2UI_CATALOG_SPEC.mixins.common,
+                [specVer]: A2UI_CATALOG_SPEC.mixins[specVer],
+            },
+        } : {}),
+    };
+    if (typeof filter?.component === "string" && filter.component) {
+        const comp = filter.component;
+        return {
+            ir: IR_VERSION,
+            sdui: SDUI_VERSION,
+            component: comp,
+            schema: A2UI_CATALOG_SPEC.componentSchemas[comp] ?? null,
+            actions: A2UI_CATALOG_SPEC.actions,
+            dynamicValues: a2uiBlock.dynamicValues,
+            mixins: a2uiBlock.mixins,
+            ...(comp === "Icon" ? { icons: A2UI_CATALOG_SPEC.icons } : {}),
+        };
+    }
+    if (typeof filter?.node === "string" && filter.node) {
+        const nd = filter.node;
+        return {
+            ir: IR_VERSION,
+            sdui: SDUI_VERSION,
+            node: nd,
+            capability: ELEMENT_CATALOG[nd] ?? null,
+            props: PROPS_CAPABILITY,
+        };
+    }
+    const full = {
         ir: IR_VERSION,
         sdui: SDUI_VERSION,
         sem: SEMANTICS_VERSION,
         nodes: ELEMENT_CATALOG,
         props: PROPS_CAPABILITY,
         exprOps: [...EXPR_OPS],
+        exprSignatures: EXPR_SIGNATURES,
         intents: ["module", "set", "emit", "nav", "send"],
         wrappers: ["when", "switch"],
         sections: ["worklets", "machines", "transitions"],
-        a2ui: {
-            catalogId: A2UI_BASIC_CATALOG,
-            versions: [...A2UI_VERSIONS],
-            components: [...A2UI_COMPONENTS],
-            fallbackOnly: ["Video", "AudioPlayer"],
-        },
+        a2ui: a2uiBlock,
     };
+    if (typeof filter?.section === "string" && filter.section) {
+        const sec = filter.section;
+        if (sec === "expr") {
+            return { ir: IR_VERSION, sdui: SDUI_VERSION, exprOps: full.exprOps, exprSignatures: full.exprSignatures };
+        }
+        if (sec in full) {
+            return { ir: IR_VERSION, sdui: SDUI_VERSION, [sec]: full[sec] };
+        }
+    }
+    return full;
 }
 
 if (sub === "sign") {
@@ -528,6 +579,13 @@ function inspectEnvelopeWithOracle(env, opts = {}) {
     };
 }
 
+const DEFAULT_A2UI_MANIFEST = {
+    actions: {
+        "a2ui.action": {},
+        "a2ui.function": {},
+    },
+};
+
 function inspectA2uiMessages(messages, opts = {}) {
     if (!Array.isArray(messages) || messages.length === 0) {
         throw new Error("messages debe ser un array no vacío de mensajes A2UI");
@@ -555,7 +613,10 @@ function inspectA2uiMessages(messages, opts = {}) {
                 )],
         };
     }
-    const inspected = inspectEnvelopeWithOracle(env, opts);
+    const inspected = inspectEnvelopeWithOracle(env, {
+        ...opts,
+        manifest: opts.manifest ?? DEFAULT_A2UI_MANIFEST,
+    });
     const diagnostics = [...applyDiags, ...transDiags, ...inspected.diagnostics];
     return {
         ok: diagnostics.every((d) => d.severity !== "error"),
@@ -673,10 +734,27 @@ if (sub === "gateway") {
         }
     };
 
+    const maxBodyBytes = Math.max(4096, Number(flag("max-body") ?? String(1024 * 1024)));
     const readJsonBody = (req) => new Promise((resolveBody, rejectBody) => {
         let body = "";
-        req.on("data", (c) => { body += c; });
+        let byteLen = 0;
+        let tooLarge = false;
+        req.on("data", (c) => {
+            byteLen += typeof c === "string" ? Buffer.byteLength(c) : c.length;
+            if (byteLen > maxBodyBytes) {
+                if (!tooLarge) {
+                    tooLarge = true;
+                    const err = new Error(`body supera el límite de ${maxBodyBytes} bytes`);
+                    err.code = "BODY_TOO_LARGE";
+                    rejectBody(err);
+                }
+                if (byteLen > maxBodyBytes * 16) req.destroy();
+                return;
+            }
+            body += c;
+        });
         req.on("end", () => {
+            if (tooLarge) return;
             try {
                 resolveBody(body ? JSON.parse(body) : {});
             } catch (err) {
@@ -705,7 +783,7 @@ if (sub === "gateway") {
         if (req.method === "GET" &&
             (pathname === "/" || pathname === "/favicon.ico")) {
             return send(200, {
-                ok: true, rev,
+                ok: true, rev, seqFloor,
                 rutas: "POST /serve | POST /publish | GET /poll | " +
                     "GET /stream | POST /action | GET /actions",
             });
@@ -758,7 +836,10 @@ if (sub === "gateway") {
 
         if (req.method === "POST" && pathname === "/action") {
             let act;
-            try { act = await readJsonBody(req); } catch {
+            try { act = await readJsonBody(req); } catch (err) {
+                if (err?.code === "BODY_TOO_LARGE") {
+                    return send(413, { error: err.message });
+                }
                 return send(400, { error: "body no es JSON" });
             }
             const entry = { ts: Date.now(), ...act };
@@ -771,7 +852,15 @@ if (sub === "gateway") {
 
         if (req.method === "POST" && pathname === "/publish") {
             let pub;
-            try { pub = await readJsonBody(req); } catch {
+            try { pub = await readJsonBody(req); } catch (err) {
+                if (err?.code === "BODY_TOO_LARGE") {
+                    return send(413, {
+                        diagnostics: [{
+                            rule: "sdui.gateway.body_too_large", class: "schema",
+                            severity: "error", message: err.message,
+                        }],
+                    });
+                }
                 return send(400, {
                     diagnostics: [{
                         rule: "sdui.gateway.body", class: "schema",
@@ -812,7 +901,9 @@ if (sub === "gateway") {
                 const env = a2uiRenderer.envelope(surfaceId);
                 diags.push(...a2uiRenderer.envelopeDiagnostics(surfaceId));
                 if (env) {
-                    const v = validateEnvelope(env, { manifest });
+                    const effManifest = pub?.manifest && typeof pub.manifest === "object"
+                        ? pub.manifest : (manifest ?? DEFAULT_A2UI_MANIFEST);
+                    const v = validateEnvelope(env, { manifest: effManifest });
                     diags.push(...v.diagnostics);
                 }
                 if (diags.some((d) => d.severity === "error")) {
@@ -855,10 +946,26 @@ if (sub === "gateway") {
                 if (!env.etag) env.etag = `${docName}@${nextSeq}`;
                 env = signEnvelopeWithPem(
                     env, gatewayPrivPem, pub?.kid ?? env.sig?.kid ?? defaultKid);
-            } else if (typeof env.seq === "number" && env.seq >= seqFloor) {
+            } else if (typeof env.seq === "number") {
+                if (env.seq < seqFloor) {
+                    return send(409, {
+                        ok: false,
+                        diagnostics: [{
+                            rule: "sdui.env.rollback",
+                            class: "intent-auth",
+                            severity: "error",
+                            message: `seq ${env.seq} < seqFloor ${seqFloor} del gateway`,
+                            expected: `>= ${seqFloor}`,
+                            actual: String(env.seq),
+                        }],
+                    });
+                }
                 seqFloor = env.seq + 1;
             }
-            const { ok, diagnostics } = validateEnvelope(env, vopts);
+            const pubOpts = pub?.manifest && typeof pub.manifest === "object"
+                ? { ...vopts, manifest: pub.manifest }
+                : vopts;
+            const { ok, diagnostics } = validateEnvelope(env, pubOpts);
             if (!ok) {
                 return send(400, { ok: false, diagnostics });
             }
@@ -897,7 +1004,15 @@ if (sub === "gateway") {
         }
 
         let req0;
-        try { req0 = await readJsonBody(req); } catch {
+        try { req0 = await readJsonBody(req); } catch (err) {
+            if (err?.code === "BODY_TOO_LARGE") {
+                return send(413, {
+                    diagnostics: [{
+                        rule: "sdui.gateway.body_too_large", class: "schema",
+                        severity: "error", message: err.message,
+                    }],
+                });
+            }
             return send(400, {
                 diagnostics: [{
                     rule: "sdui.gateway.body", class: "schema",
@@ -1001,9 +1116,19 @@ if (sub === "mcp") {
         {
             name: "sdui_catalog",
             description: "Vocabulario completo SDUI + A2UI: nodos IR, props " +
-                "por plataforma (exact/approx/no), todas las ops Expr, intents, " +
-                "wrappers (when/switch), secciones (worklets/machines/transitions) y componentes Google A2UI",
-            inputSchema: { type: "object", properties: {} },
+                "por plataforma (exact/approx/no), firmas exactas de Expr, intents, " +
+                "wrappers (when/switch), secciones y esquema completo A2UI (mensajes, " +
+                "props por componente, action, dynamicValues v0.9/v1.0, iconos). " +
+                "Acepta filtros opcionales section/component/node/version.",
+            inputSchema: {
+                type: "object",
+                properties: {
+                    section: { type: "string" },
+                    component: { type: "string" },
+                    node: { type: "string" },
+                    version: { type: "string" },
+                },
+            },
         },
         {
             name: "sdui_validate",
@@ -1089,6 +1214,9 @@ if (sub === "mcp") {
                     doc: { type: "string" },
                     kid: { type: "string" },
                     gateway: { type: "string" },
+                    manifest: { type: "object" },
+                    platform: { type: "string" },
+                    viewport: { type: "string" },
                 },
                 required: ["envelope"],
             },
@@ -1105,6 +1233,9 @@ if (sub === "mcp") {
                     surfaceId: { type: "string" },
                     append: { type: "boolean" },
                     gateway: { type: "string" },
+                    manifest: { type: "object" },
+                    platform: { type: "string" },
+                    viewport: { type: "string" },
                 },
                 required: ["messages"],
             },
@@ -1127,9 +1258,23 @@ if (sub === "mcp") {
     const fail = (id, code, message) =>
         console.log(JSON.stringify(
             { jsonrpc: "2.0", id, error: { code, message } }));
+    const dedupDiags = (...lists) => {
+        const seen = new Set();
+        const out = [];
+        for (const list of lists) {
+            for (const d of list ?? []) {
+                const key = `${d.rule}|${d.nodeId ?? ""}|${d.message}`;
+                if (!seen.has(key)) {
+                    seen.add(key);
+                    out.push(d);
+                }
+            }
+        }
+        return out;
+    };
     const callTool = async (name, a) => {
         if (name === "sdui_catalog") {
-            return buildCatalog();
+            return buildCatalog(a ?? {});
         }
         if (name === "a2ui_inspect") {
             return inspectA2uiMessages(a?.messages, {
@@ -1147,11 +1292,15 @@ if (sub === "mcp") {
         }
         if (name === "a2ui_publish") {
             const append = a?.append === true;
+            let checkDiags = [];
             if (!append) {
                 const check = inspectA2uiMessages(a?.messages, {
                     surfaceId: a?.surfaceId,
                     platform: a?.platform,
+                    viewport: a?.viewport,
+                    manifest: a?.manifest,
                 });
+                checkDiags = check.diagnostics;
                 if (!check.ok) {
                     return {
                         ok: false,
@@ -1169,10 +1318,16 @@ if (sub === "mcp") {
                     surfaceId: a?.surfaceId,
                     append,
                     messages: a?.messages,
+                    ...(a?.manifest ? { manifest: a.manifest } : {}),
                 }),
             });
             const data = await r.json();
-            return { published: r.ok && data.ok !== false, status: r.status, ...data };
+            return {
+                ...data,
+                published: r.ok && data.ok !== false,
+                status: r.status,
+                diagnostics: dedupDiags(checkDiags, data.diagnostics),
+            };
         }
         const env = a?.envelope;
         if (!env || typeof env !== "object") {
@@ -1222,7 +1377,14 @@ if (sub === "mcp") {
             }
             let outEnv = { ...env };
             const docName = typeof a.doc === "string" && a.doc ? a.doc : "home";
+            const gw = String(a?.gateway ?? defaultGateway).replace(/\/+$/, "");
             if (mcpPrivPem) {
+                try {
+                    const info = await (await fetch(`${gw}/`)).json();
+                    if (typeof info?.seqFloor === "number" && info.seqFloor > mcpSeq) {
+                        mcpSeq = info.seqFloor;
+                    }
+                } catch { /* gateway offline o sin seqFloor — usa mcpSeq local */ }
                 const nextSeq = typeof outEnv.seq === "number" && outEnv.seq >= mcpSeq
                     ? outEnv.seq : mcpSeq;
                 mcpSeq = nextSeq + 1;
@@ -1231,7 +1393,6 @@ if (sub === "mcp") {
                 outEnv = signEnvelopeWithPem(
                     outEnv, mcpPrivPem, a.kid ?? outEnv.sig?.kid ?? defaultKid);
             }
-            const gw = String(a?.gateway ?? defaultGateway).replace(/\/+$/, "");
             const r = await fetch(`${gw}/publish`, {
                 method: "POST",
                 headers: { "content-type": "application/json" },
@@ -1240,14 +1401,15 @@ if (sub === "mcp") {
                     doc: docName,
                     envelope: outEnv,
                     kid: a.kid ?? defaultKid,
+                    ...(a.manifest ? { manifest: a.manifest } : {}),
                 }),
             });
             const data = await r.json();
             return {
+                ...data,
                 published: r.ok && data.ok !== false,
                 status: r.status,
-                diagnostics: [...inspected.diagnostics, ...(data.diagnostics ?? [])],
-                ...data,
+                diagnostics: dedupDiags(inspected.diagnostics, data.diagnostics),
             };
         }
         throw new Error(`tool desconocida: ${name}`);

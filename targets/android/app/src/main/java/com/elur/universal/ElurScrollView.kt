@@ -17,6 +17,41 @@ import kotlin.math.roundToInt
  */
 class ElurScrollView(context: Context) : ScrollView(context) {
 
+    /**
+     * Superficie interna de contenido (paridad con `n.inner = gtk_fixed_new()` en Linux y el
+     * `Canvas` interno de Windows): `android.widget.ScrollView` solo admite un hijo directo, pero
+     * el contrato IR de `<scroll-view>` permite N hijos directos (p.ej. `List` estática A2UI).
+     */
+    val contentView: FrameLayout =
+            FrameLayout(context).apply {
+                clipChildren = false
+                clipToPadding = false
+            }
+
+    var padBottomPx: Int = 0
+
+    init {
+        addView(
+                contentView,
+                LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT),
+        )
+    }
+
+    fun syncContentExtent() {
+        var maxBottom = 0
+        for (i in 0 until contentView.childCount) {
+            val ch = contentView.getChildAt(i)
+            if (ch.visibility == View.GONE || ch.tag === NATIVE_LIST_CHILD) continue
+            val lp = ch.layoutParams as? FrameLayout.LayoutParams
+            val bottom = (lp?.topMargin ?: 0) + (lp?.height?.coerceAtLeast(0) ?: ch.height)
+            if (bottom > maxBottom) maxBottom = bottom
+        }
+        val extent = maxBottom + padBottomPx
+        if (contentView.minimumHeight != extent) {
+            contentView.minimumHeight = extent
+        }
+    }
+
     var flingTargetY: Int = -1
         private set
 
@@ -158,18 +193,17 @@ class ElurScrollView(context: Context) : ScrollView(context) {
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val child = if (childCount > 0) getChildAt(0) else null
+        val child = if (contentView.childCount == 1) contentView.getChildAt(0) else null
         if (child?.tag === NATIVE_LIST_CHILD) {
-            child.measure(
-                widthMeasureSpec,
-                MeasureSpec.makeMeasureSpec(
-                    MeasureSpec.getSize(heightMeasureSpec),
-                    MeasureSpec.EXACTLY,
-                ),
-            )
+            val exactH =
+                    MeasureSpec.makeMeasureSpec(
+                            MeasureSpec.getSize(heightMeasureSpec),
+                            MeasureSpec.EXACTLY,
+                    )
+            contentView.measure(widthMeasureSpec, exactH)
             setMeasuredDimension(
-                MeasureSpec.getSize(widthMeasureSpec),
-                MeasureSpec.getSize(heightMeasureSpec),
+                    MeasureSpec.getSize(widthMeasureSpec),
+                    MeasureSpec.getSize(heightMeasureSpec),
             )
             return
         }
@@ -188,6 +222,36 @@ class ElurScrollView(context: Context) : ScrollView(context) {
  * Contrapartida horizontal de [ElurScrollView] cuando `horizontal=true`.
  */
 class ElurHorizontalScrollView(context: Context) : HorizontalScrollView(context) {
+
+    val contentView: FrameLayout =
+            FrameLayout(context).apply {
+                clipChildren = false
+                clipToPadding = false
+            }
+
+    var padRightPx: Int = 0
+
+    init {
+        addView(
+                contentView,
+                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT),
+        )
+    }
+
+    fun syncContentExtent() {
+        var maxRight = 0
+        for (i in 0 until contentView.childCount) {
+            val ch = contentView.getChildAt(i)
+            if (ch.visibility == View.GONE || ch.tag === ElurScrollView.NATIVE_LIST_CHILD) continue
+            val lp = ch.layoutParams as? FrameLayout.LayoutParams
+            val right = (lp?.leftMargin ?: 0) + (lp?.width?.coerceAtLeast(0) ?: ch.width)
+            if (right > maxRight) maxRight = right
+        }
+        val extent = maxRight + padRightPx
+        if (contentView.minimumWidth != extent) {
+            contentView.minimumWidth = extent
+        }
+    }
 
     var onOwnScroll: (() -> Unit)? = null
     var pagingEnabled: Boolean = false

@@ -2097,7 +2097,7 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
                                 : GTK_ACCESSIBLE_ROLE_SWITCH;
       g_object_set(n.w, "accessible-role", r, nullptr);
     }
-  } else if (key == "progress" && n.type == "slider") {
+  } else if ((key == "progress" || key == "value") && n.type == "slider") {
     double d = 0;
     JS_ToFloat64(ctx, &d, v);
     n.suppressSignal = true;
@@ -2836,7 +2836,7 @@ void Applicator::applyStyle(int id, const std::string &key, bool isNum,
       "borderBottomRightRadius", "borderBottomLeftRadius",
       "borderColor",           "borderStyle",           "fontSize",
       "fontWeight",            "fontFamily",            "fontStyle",
-      "letterSpacing",         "textDecoration",
+      "letterSpacing",         "textDecoration",        "accentColor",
   };
   bool isVisual = false;
   for (const char *k : VISUAL)
@@ -4101,6 +4101,27 @@ void Applicator::applyVisualCss(AppNode &n) {
   sel += "}";
   if (!any)
     sel.clear();
+  // ADR-0225: accentColor tiñe el control interactivo nativo — el
+  // acento vive en nodos internos del widget (highlight del scale,
+  // check del checkbutton), no en la caja del widget mismo.
+  if (std::string acc = find("accentColor"); !acc.empty()) {
+    const std::string cls = "." + nodeClass(n.id);
+    if (n.type == "slider") {
+      // El trough vacío se normaliza a gris claro — web/Android lo
+      // pintan así por defecto; el tema oscuro del escritorio lo
+      // volvía negro (ADR-0225).
+      sel += cls + " trough { background-color: #E0E0E0; }";
+      sel += cls + " trough highlight { background-color: " + acc +
+             "; border-color: " + acc + "; }";
+      sel += cls + " trough slider { background-color: " + acc + "; }";
+    } else if (n.type == "switch") {
+      if (n.switchVariant == "checkbox")
+        sel += cls + " check:checked { background-color: " + acc +
+               "; border-color: " + acc + "; color: #FFFFFF; }";
+      else
+        sel += cls + ":checked trough { background-color: " + acc + "; }";
+    }
+  }
   // ADR-0131: reglas `.clase:pseudo` tras la base — mayor
   // especificidad, el cambio de estado no cruza el puente JS.
   sel += stateRulesCss(n);

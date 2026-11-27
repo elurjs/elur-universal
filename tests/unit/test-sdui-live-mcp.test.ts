@@ -327,5 +327,132 @@ describe("SDUI/A2UI live gateway, MCP tools y --template sdui (ADR-0218)", () =>
         const servedJson = await served.json() as { mode: string; envelope: { sig?: { alg: string } } };
         expect(servedJson.mode).toBe("live");
         expect(servedJson.envelope.sig?.alg).toBe("ed25519");
-    }, 20000);
+
+        const pubWithManifest = await mcp.callTool<{
+            published: boolean;
+            diagnostics: Array<{ rule: string }>;
+        }>("sdui_publish", {
+            doc: "home",
+            manifest: { actions: { "habit.bump": {} } },
+            envelope: {
+                sdui: 1,
+                signals: { n: 0 },
+                doc: {
+                    root: {
+                        type: "column",
+                        style: { padding: 16 },
+                        children: [{
+                            type: "button",
+                            id: "bump",
+                            style: { minWidth: 44, minHeight: 44 },
+                            events: { press: { do: [{ emit: "habit.bump" }] } },
+                            children: [{ type: "text", text: "Sumar", style: { fontSize: 14 } }],
+                        }],
+                    },
+                },
+            },
+        });
+        expect(pubWithManifest.published).toBe(true);
+        expect(pubWithManifest.diagnostics.some((d) => d.rule === "sdui.manifest.absent")).toBe(false);
+
+        const catFull = await mcp.callTool<{
+            exprSignatures: Record<string, string>;
+            a2ui: {
+                componentSchemas: Record<string, unknown>;
+                actions: Record<string, unknown>;
+                messages: Record<string, unknown>;
+                icons: string[];
+            };
+        }>("sdui_catalog", {});
+        expect(catFull.exprSignatures.formatNumber).toContain("decimals");
+        expect(catFull.a2ui.componentSchemas.Button).toBeDefined();
+        expect(catFull.a2ui.actions.event).toBeDefined();
+        expect(catFull.a2ui.messages.createSurface).toBeDefined();
+        expect(catFull.a2ui.icons).toContain("star");
+
+        const catBtn = await mcp.callTool<{ component: string; schema: { required: string[] } }>(
+            "sdui_catalog",
+            { component: "Button", version: "0.9" },
+        );
+        expect(catBtn.component).toBe("Button");
+        expect(catBtn.schema.required).toContain("child");
+
+        const controlsInspect = await mcp.callTool<{
+            ok: boolean;
+            diagnostics: Array<{ rule: string }>;
+        }>("a2ui_inspect", {
+            messages: [
+                { version: "v0.9", createSurface: { surfaceId: "ctrl", catalogId: A2UI_BASIC_CATALOG } },
+                {
+                    version: "v0.9",
+                    updateComponents: {
+                        surfaceId: "ctrl",
+                        components: [
+                            { id: "root", component: "Column", gap: 8, children: ["tf", "sl", "cb", "dt"] },
+                            { id: "tf", component: "TextField", label: "Meta", value: { path: "/goal" } },
+                            { id: "sl", component: "Slider", label: "Nivel", value: { path: "/lvl" }, minValue: 0, maxValue: 10 },
+                            { id: "cb", component: "CheckBox", label: "Recordatorio", value: { path: "/rem" } },
+                            { id: "dt", component: "DateTimeInput", label: "Hora", value: { path: "/hr" }, type: "time" },
+                        ],
+                    },
+                },
+            ],
+        });
+        expect(controlsInspect.ok).toBe(true);
+        expect(controlsInspect.diagnostics).toEqual([]);
+
+        const badA2ui = await mcp.callTool<{
+            diagnostics: Array<{ rule: string }>;
+        }>("a2ui_inspect", {
+            messages: [
+                { version: "v0.9", createSurface: { surfaceId: "bad", catalogId: A2UI_BASIC_CATALOG } },
+                {
+                    version: "v0.9",
+                    updateComponents: {
+                        surfaceId: "bad",
+                        components: [
+                            { id: "root", component: "Button", child: "t", style: { padding: 99 }, action: { name: "wrong" } },
+                            { id: "t", component: "Text", text: { call: "formatNumber", args: { value: 12.345, maximumFractionDigits: 1 } } },
+                        ],
+                    },
+                },
+            ],
+        });
+        expect(badA2ui.diagnostics.some((d) => d.rule === "sdui.a2ui.prop")).toBe(true);
+        expect(badA2ui.diagnostics.some((d) => d.rule === "sdui.a2ui.action")).toBe(true);
+        expect(badA2ui.diagnostics.some((d) => d.rule === "sdui.a2ui.func")).toBe(true);
+
+        const badExpr = validateExpr({ formatNumber: { value: 3.14, maximumFractionDigits: 1 } });
+        expect(badExpr.some((d) => d.rule === "sdui.expr.option")).toBe(true);
+
+        const hugeRes = await fetch(`${gwUrl}/publish`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ pad: "x".repeat(1_200_000) }),
+        });
+        expect(hugeRes.status).toBe(413);
+        const hugeBody = await hugeRes.json() as { diagnostics: Array<{ rule: string }> };
+        expect(hugeBody.diagnostics[0].rule).toBe("sdui.gateway.body_too_large");
+
+        // Nueva sesión MCP independiente: sincroniza seqFloor del gateway
+        // para no emitir seq=2 repetido que rompa anti-rollback en clientes.
+        const mcpRestarted = startMcp([
+            "--key", `${keyPfx}.key`,
+            "--kid", "app",
+            "--gateway", gwUrl,
+        ]);
+        procs.push(mcpRestarted.proc);
+        const pubAfterRestart = await mcpRestarted.callTool<{
+            published: boolean;
+            seq: number;
+        }>("sdui_publish", {
+            doc: "home",
+            envelope: {
+                sdui: 1,
+                doc: { root: { type: "text", text: "Sesión MCP reiniciada", style: { fontSize: 16 } } },
+            },
+        });
+        expect(pubAfterRestart.published).toBe(true);
+        expect(pubAfterRestart.seq).toBeGreaterThan(pubSdui.seq);
+    }, 30000);
 });

@@ -90,7 +90,7 @@ class ElurCryptoModule : ElurModule {
                     // El log distingue "firma mala" de "backend ausente"
                     // solo para depuración — al llamador sigue siendo
                     // el mismo ok:false (contrato).
-                    android.util.Log.e(
+                    android.util.Log.d(
                             "ElurCrypto",
                             "provider ${p.name} (${alg[0]}): ${e.javaClass.name}: ${e.message}"
                     )

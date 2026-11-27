@@ -20,6 +20,7 @@ import {
     findLinuxHostBin,
     findWindowsHostBin,
     pmBin,
+    resolveJsRuntime,
     scaffoldAndroidTarget,
 } from "./lib-platforms.mjs";
 
@@ -119,6 +120,18 @@ for (const t of requested) {
                 appId,
                 scheme,
             });
+            // Siembra inicial de assets JS (elurSignals.js + elurApp.js) si las
+            // dependencias ya están instaladas — permite abrir Android Studio o
+            // correr ./gradlew assembleDebug directo tras `elur add android`
+            // sin FileNotFoundException: elurSignals.js.
+            if (!noInstall && existsSync(join(project, "src/entry.ts"))) {
+                const jsRt = resolveJsRuntime(root);
+                spawnSync(
+                    jsRt.cmd,
+                    [...jsRt.prefixArgs, join(__dirname, "elur.mjs"), "build", "--target", "android", "--dev-fast"],
+                    { cwd: project, stdio: "inherit" },
+                );
+            }
             console.log(`[add] android → targets/android creado (applicationId=${appId})`);
         } else {
             console.log("[add] android → targets/android ya existe (usa --force para regenerar)");
