@@ -33,7 +33,7 @@
     },
     "packages/android": {
       "name": "@elurjs/android",
-      "version": "0.2.0",
+      "version": "0.2.8",
       "dependencies": {
         "@babel/core": "^8.0.5",
         "@babel/parser": "8.0.5",
@@ -43,7 +43,7 @@
         "hermes-compiler": "260318099.0.2",
       },
       "peerDependencies": {
-        "@elurjs/universal": "0.2.0",
+        "@elurjs/universal": "0.2.8",
       },
     },
     "packages/i18n": {
@@ -56,22 +56,22 @@
     },
     "packages/linux": {
       "name": "@elurjs/linux",
-      "version": "0.2.0",
+      "version": "0.2.8",
       "dependencies": {
         "@babel/core": "^8.0.5",
         "@babel/parser": "8.0.5",
         "@babel/preset-env": "^8.0.5",
       },
       "optionalDependencies": {
-        "@elurjs/linux-x64": "0.2.0",
+        "@elurjs/linux-x64": "0.2.8",
       },
       "peerDependencies": {
-        "@elurjs/universal": "0.2.0",
+        "@elurjs/universal": "0.2.8",
       },
     },
     "packages/linux-x64": {
       "name": "@elurjs/linux-x64",
-      "version": "0.2.0",
+      "version": "0.2.8",
     },
     "packages/location": {
       "name": "@elurjs/location",
@@ -79,22 +79,22 @@
     },
     "packages/windows": {
       "name": "@elurjs/windows",
-      "version": "0.2.0",
+      "version": "0.2.8",
       "dependencies": {
         "@babel/core": "^8.0.5",
         "@babel/parser": "8.0.5",
         "@babel/preset-env": "^8.0.5",
       },
       "optionalDependencies": {
-        "@elurjs/windows-x64": "0.2.0",
+        "@elurjs/windows-x64": "0.2.8",
       },
       "peerDependencies": {
-        "@elurjs/universal": "0.2.0",
+        "@elurjs/universal": "0.2.8",
       },
     },
     "packages/windows-x64": {
       "name": "@elurjs/windows-x64",
-      "version": "0.2.0",
+      "version": "0.2.8",
     },
   },
   "packages": {
