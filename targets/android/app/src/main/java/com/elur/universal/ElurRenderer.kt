@@ -1139,8 +1139,21 @@ class ElurRenderer(
                             for (i in 0 until layout.lineCount) {
                                 desiredW = kotlin.math.max(desiredW, layout.getLineMax(i))
                             }
+                            // ceil, no round: round-to-nearest puede quedar
+                            // hasta 0.5px por debajo del advance real del
+                            // texto; la vista renderiza con ese ancho menos
+                            // el padding y la última glifo ya no cabe en la
+                            // línea 1 — salta a una línea 2 invisible (el
+                            // carácter final desaparece entero, con espacio
+                            // libre a la derecha, dependiendo de la parte
+                            // fraccionaria del ancho de cada string).
                             val measuredW =
-                                    resolveMeasureSize(Math.round(desiredW) + padW, w, wMode)
+                                    resolveMeasureSize(
+                                                    kotlin.math.ceil(desiredW.toDouble()).toInt() +
+                                                            padW,
+                                                    w,
+                                                    wMode
+                                            )
                                             .coerceAtLeast(view.minimumWidth)
                             // line-height unitless (ADR-0140): la caja CSS
                             // es exactamente lineCount × lh × fontSize — la

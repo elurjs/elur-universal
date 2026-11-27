@@ -10,6 +10,29 @@ released in lockstep with `@elurjs/universal` (ADR-0223).
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.2.8] — 2026-11-27
+
+### Fixed
+
+- **Android: el último carácter de textos wrap-content desaparecía en
+  contextos compuestos** (labels de `CheckBox`, `Row[Icon+Text]` en
+  botones A2UI). La medición off-UI redondeaba el ancho con
+  `Math.round`, que puede quedar hasta 0.5px por debajo del advance
+  real del texto: la vista renderizaba con ese ancho menos el padding
+  y el último glifo saltaba a una segunda línea invisible — se
+  perdía un carácter entero con espacio libre a la derecha, de forma
+  dependiente de la parte fraccionaria del ancho de cada string.
+  La medida usa ahora `ceil`, garantizando ancho suficiente.
+
+### Added
+
+- **El `AGENTS.md` generado documenta la región viva única del shell.**
+  El `src/app.ts` del scaffold mantiene una sola superficie activa
+  (cada `createSurface` o documento SDUI publicado reemplaza lo
+  visible); la doc generada lo explicita e indica cómo componer N
+  regiones simultáneas editando `src/app.ts`, que es frontera
+  editable del consumidor.
+
 ## [0.2.7] — 2026-11-27
 
 ### Added

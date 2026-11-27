@@ -478,6 +478,14 @@ el contrato de \`node_modules/\` (es código interno, no la spec):
   en v1.0 (en 0.9 son las directivas). \`updateDataModel\` exige
   \`value\` en v1.0 y \`null\` borra. Detalle completo:
   \`docs/skills/elur-sdui-mcp/SKILL.md\` → "A2UI: versiones".
+- **Una región viva a la vez en este shell**: el \`src/app.ts\` generado
+  mantiene una sola superficie activa — publicar un \`createSurface\` nuevo
+  (o un documento SDUI) reemplaza visualmente lo que había. Es el
+  comportamiento del shell de ejemplo, no un límite del motor: la
+  arquitectura soporta N regiones coexistiendo (ver
+  \`docs/SDUI-ARQUITECTURA.md\`). Para componer varias regiones simultáneas
+  edita \`src/app.ts\` (es tu código, frontera editable): mantén un mount
+  por región en contenedores propios en lugar del \`swapBody\` único.
 
 ## Responsive pre-cableado
 
