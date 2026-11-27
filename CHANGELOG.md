@@ -10,7 +10,7 @@ released in lockstep with `@elurjs/universal` (ADR-0223).
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
-## [Unreleased]
+## [0.2.4] — 2026-11-26
 
 ### Added
 
