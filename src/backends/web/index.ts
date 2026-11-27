@@ -1509,9 +1509,17 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                 }
                 // Scroll restoration: scroll-views llevan marcador para
                 // que web-history capture/restaure su posición por entry.
+                // Un scroll-view es contenedor columna en Yoga (los hijos
+                // se estiran al ancho y el texto envuelve); sin flexDirection
+                // explícita el lowering de when/switch — que restaura
+                // `display:flex` al mostrar la rama — lo dejaba en row
+                // implícito y los hijos se dimensionaban a max-content
+                // (overflow horizontal, texto sin wrap).
                 if (op.type === "scroll-view") {
                     el.setAttribute("data-elur-scroll", "");
                     el.style.overflow = "auto";
+                    el.style.display = "flex";
+                    el.style.flexDirection = "column";
                 }
                 // El shell llena a su padre (en Yoga ocupa el surface
                 // entero) — sin height la cadena #root→shell→screen

@@ -10,6 +10,36 @@ released in lockstep with `@elurjs/universal` (ADR-0223).
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [Unreleased]
+
+### Fixed
+
+- **Web: overflow horizontal de scroll-views dentro de ramas
+  `when`/`switch`.** El lowering restaura `display:flex` al mostrar la
+  rama y el `scroll-view` no llevaba `flex-direction` — caía al default
+  CSS `row`, los hijos se dimensionaban a max-content y el texto no
+  envolvía (paridad rota con Android/Linux). El create-node del
+  scroll-view ahora aplica `display:flex; flex-direction:column`, la
+  semántica Yoga correcta.
+- **A2UI: textos de componentes compuestos invisibles con tema oscuro.**
+  Los labels internos de `ChoicePicker` (chips y lista), `Tabs`, el
+  cierre `×` de `Modal` y los glifos de `Icon` no recibían
+  `theme.textColor` — caían al color por defecto del sistema (oscuro,
+  pensado para fondo claro) y quedaban ilegibles sobre temas oscuros
+  en Android/Linux.
+- **Linux GTK: texto del TextField multiline ilegible con tema oscuro.**
+  El `GtkTextView` interno no heredaba el `color` del nodo (el tema del
+  escritorio gana a la herencia CSS) y su fondo tapaba el del campo.
+  Con estilo explícito el host propaga ahora color/caret al textview y
+  vuelve su fondo transparente.
+- **Linux GTK: borde del CheckBox unchecked invisible.** Solo el estado
+  `:checked` recibía el `accentColor`; el borde del unchecked sale
+  ahora teñido también, en paridad con el buttonTint de Android.
+- **`sdui_inspect` no reportaba los strict flex smells.** Las reglas
+  `row+wrap con flexBasis sin flexShrink` y `texto largo en row sin
+  flexShrink` solo aparecían como `console.warn` en runtime — el
+  oráculo las emite ahora como `warn` (`sdui.oracle.flexstrict`).
+
 ## [0.2.8] — 2026-11-27
 
 ### Fixed

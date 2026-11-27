@@ -1490,7 +1490,13 @@ function nodeForRaw(
                     events: {
                         press: { do: [{ set: state, value: { lit: i } }] },
                     },
-                    children: [{ type: "text", text: title }],
+                    children: [{
+                        type: "text",
+                        text: title,
+                        ...(thm.textColor
+                            ? { style: { color: thm.textColor, _a2uiThemeText: true } }
+                            : {}),
+                    }],
                     style: { padding: 8, minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center" },
                 });
                 const cid = typeof t.child === "string" ? t.child : "";
@@ -1557,7 +1563,13 @@ function nodeForRaw(
                 events: {
                     press: { do: [{ set: state, value: { lit: 0 } }] },
                 },
-                children: [{ type: "text", text: "×" }],
+                children: [{
+                    type: "text",
+                    text: "×",
+                    ...(thm.textColor
+                        ? { style: { color: thm.textColor, _a2uiThemeText: true } }
+                        : {}),
+                }],
                 style: { padding: 8, minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center" },
             };
             node.type = "column";
@@ -1671,7 +1683,17 @@ function nodeForRaw(
                             }],
                         },
                     },
-                    children: [{ type: "text", text: label }],
+                    children: [{
+                        type: "text",
+                        text: label,
+                        // Sin color el texto cae al default del sistema
+                        // (oscuro, pensado para fondo claro) — ilegible
+                        // sobre un theme oscuro en Android/Linux, donde no
+                        // hay cascada que lo rescate.
+                        ...(thm.textColor
+                            ? { style: { color: thm.textColor, _a2uiThemeText: true } }
+                            : {}),
+                    }],
                     style: { padding: 8, minHeight: 44, minWidth: 44, justifyContent: "center" },
                 };
             });
@@ -1753,13 +1775,21 @@ function nodeForRaw(
                 id: idSuffix ? `${id}:${idSuffix}` : `${id}:icon`,
                 text: text as never,
                 props: { role: "img", label } as never,
-                style: { fontSize: 20, ...weight },
+                style: {
+                    fontSize: 20,
+                    ...(thm.textColor ? { color: thm.textColor, _a2uiThemeText: true } : {}),
+                    ...weight,
+                },
             });
             if (typeof rawName === "string") {
                 node.type = "text";
                 node.text = (ICON_GLYPHS[rawName] ?? "■") as never;
                 node.props = { role: "img", label: rawName } as never;
-                node.style = { fontSize: 20, ...weight };
+                node.style = {
+                    fontSize: 20,
+                    ...(thm.textColor ? { color: thm.textColor, _a2uiThemeText: true } : {}),
+                    ...weight,
+                };
                 if (!(rawName in ICON_GLYPHS)) {
                     ctx.diags.push(diagnostic("sdui.a2ui.icon",
                         "capability", "warn",
@@ -1776,7 +1806,11 @@ function nodeForRaw(
                 node.type = "text";
                 node.text = "◆";
                 node.props = { role: "img", label: "icon" } as never;
-                node.style = { fontSize: 20, ...weight };
+                node.style = {
+                    fontSize: 20,
+                    ...(thm.textColor ? { color: thm.textColor, _a2uiThemeText: true } : {}),
+                    ...weight,
+                };
                 break;
             }
             const ex = dynToExpr(rawName, ctx, `${id}.name`);

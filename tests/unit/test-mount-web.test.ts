@@ -109,3 +109,18 @@ describe("U16 — mountWebApp", () => {
     });
 
 });
+
+describe("scroll-view web — contenedor columna (paridad Yoga)", () => {
+    it("create-node aplica display:flex + flexDirection:column al scroll-view", async () => {
+        const container = document.createElement("div");
+        const h = await mountWebApp(
+            defineApp(ui`<scroll-view><text>contenido</text></scroll-view>`),
+            container);
+        const sv = container.querySelector("[data-elur-scroll]") as HTMLElement;
+        expect(sv).not.toBeNull();
+        expect(sv.style.display).toBe("flex");
+        expect(sv.style.flexDirection).toBe("column");
+        expect(sv.style.overflow).toBe("auto");
+        h.dispose();
+    });
+});

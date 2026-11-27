@@ -280,3 +280,35 @@ describe("sdui oracle — reglas", () => {
             .toBe(true);
     });
 });
+
+describe("sdui oracle — strict flex smells (paridad con warnLayoutSmells del reconciler)", () => {
+    it("hijo de row+wrap con flexBasis sin flexShrink → warn; con flexShrink no", () => {
+        const { diags } = irToOracleInput({
+            type: "row", id: "r",
+            style: { flexWrap: "wrap" },
+            children: [
+                { type: "column", id: "bad", style: { flexBasis: "30%" }, children: [] },
+                { type: "column", id: "ok", style: { flexBasis: "58%", flexShrink: 1 }, children: [] },
+            ],
+        } as never, {}, { w: 390, h: 844 });
+        const flex = diags.filter((d) => d.rule === "sdui.oracle.flexstrict");
+        expect(flex.length).toBe(1);
+        expect(flex[0].severity).toBe("warn");
+        expect(flex[0].nodeId).toBe("bad");
+        expect(flex[0].message).toContain("flexBasis");
+    });
+
+    it("texto largo dentro de row sin flexShrink → warn", () => {
+        const { diags } = irToOracleInput({
+            type: "row", id: "r",
+            children: [
+                { type: "text", id: "t", text: "x".repeat(40) },
+                { type: "text", id: "s", text: "corto" },
+            ],
+        } as never, {}, { w: 390, h: 844 });
+        const flex = diags.filter((d) => d.rule === "sdui.oracle.flexstrict");
+        expect(flex.length).toBe(1);
+        expect(flex[0].nodeId).toBe("t");
+        expect(flex[0].message).toContain("texto largo");
+    });
+});

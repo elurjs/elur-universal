@@ -23,7 +23,7 @@
 // warn y el rect sale marcado est:true.
 
 import type { Binding, IRNode, IRNodeType } from "../ir/schema";
-import { TEXT_BEARING, TEXT_INHERITED_KEYS } from "../style/textInherit";
+import { expandFlex, TEXT_BEARING, TEXT_INHERITED_KEYS } from "../style/textInherit";
 import { diagnostic, type Diagnostic } from "./diagnostics";
 
 export type OracleRect = { x: number; y: number; w: number; h: number };
@@ -250,6 +250,42 @@ export function irToOracleInput(
             display: typeof display === "string" ? display : undefined,
             scroll,
         });
+
+        // Strict flex smells — la misma regla que el reconciler emite por
+        // console.warn en runtime (reconciler.warnLayoutSmells): sin ella
+        // el autor la descubría solo en el stderr del host nativo.
+        {
+            const parentStyle = expandFlex({ ...style });
+            const isRow = parentStyle.flexDirection
+                ? parentStyle.flexDirection === "row"
+                : node.type === "row";
+            if (isRow) {
+                for (const c of node.children ?? []) {
+                    if (!c || typeof c !== "object") continue;
+                    const cs = c.style
+                        ? expandFlex({ ...(c.style as Record<string, unknown>) })
+                        : undefined;
+                    if (parentStyle.flexWrap === "wrap" && cs &&
+                        "flexBasis" in cs && !("flexShrink" in cs)) {
+                        diags.push(diagnostic(
+                            "sdui.oracle.flexstrict", "layout", "warn",
+                            `hijo de row+wrap con flexBasis=${cs.flexBasis} ` +
+                            "sin flexShrink — con L1 no encoge; en Android desborda " +
+                            "(declare flexShrink o use `flex`)",
+                            { nodeId: c.id ?? id }));
+                    }
+                    const ct = typeof c.text === "string" ? c.text : "";
+                    if (c.type === "text" && ct.length > 32 &&
+                        (!cs || !("flexShrink" in cs))) {
+                        diags.push(diagnostic(
+                            "sdui.oracle.flexstrict", "layout", "warn",
+                            `texto largo (${ct.length} chars) dentro de row ` +
+                            "sin flexShrink — con L1 desborda en vez de encoger",
+                            { nodeId: c.id ?? id }));
+                    }
+                }
+            }
+        }
 
         for (const c of node.children ?? []) walk(c, id, eff);
         if (node.list && typeof node.list.renderItem === "object") {

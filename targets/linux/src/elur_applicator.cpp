@@ -4116,11 +4116,36 @@ void Applicator::applyVisualCss(AppNode &n) {
              "; border-color: " + acc + "; }";
       sel += cls + " trough slider { background-color: " + acc + "; }";
     } else if (n.type == "switch") {
-      if (n.switchVariant == "checkbox")
+      if (n.switchVariant == "checkbox") {
         sel += cls + " check:checked { background-color: " + acc +
                "; border-color: " + acc + "; color: #FFFFFF; }";
-      else
+        // El unchecked también lleva el borde teñido — paridad con el
+        // buttonTint de Android, que colorea ambos estados. Sin esto el
+        // borde sale del tema del escritorio y puede quedar invisible
+        // sobre el fondo de la app.
+        sel += cls + " check { border-color: " + acc + "; }";
+      } else
         sel += cls + ":checked trough { background-color: " + acc + "; }";
+    }
+  }
+  // Text-input multiline (ADR-0216): el widget visible es el par
+  // GtkScrolledWindow+GtkTextView — la clase del nodo cuelga del
+  // scrolled y las reglas base no alcanzan al textview interior, cuyo
+  // color/fondo los fija el tema del escritorio con más especificidad
+  // que la herencia. Con estilo explícito en el nodo (el lowering A2UI
+  // siempre lo envía) se propagan color/caret al texto y el fondo del
+  // textview se vuelve transparente para que mande el del nodo.
+  if (n.multiline) {
+    const std::string cls = "." + nodeClass(n.id);
+    std::string fg = find("color");
+    std::string bg = find("backgroundColor");
+    if (!fg.empty() || !bg.empty()) {
+      sel += cls + " textview, " + cls + " textview text { ";
+      if (!fg.empty())
+        sel += "color: " + fg + "; caret-color: " + fg + "; ";
+      if (!bg.empty())
+        sel += "background-color: transparent; ";
+      sel += "}";
     }
   }
   // ADR-0131: reglas `.clase:pseudo` tras la base — mayor

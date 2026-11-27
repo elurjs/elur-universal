@@ -708,3 +708,53 @@ it("ADR-0225 — tokens de diseño: Button filled, TextField boxed, acento en Sl
     });
 });
 
+
+describe("A2UI theme — textos de componentes compuestos heredan textColor", () => {
+    it("ChoicePicker/Tabs tiñen los textos internos con theme.textColor (tema oscuro)", () => {
+        const r = createA2uiRenderer();
+        r.apply({
+            version: "v0.9",
+            createSurface: {
+                surfaceId: "t", catalogId: CAT,
+                theme: { primaryColor: "#22C55E", textColor: "#F8FAFC" },
+            } as never,
+        });
+        r.apply({
+            version: "v0.9",
+            updateComponents: {
+                surfaceId: "t",
+                components: [
+                    { id: "root", component: "Column", children: ["cp"] },
+                    {
+                        id: "cp", component: "ChoicePicker", label: "Eq",
+                        displayStyle: "chips",
+                        options: [
+                            { label: "Mancuernas", value: "db" },
+                            { label: "Barra", value: "bb" },
+                        ],
+                        value: { path: "/eq" }, variant: "multipleSelection",
+                    },
+                ],
+            },
+        });
+        const env = r.envelope("t")!;
+        const root = env.doc!.root as Record<string, unknown>;
+        const col = (root.children as Array<Record<string, unknown>>)[0];
+        // column contenedor → row de chips (o column) con botones de opción
+        const findOptTexts = (n: Record<string, unknown>): Array<Record<string, unknown>> => {
+            const out: Array<Record<string, unknown>> = [];
+            const walk = (x: Record<string, unknown>) => {
+                if (x.type === "text") out.push(x);
+                for (const ch of (x.children as Array<Record<string, unknown>>) ?? []) walk(ch);
+            };
+            walk(n);
+            return out;
+        };
+        const texts = findOptTexts(col).filter((t) =>
+            typeof t.text === "string" && ["Mancuernas", "Barra"].includes(t.text as string));
+        expect(texts.length).toBe(2);
+        for (const t of texts) {
+            expect((t.style as Record<string, unknown>).color).toBe("#F8FAFC");
+        }
+    });
+});
