@@ -102,16 +102,21 @@ export function platformResolvePlugin(platform) {
                 if (hit) return { path: hit };
                 if (!args.path.startsWith(".") && !isAbsolute(args.path) &&
                     typeof build.resolve === "function" && suffixes.length > 0) {
-                    const res = await build.resolve(args.path, {
-                        resolveDir: importerDir,
-                        importer: args.importer,
-                        kind: args.kind ?? "import-statement",
-                        pluginData: { elurSkipPlatform: true },
-                    });
-                    if (res?.path && !res.external) {
-                        const sib = findPlatformSibling(res.path, suffixes);
-                        if (sib) return { path: sib };
-                    }
+                    // bun expone build.resolve pero lanza
+                    // "not implemented yet" (oven-sh/bun#2771) — el
+                    // typeof guard no basta, hace falta try/catch.
+                    try {
+                        const res = await build.resolve(args.path, {
+                            resolveDir: importerDir,
+                            importer: args.importer,
+                            kind: args.kind ?? "import-statement",
+                            pluginData: { elurSkipPlatform: true },
+                        });
+                        if (res?.path && !res.external) {
+                            const sib = findPlatformSibling(res.path, suffixes);
+                            if (sib) return { path: sib };
+                        }
+                    } catch { /* build.resolve no implementado — fallback normal */ }
                 }
                 return undefined;
             });
