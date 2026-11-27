@@ -14,6 +14,7 @@ aparecen aquí.
 | QuickJS-NG (descargado en build, commit fijado) | MIT — F. Bellard, C. Gordon, B. Noordhuis, S. Ibarra Corretgé | `FetchContent` en `targets/*/CMakeLists.txt` |
 | idiomorph (empaquetado dentro de `@elurjs/kit`) | 0BSD | `node_modules/@elurjs/kit/dist/lib/` |
 | `@elurjs/core` / `@elurjs/kit` | MIT — Deiver Vasquez | dependencias npm |
+| `esbuild` / `tsx` | MIT — Evan Wallace / Hiroki Osame | dependencias npm (toolchain CLI Node.js) |
 | Fuentes DejaVu | Bitstream Vera + Arev (ver texto completo) | `examples/mareas/fonts/`; copiadas por el build a `assets/fonts/` (Android), `generated/fonts/` (Linux) y `dist*/fonts/` (web) — cada copia lleva `LICENSE-DejaVu.txt` |
 | Skia (solo si se activa `supportsSkia`) | BSD-3-Clause — Google Inc. | `targets/android/app/src/main/cpp/skia-libs/` (no versionado; se incorpora al habilitar el backend) |
 
