@@ -7,9 +7,12 @@ one codebase on Android, Linux, Windows and the Web: a universal UI runtime
 server-driven UI layer with a live gateway, an AI-native developer toolchain,
 and an open specification that third parties can implement.
 
-The architecture is specified in the Master Architecture Document (CC-BY-4.0,
-see [License](#license)) and evolved through the ADRs in
-[docs/adr/](docs/adr/README.md).
+The architecture is specified in the open specification set in
+[spec/](spec/) — [`ARCHITECTURE-SPEC.md`](spec/ARCHITECTURE-SPEC.md) (normative
+contracts), [`TCK-CONFORMANCE.md`](spec/TCK-CONFORMANCE.md) (conformance
+levels) and [`EVIDENCE-AND-POSITIONING.md`](spec/EVIDENCE-AND-POSITIONING.md)
+(measured evidence) — published under CC-BY-4.0 (see [License](#license)) and
+evolved through the ADRs in [docs/adr/](docs/adr/README.md).
 
 ## The platform at a glance
 
@@ -143,8 +146,8 @@ Code (framework, hosts, CLI, packages and TCK): **Apache-2.0** —
 see [LICENSE](LICENSE), [NOTICE](NOTICE) and
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (ADR-0173).
 
-The **specification** (Master Architecture Document) is published under
-**CC-BY-4.0**, with the owner's **OWFa 1.0** for host implementers —
+The **specification** — the document set in [spec/](spec/) — is published
+under **CC-BY-4.0**, with the owner's **OWFa 1.0** for host implementers —
 see [LICENSE-SPEC.md](LICENSE-SPEC.md) and
 [OWFA-1.0-Elur-Universal.md](OWFA-1.0-Elur-Universal.md).
 

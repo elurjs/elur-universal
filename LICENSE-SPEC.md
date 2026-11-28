@@ -4,6 +4,27 @@ This document defines the terms under which the **specification** of
 Elur Universal is published. It is separate from the license of the
 **code**, which is Apache-2.0 (`LICENSE`).
 
+## 0. What the specification is
+
+The specification of Elur Universal is the document set in [`spec/`](spec/):
+
+- [`spec/ARCHITECTURE-SPEC.md`](spec/ARCHITECTURE-SPEC.md) — normative
+  architecture and contracts (IR, Display List, modules, CESM, host ABI,
+  SDUI).
+- [`spec/TCK-CONFORMANCE.md`](spec/TCK-CONFORMANCE.md) — normative
+  conformance definition (levels T1–T6, certification process).
+- [`spec/EVIDENCE-AND-POSITIONING.md`](spec/EVIDENCE-AND-POSITIONING.md) —
+  informative companion: measured evidence, support matrix, comparison,
+  risks and the ADR registry.
+
+This document set is the successive version —published by the owner— of
+the specification identified in the signed OWFa 1.0 agreement as «Elur
+Universal — Documento Maestro de Arquitectura, version 5.9 (y versiones
+sucesivas publicadas por el titular)»: the single-document Spanish master
+(versions 5.9 through 6.1) was restructured by the owner into this
+three-document English set, which carries the same normative content
+forward. The OWFa coverage of section 2 therefore applies to this set.
+
 ## 1. Copyright over the specification
 
 The specification is published under **Creative Commons Attribution 4.0

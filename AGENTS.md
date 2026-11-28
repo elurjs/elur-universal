@@ -230,5 +230,5 @@ publicar una versión":
 
 ## Referencia
 
-- Documento maestro: `../../Elur-Universal-Documento-Arquitectura-v6.1.pdf`
+- Especificación (conjunto de tres documentos, inglés): `spec/ARCHITECTURE-SPEC.md` (contratos normativos), `spec/TCK-CONFORMANCE.md` (conformidad T1–T6), `spec/EVIDENCE-AND-POSITIONING.md` (evidencia medida y posicionamiento). Histórico v6.1 en español: `../../Elur-Universal-Documento-Arquitectura-v6.1.pdf`
 - PoC oráculo (no migrar código, sí tests): `../../PoC/`, `../../PoC_router/`
