@@ -28,9 +28,9 @@
 
 Current versions, taken from the source (`src/`). Every change requires an ADR + version bump.
 
+<!-- docgen:contracts -->
 | Contract | Constant | Version | Source | Introduced by |
 | --- | --- | --- | --- | --- |
-<!-- docgen:contracts -->
 | IR | `IR_VERSION` | 10 | `src/ir/schema.ts` | ADR-0127 (text style inheritance in the reconciler) |
 | Display List ABI | `DL_ABI_VERSION` | 11 | `src/transport/format.ts` | ADR-0165 (custom `transition` carries a `str32` JSON with the declarative descriptor) |
 | Native modules ABI | `NATIVE_ABI_VERSION` | 7 | `src/native/manifest.ts` | ADR-0113 (CESM `cas`/`wait`/`notify`/`buffer`/struct) |
