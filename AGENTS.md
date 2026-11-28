@@ -115,7 +115,7 @@ directo (fallback a source JS si no existen).
 `examples/mareas` es la app de referencia (SSR web + Android, mismas
 pantallas `ui`). Todo cambio de backend que afecte a lo que se pinta se
 comprueba en **ambos** targets con capturas — los tests unitarios no ven
-la paridad visual (ADR-0125, `docs/propuestas/dx-y-paridad.md`).
+la paridad visual (ADR-0125, propuesta interna «dx-y-paridad»).
 
 ```bash
 bun examples/mareas/serve.ts                       # SSR en http://localhost:3418

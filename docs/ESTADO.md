@@ -317,7 +317,7 @@ universal de Mareas sin parches de plataforma).
 Anterior: 2026-10-06 (app de referencia `examples/mareas`:
 SSR web + Android con un solo código; paridad visual Android ADR-0125;
 documento web con metadata, `<head>` y enlaces ADR-0126; lecciones de DX y
-plan por fases en `propuestas/dx-y-paridad.md` → `PENDIENTES.md §8`).
+plan por fases en propuesta interna «dx-y-paridad» → `PENDIENTES.md §8`).
 Anterior: 2026-10-04 (verificación en dispositivo físico
 Xiaomi charoite 25100RA69G API 36 — instrumentación 6/6: ATF,
 UIAutomator, update-semantics end-to-end, composition IME con
@@ -478,7 +478,7 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   comprometieron el dismiss por velocidad exclusivamente.
   Smoke del prelude en qjs 17/17 + unit 36/36 + paridad 59/59
   qjs+hermes.
-  Detalle en `docs/propuestas/ui-worklet-capacidades-exclusivas.md`.
+  Detalle en propuesta interna «ui-worklet-capacidades-exclusivas».
 - Nested-stack UX real (navdemo, 2026-09-28): push `/detail/42` sobre
   tabs-shell, hw-back pop, tab-switch Inbox↔Enviados.
 - Deeplink E2E (`elur://app/*` → `__elur_deeplink` → router.push):
@@ -524,7 +524,7 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
 
 ## Pendientes estructurales abiertos
 
-- **DX y paridad web/Android** (`propuestas/dx-y-paridad.md`,
+- **DX y paridad web/Android** (propuesta interna «dx-y-paridad»,
   `PENDIENTES.md §8`): el backend web no aplica el perfil L1 (ADR-0107);
   falta hoja base del documento web; pantallas/scroll con receta manual y
   transiciones web sin recorte; `ui``` sin `${() => expr}` ni
@@ -535,7 +535,7 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   densidad.
 
 - **Módulos nativos** (detalle en
-  `propuestas/modulos-nativos.md` §17/§19): el bloque ABI v5 quedó
+  propuesta interna «modulos-nativos» §17/§19): el bloque ABI v5 quedó
   implementado — `SharedRegionDecl`→type-strings (ADR-0092),
   `permission.request` estándar (ADR-0093), dispatch `worker` +
   `timeoutMs` + reply-única en el registry (ADR-0094) y el carril
@@ -545,7 +545,7 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   handles estilo RN — `resolveModule`, facades de paquete sin arg
   (ADR-0099) — más auto-declaración por import (`declareModule`,
   ADR-0100). Modelo de consumo completo en
-  `propuestas/modelo-de-consumo.md`; ya implementados también:
+  propuesta interna «modelo-de-consumo»; ya implementados también:
   resolución `X.<plataforma>.ts` en el bundler + `Platform` como
   --define + `mountApp` único con `mount.<p>.ts` e `index.web.ts` de
   auto-registro web por paquete (ADR-0101), merge gestionado de
@@ -553,7 +553,7 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   sourceSets de paquetes gestionados (ADR-0102/0103,
   `cli/gen-host-integration.mjs`) y `elur create`/`elur doctor`
   (ADR-0103) — detalle completo del toolchain en
-  `propuestas/toolchain-y-distribucion.md`. Además, toolchain de
+  propuesta interna «toolchain-y-distribucion». Además, toolchain de
   release implementado (ADR-0104): `elur.app.json` consumido por el
   build (applicationId/version/scheme/engine), `signingConfigs.release`
   por `keystore/release.properties` o env + `--aab`, `--splits` por ABI +
@@ -580,7 +580,7 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   2026-11 — 6 paquetes modulares `@elurjs/{universal,android,linux,linux-x64,windows,windows-x64}@0.2.1`
   en registry.npmjs.org con `elur add`, binarios prebuilt x64 y CLI
   Node.js 20+ sin exigir Bun — ADR-0223/0224; queda AAR/Maven —
-  `deuda/i18n-libreria-separada.md` §residual);
+  propuesta interna «i18n-libreria-separada» §residual);
   aceptación final de la matriz R7.8.
   (R7.3 cerrado 2026-09-30: el host loguea `dlAbi`/`moduleAbi`/
   engine/fp del manifiesto al init — `MainActivity.kt`).
@@ -626,7 +626,7 @@ release ADR-0104 (elur.app.json, signing/AAB/splits, keep-rules,
   permiso de ubicación real, persistencia tras reinicio, simulación
   tablet). Destapó 6 divergencias de render Android (ADR-0125) y 3 huecos
   del documento web (ADR-0126); el resto de parches de la app está
-  analizado en `propuestas/dx-y-paridad.md` con plan por fases
+  analizado en propuesta interna «dx-y-paridad» con plan por fases
   (`PENDIENTES.md §8`). El bug de salto/scroll horizontal en las
   transiciones del router web quedó resuelto por ADR-0128
   (`PENDIENTES.md §3.3`).

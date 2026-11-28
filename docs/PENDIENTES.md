@@ -52,7 +52,7 @@ también el documento afectado en el mismo commit.
   revisión (2026-10-15) quedaron implementados bajo ADR-0188: egreso por
   salto, `lastSeq` durable, grant `worklets` + AST aritmético, oráculo
   doble del form-check, lockdown de intrínsecos, cuota CPU en Linux.
-  Detalle: §13 + `propuestas/sdui-seguridad-hardening.md`.
+  Detalle: §13 + propuesta interna «sdui-seguridad-hardening».
 - [x] **Tensión SDUI ↔ rechazo estricto** (§7.5) — resuelta por la
   política implementada (ADR-0182): el cliente conserva rechazo
   estricto fail-closed; la compatibilidad se negocia en el gateway
@@ -75,7 +75,7 @@ también el documento afectado en el mismo commit.
 ## 1. Contradicciones documentales a corregir
 
 **Detectadas 2026-10-06** (construcción de `examples/mareas` —
-`propuestas/dx-y-paridad.md` §7):
+propuesta interna «dx-y-paridad» §7):
 
 - [x] Documento maestro v5.0 §13.1 y `IMPLEMENTACION-NATIVA-v5.md` D03:
   declaran SSG implementado — no existe para páginas `ui` (solo el
@@ -98,21 +98,21 @@ también el documento afectado en el mismo commit.
 
 **Resueltas 2026-10-01** — todos los documentos sincronizados:
 
-- [x] `docs/propuestas/modulos-nativos.md` §16.1 (~línea 839): dice que
+- [x] propuesta interna «modulos-nativos» §16.1 (~línea 839): dice que
   `mode:"ring"` está "declarado y diferido formalmente (ADR-0096)" —
   implementado por ADR-0105 (NATIVE_ABI 6). §16.2 dice que CESM "no es <!-- docgen:skip -->
   para payloads/binarios grandes" — el codec binario (ADR-0106) viaja
   por ring CESM.
-- [x] `docs/propuestas/modulos-nativos.md` §14.2 (~línea 778):
+- [x] propuesta interna «modulos-nativos» §14.2 (~línea 778):
   "`create`/`add`/debugger quedan diferidos formalmente (ADR-0097)" y
   "el codec binario opcional sigue diferido" — superado por ADR-0104
   (`create`/`add`) y ADR-0106 (debugger + codec).
-- [x] `docs/propuestas/toolchain-y-distribucion.md` §10 (~línea 261):
+- [x] propuesta interna «toolchain-y-distribucion» §10 (~línea 261):
   "`elur dev` (pendiente ADR-0097)" — implementado en ADR-0104.
-- [x] `docs/propuestas/toolchain-y-distribucion.md` T-8 (~línea 296):
+- [x] propuesta interna «toolchain-y-distribucion» T-8 (~línea 296):
   "logs estructurados diferidos" — implementados en ADR-0106
   (`elur dev --json` NDJSON).
-- [x] `docs/propuestas/toolchain-y-distribucion.md` §11 (~líneas
+- [x] propuesta interna «toolchain-y-distribucion» §11 (~líneas
   276–277): tabla stale — Display List ABI 8 → 9; Módulos nativos 5 → 6.
 - [x] `docs/adr/0102` (~línea 34): cabecera "implementado" pero el
   cuerpo dice "Pendiente de implementación en `cli/elur.mjs`" —
@@ -141,7 +141,7 @@ también el documento afectado en el mismo commit.
   sistema de worklets), "hermesc HBC 96" → 99, "ADR-0002 … ADR-0013" →
   0013–0110, y no documenta `dev`/`doctor`/`create`/`plugin`/`engines`/
   `debug`/`mountApp`/paquetes.
-- [x] `docs/deuda/i18n-libreria-separada.md`: dice "la app lo registra
+- [x] propuesta interna «i18n-libreria-separada»: dice "la app lo registra
   explícitamente en su composition root" — superado por
   `ElurModuleRegistrar.kt` generado (ADR-0103).
 - [x] `planes/PLAN-DE-TRABAJO.md`: ~línea 361 "captura validada en build
@@ -323,7 +323,7 @@ reporte nuevo:
   completo (hit testing, foco, IME, a11y, texto shaping, GPU) — gate de
   ~10 condiciones (§19.3 v6.1) sin el cual `custom` no puede ser
   default. **Análisis completo de integración**:
-  `docs/propuestas/skia-renderer-arbol.md` (arquitectura
+  propuesta interna «skia-renderer-arbol» (arquitectura
   `native/skia-tree` C++ compartido sobre el mismo DL ABI, subsistemas
   uno a uno, mapeo contra el gate, fases 0–4 con criterios medibles).
   **Fases 0-1 implementadas en Linux (ADR-0193)**: `SkiaTree` +
@@ -431,7 +431,7 @@ reporte nuevo:
 ## 8. DX y paridad web/Android — lecciones de Mareas (2026-10-06)
 
 Análisis completo, alternativas y encaje con la arquitectura en
-`propuestas/dx-y-paridad.md`. Cada ítem aceptado se abre con su ADR
+propuesta interna «dx-y-paridad». Cada ítem aceptado se abre con su ADR
 antes de implementar. Criterio de cierre de cada fase: reescribir
 `examples/mareas` sin el parche correspondiente y pasar el runner
 geométrico web↔Android.
@@ -687,7 +687,7 @@ sigue abierto:
   host nativo falsificó la pregunta central («¿el `ElurBridge` + ops
   18–23 son Android disfrazado?») — `targets/linux/` existe, el harness
   T6 corre 36/36 sobre X real y el CI ubuntu builda + smoke bajo `xvfb`.
-  Spec completa: `docs/propuestas/targets-nativos-nuevos.md`
+  Spec completa: propuesta interna «targets-nativos-nuevos»
   (inventario del host pieza por pieza + gaps + riesgos).
 
   **Plan acordado (2026-10-07, se ejecuta antes que iOS):**
@@ -786,7 +786,7 @@ sigue abierto:
     geometría — el ledger de perf exige device real.
 
   **Faltantes detectados al especificar el programa (2026-10-08,
-  detalle en `docs/propuestas/targets-nativos-nuevos.md` §3.2):**
+  detalle en propuesta interna «targets-nativos-nuevos» §3.2):**
   `UITextInput` es más pesado que `InputConnection` — usar
   `UITextField`/`UITextView` reales que lo traen gratis (escribirlo a
   mano sobre un `UIView` es el pozo a evitar); safe-area → padding del
@@ -1311,7 +1311,7 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
   (los `.js` modernos sí llevan IIFE desde gen-bundle) — el bug solo
   existía en el path ES5→HBC.
 - [ ] **Vocabulario normativo RFC 2119/8174 en la spec** — propuesta en
-  `docs/propuestas/palabras-clave-normativas.md`: cada exigencia del
+  propuesta interna «palabras-clave-normativas»: cada exigencia del
   documento lleva MUST/SHOULD/MAY + ID (`I.4-R4`) para que spec y TCK
   se citen mutuamente (MUST = test que falla, SHOULD = advertencia
   registrada, MAY = no se prueba). Barrido acotado: Apéndice I
@@ -1320,7 +1320,7 @@ regresión.»* Adoptado como estándar propio (ADR-0172).
 ## 13. Endurecimiento SDUI post-ADR-0185 (revisión 2026-10-15)
 
 Análisis completo, propuestas y criterios de verificación en
-`propuestas/sdui-seguridad-hardening.md`. **Los seis frentes quedaron
+propuesta interna «sdui-seguridad-hardening». **Los seis frentes quedaron
 implementados bajo ADR-0188** (2026-10-15) — incluidos dos bugs que solo
 la medición cazó:
 
