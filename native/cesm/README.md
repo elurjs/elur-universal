@@ -1,93 +1,96 @@
 # CESM — CrossEngineSharedMemory
 
-Servicio nativo **platform-agnostic y engine-agnostic** para compartir
-regiones de memoria entre motores/contextos JS sin serializar por dato.
-Implementa el subconjunto mínimo de §6.4 del documento maestro que los
-worklets necesitan — decisión y límites en ADR-0055.
+**Platform-agnostic and engine-agnostic** native service for sharing
+memory regions between JS engines/contexts without per-datum
+serialization. Implements the minimal subset of the CESM operational
+specification (Appendix G of `spec/ARCHITECTURE-SPEC.md`) that worklets
+need — decision and limits in ADR-0055.
 
-## Ubicación y límites
+## Location and boundaries
 
 ```
 native/cesm/
   core/        # Region, Core (registry + handles + capability gate),
                # Slots (latest-value seqlock), EngineAdapter, Types
   adapters/
-    quickjs/   # C API quickjs-ng — cualquier plataforma
-    hermes/    # JSI — Android e iOS por igual
-  tests/       # harness standalone host (x86), ver tests/README.md
+    quickjs/   # C API quickjs-ng — any platform
+    hermes/    # JSI — Android and iOS alike
+  tests/       # standalone host harness (x86), see tests/README.md
 ```
 
-El core **no incluye** headers de motor ni de plataforma. Los adapters
-conocen su motor pero no la plataforma. El glue de plataforma (JNI,
-habilitación por host) vive en `targets/<p>/` — Android es hoy el único
-host con lado C++ propio; web no consume CESM (un solo motor).
+The core **includes** no engine or platform headers. The adapters know
+their engine but not the platform. The platform glue (JNI, host
+enablement) lives in `targets/<p>/` — Android is today the only host
+with its own C++ side; web does not consume CESM (single engine).
 
-## Qué implementa
+## What it implements
 
-- Regiones `plain` latest-value: `{ seq u64, slots f64[N] }` con
-  seqlock — lectura libre de locks con retry, escritura serializada
-  por mutex de región, lotes atómicos (`readAll`/`writeAll` ven el lote
-  completo o el anterior, nunca mezcla).
-- Regiones `ring` (ADR-0105): byte ring **SPSC** — `ringWrite` parcial
-  fail-on-full (0 = sin espacio, nunca drop silencioso), `ringRead`
-  FIFO con wraparound, `ringAvailable`/`ringFree`/`ringCapacity`.
-  Facade JS: `attachSharedRing(name)`. Aloja streams y el codec
-  binario `elur.binary-codec` (ADR-0106); el ctl `cesm.create` las crea
-  bajo demanda sin declararlas en el manifest.
-- Handles `u64` opacos; proyecciones JS retienen `shared_ptr` — la
-  región sobrevive a `releaseRegion` mientras haya proyección viva.
-- Capability gate inyectado por el host (`setCapabilityGate`); sin
-  gate → todo denegado (opt-in, default cerrado).
-- Proyección JS idéntica en ambos motores:
-  `ElurSharedMemory.attach(name)` → `{get,set,readAll,writeAll,version,dispose}` + proyección ampliada ADR-0113 (`cas`/`waitVersion`/`notify`/`buffer`/`writeBytes`/`readBytes`/`writeString`/`readString`/`writeStruct`/`readStruct`; `ringWait` en ring).
-- Facade JS DOM-free en `src/native/sharedMemory.ts`:
-  `attachSharedRegion` devuelve `null` si el host no ofrece CESM →
-  el llamador usa el fallback serializado (regla §6.4.10).
-- Contrato de módulo: `NativeModuleDef.sharedMemory` +
-  `SHARED_MEMORY_CAPABILITY` (`NATIVE_ABI_VERSION` 7 — ring desde v6, proyección ampliada desde v7,
-  plain desde v2).
+- `plain` latest-value regions: `{ seq u64, slots f64[N] }` with
+  seqlock — lock-free reading with retry, writing serialized per
+  region mutex, atomic batches (`readAll`/`writeAll` see the complete
+  batch or the previous one, never a mix).
+- `ring` regions (ADR-0105): **SPSC** byte ring — partial fail-on-full
+  `ringWrite` (0 = no space, never a silent drop), FIFO `ringRead`
+  with wraparound, `ringAvailable`/`ringFree`/`ringCapacity`.
+  JS facade: `attachSharedRing(name)`. Hosts streams and the
+  `elur.binary-codec` binary codec (ADR-0106); the `cesm.create` ctl
+  creates them on demand without declaring them in the manifest.
+- Opaque `u64` handles; JS projections retain a `shared_ptr` — the
+  region survives `releaseRegion` while a projection is alive.
+- Host-injected capability gate (`setCapabilityGate`); without a
+  gate → everything denied (opt-in, closed default).
+- Identical JS projection on both engines:
+  `ElurSharedMemory.attach(name)` → `{get,set,readAll,writeAll,version,dispose}` + extended projection ADR-0113 (`cas`/`waitVersion`/`notify`/`buffer`/`writeBytes`/`readBytes`/`writeString`/`readString`/`writeStruct`/`readStruct`; `ringWait` on ring).
+- DOM-free JS facade in `src/native/sharedMemory.ts`:
+  `attachSharedRegion` returns `null` if the host does not offer CESM →
+  the caller uses the serialized fallback (mandatory fallback rule —
+  Appendix G.5/G.6 of the spec).
+- Module contract: `NativeModuleDef.sharedMemory` +
+  `SHARED_MEMORY_CAPABILITY` (`NATIVE_ABI_VERSION` 7 — ring since v6, extended projection since v7,
+  plain since v2).
 
-## Canal de eventos continuos (aplicado en Android)
+## Continuous events channel (applied on Android)
 
-El host escribe slots (`cesmWrite`) y envía el envelope con marcador
-`{"$cesm":region,"keys":[...]}`; `resolveSharedMarker` reconstruye el
-mismo objeto de datos que el fallback JSON. Aplicado a scroll por nodo
-(`{y,vh[,ty]}`) y `select` (`{start,end}`). Sin CESM → JSON idéntico
-de siempre (fallback §6.4.10). Detalle en ADR-0055.
+The host writes slots (`cesmWrite`) and sends the envelope with the
+`{"$cesm":region,"keys":[...]}` marker; `resolveSharedMarker` rebuilds
+the same data object as the JSON fallback. Applied to per-node scroll
+(`{y,vh[,ty]}`) and `select` (`{start,end}`). Without CESM → the same
+JSON as always (fallback rule). Detail in ADR-0055.
 
-## Proyección ampliada (ADR-0113, NATIVE_ABI 7)
+## Extended projection (ADR-0113, NATIVE_ABI 7)
 
-Sobre regiones `plain`, además de `get/set/readAll/writeAll/version`:
+Over `plain` regions, in addition to `get/set/readAll/writeAll/version`:
 
-- `cas(i, expected, v)` → bool — CAS por bits del f64; la versión solo
-  avanza si el intercambio sucede.
-- `waitVersion(v, timeoutMs)` → versión — duerme el hilo llamante hasta
-  que la versión cambie o venza el timeout (workers, no hilo principal).
-- `notify()` → despierta waiters sin escribir.
-- `buffer()` → `ArrayBuffer` zero-copy sobre la región — **sin seqlock**
-  (el acceso byte a byte no es atómico; `version()` es la guarda).
-- `writeBytes`/`readBytes(offset, …)` — rangos crudos seqlock-checked.
+- `cas(i, expected, v)` → bool — CAS by f64 bits; the version only
+  advances if the exchange happens.
+- `waitVersion(v, timeoutMs)` → version — sleeps the calling thread
+  until the version changes or the timeout expires (workers, not the
+  main thread).
+- `notify()` → wakes waiters without writing.
+- `buffer()` → zero-copy `ArrayBuffer` over the region — **no seqlock**
+  (byte-by-byte access is not atomic; `version()` is the guard).
+- `writeBytes`/`readBytes(offset, …)` — raw seqlock-checked ranges.
 - `writeString`/`readString(offset, …)` — `[u32 len LE][utf8]`.
-- `writeStruct`/`readStruct(offset, layout, …)` — layout declarativo
-  `["f64","i32","u8","str"]`, little-endian secuencial.
+- `writeStruct`/`readStruct(offset, layout, …)` — declarative layout
+  `["f64","i32","u8","str"]`, sequential little-endian.
 
-Sobre `ring`: `ringWait(timeoutMs)` → bytes legibles al despertar
-(0 = timeout) — el consumidor evita polling; el productor notifica en
-cada `ringWrite`.
+Over `ring`: `ringWait(timeoutMs)` → readable bytes when waking
+(0 = timeout) — the consumer avoids polling; the producer notifies on
+every `ringWrite`.
 
-El runner de worklets consumidor ya existe — UIThreadRunner lee regiones
-workletSafe desde el hilo UI (ADR-0087 §cesm, `worklet(…, {cesm})`);
-el **perfil de streaming** del ring (tamaños, backpressure por frame)
-se valida con el primer módulo consumidor.
+The consuming worklet runner already exists — UIThreadRunner reads
+workletSafe regions from the UI thread (ADR-0087 §cesm, `worklet(…, {cesm})`);
+the ring's **streaming profile** (sizes, per-frame backpressure)
+is validated with the first consuming module.
 
-## Uso desde un host nativo
+## Usage from a native host
 
 ```cpp
 elur::cesm::Core core;
-core.setCapabilityGate(myGate, ctx);          // host decide por requester
+core.setCapabilityGate(myGate, ctx);          // host decides per requester
 core.createRegion("anim.progress", 64, {.workletSafe = true}, "mod", &err);
-// motor A (productor):  installElurSharedMemory(ctxA, core, "mod", &envA);
-// motor B (worklet):    installElurSharedMemory(ctxB, core, "wk", &envB);
+// engine A (producer):  installElurSharedMemory(ctxA, core, "mod", &envA);
+// engine B (worklet):   installElurSharedMemory(ctxB, core, "wk", &envB);
 ```
 
 Android: `ElurBridge{,Hermes}.cesmSetEnabled(true)` +

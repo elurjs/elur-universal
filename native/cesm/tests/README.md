@@ -1,89 +1,89 @@
-# CESM tests — evidencia
+# CESM tests — evidence
 
-Harness standalone que compila el core + adapter QuickJS contra el
-runtime real (`libqjs.a` del clone `quickjs-ng` de la raíz) y ejecuta
-en x86 sin Android. El adapter Hermes se compile-checks contra los
-headers JSI vendorizados; su runtime se verifica en dispositivo.
+Standalone harness that compiles the core + QuickJS adapter against the
+real runtime (`libqjs.a` from the root `quickjs-ng` clone) and runs
+on x86 without Android. The Hermes adapter is compile-checked against
+the vendored JSI headers; its runtime is verified on device.
 
-## Cómo correr
+## How to run
 
 ```bash
 cd framework/native/cesm/tests
 cmake -B build -S . && cmake --build build && ./build/cesm_tests
 ```
 
-`QJS_ROOT` (cache var) apunta a `../../../../quickjs-ng` por defecto.
+`QJS_ROOT` (cache var) points to `../../../../quickjs-ng` by default.
 
-## Resultado — 2026-10-02, x86_64, GCC 13.3.0, quickjs-ng v0.16.2
+## Result — 2026-10-02, x86_64, GCC 13.3.0, quickjs-ng v0.16.2
 
 ```
-== 35 tests, 0 fallos ==
+== 35 tests, 0 failures ==
 ```
 
-| Test | Qué prueba |
+| Test | What it proves |
 | --- | --- |
-| core_create_attach_release | create/attach/release, handle inválido tras release, proyección viva sigue válida |
-| core_capability_gate | sin gate → Denied; gate por requester |
-| core_duplicate_and_invalid | duplicado, byteLength 0, mode inválido, handle desconocido |
-| core_projection_outlives_release | shared_ptr de proyección retiene la región tras release del registry |
-| core_engine_registry | registerEngine + introspección |
-| core_clear_session_boundary | clear() retira el registry; proyección viva conserva datos; nombre reutilizable |
-| slots_roundtrip | write/read f64, version seq |
-| slots_bounds_and_access | fuera de rango, región read-only |
-| slots_batch_consistency | writeAll/readAll atómicos |
-| slots_seqlock_stress | 200k lotes (i,i+1,i+2) con lector concurrente — **0 lecturas rasgadas** |
-| slots_latest_wins | último lote completo visible |
-| ring_create_and_capacity | creación `mode:"ring"`, capacidad, `ringAvailable`/`ringFree` |
-| ring_write_read_fifo | write+read FIFO básico |
-| ring_fail_on_full_never_drops | write parcial fail-on-full — 0 = sin espacio, nunca drop silencioso |
-| ring_wraparound | wraparound del buffer circular |
-| ring_access_gating | gating de `ringWrite`/`ringRead` por el decl `access` |
-| ring_reset_discards_pending | reset vacía el ring |
-| ring_plain_region_has_no_ring_semantics | región `plain` no expone ops de ring |
-| qjs_attach_and_slots_from_js | API JS completa sobre runtime real; dispose → excepción |
-| qjs_two_runtimes_share_region | dos JSRuntime (dos heaps) comparten región — modelo del canal Hermes↔worklet |
-| qjs_capability_denied_throws | attach denegado lanza `shared_memory_access_denied` en JS |
-| qjs_projection_keeps_region_alive | release del registry + proyección viva + GC |
-| qjs_ring_from_js | `attachSharedRing` desde JS real: write/read/available/free/capacity |
-| qjs_ring_wraparound_js | wraparound del ring observado desde JS + `ringWait` timeout |
-| cas_exchange_and_fail | CAS: intercambio, mismatch, bounds, read-only (ADR-0113) |
-| cas_version_only_on_exchange | la versión seq solo avanza en intercambio real |
-| wait_version_wakes_on_write | `waitVersion` despierto por `slots::write` |
-| wait_version_timeout | `waitVersion` devuelve la misma versión al vencer |
-| explicit_notify_wakes_waiters | `notify` despierta sin escritura (misma versión) |
-| ring_wait_data | `ringWait` despierto por `ring::write`, 0 en vacío |
-| bytes_roundtrip | writeBytes/readBytes crudos + bounds + acceso |
-| string_roundtrip | `[u32][utf8]` roundtrip, prefijo corrupto, no-cabe |
-| struct_roundtrip | `[f64,i32,u8,str]` roundtrip + layout incompatible |
-| bytes_seqlock_consistency | 100k structs bajo estrés — 0 lecturas rasgadas |
-| qjs_sync_projection_from_js | proyección JS completa ADR-0113: cas/wait/buffer/bytes/string/struct |
+| core_create_attach_release | create/attach/release, invalid handle after release, live projection stays valid |
+| core_capability_gate | no gate → Denied; per-requester gate |
+| core_duplicate_and_invalid | duplicate, byteLength 0, invalid mode, unknown handle |
+| core_projection_outlives_release | projection shared_ptr retains the region after registry release |
+| core_engine_registry | registerEngine + introspection |
+| core_clear_session_boundary | clear() removes the registry; live projection keeps data; name reusable |
+| slots_roundtrip | f64 write/read, seq version |
+| slots_bounds_and_access | out of range, read-only region |
+| slots_batch_consistency | atomic writeAll/readAll |
+| slots_seqlock_stress | 200k batches (i,i+1,i+2) with concurrent reader — **0 torn reads** |
+| slots_latest_wins | last complete batch visible |
+| ring_create_and_capacity | `mode:"ring"` creation, capacity, `ringAvailable`/`ringFree` |
+| ring_write_read_fifo | basic FIFO write+read |
+| ring_fail_on_full_never_drops | partial fail-on-full write — 0 = no space, never a silent drop |
+| ring_wraparound | circular buffer wraparound |
+| ring_access_gating | `ringWrite`/`ringRead` gating by the `access` decl |
+| ring_reset_discards_pending | reset empties the ring |
+| ring_plain_region_has_no_ring_semantics | `plain` region exposes no ring ops |
+| qjs_attach_and_slots_from_js | complete JS API over real runtime; dispose → exception |
+| qjs_two_runtimes_share_region | two JSRuntimes (two heaps) share a region — the Hermes↔worklet channel model |
+| qjs_capability_denied_throws | denied attach throws `shared_memory_access_denied` in JS |
+| qjs_projection_keeps_region_alive | registry release + live projection + GC |
+| qjs_ring_from_js | `attachSharedRing` from real JS: write/read/available/free/capacity |
+| qjs_ring_wraparound_js | ring wraparound observed from JS + `ringWait` timeout |
+| cas_exchange_and_fail | CAS: exchange, mismatch, bounds, read-only (ADR-0113) |
+| cas_version_only_on_exchange | the seq version only advances on real exchange |
+| wait_version_wakes_on_write | `waitVersion` woken by `slots::write` |
+| wait_version_timeout | `waitVersion` returns the same version on expiry |
+| explicit_notify_wakes_waiters | `notify` wakes without writing (same version) |
+| ring_wait_data | `ringWait` woken by `ring::write`, 0 when empty |
+| bytes_roundtrip | raw writeBytes/readBytes + bounds + access |
+| string_roundtrip | `[u32][utf8]` roundtrip, corrupt prefix, doesn't-fit |
+| struct_roundtrip | `[f64,i32,u8,str]` roundtrip + incompatible layout |
+| bytes_seqlock_consistency | 100k structs under stress — 0 torn reads |
+| qjs_sync_projection_from_js | complete ADR-0113 JS projection: cas/wait/buffer/bytes/string/struct |
 
-Adapter Hermes: `cesm_hermes_compile_check` compila `RegionObject`/
-`SharedMemoryObject`/`installElurSharedMemory` contra `jsi/jsi.h`
-vendorizado (no hay libhermes enlazable en x86).
+Hermes adapter: `cesm_hermes_compile_check` compiles `RegionObject`/
+`SharedMemoryObject`/`installElurSharedMemory` against the vendored
+`jsi/jsi.h` (there is no linkable libhermes on x86).
 
-## Otros niveles ejecutados (2026-10-01)
+## Other executed levels (2026-10-01)
 
-- `bun run typecheck` — limpio.
+- `bun run typecheck` — clean.
 - `bun run test` (vitest) — `test-shared-memory.test.ts` +
-  `test-native-module.test.ts` verdes.
-- `bun run test:parity` — 66/66 runs (33 × qjs + hermes), incluido
-  `shared-memory.js` (fallback null + validación de manifiesto ABI 7
-  con `attachSharedRing` expuesto).
+  `test-native-module.test.ts` green.
+- `bun run test:parity` — 66/66 runs (33 × qjs + hermes), including
+  `shared-memory.js` (null fallback + ABI 7 manifest validation
+  with `attachSharedRing` exposed).
 - `cd targets/android && ./gradlew assembleDebug` — BUILD SUCCESSFUL,
-  ambas ABIs (arm64-v8a, x86_64) con ambos bridges enlazando el core.
+  both ABIs (arm64-v8a, x86_64) with both bridges linking the core.
 
-## Limitaciones conocidas
+## Known limitations
 
-- Runtime Hermes real no probado en host (sin libhermes x86); la
-  proyección JSI es simétrica a la de QuickJS y compile-checks, pero la
-  verificación final es en dispositivo.
-- El ring CESM no tiene aún verificación on-device: el JNI
-  `cesmRingWrite`/`cesmRingRead` compila y enlaza en ambos bridges, y la
-  semántica queda cubierta por los tests host — la corrida en
-  dispositivo queda registrada en `docs/PENDIENTES.md` §2. El primer
-  consumidor de producción del ring será el codec binario
-  (`elur.binary-codec`, ADR-0106) cuando un módulo lo adopte; el modo
-  `plain` sí tiene consumidor real vía UIThreadRunner (ADR-0087 §cesm).
-- Race entre `JS_NewClassID` y registro por runtime resuelto con `Env`
-  por runtime (ver QuickJsAdapter.h) — encontrado por crash en tests.
+- Real Hermes runtime not tested on host (no x86 libhermes); the
+  JSI projection is symmetric to the QuickJS one and compile-checks,
+  but final verification is on device.
+- The CESM ring has no on-device verification yet: the JNI
+  `cesmRingWrite`/`cesmRingRead` compiles and links in both bridges,
+  and the semantics are covered by the host tests — the device run
+  is tracked in `docs/PENDIENTES.md` §2. The ring's first production
+  consumer will be the binary codec (`elur.binary-codec`, ADR-0106)
+  when a module adopts it; the `plain` mode does have a real consumer
+  via UIThreadRunner (ADR-0087 §cesm).
+- Race between `JS_NewClassID` and per-runtime registration resolved
+  with per-runtime `Env` (see QuickJsAdapter.h) — found by a test crash.
