@@ -321,7 +321,7 @@ reporte nuevo:
   degradación a views con warn). Verificado on-device: output
   píxel-equivalente al backend views. **Abierto**: renderer del árbol
   completo (hit testing, foco, IME, a11y, texto shaping, GPU) — gate de
-  ~10 condiciones (§19.3 v6.0) sin el cual `custom` no puede ser
+  ~10 condiciones (§19.3 v6.1) sin el cual `custom` no puede ser
   default. **Análisis completo de integración**:
   `docs/propuestas/skia-renderer-arbol.md` (arquitectura
   `native/skia-tree` C++ compartido sobre el mismo DL ABI, subsistemas

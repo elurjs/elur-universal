@@ -1,9 +1,27 @@
-# Elur Universal — framework
+# Elur Universal
 
-A single framework: **one IR, one reconciler, pure backends**. The
-architecture is specified in the Master Architecture Document (CC-BY-4.0,
+**A platform for universal apps — not just a framework.** Elur Universal is
+the full stack needed to build, ship and operate applications that run from
+one codebase on Android, Linux, Windows and the Web: a universal UI runtime
+(**one IR, one reconciler, pure backends**), native hosts per platform, a
+server-driven UI layer with a live gateway, an AI-native developer toolchain,
+and an open specification that third parties can implement.
+
+The architecture is specified in the Master Architecture Document (CC-BY-4.0,
 see [License](#license)) and evolved through the ADRs in
 [docs/adr/](docs/adr/README.md).
+
+## The platform at a glance
+
+| Piece | What it is |
+| --- | --- |
+| **Universal UI runtime** | Engine-agnostic core: IR, signals, reconciler and router with zero DOM/platform imports — the same code runs on V8, QuickJS-ng and Hermes, verified by parity lanes. |
+| **Native hosts** | Kotlin/JNI shell for Android, GTK4 host for Linux, WinUI 3 host for Windows — with vendored Yoga layout, platform views, IME, a11y and prebuilt binaries on npm so no C++ toolchain is needed. |
+| **Web target** | SPA/SSG/SSR applicator with hydration-safe rendering and a reference Vite dev server. |
+| **SDUI + A2UI** | Server-driven UI layer: signed envelopes (Ed25519), rich dialect with lowering, A2UI adapter (v0.9 + v1.0), live gateway (`/serve` + `/publish` + SSE/poll) and O(1) data-model patches. |
+| **AI-native tooling** | MCP server (`elur sdui mcp`) that lets AI agents discover the vocabulary (`sdui_catalog`), validate layouts with a C++ Yoga oracle before publishing (`sdui_inspect`/`a2ui_inspect`), publish signed live UI and read user actions — an agent can build a complete multiplatform app in minutes using only the scaffolded docs. |
+| **CLI toolchain** | `elur create/add/build/dev/doctor` plus code generators (ES5, Hermes bytecode, host integration) — runs directly on Node.js 20+ with any package manager. |
+| **Open specification** | The architecture document and contracts (IR, Display List ABI, module ABI) are published CC-BY-4.0 with an OWFa 1.0 grant for implementers; compatibility is enforced by a public TCK. |
 
 Current status: [docs/ESTADO.md](docs/ESTADO.md) (living source per commit) ·
 pending and deferred work: [docs/PENDIENTES.md](docs/PENDIENTES.md) ·
