@@ -1,41 +1,39 @@
-# Licencia de la especificación — Elur Universal
+# Specification license — Elur Universal
 
-Este documento define las condiciones bajo las que se publica la
-**especificación** de Elur Universal (el "Documento Maestro de
-Arquitectura", hoy `Elur-Universal-Documento-Arquitectura-v5.9.*` y
-versiones sucesivas). Es distinta de la licencia del **código**, que es
-Apache-2.0 (`LICENSE`).
+This document defines the terms under which the **specification** of
+Elur Universal is published. It is separate from the license of the
+**code**, which is Apache-2.0 (`LICENSE`).
 
-## 1. Derechos de autor sobre el documento
+## 1. Copyright over the specification
 
-El documento se publica bajo **Creative Commons Attribution 4.0
+The specification is published under **Creative Commons Attribution 4.0
 International (CC-BY-4.0)**:
 <https://creativecommons.org/licenses/by/4.0/legalcode>
 
-Puedes copiarlo, redistribuirlo, traducirlo y adaptarlo —incluso con
-fines comerciales— siempre que cites la atribución: «Elur Universal —
-Documento Maestro de Arquitectura, versión N — Deiver Vasquez».
+You may copy it, redistribute it, translate it and adapt it —including
+for commercial purposes— as long as you provide attribution: «Elur
+Universal — architecture specification — Deiver Vasquez».
 
-## 2. Patentes e implementación: OWFa 1.0
+## 2. Patents and implementation: OWFa 1.0
 
-Copiar el texto no basta para quien implementa un host: hace falta la
-garantía de que el autor de la especificación no reclamará patentes a
-los implementadores. El titular ha **adoptado el Open Web Foundation
-Agreement 1.0 (OWFa 1.0)** para esta especificación:
+Copying the text is not enough for whoever implements a host: a
+guarantee is needed that the author of the specification will not
+assert patents against implementers. The owner has **adopted the Open
+Web Foundation Agreement 1.0 (OWFa 1.0)** for this specification:
 
-- `OWFA-1.0-Elur-Universal.md` — el acuerdo firmado con la
-  especificación identificada (versión 5.9 y sucesivas).
-- Texto canónico del acuerdo:
+- `OWFA-1.0-Elur-Universal.md` — the signed agreement with the
+  specification identified.
+- Canonical text of the agreement:
   <https://www.openwebfoundation.org/the-agreements/the-owf-1-0-agreements-granted-claims/owfa-1-0>
 
-Lo que concede, en sustancia: licencia de copyright perpetua y libre de
-regalías para **implementar** la especificación; no-assert irrevocable
-de las reivindicaciones de patente del titular leídas sobre la
-especificación ("Granted Claims"), con la cláusula de represalia
-habitual; y compromiso de licencia RAND para esas reivindicaciones.
+What it grants, in substance: a perpetual, royalty-free copyright
+license to **implement** the specification; an irrevocable non-assert
+of the owner's patent claims reading on the specification
+("Granted Claims"), with the customary retaliation clause; and a RAND
+licensing commitment for those claims.
 
-## 3. Marca
+## 3. Trademark
 
-"Elur" no forma parte de la licencia del documento ni del código: su
-uso se rige por `TRADEMARKS.md` — en particular, declararse
-"compatible con Elur" exige un reporte `run-tck` público en verde.
+"Elur" is not part of the license of the specification or the code:
+its use is governed by `TRADEMARKS.md` — in particular, claiming to be
+"Elur compatible" requires a public green `run-tck` report.
