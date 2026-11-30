@@ -1,3 +1,6 @@
+// repo.maven.apache.org rate-limita por IP compartida en CI (HTTP 429).
+// El mirror de Maven Central hospedado en GCS va primero; Central queda
+// como fallback para artefactos aún no replicados.
 pluginManagement {
     repositories {
         google {
@@ -7,6 +10,7 @@ pluginManagement {
                 includeGroupByRegex("androidx.*")
             }
         }
+        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
         mavenCentral()
         gradlePluginPortal()
     }
@@ -15,6 +19,7 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
         mavenCentral()
     }
 }
