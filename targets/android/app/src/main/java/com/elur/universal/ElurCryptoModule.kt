@@ -2,9 +2,12 @@ package com.elur.universal
 
 import android.util.Base64
 import java.security.KeyFactory
+import java.security.KeyPair
+import java.security.KeyPairGenerator
 import java.security.Security
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONObject
 
 // Módulo nativo "crypto" (ADR-0182 §firma): verificación ed25519 de
@@ -32,6 +35,15 @@ import org.json.JSONObject
 class ElurCryptoModule : ElurModule {
     override val name = "crypto"
 
+    private data class SigningSlot(
+        val pair: KeyPair,
+        val provider: String,
+        val sigAlg: String,
+        val rawPubB64Url: String,
+    )
+
+    private val sessionKeys = ConcurrentHashMap<String, SigningSlot>()
+
     override fun onCommand(callId: Int, command: String, argsJson: String, reply: ModuleReply) {
         when (command) {
             "verify" -> {
@@ -44,12 +56,64 @@ class ElurCryptoModule : ElurModule {
                         )
                 reply.ok(JSONObject().put("ok", ok).toString())
             }
+            "generateKeyPair" -> {
+                val a = JSONObject(argsJson)
+                val alias = a.optString("alias", "device-session").ifEmpty { "device-session" }
+                val slot = sessionKeys[alias] ?: generateEd25519Slot()?.also { sessionKeys[alias] = it }
+                if (slot == null) {
+                    reply.err("keygen_failed", "ningún provider Ed25519 generó par de claves")
+                } else {
+                    reply.ok(JSONObject().put("key", slot.rawPubB64Url).toString())
+                }
+            }
+            "sign" -> {
+                val a = JSONObject(argsJson)
+                val alias = a.optString("alias", "device-session").ifEmpty { "device-session" }
+                val payload = a.optString("payload").toByteArray(Charsets.UTF_8)
+                val slot = sessionKeys[alias]
+                if (slot == null) {
+                    reply.err("unknown_key", "alias no generado: $alias")
+                    return
+                }
+                try {
+                    val signer = Signature.getInstance(slot.sigAlg, slot.provider)
+                    signer.initSign(slot.pair.private)
+                    signer.update(payload)
+                    val sigB64 = b64urlEnc(signer.sign())
+                    reply.ok(JSONObject().put("sig", sigB64).put("key", slot.rawPubB64Url).toString())
+                } catch (e: Exception) {
+                    reply.err("sign_failed", e.message ?: "fallo en Ed25519 sign")
+                }
+            }
             else -> reply.err("unknown_command", "comando desconocido: $command")
         }
     }
 
     private fun b64url(s: String): ByteArray =
             Base64.decode(s, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+
+    private fun b64urlEnc(b: ByteArray): String =
+            Base64.encodeToString(b, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+
+    private fun generateEd25519Slot(): SigningSlot? {
+        ensureEdDsaProvider()
+        for (p in Security.getProviders()) {
+            for (alg in ALG_PAIRS) {
+                try {
+                    val kpg = KeyPairGenerator.getInstance(alg[0], p.name)
+                    val pair = kpg.generateKeyPair()
+                    val enc = pair.public.encoded
+                    if (enc.size >= ED25519_KEY_LEN) {
+                        val rawPub = enc.copyOfRange(enc.size - ED25519_KEY_LEN, enc.size)
+                        return SigningSlot(pair, p.name, alg[1], b64urlEnc(rawPub))
+                    }
+                } catch (_: Exception) {
+                    // Siguiente provider.
+                }
+            }
+        }
+        return null
+    }
 
     private fun verifyEd25519(msg: ByteArray, sig: ByteArray, pub: ByteArray): Boolean {
         if (pub.size != ED25519_KEY_LEN || sig.size != ED25519_SIG_LEN) return false

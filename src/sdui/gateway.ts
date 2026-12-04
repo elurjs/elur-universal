@@ -35,7 +35,9 @@ import {
 } from "../ir/schema";
 import { diagnostic, hasErrors, type Diagnostic } from "./diagnostics";
 import { downlevelDocument } from "./downlevel";
-import { hasDoBlocks, SDUI_VERSION, validateEnvelope } from "./envelope";
+import {
+    hasDoBlocks, isSupportedSduiVersion, SDUI_VERSION, validateEnvelope,
+} from "./envelope";
 import type { SduiEnvelope } from "./envelope";
 import { lowerDocument, type RichNode } from "./lower";
 import type { IntentContext } from "./intents";
@@ -159,7 +161,9 @@ export function serveEnvelope(
         err.diagnostics = diagnostics;
         throw err;
     }
-    if (profile.sdui === SDUI_VERSION && profile.ir === IR_VERSION) {
+    if (isSupportedSduiVersion(profile.sdui) &&
+        profile.sdui >= served.sdui &&
+        profile.ir === IR_VERSION) {
         return { mode: "live", envelope: served, diagnostics };
     }
     // Live exige AMBAS versiones: el dialecto es del cliente, pero el

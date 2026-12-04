@@ -1,36 +1,7 @@
-// src/sdui/client.ts — cliente SDUI DOM-free (ADR-0184 §consumidor):
-// el ciclo completo fetch → negociación → materialización. El transporte
-// es inyectable — en hosts embebidos es `httpTransport` sobre el módulo
-// "http" (httpModule.ts); en web es fetch.
-//
-// CONTRATO del wire (gateway `POST {url}/serve`):
-//   request  { doc: "<id>", profile: SduiProfile, etag? } — el
-//            documento lo posee el servidor; el cliente declara su
-//            perfil y, si tiene copia cacheada, su `etag` (validador
-//            condicional — el tag lo emite el envelope, no el cliente).
-//   200      { mode:"live", envelope } | { mode:"static", document }
-//            + diagnostics. live = el cliente baja el dialecto
-//            (mountEnvelope); static = IR plano ya bajado/downleveleado
-//            por el gateway — los events `{handler:"name"}` resuelven
-//            en el registry del cliente (los handlers materializados no
-//            serializan, por eso static nunca lleva do-blocks).
-//   304      cuerpo vacío — el etag enviado sigue vigente: el cliente
-//            reutiliza su copia (la cache la posee el consumidor; el
-//            cliente nunca adivina el payload).
-//   400/409  { diagnostics } — política o negociación rechazada; el
-//            cliente propaga los diagnósticos en el error, nunca monta
-//            un documento rechazado en silencio.
-//
-// Caché: `envelope.etag` es el validador opaco; `envelope.ttl` son los
-// segundos de frescura desde el fetch — `envelopeFresh` decide si la
-// copia sirve sin red. ttl ausente/0 → revalidar siempre (etag si lo
-// hay). Restore: un envelope vencido NUNCA se monta sin revalidar
-// (SDUI.md §ciclo-de-vida 6).
-//
-// Firma: si el envelope live lleva `sig` y el llamador pasa `verify`
-// (p.ej. `moduleVerifier`/`verifyEnvelopeViaModule`), se verifica ANTES
-// de materializar; `requireSig` además exige su presencia. Un envelope
-// rechazado produce error con diagnósticos — igual que mountEnvelope.
+// src/sdui/client.ts — cliente SDUI/A2UI DOM-free (ADR-0184, ADR-0185, ADR-0188,
+// ADR-0226, ADR-0227, ADR-0228, ADR-0229): fetch → negociación → verificación
+// criptográfica v2 (JCS + domain separation + context binding + trust chain +
+// hash-chain + anti-rollback durable) → materialización con grants atenuados.
 
 import type { Diagnostic } from "./diagnostics";
 import { diagnostic, hasErrors } from "./diagnostics";
@@ -38,63 +9,84 @@ import type { IRDocument } from "../ir/schema";
 import {
     mountEnvelope, validateEnvelope,
 } from "./envelope";
-import type { MountedSdui, SduiEnvelope, ValidateOpts } from "./envelope";
+import type {
+    MountedSdui, SduiEnvelope, SignerGrants, ValidateOpts,
+} from "./envelope";
+import type { EpochSeqState, EpochSeqStore } from "./epochReset";
 import type { SduiProfile } from "./gateway";
+import type { HttpRequest, HttpResponse } from "./httpModule";
 import type { IntentContext } from "./intents";
+import type { SeqStore } from "./seqStore";
 import {
-    A2UI_WIRE_VERSION, verifyA2uiSignature, verifyEnvelopeSignature,
+    A2UI_WIRE_LEGACY_VERSION, a2uiFrameHash, envelopeHash,
+    isSupportedA2uiWireVersion, verifyA2uiSignature, verifyEnvelopeSignature,
 } from "./sign";
 import type { SignedA2uiFrame, VerifyFn } from "./sign";
-import type { SignerGrants } from "./envelope";
-import type { SeqStore } from "./seqStore";
-import type { HttpRequest, HttpResponse } from "./httpModule";
+import {
+    intersectGrants, verifyTrustChain, type TrustPolicy,
+} from "./trust";
 
-/** ADR-0185 — política de seguridad del CLIENTE (vive fuera del wire —
- *  ningún campo del envelope puede elevar sus propios permisos). */
+function isEpochSeqStore(s: SeqStore | undefined): s is SeqStore & EpochSeqStore {
+    return !!s &&
+        typeof (s as unknown as EpochSeqStore).readState === "function" &&
+        typeof (s as unknown as EpochSeqStore).writeState === "function";
+}
+
+/** ADR-0185 / ADR-0227 / ADR-0229 — política de seguridad del CLIENTE (vive
+ *  fuera del wire — ningún campo del envelope puede elevar sus propios permisos). */
 export type SduiPolicy = {
-    /** Exige firma — rechaza también `mode:"static"` (el documento
-     *  plano del gateway no viaja firmado: exigir sig cierra el
-     *  downgrade a static como vector de stripping). */
+    /** Exige firma — rechaza también `mode:"static"`. */
     requireSig?: boolean;
-    /** Keyring del cliente: `Record<kid, pubkey>` (rotación por kid;
-     *  revocar = borrar la entrada) o lista de pubkeys pineadas. */
+    /** Keyring plano del cliente: `Record<kid, pubkey>` o lista de pubkeys pineadas. */
     trustedSigners?: Record<string, string> | string[];
-    /** Anti-rollback: último `seq` aceptado del doc — el envelope debe
-     *  superarlo. Definido ⇒ el doc DEBE traer `seq` firmado. */
+    /** ADR-0229 — cadena de confianza Root → SignedKeyset → DelegationToken. */
+    trust?: TrustPolicy;
+    /** Anti-rollback: último `seq` aceptado del doc. */
     lastSeq?: number;
-    /** ADR-0188 — anti-rollback durable: piso de `seq` por firmante en
-     *  almacenamiento persistente (`kvSeqStore` sobre el módulo kv).
-     *  El piso efectivo es `max(lastSeq, seqs.read(kid))` — cubre el
-     *  cold start donde `lastSeq` vuelve a su constante. La escritura
-     *  se awaita antes de aceptar; solo se escribe con firma
-     *  verificada (un doc sin firmar nunca eleva el piso). */
-    seqs?: SeqStore;
-    /** Reloj inyectable (ms epoch) para `notAfter` — default now. */
+    /** ADR-0188 / ADR-0228 — anti-rollback durable (`kvEpochSeqStore` o `kvSeqStore`). */
+    seqs?: SeqStore | (SeqStore & EpochSeqStore);
+    /** Reloj inyectable (ms epoch) para `notBefore`/`notAfter` y delegación. */
     nowMs?: number;
-    /** Mínimo privilegio por firmante — key `kid` (o la `key` cuando el
-     *  sobre no declara kid); sin entrada para el firmante →
-     *  `sdui.grant.scope` (la política existe pero el firmante no tiene
-     *  concesión). */
+    /** Mínimo privilegio por firmante — si hubo delegación (ADR-0229), los
+     *  permisos efectivos son `clientGrants ∩ delegatedGrants`. */
     grants?: Record<string, SignerGrants>;
+    /** ADR-0227 — versión mínima aceptada de SDUI (`2` bloquea downgrade a v1). */
+    minSduiVersion?: 1 | 2;
+    /** ADR-0227 — versión mínima aceptada del wire A2UI (`2` bloquea downgrade a v1). */
+    minA2uiWireVersion?: 1 | 2;
+    /** ADR-0227 — `aud` esperado (`applicationId`/`bundleId`). */
+    expectedAud?: string;
+    /** ADR-0227 — `docId` esperado en SDUI (impide cross-document replay). */
+    expectedDocId?: string;
+    /** ADR-0227 — `surfaceId` esperado en A2UI. */
+    expectedSurfaceId?: string;
+    /** ADR-0227 — `tenant` esperado (aislamiento multi-tenant). */
+    expectedTenant?: string;
+    /** ADR-0227 — `sessionId` esperado. */
+    expectedSessionId?: string;
+    /** ADR-0227 — exige `prevHash` válido en todos los frames incrementales A2UI. */
+    requireHashChain?: boolean;
 };
 
 /** Transporte inyectable del cliente — httpTransport(módulo) en nativo,
  *  wrapper de fetch en web. */
 export type SduiTransport = (req: HttpRequest) => Promise<HttpResponse>;
 
-/** Resultado del wire ya verificado (firma incluida si se pidió).
- *  `notModified` = el etag enviado sigue vigente — el llamador monta su
- *  copia cacheada (el cliente no guarda payloads; la cache es del
- *  consumidor). */
+/** Resultado del wire ya verificado (firma, contexto y confianza incluidos). */
 export type ServedResult =
-    | { mode: "live"; envelope: SduiEnvelope; diagnostics: Diagnostic[] }
+    | {
+        mode: "live";
+        envelope: SduiEnvelope;
+        diagnostics: Diagnostic[];
+        /** Hash SHA-256 base64url del envelope verificado (WYSIWYS, ADR-0228). */
+        envelopeHash?: string;
+        /** Grants delegados verificados en `sig.chain` (ADR-0229). */
+        delegatedGrants?: SignerGrants;
+    }
     | { mode: "static"; document: IRDocument; diagnostics: Diagnostic[] }
     | { mode: "notModified"; diagnostics: Diagnostic[] };
 
-/** Frescura de una copia cacheada: `fetchedAtMs` es el instante del
- *  fetch que la trajo (reloj del consumidor). `ttl` del envelope son
- *  segundos desde ese instante; ausente o ≤0 → nunca fresca — el
- *  siguiente acceso revalida (con `etag` si el envelope lo trae). */
+/** Frescura de una copia cacheada (`ttl` en segundos desde `fetchedAtMs`). */
 export function envelopeFresh(
     env: SduiEnvelope,
     fetchedAtMs: number,
@@ -127,24 +119,61 @@ function isIRDocument(v: unknown): v is IRDocument {
         typeof (v as IRDocument).root === "object";
 }
 
-/** `POST {url}/serve {doc,profile}` contra el gateway — parsea la
- *  respuesta y, en modo live con `verify` presente, verifica la firma
- *  antes de devolver el envelope. Rechazos HTTP/no-JSON →
- *  SduiClientError con diagnósticos tipados (sdui.client.*). */
+function checkContextBinding(
+    ctx: {
+        aud?: string;
+        docId?: string;
+        surfaceId?: string;
+        tenant?: string;
+        sessionId?: string;
+    },
+    policy: SduiPolicy | undefined,
+    requestedDoc?: string,
+): Diagnostic[] {
+    const diags: Diagnostic[] = [];
+    if (policy?.expectedAud && ctx.aud !== policy.expectedAud) {
+        diags.push(diagnostic("sdui.ctx.aud", "intent-auth", "error",
+            `aud="${String(ctx.aud)}" no coincide con "${policy.expectedAud}"`,
+            { expected: policy.expectedAud, actual: String(ctx.aud) }));
+    }
+    if (policy?.expectedDocId && ctx.docId !== policy.expectedDocId) {
+        diags.push(diagnostic("sdui.ctx.doc", "intent-auth", "error",
+            `docId="${String(ctx.docId)}" no coincide con "${policy.expectedDocId}"`,
+            { expected: policy.expectedDocId, actual: String(ctx.docId) }));
+    } else if (requestedDoc && ctx.docId !== undefined && ctx.docId !== requestedDoc) {
+        diags.push(diagnostic("sdui.ctx.doc", "intent-auth", "error",
+            `docId="${ctx.docId}" no coincide con el documento solicitado "${requestedDoc}"`,
+            { expected: requestedDoc, actual: ctx.docId }));
+    }
+    if (policy?.expectedSurfaceId && ctx.surfaceId !== policy.expectedSurfaceId) {
+        diags.push(diagnostic("sdui.ctx.surface", "intent-auth", "error",
+            `surfaceId="${String(ctx.surfaceId)}" no coincide con "${policy.expectedSurfaceId}"`,
+            { expected: policy.expectedSurfaceId, actual: String(ctx.surfaceId) }));
+    }
+    if (policy?.expectedTenant && ctx.tenant !== policy.expectedTenant) {
+        diags.push(diagnostic("sdui.ctx.tenant", "intent-auth", "error",
+            `tenant="${String(ctx.tenant)}" no coincide con "${policy.expectedTenant}"`,
+            { expected: policy.expectedTenant, actual: String(ctx.tenant) }));
+    }
+    if (policy?.expectedSessionId && ctx.sessionId !== policy.expectedSessionId) {
+        diags.push(diagnostic("sdui.ctx.session", "intent-auth", "error",
+            `sessionId="${String(ctx.sessionId)}" no coincide con "${policy.expectedSessionId}"`,
+            { expected: policy.expectedSessionId, actual: String(ctx.sessionId) }));
+    }
+    return diags;
+}
+
+/** `POST {url}/serve {doc,profile}` contra el gateway — verifica firma,
+ *  cadena de confianza (ADR-0229), context binding (ADR-0227), ventana
+ *  temporal (`notBefore`/`notAfter`) y anti-rollback durable (ADR-0228). */
 export async function fetchServed(opts: {
     url: string;
     doc: string;
     profile: SduiProfile;
     transport: SduiTransport;
-    /** Validador de la copia cacheada — el `etag` del último envelope
-     *  recibido. El gateway responde 304 si sigue vigente. */
     etag?: string;
-    /** Verificación de firma del envelope live (fail-closed si el doc la
-     *  exige vía `requireSig` — un mal transporte nunca salta la firma). */
     verify?: VerifyFn;
     requireSig?: boolean;
-    /** ADR-0185 — política completa del cliente; los flags planos de
-     *  arriba quedan como alias (`policy` gana si ambos). */
     policy?: SduiPolicy;
 }): Promise<ServedResult> {
     let res: HttpResponse;
@@ -167,7 +196,6 @@ export async function fetchServed(opts: {
                 "la petición no llegó al gateway",
                 { actual: e instanceof Error ? e.message : String(e) })]);
     }
-    // 304 corta antes del parse — cuerpo vacío por contrato.
     if (res.status === 304) {
         return { mode: "notModified", diagnostics: [] };
     }
@@ -200,38 +228,79 @@ export async function fetchServed(opts: {
     const nowMs = policy?.nowMs ?? Date.now();
     if (b.mode === "live" && isEnvelope(b.envelope)) {
         const envelope = b.envelope;
-        if (requireSig && !envelope.sig) {
+        if (policy?.minSduiVersion !== undefined &&
+            envelope.sdui < policy.minSduiVersion) {
+            throw new SduiClientError(
+                "[elur/sdui] client: downgrade de versión SDUI rechazado",
+                [diagnostic("sdui.version.downgrade", "intent-auth", "error",
+                    `sdui=${envelope.sdui} < mínimo exigido ${policy.minSduiVersion}`,
+                    { expected: `>= ${policy.minSduiVersion}`, actual: String(envelope.sdui) })]);
+        }
+        const needSig = requireSig || Boolean(policy?.trustedSigners) || Boolean(policy?.trust);
+        if (needSig && !envelope.sig) {
             throw new SduiClientError(
                 "[elur/sdui] client: firma ausente exigida",
                 [diagnostic("sdui.sig.absent", "intent-auth", "error",
                     "la política exige sig y el envelope no la trae")]);
         }
+        let delegatedGrants: SignerGrants | undefined;
         if (envelope.sig) {
             if (!opts.verify) {
                 throw new SduiClientError(
                     "[elur/sdui] client: envelope firmado sin VerifyFn",
                     [diagnostic("sdui.sig.unavailable", "intent-auth",
                         "error",
-                        "el documento viene firmado y no hay VerifyFn " +
-                        "inyectado — una firma no verificable no es un " +
-                        "pase")]);
+                        "el documento viene firmado y no hay VerifyFn inyectado")]);
             }
             const v = await verifyEnvelopeSignature(
-                envelope, opts.verify, policy?.trustedSigners);
+                envelope,
+                opts.verify,
+                policy?.trust ? undefined : policy?.trustedSigners,
+            );
             if (!v.ok) {
                 throw new SduiClientError(
                     "[elur/sdui] client: firma rechazada", v.diagnostics);
             }
-        } else if (policy?.trustedSigners) {
-            throw new SduiClientError(
-                "[elur/sdui] client: keyring declarado con envelope " +
-                "sin firma",
-                [diagnostic("sdui.sig.absent", "intent-auth", "error",
-                    "trustedSigners exige envelope firmado — firma " +
-                    "stripped en el camino")]);
+            if (policy?.trust) {
+                const tr = await verifyTrustChain(
+                    envelope.sig,
+                    opts.verify,
+                    policy.trust,
+                    {
+                        aud: policy.expectedAud ?? envelope.aud,
+                        docId: policy.expectedDocId ?? envelope.docId ?? opts.doc,
+                        tenant: policy.expectedTenant ?? envelope.tenant,
+                        nowMs,
+                    },
+                );
+                if (!tr.ok) {
+                    throw new SduiClientError(
+                        "[elur/sdui] client: cadena de confianza rechazada",
+                        tr.diagnostics);
+                }
+                delegatedGrants = tr.delegatedGrants;
+            }
         }
-        // ADR-0185 §anti-replay — caducidad firmada y monotonía: el
-        // chequeo es posterior a la firma (los campos viajan cubiertos).
+        const ctxDiags = checkContextBinding(
+            {
+                aud: envelope.aud,
+                docId: envelope.docId,
+                tenant: envelope.tenant,
+                sessionId: envelope.sessionId,
+            },
+            policy,
+            opts.doc,
+        );
+        if (ctxDiags.length > 0) {
+            throw new SduiClientError(
+                "[elur/sdui] client: context binding rechazado", ctxDiags);
+        }
+        if (typeof envelope.notBefore === "number" && nowMs < envelope.notBefore) {
+            throw new SduiClientError(
+                "[elur/sdui] client: envelope aún no válido",
+                [diagnostic("sdui.env.not_yet_valid", "intent-auth", "error",
+                    `notBefore ${envelope.notBefore} > ahora`)]);
+        }
         if (typeof envelope.notAfter === "number" &&
             nowMs > envelope.notAfter) {
             throw new SduiClientError(
@@ -240,6 +309,7 @@ export async function fetchServed(opts: {
                     `notAfter ${envelope.notAfter} < ahora — doc firmado ` +
                     "fuera de ventana")]);
         }
+        const envHash = envelopeHash(envelope);
         if (policy?.lastSeq !== undefined || policy?.seqs) {
             if (typeof envelope.seq !== "number") {
                 throw new SduiClientError(
@@ -249,9 +319,14 @@ export async function fetchServed(opts: {
                         "seq — sin monotonía no hay anti-rollback")]);
             }
             const who = envelope.sig?.kid ?? envelope.sig?.key ?? "";
-            const stored = policy?.seqs
-                ? await policy.seqs.read(who)
-                : null;
+            let prevState: EpochSeqState | null = null;
+            let stored: number | null = null;
+            if (isEpochSeqStore(policy?.seqs)) {
+                prevState = await policy.seqs.readState(who);
+                stored = prevState ? prevState.seq : null;
+            } else if (policy?.seqs) {
+                stored = await policy.seqs.read(who);
+            }
             const floor = Math.max(policy?.lastSeq ?? -1, stored ?? -1);
             if (envelope.seq <= floor) {
                 throw new SduiClientError(
@@ -262,13 +337,17 @@ export async function fetchServed(opts: {
                         `${floor} — envelope viejo reenviado`,
                         { expected: `> ${floor}` })]);
             }
-            // ADR-0188 — el piso se persiste ANTES de aceptar y solo
-            // con firma verificada: un doc sin firmar no puede elevar
-            // el piso (DoS propio). Fallo de escritura → rechazo:
-            // aceptar sin persistir reabre la ventana en el cold start.
             if (envelope.sig && policy?.seqs) {
                 try {
-                    await policy.seqs.write(who, envelope.seq);
+                    if (isEpochSeqStore(policy.seqs)) {
+                        await policy.seqs.writeState(who, {
+                            epochSeq: prevState?.epochSeq ?? 0,
+                            seq: envelope.seq,
+                            lastFrameHash: envHash,
+                        });
+                    } else {
+                        await policy.seqs.write(who, envelope.seq);
+                    }
                 } catch (e) {
                     throw new SduiClientError(
                         "[elur/sdui] client: piso seq no persistido",
@@ -283,10 +362,16 @@ export async function fetchServed(opts: {
                 }
             }
         }
-        return { mode: "live", envelope, diagnostics: diags };
+        return {
+            mode: "live",
+            envelope,
+            diagnostics: diags,
+            envelopeHash: envHash,
+            ...(delegatedGrants ? { delegatedGrants } : {}),
+        };
     }
     if (b.mode === "static" && isIRDocument(b.document)) {
-        if (requireSig || policy?.trustedSigners ||
+        if (requireSig || policy?.trustedSigners || policy?.trust ||
             policy?.lastSeq !== undefined || policy?.seqs) {
             throw new SduiClientError(
                 "[elur/sdui] client: static bajo política de firma",
@@ -302,10 +387,8 @@ export async function fetchServed(opts: {
             "ni mode:live con envelope ni mode:static con document")]);
 }
 
-/** Materializa el resultado del servicio: `live` baja el dialecto con
- *  mountEnvelope (intents vivos, signals materializadas); `static`
- *  devuelve el IRDocument ya plano — los handlers son los del caller
- *  (registry de la app), porque los materializados no viajan por wire. */
+/** Materializa el resultado del servicio aplicando la intersección de grants
+ *  `clientPolicy.grants ∩ delegatedGrants` (ADR-0185 / ADR-0229). */
 export function materializeServed(
     res: ServedResult,
     deps?: Omit<IntentContext, "signals">,
@@ -321,15 +404,12 @@ export function materializeServed(
                 "guardado")]);
     }
     if (res.mode === "live") {
-        // ADR-0185 — grants por firmante: kid declarado o key como
-        // fallback. Política con grants y firmante sin entrada → doc
-        // con intents rechazado en validación (grants = {} restringe
-        // nada por clase; la ausencia de entrada es el fail-closed).
         let vopts = opts;
+        let effectiveGrants: SignerGrants | undefined = opts?.grants;
         if (policy?.grants) {
             const s = res.envelope.sig;
             const who = s?.kid ?? s?.key ?? "";
-            const g = policy.grants[who];
+            const g = policy.grants[who] ?? policy.grants["*"];
             if (g === undefined) {
                 throw new SduiClientError(
                     "[elur/sdui] client: firmante sin concesiones",
@@ -337,7 +417,17 @@ export function materializeServed(
                         "error", `grants activos sin entrada para ` +
                     `"${who}" — mínimo privilegio exige declararla`)]);
             }
-            vopts = { ...opts, grants: g };
+            effectiveGrants = effectiveGrants
+                ? intersectGrants(effectiveGrants, g)
+                : g;
+        }
+        if (res.delegatedGrants) {
+            effectiveGrants = effectiveGrants
+                ? intersectGrants(effectiveGrants, res.delegatedGrants)
+                : res.delegatedGrants;
+        }
+        if (effectiveGrants !== undefined) {
+            vopts = { ...opts, grants: effectiveGrants };
         }
         return mountEnvelope(res.envelope, deps ?? {}, vopts);
     }
@@ -349,8 +439,7 @@ export function materializeServed(
     };
 }
 
-/** El ciclo completo en una llamada — para consumidores que no necesitan
- *  intervenir entre fetch y materialización. */
+/** El ciclo completo en una llamada. */
 export async function fetchAndMaterialize(opts: {
     url: string;
     doc: string;
@@ -371,19 +460,27 @@ export async function fetchAndMaterialize(opts: {
     return mounted;
 }
 
-/** ADR-0226 — verifica una secuencia de `SignedA2uiFrame` recibidos por
- *  `/poll` o `/stream` bajo la misma `SduiPolicy` que `fetchServed`:
- *  firma Ed25519 por frame, keyring `trustedSigners`, `notAfter` y piso
- *  anti-rollback por superficie (`a2ui:<surfaceId>:<signer>`). Lanza
- *  `SduiClientError` si algún frame falla cerrado. */
+export type VerifiedA2uiBatch = {
+    lastFrameHash: string;
+    lastSeq: number | null;
+    delegatedGrants?: SignerGrants;
+};
+
+/** ADR-0226 / ADR-0227 / ADR-0229 — verifica una secuencia de `SignedA2uiFrame`
+ *  bajo `SduiPolicy`: firma Ed25519 por frame, keyring o TrustPolicy (Root →
+ *  Keyset → Delegation), context binding, ventana `notBefore`/`notAfter`,
+ *  continuidad criptográfica `prevHash` (hash-chain, ADR-0227 §S4) y piso
+ *  anti-rollback durable `(epochSeq, seq, lastFrameHash)`. */
 export async function verifyA2uiFrames(
     frames: readonly SignedA2uiFrame[],
     opts: {
         verify?: VerifyFn;
         requireSig?: boolean;
         policy?: SduiPolicy;
+        /** Último `frameHash` conocido de la superficie (alternativa sin EpochSeqStore). */
+        prevFrameHash?: string | null;
     },
-): Promise<void> {
+): Promise<VerifiedA2uiBatch> {
     if (!Array.isArray(frames) || frames.length === 0) {
         throw new SduiClientError(
             "[elur/sdui] client: entrega A2UI sin frames",
@@ -394,8 +491,25 @@ export async function verifyA2uiFrames(
     const requireSig = policy?.requireSig ?? opts.requireSig ?? false;
     const nowMs = policy?.nowMs ?? Date.now();
     let prevSeq: number | null = null;
+    let delegatedGrants: SignerGrants | undefined;
 
-    for (const frame of frames) {
+    const first = frames[0];
+    const last = frames[frames.length - 1];
+    const lastSigner = last?.sig?.kid ?? last?.sig?.key ?? "";
+    const scopeKey = `a2ui:${first?.surfaceId ?? ""}:${lastSigner}`;
+
+    let storedState: EpochSeqState | null = null;
+    if (isEpochSeqStore(policy?.seqs)) {
+        storedState = await policy.seqs.readState(scopeKey);
+    }
+    let expectedPrevHash: string | null =
+        opts.prevFrameHash !== undefined
+            ? opts.prevFrameHash
+            : (storedState?.lastFrameHash ?? null);
+    let lastHash = "";
+
+    for (let i = 0; i < frames.length; i++) {
+        const frame = frames[i];
         if (!frame || typeof frame !== "object" ||
             typeof frame.surfaceId !== "string" ||
             !Array.isArray(frame.messages)) {
@@ -404,13 +518,22 @@ export async function verifyA2uiFrames(
                 [diagnostic("sdui.a2ui.shape", "schema", "error",
                     "frame A2UI sin surfaceId o messages[]")]);
         }
-        if ((frame.a2ui ?? A2UI_WIRE_VERSION) !== A2UI_WIRE_VERSION) {
+        const ver = frame.a2ui ?? A2UI_WIRE_LEGACY_VERSION;
+        if (!isSupportedA2uiWireVersion(ver)) {
             throw new SduiClientError(
                 "[elur/sdui] client: versión wire A2UI no soportada",
                 [diagnostic("sdui.a2ui.version", "schema", "error",
                     `a2ui=${String(frame.a2ui)} no soportada`)]);
         }
-        if (requireSig && !frame.sig) {
+        if (policy?.minA2uiWireVersion !== undefined &&
+            ver < policy.minA2uiWireVersion) {
+            throw new SduiClientError(
+                "[elur/sdui] client: downgrade de versión wire A2UI rechazado",
+                [diagnostic("sdui.a2ui.version", "intent-auth", "error",
+                    `a2ui=${ver} < mínimo exigido ${policy.minA2uiWireVersion}`)]);
+        }
+        const needSig = requireSig || Boolean(policy?.trustedSigners) || Boolean(policy?.trust);
+        if (needSig && !frame.sig) {
             throw new SduiClientError(
                 "[elur/sdui] client: firma A2UI ausente exigida",
                 [diagnostic("sdui.sig.absent", "intent-auth", "error",
@@ -424,16 +547,56 @@ export async function verifyA2uiFrames(
                         "error", "frame A2UI firmado sin VerifyFn inyectado")]);
             }
             const v = await verifyA2uiSignature(
-                frame, opts.verify, policy?.trustedSigners);
+                frame,
+                opts.verify,
+                policy?.trust ? undefined : policy?.trustedSigners,
+            );
             if (!v.ok) {
                 throw new SduiClientError(
                     "[elur/sdui] client: firma A2UI rechazada", v.diagnostics);
             }
-        } else if (policy?.trustedSigners) {
+            if (policy?.trust) {
+                const tr = await verifyTrustChain(
+                    frame.sig,
+                    opts.verify,
+                    policy.trust,
+                    {
+                        aud: policy.expectedAud ?? frame.aud,
+                        surfaceId: frame.surfaceId,
+                        tenant: policy.expectedTenant ?? frame.tenant,
+                        nowMs,
+                    },
+                );
+                if (!tr.ok) {
+                    throw new SduiClientError(
+                        "[elur/sdui] client: cadena de confianza A2UI rechazada",
+                        tr.diagnostics);
+                }
+                if (tr.delegatedGrants) {
+                    delegatedGrants = delegatedGrants
+                        ? intersectGrants(delegatedGrants, tr.delegatedGrants)
+                        : tr.delegatedGrants;
+                }
+            }
+        }
+        const ctxDiags = checkContextBinding(
+            {
+                aud: frame.aud,
+                surfaceId: frame.surfaceId,
+                tenant: frame.tenant,
+                sessionId: frame.sessionId,
+            },
+            policy,
+        );
+        if (ctxDiags.length > 0) {
             throw new SduiClientError(
-                "[elur/sdui] client: keyring declarado con frame A2UI sin firma",
-                [diagnostic("sdui.sig.absent", "intent-auth", "error",
-                    "trustedSigners exige frame A2UI firmado")]);
+                "[elur/sdui] client: context binding A2UI rechazado", ctxDiags);
+        }
+        if (typeof frame.notBefore === "number" && nowMs < frame.notBefore) {
+            throw new SduiClientError(
+                "[elur/sdui] client: frame A2UI aún no válido",
+                [diagnostic("sdui.env.not_yet_valid", "intent-auth", "error",
+                    `notBefore ${frame.notBefore} > ahora`)]);
         }
         if (typeof frame.notAfter === "number" && nowMs > frame.notAfter) {
             throw new SduiClientError(
@@ -441,6 +604,35 @@ export async function verifyA2uiFrames(
                 [diagnostic("sdui.env.expired", "intent-auth", "error",
                     `notAfter ${frame.notAfter} < ahora`)]);
         }
+
+        // ADR-0227 §S4 — verificación de hash-chain (prevHash).
+        const checkChain = Boolean(policy?.requireHashChain) ||
+            frame.prevHash !== undefined;
+        if (checkChain) {
+            if (!frame.append) {
+                if (frame.prevHash !== undefined && frame.prevHash !== null) {
+                    throw new SduiClientError(
+                        "[elur/sdui] client: checkpoint A2UI con prevHash no nulo",
+                        [diagnostic("sdui.a2ui.chain_broken", "intent-auth", "error",
+                            "un checkpoint (append:false) exige prevHash === null")]);
+                }
+            } else {
+                if (typeof frame.prevHash !== "string" || frame.prevHash.length === 0 ||
+                    expectedPrevHash === null || frame.prevHash !== expectedPrevHash) {
+                    throw new SduiClientError(
+                        "[elur/sdui] client: cadena de frames A2UI rota (prevHash)",
+                        [diagnostic("sdui.a2ui.chain_broken", "intent-auth", "error",
+                            `prevHash="${String(frame.prevHash)}" !== esperado "${String(expectedPrevHash)}" — requiere resync desde checkpoint`,
+                            {
+                                expected: String(expectedPrevHash),
+                                actual: String(frame.prevHash),
+                            })]);
+                }
+            }
+        }
+        lastHash = a2uiFrameHash(frame);
+        expectedPrevHash = lastHash;
+
         if (policy?.lastSeq !== undefined || policy?.seqs) {
             if (typeof frame.seq !== "number" || !isFinite(frame.seq) ||
                 frame.seq < 0 || Math.floor(frame.seq) !== frame.seq) {
@@ -460,10 +652,9 @@ export async function verifyA2uiFrames(
     }
 
     if (policy?.lastSeq !== undefined || policy?.seqs) {
-        const last = frames[frames.length - 1];
-        const signer = last.sig?.kid ?? last.sig?.key ?? "";
-        const scopeKey = `a2ui:${last.surfaceId}:${signer}`;
-        const stored = policy?.seqs ? await policy.seqs.read(scopeKey) : null;
+        const stored = isEpochSeqStore(policy?.seqs)
+            ? (storedState ? storedState.seq : null)
+            : (policy?.seqs ? await policy.seqs.read(scopeKey) : null);
         const floor = Math.max(policy?.lastSeq ?? -1, stored ?? -1);
         if ((last.seq as number) <= floor) {
             throw new SduiClientError(
@@ -474,7 +665,15 @@ export async function verifyA2uiFrames(
         }
         if (last.sig && policy?.seqs) {
             try {
-                await policy.seqs.write(scopeKey, last.seq as number);
+                if (isEpochSeqStore(policy.seqs)) {
+                    await policy.seqs.writeState(scopeKey, {
+                        epochSeq: storedState?.epochSeq ?? 0,
+                        seq: last.seq as number,
+                        lastFrameHash: lastHash,
+                    });
+                } else {
+                    await policy.seqs.write(scopeKey, last.seq as number);
+                }
             } catch (e) {
                 throw new SduiClientError(
                     "[elur/sdui] client: piso seq A2UI no persistido",
@@ -484,4 +683,10 @@ export async function verifyA2uiFrames(
             }
         }
     }
+
+    return {
+        lastFrameHash: lastHash,
+        lastSeq: typeof last.seq === "number" ? last.seq : null,
+        ...(delegatedGrants ? { delegatedGrants } : {}),
+    };
 }

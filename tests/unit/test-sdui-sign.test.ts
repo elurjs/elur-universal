@@ -11,7 +11,7 @@ import {
 } from "node:crypto";
 import {
     canonicalJson, checkSigShape, CRYPTO_MODULE, cryptoModuleDef,
-    moduleVerifier, SDUI_VERSION, sigPayload,
+    moduleVerifier, SDUI_VERSION, SIG_DOMAINS, sigPayload,
     validateEnvelope, verifyEnvelopeSignature, verifyEnvelopeViaModule,
 } from "../../src/sdui/index";
 import type { SduiEnvelope, SduiSig } from "../../src/sdui/index";
@@ -58,10 +58,12 @@ describe("sdui sign (ADR-0182 §seguridad)", () => {
         expect(canonicalJson([{ b: 1, a: 2 }])).toBe('[{"a":2,"b":1}]');
     });
 
-    it("sigPayload excluye el campo sig", () => {
+    it("sigPayload excluye el campo sig y aplica domain separation en v2", () => {
         const e = signEnv(env());
         expect(sigPayload(e)).not.toContain('"sig"');
-        expect(sigPayload(e)).toBe(canonicalJson(env()));
+        expect(sigPayload(e)).toBe(SIG_DOMAINS.sduiEnvelopeV2 + canonicalJson(env()));
+        const v1: SduiEnvelope = { ...env(), sdui: 1 };
+        expect(sigPayload(v1)).toBe(canonicalJson(v1));
     });
 
     it("round-trip: firma + verifica", async () => {

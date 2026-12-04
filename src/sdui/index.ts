@@ -1,7 +1,10 @@
 // src/sdui/index.ts — capa SDUI: envelope versionado, dialecto rico,
 // lowering a IR estándar. ADR-0182. Todo DOM-free (corre en el engine).
 
-export { SDUI_VERSION, mountEnvelope, validateEnvelope } from "./envelope";
+export {
+    isSupportedSduiVersion, mountEnvelope, SDUI_LEGACY_VERSION,
+    SDUI_SUPPORTED_VERSIONS, SDUI_VERSION, validateEnvelope,
+} from "./envelope";
 export type {
     MountedSdui, SduiEnvelope, SduiError, SignerGrants, ValidateOpts,
 } from "./envelope";
@@ -18,13 +21,58 @@ export {
 } from "./oracle";
 export type { OracleInput, OracleNode, OracleRect } from "./oracle";
 export {
-    A2UI_WIRE_VERSION, a2uiSigPayload, canonicalJson, checkSigShape,
-    checkTrustedSigner, sigPayload, verifyA2uiSignature,
-    verifyEnvelopeSignature,
+    A2UI_WIRE_LEGACY_VERSION, A2UI_WIRE_SUPPORTED_VERSIONS, A2UI_WIRE_VERSION,
+    a2uiFrameHash, a2uiSigPayload, a2uiSnapshotHash, canonicalJson,
+    checkSigShape, checkTrustedSigner, envelopeHash,
+    isSupportedA2uiWireVersion, SIG_DOMAINS, sigPayload,
+    verifyA2uiSignature, verifyEnvelopeSignature,
 } from "./sign";
-export type { SduiSig, SignedA2uiFrame, VerifyFn } from "./sign";
+export type {
+    SduiSig, SigDomain, SignedA2uiFrame, VerifyFn,
+} from "./sign";
+export { compareUtf16, jcsStringify } from "./jcs";
 export {
-    CRYPTO_MODULE, cryptoModuleDef, moduleVerifier, verifyEnvelopeViaModule,
+    base64UrlDecode, base64UrlEncode, sha256Base64Url, sha256Bytes,
+    sha256Hex, utf8Decode, utf8Encode,
+} from "./hash";
+export {
+    CBOR_MEDIA_TYPE, CborTag, COSE_ALG_EDDSA, COSE_HDR_PUBKEY,
+    COSE_SIGN1_TAG, cborDecode, cborEncode, coseSign1SigStructure,
+    coseSign1ToBeSigned, decodeCoseSign1, encodeCoseSign1,
+} from "./cbor";
+export type { DecodedCoseSign1 } from "./cbor";
+export {
+    delegationSigPayload, intersectGrants, keysetSigPayload,
+    verifySignedKeyset, verifyTrustChain,
+} from "./trust";
+export type {
+    DelegationToken, KeysetEntry, KeysetRole, SignedKeyset,
+    TrustPolicy, TrustVerifyResult,
+} from "./trust";
+export {
+    applySignedEpochReset, epochResetSigPayload, verifySignedEpochReset,
+} from "./epochReset";
+export type {
+    EpochSeqState, EpochSeqStore, SignedEpochReset,
+} from "./epochReset";
+export {
+    ACTION_DEFAULT_MAX_SKEW_MS, actionSigPayload, isolateUntrustedActionData,
+    verifySignedAction,
+} from "./actionAuth";
+export type {
+    IsolatedActionForAgent, SignedClientAction,
+} from "./actionAuth";
+export {
+    buildRfc9421SignatureBase, computeContentDigest,
+    parseRfc9421SignatureInput, signA2uiFrameWith, signEnvelopeWith,
+    signRfc9421Request, verifyRfc9421Request,
+} from "./signer";
+export type {
+    ParsedRfc9421Input, Rfc9421RequestMeta, SduiSigner,
+} from "./signer";
+export {
+    CRYPTO_MODULE, cryptoModuleDef, moduleDeviceSigner, moduleVerifier,
+    verifyEnvelopeViaModule,
 } from "./cryptoModule";
 export {
     evalExpr, validateExpr, collectRefs, EXPR_MAX_DEPTH, EXPR_MAX_NODES,
@@ -37,9 +85,12 @@ export {
     envelopeFresh, fetchAndMaterialize, fetchServed, materializeServed,
     SduiClientError, verifyA2uiFrames,
 } from "./client";
-export type { ServedResult, SduiPolicy, SduiTransport } from "./client";
+export type {
+    ServedResult, SduiPolicy, SduiTransport, VerifiedA2uiBatch,
+} from "./client";
 export {
-    createMemorySeqStore, kvSeqStore, wipeSeqStore,
+    createMemoryEpochSeqStore, createMemorySeqStore, kvEpochSeqStore,
+    kvSeqStore, wipeSeqStore,
 } from "./seqStore";
 export type { SeqKv, SeqStore } from "./seqStore";
 export {

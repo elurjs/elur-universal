@@ -29,12 +29,28 @@ import {
     SDUI_WORKLET_MAX_SRC, type SduiWorkletSpec,
 } from "./worklets";
 
-export const SDUI_VERSION = 1;
+export const SDUI_LEGACY_VERSION = 1;
+export const SDUI_VERSION = 2;
+export const SDUI_SUPPORTED_VERSIONS = [1, 2] as const;
+
+export function isSupportedSduiVersion(v: unknown): v is 1 | 2 {
+    return v === 1 || v === 2;
+}
 
 /** Envelope del dialecto — contexto del documento fuera del IR
- *  (schema.ts: «capabilities vive en el envelope SDUI/transporte»). */
+ *  (schema.ts: «capabilities vive en el envelope SDUI/transporte»).
+ *  ADR-0227: en v2 añade context binding firmado (`aud`, `docId`, `tenant`,
+ *  `sessionId`, `notBefore`). */
 export type SduiEnvelope = {
-    sdui: number;                                   // == SDUI_VERSION
+    sdui: number;                                   // 1 (legado) | 2 (ADR-0227)
+    /** ADR-0227 — identificador de aplicación destino (`applicationId`/`bundleId`). */
+    aud?: string;
+    /** ADR-0227 — identificador lógico del documento (impide cross-document replay). */
+    docId?: string;
+    /** ADR-0227 — aislamiento multi-tenant firmado. */
+    tenant?: string;
+    /** ADR-0227 — vinculación a sesión de usuario. */
+    sessionId?: string;
     doc: {
         root?: RichNode;
         /** Descriptores adicionales — nunca `kind:"js"` remoto
@@ -78,6 +94,8 @@ export type SduiEnvelope = {
      *  `seq <= lastSeq` — un envelope viejo firmado válidamente no
      *  puede reenviarse (rollback). */
     seq?: number;
+    /** ADR-0227 — inicio de ventana de validez firmada (epoch ms). */
+    notBefore?: number;
     /** ADR-0185 §anti-replay — caducidad firmada (epoch ms): el doc
      *  deja de ser válido en `now > notAfter` aunque la copia esté en
      *  caché y la firma verifique — `sdui.env.expired`. */
@@ -571,31 +589,37 @@ export function validateEnvelope(
             "envelope no es objeto"));
         return { ok: false, diagnostics: diags };
     }
-    if (e.sdui !== SDUI_VERSION) {
+    if (!isSupportedSduiVersion(e.sdui)) {
         diags.push(diagnostic("sdui.version", "schema", "error",
             `sdui=${String(e.sdui)} no soportada`,
-            { expected: String(SDUI_VERSION), actual: String(e.sdui) }));
+            { expected: "1 | 2", actual: String(e.sdui) }));
+    }
+    for (const f of ["aud", "docId", "tenant", "sessionId"] as const) {
+        if (e[f] !== undefined && (typeof e[f] !== "string" || e[f]!.length === 0)) {
+            diags.push(diagnostic("sdui.env.shape", "schema", "error",
+                `${f} exige string no vacío`));
+        }
     }
     diags.push(...checkSigShape(e, opts?.requireSig ?? false));
-    // ADR-0185 §anti-replay — forma de los campos temporales y
-    // expiración (la comparación con lastSeq es del cliente, que posee
-    // el estado del canal — validateEnvelope es sin estado).
-    for (const f of ["seq", "notAfter"] as const) {
+    // ADR-0185 / ADR-0227 — forma de los campos temporales y ventana de validez.
+    for (const f of ["seq", "notBefore", "notAfter"] as const) {
         if (e[f] !== undefined &&
             (typeof e[f] !== "number" || !isFinite(e[f] as number))) {
             diags.push(diagnostic("sdui.env.shape", "schema", "error",
                 `${f} exige número finito`));
         }
     }
-    // `seq` es contador monótono: entero no negativo — una fracción
-    // rompería la comparación con lastSeq por redondeo del emisor.
     if (typeof e.seq === "number" &&
         (e.seq < 0 || Math.floor(e.seq) !== e.seq)) {
         diags.push(diagnostic("sdui.env.shape", "schema", "error",
             "seq exige entero no negativo (contador monótono)"));
     }
-    if (typeof e.notAfter === "number" &&
-        (opts?.nowMs ?? Date.now()) > e.notAfter) {
+    const now = opts?.nowMs ?? Date.now();
+    if (typeof e.notBefore === "number" && now < e.notBefore) {
+        diags.push(diagnostic("sdui.env.not_yet_valid", "intent-auth", "error",
+            "envelope aún no válido (notBefore en el futuro)"));
+    }
+    if (typeof e.notAfter === "number" && now > e.notAfter) {
         diags.push(diagnostic("sdui.env.expired", "intent-auth", "error",
             "envelope caducado (notAfter vencido) — documento firmado " +
             "fuera de ventana no monta"));

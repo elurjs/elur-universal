@@ -62,7 +62,7 @@ const CONTRACT_META = [
     ["Vocabulario semántico", "SEMANTICS_VERSION", "src/ir/semantics.ts", "ADR-0152 (expanded/invalid/required/valueMin-Max-Now-Text/actions/mixed)"],
     ["Bytecode Hermes", "HBC", "hermesc pin `latest-v1`; runtime `hermes-android@260318099.0.2`", "ADR-0016"],
     ["Bridge host ABI", "BRIDGE_ABI_VERSION", "src/backends/native/index.ts", "ADR-0158"],
-    ["Envelope SDUI", "SDUI_VERSION", "src/sdui/envelope.ts", "ADR-0182 (envelope firmado + dialecto rico con lowering; Ap. J)"],
+    ["Envelope SDUI", "SDUI_VERSION", "src/sdui/envelope.ts", "ADR-0182/0227 (envelope firmado v2: RFC 8785 JCS, domain separation, context binding, hash-chain; Ap. J)"],
 ];
 
 const A = data.android;

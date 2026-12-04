@@ -32,6 +32,7 @@ import type { Diagnostic } from "./diagnostics";
 import type { SduiEnvelope } from "./envelope";
 import { verifyEnvelopeSignature } from "./sign";
 import type { SduiSig, VerifyFn } from "./sign";
+import type { SduiSigner } from "./signer";
 
 export const CRYPTO_MODULE = "crypto";
 
@@ -45,6 +46,14 @@ export const cryptoModuleDef: NativeModuleDef = {
         verify: {
             input: { payload: "string", sig: "string", key: "string" },
             output: { ok: "boolean" },
+        },
+        generateKeyPair: {
+            input: { alias: "string" },
+            output: { key: "string" },
+        },
+        sign: {
+            input: { alias: "string", payload: "string" },
+            output: { sig: "string", key: "string" },
         },
     },
 };
@@ -104,4 +113,49 @@ export async function verifyEnvelopeViaModule(
         };
     }
     return verifyEnvelopeSignature(env, verify);
+}
+
+/** ADR-0228 §S6 — crea un `SduiSigner` respaldado por el módulo host `crypto`
+ *  (`generateKeyPair` + `sign`) para firmar acciones PoP en dispositivos
+ *  nativos (Android/Linux/Windows). Devuelve `null` si el módulo no está
+ *  negociado o no soporta firma. */
+export async function moduleDeviceSigner(
+    entry: ModuleEntry | ModuleHandle | null | undefined,
+    alias = "device-session",
+    kid?: string,
+): Promise<SduiSigner | null> {
+    if (!entry || !isHandle(entry)) return null;
+    try {
+        const gen = (await entry.invoke("generateKeyPair", { alias })) as {
+            key?: unknown;
+        } | null;
+        if (!gen || typeof gen.key !== "string" || gen.key.length === 0) {
+            return null;
+        }
+        const pubKey = gen.key;
+        const signerKid = kid ?? alias;
+        return {
+            alg: "ed25519",
+            kid: () => signerKid,
+            publicKey: () => pubKey,
+            sign: async (payload: string): Promise<SduiSig> => {
+                const res = (await entry.invoke("sign", {
+                    alias,
+                    payload,
+                })) as { sig?: unknown; key?: unknown } | null;
+                if (!res || typeof res.sig !== "string" || res.sig.length === 0) {
+                    throw new Error("crypto.sign: firma ausente");
+                }
+                return {
+                    alg: "ed25519",
+                    kid: signerKid,
+                    key: typeof res.key === "string" && res.key.length > 0
+                        ? res.key : pubKey,
+                    sig: res.sig,
+                };
+            },
+        };
+    } catch {
+        return null;
+    }
 }

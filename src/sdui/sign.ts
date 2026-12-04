@@ -1,90 +1,147 @@
-// src/sdui/sign.ts — firma del envelope SDUI (ADR-0182 §seguridad).
+// src/sdui/sign.ts — firma del envelope SDUI y frames A2UI (ADR-0182, ADR-0226, ADR-0227).
 // Un documento remoto es una frontera de confianza: sin firma, el
 // servidor o la red comprometidos inyectan UI + intents arbitrarios.
 //
-// Contrato:
-// - `sig` es OBJETO, no string opaco: {alg, key, sig} — alg permite
-//   rotación de esquemas; key = clave pública ed25519 en base64url
-//   (JWK x); sig = firma en base64url.
-// - Lo firmado es el envelope COMPLETO menos `sig`, serializado con
-//   `canonicalJson` (claves ordenadas, sin espacios) — el mismo canon
-//   que `manifestDigest` usa para comparar manifiestos.
-// - La verificación es INYECTADA: `VerifyFn` la provee el llamador —
-//   node:crypto en CLI/servidor gateway; en motores embebidos (sin
-//   WebCrypto) el comando de módulo host `crypto.verify` (pendiente —
-//   el punto de inyección ya es el contrato).
-// - Verificar es PASO ASYNC separado del mount/serve: el llamador del
-//   transporte lo exige antes de montar — `validateEnvelope` solo
-//   chequea presencia/forma del campo.
+// Contrato v2 (ADR-0227):
+// - Canonicalización estricta RFC 8785 (JCS) en `src/sdui/jcs.ts`.
+// - Domain separation explícita por protocolo (`SIG_DOMAINS`):
+//     elur.sdui.envelope.v2\0 + jcs(envelope − sig)
+//     elur.a2ui.frame.v2\0 + jcs(frame − sig)
+// - Context binding dentro del payload firmado: `aud`, `docId`/`surfaceId`,
+//   `tenant`, `sessionId`, `notBefore`, `notAfter`.
+// - Hash-chained frames A2UI v2: `prevHash` + `snapshotHash` firmados.
+// - Compatibilidad explícita con v1 (`sdui: 1`, `a2ui: 1`) sin prefijo de
+//   dominio; la política del cliente puede bloquear v1 vía `minSduiVersion`.
 
 import { diagnostic, type Diagnostic } from "./diagnostics";
 import type { SduiEnvelope } from "./envelope";
+import { sha256Base64Url } from "./hash";
+import { jcsStringify } from "./jcs";
 
-/** Firma del envelope — campos base64url (consistencia JWK). */
+/** Prefijos de separación de dominio criptográfico (ADR-0227/0228/0229).
+ *  Incluyen byte NUL (`\0`) separador para evitar ambigüedad de prefijo. */
+export const SIG_DOMAINS = {
+    sduiEnvelopeV2: "elur.sdui.envelope.v2\0",
+    a2uiFrameV2: "elur.a2ui.frame.v2\0",
+    actionV1: "elur.action.v1\0",
+    keysetV1: "elur.keyset.v1\0",
+    delegationV1: "elur.delegation.v1\0",
+    epochResetV1: "elur.epoch.reset.v1\0",
+} as const;
+
+export type SigDomain = (typeof SIG_DOMAINS)[keyof typeof SIG_DOMAINS];
+
+/** Firma criptográfica — campos base64url (consistencia JWK). */
 export type SduiSig = {
     alg: "ed25519";
     /** Clave pública esperada (JWK `x`, base64url). */
     key: string;
-    /** ADR-0185 §seguridad — id de clave para rotación: el cliente la
-     *  resuelve contra su keyring (`trustedSigners[kid]`) y exige que
-     *  coincida con `key`; un kid revocado ausente del keyring falla
-     *  cerrado aunque la firma verifique. */
+    /** ADR-0185 — id de clave para rotación: el cliente la resuelve contra
+     *  su keyring (`trustedSigners[kid]`) o cadena de confianza (ADR-0229). */
     kid?: string;
-    /** Firma sobre canonicalJson(envelope − sig). */
+    /** Firma base64url sobre el payload con domain separation. */
     sig: string;
+    /** ADR-0229 — cadena de delegación opcional (`DelegationToken[]`)
+     *  que enlaza una clave efímera de agente con el Root/Keyset del cliente. */
+    chain?: unknown[];
 };
 
-export const A2UI_WIRE_VERSION = 1;
+export const A2UI_WIRE_LEGACY_VERSION = 1;
+export const A2UI_WIRE_VERSION = 2;
+export const A2UI_WIRE_SUPPORTED_VERSIONS = [1, 2] as const;
 
-/** ADR-0226 — frame A2UI autenticado en tránsito: cubre superficie, modo
- *  incremental (`append`), mensajes y contador monótono `seq` con la
- *  misma firma Ed25519 que `SduiEnvelope`. */
+export function isSupportedA2uiWireVersion(v: unknown): v is 1 | 2 {
+    return v === 1 || v === 2;
+}
+
+/** ADR-0226 / ADR-0227 — frame A2UI autenticado en tránsito: cubre
+ *  superficie, contexto (`aud`/`tenant`/`sessionId`), modo incremental
+ *  (`append`), mensajes, `seq`, ventana temporal (`notBefore`/`notAfter`)
+ *  y encadenamiento criptográfico (`prevHash`/`snapshotHash`). */
 export type SignedA2uiFrame = {
     a2ui: number;
     surfaceId: string;
     append: boolean;
     messages: unknown[];
+    aud?: string;
+    tenant?: string;
+    sessionId?: string;
     seq?: number;
+    notBefore?: number;
     notAfter?: number;
+    /** SHA-256 base64url del payload canónico firmado del frame previo en
+     *  la misma superficie; `null` en checkpoints (`append: false`). */
+    prevHash?: string | null;
+    /** SHA-256 base64url del estado lógico resultante (`dataModel`). */
+    snapshotHash?: string;
     sig?: SduiSig;
 };
 
-/** JSON canónico: claves ordenadas recursivamente, sin espacios —
- *  determinista entre motores (mismo canon para digests y firmas). */
+/** JSON canónico estricto RFC 8785 (JCS) — determinista entre JS, Go,
+ *  Kotlin y C++. */
 export function canonicalJson(v: unknown): string {
-    if (v === null || typeof v !== "object") return JSON.stringify(v);
-    if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
-    const o = v as Record<string, unknown>;
-    return "{" + Object.keys(o).sort()
-        .map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`)
-        .join(",") + "}";
+    return jcsStringify(v);
 }
 
-/** Payload firmado: el envelope sin el campo `sig`. Copia explícita —
- *  el object-rest de ES5 genera el helper `_objectWithoutProperties` +
- *  `var _excluded` a nivel global del bundle, que colisiona entre
- *  bundles concatenados (paridad Hermes) — bucle manual, sin helper. */
+/** Payload firmado del envelope SDUI (sin `sig`). Bucle manual sin
+ *  object-rest para evitar colisión de `_objectWithoutProperties` en Hermes.
+ *  v2 (`sdui >= 2`): antepone `SIG_DOMAINS.sduiEnvelopeV2`.
+ *  v1 (`sdui === 1`): legado sin prefijo de dominio. */
 export function sigPayload(env: SduiEnvelope): string {
     const rest: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(env as Record<string, unknown>)) {
-        if (k !== "sig") rest[k] = v;
+    const entries = Object.entries(env as Record<string, unknown>);
+    for (let i = 0; i < entries.length; i++) {
+        const k = entries[i][0];
+        if (k !== "sig") rest[k] = entries[i][1];
     }
-    return canonicalJson(rest);
+    const canon = jcsStringify(rest);
+    return (env.sdui ?? 1) >= 2 ? SIG_DOMAINS.sduiEnvelopeV2 + canon : canon;
 }
 
-/** ADR-0226 — payload canónico firmado de un frame A2UI. Acota las
- *  claves cubiertas para que metadatos de transporte (`rev`, `changed`)
- *  no invaliden la firma original del emisor. */
+/** Digest SHA-256 base64url del payload canónico de un `SduiEnvelope`. */
+export function envelopeHash(env: SduiEnvelope): string {
+    return sha256Base64Url(sigPayload(env));
+}
+
+/** ADR-0226 / ADR-0227 — payload canónico firmado de un frame A2UI.
+ *  Acota las claves cubiertas para que metadatos de transporte (`rev`,
+ *  `changed`) no invaliden la firma original del emisor.
+ *  v2 (`a2ui >= 2`): antepone `SIG_DOMAINS.a2uiFrameV2` e incluye context
+ *  binding + hash-chain (`aud`, `tenant`, `sessionId`, `notBefore`,
+ *  `prevHash`, `snapshotHash`). */
 export function a2uiSigPayload(frame: SignedA2uiFrame): string {
+    const ver = frame.a2ui ?? A2UI_WIRE_LEGACY_VERSION;
     const obj: Record<string, unknown> = {
-        a2ui: frame.a2ui ?? A2UI_WIRE_VERSION,
+        a2ui: ver,
         surfaceId: frame.surfaceId,
         append: frame.append === true,
         messages: frame.messages,
     };
     if (frame.seq !== undefined) obj.seq = frame.seq;
     if (frame.notAfter !== undefined) obj.notAfter = frame.notAfter;
-    return canonicalJson(obj);
+    if (ver >= 2) {
+        if (frame.aud !== undefined) obj.aud = frame.aud;
+        if (frame.tenant !== undefined) obj.tenant = frame.tenant;
+        if (frame.sessionId !== undefined) obj.sessionId = frame.sessionId;
+        if (frame.notBefore !== undefined) obj.notBefore = frame.notBefore;
+        if (frame.prevHash !== undefined) obj.prevHash = frame.prevHash;
+        if (frame.snapshotHash !== undefined) obj.snapshotHash = frame.snapshotHash;
+    }
+    const canon = jcsStringify(obj);
+    return ver >= 2 ? SIG_DOMAINS.a2uiFrameV2 + canon : canon;
+}
+
+/** ADR-0227 — hash SHA-256 base64url de un frame A2UI sobre su payload
+ *  canónico firmado. Usado como `prevHash` del frame siguiente y como
+ *  prueba WYSIWYS (`frameHash`) en acciones del cliente (ADR-0228). */
+export function a2uiFrameHash(frame: SignedA2uiFrame): string {
+    return sha256Base64Url(a2uiSigPayload(frame));
+}
+
+/** ADR-0227 — hash SHA-256 base64url de un snapshot de `dataModel` o
+ *  estado lógico serializable en JCS. */
+export function a2uiSnapshotHash(state: unknown): string {
+    return sha256Base64Url(jcsStringify(state));
 }
 
 /** Verificador inyectable — sync o async (módulo host en embebidos,
@@ -124,16 +181,16 @@ export function checkSigShape(
                 "error", `sig.${f} ausente o no-string`));
         }
     }
+    if (o.chain !== undefined && !Array.isArray(o.chain)) {
+        diags.push(diagnostic("sdui.sig.shape", "intent-auth",
+            "error", "sig.chain debe ser un array de tokens de delegación"));
+    }
     return diags;
 }
 
 /** Chequeo de confianza del firmante (ADR-0185): la verificación
  *  criptográfica prueba integridad, no autorización — `trustedSigners`
- *  es la política del CLIENTE (nunca del wire): un envelope que firma
- *  con una clave fuera del conjunto se rechaza con
- *  `sdui.sig.untrusted`. Forma `Record<kid, pubkey>`: `sig.kid`
- *  presente debe resolver a la misma `key` (rotación con pin); como
- *  array, `key` debe pertenecer a la lista. */
+ *  es la política del CLIENTE (nunca del wire). */
 export function checkTrustedSigner(
     sig: SduiSig,
     trusted: Record<string, string> | string[],
@@ -184,7 +241,7 @@ export async function verifyEnvelopeSignature(
     return { ok: valid && diags.length === 0, diagnostics: diags };
 }
 
-/** ADR-0226 — verificación criptográfica de un `SignedA2uiFrame`. */
+/** ADR-0226 / ADR-0227 — verificación criptográfica de un `SignedA2uiFrame`. */
 export async function verifyA2uiSignature(
     frame: SignedA2uiFrame,
     verify: VerifyFn,
@@ -198,10 +255,11 @@ export async function verifyA2uiSignature(
                 "frame A2UI no es objeto")],
         };
     }
-    if ((frame.a2ui ?? A2UI_WIRE_VERSION) !== A2UI_WIRE_VERSION) {
+    const ver = frame.a2ui ?? A2UI_WIRE_LEGACY_VERSION;
+    if (!isSupportedA2uiWireVersion(ver)) {
         diags.push(diagnostic("sdui.a2ui.version", "schema", "error",
             `a2ui wire=${String(frame.a2ui)} no soportada`,
-            { expected: String(A2UI_WIRE_VERSION), actual: String(frame.a2ui) }));
+            { expected: "1 | 2", actual: String(frame.a2ui) }));
     }
     if (typeof frame.surfaceId !== "string" || frame.surfaceId.length === 0 ||
         !Array.isArray(frame.messages)) {

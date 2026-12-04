@@ -18,7 +18,7 @@
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import {
     createPrivateKey, createPublicKey, generateKeyPairSync, sign as
-        cryptoSign, verify as cryptoVerify,
+        cryptoSign, timingSafeEqual, verify as cryptoVerify,
 } from "node:crypto";
 import { spawnSync, execFileSync } from "node:child_process";
 import { join, resolve, dirname } from "node:path";
@@ -36,7 +36,10 @@ import {
     EXPR_OPS, EXPR_SIGNATURES,
     A2UI_BASIC_CATALOG, A2UI_BASIC_CATALOG_V1, A2UI_CATALOG_SPEC,
     A2UI_COMPONENTS, A2UI_VERSIONS, A2UI_WIRE_VERSION,
-    a2uiSigPayload, verifyA2uiSignature,
+    a2uiFrameHash, a2uiSigPayload, envelopeHash,
+    epochResetSigPayload, isolateUntrustedActionData,
+    signRfc9421Request, verifyA2uiSignature, verifyRfc9421Request,
+    verifySignedAction, verifySignedEpochReset, verifySignedKeyset,
     createA2uiRenderer, diagnostic,
 } from "../src/sdui/index.ts";
 import { CAPABILITY_PLATFORMS } from "../src/ir/schema.ts";
@@ -63,9 +66,13 @@ if (!sub || sub === "help" || sub === "--help" || sub === "-h" ||
         "  serve <file> [--platform <p>]        Payload servido por perfil\n" +
         "  keygen [--out <prefijo>]             Genera par Ed25519 (.key/.pub)\n" +
         "  sign <file> --key <pem> [--kid id]   Firma un envelope con Ed25519\n" +
-        "  gateway [--dir docs] [--port 8471]   Servidor HTTP vivo SDUI/A2UI\n" +
-        "          [--key k.key --pubkey k.pub --require-sig] [--port-fallback]\n" +
-        "  mcp [--key k.key --kid app]          Servidor MCP stdio JSON-RPC\n" +
+        "  reset-epoch --key <root.key> --aud <appId> [--epoch-seq N] [--out f]\n" +
+        "                                       Emite un SignedEpochReset firmado\n" +
+        "  gateway [--dir docs] [--host 127.0.0.1] [--port 8471]\n" +
+        "          [--pubkey k.pub --require-sig] [--aud appId]\n" +
+        "          [--auth-token tok | --publish-pubkey kid=x] [--cors-origin o]\n" +
+        "          [--data-plane-only] [--require-action-pop] [--dev-autosign]\n" +
+        "  mcp [--key k.key --kid app --aud appId] [--auth-token tok]\n" +
         "      [--gateway http://127.0.0.1:8471]",
     );
     process.exit(0);
@@ -79,7 +86,9 @@ const flag = (name) => {
 };
 const VALUE_FLAGS = new Set(["manifest", "platform", "profile",
     "viewport", "platforms", "tol", "out", "key", "pubkey", "dir",
-    "port", "gateway", "kid", "max-body"]);
+    "port", "host", "gateway", "kid", "max-body", "auth-token",
+    "publish-pubkey", "cors-origin", "aud", "keyset", "scope",
+    "epoch-seq", "new-seq-floor", "root-pubkey"]);
 const file = args.find((a, i) => i > 0 && !a.startsWith("--") &&
     !VALUE_FLAGS.has(args[i - 1]?.slice(2)));
 
@@ -141,6 +150,60 @@ if (sub === "keygen") {
     writeFileSync(`${out}.pub`, x + "\n");
     console.log(`keygen → ${out}.key (pkcs8 pem) + ${out}.pub (x=${x})`);
     process.exit(0);
+}
+
+if (sub === "reset-epoch") {
+    const keyFile = flag("key");
+    const aud = flag("aud");
+    if (!keyFile || !existsSync(resolve(keyFile))) {
+        die("[sdui] reset-epoch exige --key <root.key>");
+    }
+    if (!aud) {
+        die("[sdui] reset-epoch exige --aud <applicationId>");
+    }
+    const priv = createPrivateKey(readFileSync(resolve(keyFile), "utf-8"));
+    const pubX = createPublicKey(priv).export({ format: "jwk" }).x;
+    const kid = flag("kid") ?? "root";
+    const epochSeq = Number(flag("epoch-seq") ?? "1");
+    const newSeqFloor = Number(flag("new-seq-floor") ?? "0");
+    const scope = flag("scope") ?? "*";
+    const base = {
+        type: "epoch-reset",
+        version: 1,
+        aud,
+        scope,
+        epochSeq,
+        newSeqFloor,
+        issuedAt: Date.now(),
+    };
+    const sig = cryptoSign(null, Buffer.from(epochResetSigPayload(base), "utf8"), priv)
+        .toString("base64url");
+    const outObj = { ...base, sig: { alg: "ed25519", kid, key: pubX, sig } };
+    const outFile = flag("out");
+    const json = JSON.stringify(outObj, null, 2) + "\n";
+    if (outFile) {
+        writeFileSync(resolve(outFile), json);
+        console.log(`reset-epoch → ${outFile} (epochSeq=${epochSeq}, scope=${scope})`);
+    } else {
+        process.stdout.write(json);
+    }
+    process.exit(0);
+}
+
+function makePemSigner(privPem, kid = "app") {
+    const priv = createPrivateKey(privPem);
+    const pub = createPublicKey(priv).export({ format: "jwk" }).x;
+    return {
+        alg: "ed25519",
+        kid: () => kid,
+        publicKey: () => pub,
+        sign: async (payload) => ({
+            alg: "ed25519",
+            kid,
+            key: pub,
+            sig: cryptoSign(null, Buffer.from(payload, "utf8"), priv).toString("base64url"),
+        }),
+    };
 }
 
 function signEnvelopeWithPem(env, privPem, kid) {
@@ -716,6 +779,60 @@ if (sub === "gateway") {
     //   POST /action     → registra acciones de vuelta desde la app (a2ui.action / intents)
     //   GET  /actions    → devuelve cola reciente de acciones para inspección del agente
     const port = Number(flag("port") ?? "8471");
+    const host = flag("host") ?? "127.0.0.1";
+    const isLoopback = host === "127.0.0.1" || host === "::1" || host === "localhost";
+    const isProd = process.env.NODE_ENV === "production" ||
+        process.env.ELUR_ENV === "prod" ||
+        process.env.ELUR_ENV === "production";
+    const dataPlaneOnly = args.includes("--data-plane-only");
+    const devAutosign = args.includes("--dev-autosign");
+    const requireActionPop = args.includes("--require-action-pop");
+    const expectedAud = flag("aud");
+    const authToken = flag("auth-token") ?? process.env.ELUR_PUBLISH_TOKEN ?? null;
+    const publishPubArg = flag("publish-pubkey");
+    const publishPubKeys = {};
+    if (publishPubArg) {
+        for (const entry of publishPubArg.split(",")) {
+            const eq = entry.indexOf("=");
+            if (eq > 0) {
+                const k = entry.slice(0, eq).trim();
+                const raw = entry.slice(eq + 1).trim();
+                publishPubKeys[k] = existsSync(resolve(raw))
+                    ? readFileSync(resolve(raw), "utf-8").trim()
+                    : raw;
+            } else if (entry.trim()) {
+                const raw = entry.trim();
+                publishPubKeys["app"] = existsSync(resolve(raw))
+                    ? readFileSync(resolve(raw), "utf-8").trim()
+                    : raw;
+            }
+        }
+    }
+    const rootPubArg = flag("root-pubkey");
+    const rootPubkey = rootPubArg
+        ? (existsSync(resolve(rootPubArg))
+            ? readFileSync(resolve(rootPubArg), "utf-8").trim()
+            : rootPubArg)
+        : pubkey;
+    const corsOriginArg = flag("cors-origin");
+    const allowedOrigins = corsOriginArg
+        ? corsOriginArg.split(",").map((s) => s.trim()).filter(Boolean)
+        : null;
+    const keysetFile = flag("keyset");
+    let currentKeyset = keysetFile && existsSync(resolve(keysetFile))
+        ? JSON.parse(readFileSync(resolve(keysetFile), "utf-8"))
+        : null;
+    if (devAutosign && (!isLoopback || isProd)) {
+        die("[sdui] --dev-autosign está prohibido fuera de loopback o en producción (ADR-0228)");
+    }
+    if (!dataPlaneOnly && (!isLoopback || isProd) &&
+        !authToken && Object.keys(publishPubKeys).length === 0) {
+        die("[sdui] Control Plane expuesto (no-loopback o producción) exige " +
+            "--auth-token, --publish-pubkey o --data-plane-only (ADR-0228)");
+    }
+    if (devAutosign) {
+        console.error("[sdui] WARN: --dev-autosign activo (solo desarrollo local en loopback)");
+    }
     // ADR-0226: puerto estricto por defecto — clientes y MCP fijan :8471;
     // avanzar en silencio los dejaba hablando con otro proceso.
     const allowPortFallback = args.includes("--port-fallback");
@@ -723,15 +840,25 @@ if (sub === "gateway") {
     const docsDir = flag("dir");
     const keyFile = flag("key");
     const defaultKid = flag("kid") ?? "app";
-    const gatewayPrivPem = keyFile && existsSync(resolve(keyFile))
+    const gatewayPrivPem = devAutosign && keyFile && existsSync(resolve(keyFile))
         ? readFileSync(resolve(keyFile), "utf-8")
         : null;
+    if (keyFile && !devAutosign) {
+        console.error("[sdui] nota: --key ignorado en gateway sin --dev-autosign " +
+            "(ADR-0228: el Data Plane no auto-firma; el emisor firma antes de /publish)");
+    }
     const docIdRe = /^[A-Za-z0-9_-]+$/;
     const actionKindRe = /^[A-Za-z0-9_.:-]{1,64}$/;
     const docsMem = new Map();
     const a2uiRenderer = createA2uiRenderer();
     const a2uiHistory = new Map();
     const a2uiFrames = new Map();
+    const a2uiLastHash = new Map();
+    const knownFrameHashes = new Set();
+    const sessionKeys = new Map();
+    const sessionActionSeq = new Map();
+    const seenActionNonces = new Set();
+    let lastSignedEpochReset = null;
     const actionsLog = [];
     const sseClients = new Set();
     let rev = 0;
@@ -810,10 +937,53 @@ if (sub === "gateway") {
         } catch { /* estado corrupto — arranque limpio */ }
     }
 
-    const CORS_HEADERS = {
-        "access-control-allow-origin": "*",
-        "access-control-allow-methods": "GET, POST, OPTIONS",
-        "access-control-allow-headers": "content-type, if-none-match",
+    const corsHeadersFor = (req) => {
+        const origin = req?.headers?.origin;
+        const base = {
+            "access-control-allow-methods": "GET, POST, OPTIONS",
+            "access-control-allow-headers":
+                "content-type, if-none-match, authorization, signature, signature-input, content-digest",
+        };
+        if (allowedOrigins) {
+            if (typeof origin === "string" && allowedOrigins.includes(origin)) {
+                return { ...base, "access-control-allow-origin": origin, vary: "Origin" };
+            }
+            return base;
+        }
+        if (isLoopback && !isProd) {
+            return { ...base, "access-control-allow-origin": "*" };
+        }
+        return base;
+    };
+
+    const hasControlPlaneAuth = Boolean(authToken) || Object.keys(publishPubKeys).length > 0;
+    const verifyControlPlaneAuth = async (req, rawBody, pathname) => {
+        if (!hasControlPlaneAuth) return { ok: true };
+        const authHdr = req.headers?.authorization ?? "";
+        if (authToken && typeof authHdr === "string" && authHdr.startsWith("Bearer ")) {
+            const got = Buffer.from(authHdr.slice(7).trim(), "utf8");
+            const want = Buffer.from(authToken, "utf8");
+            if (got.length === want.length && timingSafeEqual(got, want)) {
+                return { ok: true };
+            }
+        }
+        if (Object.keys(publishPubKeys).length > 0 &&
+            req.headers?.["signature-input"] && req.headers?.signature) {
+            const r = await verifyRfc9421Request(
+                {
+                    method: req.method ?? "POST",
+                    path: pathname,
+                    authority: req.headers?.host,
+                    body: rawBody,
+                    headers: req.headers ?? {},
+                },
+                makeVerifier(null),
+                publishPubKeys,
+            );
+            if (r.ok) return { ok: true, keyid: r.keyid };
+            return { ok: false, error: r.error ?? "RFC 9421 inválido" };
+        }
+        return { ok: false, error: "autenticación Control Plane requerida (Bearer o RFC 9421)" };
     };
 
     const broadcastLive = (payload) => {
@@ -825,7 +995,7 @@ if (sub === "gateway") {
 
     const maxBodyBytes = Math.max(4096, Number(flag("max-body") ?? String(1024 * 1024)));
     const maxActionBytes = 64 * 1024;
-    const readJsonBody = (req, limit = maxBodyBytes) => new Promise((resolveBody, rejectBody) => {
+    const readRawBody = (req, limit = maxBodyBytes) => new Promise((resolveBody, rejectBody) => {
         let body = "";
         let byteLen = 0;
         let tooLarge = false;
@@ -845,38 +1015,67 @@ if (sub === "gateway") {
         });
         req.on("end", () => {
             if (tooLarge) return;
-            try {
-                resolveBody(body ? JSON.parse(body) : {});
-            } catch (err) {
-                rejectBody(err);
-            }
+            resolveBody(body);
         });
         req.on("error", rejectBody);
     });
+    const readJsonBody = async (req, limit = maxBodyBytes) => {
+        const raw = await readRawBody(req, limit);
+        return raw ? JSON.parse(raw) : {};
+    };
 
     const { createServer } = await import("node:http");
     const srv = createServer(async (req, res) => {
+        const corsHeaders = corsHeadersFor(req);
         const send = (code, obj) => {
             res.writeHead(code, {
-                ...CORS_HEADERS,
+                ...corsHeaders,
                 "content-type": "application/json; charset=utf-8",
             });
             res.end(JSON.stringify(obj));
         };
         if (req.method === "OPTIONS") {
-            res.writeHead(204, CORS_HEADERS);
+            res.writeHead(204, corsHeaders);
             return res.end();
         }
         const urlObj = new URL(req.url ?? "/", "http://127.0.0.1");
         const pathname = urlObj.pathname;
 
+        if (req.method === "GET" && pathname === "/keyset.json") {
+            if (!currentKeyset) {
+                return send(404, { ok: false, error: "keyset no configurado" });
+            }
+            return send(200, currentKeyset);
+        }
+
+        if (req.method === "POST" && pathname === "/session") {
+            let body;
+            try { body = await readJsonBody(req, 16 * 1024); } catch {
+                return send(400, { ok: false, error: "body no es JSON" });
+            }
+            if (!body || typeof body.sessionId !== "string" || body.sessionId.length < 4 ||
+                typeof body.devicePubKey !== "string" || body.devicePubKey.length < 32) {
+                return send(400, {
+                    ok: false,
+                    diagnostics: [{
+                        rule: "sdui.session.shape", class: "schema", severity: "error",
+                        message: "POST /session exige {sessionId, devicePubKey}",
+                    }],
+                });
+            }
+            sessionKeys.set(body.sessionId, body.devicePubKey);
+            return send(200, { ok: true, sessionId: body.sessionId });
+        }
+
         if (req.method === "GET" &&
             (pathname === "/" || pathname === "/favicon.ico")) {
             return send(200, {
                 ok: true, rev, seqFloor, epoch,
+                dataPlaneOnly,
+                aud: expectedAud ?? null,
                 dir: docsDir ? resolve(docsDir) : null,
                 rutas: "POST /serve | POST /publish | GET /poll | " +
-                    "GET /stream | POST /action | GET /actions",
+                    "GET /stream | POST /session | POST /action | GET /actions | GET /keyset.json",
             });
         }
 
@@ -946,7 +1145,7 @@ if (sub === "gateway") {
 
         if (req.method === "GET" && pathname === "/stream") {
             res.writeHead(200, {
-                ...CORS_HEADERS,
+                ...corsHeaders,
                 "content-type": "text/event-stream; charset=utf-8",
                 "cache-control": "no-cache, no-transform",
                 connection: "keep-alive",
@@ -977,7 +1176,80 @@ if (sub === "gateway") {
             return;
         }
 
+        if (req.method === "POST" && pathname === "/admin/epoch-reset") {
+            if (dataPlaneOnly) {
+                return send(403, { ok: false, error: "Control Plane deshabilitado (--data-plane-only)" });
+            }
+            let raw;
+            try { raw = await readRawBody(req, 64 * 1024); } catch {
+                return send(400, { ok: false, error: "body ilegible" });
+            }
+            const auth = await verifyControlPlaneAuth(req, raw, pathname);
+            if (!auth.ok) return send(401, { ok: false, error: auth.error });
+            let resetObj;
+            try { resetObj = raw ? JSON.parse(raw) : {}; } catch {
+                return send(400, { ok: false, error: "body no es JSON" });
+            }
+            if (!rootPubkey) {
+                return send(400, { ok: false, error: "gateway sin --root-pubkey/--pubkey para verificar epoch-reset" });
+            }
+            const v = await verifySignedEpochReset(resetObj, makeVerifier(null), {
+                rootKeys: [rootPubkey],
+                ...(expectedAud ? { expectedAud } : {}),
+                currentEpochSeq: lastSignedEpochReset?.epochSeq ?? 0,
+            });
+            if (!v.ok) {
+                return send(400, { ok: false, diagnostics: v.diagnostics });
+            }
+            lastSignedEpochReset = resetObj;
+            seqFloor = resetObj.newSeqFloor;
+            rev += 1;
+            saveState();
+            broadcastLive({
+                kind: "epoch-reset",
+                epochReset: resetObj,
+                rev,
+                epoch,
+                changed: true,
+            });
+            return send(200, { ok: true, rev, epochSeq: resetObj.epochSeq, seqFloor });
+        }
+
+        if (req.method === "POST" && pathname === "/admin/keyset") {
+            if (dataPlaneOnly) {
+                return send(403, { ok: false, error: "Control Plane deshabilitado (--data-plane-only)" });
+            }
+            let raw;
+            try { raw = await readRawBody(req, 256 * 1024); } catch {
+                return send(400, { ok: false, error: "body ilegible" });
+            }
+            const auth = await verifyControlPlaneAuth(req, raw, pathname);
+            if (!auth.ok) return send(401, { ok: false, error: auth.error });
+            let ksObj;
+            try { ksObj = raw ? JSON.parse(raw) : {}; } catch {
+                return send(400, { ok: false, error: "body no es JSON" });
+            }
+            if (!rootPubkey) {
+                return send(400, { ok: false, error: "gateway sin --root-pubkey/--pubkey para verificar keyset" });
+            }
+            const v = await verifySignedKeyset(ksObj, makeVerifier(null), {
+                rootKeys: [rootPubkey],
+                ...(expectedAud ? { expectedAud } : {}),
+                ...(currentKeyset ? { lastKeysetVersion: currentKeyset.keysetVersion } : {}),
+            });
+            if (!v.ok) {
+                return send(400, { ok: false, diagnostics: v.diagnostics });
+            }
+            currentKeyset = ksObj;
+            return send(200, { ok: true, keysetVersion: ksObj.keysetVersion });
+        }
+
         if (req.method === "GET" && pathname === "/actions") {
+            if (dataPlaneOnly) {
+                return send(403, { ok: false, error: "Control Plane deshabilitado (--data-plane-only)" });
+            }
+            const auth = await verifyControlPlaneAuth(req, "", pathname);
+            if (!auth.ok) return send(401, { ok: false, error: auth.error });
             const clear = urlObj.searchParams.get("clear") === "1";
             const copy = actionsLog.slice();
             if (clear) {
@@ -1026,22 +1298,78 @@ if (sub === "gateway") {
                     }],
                 });
             }
+            let popVerified = false;
+            let isolated = undefined;
+            if (requireActionPop || act.clientSig !== undefined) {
+                const regPub = typeof act.sessionId === "string"
+                    ? sessionKeys.get(act.sessionId) : undefined;
+                if (requireActionPop && !regPub) {
+                    return send(401, {
+                        ok: false,
+                        diagnostics: [{
+                            rule: "sdui.action.session_unknown",
+                            class: "intent-auth",
+                            severity: "error",
+                            message: "sesión no registrada en POST /session (PoP requerido)",
+                        }],
+                    });
+                }
+                const lastSeq = typeof act.sessionId === "string"
+                    ? sessionActionSeq.get(act.sessionId) : undefined;
+                const v = await verifySignedAction(act, makeVerifier(null), {
+                    ...(regPub ? { sessionPubKey: regPub } : {}),
+                    ...(knownFrameHashes.size > 0 ? { knownFrameHashes } : {}),
+                    ...(lastSeq !== undefined ? { lastActionSeq: lastSeq } : {}),
+                    seenNonces: seenActionNonces,
+                });
+                if (!v.ok) {
+                    return send(401, { ok: false, diagnostics: v.diagnostics });
+                }
+                popVerified = true;
+                sessionActionSeq.set(act.sessionId, act.actionSeq);
+                seenActionNonces.add(act.nonce);
+                if (seenActionNonces.size > 2000) seenActionNonces.clear();
+                isolated = isolateUntrustedActionData(act);
+            } else if (Array.isArray(act.untrustedInputPaths) && act.untrustedInputPaths.length > 0) {
+                isolated = isolateUntrustedActionData({
+                    version: 1,
+                    sessionId: act.sessionId ?? "anon",
+                    surfaceId: act.surfaceId ?? "default",
+                    frameHash: act.frameHash ?? "",
+                    actionSeq: act.actionSeq ?? 1,
+                    nonce: act.nonce ?? "00000000",
+                    ts: Date.now(),
+                    kind: act.kind,
+                    platform: act.platform,
+                    payload: act.payload,
+                    untrustedInputPaths: act.untrustedInputPaths,
+                });
+            }
             const entry = {
                 ts: Date.now(),
                 kind: act.kind,
+                popVerified,
                 ...(act.platform !== undefined ? { platform: act.platform } : {}),
                 ...(act.payload !== undefined ? { payload: act.payload } : {}),
+                ...(isolated ? { isolated } : {}),
             };
             actionsLog.push(entry);
             if (actionsLog.length > 50) actionsLog.shift();
             saveState();
             console.error(`[sdui] action ← ${JSON.stringify(entry)}`);
-            return send(200, { ok: true, count: actionsLog.length });
+            return send(200, { ok: true, popVerified, count: actionsLog.length });
         }
 
         if (req.method === "POST" && pathname === "/publish") {
+            if (dataPlaneOnly) {
+                return send(403, { ok: false, error: "Control Plane deshabilitado (--data-plane-only)" });
+            }
+            let rawPub;
             let pub;
-            try { pub = await readJsonBody(req); } catch (err) {
+            try {
+                rawPub = await readRawBody(req);
+                pub = rawPub ? JSON.parse(rawPub) : {};
+            } catch (err) {
                 if (err?.code === "BODY_TOO_LARGE") {
                     return send(413, {
                         diagnostics: [{
@@ -1054,6 +1382,18 @@ if (sub === "gateway") {
                     diagnostics: [{
                         rule: "sdui.gateway.body", class: "schema",
                         severity: "error", message: "body no es JSON",
+                    }],
+                });
+            }
+            const auth = await verifyControlPlaneAuth(req, rawPub, pathname);
+            if (!auth.ok) {
+                return send(401, {
+                    ok: false,
+                    diagnostics: [{
+                        rule: "sdui.gateway.auth",
+                        class: "intent-auth",
+                        severity: "error",
+                        message: auth.error,
                     }],
                 });
             }
@@ -1073,8 +1413,6 @@ if (sub === "gateway") {
                 const surfaceId = inferA2uiSurfaceId(msgs, pub?.surfaceId) ?? "agente";
                 const prevHist = append ? (a2uiHistory.get(surfaceId) ?? []) : [];
 
-                // Validación transaccional en renderer temporal: un lote con
-                // errores o mensajes rechazados no muta estado ni consume rev.
                 const scratch = createA2uiRenderer();
                 for (const bm of prevHist) scratch.apply(bm);
                 const applyDiags = promoteA2uiRejects(
@@ -1095,20 +1433,39 @@ if (sub === "gateway") {
                     return send(400, { ok: false, diagnostics: diags });
                 }
 
+                const frameVer = typeof pub?.a2ui === "number" ? pub.a2ui : A2UI_WIRE_VERSION;
                 let frame = {
-                    a2ui: A2UI_WIRE_VERSION,
+                    a2ui: frameVer,
                     surfaceId,
                     append,
                     messages: msgs,
+                    ...(typeof pub?.aud === "string" ? { aud: pub.aud } : {}),
+                    ...(typeof pub?.tenant === "string" ? { tenant: pub.tenant } : {}),
+                    ...(typeof pub?.sessionId === "string" ? { sessionId: pub.sessionId } : {}),
                     ...(typeof pub?.seq === "number" ? { seq: pub.seq } : {}),
+                    ...(typeof pub?.notBefore === "number" ? { notBefore: pub.notBefore } : {}),
                     ...(typeof pub?.notAfter === "number" ? { notAfter: pub.notAfter } : {}),
+                    ...(pub?.prevHash !== undefined ? { prevHash: pub.prevHash } : {}),
+                    ...(typeof pub?.snapshotHash === "string" ? { snapshotHash: pub.snapshotHash } : {}),
                     ...(pub?.sig ? { sig: pub.sig } : {}),
                 };
-                if (gatewayPrivPem && (!frame.sig || pub?.sign === true)) {
+                if (expectedAud && frame.aud !== expectedAud) {
+                    return send(400, {
+                        ok: false,
+                        diagnostics: [{
+                            rule: "sdui.ctx.aud", class: "intent-auth", severity: "error",
+                            message: `aud="${String(frame.aud)}" !== esperado "${expectedAud}"`,
+                        }],
+                    });
+                }
+                if (devAutosign && gatewayPrivPem && (!frame.sig || pub?.sign === true)) {
                     const nextSeq = typeof frame.seq === "number" && frame.seq >= seqFloor
                         ? frame.seq : seqFloor;
                     seqFloor = nextSeq + 1;
                     frame.seq = nextSeq;
+                    if (frameVer >= 2 && frame.prevHash === undefined) {
+                        frame.prevHash = append ? (a2uiLastHash.get(surfaceId) ?? null) : null;
+                    }
                     frame = signA2uiWithPem(
                         frame, gatewayPrivPem, pub?.kid ?? frame.sig?.kid ?? defaultKid);
                 } else if (typeof frame.seq === "number") {
@@ -1127,6 +1484,22 @@ if (sub === "gateway") {
                     }
                     seqFloor = frame.seq + 1;
                 }
+                if (frameVer >= 2 && append && frame.prevHash !== undefined) {
+                    const wantPrev = a2uiLastHash.get(surfaceId) ?? null;
+                    if (wantPrev !== null && frame.prevHash !== wantPrev) {
+                        return send(409, {
+                            ok: false,
+                            diagnostics: [{
+                                rule: "sdui.a2ui.chain_broken",
+                                class: "intent-auth",
+                                severity: "error",
+                                message: `prevHash="${String(frame.prevHash)}" !== "${wantPrev}"`,
+                                expected: wantPrev,
+                                actual: String(frame.prevHash),
+                            }],
+                        });
+                    }
+                }
                 if (requireSig) {
                     const v = await verifyA2uiSignature(frame, makeVerifier(pubkey));
                     if (!v.ok) {
@@ -1142,18 +1515,23 @@ if (sub === "gateway") {
                 for (const m of msgs) a2uiRenderer.apply(m);
                 const snapshotMessages = [...prevHist, ...msgs];
                 a2uiHistory.set(surfaceId, snapshotMessages);
+                const fHash = a2uiFrameHash(frame);
+                a2uiLastHash.set(surfaceId, fHash);
+                knownFrameHashes.add(fHash);
+                if (knownFrameHashes.size > 500) knownFrameHashes.clear();
                 rev += 1;
                 const nextFrames = [...(a2uiFrames.get(surfaceId) ?? []), { rev, frame }];
                 a2uiFrames.set(surfaceId, nextFrames);
                 liveItem = {
                     rev,
                     kind: "a2ui",
-                    a2ui: A2UI_WIRE_VERSION,
+                    a2ui: frameVer,
                     surfaceId,
                     append,
                     messages: msgs,
                     snapshotMessages,
                     seq: frame.seq ?? null,
+                    frameHash: fHash,
                     ...(frame.sig ? { sig: frame.sig } : {}),
                     frame,
                     updatedAt: Date.now(),
@@ -1169,6 +1547,7 @@ if (sub === "gateway") {
                     ok: true,
                     rev,
                     seq: frame.seq ?? null,
+                    frameHash: fHash,
                     signed: Boolean(frame.sig),
                     kind: "a2ui",
                     surfaceId,
@@ -1188,7 +1567,25 @@ if (sub === "gateway") {
                 });
             }
             env = { ...env };
-            if (gatewayPrivPem && (!env.sig || pub?.sign === true)) {
+            if (expectedAud && env.aud !== expectedAud) {
+                return send(400, {
+                    ok: false,
+                    diagnostics: [{
+                        rule: "sdui.ctx.aud", class: "intent-auth", severity: "error",
+                        message: `aud="${String(env.aud)}" !== esperado "${expectedAud}"`,
+                    }],
+                });
+            }
+            if (env.docId !== undefined && env.docId !== docName) {
+                return send(400, {
+                    ok: false,
+                    diagnostics: [{
+                        rule: "sdui.ctx.doc", class: "intent-auth", severity: "error",
+                        message: `docId="${env.docId}" !== doc="${docName}"`,
+                    }],
+                });
+            }
+            if (devAutosign && gatewayPrivPem && (!env.sig || pub?.sign === true)) {
                 const nextSeq = typeof env.seq === "number" && env.seq >= seqFloor
                     ? env.seq : seqFloor;
                 seqFloor = nextSeq + 1;
@@ -1225,6 +1622,8 @@ if (sub === "gateway") {
                     return send(400, { ok: false, diagnostics: v.diagnostics });
                 }
             }
+            const eHash = envelopeHash(env);
+            knownFrameHashes.add(eHash);
             docsMem.set(docName, env);
             rev += 1;
             liveItem = {
@@ -1232,6 +1631,7 @@ if (sub === "gateway") {
                 kind: "sdui",
                 doc: docName,
                 envelope: env,
+                frameHash: eHash,
                 updatedAt: Date.now(),
             };
             saveState();
@@ -1242,6 +1642,7 @@ if (sub === "gateway") {
                 kind: "sdui",
                 doc: docName,
                 seq: env.seq ?? null,
+                frameHash: eHash,
                 signed: Boolean(env.sig),
                 diagnostics,
             });
@@ -1295,7 +1696,7 @@ if (sub === "gateway") {
         // revivir una copia manipulada).
         if (env && typeof env.etag === "string" &&
             req0.etag === env.etag) {
-            res.writeHead(304, CORS_HEADERS);
+            res.writeHead(304, corsHeaders);
             return res.end();
         }
         if (!env || !profile?.platform) {
@@ -1349,9 +1750,11 @@ if (sub === "gateway") {
             }
             throw e;
         });
-        srv.listen(p, () => {
-            console.error(`[sdui] gateway :${p} — POST /serve + /publish + GET /stream + /poll ` +
+        srv.listen(p, host, () => {
+            console.error(`[sdui] gateway ${host}:${p} — POST /serve + /publish + GET /stream + /poll ` +
                 `${requireSig ? "(firma exigida)" : "(sin firma)"}` +
+                `${dataPlaneOnly ? " [DATA-PLANE-ONLY]" : ""}` +
+                `${hasControlPlaneAuth ? " [AUTH]" : ""}` +
                 (docsDir ? ` almacén=${resolve(docsDir)}` : " (sin --dir: memoria/inline)") +
                 (p !== port ? ` (auto — :${port} ocupado)` : ""));
         });
@@ -1365,9 +1768,25 @@ if (sub === "mcp") {
     const defaultGateway = flag("gateway") ?? "http://127.0.0.1:8471";
     const keyFile = flag("key");
     const defaultKid = flag("kid") ?? "app";
+    const mcpAud = flag("aud");
+    const mcpAuthToken = flag("auth-token") ?? process.env.ELUR_PUBLISH_TOKEN ?? null;
     const mcpPrivPem = keyFile && existsSync(resolve(keyFile))
         ? readFileSync(resolve(keyFile), "utf-8")
         : null;
+    const mcpSigner = mcpPrivPem ? makePemSigner(mcpPrivPem, defaultKid) : null;
+    const mcpLastFrameHash = new Map();
+    const mcpControlHeaders = async (method, path, bodyStr) => {
+        const hdrs = {};
+        if (bodyStr !== undefined) hdrs["content-type"] = "application/json";
+        if (mcpAuthToken) hdrs["authorization"] = `Bearer ${mcpAuthToken}`;
+        if (mcpSigner) {
+            Object.assign(hdrs, await signRfc9421Request(
+                { method, path, body: bodyStr ?? "" },
+                mcpSigner,
+            ));
+        }
+        return hdrs;
+    };
     let mcpSeq = 2;
 
     const tools = [
@@ -1584,7 +2003,8 @@ if (sub === "mcp") {
         if (name === "sdui_actions") {
             const gw = String(a?.gateway ?? defaultGateway).replace(/\/+$/, "");
             const q = a?.clear ? "?clear=1" : "";
-            const r = await fetch(`${gw}/actions${q}`);
+            const hdrs = await mcpControlHeaders("GET", "/actions", "");
+            const r = await fetch(`${gw}/actions${q}`, { headers: hdrs });
             return await r.json();
         }
         if (name === "a2ui_publish") {
@@ -1612,27 +2032,53 @@ if (sub === "mcp") {
                 }
             }
             const surfaceId = inferA2uiSurfaceId(a?.messages, a?.surfaceId) ?? "agente";
+            let prevHash = null;
+            if (append) {
+                prevHash = mcpLastFrameHash.get(surfaceId) ?? null;
+                if (prevHash === null) {
+                    try {
+                        const pr = await fetch(`${gw}/poll?since=0&surfaceId=${encodeURIComponent(surfaceId)}`, {
+                            signal: AbortSignal.timeout(1500),
+                        });
+                        if (pr.ok) {
+                            const pd = await pr.json();
+                            const flist = Array.isArray(pd?.frames) ? pd.frames : [];
+                            if (flist.length > 0) {
+                                prevHash = a2uiFrameHash(flist[flist.length - 1]);
+                            }
+                        }
+                    } catch { /* sin baseline remoto */ }
+                }
+            }
+            const aud = typeof a?.aud === "string" ? a.aud : mcpAud;
             let frame = {
                 a2ui: A2UI_WIRE_VERSION,
                 surfaceId,
                 append,
                 messages: a?.messages,
+                prevHash,
+                ...(aud ? { aud } : {}),
             };
             if (mcpPrivPem) {
                 frame.seq = await syncMcpSeq(gw, a?.seq);
                 frame = signA2uiWithPem(frame, mcpPrivPem, a?.kid ?? defaultKid);
             }
+            const bodyStr = JSON.stringify({
+                kind: "a2ui",
+                ...frame,
+                kid: a?.kid ?? defaultKid,
+                ...(a?.manifest ? { manifest: a.manifest } : {}),
+            });
+            const hdrs = await mcpControlHeaders("POST", "/publish", bodyStr);
             const r = await fetch(`${gw}/publish`, {
                 method: "POST",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify({
-                    kind: "a2ui",
-                    ...frame,
-                    kid: a?.kid ?? defaultKid,
-                    ...(a?.manifest ? { manifest: a.manifest } : {}),
-                }),
+                headers: hdrs,
+                body: bodyStr,
             });
             const data = await r.json();
+            if (r.ok && data.ok !== false) {
+                mcpLastFrameHash.set(surfaceId, a2uiFrameHash(frame));
+            }
             return {
                 ...data,
                 published: r.ok && data.ok !== false,
@@ -1689,22 +2135,29 @@ if (sub === "mcp") {
             let outEnv = { ...env };
             const docName = typeof a.doc === "string" && a.doc ? a.doc : "home";
             const gw = String(a?.gateway ?? defaultGateway).replace(/\/+$/, "");
+            const aud = typeof a?.aud === "string" ? a.aud : mcpAud;
+            if ((outEnv.sdui ?? SDUI_VERSION) >= 2) {
+                if (!outEnv.docId) outEnv.docId = docName;
+                if (aud && !outEnv.aud) outEnv.aud = aud;
+            }
             if (mcpPrivPem) {
                 outEnv.seq = await syncMcpSeq(gw, outEnv.seq);
                 if (!outEnv.etag) outEnv.etag = `${docName}@${outEnv.seq}`;
                 outEnv = signEnvelopeWithPem(
                     outEnv, mcpPrivPem, a.kid ?? outEnv.sig?.kid ?? defaultKid);
             }
+            const bodyStr = JSON.stringify({
+                kind: "sdui",
+                doc: docName,
+                envelope: outEnv,
+                kid: a.kid ?? defaultKid,
+                ...(a.manifest ? { manifest: a.manifest } : {}),
+            });
+            const hdrs = await mcpControlHeaders("POST", "/publish", bodyStr);
             const r = await fetch(`${gw}/publish`, {
                 method: "POST",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify({
-                    kind: "sdui",
-                    doc: docName,
-                    envelope: outEnv,
-                    kid: a.kid ?? defaultKid,
-                    ...(a.manifest ? { manifest: a.manifest } : {}),
-                }),
+                headers: hdrs,
+                body: bodyStr,
             });
             const data = await r.json();
             return {

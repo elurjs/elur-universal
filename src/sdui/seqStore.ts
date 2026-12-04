@@ -25,10 +25,106 @@
 // tras el wipe el siguiente envelope fija el nuevo piso. Nunca se
 // persiste nada que no haya pasado firma + notAfter + grants.
 
+import type { EpochSeqState, EpochSeqStore } from "./epochReset";
+
 export type SeqStore = {
     read(kid: string): Promise<number | null>;
     write(kid: string, seq: number): Promise<unknown>;
 };
+
+/** Store durable atómico de `(epochSeq, seq, lastFrameHash)` en memoria
+ *  (tests) que implementa a la vez `SeqStore` y `EpochSeqStore` (ADR-0228). */
+export function createMemoryEpochSeqStore(
+    seed?: Record<string, EpochSeqState>,
+): SeqStore & EpochSeqStore {
+    const m = new Map<string, EpochSeqState>(
+        Object.entries(seed ?? {}).map(([k, v]) => [k, { ...v }]),
+    );
+    return {
+        read: (scope) => {
+            const st = m.get(scope);
+            return Promise.resolve(st ? st.seq : null);
+        },
+        write: (scope, seq) => {
+            const prev = m.get(scope);
+            m.set(scope, {
+                epochSeq: prev?.epochSeq ?? 0,
+                seq,
+                lastFrameHash: prev?.lastFrameHash ?? null,
+            });
+            return Promise.resolve();
+        },
+        readState: (scope) => {
+            const st = m.get(scope);
+            return Promise.resolve(st ? { ...st } : null);
+        },
+        writeState: (scope, state) => {
+            m.set(scope, { ...state });
+            return Promise.resolve();
+        },
+    };
+}
+
+/** Store durable atómico sobre `SeqKv` (ADR-0228 §S5): persiste
+ *  `(epochSeq, seq, lastFrameHash)` en una sola clave JSON bajo `prefix`.
+ *  Compatible hacia atrás con valores enteros legados escritos por `kvSeqStore`. */
+export function kvEpochSeqStore(
+    kv: SeqKv,
+    prefix: string,
+): SeqStore & EpochSeqStore {
+    const readState = async (scope: string): Promise<EpochSeqState | null> => {
+        const raw = await kv.get(prefix + scope);
+        if (raw === null) return null;
+        if (raw.charAt(0) === "{") {
+            try {
+                const parsed = JSON.parse(raw) as Partial<EpochSeqState>;
+                if (typeof parsed.epochSeq === "number" &&
+                    Number.isSafeInteger(parsed.epochSeq) &&
+                    parsed.epochSeq >= 0 &&
+                    typeof parsed.seq === "number" &&
+                    Number.isSafeInteger(parsed.seq) &&
+                    parsed.seq >= -1) {
+                    return {
+                        epochSeq: parsed.epochSeq,
+                        seq: parsed.seq,
+                        lastFrameHash: typeof parsed.lastFrameHash === "string"
+                            ? parsed.lastFrameHash : null,
+                    };
+                }
+            } catch {
+                return null;
+            }
+            return null;
+        }
+        const n = Number(raw);
+        if (Number.isSafeInteger(n) && n >= 0) {
+            return { epochSeq: 0, seq: n, lastFrameHash: null };
+        }
+        return null;
+    };
+    const writeState = (scope: string, state: EpochSeqState) =>
+        kv.set(prefix + scope, JSON.stringify({
+            epochSeq: state.epochSeq,
+            seq: state.seq,
+            lastFrameHash: state.lastFrameHash,
+        }));
+    return {
+        read: async (scope) => {
+            const st = await readState(scope);
+            return st ? st.seq : null;
+        },
+        write: async (scope, seq) => {
+            const prev = await readState(scope);
+            await writeState(scope, {
+                epochSeq: prev?.epochSeq ?? 0,
+                seq,
+                lastFrameHash: prev?.lastFrameHash ?? null,
+            });
+        },
+        readState,
+        writeState,
+    };
+}
 
 /** Store en memoria — tests y fallback degradado (no sobrevive el
  *  cold start; equivale a lastSeq con auto-update). */

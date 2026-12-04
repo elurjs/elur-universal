@@ -12,6 +12,7 @@
 
 #include <windows.h>
 #include <bcrypt.h>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,30 @@ namespace {
 
 constexpr size_t kEd25519KeyLen = 32;
 constexpr size_t kEd25519SigLen = 64;
+constexpr size_t kEd25519SecLen = 64;
+
+std::string b64urlEncode(const unsigned char *data, size_t len) {
+  DWORD outLen = 0;
+  if (!CryptBinaryToStringA(data, (DWORD)len,
+                            CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF,
+                            nullptr, &outLen))
+    return {};
+  std::string s(outLen, '\0');
+  if (!CryptBinaryToStringA(data, (DWORD)len,
+                            CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF,
+                            s.data(), &outLen))
+    return {};
+  s.resize(outLen);
+  for (auto &c : s) {
+    if (c == '+')
+      c = '-';
+    else if (c == '/')
+      c = '_';
+  }
+  while (!s.empty() && s.back() == '=')
+    s.pop_back();
+  return s;
+}
 
 bool b64urlDecode(const std::string &in, std::vector<unsigned char> &out) {
   std::string s = in;
@@ -77,29 +102,82 @@ public:
   void onCommand(int, const std::string &command,
                  const std::string &argsJson,
                  elur::modules::Reply reply) override {
-    if (command != "verify") {
-      reply(false, "{\"code\":\"unknown_command\"}");
-      return;
-    }
     elur::modules::Json args;
-    if (!elur::modules::jsonParse(argsJson, args)) {
-      reply(false, "{\"code\":\"bad_args\"}");
+    if (command == "verify") {
+      if (!elur::modules::jsonParse(argsJson, args)) {
+        reply(false, "{\"code\":\"bad_args\"}");
+        return;
+      }
+      std::string payload;
+      if (auto *p = args.get("payload"))
+        payload = p->asStr();
+      auto *sigArg = args.get("sig") ? args.get("sig") : args.get("signature");
+      auto *keyArg = args.get("key") ? args.get("key") : args.get("pubkey");
+      std::vector<unsigned char> sig, pub;
+      bool ok = sigArg && keyArg &&
+                b64urlDecode(sigArg->asStr(), sig) &&
+                b64urlDecode(keyArg->asStr(), pub) &&
+                verifyEd25519(payload, sig, pub);
+      reply(true, std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
       return;
     }
-    std::string payload;
-    if (auto *p = args.get("payload"))
-      payload = p->asStr();
-    // Contrato (src/sdui/cryptoModule.ts): { payload, sig, key };
-    // `signature`/`pubkey` quedan como alias heredados.
-    auto *sigArg = args.get("sig") ? args.get("sig") : args.get("signature");
-    auto *keyArg = args.get("key") ? args.get("key") : args.get("pubkey");
-    std::vector<unsigned char> sig, pub;
-    bool ok = sigArg && keyArg &&
-              b64urlDecode(sigArg->asStr(), sig) &&
-              b64urlDecode(keyArg->asStr(), pub) &&
-              verifyEd25519(payload, sig, pub);
-    reply(true, std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
+    if (command == "generateKeyPair") {
+      std::string alias = "device-session";
+      if (elur::modules::jsonParse(argsJson, args)) {
+        if (auto *a = args.get("alias"); a && !a->asStr().empty())
+          alias = a->asStr();
+      }
+      auto it = keys_.find(alias);
+      if (it == keys_.end()) {
+        KeySlot slot;
+        slot.pub.resize(kEd25519KeyLen);
+        slot.sec.resize(kEd25519SecLen);
+        crypto_sign_keypair(slot.pub.data(), slot.sec.data());
+        it = keys_.emplace(alias, std::move(slot)).first;
+      }
+      reply(true, "{\"key\":" +
+                      elur::modules::jsonQuote(
+                          b64urlEncode(it->second.pub.data(), kEd25519KeyLen)) +
+                      "}");
+      return;
+    }
+    if (command == "sign") {
+      if (!elur::modules::jsonParse(argsJson, args)) {
+        reply(false, "{\"code\":\"bad_args\"}");
+        return;
+      }
+      auto *a = args.get("alias");
+      auto *p = args.get("payload");
+      std::string alias = (a && !a->asStr().empty()) ? a->asStr() : "device-session";
+      auto it = keys_.find(alias);
+      if (!p || it == keys_.end()) {
+        reply(false, "{\"code\":\"unknown_key\"}");
+        return;
+      }
+      const std::string &payload = p->asStr();
+      std::vector<unsigned char> sm(kEd25519SigLen + payload.size());
+      unsigned long long smlen = 0;
+      crypto_sign(sm.data(), &smlen,
+                  reinterpret_cast<const unsigned char *>(payload.data()),
+                  payload.size(), it->second.sec.data());
+      reply(true, "{\"sig\":" +
+                      elur::modules::jsonQuote(
+                          b64urlEncode(sm.data(), kEd25519SigLen)) +
+                      ",\"key\":" +
+                      elur::modules::jsonQuote(
+                          b64urlEncode(it->second.pub.data(), kEd25519KeyLen)) +
+                      "}");
+      return;
+    }
+    reply(false, "{\"code\":\"unknown_command\"}");
   }
+
+private:
+  struct KeySlot {
+    std::vector<unsigned char> pub;
+    std::vector<unsigned char> sec;
+  };
+  std::map<std::string, KeySlot> keys_;
 };
 
 } // namespace

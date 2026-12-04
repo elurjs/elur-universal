@@ -111,7 +111,7 @@ for (const p of initPlatforms) {
 
 if (template === "sdui") {
     baseScripts.gateway =
-        "elur sdui gateway --dir docs --key keys/app.key --pubkey keys/app.pub --require-sig";
+        `elur sdui gateway --dir docs --pubkey keys/app.pub --require-sig --aud ${appId}`;
     baseScripts["sdui:inspect"] =
         "elur sdui inspect docs/home.envelope.json";
 }
@@ -210,7 +210,9 @@ if (template === "sdui") {
     writeFileSync(join(dest, "keys/app.pub"), pubX + "\n");
 
     const seedEnv = {
-        sdui: 1,
+        sdui: 2,
+        aud: appId,
+        docId: "home",
         seq: 1,
         etag: "home@1",
         ttl: 300,
@@ -344,6 +346,8 @@ if (template === "sdui") {
                     "./keys/app.key",
                     "--kid",
                     "app",
+                    "--aud",
+                    appId,
                     "--gateway",
                     "http://127.0.0.1:8471",
                 ],
@@ -536,7 +540,10 @@ ${agentsDev}
 
     writeFileSync(join(dest, "src/verify.ts"), `import { ElurTextEncoder } from "@elurjs/universal";
 import { resolveModule } from "@elurjs/universal/native";
-import { CRYPTO_MODULE, moduleVerifier, type SduiSig, type VerifyFn } from "@elurjs/universal/sdui";
+import {
+    base64UrlEncode, CRYPTO_MODULE, moduleDeviceSigner, moduleVerifier,
+    type SduiSig, type SduiSigner, type VerifyFn,
+} from "@elurjs/universal/sdui";
 
 function base64UrlToBytes(input: string): Uint8Array {
     const b64 = input.replace(/-/g, "+").replace(/_/g, "/");
@@ -577,6 +584,46 @@ export function createUniversalVerifier(): VerifyFn {
         }
     };
 }
+
+export async function createUniversalDeviceSigner(
+    alias = "device-session",
+): Promise<SduiSigner | null> {
+    const nativeSigner = await moduleDeviceSigner(resolveModule(CRYPTO_MODULE), alias);
+    if (nativeSigner) return nativeSigner;
+    const subtle = (globalThis as { crypto?: { subtle?: SubtleCrypto } }).crypto?.subtle;
+    if (!subtle) return null;
+    try {
+        const pair = (await subtle.generateKey(
+            { name: "Ed25519" },
+            true,
+            ["sign", "verify"],
+        )) as CryptoKeyPair;
+        const jwk = await subtle.exportKey("jwk", pair.publicKey);
+        const pubX = jwk.x;
+        if (!pubX) return null;
+        return {
+            alg: "ed25519",
+            kid: () => alias,
+            publicKey: () => pubX,
+            sign: async (payload: string): Promise<SduiSig> => {
+                const data = new ElurTextEncoder().encode(payload);
+                const sigBuf = await subtle.sign(
+                    { name: "Ed25519" },
+                    pair.privateKey,
+                    data as BufferSource,
+                );
+                return {
+                    alg: "ed25519",
+                    kid: alias,
+                    key: pubX,
+                    sig: base64UrlEncode(new Uint8Array(sigBuf)),
+                };
+            },
+        };
+    } catch {
+        return null;
+    }
+}
 `);
 
     writeFileSync(join(dest, "src/app.ts"), `import {
@@ -587,16 +634,56 @@ export function createUniversalVerifier(): VerifyFn {
 import { resolveModule } from "@elurjs/universal/native";
 import { Platform } from "@elurjs/universal/platform";
 import {
-    a2uiActions, createA2uiRenderer, createMemorySeqStore, fetchServed,
-    materializeServed, mountA2uiSurface, SDUI_VERSION, verifyA2uiFrames,
-    type A2uiSurfaceHandle, type MountedSdui, type SduiSig,
-    type SignedA2uiFrame,
+    a2uiActions, actionSigPayload, applySignedEpochReset, createA2uiRenderer,
+    fetchServed, kvEpochSeqStore, materializeServed, mountA2uiSurface,
+    SDUI_VERSION, verifyA2uiFrames,
+    type A2uiSurfaceHandle, type MountedSdui, type SduiSig, type SduiSigner,
+    type SeqKv, type SignedA2uiFrame, type SignedClientAction,
+    type SignedEpochReset,
 } from "@elurjs/universal/sdui";
-import { createUniversalVerifier } from "./verify";
+import { createUniversalDeviceSigner, createUniversalVerifier } from "./verify";
+
+export const APP_ID = "${appId}";
 
 export const TRUSTED_SIGNERS: Record<string, string> = {
     app: "${pubX}",
 };
+
+function createDurableSeqKv(): SeqKv {
+    const mem = new Map<string, string>();
+    const kvMod = resolveModule("kv") as {
+        invoke?: (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+    } | null;
+    if (kvMod && typeof kvMod.invoke === "function") {
+        return {
+            get: async (k) => {
+                const r = (await kvMod.invoke!("get", { key: k })) as { value?: string | null };
+                return typeof r?.value === "string" ? r.value : null;
+            },
+            set: (k, v) => kvMod.invoke!("set", { key: k, value: v }),
+            del: (k) => kvMod.invoke!("del", { key: k }),
+            keys: async () => {
+                const r = (await kvMod.invoke!("keys", {})) as { keys?: string[] };
+                return Array.isArray(r?.keys) ? r.keys : [];
+            },
+        };
+    }
+    const ls = (globalThis as { localStorage?: Storage }).localStorage;
+    if (ls) {
+        return {
+            get: (k) => Promise.resolve(ls.getItem(k)),
+            set: (k, v) => { ls.setItem(k, v); return Promise.resolve(); },
+            del: (k) => { ls.removeItem(k); return Promise.resolve(); },
+            keys: () => Promise.resolve(Object.keys(ls)),
+        };
+    }
+    return {
+        get: (k) => Promise.resolve(mem.get(k) ?? null),
+        set: (k, v) => { mem.set(k, v); return Promise.resolve(); },
+        del: (k) => { mem.delete(k); return Promise.resolve(); },
+        keys: () => Promise.resolve(Array.from(mem.keys())),
+    };
+}
 
 function defaultGatewayUrl(): string {
     if (Platform.isWeb && typeof location !== "undefined") {
@@ -617,7 +704,12 @@ const dataPatches = signal(0);
 const structuralMounts = signal(0);
 const lastActionText = signal("");
 
-let seqStore = createMemorySeqStore();
+const seqStore = kvEpochSeqStore(createDurableSeqKv(), "elur.sdui.seq." + APP_ID + ":");
+const sessionId = "sess-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+let deviceSignerPromise: Promise<SduiSigner | null> | null = null;
+let sessionRegistered = false;
+let actionSeqCounter = 0;
+let activeFrameHash = "";
 let gatewayEpoch = "";
 let stopViewportBridge: (() => void) | null = null;
 const verify = createUniversalVerifier();
@@ -657,13 +749,66 @@ function makeTransport(baseUrl: string): (req: HttpRequest) => Promise<HttpRespo
     };
 }
 
-async function reportAction(kind: string, payload: Record<string, unknown>): Promise<void> {
+async function ensureDeviceSigner(baseUrl: string): Promise<SduiSigner | null> {
+    if (!deviceSignerPromise) {
+        deviceSignerPromise = createUniversalDeviceSigner("elur-session");
+    }
+    const signer = await deviceSignerPromise;
+    if (signer && !sessionRegistered) {
+        try {
+            const t = makeTransport(baseUrl);
+            const r = await t({
+                method: "POST",
+                url: baseUrl + "/session",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ sessionId, devicePubKey: signer.publicKey() }),
+            });
+            if (r.status === 200) sessionRegistered = true;
+        } catch {
+            // Reintentará en la siguiente acción.
+        }
+    }
+    return signer;
+}
+
+async function reportAction(
+    kind: string,
+    payload: Record<string, unknown>,
+    untrustedInputPaths?: string[],
+): Promise<void> {
     lastActionText.value = kind + ": " + JSON.stringify(payload);
     try {
-        const t = makeTransport(gatewayUrl.value);
+        const base = gatewayUrl.value;
+        const t = makeTransport(base);
+        const signer = await ensureDeviceSigner(base);
+        if (signer && activeFrameHash) {
+            actionSeqCounter += 1;
+            const act: SignedClientAction = {
+                version: 1,
+                sessionId,
+                surfaceId: activeSurfaceId || "home",
+                frameHash: activeFrameHash,
+                actionSeq: actionSeqCounter,
+                nonce: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10),
+                ts: Date.now(),
+                kind,
+                platform: Platform.OS,
+                payload,
+                ...(untrustedInputPaths && untrustedInputPaths.length > 0
+                    ? { untrustedInputPaths } : {}),
+            };
+            act.clientSig = await signer.sign(actionSigPayload(act));
+            await t({
+                method: "POST",
+                url: base + "/action",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(act),
+            });
+            return;
+        }
         await t({
             method: "POST",
-            url: gatewayUrl.value + "/action",
+            url: base + "/action",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ kind, platform: Platform.OS, payload }),
         });
@@ -780,6 +925,9 @@ async function applySduiDoc(docName: string, rev: number): Promise<void> {
         requireSig: true,
         trustedSigners: TRUSTED_SIGNERS,
         seqs: seqStore,
+        expectedAud: APP_ID,
+        expectedDocId: docName,
+        minSduiVersion: 2 as const,
     };
     const res = await fetchServed({
         url: base,
@@ -790,6 +938,9 @@ async function applySduiDoc(docName: string, rev: number): Promise<void> {
         policy,
     });
     if (res.mode === "notModified") { revNum.value = rev; return; }
+    if (res.mode === "live" && res.envelopeHash) {
+        activeFrameHash = res.envelopeHash;
+    }
     activeSurface?.destroy();
     activeSurface = null;
     activeSurfaceId = "";
@@ -803,9 +954,9 @@ async function applySduiDoc(docName: string, rev: number): Promise<void> {
     }, undefined, policy);
     wireSduiViewport(mounted);
     revNum.value = rev;
-    modeBadge.value = "SDUI Signed";
+    modeBadge.value = "SDUI Signed v2";
     const seq = res.mode === "live" ? res.envelope.seq : "-";
-    statusText.value = \`Ed25519 OK · doc=\${docName} · seq=\${seq ?? "-"}\`;
+    statusText.value = \`Ed25519 v2 OK · doc=\${docName} · seq=\${seq ?? "-"}\`;
     swapBody(mounted);
 }
 
@@ -823,22 +974,27 @@ async function applyA2uiEvent(ev: {
     const frames: SignedA2uiFrame[] = Array.isArray(ev.frames) && ev.frames.length > 0
         ? ev.frames
         : [{
-            a2ui: 1,
+            a2ui: 2,
             surfaceId: sid,
+            aud: APP_ID,
             append: ev.append === true,
             messages: ev.messages ?? [],
             ...(typeof ev.seq === "number" ? { seq: ev.seq } : {}),
             ...(typeof ev.notAfter === "number" ? { notAfter: ev.notAfter } : {}),
             ...(ev.sig ? { sig: ev.sig } : {}),
         }];
-    await verifyA2uiFrames(frames, {
+    const verified = await verifyA2uiFrames(frames, {
         verify,
         policy: {
             requireSig: true,
             trustedSigners: TRUSTED_SIGNERS,
             seqs: seqStore,
+            expectedAud: APP_ID,
+            minA2uiWireVersion: 2,
+            requireHashChain: true,
         },
     });
+    activeFrameHash = verified.lastFrameHash;
     for (const frame of frames) {
         const fSid = frame.surfaceId || sid;
         const msgs = frame.messages ?? [];
@@ -864,7 +1020,7 @@ async function applyA2uiEvent(ev: {
             const errDiag = diags.find((d) => d.severity === "error");
             statusText.value = errDiag
                 ? \`Diagnóstico A2UI: \${errDiag.message}\`
-                : \`Ed25519 OK · surface="\${fSid}" (\${msgs.length} msgs · seq=\${frame.seq ?? "-"})\`;
+                : \`Ed25519 v2 OK · surface="\${fSid}" (\${msgs.length} msgs · seq=\${frame.seq ?? "-"})\`;
         } else {
             const prevMounts = structuralMounts.value;
             const diags = msgs.flatMap((m) => activeSurface!.apply(m));
@@ -874,25 +1030,41 @@ async function applyA2uiEvent(ev: {
             const errDiag = diags.find((d) => d.severity === "error");
             statusText.value = errDiag
                 ? \`Diagnóstico A2UI: \${errDiag.message}\`
-                : \`Ed25519 OK · surface="\${fSid}" O(1) · seq=\${frame.seq ?? "-"}\`;
+                : \`Ed25519 v2 OK · surface="\${fSid}" O(1) · seq=\${frame.seq ?? "-"}\`;
         }
     }
     revNum.value = ev.rev;
-    modeBadge.value = "A2UI Signed";
+    modeBadge.value = "A2UI Signed v2";
 }
 
 async function handleGatewayEvent(ev: Record<string, unknown>): Promise<void> {
     if (!ev) return;
     const evEpoch = typeof ev.epoch === "string" ? ev.epoch : "";
     const nextRev = typeof ev.rev === "number" ? ev.rev : 0;
-    const epochChanged = Boolean(gatewayEpoch && evEpoch && evEpoch !== gatewayEpoch);
-    if (ev.reset === true || epochChanged || nextRev < revNum.value) {
+    // ADR-0228 §S5: NUNCA reiniciar seqStore por metadatos sin firma (ev.reset/epoch).
+    // Solo un SignedEpochReset verificado contra Root/Admin puede bajar el piso de seq.
+    if (ev.kind === "epoch-reset" || ev.epochReset) {
+        const reset = (ev.epochReset ?? ev) as SignedEpochReset;
+        const applied = await applySignedEpochReset(
+            seqStore,
+            reset.scope || "*",
+            reset,
+            verify,
+            { rootKeys: TRUSTED_SIGNERS, expectedAud: APP_ID },
+        );
+        if (!applied.ok) {
+            statusText.value = "EpochReset rechazado: " +
+                applied.diagnostics.map((d) => d.rule).join(", ");
+            return;
+        }
         revNum.value = -1;
-        seqStore = createMemorySeqStore();
         clearViewportBridge();
         activeSurface?.destroy();
         activeSurface = null;
         activeSurfaceId = "";
+        statusText.value = \`EpochReset firmado OK · epochSeq=\${reset.epochSeq}\`;
+        if (evEpoch) gatewayEpoch = evEpoch;
+        return;
     }
     if (evEpoch) gatewayEpoch = evEpoch;
     if (ev.changed !== true) {

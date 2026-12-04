@@ -1,5 +1,5 @@
 {
-  "generated": "2026-11-23",
+  "generated": "2026-12-04",
   "note": "generado por cli/gen-doc-data.mjs — fuente de los bloques docgen del documento maestro (check-doc-sync.mjs). No editar a mano.",
   "versions": {
     "IR_VERSION": 10,
@@ -12,7 +12,7 @@
     "STATE_SNAPSHOT_MIN_VERSION": 1,
     "EVENT_CONTRACT_VERSION": 5,
     "SEMANTICS_VERSION": 3,
-    "SDUI_VERSION": 1,
+    "SDUI_VERSION": 2,
     "HBC": 99,
     "hermesPin": "260318099.0.2"
   },
@@ -32,17 +32,17 @@
     "propsCapability": 64,
     "eventsCapability": 22,
     "universalEvents": 21,
-    "unitFiles": 139,
+    "unitFiles": 142,
     "unitTests": 1494,
-    "parityLanes": 58,
+    "parityLanes": 60,
     "stressLanes": 1,
     "wireCorpusCases": 12,
     "layoutCorpusCases": 31,
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 224,
-      "count": 212
+      "max": 229,
+      "count": 217
     }
   },
   "hostAbi": {
@@ -1562,9 +1562,11 @@
         "boxShadow",
         "objectFit",
         "backgroundGradient",
-        "cursor"
+        "cursor",
+        "accentColor"
       ],
-      "route": "aplicador"
+      "route": "aplicador",
+      "note": "`accentColor` tiñe el control interactivo nativo (slider/checkbox/switch) — CSS accent-color en web, tintList en Android, CSS por nodo en Linux (ADR-0225)"
     },
     {
       "group": "Bordes",
@@ -2730,6 +2732,26 @@
     {
       "id": "0224",
       "title": "Toolchain `elur` ejecutable sobre Node.js 20+ sin requerir Bun instalado"
+    },
+    {
+      "id": "0225",
+      "title": "Paridad visual de controles entre plataformas: `accentColor` en el IR, neutralización completa del cromo de inputs y tokens de diseño del adaptador A2UI"
+    },
+    {
+      "id": "0226",
+      "title": "Cierre E2E SDUI/A2UI: firma Ed25519 del canal A2UI, transparencia `display:contents` en condicionales, botones compuestos multiplataforma, anti-regresión de época y endurecimiento de validación"
+    },
+    {
+      "id": "0227",
+      "title": "Criptografía SDUI/A2UI v2: RFC 8785 (JCS), Domain Separation, Context Binding, Hash-Chained Frames y transporte CBOR/COSE opcional"
+    },
+    {
+      "id": "0228",
+      "title": "Separación Control Plane / Data Plane, Anti-Rollback Irrompible (`SignedEpochReset` + `kvEpochSeqStore`) y Seguridad del Canal Cliente→Agente (PoP, WYSIWYS y Frontera Anti Prompt Injection)"
+    },
+    {
+      "id": "0229",
+      "title": "Cadena de Confianza SDUI/A2UI: Root Key → SignedKeyset (TUF) → DelegationToken efímero por agente (UCAN)"
     }
   ],
   "wireOps": [

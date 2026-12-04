@@ -21,6 +21,8 @@
 #include <glib.h>
 #include <openssl/evp.h>
 
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -28,6 +30,23 @@ namespace {
 
 constexpr size_t kEd25519KeyLen = 32;
 constexpr size_t kEd25519SigLen = 64;
+
+std::string b64urlEncode(const unsigned char *data, size_t len) {
+  gchar *b64 = g_base64_encode(data, len);
+  if (b64 == nullptr)
+    return {};
+  std::string out(b64);
+  g_free(b64);
+  for (auto &c : out) {
+    if (c == '+')
+      c = '-';
+    else if (c == '/')
+      c = '_';
+  }
+  while (!out.empty() && out.back() == '=')
+    out.pop_back();
+  return out;
+}
 
 // base64url → bytes: traduce -_ → +/, repone padding y delega en glib.
 // Devuelve false si la entrada no decodifica.
@@ -78,31 +97,109 @@ bool verifyEd25519(const std::string &payload,
 
 class ElurCryptoModule : public elur::modules::ElurModule {
 public:
+  ~ElurCryptoModule() override {
+    for (auto &kv : keys_)
+      EVP_PKEY_free(kv.second);
+  }
+
   std::string name() const override { return "crypto"; }
 
   void onCommand(int, const std::string &command, const std::string &argsJson,
                  elur::modules::Reply reply) override {
-    if (command != "verify") {
-      reply(false,
-            "{\"code\":\"unknown_command\",\"message\":" +
-                elur::modules::jsonQuote("comando desconocido: " + command) +
-                "}");
+    elur::modules::Json args;
+    if (command == "verify") {
+      bool ok = false;
+      if (elur::modules::jsonParse(argsJson, args)) {
+        const elur::modules::Json *p = args.get("payload");
+        const elur::modules::Json *s = args.get("sig");
+        const elur::modules::Json *k = args.get("key");
+        std::vector<unsigned char> sig, pub;
+        if (p != nullptr && s != nullptr && k != nullptr &&
+            b64urlDecode(s->asStr(), sig) && b64urlDecode(k->asStr(), pub)) {
+          ok = verifyEd25519(p->asStr(), sig, pub);
+        }
+      }
+      reply(true, std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
       return;
     }
-    elur::modules::Json args;
-    bool ok = false;
-    if (elur::modules::jsonParse(argsJson, args)) {
-      const elur::modules::Json *p = args.get("payload");
-      const elur::modules::Json *s = args.get("sig");
-      const elur::modules::Json *k = args.get("key");
-      std::vector<unsigned char> sig, pub;
-      if (p != nullptr && s != nullptr && k != nullptr &&
-          b64urlDecode(s->asStr(), sig) && b64urlDecode(k->asStr(), pub)) {
-        ok = verifyEd25519(p->asStr(), sig, pub);
+    if (command == "generateKeyPair") {
+      std::string alias = "device-session";
+      if (elur::modules::jsonParse(argsJson, args)) {
+        if (const auto *a = args.get("alias"); a && !a->asStr().empty())
+          alias = a->asStr();
       }
+      EVP_PKEY *pkey = nullptr;
+      auto it = keys_.find(alias);
+      if (it != keys_.end()) {
+        pkey = it->second;
+      } else {
+        EVP_PKEY_CTX *kctx = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr);
+        if (kctx != nullptr && EVP_PKEY_keygen_init(kctx) == 1) {
+          EVP_PKEY_keygen(kctx, &pkey);
+        }
+        EVP_PKEY_CTX_free(kctx);
+        if (pkey != nullptr)
+          keys_[alias] = pkey;
+      }
+      unsigned char rawPub[kEd25519KeyLen];
+      size_t pubLen = sizeof(rawPub);
+      if (pkey == nullptr ||
+          EVP_PKEY_get_raw_public_key(pkey, rawPub, &pubLen) != 1 ||
+          pubLen != kEd25519KeyLen) {
+        reply(false, "{\"code\":\"keygen_failed\",\"message\":\"no se pudo generar Ed25519\"}");
+        return;
+      }
+      reply(true, "{\"key\":" +
+                      elur::modules::jsonQuote(b64urlEncode(rawPub, pubLen)) +
+                      "}");
+      return;
     }
-    reply(true, std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
+    if (command == "sign") {
+      if (!elur::modules::jsonParse(argsJson, args)) {
+        reply(false, "{\"code\":\"bad_args\",\"message\":\"JSON inválido\"}");
+        return;
+      }
+      const auto *a = args.get("alias");
+      const auto *p = args.get("payload");
+      std::string alias = (a && !a->asStr().empty()) ? a->asStr() : "device-session";
+      auto it = keys_.find(alias);
+      if (p == nullptr || it == keys_.end()) {
+        reply(false, "{\"code\":\"unknown_key\",\"message\":\"alias no generado\"}");
+        return;
+      }
+      const std::string &payload = p->asStr();
+      unsigned char sigBuf[kEd25519SigLen];
+      size_t sigLen = sizeof(sigBuf);
+      EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+      bool ok = ctx != nullptr &&
+                EVP_DigestSignInit(ctx, nullptr, nullptr, nullptr, it->second) == 1 &&
+                EVP_DigestSign(ctx, sigBuf, &sigLen,
+                               reinterpret_cast<const unsigned char *>(payload.data()),
+                               payload.size()) == 1 &&
+                sigLen == kEd25519SigLen;
+      EVP_MD_CTX_free(ctx);
+      unsigned char rawPub[kEd25519KeyLen];
+      size_t pubLen = sizeof(rawPub);
+      if (!ok ||
+          EVP_PKEY_get_raw_public_key(it->second, rawPub, &pubLen) != 1) {
+        reply(false, "{\"code\":\"sign_failed\",\"message\":\"fallo en Ed25519 sign\"}");
+        return;
+      }
+      reply(true, "{\"sig\":" +
+                      elur::modules::jsonQuote(b64urlEncode(sigBuf, sigLen)) +
+                      ",\"key\":" +
+                      elur::modules::jsonQuote(b64urlEncode(rawPub, pubLen)) +
+                      "}");
+      return;
+    }
+    reply(false,
+          "{\"code\":\"unknown_command\",\"message\":" +
+              elur::modules::jsonQuote("comando desconocido: " + command) +
+              "}");
   }
+
+private:
+  std::map<std::string, EVP_PKEY *> keys_;
 };
 
 } // namespace

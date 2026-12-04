@@ -25,11 +25,14 @@ var env = {
     doc: { root: { type: "text", text: "hola" } },
 };
 
-// sigPayload excluye sig
+// sigPayload excluye sig (v2 antepone domain separation; v1 legado sin prefijo)
 var signed = JSON.parse(JSON.stringify(env));
 signed.sig = { alg: "ed25519", key: "K", sig: "S" };
-assert(sigPayload(signed) === canonicalJson(env), "payload sin sig");
+assert(sigPayload(signed) === SIG_DOMAINS.sduiEnvelopeV2 + canonicalJson(env),
+    "payload v2 con domain separation sin sig");
 assert(sigPayload(signed).indexOf('"sig"') === -1, "sin clave sig");
+var envV1 = { sdui: 1, signals: { on: true }, doc: { root: { type: "text", text: "hola" } } };
+assert(sigPayload(envV1) === canonicalJson(envV1), "payload v1 legado sin prefijo");
 
 // checkSigShape
 assert(checkSigShape(env, true).length === 1 &&
