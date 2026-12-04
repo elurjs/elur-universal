@@ -169,6 +169,46 @@ public:
                       "}");
       return;
     }
+    if (command == "hash") {
+      std::string data;
+      if (elur::modules::jsonParse(argsJson, args)) {
+        if (auto *d = args.get("data"))
+          data = d->asStr();
+      }
+      unsigned char digest[32] = {};
+      BCRYPT_ALG_HANDLE hAlg = nullptr;
+      bool ok = false;
+      if (BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, nullptr, 0))) {
+        if (BCRYPT_SUCCESS(BCryptHash(hAlg, nullptr, 0,
+                                      reinterpret_cast<PUCHAR>(const_cast<char *>(data.data())),
+                                      (ULONG)data.size(), digest, sizeof(digest)))) {
+          ok = true;
+        }
+        BCryptCloseAlgorithmProvider(hAlg, 0);
+      }
+      if (!ok) {
+        reply(false, "{\"code\":\"internal\"}");
+        return;
+      }
+      static const char *kHex = "0123456789abcdef";
+      std::string hex;
+      hex.reserve(64);
+      for (int i = 0; i < 32; ++i) {
+        hex.push_back(kHex[(digest[i] >> 4) & 0xf]);
+        hex.push_back(kHex[digest[i] & 0xf]);
+      }
+      reply(true, "{\"sha256\":" + elur::modules::jsonQuote(hex) + "}");
+      return;
+    }
+    if (command == "verifyHybrid") {
+      // CNG/Windows sin ML-DSA-65 nativo → fail-closed explícito (ADR-0236).
+      reply(true, "{\"ok\":false}");
+      return;
+    }
+    if (command == "hpkeSeal" || command == "hpkeOpen") {
+      reply(false, "{\"code\":\"unavailable\",\"message\":\"HPKE pendiente de binding CNG X25519\"}");
+      return;
+    }
     reply(false, "{\"code\":\"unknown_command\"}");
   }
 

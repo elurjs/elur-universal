@@ -1827,6 +1827,10 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                         el.setAttribute("autocapitalize", String(value));
                     } else if (key === "spellcheck") {
                         (el as HTMLElement).spellcheck = Boolean(value);
+                    } else if (key === "step" && el instanceof HTMLInputElement) {
+                        const s = Number(value);
+                        if (Number.isFinite(s) && s > 0) el.step = String(s);
+                        else el.removeAttribute("step");
                     } else if (key === "variant" && el instanceof HTMLInputElement) {
                         const v = String(value);
                         if (v === "radio") {

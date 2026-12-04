@@ -52,6 +52,7 @@ class ElurRenderer(
      */
     private val imageEvents = mutableMapOf<Int, MutableMap<String, InputChannel>>()
     private val imageFallback = mutableMapOf<Int, String>()
+    private val sliderStep = mutableMapOf<Int, Int>()
     private val imageUsingFallback = mutableSetOf<Int>()
     private data class ScrollListCfg(
             var horizontal: Boolean = false,
@@ -3146,6 +3147,11 @@ class ElurRenderer(
                 "max" ->
                         (view as? android.widget.SeekBar)?.max =
                                 value.toString().toIntOrNull() ?: 100
+                "step" -> {
+                    val step = value.toString().toDoubleOrNull()?.toInt()?.coerceAtLeast(1) ?: 1
+                    sliderStep[id] = step
+                    (view as? android.widget.SeekBar)?.keyProgressIncrement = step
+                }
                 "src" -> {
                     // ADR-0204: un src nuevo re-arma el fallback.
                     imageUsingFallback.remove(id)
@@ -4811,6 +4817,18 @@ class ElurRenderer(
                                         progress: Int,
                                         fromUser: Boolean
                                 ) {
+                                    val step = sliderStep[id] ?: 1
+                                    val minVal = sb?.min ?: 0
+                                    val snapped =
+                                            if (step > 1) {
+                                                val offset = progress - minVal
+                                                val q = ((offset + step / 2) / step) * step + minVal
+                                                q.coerceIn(minVal, sb?.max ?: q)
+                                            } else progress
+                                    if (sb != null && snapped != progress) {
+                                        sb.progress = snapped
+                                        return
+                                    }
                                     // V14: la clase de entrega la declara
                                     // el binding (continuous), no el tipo
                                     // de widget — y el origen viaja en el
@@ -4819,8 +4837,8 @@ class ElurRenderer(
                                             handler,
                                             "input",
                                             if (fromUser) "user" else "program",
-                                            "{\"text\":\"$progress\"," +
-                                                    "\"progress\":$progress," +
+                                            "{\"text\":\"$snapped\"," +
+                                                    "\"progress\":$snapped," +
                                                     "\"composing\":false}",
                                             continuous,
                                             payload,
@@ -5139,6 +5157,7 @@ class ElurRenderer(
         readOnlyKeyListeners.remove(id)
         imageEvents.remove(id)?.clear()
         imageFallback.remove(id)
+        sliderStep.remove(id)
         imageUsingFallback.remove(id)
         (view as? TextView)?.movementMethod = null
     }
@@ -5695,6 +5714,7 @@ class ElurRenderer(
         readOnlyKeyListeners.remove(id)
         imageEvents.remove(id)
         imageFallback.remove(id)
+        sliderStep.remove(id)
         imageUsingFallback.remove(id)
         styleStates.remove(id)
         stateStyles.remove(id)

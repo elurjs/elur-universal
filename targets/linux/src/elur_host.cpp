@@ -23,6 +23,7 @@
 // (ADR-0075) — definido en elur_state_module.cpp.
 void elurRegisterStateModule();
 void elurRegisterHttpModule();
+void elurRegisterRealtimeModule();
 void elurRegisterUiModule();
 void elurRegisterTckModule();
 // ADR-0182 — módulo "crypto": verificación ed25519 SDUI sobre OpenSSL
@@ -903,6 +904,7 @@ bool hostInit(GtkWidget *window, GtkWidget *rootFixed,
   }
   elurRegisterStateModule();
   elurRegisterHttpModule();
+  elurRegisterRealtimeModule();
   elurRegisterUiModule();
   elurRegisterCryptoModule();
   g_rend->setTrace(opts.trace);

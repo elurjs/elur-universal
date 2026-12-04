@@ -154,6 +154,7 @@ add_executable(elur-linux
     src/elur_modules.cpp
     src/elur_state_module.cpp
     src/elur_http_module.cpp
+    src/elur_realtime_module.cpp
     src/elur_ui_module.cpp
     src/elur_crypto_module.cpp
     src/elur_fonts.cpp

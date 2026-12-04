@@ -481,6 +481,7 @@ class MainActivity : ComponentActivity() {
         // por network_security_config (10.0.2.2 = host del emulador) —
         // un dominio cleartext fuera de esa lista falla como "network".
         renderer.registerModule(ElurHttpModule())
+        renderer.registerModule(ElurRealtimeModule())
         renderer.registerModule(ElurUiModule(renderer))
         // ADR-0076: el registro sigue siendo explícito del host, pero
         // ya no es mudo — el handshake de __elur_module_ctl publica esta

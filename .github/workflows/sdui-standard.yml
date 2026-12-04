@@ -1,0 +1,78 @@
+name: SDUI / A2UI Standard Certification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  ts-tck-and-parity:
+    name: TS Core, Catalog Sync, Server TCK (GW-T3) & QuickJS Parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: TypeScript typecheck
+        run: bun run typecheck
+
+      - name: Verify catalog.v1.json & docs synchronization
+        run: |
+          bun run check:catalog-sync
+          bun run check:doc-sync
+
+      - name: Build yoga_oracle (native CLI + libelur_oracle.so)
+        run: |
+          cmake -S native/layout-oracle -B native/layout-oracle/build
+          cmake --build native/layout-oracle/build -j
+
+      - name: Run SDUI / A2UI / TCK / Stores / KMS unit suites
+        run: >
+          bun run test -- --maxWorkers=2
+          tests/unit/test-sdui-crypto-v2.test.ts
+          tests/unit/test-sdui-trust.test.ts
+          tests/unit/test-sdui-security-hardening.test.ts
+          tests/unit/test-sdui-fase2-server-tck.test.ts
+          tests/unit/test-sdui-fase3-ai-native.test.ts
+          tests/unit/test-sdui-fase4-ecosystem.test.ts
+          tests/unit/test-sdui-production-stores-kms-png.test.ts
+
+  go-sdk:
+    name: Go SDK (RFC 8785 JCS Corpus, Gateway, Interop, Stores & KMS)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server-sdks/go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: Run Go SDK test suite
+        run: go test -race -v ./...
+
+  yoga-oracle-wasm:
+    name: Build yoga_oracle.wasm (WASI)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install wasi-sdk 24
+        run: |
+          curl -sSL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-24/wasi-sdk-24.0-x86_64-linux.tar.gz -o /tmp/wasi-sdk.tar.gz
+          mkdir -p /tmp/wasi-sdk
+          tar -xzf /tmp/wasi-sdk.tar.gz --strip-components=1 -C /tmp/wasi-sdk
+      - name: Compile yoga_oracle.wasm
+        env:
+          WASI_SDK_PREFIX: /tmp/wasi-sdk
+        run: bash native/layout-oracle/build-wasm.sh
+      - name: Upload yoga_oracle.wasm artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yoga-oracle-wasm
+          path: native/layout-oracle/build-wasm/yoga_oracle.wasm

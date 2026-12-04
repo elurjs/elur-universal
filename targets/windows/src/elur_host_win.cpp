@@ -35,6 +35,7 @@
 // namespace elur), igual que en el host Linux.
 void elurRegisterStateModule();
 void elurRegisterHttpModule();
+void elurRegisterRealtimeModule();
 void elurRegisterCryptoModule();
 void elurRegisterUiModule();
 void dlog(const char *fmt, ...);
@@ -473,6 +474,7 @@ bool hostInit(const muxc::Canvas &root, const HostOptions &opts) {
   modules::registry().setAppId(appId);
   elurRegisterStateModule();
   elurRegisterHttpModule();
+  elurRegisterRealtimeModule();
   elurRegisterCryptoModule();
   elurRegisterUiModule();
   modules::registerGeneratedModules();

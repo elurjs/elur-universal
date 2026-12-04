@@ -46,6 +46,7 @@ import {
 } from "../src/sdui/index.ts";
 import { CAPABILITY_PLATFORMS } from "../src/ir/schema.ts";
 import { createReconciler } from "../src/reconciler/reconciler.ts";
+import { makeMcpImageBlock } from "../packages/sdui-server/src/previewPng.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -2396,12 +2397,14 @@ if (sub === "mcp") {
             try {
                 const result = await callTool(
                     params?.name, params?.arguments ?? {});
-                reply(id, {
-                    content: [{
-                        type: "text",
-                        text: JSON.stringify(result),
-                    }],
-                });
+                const content = [{
+                    type: "text",
+                    text: JSON.stringify(result),
+                }];
+                if (params?.arguments?.renderPreview && Array.isArray(result?.nodes) && result.nodes.length > 0) {
+                    content.push(makeMcpImageBlock(result.nodes));
+                }
+                reply(id, { content });
             } catch (e) {
                 reply(id, {
                     content: [{

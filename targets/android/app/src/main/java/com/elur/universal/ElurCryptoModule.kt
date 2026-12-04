@@ -4,10 +4,17 @@ import android.util.Base64
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.security.Security
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.util.concurrent.ConcurrentHashMap
+import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
+import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import org.json.JSONObject
 
 // Módulo nativo "crypto" (ADR-0182 §firma): verificación ed25519 de
@@ -43,6 +50,7 @@ class ElurCryptoModule : ElurModule {
     )
 
     private val sessionKeys = ConcurrentHashMap<String, SigningSlot>()
+    private val x25519Keys = ConcurrentHashMap<String, KeyPair>()
 
     override fun onCommand(callId: Int, command: String, argsJson: String, reply: ModuleReply) {
         when (command) {
@@ -85,8 +93,141 @@ class ElurCryptoModule : ElurModule {
                     reply.err("sign_failed", e.message ?: "fallo en Ed25519 sign")
                 }
             }
+            "hash" -> {
+                val a = JSONObject(argsJson)
+                val data = a.optString("data").toByteArray(Charsets.UTF_8)
+                val digest = MessageDigest.getInstance("SHA-256").digest(data)
+                val hex = digest.joinToString("") { "%02x".format(it) }
+                reply.ok(JSONObject().put("sha256", hex).toString())
+            }
+            "verifyHybrid" -> {
+                val a = JSONObject(argsJson)
+                val msg = a.optString("payload").toByteArray(Charsets.UTF_8)
+                val edOk = verifyEd25519(msg, b64url(a.optString("sig")), b64url(a.optString("key")))
+                val pqcOk = if (edOk) verifyMlDsa65(msg, b64url(a.optString("pqcSig")), b64url(a.optString("pqcKey"))) else false
+                reply.ok(JSONObject().put("ok", edOk && pqcOk).toString())
+            }
+            "hpkeSeal" -> {
+                val a = JSONObject(argsJson)
+                try {
+                    val recRaw = b64url(a.optString("recipientKey"))
+                    val plain = a.optString("plaintext").toByteArray(Charsets.UTF_8)
+                    val aad = a.optString("aad").toByteArray(Charsets.UTF_8)
+                    val (encB64, ctB64) = hpkeSealX25519(recRaw, plain, aad)
+                    reply.ok(JSONObject().put("enc", encB64).put("ct", ctB64).toString())
+                } catch (e: Exception) {
+                    reply.err("unavailable", e.message ?: "HPKE X25519 no disponible")
+                }
+            }
+            "hpkeOpen" -> {
+                val a = JSONObject(argsJson)
+                try {
+                    val alias = a.optString("alias", "hpke-session").ifEmpty { "hpke-session" }
+                    val pair = x25519Keys[alias] ?: throw IllegalStateException("alias X25519 ausente")
+                    val plain = hpkeOpenX25519(
+                        pair,
+                        b64url(a.optString("enc")),
+                        b64url(a.optString("ct")),
+                        a.optString("aad").toByteArray(Charsets.UTF_8),
+                    )
+                    reply.ok(JSONObject().put("plaintext", String(plain, Charsets.UTF_8)).toString())
+                } catch (e: Exception) {
+                    reply.err("hpke_open_failed", e.message ?: "fallo descifrando HPKE")
+                }
+            }
             else -> reply.err("unknown_command", "comando desconocido: $command")
         }
+    }
+
+    private fun hkdfSha256(ikm: ByteArray, salt: ByteArray, info: ByteArray, length: Int): ByteArray {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(salt, "HmacSHA256"))
+        val prk = mac.doFinal(ikm)
+        val out = ByteArray(length)
+        var prev = ByteArray(0)
+        var offset = 0
+        var counter = 1
+        while (offset < length) {
+            mac.init(SecretKeySpec(prk, "HmacSHA256"))
+            mac.update(prev)
+            mac.update(info)
+            mac.update(counter.toByte())
+            prev = mac.doFinal()
+            val take = minOf(prev.size, length - offset)
+            System.arraycopy(prev, 0, out, offset, take)
+            offset += take
+            counter++
+        }
+        return out
+    }
+
+    private fun hpkeSealX25519(recRaw: ByteArray, plain: ByteArray, aad: ByteArray): Pair<String, String> {
+        require(recRaw.size == 32) { "clave X25519 inválida" }
+        val x25519Prefix = byteArrayOf(
+            0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00,
+        )
+        val kpg = KeyPairGenerator.getInstance("X25519")
+        val eph = kpg.generateKeyPair()
+        val ephEnc = eph.public.encoded
+        val encRaw = ephEnc.copyOfRange(ephEnc.size - 32, ephEnc.size)
+        val kf = KeyFactory.getInstance("X25519")
+        val peerPub = kf.generatePublic(X509EncodedKeySpec(x25519Prefix + recRaw))
+        val ka = KeyAgreement.getInstance("X25519")
+        ka.init(eph.private)
+        ka.doPhase(peerPub, true)
+        val shared = ka.generateSecret()
+        val okm = hkdfSha256(shared, encRaw + recRaw, "elur-hpke-v1-aes256gcm".toByteArray(Charsets.UTF_8), 44)
+        val extraSalt = ByteArray(4).also { SecureRandom().nextBytes(it) }
+        val nonce = okm.copyOfRange(32, 44)
+        for (i in 0 until 4) nonce[i] = (nonce[i].toInt() xor extraSalt[i].toInt()).toByte()
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(okm.copyOfRange(0, 32), "AES"), GCMParameterSpec(128, nonce))
+        cipher.updateAAD(aad)
+        val encOut = cipher.doFinal(plain)
+        val ctBody = encOut.copyOfRange(0, encOut.size - 16)
+        val tag = encOut.copyOfRange(encOut.size - 16, encOut.size)
+        return b64urlEnc(encRaw) to b64urlEnc(extraSalt + tag + ctBody)
+    }
+
+    private fun hpkeOpenX25519(pair: KeyPair, encRaw: ByteArray, blob: ByteArray, aad: ByteArray): ByteArray {
+        require(encRaw.size == 32 && blob.size >= 20) { "ciphertext HPKE inválido" }
+        val x25519Prefix = byteArrayOf(
+            0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00,
+        )
+        val recEnc = pair.public.encoded
+        val recRaw = recEnc.copyOfRange(recEnc.size - 32, recEnc.size)
+        val kf = KeyFactory.getInstance("X25519")
+        val ephPub = kf.generatePublic(X509EncodedKeySpec(x25519Prefix + encRaw))
+        val ka = KeyAgreement.getInstance("X25519")
+        ka.init(pair.private)
+        ka.doPhase(ephPub, true)
+        val shared = ka.generateSecret()
+        val okm = hkdfSha256(shared, encRaw + recRaw, "elur-hpke-v1-aes256gcm".toByteArray(Charsets.UTF_8), 44)
+        val nonce = okm.copyOfRange(32, 44)
+        for (i in 0 until 4) nonce[i] = (nonce[i].toInt() xor blob[i].toInt()).toByte()
+        val tag = blob.copyOfRange(4, 20)
+        val ctBody = blob.copyOfRange(20, blob.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(okm.copyOfRange(0, 32), "AES"), GCMParameterSpec(128, nonce))
+        cipher.updateAAD(aad)
+        return cipher.doFinal(ctBody + tag)
+    }
+
+    private fun verifyMlDsa65(msg: ByteArray, pqcSig: ByteArray, pqcPub: ByteArray): Boolean {
+        if (pqcSig.isEmpty() || pqcPub.isEmpty()) return false
+        for (p in Security.getProviders()) {
+            try {
+                val kf = KeyFactory.getInstance("ML-DSA-65", p.name)
+                val key = kf.generatePublic(X509EncodedKeySpec(pqcPub))
+                val v = Signature.getInstance("ML-DSA-65", p.name)
+                v.initVerify(key)
+                v.update(msg)
+                if (v.verify(pqcSig)) return true
+            } catch (_: Exception) {
+                // Provider sin ML-DSA-65 → fail-closed.
+            }
+        }
+        return false
     }
 
     private fun b64url(s: String): ByteArray =

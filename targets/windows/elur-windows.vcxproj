@@ -97,6 +97,7 @@
     <ClCompile Include="src\elur_host_win.cpp" />
     <ClCompile Include="src\elur_win_applicator.cpp" />
     <ClCompile Include="src\elur_http_module_win.cpp" />
+    <ClCompile Include="src\elur_realtime_module_win.cpp" />
     <ClCompile Include="src\elur_crypto_module_win.cpp" />
     <ClCompile Include="src\elur_ui_module_win.cpp" />
     <ClCompile Include="src\elur_modules.cpp" />

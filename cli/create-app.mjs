@@ -668,11 +668,11 @@ import { resolveModule } from "@elurjs/universal/native";
 import { Platform } from "@elurjs/universal/platform";
 import {
     a2uiActions, actionSigPayload, applySignedEpochReset, createA2uiRenderer,
-    fetchServed, kvEpochSeqStore, materializeServed, mountA2uiSurface,
-    SDUI_VERSION, verifyA2uiFrames,
-    type A2uiSurfaceHandle, type MountedSdui, type SduiSig, type SduiSigner,
-    type SeqKv, type SignedA2uiFrame, type SignedClientAction,
-    type SignedEpochReset,
+    createRealtimeClient, fetchServed, kvEpochSeqStore, materializeServed,
+    mountA2uiSurface, SDUI_VERSION, verifyA2uiFrames,
+    type A2uiSurfaceHandle, type MountedSdui, type RealtimeClientHandle,
+    type SduiSig, type SduiSigner, type SeqKv, type SignedA2uiFrame,
+    type SignedClientAction, type SignedEpochReset,
 } from "@elurjs/universal/sdui";
 import { createUniversalDeviceSigner, createUniversalVerifier } from "./verify";
 
@@ -1128,49 +1128,26 @@ async function handleGatewayEvent(ev: Record<string, unknown>): Promise<void> {
 }
 
 let syncStarted = false;
+let realtimeHandle: RealtimeClientHandle | null = null;
 
 export function startLiveSync(): void {
     if (syncStarted) return;
     syncStarted = true;
     const base = gatewayUrl.value;
-    if (Platform.isWeb && typeof EventSource !== "undefined") {
-        const es = new EventSource(base + "/stream");
-        es.onmessage = (msg) => {
-            try {
-                const parsed = JSON.parse(msg.data) as Record<string, unknown>;
-                void handleGatewayEvent(parsed);
-            } catch {
-                // Ignorar frame ilegible.
+    realtimeHandle = createRealtimeClient({
+        baseUrl: base,
+        pollTransport: makeTransport(base),
+        onEvent: (parsed) => {
+            void handleGatewayEvent(parsed);
+        },
+        onStatus: (st) => {
+            if (st === "reconnecting") {
+                statusText.value = "Reconectando stream con " + base + "…";
+            } else if (st === "polling") {
+                statusText.value = "Fallback long-poll con " + base;
             }
-        };
-        es.onerror = () => {
-            statusText.value = "Reconectando SSE con " + base + "…";
-        };
-        return;
-    }
-    let busy = false;
-    setInterval(() => {
-        if (busy) return;
-        busy = true;
-        const t = makeTransport(gatewayUrl.value);
-        const ep = gatewayEpoch ? "&epoch=" + encodeURIComponent(gatewayEpoch) : "";
-        void t({
-            method: "GET",
-            url: gatewayUrl.value + "/poll?since=" + revNum.value + ep,
-        })
-            .then((r) => {
-                if (r.status === 200 && r.body) {
-                    return handleGatewayEvent(JSON.parse(r.body) as Record<string, unknown>);
-                }
-            })
-            .catch((err) => {
-                statusText.value = "Gateway offline (" +
-                    (err instanceof Error ? err.message : String(err)) + ")";
-            })
-            .finally(() => {
-                busy = false;
-            });
-    }, 400);
+        },
+    });
 }
 
 export function createApp() {

@@ -23,3 +23,18 @@ export {
     createNodeHpkeProvider, generateX25519KeyPair,
 } from "./hpke";
 export type { X25519KeyPair } from "./hpke";
+export {
+    createKvBackedStore, createPostgresStore, createRedisStore,
+    createSqliteStore, POSTGRES_SCHEMA_SQL,
+} from "./stores";
+export type {
+    AsyncKvBackend, PostgresQueryable, PostgresSduiStore, RedisLike,
+    SqliteSduiStore,
+} from "./stores";
+export {
+    createAwsKmsSigner, createGcpKmsSigner, createVaultTransitSigner,
+} from "./kms";
+export type { AwsKmsClientLike, GcpKmsClientLike } from "./kms";
+export {
+    makeMcpImageBlock, renderWireframePng, renderWireframePngBase64,
+} from "./previewPng";

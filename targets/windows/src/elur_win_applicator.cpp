@@ -945,6 +945,15 @@ void WinApplicator::updateProp(WinNode &n, const std::string &key,
     n.slider.Maximum(v);
     return;
   }
+  if (key == "step" && n.slider) {
+    double v = 1;
+    JS_ToFloat64(ctx, &v, val);
+    if (v > 0.0) {
+      n.slider.StepFrequency(v);
+      n.slider.SmallChange(v);
+    }
+    return;
+  }
   if (key == "fallbackSrc" && n.image) {
     n.fallbackSrc = jsStr(ctx, val);
     return;

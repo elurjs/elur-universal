@@ -758,6 +758,21 @@ static void onScaleChanged(GtkRange *r, gpointer userData) {
   if (eb == it->second.events.end())
     return;
   double v = gtk_range_get_value(r);
+  GtkAdjustment *adj = gtk_range_get_adjustment(r);
+  double step = adj ? gtk_adjustment_get_step_increment(adj) : 0.0;
+  if (step > 0.0 && step != 1.0) {
+    double lo = gtk_adjustment_get_lower(adj);
+    double hi = gtk_adjustment_get_upper(adj);
+    double snapped = lo + std::round((v - lo) / step) * step;
+    if (snapped < lo) snapped = lo;
+    if (snapped > hi) snapped = hi;
+    if (std::fabs(snapped - v) > 1e-6) {
+      it->second.suppressSignal = true;
+      gtk_range_set_value(r, snapped);
+      it->second.suppressSignal = false;
+      v = snapped;
+    }
+  }
   char b1[24], b2[24];
   char buf[160];
   snprintf(
@@ -2231,6 +2246,14 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
     JS_ToFloat64(ctx, &d, v);
     GtkAdjustment *a = gtk_range_get_adjustment(GTK_RANGE(n.w));
     gtk_range_set_range(GTK_RANGE(n.w), gtk_adjustment_get_lower(a), d);
+  } else if (key == "step" && n.type == "slider") {
+    double d = 1;
+    JS_ToFloat64(ctx, &d, v);
+    if (d > 0.0) {
+      GtkAdjustment *a = gtk_range_get_adjustment(GTK_RANGE(n.w));
+      gtk_adjustment_set_step_increment(a, d);
+      gtk_range_set_increments(GTK_RANGE(n.w), d, d * 5.0);
+    }
   } else if (key == "editable" && n.type == "text-input") {
     if (n.multiline && n.tv)
       gtk_text_view_set_editable(n.tv, JS_ToBool(ctx, v));
