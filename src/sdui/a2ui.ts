@@ -38,6 +38,7 @@
 //   Video y AudioPlayer siguen sin materialización honesta → fallback
 //   visible con diagnóstico, nunca silencio.
 
+import type { CatalogRegistry } from "./customCatalog";
 import { diagnostic, type Diagnostic } from "./diagnostics";
 import type { Expr } from "./expr";
 import type { SduiEnvelope } from "./envelope";
@@ -145,6 +146,12 @@ export type A2uiRendererFunction =
 export type A2uiRendererOpts = {
     /** Funciones del renderer expuestas al agente (v1.0). */
     rendererFunctions?: Record<string, A2uiRendererFunction>;
+    /** ADR-0234 — lista cerrada (`SignerGrants.rendererFunctions`) que
+     *  autoriza qué `callRendererFunction` puede invocar el agente. */
+    allowedRendererFunctions?: string[] | "*";
+    /** ADR-0233/0234 — registry de catálogos custom firmados y validación
+     *  de `allowedParents`/`allowedChildren`. */
+    catalogRegistry?: CatalogRegistry;
     /** Callback push para mensajes renderer→agente (respuestas RPC,
      *  `callAgentFunction`, `error`). Opcional; `takeOutbound()` drena
      *  la cola en modo pull. */
@@ -447,6 +454,8 @@ type TranslateCtx = {
     locals: Record<string, unknown>;
     /** ADR-0207 — bindings two-way descubiertos en esta traducción. */
     boundPaths: Map<string, string>;
+    /** ADR-0233/0234 — registry opcional de catálogos custom y jerarquía. */
+    catalogRegistry?: CatalogRegistry;
 };
 
 function interpFormatString(
@@ -518,10 +527,8 @@ function dynToExpr(
                     `(${where}) — sin valor`));
                 return null;
             }
-            ctx.diags.push(diagnostic("sdui.a2ui.index", "capability",
-                "warn", `@index sin índice de fila en el dialecto ` +
-                `(${where}) — se evalúa a null`));
-            return null;
+            ctx.rowFields.add("@index");
+            return { ref: "@index" };
         }
     }
     const rawPath = o[pathKey];
@@ -846,20 +853,24 @@ function withChecks(
     if (!Array.isArray(checks) || checks.length === 0) return root;
     const exprs: Array<Expr | null> = [];
     const messages: string[] = [];
+    const severities: Array<"error" | "warning" | "info"> = [];
+    const codes: Array<string | undefined> = [];
     for (const raw of checks) {
         if (raw === null || typeof raw !== "object") {
             exprs.push(null);
             messages.push("");
+            severities.push("error");
+            codes.push(undefined);
             continue;
         }
         const c = raw as {
             call?: unknown; args?: unknown; message?: unknown;
-            valid?: unknown; severity?: unknown;
+            valid?: unknown; severity?: unknown; code?: unknown;
         };
         let expr: Expr | null = null;
         if (ctx.surface.spec === "1.0") {
             // v1.0 — el check es un DynamicBoolean (`@call`/`@path`) o
-            // un ValidationResult literal (`{valid,code,message}`).
+            // un ValidationResult literal (`{valid,code,message,severity}`).
             if (typeof c.valid === "boolean") {
                 expr = { lit: c.valid };
             } else {
@@ -882,34 +893,51 @@ function withChecks(
                 `${String(c.call ?? (raw as object)["@call" as keyof object] ?? c.valid)} — ignorado`));
             exprs.push(null);
             messages.push("");
+            severities.push("error");
+            codes.push(undefined);
             continue;
         }
         exprs.push(expr);
         const msgVal = dynToExpr(c.message, ctx, `${where}.message`);
-        messages.push(typeof msgVal === "string" ? msgVal
-            : "Valor inválido");
+        const sev = c.severity === "warning" || c.severity === "info"
+            ? c.severity : "error";
+        const codeStr = typeof c.code === "string" && c.code.length > 0
+            ? c.code : undefined;
+        severities.push(sev);
+        codes.push(codeStr);
+        const baseMsg = typeof msgVal === "string" ? msgVal : "Valor inválido";
+        messages.push(codeStr ? `[${codeStr}] ${baseMsg}` : baseMsg);
     }
     const valid = exprs.filter((e): e is Expr => e !== null);
     if (valid.length === 0) return root;
-    const invalid: Expr = valid.length === 1
-        ? { not: valid[0] }
-        : { or: valid.map((e) => ({ not: e })) };
+    const errorExprs = exprs.filter((e, i): e is Expr => e !== null && severities[i] === "error");
+    const invalidList = errorExprs.length > 0 ? errorExprs : valid;
+    const invalid: Expr = invalidList.length === 1
+        ? { not: invalidList[0] }
+        : { or: invalidList.map((e) => ({ not: e })) };
+    const firstCode = codes.find((cd) => cd !== undefined);
     invalidTarget.props = {
         ...(invalidTarget.props ?? {}),
         invalid: { expr: invalid },
+        ...(firstCode ? { hint: firstCode } : {}),
     };
 
     let message: RichNode = { type: "text", text: "" };
     for (let i = exprs.length - 1; i >= 0; i--) {
         const expr = exprs[i];
         if (expr === null) continue;
+        const sevColor = severities[i] === "warning"
+            ? "#D97706"
+            : severities[i] === "info"
+                ? "#2563EB"
+                : "#b00020";
         message = {
             when: { not: expr },
             then: {
                 type: "text",
                 text: messages[i],
                 props: { live: "polite" } as never,
-                style: { color: "#b00020", fontSize: 12 },
+                style: { color: sevColor, fontSize: 12 },
             },
             else: message,
         };
@@ -1433,17 +1461,14 @@ function nodeForRaw(
             const mxv = dynToExpr(c.maxValue, ctx, `${id}.max`);
             const sLbl = c.label !== undefined
                 ? dynToExpr(c.label, ctx, `${id}.label`) : null;
+            const stepNum = typeof c.steps === "number" && isFinite(c.steps) && c.steps > 0
+                ? c.steps : undefined;
             node.props = {
                 min: (mn === null ? 0 : dynProp(mn)) as never,
                 max: (mxv === null ? 100 : dynProp(mxv)) as never,
                 label: sLbl !== null ? dynProp(sLbl) : id,
+                ...(stepNum !== undefined ? { step: stepNum } : {}),
             };
-            if (spec === "1.0" && c.steps !== undefined) {
-                ctx.diags.push(diagnostic("sdui.a2ui.component",
-                    "capability", "warn",
-                    `Slider ${id}: steps v1.0 sin prop step en el ` +
-                    "dialecto — continuo"));
-            }
             const vp = bindingPath(c.value);
             bindValue(node,
                 typeof vp === "string" ? vp : undefined,
@@ -1840,8 +1865,36 @@ function nodeForRaw(
                 default: iconNode({ expr: ex } as never, "icon", "name"),
             } as RichNode;
         }
-        default:
+        default: {
+            if (ctx.catalogRegistry) {
+                const catId = ctx.surface.catalogId ?? A2UI_BASIC_CATALOG_V1;
+                const custom = ctx.catalogRegistry.resolve(catId, String(kind));
+                if (custom) {
+                    const childIds = Array.isArray(c.children)
+                        ? (c.children as string[])
+                        : (typeof c.child === "string" ? [c.child] : []);
+                    const renderedChildren: RichNode[] = [];
+                    for (const cid of childIds) {
+                        const childComp = ctx.surface.components[cid];
+                        if (childComp && typeof childComp.component === "string") {
+                            const hDiag = ctx.catalogRegistry.validateParentChild(
+                                catId, String(kind), childComp.component);
+                            if (hDiag) ctx.diags.push(hDiag);
+                        }
+                        const cn = nodeFor(cid, ctx, depth + 1);
+                        if (cn) renderedChildren.push(cn);
+                    }
+                    if (custom.render) {
+                        const rendered = custom.render(c, renderedChildren);
+                        return { ...rendered, id: rendered.id ?? id };
+                    }
+                    if (custom.schema.fallback) {
+                        return { ...custom.schema.fallback, id };
+                    }
+                }
+            }
             return unsupported(ctx, String(kind), id);
+        }
     }
     return node;
 }
@@ -1992,6 +2045,21 @@ export function createA2uiRenderer(opts?: A2uiRendererOpts): A2uiRenderer {
             const rf = m.callRendererFunction;
             const callId = String(rf.callId ?? "");
             const name = rf.functionCall?.call;
+            if (opts?.allowedRendererFunctions !== undefined &&
+                typeof name === "string") {
+                const allow = opts.allowedRendererFunctions;
+                const permitted = allow === "*" || allow.includes(name);
+                if (!permitted) {
+                    if (callId) {
+                        replyError(callId, "FUNCTION_UNAUTHORIZED",
+                            `función "${name}" denegada por SignerGrants.rendererFunctions`);
+                    }
+                    diags.push(diagnostic("sdui.grant.renderer_function",
+                        "intent-auth", "error",
+                        `callRendererFunction "${name}" fuera de grants`));
+                    return diags;
+                }
+            }
             const fn = typeof name === "string"
                 ? opts?.rendererFunctions?.[name] : undefined;
             if (!callId || typeof name !== "string" || !fn) {
@@ -2061,6 +2129,7 @@ export function createA2uiRenderer(opts?: A2uiRendererOpts): A2uiRenderer {
         const ctx: TranslateCtx = {
             surface: s, diags, rowFields: null, depth: 0, locals,
             boundPaths,
+            catalogRegistry: opts?.catalogRegistry,
         };
         const root = s.components.root !== undefined
             ? nodeFor("root", ctx, 0) : null;

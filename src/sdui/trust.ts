@@ -267,6 +267,8 @@ export function intersectGrants(
     const hosts = intersectExactList(a.hosts, b.hosts, false);
     if (hosts !== undefined) out.hosts = hosts;
     out.worklets = intersectExactList(a.worklets, b.worklets, true) ?? [];
+    const rf = intersectExactList(a.rendererFunctions, b.rendererFunctions, false);
+    if (rf !== undefined) out.rendererFunctions = rf;
     return out;
 }
 

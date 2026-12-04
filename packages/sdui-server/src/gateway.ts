@@ -4,15 +4,16 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
-    A2UI_WIRE_VERSION, a2uiFrameHash, a2uiSnapshotHash, createA2uiRenderer,
-    envelopeHash, isolateUntrustedActionData, SDUI_VERSION, serveEnvelope,
-    signA2uiFrameWith, signEnvelopeWith, validateEnvelope, verifyA2uiSignature,
-    verifyEnvelopeSignature, verifyRfc9421Request, verifySignedAction,
-    verifySignedEpochReset, verifySignedKeyset,
-    type IsolatedActionForAgent, type OracleEvaluator, type SduiEnvelope,
-    type SduiManifest, type SduiProfile, type SduiSigner,
+    A2UI_COMPONENTS, A2UI_WIRE_VERSION, a2uiFrameHash, a2uiSnapshotHash,
+    compileSduiSchema, createA2uiRenderer, diffEnvelopes, envelopeHash,
+    isolateUntrustedActionData, SDUI_VERSION, serveEnvelope,
+    signA2uiFrameWith, signEnvelopeWith, simulateEnvelope, validateEnvelope,
+    verifyA2uiSignature, verifyEnvelopeSignature, verifyRfc9421Request,
+    verifySignedAction, verifySignedEpochReset, verifySignedKeyset,
+    type IsolatedActionForAgent, type OracleEvaluator, type SchemaFormat,
+    type SduiEnvelope, type SduiManifest, type SduiProfile, type SduiSigner,
     type SignedA2uiFrame, type SignedClientAction, type SignedEpochReset,
-    type SignedKeyset, type VerifyFn,
+    type SignedKeyset, type SimulatedEvent, type VerifyFn,
 } from "../../../src/sdui/index";
 import { buildA2uiDataPatches, buildA2uiFrame } from "./builders";
 import { createWebCryptoVerifier } from "./signers";
@@ -122,6 +123,8 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
 
     const sseControllers = new Set<ReadableStreamDefaultController<Uint8Array>>();
     const actionHandlers = new Map<string, Set<ActionHandler>>();
+    const rpcPending: Record<string, unknown>[] = [];
+    const mcpSubscriptions = new Set<string>();
 
     const broadcast = (payload: Record<string, unknown>, id?: number): void => {
         const prefix = id !== undefined ? `id: ${id}\n` : "";
@@ -906,6 +909,48 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
             return jsonRes(req, res.status, res.body);
         }
 
+        // ─── Bidirectional RPC A2UI v1.0 (ADR-0234 §A3) ───
+        if (req.method === "POST" && pathname === "/rpc/agent") {
+            const rb = await readBodyText(req, maxActionBytes);
+            if (!rb.ok) return jsonRes(req, rb.status, rb.body);
+            let call: Record<string, unknown>;
+            try { call = JSON.parse(rb.text); } catch {
+                return jsonRes(req, 400, { ok: false, error: "body no es JSON" });
+            }
+            if (typeof call.callId !== "string" || !call.callId) {
+                return jsonRes(req, 400, { ok: false, error: "callId requerido" });
+            }
+            const entry = { ts: Date.now(), ...call };
+            rpcPending.push(entry);
+            if (rpcPending.length > 100) rpcPending.shift();
+            if (mcpSubscriptions.has("elur://actions/recent")) {
+                broadcast({
+                    jsonrpc: "2.0",
+                    method: "notifications/resources/updated",
+                    params: { uri: "elur://actions/recent" },
+                });
+            }
+            return jsonRes(req, 200, { ok: true, callId: call.callId });
+        }
+
+        if (req.method === "POST" && pathname === "/rpc/response") {
+            if (config.dataPlaneOnly) {
+                return jsonRes(req, 403, { ok: false, error: "Control Plane deshabilitado" });
+            }
+            const rb = await readBodyText(req, maxActionBytes);
+            if (!rb.ok) return jsonRes(req, rb.status, rb.body);
+            const auth = await checkControlPlaneAuth(req, rb.text, pathname);
+            if (!auth.ok) return jsonRes(req, 401, { ok: false, error: auth.error });
+            let msg: Record<string, unknown>;
+            try { msg = JSON.parse(rb.text); } catch {
+                return jsonRes(req, 400, { ok: false, error: "body no es JSON" });
+            }
+            const rev = (await store.getRev()) + 1;
+            await store.setRev(rev);
+            broadcast({ kind: "a2ui.rpc", rev, epoch, changed: true, message: msg }, rev);
+            return jsonRes(req, 200, { ok: true, rev });
+        }
+
         if (req.method === "POST" && pathname === "/mcp") {
             const rb = await readBodyText(req, maxBodyBytes);
             if (!rb.ok) return jsonRes(req, rb.status, rb.body);
@@ -924,12 +969,86 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                     result: {
                         protocolVersion: "2025-03-26",
                         serverInfo: { name: "@elurjs/sdui-server", version: String(SDUI_VERSION) },
-                        capabilities: { tools: {} },
+                        capabilities: {
+                            tools: {},
+                            resources: { subscribe: true },
+                            prompts: {},
+                        },
                     },
                 });
             }
             if (msg.method === "ping") {
                 return jsonRes(req, 200, { jsonrpc: "2.0", id: msg.id ?? null, result: {} });
+            }
+            if (msg.method === "resources/list") {
+                return jsonRes(req, 200, {
+                    jsonrpc: "2.0",
+                    id: msg.id ?? null,
+                    result: {
+                        resources: [
+                            { uri: "elur://catalog", name: "Catálogo Elur SDUI/A2UI", mimeType: "application/json" },
+                            { uri: "elur://surfaces", name: "Superficies activas", mimeType: "application/json" },
+                            { uri: "elur://actions/recent", name: "Acciones y RPC recientes del cliente", mimeType: "application/json" },
+                        ],
+                    },
+                });
+            }
+            if (msg.method === "resources/subscribe") {
+                const uri = String(msg.params?.uri ?? "");
+                if (uri) mcpSubscriptions.add(uri);
+                return jsonRes(req, 200, { jsonrpc: "2.0", id: msg.id ?? null, result: { subscribed: uri } });
+            }
+            if (msg.method === "resources/read") {
+                const uri = String(msg.params?.uri ?? "");
+                let contentObj: unknown = null;
+                if (uri === "elur://catalog") {
+                    contentObj = { sdui: SDUI_VERSION, a2uiComponents: [...A2UI_COMPONENTS] };
+                } else if (uri === "elur://surfaces") {
+                    contentObj = { rev: await store.getRev(), liveItem: await store.getLiveItem() };
+                } else if (uri === "elur://actions/recent") {
+                    contentObj = { actions: await store.listActions(false), rpcCalls: rpcPending };
+                }
+                if (contentObj === null) {
+                    return jsonRes(req, 200, {
+                        jsonrpc: "2.0", id: msg.id ?? null,
+                        error: { code: -32002, message: `recurso desconocido: ${uri}` },
+                    });
+                }
+                return jsonRes(req, 200, {
+                    jsonrpc: "2.0",
+                    id: msg.id ?? null,
+                    result: {
+                        contents: [{ uri, mimeType: "application/json", text: JSON.stringify(contentObj) }],
+                    },
+                });
+            }
+            if (msg.method === "prompts/list") {
+                return jsonRes(req, 200, {
+                    jsonrpc: "2.0",
+                    id: msg.id ?? null,
+                    result: {
+                        prompts: [
+                            { name: "design_screen", description: "Diseña una superficie A2UI v1.0 responsive y accesible" },
+                            { name: "build_form", description: "Construye un formulario A2UI v1.0 con @checks y bindings" },
+                            { name: "patch_data", description: "Emite un parche O(1) updateDataModel sin remount" },
+                        ],
+                    },
+                });
+            }
+            if (msg.method === "prompts/get") {
+                const pname = String(msg.params?.name ?? "");
+                const text = pname === "build_form"
+                    ? "Usa A2UI v1.0 con @path en TextField/CheckBox/Slider y valida con @checks ({valid,code,severity,message})."
+                    : pname === "patch_data"
+                        ? "Emite exclusivamente updateDataModel con append:true y prevHash encadenado para actualizaciones O(1)."
+                        : "Genera una lista plana A2UI v1.0 usando sdui_schema (camelCase en style, targets táctiles >=44px, valida con sdui_simulate).";
+                return jsonRes(req, 200, {
+                    jsonrpc: "2.0",
+                    id: msg.id ?? null,
+                    result: {
+                        messages: [{ role: "user", content: { type: "text", text } }],
+                    },
+                });
             }
             if (msg.method === "tools/list") {
                 return jsonRes(req, 200, {
@@ -938,6 +1057,10 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                     result: {
                         tools: [
                             { name: "sdui_actions", description: "Lista acciones del cliente", inputSchema: { type: "object", properties: { clear: { type: "boolean" } } } },
+                            { name: "sdui_schema", description: "Compila gramática/Structured Output (json-schema|openai|anthropic|gemini|gbnf)", inputSchema: { type: "object", properties: { format: { type: "string" }, profile: { type: "string" }, version: { type: "string" } } } },
+                            { name: "sdui_simulate", description: "Dry-run interactivo de eventos sintéticos sobre un envelope", inputSchema: { type: "object", required: ["envelope", "events"] } },
+                            { name: "sdui_diff", description: "Compara un envelope propuesto contra el publicado", inputSchema: { type: "object", required: ["envelope"] } },
+                            { name: "a2ui_call_renderer", description: "Envía callRendererFunction A2UI v1.0 al cliente", inputSchema: { type: "object", required: ["callId", "call"] } },
                             { name: "sdui_publish", description: "Publica un SduiEnvelope firmado", inputSchema: { type: "object", required: ["envelope"] } },
                             { name: "a2ui_publish", description: "Publica un SignedA2uiFrame firmado", inputSchema: { type: "object", required: ["messages"] } },
                         ],
@@ -947,13 +1070,47 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
             if (msg.method === "tools/call") {
                 const name = String(msg.params?.name ?? "");
                 const a = (msg.params?.arguments ?? {}) as Record<string, unknown>;
+                const replyTool = (data: unknown) => jsonRes(req, 200, {
+                    jsonrpc: "2.0",
+                    id: msg.id ?? null,
+                    result: { content: [{ type: "text", text: typeof data === "string" ? data : JSON.stringify(data) }] },
+                });
                 if (name === "sdui_actions") {
-                    const actions = await store.listActions(a.clear === true);
-                    return jsonRes(req, 200, {
-                        jsonrpc: "2.0",
-                        id: msg.id ?? null,
-                        result: { content: [{ type: "text", text: JSON.stringify({ actions }) }] },
-                    });
+                    return replyTool({ actions: await store.listActions(a.clear === true), rpcCalls: rpcPending });
+                }
+                if (name === "sdui_schema") {
+                    const fmt = (typeof a.format === "string" ? a.format : "json-schema") as SchemaFormat;
+                    return replyTool(compileSduiSchema({
+                        format: fmt,
+                        profile: a.profile === "full" ? "full" : "compact",
+                        version: a.version === "0.9" ? "0.9" : "1.0",
+                        components: Array.isArray(a.components) ? (a.components as string[]) : undefined,
+                    }));
+                }
+                if (name === "sdui_simulate") {
+                    return replyTool(simulateEnvelope(
+                        a.envelope as SduiEnvelope,
+                        (Array.isArray(a.events) ? a.events : []) as SimulatedEvent[],
+                    ));
+                }
+                if (name === "sdui_diff") {
+                    const doc = typeof a.doc === "string" ? a.doc : "home";
+                    const prev = (a.previous as SduiEnvelope | undefined) ?? await store.getDoc(doc);
+                    return replyTool(diffEnvelopes(prev, a.envelope as SduiEnvelope));
+                }
+                if (name === "a2ui_call_renderer") {
+                    const rev = (await store.getRev()) + 1;
+                    await store.setRev(rev);
+                    const rpcMsg = {
+                        version: "1.0",
+                        callRendererFunction: {
+                            surfaceId: a.surfaceId,
+                            callId: String(a.callId),
+                            functionCall: { call: String(a.call), args: a.args ?? {} },
+                        },
+                    };
+                    broadcast({ kind: "a2ui.rpc", rev, epoch, changed: true, message: rpcMsg }, rev);
+                    return replyTool({ ok: true, rev, sent: rpcMsg });
                 }
                 return jsonRes(req, 200, {
                     jsonrpc: "2.0",

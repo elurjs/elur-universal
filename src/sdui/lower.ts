@@ -330,7 +330,8 @@ export function lowerDocument(
         l: NonNullable<RichNode["list"]>, path: string, nodeId?: string,
     ): IRNode["list"] | undefined {
         const { fields, items, keyFn, renderItem, ...rest } = l;
-        const fieldSet = new Set(fields ?? []);
+        // ADR-0234: @index disponible en el scope de renderItem de listas.
+        const fieldSet = new Set([...(fields ?? []), "@index", "index"]);
         for (const k of ["scrollFx", "rowFx"] as const) {
             if ((rest as Record<string, unknown>)[k] !== undefined) {
                 const wk = resolveFx(

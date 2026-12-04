@@ -36,10 +36,11 @@ import {
     EXPR_OPS, EXPR_SIGNATURES,
     A2UI_BASIC_CATALOG, A2UI_BASIC_CATALOG_V1, A2UI_CATALOG_SPEC,
     A2UI_COMPONENTS, A2UI_VERSIONS, A2UI_WIRE_VERSION,
-    a2uiFrameHash, a2uiSigPayload, envelopeHash,
-    epochResetSigPayload, isolateUntrustedActionData,
-    signRfc9421Request, verifyA2uiSignature, verifyRfc9421Request,
-    verifySignedAction, verifySignedEpochReset, verifySignedKeyset,
+    a2uiFrameHash, a2uiSigPayload, compileSduiSchema, diffEnvelopes,
+    envelopeHash, epochResetSigPayload, isolateUntrustedActionData,
+    renderWireframeSvg, signRfc9421Request, simulateEnvelope,
+    verifyA2uiSignature, verifyRfc9421Request, verifySignedAction,
+    verifySignedEpochReset, verifySignedKeyset,
     createA2uiRenderer, diagnostic,
 } from "../src/sdui/index.ts";
 import { CAPABILITY_PLATFORMS } from "../src/ir/schema.ts";
@@ -57,6 +58,9 @@ if (!sub || sub === "help" || sub === "--help" || sub === "-h" ||
         "uso: elur sdui <subcomando> [opciones]\n\n" +
         "Subcomandos:\n" +
         "  catalog [--json]                     Vocabulario SDUI + A2UI\n" +
+        "  schema --format json-schema|openai|anthropic|gemini|gbnf\n" +
+        "         [--profile compact|full] [--version 1.0] [--catalog custom.json]\n" +
+        "                                       Compila esquema para constrained decoding\n" +
         "  validate <file> [--require-sig ...]  Valida esquema, intents y firma\n" +
         "  lower <file> [--platform <p>]        Baja el envelope a IRDocument\n" +
         "  render <file> [--viewport WxH]       Rects por nodo con yoga_oracle\n" +
@@ -90,7 +94,8 @@ const VALUE_FLAGS = new Set(["manifest", "platform", "profile",
     "viewport", "platforms", "tol", "out", "key", "pubkey", "dir",
     "port", "host", "gateway", "kid", "max-body", "auth-token",
     "publish-pubkey", "cors-origin", "aud", "keyset", "scope",
-    "epoch-seq", "new-seq-floor", "root-pubkey", "url", "tier"]);
+    "epoch-seq", "new-seq-floor", "root-pubkey", "url", "tier",
+    "format", "version", "catalog"]);
 const file = args.find((a, i) => i > 0 && !a.startsWith("--") &&
     !VALUE_FLAGS.has(args[i - 1]?.slice(2)));
 
@@ -140,6 +145,19 @@ function printDiag(d) {
     if (d.expected !== undefined) console.log(`    expected: ${d.expected}`);
     if (d.actual !== undefined) console.log(`    actual:   ${d.actual}`);
     if (d.hint) console.log(`    hint:     ${d.hint}`);
+}
+
+if (sub === "schema") {
+    const format = flag("format") ?? "json-schema";
+    const profile = flag("profile") === "full" ? "full" : "compact";
+    const version = flag("version") === "0.9" ? "0.9" : "1.0";
+    const customFile = flag("catalog");
+    const customCatalogs = customFile && existsSync(resolve(customFile))
+        ? [JSON.parse(readFileSync(resolve(customFile), "utf8"))]
+        : undefined;
+    const out = compileSduiSchema({ format, profile, version, customCatalogs });
+    console.log(typeof out === "string" ? out : JSON.stringify(out, null, 2));
+    process.exit(0);
 }
 
 if (sub === "tck-server") {
@@ -1960,6 +1978,43 @@ if (sub === "mcp") {
                 },
             },
         },
+        {
+            name: "sdui_schema",
+            description: "Compila esquema estricto para constrained decoding / Structured Outputs (json-schema|openai|anthropic|gemini|gbnf)",
+            inputSchema: {
+                type: "object",
+                properties: {
+                    format: { type: "string" },
+                    profile: { type: "string" },
+                    version: { type: "string" },
+                    components: { type: "array", items: { type: "string" } },
+                },
+            },
+        },
+        {
+            name: "sdui_simulate",
+            description: "Ejecuta un dry-run interactivo de eventos sintéticos (press/input/toggle/send) sobre un envelope en memoria",
+            inputSchema: {
+                type: "object",
+                properties: {
+                    envelope: { type: "object" },
+                    events: { type: "array", items: { type: "object" } },
+                },
+                required: ["envelope", "events"],
+            },
+        },
+        {
+            name: "sdui_diff",
+            description: "Compara un envelope propuesto contra el anterior (nodos, signals e intents/grants)",
+            inputSchema: {
+                type: "object",
+                properties: {
+                    previous: { type: "object" },
+                    envelope: { type: "object" },
+                },
+                required: ["envelope"],
+            },
+        },
     ];
     const reply = (id, result) =>
         console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
@@ -2017,6 +2072,20 @@ if (sub === "mcp") {
     const callTool = async (name, a) => {
         if (name === "sdui_catalog") {
             return buildCatalog(a ?? {});
+        }
+        if (name === "sdui_schema") {
+            return compileSduiSchema({
+                format: typeof a?.format === "string" ? a.format : "json-schema",
+                profile: a?.profile === "full" ? "full" : "compact",
+                version: a?.version === "0.9" ? "0.9" : "1.0",
+                components: Array.isArray(a?.components) ? a.components : undefined,
+            });
+        }
+        if (name === "sdui_simulate") {
+            return simulateEnvelope(a?.envelope, Array.isArray(a?.events) ? a.events : []);
+        }
+        if (name === "sdui_diff") {
+            return diffEnvelopes(a?.previous ?? null, a?.envelope);
         }
         if (name === "a2ui_inspect") {
             const baselineMessages = await hydrateA2uiBaseline(
@@ -2139,13 +2208,36 @@ if (sub === "mcp") {
             };
         }
         if (name === "sdui_render" || name === "sdui_inspect") {
+            if (name === "sdui_inspect" && Array.isArray(a.viewports) && a.viewports.length > 0) {
+                const profiles = a.viewports.map((vp) => {
+                    const r = inspectEnvelopeWithOracle(env, {
+                        viewport: String(vp),
+                        platform: plat,
+                        manifest: a.manifest,
+                        runRules: true,
+                    });
+                    return {
+                        viewport: String(vp),
+                        ok: r.diagnostics.every((d) => d.severity !== "error"),
+                        nodes: r.nodes,
+                        diagnostics: r.diagnostics,
+                        ...(a.renderPreview ? { previewSvg: renderWireframeSvg(r.nodes) } : {}),
+                    };
+                });
+                return { ok: profiles.every((p) => p.ok), profiles };
+            }
             const res = inspectEnvelopeWithOracle(env, {
                 viewport: a.viewport,
                 platform: plat,
                 manifest: a.manifest,
                 runRules: name === "sdui_inspect",
             });
-            return { nodes: res.nodes, diagnostics: res.diagnostics, oracleAvailable: res.oracleAvailable };
+            return {
+                nodes: res.nodes,
+                diagnostics: res.diagnostics,
+                oracleAvailable: res.oracleAvailable,
+                ...(a.renderPreview ? { previewSvg: renderWireframeSvg(res.nodes) } : {}),
+            };
         }
         if (name === "sdui_publish") {
             const inspected = inspectEnvelopeWithOracle(env, {
@@ -2207,7 +2299,45 @@ if (sub === "mcp") {
             reply(id, {
                 protocolVersion: "2024-11-05",
                 serverInfo: { name: "elur-sdui", version: String(SDUI_VERSION) },
-                capabilities: { tools: {} },
+                capabilities: {
+                    tools: {},
+                    resources: { subscribe: true },
+                    prompts: {},
+                },
+            });
+        } else if (method === "resources/list") {
+            reply(id, {
+                resources: [
+                    { uri: "elur://catalog", name: "Catálogo Elur SDUI/A2UI", mimeType: "application/json" },
+                    { uri: "elur://actions/recent", name: "Acciones recientes del usuario", mimeType: "application/json" },
+                ],
+            });
+        } else if (method === "resources/read") {
+            const uri = String(params?.uri ?? "");
+            if (uri === "elur://catalog") {
+                reply(id, {
+                    contents: [{ uri, mimeType: "application/json", text: JSON.stringify(buildCatalog({})) }],
+                });
+            } else {
+                reply(id, { contents: [{ uri, mimeType: "application/json", text: "{}" }] });
+            }
+        } else if (method === "prompts/list") {
+            reply(id, {
+                prompts: [
+                    { name: "design_screen", description: "Diseña una superficie A2UI v1.0 responsive" },
+                    { name: "build_form", description: "Formulario A2UI v1.0 con @checks" },
+                    { name: "patch_data", description: "Parche O(1) updateDataModel" },
+                ],
+            });
+        } else if (method === "prompts/get") {
+            reply(id, {
+                messages: [{
+                    role: "user",
+                    content: {
+                        type: "text",
+                        text: "Usa sdui_schema para constrained decoding, valida con sdui_inspect/sdui_simulate y publica con a2ui_publish.",
+                    },
+                }],
             });
         } else if (method === "tools/list") {
             reply(id, { tools });

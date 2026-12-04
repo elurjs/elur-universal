@@ -149,11 +149,11 @@ export type SignerGrants = {
      *  `host:port` (sin esquema); `*` = sin restricción de egreso. */
     hosts?: string[] | "*";
     /** ADR-0188 — worklets `src` permitidos, por nombre declarado en
-     *  `doc.worklets`. A DIFERENCIA del resto de clases, con `grants`
-     *  presente el defecto es DENEGAR: un worklet ejecuta código del
-     *  firmante (aunque validado por forma + lockdown), así que la
-     *  clase exige opt-in explícito. `"*"` o lista de nombres. */
+     *  `doc.worklets`. Con `grants` presente el defecto es DENEGAR. */
     worklets?: string[] | "*";
+    /** ADR-0234 — funciones de renderer permitidas para A2UI v1.0
+     *  `callRendererFunction` (least-privilege estricto). */
+    rendererFunctions?: string[] | "*";
 };
 
 function walkRich(

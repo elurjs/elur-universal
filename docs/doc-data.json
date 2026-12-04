@@ -32,17 +32,17 @@
     "propsCapability": 64,
     "eventsCapability": 22,
     "universalEvents": 21,
-    "unitFiles": 143,
+    "unitFiles": 144,
     "unitTests": 1494,
-    "parityLanes": 60,
+    "parityLanes": 61,
     "stressLanes": 1,
     "wireCorpusCases": 12,
     "layoutCorpusCases": 31,
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 232,
-      "count": 220
+      "max": 235,
+      "count": 223
     }
   },
   "hostAbi": {
@@ -2765,6 +2765,18 @@
     {
       "id": "0232",
       "title": "`elur create --mode universal-ai|hybrid|static --server go|ts|js|none` y SDKs oficiales de servidor (`@elurjs/sdui-server` y `github.com/elurjs/elur-sdui-go`)"
+    },
+    {
+      "id": "0233",
+      "title": "Constrained Decoding (`elur sdui schema` / `sdui_schema`) y Catálogos Personalizados Firmados (`defineCatalogComponent`, `SignedCatalogManifest`)"
+    },
+    {
+      "id": "0234",
+      "title": "Cierre de A2UI v1.0, RPC Bidireccional, MCP de Nueva Generación (Resources/Push/Prompts) y Feedback Loop Visual/Interactivo"
+    },
+    {
+      "id": "0235",
+      "title": "Streaming Progresivo Autenticado (Token-to-UI), `<surface-slot>` Multi-Agente, Transporte Realtime Nativo y Modo Offline-First"
     }
   ],
   "wireOps": [

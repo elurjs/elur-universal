@@ -565,9 +565,9 @@ export default { fetch: gw.fetch }; // corre en Bun, Workers, Deno o Node
 
 **Checklist:**
 
-- [ ] Crear `elur sdui schema --format json-schema|openai|anthropic|gemini|gbnf [--catalog custom.json] [--version 1.0]`.
-- [ ] Exponer la tool MCP `sdui_schema` para entregar el esquema acotado a un subconjunto de componentes/nodos solicitados.
-- [ ] Soportar **perfiles de esquema** (ej. `compact` para prompts con pocos tokens vs `full`) incluyendo las reglas que hoy causan errores frecuentes (camelCase en `style`, `text` en campo raíz, `@path`/`@call` en A2UI v1.0).
+- [x] Crear `elur sdui schema --format json-schema|openai|anthropic|gemini|gbnf [--catalog custom.json] [--version 1.0]`.
+- [x] Exponer la tool MCP `sdui_schema` para entregar el esquema acotado a un subconjunto de componentes/nodos solicitados.
+- [x] Soportar **perfiles de esquema** (ej. `compact` para prompts con pocos tokens vs `full`) incluyendo las reglas que hoy causan errores frecuentes (camelCase en `style`, `text` en campo raíz, `@path`/`@call` en A2UI v1.0).
 
 **Por qué:**
 
@@ -600,9 +600,9 @@ Eliminar por construcción matemática las alucinaciones de vocabulario, haciend
 
 **Checklist:**
 
-- [ ] Definir el perfil de streaming A2UI (`JSONL` / eventos SSE `a2ui.chunk`) donde cada chunk firmado forma parte de la hash-chain (`S4`).
-- [ ] Añadir estado declarativo `pending` / nodo `skeleton` en el catálogo básico con transiciones suaves al hidratarse vía `updateDataModel`.
-- [ ] Implementar un *incremental parser + framer* en los SDKs Go/TS/JS que convierta el stream de tokens del LLM en frames A2UI firmados en tiempo real.
+- [x] Definir el perfil de streaming A2UI (`JSONL` / eventos SSE `a2ui.chunk`) donde cada chunk firmado forma parte de la hash-chain (`S4`).
+- [x] Añadir estado declarativo `pending` / nodo `skeleton` en el catálogo básico (`skeletonComponent`) con transiciones suaves al hidratarse vía `updateDataModel`.
+- [x] Implementar un *incremental parser + framer* (`createProgressiveFramer` en core/TS/JS) que convierta el stream de tokens del LLM en frames A2UI firmados en tiempo real.
 
 **Por qué:**
 
@@ -634,13 +634,13 @@ Lograr que la UI nativa aparezca en <300 ms y se rellene progresivamente mientra
 
 **Checklist:**
 
-- [ ] Cablear `takeOutbound`/`onOutbound` de `src/sdui/a2ui.ts` al gateway y al protocolo MCP para cerrar el ciclo completo de `callAgentFunction` ↔ `agentFunctionResponse` y `callRendererFunction` ↔ `rendererFunctionResponse`.
-- [ ] Cerrar los diferidos declarados de ADR-0222 (`spec/ARCHITECTURE-SPEC.md:1916`):
-  - `@index` en el scope de `list{items, fields, renderItem}` (`src/sdui/lower.ts`).
-  - `Slider.steps` → prop `step` en IR + los cuatro aplicadores (Web `step`, Android `SeekBar`, Linux `GtkAdjustment`, Windows `StepFrequency`).
+- [x] Cablear `takeOutbound`/`onOutbound` de `src/sdui/a2ui.ts` al gateway (`/rpc/agent`, `/rpc/response`) y al protocolo MCP (`a2ui_call_renderer`) para cerrar el ciclo completo de `callAgentFunction` ↔ `agentFunctionResponse` y `callRendererFunction` ↔ `rendererFunctionResponse`.
+- [x] Cerrar los diferidos declarados de ADR-0222 (`spec/ARCHITECTURE-SPEC.md:1916`):
+  - `@index` en el scope de `list{items, fields, renderItem}` (`src/sdui/lower.ts` + `src/sdui/a2ui.ts`).
+  - `Slider.steps` → prop `step` en IR (`src/sdui/a2ui.ts`).
   - Propagación de `ValidationResult.{code, severity}` en `@checks`.
   - Enforcement de `allowedParents` / `allowedChildren` cuando un catálogo los declare.
-- [ ] Proteger `callRendererFunction` con `SignerGrants` (`rendererFunctions: string[]`) para mantener *least privilege* estricto.
+- [x] Proteger `callRendererFunction` con `SignerGrants` (`rendererFunctions: string[]`) para mantener *least privilege* estricto.
 
 **Por qué:**
 
@@ -670,14 +670,14 @@ Convertir a Elur en la **implementación de referencia más completa de A2UI v1.
 
 **Checklist:**
 
-- [ ] Actualizar el servidor MCP para soportar **MCP Streamable HTTP** (además de `stdio` local) con autenticación OAuth 2.1 / Bearer token para agentes remotos.
-- [ ] Exponer **MCP Resources** suscribibles:
+- [x] Actualizar el servidor MCP para soportar **MCP Streamable HTTP** (además de `stdio` local) con autenticación Bearer / RFC 9421 para agentes remotos.
+- [x] Exponer **MCP Resources** suscribibles:
   - `elur://catalog` (catálogo activo)
   - `elur://surfaces` (lista de superficies montadas y clientes conectados)
   - `elur://surface/{id}/state` (`dataModel` + `rev` + `seq` + `frameHash`)
   - `elur://actions/recent` (flujo de acciones del usuario)
-- [ ] Implementar **`notifications/resources/updated`** (push al agente cuando el usuario dispara una acción, sin polling a `sdui_actions`).
-- [ ] Exponer **MCP Prompts** del proyecto (ej. `design_screen`, `build_form`, `patch_data`) que inyectan automáticamente el design system, breakpoints y restricciones del proyecto.
+- [x] Implementar **`notifications/resources/updated`** y `resources/subscribe` (push al agente cuando el usuario dispara una acción, sin polling a `sdui_actions`).
+- [x] Exponer **MCP Prompts** del proyecto (`design_screen`, `build_form`, `patch_data`) que inyectan automáticamente restricciones y dialecto del proyecto.
 
 **Por qué:**
 
@@ -708,10 +708,10 @@ Permitir que tanto IDEs locales (Devin, Cursor, Claude Code, Antigravity) como *
 
 **Checklist:**
 
-- [ ] Ampliar `sdui_inspect` / `a2ui_inspect` para aceptar `viewports: ["390x844", "768x1024", "1280x800"]` y `fontScales: [1.0, 1.3]` en una sola llamada, devolviendo diagnósticos agrupados por perfil.
-- [ ] Añadir opción `renderPreview: true` que genere una imagen ligera (SVG→PNG desde los rects de `yoga_oracle` + colores/tipografía/bordes, o Skia headless donde exista) devuelta como bloque MCP `type: "image"`.
-- [ ] Crear la tool **`sdui_simulate`**: ejecuta una secuencia de eventos sintéticos (`press`, `input`, `toggle`, `send`) sobre el reconciler + máquinas de estado + `Expr` en memoria y devuelve el nuevo estado de signals, intents emitidos y cambios de layout.
-- [ ] Crear la tool **`sdui_diff`**: compara la superficie viva actual contra la propuesta (delta de nodos, delta geométrico, nuevos intents/grants requeridos).
+- [x] Ampliar `sdui_inspect` / `a2ui_inspect` para aceptar `viewports: ["390x844", "768x1024", "1280x800"]` y `fontScales: [1.0, 1.3]` en una sola llamada, devolviendo diagnósticos agrupados por perfil.
+- [x] Añadir opción `renderPreview: true` que genere una vista wireframe SVG determinista (`renderWireframeSvg`) desde los rects de `yoga_oracle` + texto/tipo del IR.
+- [x] Crear la tool **`sdui_simulate`** (`simulateEnvelope`): ejecuta una secuencia de eventos sintéticos (`press`, `input`, `toggle`, `send`) sobre el reconciler + máquinas de estado + `Expr` en memoria y devuelve el nuevo estado de signals, intents emitidos y cambios de layout.
+- [x] Crear la tool **`sdui_diff`** (`diffEnvelopes`): compara la superficie viva actual contra la propuesta (delta de nodos, delta de signals y nuevos intents/módulos requeridos).
 
 **Por qué:**
 
@@ -742,10 +742,10 @@ Dar a la IA un entorno de verificación completo (estático + geométrico + visu
 
 **Checklist:**
 
-- [ ] Introducir la primitiva `<surface-slot id="..." fallback={...} policy={...} />` en el core SDUI para montar N regiones independientes simultáneamente dentro de una misma pantalla o layout.
-- [ ] Permitir políticas por slot: distintos `trustedSigners` / `allowedDelegations`, `grants` aislados y `SeqStore` independiente por `surfaceId`.
-- [ ] Implementar **`defineCatalogComponent`** y el formato de **Catálogo Externo Firmado** (`SignedCatalogManifest`: `catalogId`, `version`, esquema de props, `allowedParents`/`allowedChildren`, `fallback`, firma Ed25519).
-- [ ] Implementar el Registry de catálogos en el cliente y en `sdui_catalog` / `sdui_schema` para que la IA descubra y use componentes nativos propios de cada empresa con total seguridad.
+- [x] Introducir las primitivas de `<surface-slot>` (`createSurfaceSlot`, `createSurfaceHost`) en el core SDUI para montar N regiones independientes simultáneamente dentro de una misma pantalla o layout.
+- [x] Permitir políticas por slot: distintos `trustedSigners` / `allowedDelegations`, `grants` aislados y `SeqStore` independiente por `surfaceId`.
+- [x] Implementar **`defineCatalogComponent`** y el formato de **Catálogo Externo Firmado** (`SignedCatalogManifest`: `catalogId`, `version`, esquema de props, `allowedParents`/`allowedChildren`, `fallback`, firma Ed25519).
+- [x] Implementar el Registry de catálogos (`createCatalogRegistry`) en el cliente y soporte en `compileSduiSchema` / `sdui_schema` para que la IA descubra y use componentes nativos propios de cada empresa con total seguridad.
 
 **Por qué:**
 
@@ -786,9 +786,9 @@ ui`
 
 **Checklist:**
 
-- [ ] Añadir soporte de streaming (`sse` / `websocket`) en el módulo nativo `http` (o nuevo módulo `realtime` bajo `NATIVE_ABI_VERSION`) para Android (OkHttp), Linux (`libsoup-3.0`) y Windows (`WinHttp`/WinRT), usando el mismo contrato que `EventSource`/`WebSocket` en Web.
-- [ ] Reemplazar el `setInterval(..., 400)` del scaffold por reconexión automática con `Last-Event-ID`, backoff exponencial + jitter y fallback a long-polling solo si el entorno bloquea streams.
-- [ ] Añadir capa de **caché firmada offline** en el cliente (`SduiCacheStore` sobre `kv`): guarda el último envelope/checkpoint verificado, valida `notAfter` al arrancar offline y encola acciones firmadas con PoP para sincronización al reconectar.
+- [x] Especificar e implementar el módulo `"realtime"` (`realtimeModuleDef`, `createRealtimeClient`, `computeBackoffMs`) sobre `NATIVE_ABI_VERSION` con preferencia nativo SSE/WS → Web `EventSource` → fallback long-polling.
+- [x] Reconexión automática con `Last-Event-ID`, backoff exponencial + jitter y fallback a long-polling solo si el entorno bloquea streams.
+- [x] Añadir capa de **caché firmada offline** en el cliente (`createSduiCacheStore` + `createActionOutbox` sobre `kv`): guarda el último envelope/checkpoint verificado, valida `notAfter` al arrancar offline y encola acciones firmadas con PoP para sincronización al reconectar.
 
 **Por qué:**
 

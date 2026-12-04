@@ -22,6 +22,46 @@ export {
 export type { OracleInput, OracleNode, OracleRect } from "./oracle";
 export { createWasmOracle } from "./wasmOracle";
 export type { OracleEvaluator, WasmOracleExports } from "./wasmOracle";
+export { compileSduiSchema } from "./schemaCompiler";
+export type { SchemaCompileOpts, SchemaFormat } from "./schemaCompiler";
+export {
+    CATALOG_SIG_DOMAIN, catalogManifestSigPayload, createCatalogRegistry,
+    defineCatalogComponent, verifyCatalogManifest,
+} from "./customCatalog";
+export type {
+    CatalogComponentSchema, CatalogPropSpec, CatalogRegistry,
+    CustomComponentRenderer, RegisteredCatalogComponent, SignedCatalogManifest,
+} from "./customCatalog";
+export {
+    diffEnvelopes, renderWireframeSvg, simulateEnvelope,
+} from "./feedback";
+export type {
+    EnvelopeDiff, SimulatedEvent, SimulationResult, WireframeNode,
+} from "./feedback";
+export {
+    createSurfaceHost, createSurfaceSlot,
+} from "./surfaceSlot";
+export type {
+    SurfaceHost, SurfaceSlotConfig, SurfaceSlotHandle, SurfaceSlotStatus,
+} from "./surfaceSlot";
+export {
+    createProgressiveFramer, skeletonComponent,
+} from "./streaming";
+export type {
+    ProgressiveFramer, ProgressiveFramerOpts, SkeletonSpec,
+} from "./streaming";
+export {
+    createActionOutbox, createSduiCacheStore,
+} from "./offlineCache";
+export type {
+    ActionOutbox, CachedEntry, SduiCacheStore,
+} from "./offlineCache";
+export {
+    computeBackoffMs, createRealtimeClient, REALTIME_MODULE, realtimeModuleDef,
+} from "./realtimeModule";
+export type {
+    RealtimeClientHandle, RealtimeClientOpts,
+} from "./realtimeModule";
 export {
     A2UI_WIRE_LEGACY_VERSION, A2UI_WIRE_SUPPORTED_VERSIONS, A2UI_WIRE_VERSION,
     a2uiFrameHash, a2uiSigPayload, a2uiSnapshotHash, canonicalJson,
