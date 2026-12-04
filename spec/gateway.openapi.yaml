@@ -1,0 +1,225 @@
+openapi: 3.1.0
+info:
+  title: Elur SDUI/A2UI Gateway API
+  version: "1.0.0"
+  description: Normative HTTP contract for SDUI_GATEWAY_VERSION 1 (ADR-0230).
+paths:
+  /:
+    get:
+      summary: Gateway health and metadata
+      responses:
+        "200":
+          description: Gateway metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, rev, seqFloor, epoch]
+                properties:
+                  ok: { type: boolean }
+                  gatewayVersion: { type: integer, const: 1 }
+                  rev: { type: integer }
+                  seqFloor: { type: integer }
+                  epoch: { type: string }
+                  aud: { type: [string, "null"] }
+  /serve:
+    post:
+      summary: Negotiate and serve an SDUI document for a client profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profile]
+              properties:
+                doc: { type: string }
+                envelope: { type: object }
+                etag: { type: string }
+                profile:
+                  type: object
+                  required: [platform, ir]
+                  properties:
+                    platform: { enum: [web, android, linux, windows] }
+                    ir: { type: integer }
+                    sdui: { type: integer }
+                    manifest: { type: string }
+      responses:
+        "200":
+          description: Served live envelope or static IRDocument
+        "304":
+          description: Not Modified (matching signed etag)
+        "400":
+          description: Malformed request, unknown doc, or invalid signature
+        "409":
+          description: Profile negotiation or downlevel rejected
+  /publish:
+    post:
+      summary: Publish a signed SDUI envelope or A2UI frame (Control Plane)
+      security:
+        - BearerAuth: []
+        - Rfc9421Ed25519: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kind: { enum: [sdui, a2ui] }
+                doc: { type: string }
+                envelope: { type: object }
+                a2ui: { type: integer, enum: [1, 2] }
+                surfaceId: { type: string }
+                aud: { type: string }
+                append: { type: boolean }
+                seq: { type: integer }
+                prevHash: { type: [string, "null"] }
+                snapshotHash: { type: string }
+                messages: { type: array, items: { type: object } }
+                sig: { type: object }
+      responses:
+        "200":
+          description: Published and broadcast to subscribers
+        "400":
+          description: Validation, context binding, or signature failure
+        "401":
+          description: Control Plane authentication failed
+        "403":
+          description: Control Plane disabled (--data-plane-only)
+        "409":
+          description: Rollback (sdui.env.rollback) or broken hash-chain (sdui.a2ui.chain_broken)
+        "413":
+          description: Body exceeds max-body limit
+  /poll:
+    get:
+      summary: Poll live updates since revision N
+      parameters:
+        - name: since
+          in: query
+          schema: { type: integer, default: 0 }
+        - name: epoch
+          in: query
+          schema: { type: string }
+        - name: surfaceId
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Incremental frames or snapshot
+  /stream:
+    get:
+      summary: Server-Sent Events live stream
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          schema: { type: string }
+      responses:
+        "200":
+          description: text/event-stream of live SDUI/A2UI updates
+  /session:
+    post:
+      summary: Register client device public key for Action Proof-of-Possession
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sessionId, devicePubKey]
+              properties:
+                sessionId: { type: string, minLength: 4 }
+                devicePubKey: { type: string, minLength: 32 }
+      responses:
+        "200":
+          description: Session registered
+        "400":
+          description: Invalid payload
+  /action:
+    post:
+      summary: Submit user action from client to agent (supports PoP + WYSIWYS)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind: { type: string }
+                platform: { type: string }
+                payload: { type: object }
+                version: { type: integer, const: 1 }
+                sessionId: { type: string }
+                surfaceId: { type: string }
+                frameHash: { type: string }
+                actionSeq: { type: integer }
+                nonce: { type: string }
+                ts: { type: number }
+                untrustedInputPaths: { type: array, items: { type: string } }
+                clientSig: { type: object }
+      responses:
+        "200":
+          description: Action recorded
+        "400":
+          description: Schema error
+        "401":
+          description: Action PoP / WYSIWYS / replay rejection
+  /actions:
+    get:
+      summary: Read recent client actions (Control Plane)
+      security:
+        - BearerAuth: []
+        - Rfc9421Ed25519: []
+      parameters:
+        - name: clear
+          in: query
+          schema: { type: string, enum: ["0", "1"] }
+      responses:
+        "200":
+          description: Action queue with optional anti-prompt-injection isolation
+        "401":
+          description: Control Plane authentication failed
+  /keyset.json:
+    get:
+      summary: Current Root-signed TUF keyset
+      responses:
+        "200":
+          description: SignedKeyset document
+        "404":
+          description: No keyset configured
+  /admin/keyset:
+    post:
+      summary: Publish updated Root-signed Keyset (Control Plane)
+      security:
+        - BearerAuth: []
+        - Rfc9421Ed25519: []
+      responses:
+        "200":
+          description: Keyset updated
+        "400":
+          description: Invalid or rolled-back keyset
+        "401":
+          description: Unauthorized
+  /admin/epoch-reset:
+    post:
+      summary: Apply and broadcast Root-signed SignedEpochReset (Control Plane)
+      security:
+        - BearerAuth: []
+        - Rfc9421Ed25519: []
+      responses:
+        "200":
+          description: Epoch reset applied and broadcast
+        "400":
+          description: Invalid or rolled-back epoch reset
+        "401":
+          description: Unauthorized
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+    Rfc9421Ed25519:
+      type: apiKey
+      in: header
+      name: Signature

@@ -1,0 +1,53 @@
+asyncapi: 3.0.0
+info:
+  title: Elur SDUI/A2UI Realtime Stream Protocol
+  version: "1.0.0"
+  description: SSE and WebSocket event stream contract for SDUI_GATEWAY_VERSION 1 (ADR-0230).
+channels:
+  liveStream:
+    address: /stream
+    messages:
+      sduiUpdate:
+        contentType: application/json
+        payload:
+          type: object
+          required: [kind, rev, epoch, changed, doc, envelope]
+          properties:
+            kind: { const: sdui }
+            rev: { type: integer }
+            epoch: { type: string }
+            changed: { type: boolean }
+            doc: { type: string }
+            frameHash: { type: string }
+            envelope: { type: object }
+      a2uiUpdate:
+        contentType: application/json
+        payload:
+          type: object
+          required: [kind, rev, epoch, changed, surfaceId, append, frames]
+          properties:
+            kind: { const: a2ui }
+            a2ui: { type: integer, enum: [1, 2] }
+            rev: { type: integer }
+            epoch: { type: string }
+            changed: { type: boolean }
+            surfaceId: { type: string }
+            append: { type: boolean }
+            frameHash: { type: string }
+            frames: { type: array, items: { type: object } }
+      epochReset:
+        contentType: application/json
+        payload:
+          type: object
+          required: [kind, rev, epoch, changed, epochReset]
+          properties:
+            kind: { const: epoch-reset }
+            rev: { type: integer }
+            epoch: { type: string }
+            changed: { type: boolean }
+            epochReset: { type: object }
+operations:
+  receiveLiveUpdate:
+    action: receive
+    channel:
+      $ref: "#/channels/liveStream"

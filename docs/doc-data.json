@@ -32,7 +32,7 @@
     "propsCapability": 64,
     "eventsCapability": 22,
     "universalEvents": 21,
-    "unitFiles": 142,
+    "unitFiles": 143,
     "unitTests": 1494,
     "parityLanes": 60,
     "stressLanes": 1,
@@ -41,8 +41,8 @@
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 229,
-      "count": 217
+      "max": 232,
+      "count": 220
     }
   },
   "hostAbi": {
@@ -1867,6 +1867,7 @@
     ],
     "genScripts": [
       "gen-bundle.mjs",
+      "gen-catalog-spec.mjs",
       "gen-doc-data.mjs",
       "gen-es5.mjs",
       "gen-hbc.mjs",
@@ -2752,6 +2753,18 @@
     {
       "id": "0229",
       "title": "Cadena de Confianza SDUI/A2UI: Root Key → SignedKeyset (TUF) → DelegationToken efímero por agente (UCAN)"
+    },
+    {
+      "id": "0230",
+      "title": "Especificación normativa del Gateway (`SDUI_GATEWAY_VERSION 1`), `spec/catalog.v1.json` y Server TCK (`elur sdui tck-server`)"
+    },
+    {
+      "id": "0231",
+      "title": "`yoga_oracle` reentrante con C ABI (`libelur_oracle`) y target WASM/WASI (`yoga_oracle.wasm`)"
+    },
+    {
+      "id": "0232",
+      "title": "`elur create --mode universal-ai|hybrid|static --server go|ts|js|none` y SDKs oficiales de servidor (`@elurjs/sdui-server` y `github.com/elurjs/elur-sdui-go`)"
     }
   ],
   "wireOps": [

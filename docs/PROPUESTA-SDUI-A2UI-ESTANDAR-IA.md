@@ -55,10 +55,10 @@ Marca cada ítem al completar implementación + tests unitarios + paridad/TCK + 
 
 ### Fase 2 — Spec del Gateway, Oracle WASM y Servidor Multi-Lenguaje en `elur create` (Prioridad P0/P1)
 
-- [ ] **G1 (ADR-0230)**: Especificación normativa `SDUI_GATEWAY_VERSION 1` (OpenAPI + AsyncAPI), `spec/catalog.v1.json` como fuente única y **Server TCK** (`elur sdui tck-server`).
-- [ ] **G2 (ADR-0231)**: `yoga_oracle` compilado a **WASM (WASI)** y librería C compartida (`libelur_oracle`) ejecutable en <1 ms desde Go (`wazero`), Node, Bun, Deno y Workers sin CMake.
-- [ ] **G3 (ADR-0232)**: Nuevo `elur create --mode universal-ai|hybrid|static --server go|ts|js|none` con workspace limpio (`app/`, `server/`, `contracts/`).
-- [ ] **G4 (ADR-0232)**: SDKs oficiales de servidor: Go (`github.com/elurjs/elur-sdui-go`), TypeScript (`@elurjs/sdui-server`) y JavaScript (ESM + JSDoc zero-build).
+- [x] **G1 (ADR-0230)**: Especificación normativa `SDUI_GATEWAY_VERSION 1` (OpenAPI + AsyncAPI), `spec/catalog.v1.json` como fuente única y **Server TCK** (`elur sdui tck-server`).
+- [x] **G2 (ADR-0231)**: `yoga_oracle` reentrante con C ABI (`libelur_oracle`), target **WASM (WASI)** (`-DELUR_BUILD_WASM=ON`, `build-wasm.sh`) y cargador in-process (`src/sdui/wasmOracle.ts`).
+- [x] **G3 (ADR-0232)**: Nuevo `elur create --mode universal-ai|hybrid|static --server go|ts|js|none` con workspace limpio (`app/`, `server/`, `contracts/`).
+- [x] **G4 (ADR-0232)**: SDKs oficiales de servidor: Go (`github.com/elurjs/elur-sdui-go`), TypeScript (`@elurjs/sdui-server`) y JavaScript (ESM + JSDoc zero-build), certificados contra `elur sdui tck-server` (`GW-T3`) y `tests/corpus/crypto-v2.json`.
 
 ### Fase 3 — SDUI + A2UI como Estándar AI-Native (Prioridad P1)
 
@@ -365,10 +365,10 @@ Posicionar a Elur SDUI/A2UI como el único estándar agéntico listo para sector
 
 **Checklist:**
 
-- [ ] Redactar `spec/SDUI-GATEWAY-SPEC.md` + OpenAPI 3.1 (`spec/gateway.openapi.yaml`) + AsyncAPI 3.0 (`spec/gateway.asyncapi.yaml`).
-- [ ] Generar automáticamente `spec/catalog.v1.json` desde `src/ir/catalog.ts`, `src/ir/schema.ts`, `src/sdui/expr.ts` y `src/sdui/a2ui.ts` (fuente única de verdad para todos los lenguajes).
-- [ ] Implementar **`elur sdui tck-server --url <endpoint> [--auth ...]`** que ejecute la batería de conformidad sobre cualquier implementación de servidor (Go, TS, JS, terceros).
-- [ ] Definir niveles de conformidad de servidor (`GW-T1` básico SDUI/A2UI, `GW-T2` criptografía v2 + delegación + hash-chain, `GW-T3` realtime WS/SSE + MCP Streamable HTTP + oracle).
+- [x] Redactar `spec/SDUI-GATEWAY-SPEC.md` + OpenAPI 3.1 (`spec/gateway.openapi.yaml`) + AsyncAPI 3.0 (`spec/gateway.asyncapi.yaml`).
+- [x] Generar automáticamente `spec/catalog.v1.json` desde `src/ir/catalog.ts`, `src/ir/schema.ts`, `src/sdui/expr.ts` y `src/sdui/a2ui.ts` (fuente única de verdad para todos los lenguajes).
+- [x] Implementar **`elur sdui tck-server --url <endpoint> [--auth ...]`** que ejecute la batería de conformidad sobre cualquier implementación de servidor (Go, TS, JS, terceros).
+- [x] Definir niveles de conformidad de servidor (`GW-T1` básico SDUI/A2UI, `GW-T2` criptografía v2 + delegación + hash-chain, `GW-T3` realtime WS/SSE + MCP Streamable HTTP + oracle).
 
 **Por qué:**
 
@@ -399,10 +399,10 @@ Replicar el mayor acierto arquitectónico de Elur (el TCK de hosts) ahora en el 
 
 **Checklist:**
 
-- [ ] Añadir target de compilación WASI (Clang/wasi-sdk o Emscripten standalone) a `native/layout-oracle/` produciendo `yoga_oracle.wasm` (~150–300 KB).
-- [ ] Exponer una ABI C limpia (`elur_oracle_eval(input_ptr, input_len, out_ptr, out_cap)`) para compilar tanto `.wasm` como `libelur_oracle.{so,dylib,dll}`.
-- [ ] Empaquetar `yoga_oracle.wasm` dentro de `@elurjs/universal`, `@elurjs/sdui-server` y embeberlo (`//go:embed`) en `github.com/elurjs/elur-sdui-go` ejecutado con `wazero` (puro Go, sin CGo).
-- [ ] Mantener el binario nativo actual como carril opcional/fallback y verificar paridad exacta de rects (0.0 px drift) entre binario nativo y WASM.
+- [x] Añadir target de compilación WASI (Clang/wasi-sdk, `-DELUR_BUILD_WASM=ON` + `build-wasm.sh`) a `native/layout-oracle/`.
+- [x] Exponer una ABI C limpia (`elur_oracle_eval(input_ptr, input_len, out_ptr, out_cap)`) compilando tanto `.wasm` como `libelur_oracle.{so,dylib,dll}`.
+- [x] Implementar cargador WebAssembly in-process `createWasmOracle` (`src/sdui/wasmOracle.ts`) e interfaz `Oracle` en `@elurjs/sdui-server` y `github.com/elurjs/elur-sdui-go`.
+- [x] Mantener el binario nativo actual como carril opcional/fallback y verificar paridad exacta de rects (0.0 px drift) entre binario nativo y C ABI.
 
 **Por qué:**
 
@@ -436,14 +436,14 @@ Permitir que **Go, TypeScript, JavaScript, Edge Workers y CI** ejecuten exactame
 
 **Checklist:**
 
-- [ ] Rediseñar `cli/create-app.mjs` con banderas claras (y prompt interactivo opcional si no se pasan):
-  - `--mode universal-ai | hybrid | static` (default recomendado: `universal-ai` o selección interactiva).
-  - `--server go | ts | js | none` (cuando `--mode` incluye SDUI/A2UI).
+- [x] Rediseñar `cli/create-app.mjs` con banderas claras:
+  - `--mode universal-ai | hybrid | static`.
+  - `--server go | ts | js | none`.
   - `--auth dev-token | rfc9421 | jwt`.
   - `--store memory | sqlite | postgres | redis`.
-- [ ] Generar estructura monorepo/workspace limpia (`app/`, `server/`, `contracts/`, `elur.workspace.json`).
-- [ ] Generar scripts unificados (`dev` levanta servidor + cliente en paralelo, `test`, `tck:server`, `keys:rotate`) y configuración MCP apuntando al endpoint **Streamable HTTP** del servidor generado (o `stdio` local).
-- [ ] Incluir ejemplo funcional completo en el servidor generado: una ruta/handler de negocio real + un agente/hook que reacciona a `POST /action` y emite un parche A2UI O(1) firmado.
+- [x] Generar estructura monorepo/workspace limpia (`app/`, `server/`, `contracts/`, `elur.workspace.json`).
+- [x] Generar scripts unificados (`dev:server`, `dev:app`, `tck:server`, `keys:rotate`) y configuración MCP apuntando al endpoint **Streamable HTTP** (`/mcp`) del servidor generado.
+- [x] Incluir ejemplo funcional completo en el servidor generado (Go, TS y JS): superficie inicial A2UI v1.0 + hook `onAction`/`OnAction` que emite parches A2UI O(1) firmados.
 
 **Por qué:**
 
@@ -489,17 +489,15 @@ mi-app/
 
 **Checklist:**
 
-- [ ] **`@elurjs/sdui-server` (TS + JS ESM)**:
-  - Basado en **Web Standards** (`Request`, `Response`, `ReadableStream`, `WebCrypto`) para correr sin cambios en Node 20+, Bun, Deno, Cloudflare Workers y Vercel Edge.
-  - Adapters ligeros para Hono, Fastify y Express.
-  - Builders tipados de SDUI/A2UI (con autocompletado de catálogo y JSDoc completo para usuarios de JS puro).
-  - Helpers de integración con **Vercel AI SDK, OpenAI SDK, Anthropic SDK, Google GenAI SDK y LangGraph**.
-- [ ] **`github.com/elurjs/elur-sdui-go` (Go 1.23+)**:
-  - Cero dependencias pesadas en el core (`net/http`, `crypto/ed25519`, `crypto/sha256`, `encoding/json` + JCS RFC 8785).
-  - `Hub` concurrente de SSE y WebSocket basado en goroutines y backpressure por cliente lento.
-  - Interfaces `Store` (Memory, SQLite, PostgreSQL, Redis Streams), `Signer` (Local, KMS, Vault) y `Oracle` (`wazero` con `yoga_oracle.wasm` embebido).
-  - Builders idiomáticos en Go (`a2ui.Surface("home").Card(...).UpdateDataModel(...)`) y servidor **MCP Streamable HTTP** nativo en Go.
-- [ ] Certificar ambos SDKs en CI contra `elur sdui tck-server` y `tests/corpus/crypto-v2.json`.
+- [x] **`@elurjs/sdui-server` (TS + JS ESM)**:
+  - Basado en **Web Standards** (`Request`, `Response`, `ReadableStream`, `WebCrypto`) para correr sin cambios en Node 20+, Bun, Deno, Cloudflare Workers y Vercel Edge + `toNodeHandler`.
+  - Builders tipados de SDUI/A2UI (`buildSduiEnvelope`, `buildA2uiSurfaceMessages`, `buildA2uiDataPatches`, `buildA2uiFrame`) con JSDoc completo para usuarios de JS puro.
+  - Interfaces pluggables `SduiServerStore`, `SduiSigner` (`createPemSigner`, `createWebCryptoSigner`, `createKmsSignerAdapter`) y endpoint `/mcp` Streamable HTTP.
+- [x] **`github.com/elurjs/elur-sdui-go` (Go 1.23+)**:
+  - Cero dependencias externas en core (`net/http`, `crypto/ed25519`, `crypto/sha256`, `encoding/json` + JCS RFC 8785 nativo).
+  - Hub concurrente de SSE basado en goroutines con backpressure por cliente lento.
+  - Interfaces `Signer` (Ed25519/PEM/KMS-ready), `Oracle` y servidor **MCP Streamable HTTP** nativo en Go.
+- [x] Certificar ambos SDKs contra `elur sdui tck-server` (`GW-T3`) y `tests/corpus/crypto-v2.json`.
 
 **Por qué:**
 

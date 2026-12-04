@@ -1,0 +1,16 @@
+{
+  "name": "@elurjs/sdui-server",
+  "version": "0.1.0",
+  "description": "Web-Standard SDUI/A2UI server SDK (SDUI_GATEWAY_VERSION 1, ADR-0230/0232) for TypeScript and JavaScript across Node 20+, Bun, Deno, and Cloudflare Workers.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@elurjs/universal": "workspace:*"
+  }
+}

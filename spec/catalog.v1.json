@@ -1,0 +1,1352 @@
+{
+  "$schema": "https://elurjs.dev/schemas/catalog.v1.schema.json",
+  "catalogVersion": 1,
+  "versions": {
+    "ir": 10,
+    "semantics": 3,
+    "sdui": 2,
+    "sduiSupported": [
+      1,
+      2
+    ],
+    "a2uiWire": 2,
+    "gateway": 1
+  },
+  "platforms": [
+    "web",
+    "android",
+    "linux",
+    "windows"
+  ],
+  "crypto": {
+    "algorithms": [
+      "ed25519"
+    ],
+    "canonicalization": "RFC 8785 (JCS)",
+    "binaryMediaType": "application/elur-sdui+cbor",
+    "domains": {
+      "sduiEnvelopeV2": "elur.sdui.envelope.v2\u0000",
+      "a2uiFrameV2": "elur.a2ui.frame.v2\u0000",
+      "actionV1": "elur.action.v1\u0000",
+      "keysetV1": "elur.keyset.v1\u0000",
+      "delegationV1": "elur.delegation.v1\u0000",
+      "epochResetV1": "elur.epoch.reset.v1\u0000"
+    }
+  },
+  "elements": {
+    "column": {
+      "web": "`<div>` flex",
+      "android": "`FrameLayout` posicionado por Yoga",
+      "linux": "`GtkFixed` posicionado por Yoga",
+      "windows": "`Canvas` posicionado por Yoga"
+    },
+    "row": {
+      "web": "`<div>` flex",
+      "android": "`FrameLayout` posicionado por Yoga",
+      "linux": "`GtkFixed` posicionado por Yoga",
+      "windows": "`Canvas` posicionado por Yoga"
+    },
+    "text": {
+      "web": "`<span>` (o `as` semántico)",
+      "android": "`TextView`",
+      "linux": "`GtkLabel` (wrap word-char)",
+      "windows": "`TextBlock` (wrap)"
+    },
+    "button": {
+      "web": "`<button>`",
+      "android": "`Button` (insets de tema anulados — Yoga manda)",
+      "linux": "`GtkButton` (hijos absorbidos como label)",
+      "windows": "`Button`"
+    },
+    "image": {
+      "web": "`<img>`",
+      "android": "`ImageView` + Coil 3",
+      "linux": "`GtkPicture` + ImageService libsoup (ADR-0170)",
+      "windows": "`Image` + `BitmapImage` (UriSource)"
+    },
+    "text-input": {
+      "web": "`<input>` tipado por `keyboard`",
+      "android": "`ElurEditText` (protocolo IME §8.2)",
+      "linux": "`GtkEntry` + `GtkIMContext` paralelo (ADR-0109)",
+      "windows": "`TextBox`"
+    },
+    "switch": {
+      "web": "`<input type=checkbox>`",
+      "android": "`Switch`",
+      "linux": "`GtkSwitch`",
+      "windows": "`ToggleSwitch`"
+    },
+    "slider": {
+      "web": "`<input type=range>`",
+      "android": "`SeekBar`",
+      "linux": "`GtkScale`",
+      "windows": "`Slider` (min/max/value verificado UIA)"
+    },
+    "scroll-view": {
+      "web": "`<div>` overflow",
+      "android": "`ElurScrollView`",
+      "linux": "`GtkScrolledWindow` + `GtkFixed` interno",
+      "windows": "`ScrollViewer` + `Canvas` interno"
+    },
+    "list": {
+      "web": "`<div>` marcador `data-elur-type`",
+      "android": "`ElurListView` → `RecyclerView` (§8.1)",
+      "linux": "`GtkFixed` — ventana JS (sin cap `native-list`)",
+      "windows": "`Canvas` — ventana JS (sin widget nativo)"
+    },
+    "platform-view": {
+      "web": "vista del módulo registrada",
+      "android": "vista del módulo registrada",
+      "linux": "`GtkWidget` del módulo (ElurPlatformViewSource, ADR-0181)",
+      "windows": "— (sin fuente de platform-view)"
+    },
+    "canvas": {
+      "web": "`<canvas>` 2D",
+      "android": "`ElurCanvasView` (draw-list; Skia opt-in)",
+      "linux": "— (sin superficie canvas, ADR-0177)",
+      "windows": "— (sin superficie canvas)"
+    },
+    "shell": {
+      "web": "estructural (`<div>`)",
+      "android": "estructural (`FrameLayout`)",
+      "linux": "`ElurClip` + `GtkFixed` interno (viewport de pantallas + swipe-back)",
+      "windows": "`Canvas` (viewport; swipe-back sin wiring)"
+    }
+  },
+  "propsCapability": {
+    "placeholder": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "windows: verificado en vivo 2026-11-19 — 'escribe aqui' visible como nombre del Edit en UIA (Win11 empaquetado)"
+    },
+    "value": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "windows: verificado en vivo 2026-11-19 — TextBox acepta typing real (SendKeys), ValuePattern lee el valor y `input` lo entrega al JS ('value: abc' en Win10, 'value: win11' en Win11); slider verificado antes (flechas mueven el valor)"
+    },
+    "checked": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "op update-semantics (SEMANTICS_VERSION 3); \"mixed\" es aprox en android (stateDescription — nodeInfo sin tristate, ADR-0152); linux: tristate nativo AT-SPI"
+    },
+    "min": {
+      "web": "approx",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "approx",
+      "note": "web: propiedad DOM genérica (input range); windows: Slider.Minimum cableado; slider interactivo verificado en Win11 empaquetado (2026-11-19)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "doc:v4.1 §6.2.2"
+      }
+    },
+    "max": {
+      "web": "approx",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "approx",
+      "note": "web: propiedad DOM genérica (input range); windows: Slider.Maximum cableado; slider interactivo verificado en Win11 empaquetado (2026-11-19)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "doc:v4.1 §6.2.2"
+      }
+    },
+    "src": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "windows: BitmapImage — data: URI va por InMemoryRandomAccessStream+SetSourceAsync sin bloquear (UriSource no acepta data:; .get() congela el UI thread); emit load verificado on-device con PNG 1px (Win11 VM, 2026-11-19, uiprops)"
+    },
+    "url": {
+      "web": "no",
+      "android": "exact",
+      "linux": "no",
+      "windows": "no",
+      "note": "web: `el.url = v` no navega un iframe — falta mapeo a src; linux: sin WebView en el host GTK4; windows: sin wiring en el aplicador WinUI (warnOnce)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "doc:v4.1 §6.2.2"
+      }
+    },
+    "draw": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "no",
+      "windows": "no",
+      "note": "linux: sin superficie `canvas` en el host GTK4 (pendiente declarado, ADR-0177); windows: sin wiring en el aplicador WinUI (warnOnce)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0177"
+      }
+    },
+    "renderPolicy": {
+      "web": "approx",
+      "android": "exact",
+      "linux": "approx",
+      "windows": "approx",
+      "note": "solo `canvas`; web y linux: única superficie (la ignoran); windows: única superficie (la ignora), igual que web/linux",
+      "divergence": {
+        "class": "normativa",
+        "adr": "ADR-0123"
+      }
+    },
+    "keyboard": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "approx",
+      "note": "linux: input purpose GTK + visibility=false en password (ADR-0179); windows: TextBox.InputScope cableado — efecto de layout IME sin medición on-device",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0220"
+      }
+    },
+    "autocomplete": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "approx",
+      "windows": "approx",
+      "note": "linux: GTK4 no tiene framework de autofill — el token se acepta sin efecto; windows: sin autofill de sistema — el token mapea a InputScope (hint más cercano en desktop, ADR-0021)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0178"
+      }
+    },
+    "enterkey": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "approx",
+      "windows": "approx",
+      "note": "linux: sin teclado virtual con tecla de acción — Enter dispara `submit` (ADR-0179); windows: igual — Enter físico en TextBox dispara submit (KeyDown cableado); sin IME-action que mapear",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0178"
+      }
+    },
+    "maxlength": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "linux: enforce en insert-text (entry) y buffer insert-text (multiline) en unidades UTF-16 — verificado AT-SPI: insert de 50 → 'y'×40 en JS (GTK4 X11, 2026-11-19); windows: 'abcdef' trunca a 'abcd' con maxlength=4, leído por ValuePattern (Win10, 2026-11-19)"
+    },
+    "selection": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "approx",
+      "note": "windows: TextBox.SelectionStart/Length cableado — posición de caret/rango sin medición on-device",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0220"
+      }
+    },
+    "label": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "approx",
+      "windows": "exact",
+      "note": "linux: en `text` el accessible-name de GtkLabel es su propio texto (GTK4 no deja sobrescribirlo); resto de tipos exact; windows: SetName verificado en UIA Win10 22H2 (un `text` con label se promueve a Group con el nombre); en 26H2 el subárbol UIA no se expone (#7321)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0176"
+      }
+    },
+    "accessible": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "windows: verificado en UIA Win10 22H2 (2026-11-19) — Raw en el ElurHost + poda del subárbol vía GetChildrenCore del peer propio (los descendientes conservan su propia vista — el Raw solo no bastaba)"
+    },
+    "role": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "windows: SetLocalizedControlType verificado en UIA Win10 22H2 (lct='rolpersonalizado' en slider)"
+    },
+    "live": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "approx",
+      "note": "windows: AutomationProperties.SetLiveSetting cableado; la propiedad no existe en UIA gestionado de Win10 — efecto no medible con ese toolchain",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0220"
+      }
+    },
+    "selected": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "windows: SelectionItemPattern del peer propio (ElurPeer) — IsSelected=True leído en UIA Win10 22H2, 2026-11-19; Select()/RemoveFromSelection() invocan el evento `action` (paridad GTK)"
+    },
+    "disabled": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "windows: IsEnabled=false leído del árbol UIA real (en=False en 'boton deshabilitado', Win10 22H2, 2026-11-19)"
+    },
+    "hint": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "windows: SetHelpText verificado en UIA Win10 22H2 (help= en slider/button/text)"
+    },
+    "focused": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "windows: Focus(Programmatic) inmediato + fallback DispatcherQueue(Low) — el op puede llegar antes del insert/Loaded y Focus() retorna false ahí; foco programático + foco físico por click verificados UIA (Win11 VM, 2026-11-19, uiprops)"
+    },
+    "focusable": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "approx",
+      "note": "windows: IsTabStop cableado (solo Control — un `text` no lo es, el flag no aplica ahí); estado en controles sin medición directa",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0220"
+      }
+    },
+    "expanded": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "windows: ExpandCollapsePattern del peer propio — estado Collapsed leído en UIA y Expand() invocado → evento `action`{action:'expand'} al JS (emit action en el run-log, Win10 22H2, 2026-11-19)"
+    },
+    "invalid": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "approx",
+      "note": "windows: AutomationProperties.SetIsDataValidForForm cableado; la propiedad no existe en UIA gestionado de Win10 — efecto no medible con ese toolchain",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0220"
+      }
+    },
+    "required": {
+      "web": "exact",
+      "android": "approx",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "android: sin flag nativo → stateDescription localizada; web: aria-required + attr required; linux: GTK_ACCESSIBLE_PROPERTY_REQUIRED; windows: SetIsRequiredForForm verificado en UIA Win10 22H2 (req=True en slider)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0152"
+      }
+    },
+    "valueMin": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "approx",
+      "note": "windows: materializa en Slider.Minimum — RangeValuePattern lo reporta (min=0 leído en UIA, Win10 2026-11-19); UIA sin attached-prop de rango para nodos no-slider (gap)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0220"
+      }
+    },
+    "valueMax": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "approx",
+      "note": "windows: materializa en Slider.Maximum — RangeValuePattern lo reporta (max=10 leído en UIA, Win10 2026-11-19); gap igual que valueMin en no-slider",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0220"
+      }
+    },
+    "valueNow": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "approx",
+      "note": "windows: materializa en Slider.Value — RangeValuePattern lo reporta (cur=4 leído en UIA, Win10 2026-11-19); gap igual que valueMin en no-slider",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0220"
+      }
+    },
+    "valueText": {
+      "web": "exact",
+      "android": "approx",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "android: stateDescription (sin campo de value-text nativo); linux: GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT; windows: IValueProvider del peer propio — Value='cuarenta y dos por ciento' leído en UIA Win10 22H2, 2026-11-19",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0152"
+      }
+    },
+    "actions": {
+      "web": "no",
+      "android": "exact",
+      "linux": "approx",
+      "windows": "no",
+      "note": "web: sin API DOM de acciones SR — CustomEvent programático sí despacha; linux: GAction por instancia vía muxer del widget — AT ve el id, sin canal para la etiqueta (ADR-0190); windows: UIA no tiene patrón de acciones con nombre — las derivadas de `expanded` sí entran por ExpandCollapsePattern → `action` (medido); el resto sin canal (warnOnce)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0190"
+      }
+    },
+    "dir": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "windows: Yoga direction + FlowDirection solo en hojas (en contenedores con hijos posicionados por Yoga, FlowDirection=RTL doble-voltea Canvas.Left — verificado UIA: row rtl ordena hijos primero.x>segundo.x, Win11 VM, 2026-11-19, uiprops)"
+    },
+    "href": {
+      "web": "exact",
+      "android": "approx",
+      "linux": "approx",
+      "windows": "approx",
+      "note": "ADR-0133: interna → router.push (sin @press), externa → ElurBridge.openUrl (linux: GtkUriLauncher, windows: ShellExecuteW — verificado on-device 2026-11-17 vía span href → Edge); web: enlace real con as=\"a\"",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0133"
+      }
+    },
+    "as": {
+      "web": "exact",
+      "android": "approx",
+      "linux": "approx",
+      "windows": "approx",
+      "note": "android/linux/windows: solo h1..h6 → heading de accesibilidad (AutomationProperties.HeadingLevel cableado 2026-11-19 — la propiedad no es legible en el UIA gestionado de Win10, wiring sin lectura de vuelta)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0049"
+      }
+    },
+    "shell": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "no",
+      "windows": "no",
+      "note": "desktop (linux+windows): la barra de tabs (BottomNavigationView) es cromo móvil sin equivalente idiomático — la vía normativa es chrome:\"none\" + barra propia de la app (ADR-0177/ADR-0221); el modelo router/shell sí funciona",
+      "divergence": {
+        "class": "normativa",
+        "adr": "ADR-0221"
+      }
+    },
+    "animate": {
+      "web": "exact",
+      "android": "approx",
+      "linux": "approx",
+      "windows": "no",
+      "note": "android: solo first→last keyframe; sin iterations ni fill; linux: subset de 6 props, easing por iteración (no por intervalo, ADR-0169); windows: sin wiring en el aplicador WinUI (warnOnce)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0023"
+      }
+    },
+    "animate-exit": {
+      "web": "approx",
+      "android": "approx",
+      "linux": "approx",
+      "windows": "no",
+      "note": "spec guardada y corrida al delete-node — subset WAAPI en todos; windows: sin wiring en el aplicador WinUI (warnOnce)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0023"
+      }
+    },
+    "stateStyle": {
+      "web": "exact",
+      "android": "approx",
+      "linux": "approx",
+      "windows": "no",
+      "note": "android: hovered solo con puntero; corners de borde por lado no mitrados; linux: `selected` solo en widgets con selección propia (ADR-0168); windows: sin wiring en el aplicador WinUI (warnOnce)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0131"
+      }
+    },
+    "activeTab": {
+      "web": "approx",
+      "android": "exact",
+      "linux": "no",
+      "windows": "no",
+      "note": "shell tabs: android selecciona el item del BNV; web marca aria-current; linux: sin barra de tabs (ver `shell`); windows: sin wiring en el aplicador WinUI (warnOnce)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0133"
+      }
+    },
+    "layoutParams": {
+      "web": "approx",
+      "android": "exact",
+      "linux": "approx",
+      "windows": "approx",
+      "note": "web y linux: recibida e ignorada explícitamente (sin delegados aún); android: objeto al delegado (masonry: columns/gap); windows: recibida e ignorada (sin delegados)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0122"
+      }
+    },
+    "spans": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "ADR-0147: {start,end,style,href} — web <span>/<a> inline, android SpannableStringBuilder, linux PangoAttrList + hit-test de enlaces (ADR-0167); windows: TextBlock.Inlines con Run/Span/Hyperlink nativos, verificado on-device 2026-11-17 (estilos + Click → __elur_span_href → openUrl → Edge); backgroundColor sin equivalente en Span"
+    },
+    "scrollTop": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "ADR-0148: restore/set puntual del offset vertical (lógicas); android list → posición+offset por rowHeight; linux: vadjustment del GtkScrolledWindow; windows: ScrollViewer.ChangeView → scrollbar nativo v=120 leído por RangeValuePattern tras press (Win11 VM, 2026-11-19, uiprops)"
+    },
+    "sticky": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "approx",
+      "windows": "approx",
+      "note": "ADR-0150: web position:sticky+top; android translationY por tick de scroll en ElurScrollView con clamp al padre (containing block); linux: re-posición en GtkFixed por value-changed del adjustment ancestro con clamp al padre (mismo modelo), implementado sin medición; windows: translationY por ViewChanged del ScrollViewer ancestro con clamp al padre, cableado sin medición",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0178"
+      }
+    },
+    "shortcut": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "ADR-0179: forma canónica ctrl+alt+shift+meta+tecla (src/ir/shortcut.ts); solo valor estático; windows: registro {id,combo} + PreviewKeyDown en root con guarda de edición (mismo modelo GTK) — modificadores por InputKeyboardSource (CoreWindow.GetForCurrentThread es null en WinUI 3 desktop); ctrl+s → emit shortcut verificado con SendKeys (Win11 VM, 2026-11-19, uiprops)"
+    },
+    "maxLines": {
+      "web": "exact",
+      "android": "approx",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "ADR-0201: Linux verificado en host GTK (límite de líneas en medida y pintado); Android pendiente on-device; windows: TextBlock.MaxLines verificado on-device (truncación a 1 línea)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0201"
+      }
+    },
+    "textOverflow": {
+      "web": "exact",
+      "android": "approx",
+      "linux": "approx",
+      "windows": "exact",
+      "note": "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: TextTrimming.CharacterEllipsis verificado on-device",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0201"
+      }
+    },
+    "selectable": {
+      "web": "exact",
+      "android": "approx",
+      "linux": "approx",
+      "windows": "approx",
+      "note": "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: TextBlock.IsTextSelectionEnabled cableado, sin medición",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0201"
+      }
+    },
+    "multiline": {
+      "web": "exact",
+      "android": "approx",
+      "linux": "approx",
+      "windows": "approx",
+      "note": "ADR-0201: Android EditText materializa multiline/rows; linux: swap GtkEntry→GtkScrolledWindow+GtkTextView con paths duales de texto — verificado AT-SPI: input con newlines reales llega al JS, Enter=salto (GTK4 X11, 2026-11-19; placeholder no existe en GtkTextView — gap declarado); windows: TextBox.AcceptsReturn cableado, sin medición",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0201"
+      }
+    },
+    "rows": {
+      "web": "exact",
+      "android": "approx",
+      "linux": "approx",
+      "windows": "approx",
+      "note": "ADR-0201: Android EditText materializa multiline/rows; linux: alto rows×(fontSize×1.35) via size_request del scrolled, implementado sin medición; windows: TextBox.MinHeight cableado, sin medición",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0201"
+      }
+    },
+    "readOnly": {
+      "web": "exact",
+      "android": "approx",
+      "linux": "approx",
+      "windows": "exact",
+      "note": "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: TextBox.IsReadOnly → ValuePattern.IsReadOnly=True + valor 'solo lectura' leído en UIA (Win11 VM, 2026-11-19, uiprops)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0201"
+      }
+    },
+    "autoCapitalize": {
+      "web": "exact",
+      "android": "approx",
+      "linux": "approx",
+      "windows": "no",
+      "note": "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: sin wiring en el aplicador WinUI (warnOnce)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0201"
+      }
+    },
+    "spellcheck": {
+      "web": "exact",
+      "android": "approx",
+      "linux": "approx",
+      "windows": "approx",
+      "note": "ADR-0201: implementado en Android/Linux; verificación on-device/GTK pendiente; windows: TextBox.IsSpellCheckEnabled cableado, sin medición",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0201"
+      }
+    },
+    "variant": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "ADR-0216: <switch variant='switch|checkbox|radio'> en web (<input>), Android (Switch/CheckBox/RadioButton) y Linux (GtkSwitch/GtkCheckButton); windows: ToggleSwitch/CheckBox/RadioButton nativos reales (swapVariant), verificado on-device"
+    },
+    "horizontal": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "ADR-0216: eje horizontal en scroll-view/list (web flex/overflow-x, Android ElurListView HORIZONTAL + ElurHorizontalScrollView, Linux GtkScrolledWindow + Yoga row); windows: list horizontal con páginas verificado on-device (grid columns=3); scroll-view horizontal compone por ScrollViewer"
+    },
+    "scrollLeft": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "ADR-0216: posición horizontal lógica en scroll-view/list (espejo de scrollTop); windows: ScrollViewer.ChangeView → scrollbar horizontal v=150 leído por RangeValuePattern tras press (Win11 VM, 2026-11-19, uiprops)"
+    },
+    "paging": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "approx",
+      "windows": "approx",
+      "note": "ADR-0216: web scroll-snap-type, Android PagerSnapHelper / page fling, Linux settle al múltiplo de página; windows: list horizontal paginada renderiza (snap sin verificar — requiere input)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0216"
+      }
+    },
+    "inverted": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "ADR-0216: feeds anclados al final (web/Yoga column-reverse|row-reverse, Android reverseLayout+stackFromEnd, Linux ajuste final); windows: render invertido verificado on-device (chat msg 9→1)"
+    },
+    "refreshing": {
+      "web": "exact",
+      "android": "approx",
+      "linux": "approx",
+      "windows": "approx",
+      "note": "ADR-0216: indicador de pull-to-refresh activo en web/Android/Linux; calibración visual on-device pendiente; windows: RefreshContainer monta (pull-to-refresh sin verificar — requiere gesto táctil)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0216"
+      }
+    },
+    "endReachedThreshold": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "ADR-0216: umbral [0..1] evaluado en el reconciliador sobre el payload completo de `scroll`"
+    },
+    "columns": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "ADR-0216: multi-columna en list (web CSS Grid, Android GridLayoutManager, Linux Yoga row+wrap 100/N%); windows: grid columns=3 verificado on-device"
+    },
+    "fallbackSrc": {
+      "web": "exact",
+      "android": "approx",
+      "linux": "exact",
+      "windows": "exact",
+      "note": "ADR-0204: fallback + load/error implementados en web/Linux (probado en host GTK); Android compilado, verificación on-device pendiente; windows: error {fallback:true} verificado on-device",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0204"
+      }
+    },
+    "safeArea": {
+      "web": "approx",
+      "android": "approx",
+      "linux": "approx",
+      "windows": "approx",
+      "note": "ADR-0196/0197: el reconciliador aplica padding reactivo desde windowInsets (emitidos en Android; 0 por defecto en desktop/web); windows: el host no emite windowInsets — padding 0 (como desktop)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0196"
+      }
+    },
+    "keyboardAvoiding": {
+      "web": "approx",
+      "android": "approx",
+      "linux": "approx",
+      "windows": "approx",
+      "note": "ADR-0196/0197: el reconciliador aplica paddingBottom reactivo desde windowInsets.imeBottom (emitido en Android); windows: igual — imeBottom no emitido, 0",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0196"
+      }
+    },
+    "ref": {
+      "web": "exact",
+      "android": "exact",
+      "linux": "exact",
+      "windows": "approx",
+      "note": "windows: measureInWindow devuelve rect Yoga relativo al padre (walk-up a ventana pendiente, M1)",
+      "divergence": {
+        "class": "aproximacion",
+        "adr": "ADR-0220"
+      }
+    }
+  },
+  "styleKeys": [
+    "accentColor",
+    "alignContent",
+    "alignItems",
+    "alignSelf",
+    "aspectRatio",
+    "backgroundColor",
+    "backgroundGradient",
+    "borderBlockEndWidth",
+    "borderBlockStartWidth",
+    "borderBottomLeftRadius",
+    "borderBottomRightRadius",
+    "borderBottomWidth",
+    "borderColor",
+    "borderInlineEndWidth",
+    "borderInlineStartWidth",
+    "borderLeftWidth",
+    "borderRadius",
+    "borderRightWidth",
+    "borderStyle",
+    "borderTopLeftRadius",
+    "borderTopRightRadius",
+    "borderTopWidth",
+    "borderWidth",
+    "bottom",
+    "boxShadow",
+    "boxSizing",
+    "color",
+    "columnGap",
+    "cursor",
+    "direction",
+    "display",
+    "flex",
+    "flexBasis",
+    "flexDirection",
+    "flexGrow",
+    "flexShrink",
+    "flexWrap",
+    "fontFamily",
+    "fontSize",
+    "fontStyle",
+    "fontWeight",
+    "gap",
+    "height",
+    "inset",
+    "insetBlockEnd",
+    "insetBlockStart",
+    "insetInlineEnd",
+    "insetInlineStart",
+    "justifyContent",
+    "layout",
+    "left",
+    "letterSpacing",
+    "lineHeight",
+    "margin",
+    "marginBlock",
+    "marginBlockEnd",
+    "marginBlockStart",
+    "marginBottom",
+    "marginInline",
+    "marginInlineEnd",
+    "marginInlineStart",
+    "marginLeft",
+    "marginRight",
+    "marginTop",
+    "maxHeight",
+    "maxWidth",
+    "minHeight",
+    "minWidth",
+    "objectFit",
+    "opacity",
+    "overflow",
+    "padding",
+    "paddingBlock",
+    "paddingBlockEnd",
+    "paddingBlockStart",
+    "paddingBottom",
+    "paddingInline",
+    "paddingInlineEnd",
+    "paddingInlineStart",
+    "paddingLeft",
+    "paddingRight",
+    "paddingTop",
+    "position",
+    "right",
+    "rotate",
+    "rowGap",
+    "scaleX",
+    "scaleY",
+    "textAlign",
+    "textDecoration",
+    "textTransform",
+    "top",
+    "translateX",
+    "translateY",
+    "width",
+    "zIndex"
+  ],
+  "semanticProps": [
+    "accessible",
+    "actions",
+    "checked",
+    "disabled",
+    "expanded",
+    "focusable",
+    "focused",
+    "hint",
+    "invalid",
+    "label",
+    "live",
+    "required",
+    "role",
+    "selected",
+    "valueMax",
+    "valueMin",
+    "valueNow",
+    "valueText"
+  ],
+  "expr": {
+    "ops": [
+      "lit",
+      "ref",
+      "not",
+      "and",
+      "or",
+      "eq",
+      "neq",
+      "lt",
+      "lte",
+      "gt",
+      "gte",
+      "add",
+      "sub",
+      "mul",
+      "div",
+      "mod",
+      "concat",
+      "arrayConcat",
+      "if",
+      "get",
+      "includes",
+      "len",
+      "required",
+      "numeric",
+      "email",
+      "regex",
+      "length",
+      "formatNumber",
+      "formatCurrency",
+      "formatDate",
+      "pluralize",
+      "min",
+      "max",
+      "abs",
+      "clamp",
+      "lerp",
+      "interpolate"
+    ],
+    "signatures": {
+      "lit": "{ lit: any }",
+      "ref": "{ ref: \"signalName\" }",
+      "not": "{ not: Expr }",
+      "and": "{ and: Expr[] }",
+      "or": "{ or: Expr[] }",
+      "eq": "{ eq: [Expr, Expr] }",
+      "neq": "{ neq: [Expr, Expr] }",
+      "lt": "{ lt: [Expr, Expr] }",
+      "lte": "{ lte: [Expr, Expr] }",
+      "gt": "{ gt: [Expr, Expr] }",
+      "gte": "{ gte: [Expr, Expr] }",
+      "add": "{ add: Expr[] }",
+      "sub": "{ sub: [Expr, Expr] }",
+      "mul": "{ mul: Expr[] }",
+      "div": "{ div: [Expr, Expr] }",
+      "mod": "{ mod: [Expr, Expr] }",
+      "concat": "{ concat: Expr[] }",
+      "arrayConcat": "{ arrayConcat: Expr[] }",
+      "if": "{ if: [condExpr, thenExpr, elseExpr] }",
+      "get": "{ get: [objOrArrayExpr, keyOrIndexExpr] }",
+      "includes": "{ includes: [arrayOrStringExpr, itemOrSubstrExpr] }",
+      "len": "{ len: Expr }",
+      "required": "{ required: Expr }",
+      "numeric": "{ numeric: Expr }",
+      "email": "{ email: Expr }",
+      "regex": "{ regex: [valueExpr, \"pattern\"] }",
+      "length": "{ length: { value: Expr, min?: number, max?: number } }",
+      "formatNumber": "{ formatNumber: { value: Expr, decimals?: number, grouping?: boolean } }",
+      "formatCurrency": "{ formatCurrency: { value: Expr, currency: string, decimals?: number, grouping?: boolean } }",
+      "formatDate": "{ formatDate: { value: Expr, format: string } }",
+      "pluralize": "{ pluralize: { value: Expr, forms: { zero?: Expr, one?: Expr, other: Expr } } }",
+      "min": "{ min: Expr[] }",
+      "max": "{ max: Expr[] }",
+      "abs": "{ abs: Expr }",
+      "clamp": "{ clamp: [valueExpr, minExpr, maxExpr] }",
+      "lerp": "{ lerp: [aExpr, bExpr, tExpr] }",
+      "interpolate": "{ interpolate: [xExpr, x0Expr, x1Expr, y0Expr, y1Expr] }"
+    }
+  },
+  "a2ui": {
+    "versions": [
+      "v0.9",
+      "v0.9.1",
+      "v1.0",
+      "0.9",
+      "0.9.1",
+      "1.0"
+    ],
+    "basicCatalogs": {
+      "0.9": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
+      "1.0": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+    },
+    "components": [
+      "Text",
+      "Row",
+      "Column",
+      "Card",
+      "Button",
+      "Image",
+      "Divider",
+      "List",
+      "CheckBox",
+      "TextField",
+      "Slider",
+      "DateTimeInput",
+      "Tabs",
+      "Modal",
+      "ChoicePicker",
+      "Icon"
+    ],
+    "icons": [
+      "accountCircle",
+      "add",
+      "arrowBack",
+      "arrowForward",
+      "attachFile",
+      "calendarToday",
+      "call",
+      "camera",
+      "check",
+      "close",
+      "delete",
+      "download",
+      "edit",
+      "event",
+      "error",
+      "fastForward",
+      "favorite",
+      "favoriteOff",
+      "folder",
+      "help",
+      "home",
+      "info",
+      "locationOn",
+      "lock",
+      "lockOpen",
+      "mail",
+      "menu",
+      "moreVert",
+      "moreHoriz",
+      "notificationsOff",
+      "notifications",
+      "pause",
+      "payment",
+      "person",
+      "phone",
+      "photo",
+      "play",
+      "print",
+      "refresh",
+      "rewind",
+      "search",
+      "send",
+      "settings",
+      "share",
+      "shoppingCart",
+      "skipNext",
+      "skipPrevious",
+      "star",
+      "starHalf",
+      "starOff",
+      "stop",
+      "upload",
+      "visibility",
+      "visibilityOff",
+      "volumeDown",
+      "volumeMute",
+      "volumeOff",
+      "volumeUp",
+      "warning"
+    ],
+    "spec": {
+      "messages": {
+        "createSurface": "{ version?: \"0.9\"|\"1.0\", createSurface: { surfaceId: string, catalogId: string, sendDataModel?: boolean, dataModel?: object, components?: A2uiComponent[] /* inline en v1.0 */, metadata?: { theme?: { colorScheme?: \"light\"|\"dark\", primaryColor?: string, backgroundColor?: string, cardColor?: string, textColor?: string, mutedTextColor?: string, borderColor?: string, padding?: number } } } }",
+        "updateComponents": "{ version?: \"0.9\"|\"1.0\", updateComponents: { surfaceId: string, components: Array<{ id: string, component: string, ...props }> /* el nodo id:\"root\" monta la superficie */ } }",
+        "updateDataModel": "{ version?: \"0.9\"|\"1.0\", updateDataModel: { surfaceId: string, path?: \"/json/pointer\", value?: any /* requerido en v1.0; null borra en v1.0, omitir borra en v0.9 */ } }",
+        "deleteSurface": "{ deleteSurface: { surfaceId: string } }",
+        "callRendererFunction": "{ version: \"1.0\", callRendererFunction: { surfaceId?: string, callId: string, functionCall: { call: string, args?: object } } }",
+        "agentFunctionResponse": "{ version: \"1.0\", agentFunctionResponse: { callId: string, value?: any, error?: { code?: string, message?: string } } }"
+      },
+      "dynamicValues": {
+        "0.9": {
+          "pathBinding": "{ path: \"/user/name\" }",
+          "functionCall": "{ call: \"formatString\"|\"formatNumber\"|\"formatCurrency\"|\"formatDate\"|\"pluralize\"|\"and\"|\"or\"|\"not\"|\"required\"|\"numeric\"|\"email\"|\"regex\"|\"length\", args: object }"
+        },
+        "1.0": {
+          "pathBinding": "{ \"@path\": \"/user/name\" } /* {path} sin @ es literal en v1.0 */",
+          "functionCall": "{ \"@call\": \"formatString\"|..., args: object }"
+        }
+      },
+      "actions": {
+        "event": "{ event: { name: string, context?: Record<string, DynamicValue | literal>, userMessage?: DynamicString } } /* emite a2ui.action leída con sdui_actions */",
+        "functionCall": "{ functionCall: { call: string, args?: object } } /* emite a2ui.function */"
+      },
+      "mixins": {
+        "common": [
+          "id",
+          "component",
+          "weight"
+        ],
+        "0.9": [
+          "accessibility",
+          "checks",
+          "metadata",
+          "catalogId"
+        ],
+        "1.0": [
+          "@accessibility",
+          "@checks",
+          "@metadata",
+          "@catalogId"
+        ]
+      },
+      "icons": [
+        "accountCircle",
+        "add",
+        "arrowBack",
+        "arrowForward",
+        "attachFile",
+        "calendarToday",
+        "call",
+        "camera",
+        "check",
+        "close",
+        "delete",
+        "download",
+        "edit",
+        "event",
+        "error",
+        "fastForward",
+        "favorite",
+        "favoriteOff",
+        "folder",
+        "help",
+        "home",
+        "info",
+        "locationOn",
+        "lock",
+        "lockOpen",
+        "mail",
+        "menu",
+        "moreVert",
+        "moreHoriz",
+        "notificationsOff",
+        "notifications",
+        "pause",
+        "payment",
+        "person",
+        "phone",
+        "photo",
+        "play",
+        "print",
+        "refresh",
+        "rewind",
+        "search",
+        "send",
+        "settings",
+        "share",
+        "shoppingCart",
+        "skipNext",
+        "skipPrevious",
+        "star",
+        "starHalf",
+        "starOff",
+        "stop",
+        "upload",
+        "visibility",
+        "visibilityOff",
+        "volumeDown",
+        "volumeMute",
+        "volumeOff",
+        "volumeUp",
+        "warning"
+      ],
+      "componentSchemas": {
+        "Text": {
+          "required": [
+            "text"
+          ],
+          "props": {
+            "text": "DynamicString",
+            "variant": [
+              "h1",
+              "h2",
+              "h3",
+              "h4",
+              "h5",
+              "body",
+              "caption"
+            ]
+          }
+        },
+        "Row": {
+          "required": [
+            "children"
+          ],
+          "props": {
+            "children": "string[] | { path: string, componentId: string }",
+            "justify": [
+              "start",
+              "end",
+              "center",
+              "spaceBetween",
+              "spaceAround",
+              "spaceEvenly",
+              "stretch"
+            ],
+            "align": [
+              "start",
+              "end",
+              "center",
+              "stretch"
+            ],
+            "gap": "number?"
+          }
+        },
+        "Column": {
+          "required": [
+            "children"
+          ],
+          "props": {
+            "children": "string[] | { path: string, componentId: string }",
+            "justify": [
+              "start",
+              "end",
+              "center",
+              "spaceBetween",
+              "spaceAround",
+              "spaceEvenly",
+              "stretch"
+            ],
+            "align": [
+              "start",
+              "end",
+              "center",
+              "stretch"
+            ],
+            "gap": "number?"
+          }
+        },
+        "Card": {
+          "required": [
+            "child"
+          ],
+          "props": {
+            "child": "string (id de componente)"
+          }
+        },
+        "Button": {
+          "required": [
+            "child"
+          ],
+          "props": {
+            "child": "string (id de Text/Row/...)",
+            "action": "{ event: { name, context? } } | { functionCall: { call, args? } }",
+            "variant": [
+              "primary",
+              "borderless"
+            ]
+          }
+        },
+        "Image": {
+          "required": [
+            "url"
+          ],
+          "props": {
+            "url": "DynamicString",
+            "description": "DynamicString (alt/a11y)",
+            "fit": [
+              "contain",
+              "cover",
+              "fill",
+              "none",
+              "scaleDown"
+            ]
+          }
+        },
+        "Divider": {
+          "required": [],
+          "props": {
+            "axis": [
+              "horizontal",
+              "vertical"
+            ]
+          }
+        },
+        "List": {
+          "required": [
+            "children"
+          ],
+          "props": {
+            "children": "string[] (scrollable estático) | { path: \"/items\", componentId: \"tplId\" } (lista virtual)",
+            "axis": [
+              "vertical",
+              "horizontal"
+            ],
+            "gap": "number?"
+          }
+        },
+        "CheckBox": {
+          "required": [
+            "label",
+            "value"
+          ],
+          "props": {
+            "label": "DynamicString",
+            "value": "{ path: \"/bool\" } | { \"@path\": \"/bool\" }"
+          }
+        },
+        "TextField": {
+          "required": [
+            "label"
+          ],
+          "props": {
+            "label": "DynamicString",
+            "placeholder": "DynamicString (v1.0)",
+            "value": "{ path: \"/str\" } | { \"@path\": \"/str\" }",
+            "variant": [
+              "shortText",
+              "longText",
+              "number",
+              "obscured"
+            ],
+            "rows": "number? (longText)"
+          }
+        },
+        "Slider": {
+          "required": [
+            "value"
+          ],
+          "props": {
+            "value": "{ path: \"/num\" } | { \"@path\": \"/num\" }",
+            "minValue": "DynamicNumber (default 0)",
+            "maxValue": "DynamicNumber (default 100)",
+            "label": "DynamicString?"
+          }
+        },
+        "DateTimeInput": {
+          "required": [
+            "value"
+          ],
+          "props": {
+            "label": "DynamicString?",
+            "value": "{ path: \"/iso\" } | { \"@path\": \"/iso\" }",
+            "type": [
+              "date",
+              "time",
+              "datetime"
+            ]
+          }
+        },
+        "Tabs": {
+          "required": [
+            "tabs"
+          ],
+          "props": {
+            "tabs": "Array<{ title: DynamicString, child: string }>"
+          }
+        },
+        "Modal": {
+          "required": [
+            "trigger",
+            "content"
+          ],
+          "props": {
+            "trigger": "string (id de Button)",
+            "content": "string (id de contenido)"
+          }
+        },
+        "ChoicePicker": {
+          "required": [
+            "options"
+          ],
+          "props": {
+            "label": "DynamicString?",
+            "options": "Array<{ label: DynamicString, value: string }>",
+            "value": "{ path: \"/arr\" } | string[]",
+            "variant": [
+              "mutuallyExclusive",
+              "multipleSelection"
+            ],
+            "displayStyle": [
+              "checkbox",
+              "chips"
+            ],
+            "filterable": "boolean?"
+          }
+        },
+        "Icon": {
+          "required": [
+            "name"
+          ],
+          "props": {
+            "name": "IconName | DynamicString"
+          }
+        }
+      }
+    }
+  }
+}

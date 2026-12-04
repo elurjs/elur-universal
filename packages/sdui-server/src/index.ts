@@ -1,0 +1,21 @@
+// packages/sdui-server/src/index.ts — SDK oficial de servidor SDUI/A2UI para
+// TypeScript y JavaScript ESM (ADR-0230 / ADR-0232).
+
+export {
+    createSduiGateway, SDUI_GATEWAY_VERSION, toNodeHandler,
+} from "./gateway";
+export type {
+    ActionHandler, ActionHandlerContext, SduiGateway, SduiGatewayConfig,
+} from "./gateway";
+export { createMemoryStore } from "./store";
+export type {
+    LiveSnapshotItem, SduiServerStore, StoredActionEntry, StoredFrameRecord,
+} from "./store";
+export {
+    createKmsSignerAdapter, createPemSigner, createWebCryptoSigner,
+    createWebCryptoVerifier,
+} from "./signers";
+export {
+    buildA2uiDataPatches, buildA2uiFrame, buildA2uiSurfaceMessages,
+    buildSduiEnvelope,
+} from "./builders";

@@ -68,6 +68,8 @@ if (!sub || sub === "help" || sub === "--help" || sub === "-h" ||
         "  sign <file> --key <pem> [--kid id]   Firma un envelope con Ed25519\n" +
         "  reset-epoch --key <root.key> --aud <appId> [--epoch-seq N] [--out f]\n" +
         "                                       Emite un SignedEpochReset firmado\n" +
+        "  tck-server --url <http://...> [--tier GW-T1|GW-T2|GW-T3] [--key k.key]\n" +
+        "                                       Certifica cualquier servidor SDUI/A2UI\n" +
         "  gateway [--dir docs] [--host 127.0.0.1] [--port 8471]\n" +
         "          [--pubkey k.pub --require-sig] [--aud appId]\n" +
         "          [--auth-token tok | --publish-pubkey kid=x] [--cors-origin o]\n" +
@@ -88,7 +90,7 @@ const VALUE_FLAGS = new Set(["manifest", "platform", "profile",
     "viewport", "platforms", "tol", "out", "key", "pubkey", "dir",
     "port", "host", "gateway", "kid", "max-body", "auth-token",
     "publish-pubkey", "cors-origin", "aud", "keyset", "scope",
-    "epoch-seq", "new-seq-floor", "root-pubkey"]);
+    "epoch-seq", "new-seq-floor", "root-pubkey", "url", "tier"]);
 const file = args.find((a, i) => i > 0 && !a.startsWith("--") &&
     !VALUE_FLAGS.has(args[i - 1]?.slice(2)));
 
@@ -138,6 +140,33 @@ function printDiag(d) {
     if (d.expected !== undefined) console.log(`    expected: ${d.expected}`);
     if (d.actual !== undefined) console.log(`    actual:   ${d.actual}`);
     if (d.hint) console.log(`    hint:     ${d.hint}`);
+}
+
+if (sub === "tck-server") {
+    const { runServerTck } = await import("./tck-server.mjs");
+    const url = flag("url");
+    if (!url) {
+        die("[sdui] tck-server exige --url http://...");
+    }
+    const report = await runServerTck({
+        url,
+        tier: flag("tier") ?? "GW-T2",
+        keyFile: flag("key"),
+        kid: flag("kid") ?? "app",
+        authToken: flag("auth-token"),
+        aud: flag("aud") ?? "com.elur.tck",
+    });
+    const outFile = flag("out");
+    if (outFile) writeFileSync(resolve(outFile), JSON.stringify(report, null, 2) + "\n");
+    if (asJson) {
+        console.log(JSON.stringify(report, null, 2));
+    } else {
+        for (const c of report.checks) {
+            console.log(`[tck-server] ${c.ok ? "PASS" : "FAIL"} ${c.id} (${c.tier}, ${c.ms}ms)${c.error ? " — " + c.error : ""}`);
+        }
+        console.log(`[tck-server] ${report.tier}: ${report.passed}/${report.checks.length} passed`);
+    }
+    process.exit(report.ok ? 0 : 1);
 }
 
 if (sub === "keygen") {

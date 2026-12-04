@@ -1,0 +1,1092 @@
+// packages/sdui-server/src/gateway.ts — núcleo Web-Standard `fetch(Request) -> Response`
+// del SDK oficial `@elurjs/sdui-server` (SDUI_GATEWAY_VERSION 1, ADR-0230/0232).
+// Corre sin cambios en Node 20+, Bun, Deno, Cloudflare Workers y Vercel Edge.
+
+import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+    A2UI_WIRE_VERSION, a2uiFrameHash, a2uiSnapshotHash, createA2uiRenderer,
+    envelopeHash, isolateUntrustedActionData, SDUI_VERSION, serveEnvelope,
+    signA2uiFrameWith, signEnvelopeWith, validateEnvelope, verifyA2uiSignature,
+    verifyEnvelopeSignature, verifyRfc9421Request, verifySignedAction,
+    verifySignedEpochReset, verifySignedKeyset,
+    type IsolatedActionForAgent, type OracleEvaluator, type SduiEnvelope,
+    type SduiManifest, type SduiProfile, type SduiSigner,
+    type SignedA2uiFrame, type SignedClientAction, type SignedEpochReset,
+    type SignedKeyset, type VerifyFn,
+} from "../../../src/sdui/index";
+import { buildA2uiDataPatches, buildA2uiFrame } from "./builders";
+import { createWebCryptoVerifier } from "./signers";
+import {
+    createMemoryStore, type SduiServerStore, type StoredActionEntry,
+} from "./store";
+
+export const SDUI_GATEWAY_VERSION = 1;
+
+export type ActionHandlerContext = {
+    action: StoredActionEntry;
+    isolated?: IsolatedActionForAgent;
+};
+
+export type ActionHandler = (ctx: ActionHandlerContext) => void | Promise<void>;
+
+export type SduiGatewayConfig = {
+    /** Identificador de aplicación esperado (`aud`) para context binding. */
+    appId?: string;
+    /** Almacén persistente (default: `createMemoryStore()`). */
+    store?: SduiServerStore;
+    /** Clave pública Ed25519 esperada (base64url JWK `x`) para verificar firmas. */
+    publicKey?: string;
+    /** Clave pública Root para `SignedKeyset` y `SignedEpochReset` (default: `publicKey`). */
+    rootPublicKey?: string;
+    /** Verificador criptográfico inyectable (default: WebCrypto Ed25519). */
+    verify?: VerifyFn;
+    /** Exige firma Ed25519 en `/publish` y `/serve` (default: `true` si `publicKey`). */
+    requireSig?: boolean;
+    /** Firmante opcional SOLO para emisión programática (`publishEnvelope`/`publishDataPatch`).
+     *  Nunca auto-firma peticiones HTTP sin firma en `/publish`. */
+    signer?: SduiSigner;
+    /** Token Bearer para Control Plane (`/publish`, `/actions`, `/admin/*`, `/mcp`). */
+    authToken?: string;
+    /** Claves públicas autorizadas para RFC 9421 HTTP Message Signatures en Control Plane. */
+    publishPublishers?: Record<string, string>;
+    /** Deshabilita todas las rutas Control Plane (nodos de borde públicos). */
+    dataPlaneOnly?: boolean;
+    /** Exige Proof-of-Possession + WYSIWYS en `POST /action`. */
+    requireActionPop?: boolean;
+    /** Orígenes CORS permitidos (`"*"` solo si se indica explícitamente). */
+    corsOrigins?: string[] | "*";
+    /** Límite máximo de cuerpo HTTP en bytes (default: 1 MiB). */
+    maxBodyBytes?: number;
+    /** Manifiesto de intents autorizado. */
+    manifest?: SduiManifest;
+    /** Oráculo WASM/nativo opcional para inspección. */
+    oracle?: OracleEvaluator;
+};
+
+export type SduiGateway = {
+    readonly epoch: string;
+    fetch(request: Request): Promise<Response>;
+    onAction(kind: string, handler: ActionHandler): () => void;
+    publishEnvelope(docId: string, env: SduiEnvelope): Promise<{ rev: number; frameHash: string }>;
+    publishA2ui(
+        surfaceId: string,
+        messages: unknown[],
+        opts?: { append?: boolean; snapshotData?: unknown },
+    ): Promise<{ rev: number; frameHash: string }>;
+    publishDataPatch(
+        surfaceId: string,
+        patches: Record<string, unknown>,
+    ): Promise<{ rev: number; frameHash: string }>;
+};
+
+const DOC_ID_RE = /^[A-Za-z0-9_-]+$/;
+const ACTION_KIND_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+const DEFAULT_A2UI_MANIFEST: SduiManifest = {
+    actions: { "a2ui.action": {}, "a2ui.function": {} },
+};
+
+function constantTimeEqual(a: string, b: string): boolean {
+    if (a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) {
+        diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    }
+    return diff === 0;
+}
+
+function inferA2uiSurfaceId(messages: unknown[], explicit?: string): string | undefined {
+    if (explicit) return explicit;
+    for (const m of messages) {
+        if (!m || typeof m !== "object") continue;
+        const o = m as Record<string, { surfaceId?: string } | undefined>;
+        const sid = o.createSurface?.surfaceId ??
+            o.updateComponents?.surfaceId ??
+            o.updateDataModel?.surfaceId ??
+            o.deleteSurface?.surfaceId;
+        if (typeof sid === "string" && sid.length > 0) return sid;
+    }
+    return undefined;
+}
+
+/** Crea un gateway SDUI/A2UI conforme a `SDUI_GATEWAY_VERSION 1` (`GW-T1`/`GW-T2`/`GW-T3`). */
+export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
+    const store: SduiServerStore = config.store ?? createMemoryStore();
+    const verify: VerifyFn = config.verify ?? createWebCryptoVerifier();
+    const expectedPub = config.publicKey ?? config.signer?.publicKey();
+    const rootPub = config.rootPublicKey ?? expectedPub;
+    const requireSig = config.requireSig ?? Boolean(expectedPub);
+    const maxBodyBytes = Math.max(4096, config.maxBodyBytes ?? 1024 * 1024);
+    const maxActionBytes = 64 * 1024;
+    const epoch = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const encoder = new TextEncoder();
+
+    const sseControllers = new Set<ReadableStreamDefaultController<Uint8Array>>();
+    const actionHandlers = new Map<string, Set<ActionHandler>>();
+
+    const broadcast = (payload: Record<string, unknown>, id?: number): void => {
+        const prefix = id !== undefined ? `id: ${id}\n` : "";
+        const chunk = encoder.encode(`${prefix}data: ${JSON.stringify(payload)}\n\n`);
+        for (const ctrl of sseControllers) {
+            try {
+                ctrl.enqueue(chunk);
+            } catch {
+                sseControllers.delete(ctrl);
+            }
+        }
+    };
+
+    const corsHeadersFor = (req: Request): Record<string, string> => {
+        const origin = req.headers.get("origin");
+        const base: Record<string, string> = {
+            "access-control-allow-methods": "GET, POST, OPTIONS",
+            "access-control-allow-headers":
+                "content-type, if-none-match, authorization, signature, signature-input, content-digest, last-event-id",
+        };
+        if (config.corsOrigins === "*") {
+            return { ...base, "access-control-allow-origin": "*" };
+        }
+        if (Array.isArray(config.corsOrigins)) {
+            if (origin && config.corsOrigins.includes(origin)) {
+                return { ...base, "access-control-allow-origin": origin, vary: "Origin" };
+            }
+            return base;
+        }
+        return base;
+    };
+
+    const jsonRes = (req: Request, status: number, body: unknown): Response =>
+        new Response(JSON.stringify(body), {
+            status,
+            headers: {
+                ...corsHeadersFor(req),
+                "content-type": "application/json; charset=utf-8",
+            },
+        });
+
+    const hasAuth = Boolean(config.authToken) ||
+        (config.publishPublishers !== undefined &&
+            Object.keys(config.publishPublishers).length > 0);
+
+    const checkControlPlaneAuth = async (
+        req: Request,
+        rawBody: string,
+        pathname: string,
+    ): Promise<{ ok: boolean; error?: string }> => {
+        if (!hasAuth) return { ok: true };
+        const authHdr = req.headers.get("authorization") ?? "";
+        if (config.authToken && authHdr.startsWith("Bearer ")) {
+            if (constantTimeEqual(authHdr.slice(7).trim(), config.authToken)) {
+                return { ok: true };
+            }
+        }
+        if (config.publishPublishers &&
+            req.headers.get("signature-input") &&
+            req.headers.get("signature")) {
+            const headersObj: Record<string, string> = {};
+            req.headers.forEach((v, k) => { headersObj[k] = v; });
+            const r = await verifyRfc9421Request(
+                {
+                    method: req.method,
+                    path: pathname,
+                    authority: req.headers.get("host") ?? undefined,
+                    body: rawBody,
+                    headers: headersObj,
+                },
+                verify,
+                config.publishPublishers,
+            );
+            if (r.ok) return { ok: true };
+            return { ok: false, error: r.error ?? "RFC 9421 inválido" };
+        }
+        return { ok: false, error: "autenticación Control Plane requerida (Bearer o RFC 9421)" };
+    };
+
+    const readBodyText = async (
+        req: Request,
+        limit: number,
+    ): Promise<{ ok: true; text: string } | { ok: false; status: number; body: unknown }> => {
+        const text = await req.text();
+        if (encoder.encode(text).length > limit) {
+            return {
+                ok: false,
+                status: 413,
+                body: {
+                    ok: false,
+                    diagnostics: [{
+                        rule: "sdui.gateway.body_too_large",
+                        class: "schema",
+                        severity: "error",
+                        message: `body supera el límite de ${limit} bytes`,
+                    }],
+                },
+            };
+        }
+        return { ok: true, text };
+    };
+
+    const verifyExpected = async (payload: string, sig: Parameters<VerifyFn>[1]) => {
+        if (expectedPub && sig.key !== expectedPub) return false;
+        return await verify(payload, sig);
+    };
+
+    const acceptSduiPublish = async (
+        docName: string,
+        env: SduiEnvelope,
+        reqManifest?: SduiManifest,
+    ): Promise<{ status: number; body: Record<string, unknown> }> => {
+        if (config.appId && env.aud !== config.appId) {
+            return {
+                status: 400,
+                body: {
+                    ok: false,
+                    diagnostics: [{
+                        rule: "sdui.ctx.aud", class: "intent-auth", severity: "error",
+                        message: `aud="${String(env.aud)}" !== esperado "${config.appId}"`,
+                    }],
+                },
+            };
+        }
+        if (env.docId !== undefined && env.docId !== docName) {
+            return {
+                status: 400,
+                body: {
+                    ok: false,
+                    diagnostics: [{
+                        rule: "sdui.ctx.doc", class: "intent-auth", severity: "error",
+                        message: `docId="${env.docId}" !== doc="${docName}"`,
+                    }],
+                },
+            };
+        }
+        const seqFloor = await store.getSeqFloor();
+        if (typeof env.seq === "number") {
+            if (env.seq < seqFloor) {
+                return {
+                    status: 409,
+                    body: {
+                        ok: false,
+                        diagnostics: [{
+                            rule: "sdui.env.rollback",
+                            class: "intent-auth",
+                            severity: "error",
+                            message: `seq ${env.seq} < seqFloor ${seqFloor}`,
+                        }],
+                    },
+                };
+            }
+        }
+        const val = validateEnvelope(env, {
+            manifest: reqManifest ?? config.manifest,
+            requireSig,
+        });
+        if (!val.ok) {
+            return { status: 400, body: { ok: false, diagnostics: val.diagnostics } };
+        }
+        if (requireSig) {
+            const v = await verifyEnvelopeSignature(env, verifyExpected);
+            if (!v.ok) {
+                return { status: 400, body: { ok: false, diagnostics: v.diagnostics } };
+            }
+        }
+        if (typeof env.seq === "number") {
+            await store.setSeqFloor(env.seq + 1);
+        }
+        const fHash = envelopeHash(env);
+        await store.addKnownFrameHash(fHash);
+        await store.setDoc(docName, env);
+        const rev = (await store.getRev()) + 1;
+        await store.setRev(rev);
+        const item = {
+            rev,
+            kind: "sdui" as const,
+            doc: docName,
+            envelope: env,
+            frameHash: fHash,
+            updatedAt: Date.now(),
+        };
+        await store.setLiveItem(item);
+        broadcast({ ...item, epoch, changed: true }, rev);
+        return {
+            status: 200,
+            body: {
+                ok: true,
+                rev,
+                kind: "sdui",
+                doc: docName,
+                seq: env.seq ?? null,
+                frameHash: fHash,
+                signed: Boolean(env.sig),
+                diagnostics: val.diagnostics,
+            },
+        };
+    };
+
+    const acceptA2uiPublish = async (
+        frame: SignedA2uiFrame,
+        reqManifest?: SduiManifest,
+    ): Promise<{ status: number; body: Record<string, unknown> }> => {
+        if (!Array.isArray(frame.messages) || frame.messages.length === 0) {
+            return {
+                status: 400,
+                body: {
+                    ok: false,
+                    diagnostics: [{
+                        rule: "sdui.a2ui.messages", class: "schema", severity: "error",
+                        message: "messages[] requerido para kind=a2ui",
+                    }],
+                },
+            };
+        }
+        const surfaceId = inferA2uiSurfaceId(frame.messages, frame.surfaceId) ?? "agente";
+        const append = frame.append === true;
+        const prevHist = append ? await store.getA2uiHistory(surfaceId) : [];
+
+        const scratch = createA2uiRenderer();
+        for (const bm of prevHist) scratch.apply(bm);
+        const applyDiags = frame.messages.flatMap((m) => scratch.apply(m));
+        const diags = [...applyDiags, ...scratch.envelopeDiagnostics(surfaceId)];
+        const env = scratch.envelope(surfaceId);
+        if (env) {
+            const v = validateEnvelope(env, {
+                manifest: reqManifest ?? config.manifest ?? DEFAULT_A2UI_MANIFEST,
+            });
+            diags.push(...v.diagnostics);
+        }
+        if (diags.some((d) => d.severity === "error")) {
+            return { status: 400, body: { ok: false, diagnostics: diags } };
+        }
+        if (config.appId && frame.aud !== config.appId) {
+            return {
+                status: 400,
+                body: {
+                    ok: false,
+                    diagnostics: [{
+                        rule: "sdui.ctx.aud", class: "intent-auth", severity: "error",
+                        message: `aud="${String(frame.aud)}" !== esperado "${config.appId}"`,
+                    }],
+                },
+            };
+        }
+        const seqFloor = await store.getSeqFloor();
+        if (typeof frame.seq === "number" && frame.seq < seqFloor) {
+            return {
+                status: 409,
+                body: {
+                    ok: false,
+                    diagnostics: [{
+                        rule: "sdui.env.rollback", class: "intent-auth", severity: "error",
+                        message: `seq ${frame.seq} < seqFloor ${seqFloor}`,
+                    }],
+                },
+            };
+        }
+        const ver = frame.a2ui ?? A2UI_WIRE_VERSION;
+        if (ver >= 2 && append && frame.prevHash !== undefined) {
+            const wantPrev = await store.getA2uiLastHash(surfaceId);
+            if (wantPrev !== null && frame.prevHash !== wantPrev) {
+                return {
+                    status: 409,
+                    body: {
+                        ok: false,
+                        diagnostics: [{
+                            rule: "sdui.a2ui.chain_broken",
+                            class: "intent-auth",
+                            severity: "error",
+                            message: `prevHash="${String(frame.prevHash)}" !== "${wantPrev}"`,
+                        }],
+                    },
+                };
+            }
+        }
+        if (requireSig) {
+            const v = await verifyA2uiSignature(frame, verifyExpected);
+            if (!v.ok) {
+                return { status: 400, body: { ok: false, diagnostics: v.diagnostics } };
+            }
+        }
+        if (typeof frame.seq === "number") {
+            await store.setSeqFloor(frame.seq + 1);
+        }
+        const snapshotMessages = [...prevHist, ...frame.messages];
+        await store.setA2uiHistory(surfaceId, snapshotMessages);
+        const fHash = a2uiFrameHash(frame);
+        await store.setA2uiLastHash(surfaceId, fHash);
+        await store.addKnownFrameHash(fHash);
+        const rev = (await store.getRev()) + 1;
+        await store.setRev(rev);
+        const prevFrames = append ? await store.getA2uiFrames(surfaceId) : [];
+        await store.setA2uiFrames(surfaceId, [...prevFrames, { rev, frame }]);
+        const item = {
+            rev,
+            kind: "a2ui" as const,
+            a2ui: ver,
+            surfaceId,
+            append,
+            messages: frame.messages,
+            snapshotMessages,
+            seq: frame.seq ?? null,
+            frameHash: fHash,
+            frame,
+            updatedAt: Date.now(),
+        };
+        await store.setLiveItem(item);
+        broadcast({ ...item, epoch, frames: [frame], changed: true }, rev);
+        return {
+            status: 200,
+            body: {
+                ok: true,
+                rev,
+                seq: frame.seq ?? null,
+                frameHash: fHash,
+                signed: Boolean(frame.sig),
+                kind: "a2ui",
+                surfaceId,
+                diagnostics: diags,
+            },
+        };
+    };
+
+    const handleFetch = async (req: Request): Promise<Response> => {
+        if (req.method === "OPTIONS") {
+            return new Response(null, { status: 204, headers: corsHeadersFor(req) });
+        }
+        const url = new URL(req.url);
+        const pathname = url.pathname;
+
+        if (req.method === "GET" && (pathname === "/" || pathname === "/health")) {
+            return jsonRes(req, 200, {
+                ok: true,
+                gatewayVersion: SDUI_GATEWAY_VERSION,
+                rev: await store.getRev(),
+                seqFloor: await store.getSeqFloor(),
+                epoch,
+                aud: config.appId ?? null,
+                dataPlaneOnly: Boolean(config.dataPlaneOnly),
+            });
+        }
+
+        if (req.method === "GET" && pathname === "/keyset.json") {
+            const ks = await store.getKeyset();
+            if (!ks) return jsonRes(req, 404, { ok: false, error: "keyset no configurado" });
+            return jsonRes(req, 200, ks);
+        }
+
+        if (req.method === "POST" && pathname === "/session") {
+            const rb = await readBodyText(req, 16 * 1024);
+            if (!rb.ok) return jsonRes(req, rb.status, rb.body);
+            let body: { sessionId?: unknown; devicePubKey?: unknown };
+            try { body = rb.text ? JSON.parse(rb.text) : {}; } catch {
+                return jsonRes(req, 400, { ok: false, error: "body no es JSON" });
+            }
+            if (typeof body.sessionId !== "string" || body.sessionId.length < 4 ||
+                typeof body.devicePubKey !== "string" || body.devicePubKey.length < 32) {
+                return jsonRes(req, 400, {
+                    ok: false,
+                    diagnostics: [{
+                        rule: "sdui.session.shape", class: "schema", severity: "error",
+                        message: "POST /session exige {sessionId, devicePubKey}",
+                    }],
+                });
+            }
+            await store.setSessionPubKey(body.sessionId, body.devicePubKey);
+            return jsonRes(req, 200, { ok: true, sessionId: body.sessionId });
+        }
+
+        if (req.method === "GET" && pathname === "/poll") {
+            const rev = await store.getRev();
+            const qSid = url.searchParams.get("surfaceId");
+            if (qSid) {
+                const hist = await store.getA2uiHistory(qSid);
+                if (hist.length > 0) {
+                    const flist = await store.getA2uiFrames(qSid);
+                    return jsonRes(req, 200, {
+                        rev,
+                        epoch,
+                        changed: true,
+                        kind: "a2ui",
+                        surfaceId: qSid,
+                        append: false,
+                        messages: hist,
+                        snapshotMessages: hist,
+                        frames: flist.map((x) => x.frame),
+                    });
+                }
+            }
+            const rawSince = Number(url.searchParams.get("since") ?? "0");
+            const since = Number.isFinite(rawSince) && rawSince >= 0 ? rawSince : 0;
+            const clientEpoch = url.searchParams.get("epoch") ?? "";
+            const regressed = rawSince > rev ||
+                (clientEpoch.length > 0 && clientEpoch !== epoch);
+            const liveItem = await store.getLiveItem();
+            if ((rev > since || regressed) && liveItem) {
+                if (liveItem.kind === "a2ui") {
+                    const flist = await store.getA2uiFrames(liveItem.surfaceId);
+                    const full = since === 0 || regressed ||
+                        (flist.length > 0 && since < flist[0].rev);
+                    const picked = full
+                        ? flist.map((x) => x.frame)
+                        : flist.filter((x) => x.rev > since).map((x) => x.frame);
+                    const framesOut = picked.length > 0 ? picked : [liveItem.frame];
+                    const mergedMsgs = full
+                        ? liveItem.snapshotMessages
+                        : framesOut.flatMap((f) => f.messages);
+                    const isAppend = !full && framesOut.length > 0 &&
+                        framesOut.every((f) => f.append === true);
+                    return jsonRes(req, 200, {
+                        ...liveItem,
+                        rev,
+                        epoch,
+                        reset: regressed,
+                        changed: true,
+                        append: isAppend,
+                        messages: mergedMsgs,
+                        frames: framesOut,
+                    });
+                }
+                return jsonRes(req, 200, {
+                    ...liveItem,
+                    rev,
+                    epoch,
+                    reset: regressed,
+                    changed: true,
+                });
+            }
+            return jsonRes(req, 200, {
+                rev,
+                epoch,
+                ...(regressed ? { reset: true } : {}),
+                changed: false,
+            });
+        }
+
+        if (req.method === "GET" && pathname === "/stream") {
+            const rev = await store.getRev();
+            const liveItem = await store.getLiveItem();
+            const initialFrames = liveItem?.kind === "a2ui"
+                ? (await store.getA2uiFrames(liveItem.surfaceId)).map((x) => x.frame)
+                : [];
+            const initial = liveItem
+                ? {
+                    ...liveItem,
+                    rev,
+                    epoch,
+                    changed: true,
+                    ...(liveItem.kind === "a2ui"
+                        ? {
+                            append: false,
+                            messages: liveItem.snapshotMessages,
+                            frames: initialFrames.length > 0 ? initialFrames : [liveItem.frame],
+                        }
+                        : {}),
+                }
+                : { rev, epoch, changed: false };
+            let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
+            const stream = new ReadableStream<Uint8Array>({
+                start(controller) {
+                    controllerRef = controller;
+                    sseControllers.add(controller);
+                    controller.enqueue(encoder.encode(`id: ${rev}\ndata: ${JSON.stringify(initial)}\n\n`));
+                },
+                cancel() {
+                    if (controllerRef) sseControllers.delete(controllerRef);
+                },
+            });
+            return new Response(stream, {
+                status: 200,
+                headers: {
+                    ...corsHeadersFor(req),
+                    "content-type": "text/event-stream; charset=utf-8",
+                    "cache-control": "no-cache, no-transform",
+                },
+            });
+        }
+
+        if (req.method === "POST" && pathname === "/action") {
+            const rb = await readBodyText(req, maxActionBytes);
+            if (!rb.ok) return jsonRes(req, rb.status, rb.body);
+            let act: Record<string, unknown>;
+            try { act = rb.text ? JSON.parse(rb.text) : {}; } catch {
+                return jsonRes(req, 400, {
+                    ok: false,
+                    diagnostics: [{
+                        rule: "sdui.gateway.body", class: "schema", severity: "error",
+                        message: "body no es JSON",
+                    }],
+                });
+            }
+            const validKind = act && typeof act === "object" && !Array.isArray(act) &&
+                typeof act.kind === "string" && ACTION_KIND_RE.test(act.kind);
+            const validPlatform = act?.platform === undefined ||
+                (typeof act.platform === "string" && act.platform.length <= 32);
+            const validPayload = act?.payload === undefined ||
+                (act.payload !== null && typeof act.payload === "object" &&
+                    !Array.isArray(act.payload));
+            if (!validKind || !validPlatform || !validPayload) {
+                return jsonRes(req, 400, {
+                    ok: false,
+                    diagnostics: [{
+                        rule: "sdui.gateway.action", class: "schema", severity: "error",
+                        message: "action exige {kind:string, platform?:string, payload?:object}",
+                    }],
+                });
+            }
+            let popVerified = false;
+            let isolated: IsolatedActionForAgent | undefined;
+            if (config.requireActionPop || act.clientSig !== undefined) {
+                const sid = typeof act.sessionId === "string" ? act.sessionId : "";
+                const regPub = sid ? await store.getSessionPubKey(sid) : null;
+                if (config.requireActionPop && !regPub) {
+                    return jsonRes(req, 401, {
+                        ok: false,
+                        diagnostics: [{
+                            rule: "sdui.action.session_unknown",
+                            class: "intent-auth",
+                            severity: "error",
+                            message: "sesión no registrada en POST /session",
+                        }],
+                    });
+                }
+                const lastSeq = sid ? await store.getSessionActionSeq(sid) : null;
+                const knownCount = await store.knownFrameHashCount();
+                const frameHash = typeof act.frameHash === "string" ? act.frameHash : "";
+                const knownSet = knownCount > 0 && await store.hasKnownFrameHash(frameHash)
+                    ? new Set([frameHash])
+                    : (knownCount > 0 ? new Set<string>() : undefined);
+                const nonce = typeof act.nonce === "string" ? act.nonce : "";
+                const seenNonces = nonce && await store.hasNonce(nonce)
+                    ? new Set([nonce]) : new Set<string>();
+                const v = await verifySignedAction(
+                    act as unknown as SignedClientAction,
+                    verify,
+                    {
+                        ...(regPub ? { sessionPubKey: regPub } : {}),
+                        ...(knownSet ? { knownFrameHashes: knownSet } : {}),
+                        ...(lastSeq !== null ? { lastActionSeq: lastSeq } : {}),
+                        seenNonces,
+                    },
+                );
+                if (!v.ok) {
+                    return jsonRes(req, 401, { ok: false, diagnostics: v.diagnostics });
+                }
+                popVerified = true;
+                if (sid && typeof act.actionSeq === "number") {
+                    await store.setSessionActionSeq(sid, act.actionSeq);
+                }
+                if (nonce) await store.recordNonce(nonce);
+                isolated = isolateUntrustedActionData(act as unknown as SignedClientAction);
+            } else if (Array.isArray(act.untrustedInputPaths) && act.untrustedInputPaths.length > 0) {
+                isolated = isolateUntrustedActionData({
+                    version: 1,
+                    sessionId: typeof act.sessionId === "string" ? act.sessionId : "anon",
+                    surfaceId: typeof act.surfaceId === "string" ? act.surfaceId : "default",
+                    frameHash: typeof act.frameHash === "string" ? act.frameHash : "",
+                    actionSeq: typeof act.actionSeq === "number" ? act.actionSeq : 1,
+                    nonce: typeof act.nonce === "string" ? act.nonce : "00000000",
+                    ts: Date.now(),
+                    kind: act.kind as string,
+                    platform: act.platform as string | undefined,
+                    payload: act.payload as Record<string, unknown> | undefined,
+                    untrustedInputPaths: act.untrustedInputPaths as string[],
+                });
+            }
+            const entry: StoredActionEntry = {
+                ts: Date.now(),
+                kind: act.kind as string,
+                popVerified,
+                ...(act.platform !== undefined ? { platform: act.platform as string } : {}),
+                ...(act.payload !== undefined ? { payload: act.payload as Record<string, unknown> } : {}),
+                ...(isolated ? { isolated } : {}),
+            };
+            const count = await store.pushAction(entry);
+            const handlers = [
+                ...(actionHandlers.get(entry.kind) ?? []),
+                ...(actionHandlers.get("*") ?? []),
+            ];
+            for (const fn of handlers) {
+                await fn({ action: entry, isolated });
+            }
+            return jsonRes(req, 200, { ok: true, popVerified, count });
+        }
+
+        if (req.method === "POST" && pathname === "/serve") {
+            const rb = await readBodyText(req, maxBodyBytes);
+            if (!rb.ok) return jsonRes(req, rb.status, rb.body);
+            let req0: {
+                doc?: string;
+                envelope?: SduiEnvelope;
+                etag?: string;
+                profile?: SduiProfile;
+            };
+            try { req0 = rb.text ? JSON.parse(rb.text) : {}; } catch {
+                return jsonRes(req, 400, {
+                    diagnostics: [{
+                        rule: "sdui.gateway.body", class: "schema", severity: "error",
+                        message: "body no es JSON",
+                    }],
+                });
+            }
+            let env = req0.envelope ?? null;
+            if (!env && typeof req0.doc === "string" && DOC_ID_RE.test(req0.doc)) {
+                env = await store.getDoc(req0.doc);
+            }
+            if (!env) {
+                return jsonRes(req, 400, {
+                    diagnostics: [{
+                        rule: "sdui.gateway.doc", class: "schema", severity: "error",
+                        message: `doc "${String(req0.doc)}" no encontrado`,
+                    }],
+                });
+            }
+            if (typeof env.etag === "string" && req0.etag === env.etag) {
+                return new Response(null, { status: 304, headers: corsHeadersFor(req) });
+            }
+            if (!req0.profile?.platform) {
+                return jsonRes(req, 400, {
+                    diagnostics: [{
+                        rule: "sdui.gateway.profile", class: "schema", severity: "error",
+                        message: "profile.platform requerido",
+                    }],
+                });
+            }
+            if (requireSig) {
+                const v = await verifyEnvelopeSignature(env, verifyExpected);
+                if (!v.ok) return jsonRes(req, 400, { diagnostics: v.diagnostics });
+            }
+            try {
+                const r = serveEnvelope(env, req0.profile, {
+                    manifest: config.manifest,
+                    requireSig,
+                });
+                return jsonRes(req, 200, {
+                    ...(r.mode === "live"
+                        ? { mode: "live", envelope: r.envelope }
+                        : { mode: "static", document: r.document }),
+                    diagnostics: r.diagnostics,
+                });
+            } catch (e) {
+                const err = e as Error & { diagnostics?: unknown[] };
+                return jsonRes(req, 409, {
+                    diagnostics: err.diagnostics ?? [],
+                    error: err.message,
+                });
+            }
+        }
+
+        // ─── Control Plane Routes ───
+        if (pathname === "/publish" || pathname === "/actions" ||
+            pathname === "/admin/keyset" || pathname === "/admin/epoch-reset" ||
+            pathname === "/mcp") {
+            if (config.dataPlaneOnly) {
+                return jsonRes(req, 403, { ok: false, error: "Control Plane deshabilitado" });
+            }
+        }
+
+        if (req.method === "GET" && pathname === "/actions") {
+            const auth = await checkControlPlaneAuth(req, "", pathname);
+            if (!auth.ok) return jsonRes(req, 401, { ok: false, error: auth.error });
+            const clear = url.searchParams.get("clear") === "1";
+            return jsonRes(req, 200, { actions: await store.listActions(clear) });
+        }
+
+        if (req.method === "POST" && pathname === "/admin/keyset") {
+            const rb = await readBodyText(req, 256 * 1024);
+            if (!rb.ok) return jsonRes(req, rb.status, rb.body);
+            const auth = await checkControlPlaneAuth(req, rb.text, pathname);
+            if (!auth.ok) return jsonRes(req, 401, { ok: false, error: auth.error });
+            if (!rootPub) {
+                return jsonRes(req, 400, { ok: false, error: "rootPublicKey no configurada" });
+            }
+            let ks: SignedKeyset;
+            try { ks = JSON.parse(rb.text); } catch {
+                return jsonRes(req, 400, { ok: false, error: "body no es JSON" });
+            }
+            const cur = await store.getKeyset();
+            const v = await verifySignedKeyset(ks, verify, {
+                rootKeys: [rootPub],
+                ...(config.appId ? { expectedAud: config.appId } : {}),
+                ...(cur ? { lastKeysetVersion: cur.keysetVersion } : {}),
+            });
+            if (!v.ok) return jsonRes(req, 400, { ok: false, diagnostics: v.diagnostics });
+            await store.setKeyset(ks);
+            return jsonRes(req, 200, { ok: true, keysetVersion: ks.keysetVersion });
+        }
+
+        if (req.method === "POST" && pathname === "/admin/epoch-reset") {
+            const rb = await readBodyText(req, 64 * 1024);
+            if (!rb.ok) return jsonRes(req, rb.status, rb.body);
+            const auth = await checkControlPlaneAuth(req, rb.text, pathname);
+            if (!auth.ok) return jsonRes(req, 401, { ok: false, error: auth.error });
+            if (!rootPub) {
+                return jsonRes(req, 400, { ok: false, error: "rootPublicKey no configurada" });
+            }
+            let resetObj: SignedEpochReset;
+            try { resetObj = JSON.parse(rb.text); } catch {
+                return jsonRes(req, 400, { ok: false, error: "body no es JSON" });
+            }
+            const prev = await store.getLastEpochReset();
+            const v = await verifySignedEpochReset(resetObj, verify, {
+                rootKeys: [rootPub],
+                ...(config.appId ? { expectedAud: config.appId } : {}),
+                currentEpochSeq: prev?.epochSeq ?? 0,
+            });
+            if (!v.ok) return jsonRes(req, 400, { ok: false, diagnostics: v.diagnostics });
+            await store.setLastEpochReset(resetObj);
+            await store.setSeqFloor(resetObj.newSeqFloor);
+            const rev = (await store.getRev()) + 1;
+            await store.setRev(rev);
+            broadcast({
+                kind: "epoch-reset",
+                epochReset: resetObj,
+                rev,
+                epoch,
+                changed: true,
+            }, rev);
+            return jsonRes(req, 200, {
+                ok: true,
+                rev,
+                epochSeq: resetObj.epochSeq,
+                seqFloor: resetObj.newSeqFloor,
+            });
+        }
+
+        if (req.method === "POST" && pathname === "/publish") {
+            const rb = await readBodyText(req, maxBodyBytes);
+            if (!rb.ok) return jsonRes(req, rb.status, rb.body);
+            const auth = await checkControlPlaneAuth(req, rb.text, pathname);
+            if (!auth.ok) {
+                return jsonRes(req, 401, {
+                    ok: false,
+                    diagnostics: [{
+                        rule: "sdui.gateway.auth", class: "intent-auth", severity: "error",
+                        message: auth.error,
+                    }],
+                });
+            }
+            let pub: Record<string, unknown>;
+            try { pub = rb.text ? JSON.parse(rb.text) : {}; } catch {
+                return jsonRes(req, 400, {
+                    diagnostics: [{
+                        rule: "sdui.gateway.body", class: "schema", severity: "error",
+                        message: "body no es JSON",
+                    }],
+                });
+            }
+            const kind = pub.kind ?? (Array.isArray(pub.messages) ? "a2ui" : "sdui");
+            if (kind === "a2ui") {
+                const frame: SignedA2uiFrame = {
+                    a2ui: typeof pub.a2ui === "number" ? pub.a2ui : A2UI_WIRE_VERSION,
+                    surfaceId: typeof pub.surfaceId === "string" ? pub.surfaceId : "agente",
+                    append: pub.append === true,
+                    messages: Array.isArray(pub.messages) ? pub.messages : [],
+                    ...(typeof pub.aud === "string" ? { aud: pub.aud } : {}),
+                    ...(typeof pub.tenant === "string" ? { tenant: pub.tenant } : {}),
+                    ...(typeof pub.sessionId === "string" ? { sessionId: pub.sessionId } : {}),
+                    ...(typeof pub.seq === "number" ? { seq: pub.seq } : {}),
+                    ...(typeof pub.notBefore === "number" ? { notBefore: pub.notBefore } : {}),
+                    ...(typeof pub.notAfter === "number" ? { notAfter: pub.notAfter } : {}),
+                    ...(pub.prevHash !== undefined ? { prevHash: pub.prevHash as string | null } : {}),
+                    ...(typeof pub.snapshotHash === "string" ? { snapshotHash: pub.snapshotHash } : {}),
+                    ...(pub.sig ? { sig: pub.sig as SignedA2uiFrame["sig"] } : {}),
+                };
+                const res = await acceptA2uiPublish(frame, pub.manifest as SduiManifest | undefined);
+                return jsonRes(req, res.status, res.body);
+            }
+            const docName = typeof pub.doc === "string" && DOC_ID_RE.test(pub.doc)
+                ? pub.doc : "home";
+            const env = pub.envelope as SduiEnvelope | undefined;
+            if (!env || typeof env !== "object") {
+                return jsonRes(req, 400, {
+                    diagnostics: [{
+                        rule: "sdui.gateway.envelope", class: "schema", severity: "error",
+                        message: "envelope requerido para kind=sdui",
+                    }],
+                });
+            }
+            const res = await acceptSduiPublish(docName, env, pub.manifest as SduiManifest | undefined);
+            return jsonRes(req, res.status, res.body);
+        }
+
+        if (req.method === "POST" && pathname === "/mcp") {
+            const rb = await readBodyText(req, maxBodyBytes);
+            if (!rb.ok) return jsonRes(req, rb.status, rb.body);
+            const auth = await checkControlPlaneAuth(req, rb.text, pathname);
+            if (!auth.ok) return jsonRes(req, 401, { ok: false, error: auth.error });
+            let msg: { id?: unknown; method?: string; params?: Record<string, unknown> };
+            try { msg = JSON.parse(rb.text); } catch {
+                return jsonRes(req, 400, {
+                    jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" },
+                });
+            }
+            if (msg.method === "initialize") {
+                return jsonRes(req, 200, {
+                    jsonrpc: "2.0",
+                    id: msg.id ?? null,
+                    result: {
+                        protocolVersion: "2025-03-26",
+                        serverInfo: { name: "@elurjs/sdui-server", version: String(SDUI_VERSION) },
+                        capabilities: { tools: {} },
+                    },
+                });
+            }
+            if (msg.method === "ping") {
+                return jsonRes(req, 200, { jsonrpc: "2.0", id: msg.id ?? null, result: {} });
+            }
+            if (msg.method === "tools/list") {
+                return jsonRes(req, 200, {
+                    jsonrpc: "2.0",
+                    id: msg.id ?? null,
+                    result: {
+                        tools: [
+                            { name: "sdui_actions", description: "Lista acciones del cliente", inputSchema: { type: "object", properties: { clear: { type: "boolean" } } } },
+                            { name: "sdui_publish", description: "Publica un SduiEnvelope firmado", inputSchema: { type: "object", required: ["envelope"] } },
+                            { name: "a2ui_publish", description: "Publica un SignedA2uiFrame firmado", inputSchema: { type: "object", required: ["messages"] } },
+                        ],
+                    },
+                });
+            }
+            if (msg.method === "tools/call") {
+                const name = String(msg.params?.name ?? "");
+                const a = (msg.params?.arguments ?? {}) as Record<string, unknown>;
+                if (name === "sdui_actions") {
+                    const actions = await store.listActions(a.clear === true);
+                    return jsonRes(req, 200, {
+                        jsonrpc: "2.0",
+                        id: msg.id ?? null,
+                        result: { content: [{ type: "text", text: JSON.stringify({ actions }) }] },
+                    });
+                }
+                return jsonRes(req, 200, {
+                    jsonrpc: "2.0",
+                    id: msg.id ?? null,
+                    error: { code: -32601, message: `tool no soportada: ${name}` },
+                });
+            }
+            return jsonRes(req, 200, {
+                jsonrpc: "2.0",
+                id: msg.id ?? null,
+                error: { code: -32601, message: `method desconocido: ${String(msg.method)}` },
+            });
+        }
+
+        return jsonRes(req, 404, {
+            ok: false,
+            error: "Rutas: GET / | POST /serve | POST /publish | GET /poll | GET /stream | POST /session | POST /action | GET /actions | GET /keyset.json | POST /mcp",
+        });
+    };
+
+    const publishEnvelope = async (
+        docId: string,
+        env: SduiEnvelope,
+    ): Promise<{ rev: number; frameHash: string }> => {
+        const nextSeq = typeof env.seq === "number" ? env.seq : await store.getSeqFloor();
+        let ready: SduiEnvelope = {
+            ...env,
+            sdui: env.sdui ?? SDUI_VERSION,
+            docId: env.docId ?? docId,
+            ...(config.appId && !env.aud ? { aud: config.appId } : {}),
+            seq: nextSeq,
+            etag: env.etag ?? `${docId}@${nextSeq}`,
+        };
+        if (config.signer && !ready.sig) {
+            ready = await signEnvelopeWith(ready, config.signer);
+        }
+        const res = await acceptSduiPublish(docId, ready);
+        if (res.status !== 200) {
+            throw new Error(`publishEnvelope rechazado (${res.status}): ${JSON.stringify(res.body)}`);
+        }
+        return { rev: res.body.rev as number, frameHash: res.body.frameHash as string };
+    };
+
+    const publishA2ui = async (
+        surfaceId: string,
+        messages: unknown[],
+        opts?: { append?: boolean; snapshotData?: unknown },
+    ): Promise<{ rev: number; frameHash: string }> => {
+        const append = opts?.append === true;
+        const seq = await store.getSeqFloor();
+        const prevHash = append ? await store.getA2uiLastHash(surfaceId) : null;
+        let frame = buildA2uiFrame({
+            surfaceId,
+            aud: config.appId,
+            append,
+            messages,
+            seq,
+            prevHash,
+            ...(opts?.snapshotData !== undefined
+                ? { snapshotHash: a2uiSnapshotHash(opts.snapshotData) } : {}),
+        });
+        if (config.signer) {
+            frame = await signA2uiFrameWith(frame, config.signer);
+        }
+        const res = await acceptA2uiPublish(frame);
+        if (res.status !== 200) {
+            throw new Error(`publishA2ui rechazado (${res.status}): ${JSON.stringify(res.body)}`);
+        }
+        return { rev: res.body.rev as number, frameHash: res.body.frameHash as string };
+    };
+
+    return {
+        epoch,
+        fetch: handleFetch,
+        onAction(kind: string, handler: ActionHandler) {
+            let set = actionHandlers.get(kind);
+            if (!set) {
+                set = new Set();
+                actionHandlers.set(kind, set);
+            }
+            set.add(handler);
+            return () => { set!.delete(handler); };
+        },
+        publishEnvelope,
+        publishA2ui,
+        publishDataPatch: (surfaceId, patches) =>
+            publishA2ui(surfaceId, buildA2uiDataPatches(surfaceId, patches), { append: true }),
+    };
+}
+
+/** Adaptador ligero para `node:http` (`createServer(toNodeHandler(gw))`). */
+export function toNodeHandler(gw: SduiGateway) {
+    return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+        const host = req.headers.host ?? "127.0.0.1";
+        const url = `http://${host}${req.url ?? "/"}`;
+        const headers = new Headers();
+        for (const [k, v] of Object.entries(req.headers)) {
+            if (typeof v === "string") headers.set(k, v);
+            else if (Array.isArray(v)) headers.set(k, v.join(", "));
+        }
+        const chunks: Buffer[] = [];
+        if (req.method !== "GET" && req.method !== "HEAD") {
+            for await (const c of req) {
+                chunks.push(typeof c === "string" ? Buffer.from(c) : c);
+            }
+        }
+        const webReq = new Request(url, {
+            method: req.method ?? "GET",
+            headers,
+            ...(chunks.length > 0 ? { body: Buffer.concat(chunks) } : {}),
+        });
+        const webRes = await gw.fetch(webReq);
+        const outHeaders: Record<string, string> = {};
+        webRes.headers.forEach((v, k) => { outHeaders[k] = v; });
+        res.writeHead(webRes.status, outHeaders);
+        if (!webRes.body) {
+            res.end();
+            return;
+        }
+        const reader = webRes.body.getReader();
+        const onClose = () => { void reader.cancel(); };
+        req.on("close", onClose);
+        try {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                res.write(value);
+            }
+        } catch {
+            // Cliente desconectado.
+        } finally {
+            req.off("close", onClose);
+            res.end();
+        }
+    };
+}

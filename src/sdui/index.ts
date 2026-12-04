@@ -20,6 +20,8 @@ export {
     a11yRules, irToOracleInput, layoutRules, parseOracleRects,
 } from "./oracle";
 export type { OracleInput, OracleNode, OracleRect } from "./oracle";
+export { createWasmOracle } from "./wasmOracle";
+export type { OracleEvaluator, WasmOracleExports } from "./wasmOracle";
 export {
     A2UI_WIRE_LEGACY_VERSION, A2UI_WIRE_SUPPORTED_VERSIONS, A2UI_WIRE_VERSION,
     a2uiFrameHash, a2uiSigPayload, a2uiSnapshotHash, canonicalJson,

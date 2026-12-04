@@ -1,22 +1,48 @@
-# Oráculo de layout host-side (ADR-0107): compila el Yoga vendored del
-# target Android — el oracle prueba el MISMO engine que se shipa, no
-# un npm paralelo. Build:
-#   cmake -B build && cmake --build build && ./build/yoga_oracle
+# Oráculo de layout host-side + C ABI + WASM/WASI (ADR-0107 / ADR-0231):
+# compila el Yoga 3.2.1 vendored para:
+#   1. Ejecutable CLI `yoga_oracle`
+#   2. Librería compartida `libelur_oracle.{so,dylib,dll}` (C ABI)
+#   3. Módulo WASM/WASI `yoga_oracle.wasm` con -DELUR_BUILD_WASM=ON
 cmake_minimum_required(VERSION 3.18)
 project(elur_layout_oracle CXX)
-# Yoga 3.2.1 (ADR-0110) exige C++20 (concepts en enums/YogaEnums.h).
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+option(ELUR_BUILD_WASM "Compila el target WASI reactor yoga_oracle.wasm" OFF)
 
 set(YOGA_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../yoga)
-# 3.x: fuentes repartidas en subdirs (algorithm/, node/, style/…) — glob
-# recursivo, sin tests ni mains propios en el árbol vendored.
 file(GLOB_RECURSE YOGA_SOURCES ${YOGA_DIR}/*.cpp)
 
 add_library(yogacore STATIC ${YOGA_SOURCES})
-# Los .cpp incluyen <yoga/…> — el include dir es el padre de yoga/.
 target_include_directories(yogacore PUBLIC ${YOGA_DIR}/..)
 target_compile_options(yogacore PRIVATE -fexceptions -frtti)
 
-add_executable(yoga_oracle oracle.cpp ../layout/elur_layout_style.cpp)
-target_link_libraries(yoga_oracle PRIVATE yogacore)
+add_library(oracle_core STATIC oracle_core.cpp ../layout/elur_layout_style.cpp)
+target_include_directories(oracle_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${YOGA_DIR}/..)
+target_link_libraries(oracle_core PUBLIC yogacore)
+
+if(ELUR_BUILD_WASM)
+  add_executable(yoga_oracle_wasm oracle_core.cpp ../layout/elur_layout_style.cpp)
+  target_include_directories(yoga_oracle_wasm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${YOGA_DIR}/..)
+  target_link_libraries(yoga_oracle_wasm PRIVATE yogacore)
+  set_target_properties(yoga_oracle_wasm PROPERTIES
+    OUTPUT_NAME "yoga_oracle"
+    SUFFIX ".wasm"
+  )
+  target_link_options(yoga_oracle_wasm PRIVATE
+    -mexec-model=reactor
+    -Wl,--export=elur_oracle_eval
+    -Wl,--export=elur_oracle_alloc
+    -Wl,--export=elur_oracle_free
+    -Wl,--export=elur_oracle_abi_version
+    -Wl,--no-entry
+  )
+else()
+  add_library(elur_oracle SHARED oracle_core.cpp ../layout/elur_layout_style.cpp)
+  target_include_directories(elur_oracle PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${YOGA_DIR}/..)
+  target_link_libraries(elur_oracle PRIVATE yogacore)
+
+  add_executable(yoga_oracle oracle.cpp)
+  target_link_libraries(yoga_oracle PRIVATE oracle_core)
+endif()

@@ -19,6 +19,7 @@ import {
 import { resolve, dirname, join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sigPayload } from "../src/sdui/sign.ts";
+import { scaffoldServerWorkspace } from "./create-server-templates.mjs";
 import {
     ADDABLE_TARGETS,
     TARGET_SCRIPTS,
@@ -34,39 +35,66 @@ const root = resolve(__dirname, "..");
 const args = process.argv.slice(2);
 if (args.includes("--help") || args.includes("-h")) {
     console.log(
-        "uso: elur create <dir> [--name 'Mi App'] [--id com.x.app] [--scheme miapp] " +
-        "[--template default|sdui] [--platforms android,linux,windows|all] [--local]",
+        "uso: elur create <dir> [--name 'Mi App'] [--id com.x.app] [--scheme miapp]\n" +
+        "    [--mode universal-ai|hybrid|static] [--server go|ts|js|none]\n" +
+        "    [--auth dev-token|rfc9421|jwt] [--store memory|sqlite|postgres|redis]\n" +
+        "    [--template default|sdui] [--platforms android,linux,windows|all] [--local]",
     );
     process.exit(0);
 }
-const dest = args[0] && !args[0].startsWith("--") ? resolve(args[0]) : null;
+const workspaceRoot = args[0] && !args[0].startsWith("--") ? resolve(args[0]) : null;
 const opt = (n) => {
     const i = args.indexOf(n);
     return i >= 0 ? args[i + 1] : undefined;
 };
 
-if (!dest) {
+if (!workspaceRoot) {
     console.error(
-        "uso: elur create <dir> [--name 'Mi App'] [--id com.x.app] [--scheme miapp] [--template default|sdui] [--platforms android,linux,windows]");
+        "uso: elur create <dir> [--name 'Mi App'] [--id com.x.app] [--scheme miapp] [--mode universal-ai|hybrid|static] [--server go|ts|js|none] [--template default|sdui]");
     process.exit(1);
 }
-const template = opt("--template") ?? "default";
+const modeArg = opt("--mode");
+const serverArg = opt("--server");
+const authMode = opt("--auth") ?? "rfc9421";
+const storeMode = opt("--store") ?? "memory";
+if (modeArg && !["universal-ai", "hybrid", "static"].includes(modeArg)) {
+    console.error(`[create] --mode desconocido: ${modeArg} (universal-ai|hybrid|static)`);
+    process.exit(1);
+}
+if (serverArg && !["go", "ts", "js", "none"].includes(serverArg)) {
+    console.error(`[create] --server desconocido: ${serverArg} (go|ts|js|none)`);
+    process.exit(1);
+}
+if (!["dev-token", "rfc9421", "jwt"].includes(authMode)) {
+    console.error(`[create] --auth desconocido: ${authMode} (dev-token|rfc9421|jwt)`);
+    process.exit(1);
+}
+if (!["memory", "sqlite", "postgres", "redis"].includes(storeMode)) {
+    console.error(`[create] --store desconocido: ${storeMode} (memory|sqlite|postgres|redis)`);
+    process.exit(1);
+}
+const serverLang = serverArg ?? (modeArg === "universal-ai" ? "ts" : "none");
+const isWorkspaceMode = serverLang !== "none";
+const mode = modeArg ?? (isWorkspaceMode ? "universal-ai" : (opt("--template") === "sdui" ? "universal-ai" : "static"));
+const template = opt("--template") ??
+    (mode === "universal-ai" || mode === "hybrid" || isWorkspaceMode ? "sdui" : "default");
 if (template !== "default" && template !== "sdui") {
     console.error(`[create] template desconocido: ${template} (default|sdui)`);
     process.exit(1);
 }
-if (existsSync(dest) && readdirSync(dest).length) {
-    console.error(`[create] ${dest} existe y no está vacío`);
+if (existsSync(workspaceRoot) && readdirSync(workspaceRoot).length) {
+    console.error(`[create] ${workspaceRoot} existe y no está vacío`);
     process.exit(1);
 }
+const dest = isWorkspaceMode ? join(workspaceRoot, "app") : workspaceRoot;
 // PM del proyecto nuevo: en un dir fresco manda el user-agent del
 // invocador (`npx` → npm, `bunx` → bun); los hints y docs generados
 // usan sus comandos.
-const pmName = detectPm(dest);
+const pmName = detectPm(workspaceRoot);
 const pm = pmCommands(pmName);
 const mcpRuntimeCmd = pmName === "bun" ? "bun" : "node";
 
-const appName = opt("--name") ?? basename(dest);
+const appName = opt("--name") ?? basename(workspaceRoot);
 const appId = opt("--id") ??
     `com.example.${appName.toLowerCase().replace(/[^a-z0-9]+/g, "") || "app"}`;
 const scheme = opt("--scheme") ??
@@ -196,6 +224,9 @@ writeFileSync(join(dest, "elur.app.json"), JSON.stringify({
     versionCode: 1,
 }, null, 4) + "\n");
 
+let sharedPrivPem = "";
+let sharedPubX = "";
+
 if (template === "sdui") {
     mkdirSync(join(dest, "keys"), { recursive: true });
     mkdirSync(join(dest, "docs"), { recursive: true });
@@ -206,6 +237,8 @@ if (template === "sdui") {
     const { privateKey, publicKey } = generateKeyPairSync("ed25519");
     const privPem = privateKey.export({ format: "pem", type: "pkcs8" });
     const pubX = createPublicKey(privateKey).export({ format: "jwk" }).x;
+    sharedPrivPem = String(privPem);
+    sharedPubX = pubX;
     writeFileSync(join(dest, "keys/app.key"), privPem);
     writeFileSync(join(dest, "keys/app.pub"), pubX + "\n");
 
@@ -1353,7 +1386,25 @@ ${pm.run} doctor            # verifica el entorno de las plataformas añadidas
 - \`docs/skills/elur-sdui-mcp/SKILL.md\` — guía MCP vendored para tu agente.` : ""}
 `);
 
-console.log(`[create] ${appName} → ${dest}`);
-console.log(`  id=${appId} scheme=${scheme}://app${initPlatforms.length ? ` platforms=${initPlatforms.join(",")}` : " (core + web ligero)"}`);
-console.log(`  siguiente: cd ${basename(dest)} && ${pm.install} && ${pm.run} dev`);
+if (isWorkspaceMode) {
+    scaffoldServerWorkspace({
+        dest: workspaceRoot,
+        root,
+        appName,
+        appId,
+        mode,
+        serverLang,
+        authMode,
+        storeMode,
+        pubX: sharedPubX,
+        privPem: sharedPrivPem,
+        pkgVersion,
+        isLocal: args.includes("--local"),
+        pm,
+    });
+}
+
+console.log(`[create] ${appName} → ${workspaceRoot}`);
+console.log(`  id=${appId} scheme=${scheme}://app mode=${mode}${isWorkspaceMode ? ` server=${serverLang}` : ""}${initPlatforms.length ? ` platforms=${initPlatforms.join(",")}` : " (core + web ligero)"}`);
+console.log(`  siguiente: cd ${basename(workspaceRoot)} && ${isWorkspaceMode ? `${pm.run} dev:server` : `${pm.install} && ${pm.run} dev`}`);
 console.log(`  nativo opcional: ${pm.exec} elur add windows | linux | android`);
