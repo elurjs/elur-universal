@@ -1,16 +1,37 @@
 {
   "name": "@elurjs/sdui-server",
-  "version": "0.1.0",
-  "description": "Web-Standard SDUI/A2UI server SDK (SDUI_GATEWAY_VERSION 1, ADR-0230/0232) for TypeScript and JavaScript across Node 20+, Bun, Deno, and Cloudflare Workers.",
+  "version": "0.3.0",
+  "description": "Web-Standard SDUI/A2UI server SDK (SDUI_GATEWAY_VERSION 1, ADR-0230..0238) for TypeScript and JavaScript across Node 20+, Bun, Deno, and Cloudflare Workers.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/elurjs/elur-universal-framework.git",
+    "directory": "packages/sdui-server"
+  },
   "license": "Apache-2.0",
   "type": "module",
-  "main": "./src/index.ts",
-  "types": "./src/index.ts",
+  "main": "./dist/index.mjs",
+  "types": "./dist/packages/sdui-server/src/index.d.ts",
   "exports": {
-    ".": "./src/index.ts",
+    ".": {
+      "types": "./dist/packages/sdui-server/src/index.d.ts",
+      "import": "./dist/index.mjs",
+      "default": "./dist/index.mjs"
+    },
     "./package.json": "./package.json"
   },
-  "dependencies": {
-    "@elurjs/universal": "workspace:*"
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node build.mjs && tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@elurjs/universal": "^0.3.0"
+  },
+  "peerDependenciesMeta": {
+    "@elurjs/universal": {
+      "optional": true
+    }
   }
 }

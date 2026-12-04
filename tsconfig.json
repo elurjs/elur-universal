@@ -27,6 +27,10 @@
     "packages"
   ],
   "exclude": [
-    "targets/**/build*"
+    "targets/**/build*",
+    "packages/**/dist",
+    "packages/android/template",
+    "packages/linux/host",
+    "packages/windows/host"
   ]
 }
