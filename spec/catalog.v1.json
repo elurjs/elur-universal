@@ -30,7 +30,9 @@
       "actionV1": "elur.action.v1\u0000",
       "keysetV1": "elur.keyset.v1\u0000",
       "delegationV1": "elur.delegation.v1\u0000",
-      "epochResetV1": "elur.epoch.reset.v1\u0000"
+      "epochResetV1": "elur.epoch.reset.v1\u0000",
+      "auditCheckpointV1": "elur.audit.checkpoint.v1\u0000",
+      "hpkeAadV1": "elur.hpke.aad.v1\u0000"
     }
   },
   "elements": {

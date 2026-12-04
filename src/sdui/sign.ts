@@ -27,13 +27,17 @@ export const SIG_DOMAINS = {
     keysetV1: "elur.keyset.v1\0",
     delegationV1: "elur.delegation.v1\0",
     epochResetV1: "elur.epoch.reset.v1\0",
+    auditCheckpointV1: "elur.audit.checkpoint.v1\0",
+    hpkeAadV1: "elur.hpke.aad.v1\0",
 } as const;
 
 export type SigDomain = (typeof SIG_DOMAINS)[keyof typeof SIG_DOMAINS];
 
+export type SduiSigAlg = "ed25519" | "ed25519+ml-dsa-65";
+
 /** Firma criptográfica — campos base64url (consistencia JWK). */
 export type SduiSig = {
-    alg: "ed25519";
+    alg: SduiSigAlg;
     /** Clave pública esperada (JWK `x`, base64url). */
     key: string;
     /** ADR-0185 — id de clave para rotación: el cliente la resuelve contra
@@ -41,6 +45,12 @@ export type SduiSig = {
     kid?: string;
     /** Firma base64url sobre el payload con domain separation. */
     sig: string;
+    /** ADR-0236 — clave pública ML-DSA-65 base64url (obligatoria cuando
+     *  `alg === "ed25519+ml-dsa-65"`). */
+    pqcKey?: string;
+    /** ADR-0236 — firma ML-DSA-65 base64url (obligatoria cuando
+     *  `alg === "ed25519+ml-dsa-65"`). */
+    pqcSig?: string;
     /** ADR-0229 — cadena de delegación opcional (`DelegationToken[]`)
      *  que enlaza una clave efímera de agente con el Root/Keyset del cliente. */
     chain?: unknown[];
@@ -170,15 +180,23 @@ export function checkSigShape(
         return diags;
     }
     const o = s as SduiSig;
-    if (o.alg !== "ed25519") {
+    if (o.alg !== "ed25519" && o.alg !== "ed25519+ml-dsa-65") {
         diags.push(diagnostic("sdui.sig.alg", "intent-auth", "error",
             `alg no soportado: ${String(o.alg)}`,
-            { expected: "ed25519" }));
+            { expected: "ed25519 | ed25519+ml-dsa-65" }));
     }
     for (const f of ["key", "sig"] as const) {
         if (typeof o[f] !== "string" || o[f].length === 0) {
             diags.push(diagnostic("sdui.sig.shape", "intent-auth",
                 "error", `sig.${f} ausente o no-string`));
+        }
+    }
+    if (o.alg === "ed25519+ml-dsa-65") {
+        for (const f of ["pqcKey", "pqcSig"] as const) {
+            if (typeof o[f] !== "string" || o[f].length === 0) {
+                diags.push(diagnostic("sdui.sig.shape", "intent-auth",
+                    "error", `sig.${f} obligatorio en modo híbrido ed25519+ml-dsa-65`));
+            }
         }
     }
     if (o.chain !== undefined && !Array.isArray(o.chain)) {

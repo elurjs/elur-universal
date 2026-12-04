@@ -37,7 +37,8 @@ import {
     A2UI_BASIC_CATALOG, A2UI_BASIC_CATALOG_V1, A2UI_CATALOG_SPEC,
     A2UI_COMPONENTS, A2UI_VERSIONS, A2UI_WIRE_VERSION,
     a2uiFrameHash, a2uiSigPayload, compileSduiSchema, diffEnvelopes,
-    envelopeHash, epochResetSigPayload, isolateUntrustedActionData,
+    ejectA2uiToTs, ejectEnvelopeToTs, envelopeHash, epochResetSigPayload,
+    isolateUntrustedActionData, promoteUiSourceToEnvelope,
     renderWireframeSvg, signRfc9421Request, simulateEnvelope,
     verifyA2uiSignature, verifyRfc9421Request, verifySignedAction,
     verifySignedEpochReset, verifySignedKeyset,
@@ -74,6 +75,10 @@ if (!sub || sub === "help" || sub === "--help" || sub === "-h" ||
         "                                       Emite un SignedEpochReset firmado\n" +
         "  tck-server --url <http://...> [--tier GW-T1|GW-T2|GW-T3] [--key k.key]\n" +
         "                                       Certifica cualquier servidor SDUI/A2UI\n" +
+        "  eject <file.json> [--out path.ts] [--name Screen]\n" +
+        "                                       Congela SDUI/A2UI a código TS ui`...`\n" +
+        "  promote <file.ts> [--out screen.json] [--doc-id home] [--aud app]\n" +
+        "                                       Promueve ui`...` declarativo a envelope SDUI v2\n" +
         "  gateway [--dir docs] [--host 127.0.0.1] [--port 8471]\n" +
         "          [--pubkey k.pub --require-sig] [--aud appId]\n" +
         "          [--auth-token tok | --publish-pubkey kid=x] [--cors-origin o]\n" +
@@ -95,7 +100,7 @@ const VALUE_FLAGS = new Set(["manifest", "platform", "profile",
     "port", "host", "gateway", "kid", "max-body", "auth-token",
     "publish-pubkey", "cors-origin", "aud", "keyset", "scope",
     "epoch-seq", "new-seq-floor", "root-pubkey", "url", "tier",
-    "format", "version", "catalog"]);
+    "format", "version", "catalog", "name", "doc-id"]);
 const file = args.find((a, i) => i > 0 && !a.startsWith("--") &&
     !VALUE_FLAGS.has(args[i - 1]?.slice(2)));
 
@@ -365,6 +370,52 @@ if (sub === "sign") {
     const privPem = readFileSync(resolve(keyFile), "utf-8");
     const signed = signEnvelopeWithPem(env, privPem, flag("kid"));
     console.log(JSON.stringify(signed, null, asJson ? 0 : 2));
+    process.exit(0);
+}
+
+if (sub === "eject") {
+    if (!file) die("uso: sdui eject <envelope-or-a2ui.json> [--out path.ts] [--name Screen]");
+    const raw = JSON.parse(readFileSync(resolve(file), "utf-8"));
+    let code;
+    if (Array.isArray(raw)) {
+        const res = ejectA2uiToTs(raw, { componentName: flag("name") });
+        if (!res.ok || !res.code) {
+            console.error(JSON.stringify(res.diagnostics, null, 2));
+            process.exit(1);
+        }
+        code = res.code;
+    } else {
+        code = ejectEnvelopeToTs(raw, { componentName: flag("name") });
+    }
+    const outPath = flag("out");
+    if (outPath) {
+        writeFileSync(resolve(outPath), code);
+        console.log(`[sdui] ejected → ${resolve(outPath)}`);
+    } else {
+        process.stdout.write(code);
+    }
+    process.exit(0);
+}
+
+if (sub === "promote") {
+    if (!file) die("uso: sdui promote <screen.ts> [--out screen.envelope.json] [--doc-id home] [--aud com.app]");
+    const src = readFileSync(resolve(file), "utf-8");
+    const res = promoteUiSourceToEnvelope(src, {
+        docId: flag("doc-id"),
+        aud: flag("aud"),
+    });
+    if (!res.ok || !res.envelope) {
+        console.error(JSON.stringify(res.diagnostics, null, 2));
+        process.exit(1);
+    }
+    const serialized = JSON.stringify(res.envelope, null, asJson ? 0 : 2) + "\n";
+    const outPath = flag("out");
+    if (outPath) {
+        writeFileSync(resolve(outPath), serialized);
+        console.log(`[sdui] promoted → ${resolve(outPath)}`);
+    } else {
+        process.stdout.write(serialized);
+    }
     process.exit(0);
 }
 

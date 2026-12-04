@@ -19,3 +19,7 @@ export {
     buildA2uiDataPatches, buildA2uiFrame, buildA2uiSurfaceMessages,
     buildSduiEnvelope,
 } from "./builders";
+export {
+    createNodeHpkeProvider, generateX25519KeyPair,
+} from "./hpke";
+export type { X25519KeyPair } from "./hpke";

@@ -32,17 +32,17 @@
     "propsCapability": 64,
     "eventsCapability": 22,
     "universalEvents": 21,
-    "unitFiles": 144,
+    "unitFiles": 145,
     "unitTests": 1494,
-    "parityLanes": 61,
+    "parityLanes": 62,
     "stressLanes": 1,
     "wireCorpusCases": 12,
     "layoutCorpusCases": 31,
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 235,
-      "count": 223
+      "max": 238,
+      "count": 226
     }
   },
   "hostAbi": {
@@ -2777,6 +2777,18 @@
     {
       "id": "0235",
       "title": "Streaming Progresivo Autenticado (Token-to-UI), `<surface-slot>` Multi-Agente, Transporte Realtime Nativo y Modo Offline-First"
+    },
+    {
+      "id": "0236",
+      "title": "Confidencialidad HPKE (RFC 9180), Agilidad PQC Híbrida (`ed25519+ml-dsa-65`) y Transparency Log (Merkle)"
+    },
+    {
+      "id": "0237",
+      "title": "Puente Bidireccional IA ↔ Código (`elur sdui eject` y `elur sdui promote`)"
+    },
+    {
+      "id": "0238",
+      "title": "Interoperabilidad A2A/AG-UI, Observabilidad OpenTelemetry y Estándar Abierto `elur-sdui-spec`"
     }
   ],
   "wireOps": [

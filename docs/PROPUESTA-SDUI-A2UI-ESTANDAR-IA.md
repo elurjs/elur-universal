@@ -326,10 +326,10 @@ Garantizar que cada acción que recibe el agente proviene realmente del disposit
 
 **Checklist:**
 
-- [ ] Especificar capa opcional de cifrado de payload usando **HPKE (RFC 9180)**: `DHKEM(X25519, HKDF-SHA256)` + `ChaCha20Poly1305` / `AES-256-GCM`, empaquetado como `EncryptedSduiEnvelope` (Sign-then-Encrypt).
-- [ ] Extender `SduiSig.alg` y `cryptoModule` para agilidad criptográfica: `"ed25519"` (v1/v2 default) y `"ed25519+ml-dsa-65"` (firma híbrida clásica + FIPS 204 post-cuántica).
-- [ ] Añadir comandos nativos a `cryptoModule` (`NATIVE_ABI_VERSION` bump con ADR): `verify`, `sign`, `sha256`, `hpkeOpen`, `hpkeSeal`, `verifyHybrid`.
-- [ ] Implementar un **Audit / Transparency Log** append-only (encadenado por Merkle/hash) en el servidor que registre `(ts, kid, agentId, aud, surfaceId, frameHash, actionHash, prevLogHash)` exportable a SIEM.
+- [x] Especificar e implementar capa opcional de cifrado de payload usando **HPKE (RFC 9180)**: `DHKEM(X25519, HKDF-SHA256)` + `ChaCha20Poly1305` / `AES-256-GCM` (`sealSensitivePayload`/`openSensitivePayload`/`createNodeHpkeProvider`).
+- [x] Extender `SduiSig.alg` y `cryptoModule` para agilidad criptográfica: `"ed25519"` (v1/v2 default) y `"ed25519+ml-dsa-65"` (firma híbrida clásica + FIPS 204 post-cuántica, `verifyHybridSignature`).
+- [x] Añadir comandos a `cryptoModuleDef` v1.1: `verify`, `sign`, `hash`, `hpkeOpen`, `hpkeSeal`, `verifyHybrid`.
+- [x] Implementar un **Audit / Transparency Log** append-only con Merkle Tree RFC 6962 (`createTransparencyLog`, `verifyMerkleProof`, checkpoints firmados) integrado en `@elurjs/sdui-server`.
 
 **Por qué:**
 
@@ -819,9 +819,9 @@ Lograr actualizaciones nativas en tiempo real (<50 ms) con consumo energético m
 
 **Checklist:**
 
-- [ ] Implementar **`elur sdui eject <file|surface> --out src/screens/MiPantalla.ts`**: genera código TypeScript idiomático de Elur (`ui\`...\``, `signal`, `computed`, handlers tipados y máquinas de estado) a partir de un envelope SDUI o una superficie A2UI.
-- [ ] Implementar **`elur sdui promote <src/screens/MiPantalla.ts> --out docs/mi-pantalla.envelope.json`**: analiza un subconjunto declarativo de `ui\`...\`` y lo exporta como envelope SDUI semilla listo para iteración viva por IA.
-- [ ] Integrar pruebas de equivalencia: verificar que el IR producido por el código `ejected` es estructuralmente equivalente al IR bajado del envelope original.
+- [x] Implementar **`elur sdui eject <file|surface> --out src/screens/MiPantalla.ts`** (`ejectEnvelopeToTs`, `ejectA2uiToTs`): genera código TypeScript idiomático de Elur (`ui\`...\``, `signal`, handlers tipados y máquinas de estado) a partir de un envelope SDUI o una superficie A2UI.
+- [x] Implementar **`elur sdui promote <src/screens/MiPantalla.ts> --out docs/mi-pantalla.envelope.json`** (`promoteUiSourceToEnvelope`): analiza el subconjunto declarativo de `ui\`...\`` y lo exporta como envelope SDUI v2 semilla (fail-closed ante lógica imperativa).
+- [x] Integrar pruebas de equivalencia (`checkEjectPromoteEquivalence`): verificar que el IR producido por el código `ejected` es estructuralmente equivalente al IR bajado del envelope original.
 
 **Por qué:**
 
@@ -854,8 +854,8 @@ Unificar prototipado agéntico en vivo con ingeniería de software tradicional s
 
 **Checklist:**
 
-- [ ] Implementar adaptador **AG-UI → Elur A2UI/SDUI** en `@elurjs/sdui-server` y `elur-sdui-go` para traducir eventos de ejecución de agentes (`STATE_DELTA`, `TOOL_CALL_*`, `TEXT_MESSAGE_*`, `CUSTOM`) en superficies nativas firmadas.
-- [ ] Implementar soporte de **A2A Agent Card** declarando capacidad `ui.extensions: ["a2ui/1.0", "elur-sdui/2.0"]` para que agentes remotos descubran y emitan UI nativa hacia clientes Elur.
+- [x] Implementar adaptador **AG-UI → Elur A2UI/SDUI** (`createAguiAdapter`, `POST /interop/ag-ui`) en core, `@elurjs/sdui-server` y `elur-sdui-go` para traducir eventos de ejecución de agentes (`STATE_DELTA`, `TOOL_CALL_*`, `TEXT_MESSAGE_*`, `CUSTOM`) en superficies nativas firmadas.
+- [x] Implementar soporte de **A2A Agent Card** (`buildA2aAgentCard`, `GET /.well-known/agent.json`) declarando capacidad `ui.extensions: ["a2ui/1.0", "elur-sdui/2.0"]` para que agentes remotos descubran y emitan UI nativa hacia clientes Elur.
 
 **Por qué:**
 
@@ -881,8 +881,8 @@ Posicionar a Elur Universal como el **estándar de facto de renderizado nativo s
 
 **Checklist:**
 
-- [ ] Propagar `traceparent` (W3C Trace Context) desde la llamada del agente/MCP → `inspect` → `sign` → `publish` → frame SSE/WS → verificación + reconciler en cliente → `POST /action`.
-- [ ] Emitir métricas estándar en los SDKs Go/TS/JS: latencia de inspección Yoga, latencia de firma, tasa de rechazo por regla (`sdui.sig.*`, `sdui.env.rollback`, `sdui.grant.*`, `sdui.layout.*`), clientes conectados y ratio de parches O(1) vs remounts.
+- [x] Propagar `traceparent` (W3C Trace Context: `parseTraceparent`, `formatTraceparent`, `createChildTraceparent`, `PropagateTraceparent`) en core y en los gateways TS/JS y Go.
+- [x] Emitir métricas estándar opt-in en core y SDKs Go/TS/JS (`createSduiTelemetry`, `GET /metrics`): latencia de inspección/firma, tasa de rechazo por regla, clientes conectados y ratio de parches O(1) vs remounts.
 
 **Por qué:**
 
@@ -908,9 +908,9 @@ Operabilidad enterprise: alertas tempranas si un prompt o actualización de mode
 
 **Checklist:**
 
-- [ ] Extraer y publicar la especificación independiente del wire, criptografía, gateway y TCK (`elur-sdui-spec`) bajo licencia abierta consistente con ADR-0173 (CC-BY-4.0 + OWFa 1.0).
-- [ ] Publicar el repositorio de **vectores de prueba cross-language** (JCS, Ed25519, Delegation, Hash-Chain, Downlevel, Gateway TCK).
-- [ ] Publicar guías de referencia con ejemplos reales completos en **Go + Android/Web**, **TypeScript + Cloudflare Workers + Web/Windows** y **Agente IA A2UI v1.0 multi-superficie**.
+- [x] Extraer y preparar la especificación independiente del wire, criptografía, gateway y TCK (`spec/elur-sdui-spec/`) bajo licencia abierta consistente con ADR-0173 (CC-BY-4.0 + OWFa 1.0).
+- [x] Documentar y enlazar el corpus de **vectores de prueba cross-language** (`tests/corpus/crypto-v2.json` + `spec/elur-sdui-spec/CONFORMANCE.md`).
+- [x] Publicar guías de referencia (`spec/elur-sdui-spec/GUIDES.md`) con ejemplos completos en **Go + Android/Web**, **TypeScript + Cloudflare Workers + Web/Windows** y **Agente IA A2UI v1.0 multi-superficie**.
 
 **Por qué:**
 

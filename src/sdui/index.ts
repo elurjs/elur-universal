@@ -63,6 +63,33 @@ export type {
     RealtimeClientHandle, RealtimeClientOpts,
 } from "./realtimeModule";
 export {
+    auditCheckpointSigPayload, createTransparencyLog, hpkeAadForEnvelope,
+    merkleLeafHash, merkleNodeHash, openSensitivePayload, sealSensitivePayload,
+    verifyHybridSignature, verifyMerkleProof,
+} from "./securityAdvanced";
+export type {
+    HpkeCipherSuite, HpkeProvider, HpkeSealedPayload, MerkleAuditStep,
+    MerkleInclusionProof, PqcVerifyFn, SignedAuditCheckpoint,
+    TransparencyEntry, TransparencyLog,
+} from "./securityAdvanced";
+export {
+    checkEjectPromoteEquivalence, ejectA2uiToTs, ejectEnvelopeToTs,
+    promoteUiSourceToEnvelope,
+} from "./codegen";
+export type { EjectOpts, PromoteResult } from "./codegen";
+export {
+    buildA2aAgentCard, createAguiAdapter, verifyA2aAgentCardSupport,
+} from "./interop";
+export type { A2aAgentCard, AguiAdapter, AguiEvent } from "./interop";
+export {
+    createChildTraceparent, createSduiTelemetry, formatTraceparent,
+    parseTraceparent,
+} from "./telemetry";
+export type {
+    ActiveTelemetrySpan, ParsedTraceparent, SduiMetricsSnapshot, SduiTelemetry,
+    TelemetrySpanRecord,
+} from "./telemetry";
+export {
     A2UI_WIRE_LEGACY_VERSION, A2UI_WIRE_SUPPORTED_VERSIONS, A2UI_WIRE_VERSION,
     a2uiFrameHash, a2uiSigPayload, a2uiSnapshotHash, canonicalJson,
     checkSigShape, checkTrustedSigner, envelopeHash,
@@ -70,7 +97,7 @@ export {
     verifyA2uiSignature, verifyEnvelopeSignature,
 } from "./sign";
 export type {
-    SduiSig, SigDomain, SignedA2uiFrame, VerifyFn,
+    SduiSig, SduiSigAlg, SigDomain, SignedA2uiFrame, VerifyFn,
 } from "./sign";
 export { compareUtf16, jcsStringify } from "./jcs";
 export {

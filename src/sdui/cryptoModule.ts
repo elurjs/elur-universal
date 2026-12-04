@@ -39,12 +39,22 @@ export const CRYPTO_MODULE = "crypto";
 export const cryptoModuleDef: NativeModuleDef = {
     name: CRYPTO_MODULE,
     abiVersion: NATIVE_ABI_VERSION,
-    version: "1.0.0",
-    capabilities: ["ed25519-verify"],
+    version: "1.1.0",
+    capabilities: ["ed25519-verify", "ed25519-sign", "hpke-v1", "pqc-hybrid"],
     platforms: ["android", "linux", "windows"],
     commands: {
         verify: {
             input: { payload: "string", sig: "string", key: "string" },
+            output: { ok: "boolean" },
+        },
+        verifyHybrid: {
+            input: {
+                payload: "string",
+                sig: "string",
+                key: "string",
+                pqcSig: "string",
+                pqcKey: "string",
+            },
             output: { ok: "boolean" },
         },
         generateKeyPair: {
@@ -54,6 +64,18 @@ export const cryptoModuleDef: NativeModuleDef = {
         sign: {
             input: { alias: "string", payload: "string" },
             output: { sig: "string", key: "string" },
+        },
+        hash: {
+            input: { data: "string" },
+            output: { sha256: "string" },
+        },
+        hpkeSeal: {
+            input: { recipientKey: "string", plaintext: "string", aad: "string" },
+            output: { enc: "string", ct: "string" },
+        },
+        hpkeOpen: {
+            input: { alias: "string", enc: "string", ct: "string", aad: "string" },
+            output: { plaintext: "string" },
         },
     },
 };

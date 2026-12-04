@@ -84,6 +84,7 @@ type Gateway struct {
 
 	sseMu      sync.Mutex
 	sseClients map[chan []byte]struct{}
+	metrics    *GatewayMetrics
 }
 
 var (
@@ -121,6 +122,7 @@ func NewGateway(cfg Config) *Gateway {
 		knownHashes:  map[string]bool{},
 		handlers:     map[string][]ActionHandler{},
 		sseClients:   map[chan []byte]struct{}{},
+		metrics:      newGatewayMetrics(),
 	}
 }
 
@@ -380,6 +382,12 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleAdminEpochReset(w, r)
 	case r.Method == http.MethodPost && path == "/mcp":
 		g.handleMCP(w, r)
+	case r.Method == http.MethodGet && path == "/.well-known/agent.json":
+		g.handleAgentCard(w, r)
+	case r.Method == http.MethodGet && path == "/metrics":
+		g.handleMetrics(w, r)
+	case r.Method == http.MethodPost && path == "/interop/ag-ui":
+		g.handleAGUI(w, r)
 	default:
 		g.writeJSON(w, r, http.StatusNotFound, map[string]any{"ok": false, "error": "not found"})
 	}

@@ -5,15 +5,18 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
     A2UI_COMPONENTS, A2UI_WIRE_VERSION, a2uiFrameHash, a2uiSnapshotHash,
-    compileSduiSchema, createA2uiRenderer, diffEnvelopes, envelopeHash,
+    buildA2aAgentCard, compileSduiSchema, createA2uiRenderer, createAguiAdapter,
+    createSduiTelemetry, createTransparencyLog, diffEnvelopes, envelopeHash,
     isolateUntrustedActionData, SDUI_VERSION, serveEnvelope,
     signA2uiFrameWith, signEnvelopeWith, simulateEnvelope, validateEnvelope,
     verifyA2uiSignature, verifyEnvelopeSignature, verifyRfc9421Request,
     verifySignedAction, verifySignedEpochReset, verifySignedKeyset,
+    type A2aAgentCard, type AguiAdapter, type AguiEvent,
     type IsolatedActionForAgent, type OracleEvaluator, type SchemaFormat,
     type SduiEnvelope, type SduiManifest, type SduiProfile, type SduiSigner,
-    type SignedA2uiFrame, type SignedClientAction, type SignedEpochReset,
-    type SignedKeyset, type SimulatedEvent, type VerifyFn,
+    type SduiTelemetry, type SignedA2uiFrame, type SignedClientAction,
+    type SignedEpochReset, type SignedKeyset, type SimulatedEvent,
+    type TransparencyLog, type VerifyFn,
 } from "../../../src/sdui/index";
 import { buildA2uiDataPatches, buildA2uiFrame } from "./builders";
 import { createWebCryptoVerifier } from "./signers";
@@ -62,10 +65,18 @@ export type SduiGatewayConfig = {
     manifest?: SduiManifest;
     /** Oráculo WASM/nativo opcional para inspección. */
     oracle?: OracleEvaluator;
+    /** Colector OpenTelemetry opt-in (ADR-0238 §E2). */
+    telemetry?: SduiTelemetry;
+    /** Habilita telemetría opt-in por defecto si no se provee instancia externa. */
+    enableTelemetry?: boolean;
+    /** Configuración opcional de la A2A Agent Card (`GET /.well-known/agent.json`). */
+    agentCard?: { name?: string; description?: string; version?: string; catalogs?: string[] };
 };
 
 export type SduiGateway = {
     readonly epoch: string;
+    readonly telemetry: SduiTelemetry;
+    readonly auditLog: TransparencyLog;
     fetch(request: Request): Promise<Response>;
     onAction(kind: string, handler: ActionHandler): () => void;
     publishEnvelope(docId: string, env: SduiEnvelope): Promise<{ rev: number; frameHash: string }>;
@@ -125,6 +136,9 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
     const actionHandlers = new Map<string, Set<ActionHandler>>();
     const rpcPending: Record<string, unknown>[] = [];
     const mcpSubscriptions = new Set<string>();
+    const aguiAdapters = new Map<string, AguiAdapter>();
+    const telemetry = config.telemetry ?? createSduiTelemetry({ enabled: config.enableTelemetry === true });
+    const auditLog = createTransparencyLog();
 
     const broadcast = (payload: Record<string, unknown>, id?: number): void => {
         const prefix = id !== undefined ? `id: ${id}\n` : "";
@@ -1125,9 +1139,86 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
             });
         }
 
+        if (req.method === "GET" && pathname === "/.well-known/agent.json") {
+            const origin = `${url.protocol}//${url.host}`;
+            const card: A2aAgentCard = buildA2aAgentCard({
+                name: config.agentCard?.name ?? (config.appId || "elur-sdui-agent"),
+                url: origin,
+                description: config.agentCard?.description,
+                version: config.agentCard?.version,
+                catalogs: config.agentCard?.catalogs,
+            });
+            return jsonRes(req, 200, card);
+        }
+
+        if (req.method === "GET" && pathname === "/metrics") {
+            return jsonRes(req, 200, {
+                ok: true,
+                enabled: telemetry.enabled,
+                metrics: telemetry.metrics(),
+                auditLog: { size: auditLog.size(), root: auditLog.root() },
+            });
+        }
+
+        if (req.method === "POST" && pathname === "/interop/ag-ui") {
+            if (config.dataPlaneOnly) {
+                return jsonRes(req, 403, { ok: false, error: "Control Plane deshabilitado" });
+            }
+            const rb = await readBodyText(req, maxBodyBytes);
+            if (!rb.ok) return jsonRes(req, rb.status, rb.body);
+            const auth = await checkControlPlaneAuth(req, rb.text, pathname);
+            if (!auth.ok) return jsonRes(req, 401, { ok: false, error: auth.error });
+            let body: { surfaceId?: string; title?: string; event?: AguiEvent; events?: AguiEvent[] };
+            try { body = JSON.parse(rb.text); } catch {
+                return jsonRes(req, 400, { ok: false, error: "body no es JSON" });
+            }
+            const sid = typeof body.surfaceId === "string" && body.surfaceId ? body.surfaceId : "agui";
+            let adapter = aguiAdapters.get(sid);
+            if (!adapter) {
+                adapter = createAguiAdapter({ surfaceId: sid, title: body.title });
+                aguiAdapters.set(sid, adapter);
+            }
+            const list = Array.isArray(body.events)
+                ? body.events
+                : (body.event ? [body.event] : []);
+            const a2uiMsgs: unknown[] = [];
+            for (const ev of list) {
+                const translated = adapter.handleEvent(ev);
+                for (const m of translated) a2uiMsgs.push(m);
+            }
+            const span = telemetry.startSpan("sdui.interop.agui", req.headers.get("traceparent"), {
+                surfaceId: sid,
+                events: list.length,
+            });
+            let published: { rev: number; frameHash: string } | null = null;
+            if (a2uiMsgs.length > 0) {
+                const isInitial = a2uiMsgs.some((m) => (m as Record<string, unknown>).createSurface !== undefined);
+                published = await publishA2ui(sid, a2uiMsgs, { append: !isInitial });
+                telemetry.recordPublish(isInitial ? "a2ui-remount" : "a2ui-patch");
+                auditLog.append({
+                    ts: Date.now(),
+                    kind: "a2ui",
+                    kid: config.signer?.kid() ?? "unsigned",
+                    payloadHash: published.frameHash,
+                    surfaceId: sid,
+                    traceId: span.traceId,
+                });
+            }
+            span.end("ok");
+            const res = jsonRes(req, 200, {
+                ok: true,
+                surfaceId: sid,
+                messagesCount: a2uiMsgs.length,
+                published,
+                traceparent: span.traceparent,
+            });
+            res.headers.set("traceparent", span.traceparent);
+            return res;
+        }
+
         return jsonRes(req, 404, {
             ok: false,
-            error: "Rutas: GET / | POST /serve | POST /publish | GET /poll | GET /stream | POST /session | POST /action | GET /actions | GET /keyset.json | POST /mcp",
+            error: "Rutas: GET / | GET /.well-known/agent.json | GET /metrics | POST /serve | POST /publish | POST /interop/ag-ui | GET /poll | GET /stream | POST /session | POST /action | GET /actions | GET /keyset.json | POST /mcp",
         });
     };
 
@@ -1184,6 +1275,8 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
 
     return {
         epoch,
+        telemetry,
+        auditLog,
         fetch: handleFetch,
         onAction(kind: string, handler: ActionHandler) {
             let set = actionHandlers.get(kind);
