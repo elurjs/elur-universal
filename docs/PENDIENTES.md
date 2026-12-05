@@ -3,7 +3,7 @@
 > **Nota 2026-12-05 (`0.4.0` — ADR-0239):** reemplazado Meta Yoga por
 > **Taffy 0.14** detrás de la C-ABI agnóstica `native/layout/elur_layout.h`
 > en todos los hosts nativos (Linux GTK4, Android JNI QuickJS+Hermes,
-> Windows WinUI 3), con soporte nativo **CSS Grid Level 1/2** extremo a
+> Windows WinUI 3), con soporte nativo **CSS Grid Level 1** extremo a
 > extremo (IR, catálogo, `sdui_schema`, Web, SSR, SDUI, `eject`/`promote`
 > y hosts) y oráculo **`layout_oracle.wasm`** (~422 KB sin WASI, 0.00 px
 > paridad CLI↔WASM, 38/38 corpus + 31/31 diferencial Yoga↔Taffy + 7/7

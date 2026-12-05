@@ -394,6 +394,18 @@ describe("Taffy layout engine + CSS Grid (ADR-0239)", () => {
     expect(validateStyleValue("gridAutoFlow", "diagonal")).toBe(false);
     expect(validateStyleValue("justifySelf", "invalid-align")).toBe(false);
     expect(validateStyleValue("gridColumn", true)).toBe(false);
+    // CSS Grid Level 2 (`subgrid`/`masonry`) rechazado fail-loud (Taffy 0.14 cubre Level 1)
+    expect(validateStyleValue("gridTemplateColumns", "subgrid")).toBe(false);
+    expect(validateStyleValue("gridTemplateRows", "subgrid")).toBe(false);
+    expect(validateStyleValue("gridTemplateColumns", "masonry")).toBe(false);
+
+    const subgridRoot: IRNode = {
+      id: "sg",
+      type: "column",
+      style: { display: "grid", gridTemplateColumns: "subgrid" },
+    };
+    const subIn = irToOracleInput(subgridRoot, {}, { w: 300, h: 200 });
+    expect(subIn.diags.some((d) => d.rule === "sdui.oracle.unsupported_grid_feature" && d.severity === "error")).toBe(true);
 
     const gridGroup = STYLE_KEY_GROUPS.find((g) => g.group === "CSS Grid");
     expect(gridGroup).toBeDefined();

@@ -641,6 +641,10 @@ export function validateStyleValue(key: string, value: unknown): boolean {
         return typeof value === "number" || value === "normal" || value === "bold";
     }
     if (GRID_LINE_KEYS.has(key)) return typeof value === "string" || typeof value === "number";
+    if (key === "gridTemplateColumns" || key === "gridTemplateRows") {
+        // CSS Grid Level 1 solamente (Taffy 0.14): rechaza fail-closed `subgrid`/`masonry` (Level 2).
+        return typeof value === "string" && !/\b(?:subgrid|masonry)\b/i.test(value);
+    }
     if (DIM_AUTO.has(key)) return dimValue(value, true);
     if (DIM_NO_AUTO.has(key)) return dimValue(value, false);
     if (NUM_ONLY.has(key)) return typeof value === "number";

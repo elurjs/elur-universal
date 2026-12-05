@@ -1,4 +1,4 @@
-# ADR-0239 — Reemplazo de Yoga por Taffy tras una C-ABI agnóstica y soporte CSS Grid Level 1/2
+# ADR-0239 — Reemplazo de Yoga por Taffy tras una C-ABI agnóstica y soporte CSS Grid Level 1
 
 - **Estado**: Aceptado (2026-12-05)
 - **Alcance**: `native/layout/elur_layout.h`, `native/layout-taffy/`, `targets/{linux,android,windows}/`, `src/ir/{schema,catalog}.ts`, `src/backends/web/`, `src/ssr/`, `src/sdui/{oracle,wasmOracle}.ts`, `cli/{layout-oracle,layout-oracle-web,sdui}.mjs`, `tests/layout/corpus/css-grid.json`, `.github/workflows/`

@@ -200,6 +200,14 @@ export function irToOracleInput(
         const props: string[] = [];
         for (const [k, raw] of Object.entries(style)) {
             const v = resolveBound(raw, signals);
+            if ((k === "gridTemplateColumns" || k === "gridTemplateRows") &&
+                typeof v === "string" && /\b(?:subgrid|masonry)\b/i.test(v)) {
+                diags.push(diagnostic(
+                    "sdui.oracle.unsupported_grid_feature", "capability", "error",
+                    `style.${k}="${v}" usa CSS Grid Level 2 (subgrid/masonry), no soportado por Taffy 0.14 — declara pistas explícitas de CSS Grid Level 1`,
+                    { nodeId: id, hint: "usa pistas explícitas (px, fr, %, repeat, minmax, auto-fit)" }));
+                continue;
+            }
             const p = v === undefined ? null : oracleProp(k, v);
             if (p) props.push(p);
             else if (isBinding(raw)) {

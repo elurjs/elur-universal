@@ -220,6 +220,34 @@ const targets = [
     join(root, "docs/PENDIENTES.md"),
 ].filter(existsSync);
 
+// Public English spec documents (`spec/*.md`): verified against the exact same
+// `docs/doc-data.json` truth for contracts, elements, style-keys, ADRs, and
+// numeric inline docgen blocks so `spec/` can never silently drift from `src/`.
+const specTargets = [
+    join(root, "spec/ARCHITECTURE-SPEC.md"),
+    join(root, "spec/EVIDENCE-AND-POSITIONING.md"),
+    join(root, "spec/TCK-CONFORMANCE.md"),
+].filter(existsSync);
+
+const SPEC_INLINE_BLOCKS = {
+    "dl-abi": () => String(V.DL_ABI_VERSION),
+    "ir": () => String(V.IR_VERSION),
+    "native-abi": () => String(V.NATIVE_ABI_VERSION),
+    "semantics-v": () => String(V.SEMANTICS_VERSION),
+    "hbc": () => String(V.HBC),
+    "event-contract": () => String(V.EVENT_CONTRACT_VERSION),
+    "parity-lanes": () => String(C.parityLanes),
+    "parity-runs": () => `${C.parityRuns}/${C.parityRuns}`,
+    "test-counts": () => `**${C.unitFiles} files${C.unitTests ? `, ${C.unitTests} tests` : ""}**`,
+    "unit-measured": () => data.unitTestsMeasured ?? "unmeasured",
+    "adr-range": () =>
+        `the formal texts run from ${String(C.adrs.min).padStart(4, "0")} to ${String(C.adrs.max).padStart(4, "0")} (${C.adrs.count} ADRs)`,
+    "divergences": () =>
+        `${D.total} divergences: ${D.normativa} normative, ${D.aproximacion} approximations, ${D["bug-aceptado"]} accepted bugs (sources: ${D.geo} geometric + ${D.capability} capability + ${D.structural} structural)`,
+    "divergence-budget": () =>
+        `approximation: ${(D.budget || {}).aproximacion} frozen, accepted-bug: ${(D.budget || {})["bug-aceptado"] ?? 0}, normative uncapped`,
+};
+
 const errors = [];
 for (const file of targets) {
     let src = readFileSync(file, "utf8");
@@ -244,6 +272,67 @@ for (const file of targets) {
     if (touched) writeFileSync(file, src);
 }
 
+// ── escaneo y verificación de bloques en spec/*.md (edición inglesa) ──
+for (const file of specTargets) {
+    let src = readFileSync(file, "utf8");
+    let touched = false;
+    src = src.replace(BLOCK_RE, (all, name, nl, body) => {
+        const inlineGen = SPEC_INLINE_BLOCKS[name];
+        if (inlineGen) {
+            const want = inlineGen().trim();
+            if (body.trim() === want) return all;
+            if (!WRITE) {
+                errors.push(`${file}: bloque '${name}' desincronizado (esperado '${want}') — \`bun cli/check-doc-sync.mjs --write\``);
+                return all;
+            }
+            touched = true;
+            return nl === "\n"
+                ? `<!-- docgen:${name} -->\n${want}\n<!-- /docgen:${name} -->`
+                : `<!-- docgen:${name} -->${want}<!-- /docgen:${name} -->`;
+        }
+        // Verificación semántica de tablas inglesas contra doc-data.json
+        if (name === "contracts") {
+            for (const [, key] of CONTRACT_META) {
+                const expected = key === "HBC" ? V.HBC : V[key];
+                const rowRe = new RegExp(`\\|\\s*\`${key}\`\\s*\\|\\s*(\\d+)\\s*\\|`);
+                const m = body.match(rowRe);
+                if (!m) {
+                    errors.push(`${file}: bloque 'contracts' no lista \`${key}\``);
+                } else if (Number(m[1]) !== Number(expected)) {
+                    errors.push(`${file}: bloque 'contracts' declara \`${key}\`=${m[1]} ≠ vigente ${expected}`);
+                }
+            }
+        } else if (name === "elements") {
+            if (/\bYoga\b/.test(body)) {
+                errors.push(`${file}: bloque 'elements' aún menciona 'Yoga' en lugar de 'Taffy' (ADR-0239)`);
+            }
+            for (const elType of Object.keys(data.elements ?? {})) {
+                if (!body.includes(`\`${elType}\``)) {
+                    errors.push(`${file}: bloque 'elements' omite elemento \`${elType}\``);
+                }
+            }
+        } else if (name === "style-keys") {
+            if (/\bYoga\b/.test(body)) {
+                errors.push(`${file}: bloque 'style-keys' aún menciona 'Yoga' en lugar de 'Taffy' (ADR-0239)`);
+            }
+            for (const g of data.styleGroups ?? []) {
+                for (const k of g.keys ?? []) {
+                    if (!body.includes(`\`${k}\``)) {
+                        errors.push(`${file}: bloque 'style-keys' omite clave \`${k}\``);
+                    }
+                }
+            }
+        } else if (name === "adr-registry") {
+            const maxId = String(C.adrs.max).padStart(4, "0");
+            if (!body.includes(`| ${maxId} |`)) {
+                errors.push(`${file}: bloque 'adr-registry' no incluye el último ADR (${maxId})`);
+            }
+        }
+        return all;
+    });
+    if (touched) writeFileSync(file, src);
+}
+
 // ── guard inline de versiones ─────────────────────────────────────────
 // `<CONST> <n>` o `<CONST>=<n>` con n ≠ vigente, fuera de bloques
 // docgen, sin flecha de transición (2→3) y sin <!-- docgen:skip -->.
@@ -260,8 +349,9 @@ const GUARD = [
     ["SEMANTICS_VERSION", /\bSEMANTICS(?:_VERSION)?\s*=?\s*(\d+)/],
     ["HBC", /\bHBC\s*(\d+)/],
     ["BRIDGE_ABI_VERSION", /\bBRIDGE[_ ]ABI(?:_VERSION)?\s*=?\s*(\d+)|\bbridgeAbi\s*=?\s*(\d+)/],
+    ["SDUI_VERSION", /\bSDUI_VERSION\s*=?\s*(\d+)/],
 ];
-for (const file of targets) {
+for (const file of [...targets, ...specTargets]) {
     const lines = readFileSync(file, "utf8").split("\n");
     let inBlock = false;
     for (let i = 0; i < lines.length; i++) {
@@ -292,4 +382,4 @@ if (errors.length) {
     process.exit(1);
 }
 console.log(`[doc-sync] ${WRITE ? "bloques reinyectados" : "OK"} — ` +
-    `${targets.length} archivos, ${Object.keys(BLOCKS).length} tipos de bloque`);
+    `${targets.length + specTargets.length} archivos (${specTargets.length} spec/), ${Object.keys(BLOCKS).length} tipos de bloque`);

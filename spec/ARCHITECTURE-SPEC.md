@@ -19,7 +19,7 @@
 | Author | Deiver Vasquez |
 | Status | Current |
 | Scope | Native mobile (Android implemented; iOS specified, spike via macOS CI), Web (SPA/SSG/SSR with self-contained build), native desktop (Linux GTK4 + Windows WinUI 3 implemented; macOS and ChromeOS pending — ADR-0180/0220), Embedded (future), SDUI (implemented with live gateway + MCP, Appendix J) |
-| Date | 2026-11 |
+| Date | 2026-12 |
 | Repository | `framework/` — `@elurjs/universal` |
 | Code license | Apache-2.0 (ADR-0173 — `framework/LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`) |
 | Document license | CC-BY-4.0 + OWFa 1.0 grant from the owner for implementers (ADR-0173 — `LICENSE-SPEC.md`, `OWFA-1.0-Elur-Universal.md`) |
@@ -40,7 +40,7 @@ Current versions, taken from the source (`src/`). Every change requires an ADR +
 | Semantic vocabulary | `SEMANTICS_VERSION` | 3 | `src/ir/semantics.ts` | ADR-0152 (expanded/invalid/required/valueMin-Max-Now-Text/actions/mixed) |
 | Hermes bytecode | `HBC` | 99 | hermesc pin `latest-v1`; runtime `hermes-android@260318099.0.2` | ADR-0016 |
 | Host bridge ABI | `BRIDGE_ABI_VERSION` | 1 | `src/backends/native/index.ts` | ADR-0158 |
-| SDUI envelope | `SDUI_VERSION` | 1 | `src/sdui/envelope.ts` | ADR-0182 (signed envelope + rich dialect with lowering; Appendix J) |
+| SDUI envelope | `SDUI_VERSION` | 2 | `src/sdui/envelope.ts` | ADR-0182/0227 (signed v2 envelope: RFC 8785 JCS, domain separation, context binding, hash-chain; Appendix J) |
 <!-- /docgen:contracts -->
 
 ## Status convention
@@ -169,7 +169,7 @@ block
 | --- | --- | --- | --- |
 | 0 | IR vocabulary | `src/ir/schema.ts`, `src/ir/ui.ts`, `src/ir/semantics.ts` | Implemented (IR <!-- docgen:ir -->10<!-- /docgen:ir -->) |
 | 1 | Reactive runtime | `src/signals` (signals/computed/effect/batch) | Implemented, parity verified |
-| 2 | JS engine | QuickJS-ng/Hermes adapters, ES5 lowering, HBC <!-- docgen:hbc -->99<!-- /docgen:hbc --> | Implemented, parity <!-- docgen:parity-runs -->118/118<!-- /docgen:parity-runs --> |
+| 2 | JS engine | QuickJS-ng/Hermes adapters, ES5 lowering, HBC <!-- docgen:hbc -->99<!-- /docgen:hbc --> | Implemented, parity <!-- docgen:parity-runs -->undefined/undefined<!-- /docgen:parity-runs --> |
 | 3 | Bridge | `src/reconciler/`, `src/transport/`, `src/events.ts`, `src/native/` | Implemented (DL ABI <!-- docgen:dl-abi -->11<!-- /docgen:dl-abi -->) |
 | 4 | Backends | `src/backends/web`, `src/backends/native` + `targets/<p>` (android/linux/windows implemented) | Implemented (web, Android, Linux, Windows) |
 | 5 | Layout | Taffy 0.14 behind `native/layout/elur_layout.h` (ADR-0239), `native/layout-taffy/`, L1 + CSS Grid corpus + Chromium oracle | Implemented, corpus 38/38 (31 L1 + 7 CSS Grid) |
@@ -333,10 +333,10 @@ Per-backend materialization (generated from `ELEMENT_CATALOG`, `src/ir/catalog.t
 <!-- docgen:elements -->
 | IR element | Web | Android | Linux (GTK4) | windows |
 | --- | --- | --- | --- | --- |
-| `column` | `<div>` flex | `FrameLayout` positioned by Yoga | `GtkFixed` positioned by Yoga | `Canvas` positioned by Yoga |
-| `row` | `<div>` flex | `FrameLayout` positioned by Yoga | `GtkFixed` positioned by Yoga | `Canvas` positioned by Yoga |
+| `column` | `<div>` flex/grid | `FrameLayout` positioned by Taffy | `GtkFixed` positioned by Taffy | `Canvas` positioned by Taffy |
+| `row` | `<div>` flex/grid | `FrameLayout` positioned by Taffy | `GtkFixed` positioned by Taffy | `Canvas` positioned by Taffy |
 | `text` | `<span>` (or semantic `as`) | `TextView` | `GtkLabel` (wrap word-char) | `TextBlock` (wrap) |
-| `button` | `<button>` | `Button` (theme insets nullified — Yoga rules) | `GtkButton` (children absorbed as label) | `Button` |
+| `button` | `<button>` | `Button` (theme insets nullified — Taffy rules) | `GtkButton` (children absorbed as label) | `Button` |
 | `image` | `<img>` | `ImageView` + Coil 3 | `GtkPicture` + ImageService libsoup (ADR-0170) | `Image` + `BitmapImage` (UriSource) |
 | `text-input` | `<input>` typed by `keyboard` | `ElurEditText` (IME protocol §8.2) | `GtkEntry` + parallel `GtkIMContext` (ADR-0109) | `TextBox` |
 | `switch` | `<input type=checkbox>` | `Switch` | `GtkSwitch` | `ToggleSwitch` |
@@ -552,7 +552,7 @@ batch(() => {           // a single flush even if N signals mutate
 });
 ```
 
-Contracts verified on QuickJS-ng, Hermes and V8 (<!-- docgen:parity-runs -->118/118<!-- /docgen:parity-runs --> parity lanes):
+Contracts verified on QuickJS-ng, Hermes and V8 (<!-- docgen:parity-runs -->undefined/undefined<!-- /docgen:parity-runs --> parity lanes):
 
 - `effect()` executes synchronously on registration — the foundation of the transactional model (§5.2).
 - `batch()` groups notifications; effects fire only once.
@@ -735,7 +735,7 @@ Portable layout is resolved behind an **engine-agnostic C-ABI** (`native/layout/
 
 ### 9.2 L1 + CSS Grid layout profile and dual oracle — Implemented, verified (ADR-0107/0127/0144/0239)
 
-The portable contract is the **L1 Flexbox profile + CSS Grid Level 1/2**, certified against two oracles:
+The portable contract is the **L1 Flexbox profile + CSS Grid Level 1** (`subgrid` from Level 2 is not yet implemented by Taffy 0.14 and is rejected fail-loud), certified against two oracles:
 
 - **Native & WASM oracle (`layout_oracle`)**: `native/layout-taffy/` produces both the native CLI binary (`layout_oracle`, ~675 KB) and the zero-WASI WebAssembly oracle (`layout_oracle.wasm`, **~422 KB**, ~7× smaller than the legacy Yoga WASI build; backward-compatible aliases `yoga_oracle` / `yoga_oracle.wasm` preserved). Both share the exact same Taffy engine that runs in Android, Linux and Windows (`cli/layout-oracle.mjs` verifies 0.00 px CLI↔WASM drift).
 - **Chromium oracle** (ADR-0144): `cli/layout-oracle-web.mjs` executes every case as real CSS Flexbox / CSS Grid in Chromium and compares against `expect`. Legitimate Flexbox L1↔CSS divergences live documented in `tests/layout/corpus/web-divergences.json`; a new divergence breaks CI. Status: **36 ok, 6 documented Flexbox L1 divergences, 0 fail** — all **7/7 CSS Grid cases match Chromium with 0 divergences**.
@@ -748,7 +748,7 @@ The portable contract is the **L1 Flexbox profile + CSS Grid Level 1/2**, certif
 ### 9.3 Adopted layout capabilities — Implemented (ADR-0118/0120/0239)
 
 - **Flexbox L1 & logical properties**: `alignContent`, `aspectRatio`, `boxSizing`, `direction` (real RTL), `position:static`, `display:contents`, Inline/Block logical edges in padding/margin/inset, `border*Width` per edge, and baseline callback (`ElurBaselineFn`).
-- **CSS Grid Level 1/2 (ADR-0239)**: `display: "grid" | "block"`, `gridTemplateColumns`, `gridTemplateRows`, `gridAutoColumns`, `gridAutoRows`, `gridAutoFlow`, `gridColumn`, `gridRow`, `gridColumnStart`, `gridColumnEnd`, `gridRowStart`, `gridRowEnd`, `justifyItems`, `justifySelf` — validated in `src/ir/schema.ts`, exported in `spec/catalog.v1.json`, rendered natively in Web/SSR/Linux/Android/Windows and verified by `layout_oracle` CLI/WASM.
+- **CSS Grid Level 1 (ADR-0239)**: `display: "grid" | "block"`, `gridTemplateColumns`, `gridTemplateRows`, `gridAutoColumns`, `gridAutoRows`, `gridAutoFlow`, `gridColumn`, `gridRow`, `gridColumnStart`, `gridColumnEnd`, `gridRowStart`, `gridRowEnd`, `justifyItems`, `justifySelf` — validated in `src/ir/schema.ts` (rejecting Level 2 `subgrid`/`masonry` fail-loud), exported in `spec/catalog.v1.json`, rendered natively in Web/SSR/Linux/Android/Windows and verified by `layout_oracle` CLI/WASM.
 - **`PointScaleFactor`** (ADR-0120): full pipeline in logical units — viewport ÷density, unscaled styles, `elur_layout_tree_set_scale(ρ)` rounds edges to the pixel grid, `layout` op travels logical, `applyLayout` converts.
 
 ### 9.4 Outside the L1/Grid profile — delegates implemented, the rest honest
@@ -856,7 +856,7 @@ flowchart LR
 - **Emergent deep linking**: a table with URL paths gives App Links/Universal Links 1:1 without extra configuration; on web the routes are URLs.
 - **Browser history synchronization** (`WebHistoryAdapter`, Contract A): `popstate` → router intents — each entry carries monotonic `elurIdx` + `entryId` in `history.state`; pop navigates to the **real destination** (index delta → `goto`, covers forward and `go(n)`), not a blind pop. A vetoing guard → `revert()` does `history.go(-delta)` preserving state (pushState would lose it). Hydrate mode: commits → `replaceState` (the browser is already at the URL); scroll restoration via `history.state`. The web executor (`WebNavExecutor`) degrades `nav-*` to View Transitions when available.
 
-Historical parity: router-core with full parity on V8/QuickJS-ng/Hermes (283 tests + 7,818 stress assertions in Phase 0; current lanes cover router in the <!-- docgen:parity-runs -->118/118<!-- /docgen:parity-runs --> suite).
+Historical parity: router-core with full parity on V8/QuickJS-ng/Hermes (283 tests + 7,818 stress assertions in Phase 0; current lanes cover router in the <!-- docgen:parity-runs -->undefined/undefined<!-- /docgen:parity-runs --> suite).
 
 ### 11.2 Predictive back and system gestures — Implemented, verified on device
 
@@ -897,7 +897,7 @@ Recorded decision: **there is no second Hermes runtime for worklets** — QuickJ
 
 ### 12.3 Engine parity — Verified
 
-`bun run test:parity` runs the same tests on real QuickJS-ng and Hermes: **<!-- docgen:parity-runs -->118/118<!-- /docgen:parity-runs --> runs, 0 fail** (<!-- docgen:parity-lanes -->59<!-- /docgen:parity-lanes --> files × 2 engines), including byte-exact wire-corpus 24/24, v3 events, binary codec 23 asserts, modules, router, reconciler, state and text.
+`bun run test:parity` runs the same tests on real QuickJS-ng and Hermes: **<!-- docgen:parity-runs -->undefined/undefined<!-- /docgen:parity-runs --> runs, 0 fail** (<!-- docgen:parity-lanes -->62<!-- /docgen:parity-lanes --> files × 2 engines), including byte-exact wire-corpus 24/24, v3 events, binary codec 23 asserts, modules, router, reconciler, state and text.
 
 The dev/prod divergence (QuickJS dev vs Hermes prod) is kept mandatory in CI per PR — the suite runs on both.
 
@@ -1408,16 +1408,17 @@ The exact set lives in `src/ir/schema.ts` (`type StyleKey`) — closed, grows on
 <!-- docgen:style-keys -->
 | Group | Keys | Route | Note |
 | --- | --- | --- | --- |
-| Dimensions | `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `boxSizing`, `direction` | Yoga / CSS | `boxSizing` border-box by default (W3C); `direction` resolves logical edges and inverts flex (ADR-0118) |
-| Flexbox | `flexDirection`, `flexWrap`, `alignItems`, `alignSelf`, `justifyContent`, `alignContent`, `flexGrow`, `flexShrink`, `flexBasis`, `gap`, `rowGap`, `columnGap`, `flex` | Yoga / CSS | `flex` is a shorthand: the reconciler expands it to longhands, it never travels to the wire (ADR-0127) |
-| Aspect | `aspectRatio` | Yoga / CSS | with respectful min/max (ADR-0118) |
-| Spacing | `padding`, `paddingTop`, `paddingRight`, `paddingBottom`, `paddingLeft`, `paddingInline`, `paddingInlineStart`, `paddingInlineEnd`, `paddingBlock`, `paddingBlockStart`, `paddingBlockEnd`, `margin`, `marginTop`, `marginRight`, `marginBottom`, `marginLeft`, `marginInline`, `marginInlineStart`, `marginInlineEnd`, `marginBlock`, `marginBlockStart`, `marginBlockEnd` | Yoga / CSS | physical + logical `Inline*`/`Block*` resolved by `direction` |
-| Position | `position`, `top`, `right`, `bottom`, `left`, `zIndex`, `inset`, `insetInlineStart`, `insetInlineEnd`, `insetBlockStart`, `insetBlockEnd`, `display`, `overflow` | Yoga + applicator | `position:static` = in flow without offsets |
+| Dimensions | `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `boxSizing`, `direction` | Taffy / CSS | `boxSizing` border-box by default (W3C); `direction` resolves logical edges and inverts flex/grid (ADR-0118/0239) |
+| Flexbox | `flexDirection`, `flexWrap`, `alignItems`, `alignSelf`, `justifyContent`, `alignContent`, `flexGrow`, `flexShrink`, `flexBasis`, `gap`, `rowGap`, `columnGap`, `flex` | Taffy / CSS | `flex` is a shorthand: the reconciler expands it to longhands, it never travels to the wire (ADR-0127) |
+| CSS Grid (Level 1) | `gridTemplateColumns`, `gridTemplateRows`, `gridAutoColumns`, `gridAutoRows`, `gridAutoFlow`, `gridColumn`, `gridRow`, `gridColumnStart`, `gridColumnEnd`, `gridRowStart`, `gridRowEnd`, `justifyItems`, `justifySelf` | Taffy / CSS | CSS Grid Level 1 via Taffy 0.14 behind `native/layout/elur_layout.h` (`fr`, `repeat()`, `minmax()`, `auto-fit`/`auto-fill`, spans, negative lines; Level 2 `subgrid` is not supported and rejected fail-loud — ADR-0239) |
+| Aspect | `aspectRatio` | Taffy / CSS | with respectful min/max (ADR-0118) |
+| Spacing | `padding`, `paddingTop`, `paddingRight`, `paddingBottom`, `paddingLeft`, `paddingInline`, `paddingInlineStart`, `paddingInlineEnd`, `paddingBlock`, `paddingBlockStart`, `paddingBlockEnd`, `margin`, `marginTop`, `marginRight`, `marginBottom`, `marginLeft`, `marginInline`, `marginInlineStart`, `marginInlineEnd`, `marginBlock`, `marginBlockStart`, `marginBlockEnd` | Taffy / CSS | physical + logical `Inline*`/`Block*` resolved by `direction` |
+| Position | `position`, `top`, `right`, `bottom`, `left`, `zIndex`, `inset`, `insetInlineStart`, `insetInlineEnd`, `insetBlockStart`, `insetBlockEnd`, `display`, `overflow` | Taffy + applicator | `position:static` = in flow without offsets; `display` accepts `flex`, `grid`, `block`, `contents`, `none` |
 | Layout delegate | `layout` | backend | per-subtree delegate (e.g. `masonry`): sets auto dims and replaces children's rects; parameters via the `layoutParams` prop (ADR-0122) |
 | Text/color | `color`, `backgroundColor`, `fontSize`, `fontWeight`, `lineHeight`, `fontFamily`, `fontStyle`, `textTransform`, `textAlign`, `textDecoration`, `letterSpacing` | applicator | unitless `lineHeight` = exact CSS box (ADR-0140) |
-| Visual | `opacity`, `boxShadow`, `objectFit`, `backgroundGradient`, `cursor` | applicator | · |
-| Borders | `borderRadius`, `borderTopLeftRadius`, `borderTopRightRadius`, `borderBottomRightRadius`, `borderBottomLeftRadius`, `borderWidth`, `borderColor`, `borderStyle`, `borderTopWidth`, `borderRightWidth`, `borderBottomWidth`, `borderLeftWidth`, `borderInlineStartWidth`, `borderInlineEndWidth`, `borderBlockStartWidth`, `borderBlockEndWidth` | Yoga + applicator | Yoga reserves the per-edge width; Android draws with `ElurBoxDrawable` (ADR-0131) |
-| Transforms | `translateX`, `translateY`, `scaleX`, `scaleY`, `rotate` | compositor | post-layout, do not pass through Yoga; `translateX/Y` in logical units, `rotate` in degrees. R6.1: a worklet-animated value must not also be written by update-style (last writer wins; not yet detected) |
+| Visual | `opacity`, `boxShadow`, `objectFit`, `backgroundGradient`, `cursor`, `accentColor` | applicator | · |
+| Borders | `borderRadius`, `borderTopLeftRadius`, `borderTopRightRadius`, `borderBottomRightRadius`, `borderBottomLeftRadius`, `borderWidth`, `borderColor`, `borderStyle`, `borderTopWidth`, `borderRightWidth`, `borderBottomWidth`, `borderLeftWidth`, `borderInlineStartWidth`, `borderInlineEndWidth`, `borderBlockStartWidth`, `borderBlockEndWidth` | Taffy + applicator | Taffy reserves the per-edge width; Android draws with `ElurBoxDrawable` (ADR-0131) |
+| Transforms | `translateX`, `translateY`, `scaleX`, `scaleY`, `rotate` | compositor | post-layout, do not pass through Taffy; `translateX/Y` in logical units, `rotate` in degrees. R6.1: a worklet-animated value must not also be written by update-style (last writer wins; not yet detected) |
 <!-- /docgen:style-keys -->
 
 `CanvasCmd` (drawing vocabulary of the `canvas` element): §6.4.
@@ -1925,7 +1926,7 @@ Declared deferrals: downlevel steps for future `IR_VERSION` bumps (continuous ob
 
 | Lane | Result |
 | --- | --- |
-| Unit vitest | `test-sdui-security` 55 cases; full suite <!-- docgen:test-counts -->**139 files, 1494 tests**<!-- /docgen:test-counts --> |
+| Unit vitest | `test-sdui-security` 55 cases; full suite <!-- docgen:test-counts -->**148 files, 1494 tests**<!-- /docgen:test-counts --> |
 | qjs/Hermes parity | `sdui-security.js` 24/24 on both engines (correct toolchain pair — `hermesc` from the same checkout, ADR-0072); HBC 99 regenerated |
 | On-device API 35 (emulator) | signature by `eddsa` provider, 304 over etag, live `list-update`/`list-splice` in RecyclerView, worklet in UI context driving `opacity` by real scroll (pixel), statechart `observando→midiendo→publicado`, A2UI surface → `a2ui.action` with context |
 | Measured security on-device | literal `while(true)` → `InternalError: interrupted`, worklet removed, app ~3% CPU; malicious IIFE → `sdui.worklet.form` without evaluating; signature from another key under `kid:"demo"` → `sdui.sig.invalid`/`untrusted` on screen |

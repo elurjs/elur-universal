@@ -627,7 +627,7 @@ impl NodeRawStyle {
                     _ => RawDir::Inherit,
                 };
             }
-            // CSS Grid Level 1/2
+            // CSS Grid Level 1
             "gridTemplateColumns" => {
                 if let Some(tracks) = parse_grid_template_tracks(s) {
                     self.grid_template_columns = tracks;

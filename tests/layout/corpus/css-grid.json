@@ -1,5 +1,5 @@
 {
-  "comment": "Corpus CSS Grid Level 1/2 (ADR-0239 — Taffy 0.14 unificado). Verifica fr, repeat(), minmax(), auto-fit, spans, líneas negativas, auto-flow dense, alineación y RTL contra la especificación W3C CSS Grid.",
+  "comment": "Corpus CSS Grid Level 1 (ADR-0239 — Taffy 0.14 unificado; Level 2 subgrid no está soportado y se rechaza fail-loud). Verifica fr, repeat(), minmax(), auto-fit, spans, líneas negativas, auto-flow dense, alineación y RTL contra la especificación W3C CSS Grid Level 1.",
   "cases": [
     {
       "name": "grid-uniform-3col-gap",

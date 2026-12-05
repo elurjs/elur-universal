@@ -191,6 +191,24 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
             expect(existsSync(join(wsDir, `server/src/agent.${ext}`))).toBe(true);
             expect(existsSync(join(wsDir, "app/src/app.ts"))).toBe(true);
         }
+
+        // Regresión: sin --local, server/package.json debe pedir @elurjs/sdui-server@^<pkgVersion> (nunca ^0.1.0)
+        const rootPkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+        const prodParent = mkdtempSync(join(tmpdir(), "elur-ws-npm-"));
+        dirs.push(prodParent);
+        const prodDir = join(prodParent, "ws-ts-npm");
+        const prodRes = spawnSync("bun", [
+            ELUR_CLI, "create", prodDir,
+            "--mode", "universal-ai",
+            "--server", "ts",
+            "--name", "NpmTest",
+            "--id", "com.elur.npmtest",
+            "--scheme", "npmtest",
+        ], { cwd: ROOT, encoding: "utf8" });
+        expect(prodRes.status).toBe(0);
+        const srvPkg = JSON.parse(readFileSync(join(prodDir, "server/package.json"), "utf8"));
+        expect(srvPkg.dependencies["@elurjs/sdui-server"]).toBe(`^${rootPkg.version}`);
+        expect(srvPkg.dependencies["@elurjs/sdui-server"]).not.toBe("^0.1.0");
     });
 
     it("G1: CLI `elur sdui tck-server` certifica al gateway CLI en GW-T2", async () => {

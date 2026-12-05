@@ -132,6 +132,61 @@ describe("ADR-0233 — Constrained Decoding Schema Compiler & Signed Custom Cata
         expect(cliOut.status).toBe(0);
         expect(cliOut.stdout).toContain("root ::=");
     });
+
+    it("OpenAI strict:true cumple contrato oficial en cada objeto (required exhaustivo, additionalProperties:false, sin oneOf ni objetos abiertos)", () => {
+        const assertOpenAiStrict = (node: unknown, path = "$") => {
+            if (!node || typeof node !== "object") return;
+            if (Array.isArray(node)) {
+                node.forEach((item, idx) => assertOpenAiStrict(item, `${path}[${idx}]`));
+                return;
+            }
+            const obj = node as Record<string, unknown>;
+            expect(Object.keys(obj).length, `${path} no puede ser esquema vacío {}`).toBeGreaterThan(0);
+            expect(obj.oneOf, `${path} no debe usar oneOf en OpenAI strict`).toBeUndefined();
+            expect(obj.default, `${path} no debe usar default en OpenAI strict`).toBeUndefined();
+            expect(obj.minItems, `${path} no debe usar minItems en OpenAI strict`).toBeUndefined();
+            expect(obj.minLength, `${path} no debe usar minLength en OpenAI strict`).toBeUndefined();
+
+            if (obj.type === "object" || (Array.isArray(obj.type) && obj.type.includes("object"))) {
+                expect(obj.properties, `${path} object debe declarar properties`).toBeDefined();
+                expect(obj.additionalProperties, `${path} additionalProperties debe ser false`).toBe(false);
+                const propKeys = Object.keys(obj.properties as Record<string, unknown>).sort();
+                const reqKeys = Array.isArray(obj.required) ? [...(obj.required as string[])].sort() : [];
+                expect(reqKeys, `${path} required debe listar todas las properties`).toEqual(propKeys);
+                for (const [k, v] of Object.entries(obj.properties as Record<string, unknown>)) {
+                    assertOpenAiStrict(v, `${path}.properties.${k}`);
+                }
+            }
+            if (obj.items) assertOpenAiStrict(obj.items, `${path}.items`);
+            if (Array.isArray(obj.anyOf)) {
+                (obj.anyOf as unknown[]).forEach((v, idx) => assertOpenAiStrict(v, `${path}.anyOf[${idx}]`));
+            }
+        };
+
+        for (const version of ["1.0", "0.9"] as const) {
+            for (const profile of ["compact", "full"] as const) {
+                const res = compileSduiSchema({ format: "openai", version, profile }) as {
+                    type: string;
+                    json_schema: { name: string; strict: boolean; schema: Record<string, unknown> };
+                };
+                expect(res.type).toBe("json_schema");
+                expect(res.json_schema.strict).toBe(true);
+                expect(res.json_schema.schema.type).toBe("object");
+                assertOpenAiStrict(res.json_schema.schema);
+            }
+        }
+
+        // Verificar también la salida directa del CLI `elur sdui schema --format openai --version 1.0`
+        const cli = spawnSync("bun", [ELUR_CLI, "sdui", "schema", "--format", "openai", "--version", "1.0"], {
+            cwd: ROOT, encoding: "utf8",
+        });
+        expect(cli.status).toBe(0);
+        const parsed = JSON.parse(cli.stdout) as {
+            json_schema: { strict: boolean; schema: Record<string, unknown> };
+        };
+        expect(parsed.json_schema.strict).toBe(true);
+        assertOpenAiStrict(parsed.json_schema.schema);
+    });
 });
 
 describe("ADR-0234 — A2UI v1.0 Closure, Feedback Loop Visual/Interactivo y MCP Next-Gen", () => {

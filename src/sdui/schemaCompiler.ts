@@ -193,6 +193,106 @@ function buildA2uiFlatJsonSchema(opts: SchemaCompileOpts): Record<string, unknow
     };
 }
 
+function makeOpenAiNullable(schema: Record<string, unknown>): Record<string, unknown> {
+    if (Array.isArray(schema.anyOf)) {
+        const variants = schema.anyOf as Record<string, unknown>[];
+        const hasNull = variants.some((v) => v && v.type === "null");
+        return hasNull ? schema : { ...schema, anyOf: [...variants, { type: "null" }] };
+    }
+    if (typeof schema.type === "string") {
+        if (schema.type === "null") return schema;
+        if (schema.type === "object") {
+            return { anyOf: [schema, { type: "null" }] };
+        }
+        return { ...schema, type: [schema.type, "null"] };
+    }
+    if (Array.isArray(schema.type)) {
+        const types = schema.type as string[];
+        return types.includes("null") ? schema : { ...schema, type: [...types, "null"] };
+    }
+    return { anyOf: [schema, { type: "null" }] };
+}
+
+/** Normaliza un JSON Schema al subconjunto estricto documentado por OpenAI
+ *  Structured Outputs (`strict: true`):
+ *  - Todo `type: "object"` lleva `additionalProperties: false` y `required`
+ *    con el 100 % de las claves de `properties` (los campos opcionales pasan a
+ *    aceptar `null`).
+ *  - Reemplaza `oneOf` por `anyOf` y elimina keywords no soportadas (`$schema`,
+ *    `default`, `minLength`, `minItems`).
+ *  - Convierte objetos abiertos sin `properties` (`dataModel`/`context`) a JSON
+ *    string y `{}` libre (`value`) a unión escalar explícita. */
+function toOpenAiStrictSchema(node: unknown): Record<string, unknown> {
+    if (!node || typeof node !== "object" || Array.isArray(node)) {
+        return {};
+    }
+    const src = node as Record<string, unknown>;
+    const keys = Object.keys(src);
+    if (keys.length === 0) {
+        return {
+            anyOf: [
+                { type: "string" },
+                { type: "number" },
+                { type: "boolean" },
+                { type: "null" },
+            ],
+        };
+    }
+
+    // Open object without declared properties (e.g. arbitrary dataModel/context map)
+    if (src.type === "object" && !src.properties) {
+        return {
+            type: "string",
+            description: typeof src.description === "string"
+                ? src.description
+                : "JSON-encoded object map",
+        };
+    }
+
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(src)) {
+        if (k === "$schema" || k === "default" || k === "minLength" || k === "minItems") {
+            continue;
+        }
+        if (k === "oneOf" && Array.isArray(v)) {
+            out.anyOf = v.map((item) => toOpenAiStrictSchema(item));
+            continue;
+        }
+        if (k === "anyOf" && Array.isArray(v)) {
+            out.anyOf = v.map((item) => toOpenAiStrictSchema(item));
+            continue;
+        }
+        if (k === "items" && v && typeof v === "object") {
+            out.items = toOpenAiStrictSchema(v);
+            continue;
+        }
+        if (k === "properties" && v && typeof v === "object" && !Array.isArray(v)) {
+            const origReq = new Set(
+                Array.isArray(src.required) ? (src.required as string[]) : [],
+            );
+            const props: Record<string, unknown> = {};
+            for (const [pk, pv] of Object.entries(v as Record<string, unknown>)) {
+                const strictProp = toOpenAiStrictSchema(pv);
+                props[pk] = origReq.has(pk) ? strictProp : makeOpenAiNullable(strictProp);
+            }
+            out.properties = props;
+            out.required = Object.keys(props);
+            out.additionalProperties = false;
+            continue;
+        }
+        if (k === "required") {
+            // Re-emitted exhaustively from `properties` above.
+            continue;
+        }
+        out[k] = v;
+    }
+    if (out.type === "object" && out.properties && !Array.isArray(out.required)) {
+        out.required = Object.keys(out.properties as Record<string, unknown>);
+        out.additionalProperties = false;
+    }
+    return out;
+}
+
 function stripForGemini(node: unknown): unknown {
     if (Array.isArray(node)) return node.map(stripForGemini);
     if (!node || typeof node !== "object") return node;
@@ -265,7 +365,7 @@ export function compileSduiSchema(
             json_schema: {
                 name: "elur_a2ui_response",
                 strict: true,
-                schema: base,
+                schema: toOpenAiStrictSchema(base),
             },
         };
     }

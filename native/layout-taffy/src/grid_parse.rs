@@ -1,4 +1,5 @@
-//! Parser completo de propiedades CSS Grid (Level 1/2) a tipos de Taffy 0.14:
+//! Parser completo de propiedades CSS Grid Level 1 a tipos de Taffy 0.14
+//! (`subgrid` / Level 2 no está soportado por Taffy 0.14 y se rechaza fail-loud):
 //! `gridTemplateColumns`, `gridTemplateRows`, `gridAutoColumns`, `gridAutoRows`,
 //! `gridAutoFlow`, `gridColumn`, `gridRow`, `gridColumnStart/End`, `gridRowStart/End`.
 

@@ -28,7 +28,7 @@ export function scaffoldServerWorkspace(opts) {
     const slug = appName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "elur-app";
     const sduiServerDep = isLocal
         ? `file:${join(root, "packages/sdui-server")}`
-        : `^0.1.0`;
+        : `^${pkgVersion}`;
     const universalDep = isLocal
         ? `file:${root}`
         : `^${pkgVersion}`;
@@ -97,7 +97,7 @@ export function scaffoldServerWorkspace(opts) {
     ].join("\n"));
 
     if (serverLang === "go") {
-        scaffoldGoServer({ dest, root, slug, appName, appId, isLocal });
+        scaffoldGoServer({ dest, root, slug, appName, appId, isLocal, pkgVersion });
     } else if (serverLang === "ts") {
         scaffoldTsServer({ dest, slug, appName, appId, sduiServerDep, universalDep });
     } else if (serverLang === "js") {
@@ -133,7 +133,7 @@ export function scaffoldServerWorkspace(opts) {
     writeFileSync(join(dest, ".mcp.json"), JSON.stringify(mcpStreamableConfig, null, 2) + "\n");
 }
 
-function scaffoldGoServer({ dest, root, slug, appName, appId, isLocal }) {
+function scaffoldGoServer({ dest, root, slug, appName, appId, isLocal, pkgVersion }) {
     mkdirSync(join(dest, "server/cmd/server"), { recursive: true });
     mkdirSync(join(dest, "server/internal/surfaces"), { recursive: true });
     mkdirSync(join(dest, "server/internal/agents"), { recursive: true });
@@ -143,7 +143,7 @@ function scaffoldGoServer({ dest, root, slug, appName, appId, isLocal }) {
         "",
         "go 1.23",
         "",
-        "require github.com/elurjs/elur-sdui-go v0.1.0",
+        `require github.com/elurjs/elur-sdui-go v${pkgVersion}`,
     ];
     if (isLocal) {
         goModLines.push("", `replace github.com/elurjs/elur-sdui-go => ${join(root, "server-sdks/go")}`);

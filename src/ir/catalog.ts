@@ -123,7 +123,7 @@ export const STYLE_KEY_GROUPS: readonly StyleKeyGroup[] = [
             "gridAutoFlow", "gridColumn", "gridRow", "gridColumnStart", "gridColumnEnd",
             "gridRowStart", "gridRowEnd", "justifyItems", "justifySelf"],
         route: "Taffy / CSS",
-        note: "CSS Grid Level 1/2 nativo (`fr`, `minmax`, `repeat(auto-fit|auto-fill)`, `span`, líneas negativas) con `display:\"grid\"` (ADR-0239)",
+        note: "CSS Grid Level 1 nativo (`fr`, `minmax`, `repeat(auto-fit|auto-fill)`, `span`, líneas negativas; `subgrid` Level 2 no soportado y rechazado fail-loud) con `display:\"grid\"` (ADR-0239)",
     },
     {
         group: "Aspecto",

@@ -16,7 +16,7 @@ Windows) que el host actualiza en resize, rotación, teclado y a11y:
 | `reducedMotion` | `boolean` — preferencia de sistema de reducir movimiento |
 
 No hay media queries: el modelo es **breakpoint-signal + Taffy
-(Flexbox L1 y CSS Grid Level 1/2)** detrás de `native/layout/elur_layout.h`
+(Flexbox L1 y CSS Grid Level 1)** detrás de `native/layout/elur_layout.h`
 (ADR-0239). Se consume como cualquier signal — `computed` re-evalúa y el
 reconciler repinta:
 

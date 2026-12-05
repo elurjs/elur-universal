@@ -11,6 +11,16 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.4.1] — 2026-12-05
+
+### Fixed
+
+- **Scaffold `elur create --mode universal-ai --server ts|js|go`** (`cli/create-server-templates.mjs`): corregida la dependencia hardcodeada `@elurjs/sdui-server@^0.1.0` (que devolvía `ETARGET` en instalaciones limpias) y `v0.1.0` en `go.mod` — ahora ambos usan la versión lockstep vigente (`^${pkgVersion}` / `v${pkgVersion}`).
+- **Compatibilidad estricta de OpenAI Structured Outputs** (`src/sdui/schemaCompiler.ts`): `elur sdui schema --format openai` ahora cumple todas las reglas documentadas de `strict: true` en todos los niveles (`additionalProperties: false`, `required` exhaustivo con el 100 % de las claves de `properties`, opcionales como uniones anulables `null`, `anyOf` en lugar de `oneOf`, y sin objetos abiertos ni keywords no soportadas). Añadida prueba recursiva de contrato en `tests/unit/test-sdui-fase3-ai-native.test.ts`.
+- **Alcance honesto de CSS Grid Level 1 + rechazo fail-loud de `subgrid`** (`src/ir/schema.ts`, `src/sdui/oracle.ts`, docs/ADR-0239): aclarado que Taffy 0.14 cubre **CSS Grid Level 1** (sin `subgrid` de Level 2); `validateStyleValue` y `irToOracleInput` ahora rechazan `subgrid`/`masonry` explícitamente (`sdui.oracle.unsupported_grid_feature`) en lugar de degradar en silencio en el oráculo.
+- **Cierre de fugas en `check-doc-sync`** (`cli/check-doc-sync.mjs`, `spec/ARCHITECTURE-SPEC.md`, `spec/EVIDENCE-AND-POSITIONING.md`): el gate de CI ahora verifica también los documentos públicos `spec/*.md` y la constante `SDUI_VERSION` (`2`), corrigiendo `SDUI_VERSION 1` → `2`, `positioned by Yoga` → `positioned by Taffy`, la tabla `style-keys` y el registro ADR hasta `0239`.
+- **Reproducibilidad de `bun install --frozen-lockfile`**: sincronizado `bun.lock` con las versiones workspace `0.4.1`.
+
 ## [0.4.0] — 2026-12-05
 
 ### Added
@@ -18,7 +28,7 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 - **Motor de layout unificado sobre Taffy 0.14 + C-ABI agnóstica (`ADR-0239`)**:
   - Nueva interfaz C-ABI común sin dependencias de motor en [native/layout/elur_layout.h](native/layout/elur_layout.h) (`ElurLayoutTree`, `ElurLayoutNode`, hooks `ElurMeasureFn`/`ElurBaselineFn`, `display:contents`, RTL, `overflow`, `reset_style` e introspección `elur_layout_engine_name` / `elur_layout_has_capability`).
   - Crate Rust [native/layout-taffy](native/layout-taffy/Cargo.toml) (`staticlib` + `cdylib` + CLI `layout_oracle` + WASM `layout_oracle.wasm` de **~422 KB**, `wasm32-unknown-unknown` sin WASI — **~7× más ligero** que el oráculo Yoga WASI de 2.9 MB).
-- **Soporte nativo completo de CSS Grid Level 1/2 en todos los backends, hosts y oráculo**:
+- **Soporte nativo completo de CSS Grid Level 1 en todos los backends, hosts y oráculo**:
   - IR, validador y catálogo (`src/ir/schema.ts`, `src/ir/catalog.ts`, `spec/catalog.v1.json`): `display: "grid" | "block"`, `gridTemplateColumns`, `gridTemplateRows`, `gridAutoColumns`, `gridAutoRows`, `gridAutoFlow`, `gridColumn`, `gridRow`, `gridColumnStart`, `gridColumnEnd`, `gridRowStart`, `gridRowEnd`, `justifyItems`, `justifySelf`.
   - Soporte completo en el aplicador Web DOM (`src/backends/web/index.ts`), SSR (`src/ssr/html-applicator.ts`), oráculo SDUI (`src/sdui/oracle.ts`, `src/sdui/wasmOracle.ts` con `engine: "taffy"` y `supportsGrid: true`) y hosts nativos Linux GTK4, Android JNI (QuickJS + Hermes V1) y Windows WinUI 3.
   - Corpus CSS Grid (`tests/layout/corpus/css-grid.json`, **7/7 casos certificados contra Chromium real** con 0 divergencias) y suite integral `tests/unit/test-layout-taffy-grid.test.ts` + prueba en C puro `native/layout-taffy/tests/c_abi_test.c`.
