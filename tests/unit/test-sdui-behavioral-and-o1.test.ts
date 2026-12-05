@@ -9,6 +9,11 @@
 //    contracción de arrays).
 
 import { describe, expect, it } from "vitest";
+import { transformSync } from "esbuild";
+import { JSDOM } from "jsdom";
+import { signal } from "@elurjs/core/signals";
+import { renderIR } from "../../src/backends/web/index";
+import { ui } from "../../src/ir/ui";
 import { createReconciler } from "../../src/reconciler/reconciler";
 import {
     A2UI_BASIC_CATALOG_V1,
@@ -20,7 +25,8 @@ import {
     ejectEnvelopeToTs,
     promoteUiSourceToEnvelope,
 } from "../../src/sdui/codegen";
-import { SDUI_VERSION, type SduiEnvelope } from "../../src/sdui/envelope";
+import { elurExpr, elurMachine } from "../../src/sdui/codegenRuntime";
+import { mountEnvelope, SDUI_VERSION, type SduiEnvelope } from "../../src/sdui/envelope";
 import {
     compareBehavior,
     diffEnvelopes,
@@ -85,6 +91,8 @@ describe("Equivalencia conductual en eject → promote y sdui_diff", () => {
         expect(eq.behavioralEquivalent).toBe(true);
         expect(eq.equivalent).toBe(true);
         expect(eq.behavior.probesRun).toBeGreaterThanOrEqual(1);
+        expect(eq.code).toContain("@press=${() => {");
+        expect(eq.code).not.toContain("on:press=");
         expect(eq.code).toContain("count.value = (count.value + 1)");
         expect(eq.code).toContain("contador.cambio");
 
@@ -153,7 +161,7 @@ describe("Equivalencia conductual en eject → promote y sdui_diff", () => {
             export function Screen(props = {}) {
                 const count = signal(0);
                 const view = ui\`
-                    <button id="b" on:press=\${() => { count.value = count.value + 1; doSideEffect(42); }}>Ok</button>
+                    <button id="b" @press=\${() => { count.value = count.value + 1; doSideEffect(42); }}>Ok</button>
                 \`;
                 return { view, signals: { count } };
             }
@@ -186,8 +194,189 @@ describe("Equivalencia conductual en eject → promote y sdui_diff", () => {
             },
         };
         const code = ejectEnvelopeToTs(withNamedHandler);
+        expect(code).toContain("@press=${() => {");
         expect(code).toContain("n.value = (n.value + 1)");
         expect(code).toContain("named.ok");
+    });
+
+    it("ejecuta el TypeScript exportado con `ui` real y backend Web sobre jsdom: 0 disparos al montar y 1 disparo exacto tras clic real", () => {
+        const richCounterEnv: SduiEnvelope = {
+            ...counterEnv,
+            doc: {
+                ...counterEnv.doc,
+                root: {
+                    type: "column",
+                    id: "root",
+                    style: { padding: 16, gap: 12 },
+                    children: [
+                        { type: "text", id: "val", text: { expr: { ref: "count" } } },
+                        { type: "text", id: "derived", text: { expr: { concat: ["Total: ", { ref: "count" }] } } },
+                        { type: "text", id: "state", text: { expr: { ref: "flow" } } },
+                        {
+                            type: "button",
+                            id: "btn-inc",
+                            text: "Incrementar",
+                            events: {
+                                press: {
+                                    do: [
+                                        { set: "count", value: { add: [{ ref: "count" }, 1] } },
+                                        { set: "active", value: { not: { ref: "active" } } },
+                                        { emit: "contador.cambio", args: { origen: "btn" } },
+                                        { send: { machine: "flow", event: "submit" } },
+                                        { nav: "/resumen" },
+                                    ],
+                                },
+                            },
+                        },
+                    ],
+                },
+            },
+        };
+
+        // 1) Round-trip teórico + guardrail sintáctico `@press`
+        const eq = checkEjectPromoteEquivalence(richCounterEnv, [{ kind: "press", nodeId: "btn-inc" }]);
+        expect(eq.equivalent).toBe(true);
+        expect(eq.code).toContain("@press=${() => {");
+        expect(eq.code).toContain("elurMachine");
+        expect(eq.code).toContain("elurExpr");
+
+        // 2) Transpilar y ejecutar el archivo TypeScript exportado contra el `ui` real
+        const stripped = eq.code
+            .replace(/^import\s+\{[^}]+\}\s+from\s+"@elurjs\/universal";\s*$/m, "")
+            .replace(/\bexport\s+(?=(?:function|const|interface|type)\b)/g, "");
+        const js = transformSync(stripped, { loader: "ts", target: "es2022" }).code;
+        const factory = new Function(
+            "signal", "ui", "elurMachine", "elurExpr",
+            `${js}\nreturn counter;`,
+        ) as (
+            s: typeof signal,
+            u: typeof ui,
+            m: typeof elurMachine,
+            e: typeof elurExpr,
+        ) => (props?: Record<string, unknown>) => {
+            view: ReturnType<typeof ui>;
+            signals: Record<string, { value: unknown }>;
+        };
+        const CounterComponent = factory(signal, ui, elurMachine, elurExpr);
+
+        // 3) Montar en DOM real (jsdom) usando el backend Web real (`renderIR`)
+        const dom = new JSDOM("<!doctype html><html><body><div id='app'></div></body></html>");
+        const prevDoc = globalThis.document;
+        const prevWin = globalThis.window;
+        const prevHTMLElement = globalThis.HTMLElement;
+        const prevHTMLAnchorElement = (globalThis as Record<string, unknown>).HTMLAnchorElement;
+        const prevHTMLInputElement = (globalThis as Record<string, unknown>).HTMLInputElement;
+        const prevElement = (globalThis as Record<string, unknown>).Element;
+        const prevNode = (globalThis as Record<string, unknown>).Node;
+        const prevRAF = globalThis.requestAnimationFrame;
+        const prevCAF = globalThis.cancelAnimationFrame;
+        (globalThis as Record<string, unknown>).document = dom.window.document;
+        (globalThis as Record<string, unknown>).window = dom.window;
+        (globalThis as Record<string, unknown>).HTMLElement = dom.window.HTMLElement;
+        (globalThis as Record<string, unknown>).HTMLAnchorElement = dom.window.HTMLAnchorElement;
+        (globalThis as Record<string, unknown>).HTMLInputElement = dom.window.HTMLInputElement;
+        (globalThis as Record<string, unknown>).Element = dom.window.Element;
+        (globalThis as Record<string, unknown>).Node = dom.window.Node;
+        (globalThis as Record<string, unknown>).requestAnimationFrame = (cb: FrameRequestCallback) => {
+            cb(0);
+            return 1;
+        };
+        (globalThis as Record<string, unknown>).cancelAnimationFrame = () => {};
+
+        try {
+            const emitted: Array<{ name: string; args: Record<string, unknown> }> = [];
+            const navs: unknown[] = [];
+            const sends: Array<{ machine: string; event: string }> = [];
+
+            const instance = CounterComponent({
+                onEmit: (name: string, args: Record<string, unknown>) => emitted.push({ name, args }),
+                onNav: (path: unknown) => navs.push(path),
+                onSend: (machine: string, event: string) => sends.push({ machine, event }),
+            });
+
+            const container = dom.window.document.getElementById("app")!;
+            const webHandle = renderIR({
+                container,
+                ir: instance.view.document,
+                signals: instance.view.signals,
+                handlers: instance.view.handlers,
+            });
+            webHandle.batcher.flushSync();
+
+            // INVARIANTE DE MONTAJE: ANTES DE PULSAR EL BOTÓN, 0 EFECTOS
+            expect(instance.signals.count.value).toBe(0);
+            expect(instance.signals.active.value).toBe(false);
+            expect(instance.signals.flow.value).toBe("idle");
+            expect(emitted).toHaveLength(0);
+            expect(navs).toHaveLength(0);
+            expect(sends).toHaveLength(0);
+            expect(container.textContent).toContain("Total: 0");
+            expect(container.textContent).toContain("idle");
+
+            // INVARIANTE DE GESTO REAL: 1 CLIC REAL EN <button> DISPARA EXACTAMENTE 1 VEZ
+            const btn = container.querySelector("button");
+            expect(btn).not.toBeNull();
+            btn!.click();
+            webHandle.batcher.flushSync();
+
+            expect(instance.signals.count.value).toBe(1);
+            expect(instance.signals.active.value).toBe(true);
+            expect(instance.signals.flow.value).toBe("done");
+            expect(emitted).toEqual([{ name: "contador.cambio", args: { origen: "btn" } }]);
+            expect(navs).toEqual(["/resumen"]);
+            expect(sends).toEqual([{ machine: "flow", event: "submit" }]);
+            expect(container.textContent).toContain("Total: 1");
+            expect(container.textContent).toContain("done");
+
+            // SEGUNDO CLIC: sigue respondiendo de forma reactiva (count → 2)
+            btn!.click();
+            webHandle.batcher.flushSync();
+            expect(instance.signals.count.value).toBe(2);
+            expect(instance.signals.active.value).toBe(false);
+            expect(emitted).toHaveLength(2);
+            expect(container.textContent).toContain("Total: 2");
+
+            // 4) Comparación contra el carril remoto (SDUI original montado en el mismo backend Web)
+            const remoteEmits: Array<{ name: string; args: Record<string, unknown> }> = [];
+            const remoteNavs: string[] = [];
+            const remoteContainer = dom.window.document.createElement("div");
+            dom.window.document.body.appendChild(remoteContainer);
+            const remoteMounted = mountEnvelope(richCounterEnv, {
+                onEmit: (name, args) => remoteEmits.push({ name, args }),
+                nav: (to) => remoteNavs.push(to),
+            });
+            const remoteHandle = renderIR({
+                container: remoteContainer,
+                ir: remoteMounted.document,
+                signals: remoteMounted.signals,
+                handlers: remoteMounted.handlers,
+            });
+            remoteHandle.batcher.flushSync();
+            expect(remoteMounted.signals.count.value).toBe(0);
+            expect(remoteEmits).toHaveLength(0);
+            const remoteBtn = remoteContainer.querySelector("button");
+            expect(remoteBtn).not.toBeNull();
+            remoteBtn!.click();
+            remoteHandle.batcher.flushSync();
+            expect(remoteMounted.signals.count.value).toBe(1);
+            expect(remoteMounted.signals.flow.value).toBe("done");
+            expect(remoteEmits).toEqual([{ name: "contador.cambio", args: { origen: "btn" } }]);
+            expect(remoteNavs).toEqual(["/resumen"]);
+            expect(remoteContainer.textContent).toContain("Total: 1");
+
+            webHandle.unmount();
+            remoteHandle.unmount();
+        } finally {
+            (globalThis as Record<string, unknown>).document = prevDoc;
+            (globalThis as Record<string, unknown>).window = prevWin;
+            (globalThis as Record<string, unknown>).HTMLElement = prevHTMLElement;
+            (globalThis as Record<string, unknown>).HTMLAnchorElement = prevHTMLAnchorElement;
+            (globalThis as Record<string, unknown>).HTMLInputElement = prevHTMLInputElement;
+            (globalThis as Record<string, unknown>).Element = prevElement;
+            (globalThis as Record<string, unknown>).Node = prevNode;
+            (globalThis as Record<string, unknown>).requestAnimationFrame = prevRAF;
+            (globalThis as Record<string, unknown>).cancelAnimationFrame = prevCAF;
+        }
     });
 });
 

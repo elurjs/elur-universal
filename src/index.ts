@@ -58,6 +58,10 @@ export * from "./ir/schema";
 export * from "./ir/events";
 export { ui, repeat } from "./ir/ui";
 export type { UIResult } from "./ir/ui";
+export { elurExpr, elurMachine } from "./sdui/codegenRuntime";
+export type {
+    ElurMachineSignal, ElurMachineSpec, ElurMachineTransition,
+} from "./sdui/codegenRuntime";
 
 // Capa 3 — transporte + reconciler
 export * from "./transport/format";

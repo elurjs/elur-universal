@@ -1,9 +1,11 @@
 // src/sdui/codegen.ts — puente bidireccional IA ↔ Código (ADR-0237 §A8):
 // `ejectEnvelopeToTs` / `ejectA2uiToTs` (SDUI/A2UI → TypeScript idiomático
-// `ui\`...\``) y `promoteUiSourceToEnvelope` (subconjunto declarativo de
-// `ui\`...\`` → `SduiEnvelope` v2, fail-closed ante lógica imperativa).
-// Equivalencia verificada tanto estructuralmente (IR + signals + eventos)
-// como conductualmente vía `compareBehavior` / `simulateEnvelope`.
+// y directamente ejecutable con `` ui`...` `` usando `@press`/`@input`,
+// `signal`, `elurMachine` y `elurExpr`) y `promoteUiSourceToEnvelope`
+// (subconjunto declarativo de `` ui`...` `` → `SduiEnvelope` v2, fail-closed
+// ante lógica imperativa).
+// Equivalencia verificada estructural y conductualmente vía
+// `compareBehavior` / `simulateEnvelope`.
 // 100 % DOM-free.
 
 import type { IRNodeType } from "../ir/schema";
@@ -137,11 +139,35 @@ const BINARY_OP_TO_JS: Record<string, string> = {
     or: "||",
 };
 
-function formatExprToJs(
-    expr: unknown,
-    signalNames: Set<string>,
-    inTemplate = false,
-): string {
+type EjectCtx = {
+    signalNames: Set<string>;
+    machineNames: Set<string>;
+    allScopeNames: string[];
+    docHandlers?: Record<string, unknown>;
+    usesElurExpr: boolean;
+    usesElurMachine: boolean;
+};
+
+function scopeObjJs(ctx: EjectCtx): string {
+    if (ctx.allScopeNames.length === 0) return "{}";
+    return `{ ${ctx.allScopeNames.map((n) => identSafe(n)).join(", ")} }`;
+}
+
+function isBareSignalRef(expr: unknown, signalNames: Set<string>): string | null {
+    if (
+        expr &&
+        typeof expr === "object" &&
+        !Array.isArray(expr) &&
+        typeof (expr as { ref?: unknown }).ref === "string" &&
+        Object.keys(expr as object).length === 1 &&
+        signalNames.has((expr as { ref: string }).ref)
+    ) {
+        return (expr as { ref: string }).ref;
+    }
+    return null;
+}
+
+function formatExprToJs(expr: unknown, ctx: EjectCtx): string {
     if (
         expr === null ||
         typeof expr === "string" ||
@@ -158,25 +184,30 @@ function formatExprToJs(
         }
         if (keys.length === 1 && typeof o.ref === "string") {
             const refName = o.ref;
-            if (signalNames.has(refName)) {
-                return inTemplate ? identSafe(refName) : `${identSafe(refName)}.value`;
+            if (ctx.signalNames.has(refName)) {
+                return `${identSafe(refName)}.value`;
             }
-            return `elurExpr(${JSON.stringify(expr)})`;
+            if (refName === "event") {
+                return "e";
+            }
+            ctx.usesElurExpr = true;
+            return `elurExpr(${JSON.stringify(expr)}, ${scopeObjJs(ctx)})`;
         }
         if (keys.length === 1 && "not" in o) {
-            return `!(${formatExprToJs(o.not, signalNames, false)})`;
+            return `!(${formatExprToJs(o.not, ctx)})`;
         }
         if (keys.length === 1 && keys[0] in BINARY_OP_TO_JS && Array.isArray(o[keys[0]])) {
             const args = o[keys[0]] as unknown[];
             const op = BINARY_OP_TO_JS[keys[0]];
             if (args.length === 2) {
-                const a = formatExprToJs(args[0], signalNames, false);
-                const b = formatExprToJs(args[1], signalNames, false);
+                const a = formatExprToJs(args[0], ctx);
+                const b = formatExprToJs(args[1], ctx);
                 return `(${a} ${op} ${b})`;
             }
         }
     }
-    return `elurExpr(${JSON.stringify(expr)})`;
+    ctx.usesElurExpr = true;
+    return `elurExpr(${JSON.stringify(expr)}, ${scopeObjJs(ctx)})`;
 }
 
 function unwrapRichExpr(v: RichValue): { isExpr: boolean; expr: unknown } {
@@ -192,47 +223,77 @@ function unwrapRichExpr(v: RichValue): { isExpr: boolean; expr: unknown } {
     return { isExpr: false, expr: v };
 }
 
-function formatRichValue(v: RichValue, signalNames: Set<string>): string {
+/** Formatea un valor reactivo para interpolar dentro de `` ui`...` ``:
+ *  - `{ expr: { ref: "sig" } }` → `${sig}` (Signal directo, reactivo)
+ *  - `{ expr: <derivada> }` → `${() => <js>}` (thunk reactivo en `ui.ts`) */
+function formatReactiveSlotJs(expr: unknown, ctx: EjectCtx): string {
+    const bare = isBareSignalRef(expr, ctx.signalNames);
+    if (bare !== null) return identSafe(bare);
+    return `() => ${formatExprToJs(expr, ctx)}`;
+}
+
+function formatRichValue(v: RichValue, ctx: EjectCtx): string {
     const unwrapped = unwrapRichExpr(v);
     if (unwrapped.isExpr) {
-        const expr = unwrapped.expr;
-        if (
-            expr &&
-            typeof expr === "object" &&
-            !Array.isArray(expr) &&
-            typeof (expr as { ref?: unknown }).ref === "string" &&
-            Object.keys(expr as object).length === 1 &&
-            signalNames.has((expr as { ref: string }).ref)
-        ) {
-            return `\${${identSafe((expr as { ref: string }).ref)}}`;
-        }
-        return `\${${formatExprToJs(expr, signalNames, true)}}`;
+        return `\${${formatReactiveSlotJs(unwrapped.expr, ctx)}}`;
     }
     if (typeof v === "string") return v;
     if (typeof v === "number" || typeof v === "boolean") return String(v);
     return `\${${JSON.stringify(v)}}`;
 }
 
-function formatAttrValue(v: unknown, signalNames: Set<string>): string {
+function formatAttrValue(v: unknown, ctx: EjectCtx): string {
     const unwrapped = unwrapRichExpr(v);
     if (unwrapped.isExpr) {
-        return `\${${formatExprToJs(unwrapped.expr, signalNames, true)}}`;
+        return `\${${formatReactiveSlotJs(unwrapped.expr, ctx)}}`;
     }
     if (typeof v === "string") return JSON.stringify(v);
     return `\${${JSON.stringify(v)}}`;
 }
 
-function formatIntentToJs(it: Record<string, unknown>, signalNames: Set<string>): string | null {
+function formatStyleAttr(style: Record<string, unknown>, ctx: EjectCtx): string {
+    const entries = Object.entries(style);
+    const hasReactive = entries.some(([, val]) => unwrapRichExpr(val).isExpr);
+    if (!hasReactive) {
+        return `style=\${${JSON.stringify(style)}}`;
+    }
+    const parts = entries.map(([k, val]) => {
+        const u = unwrapRichExpr(val);
+        const jsVal = u.isExpr ? formatReactiveSlotJs(u.expr, ctx) : JSON.stringify(val);
+        return `${JSON.stringify(k)}: ${jsVal}`;
+    });
+    return `style=\${{ ${parts.join(", ")} }}`;
+}
+
+function intentUsesEvent(it: Record<string, unknown>): boolean {
+    if (typeof it.from === "string" && it.from.startsWith("event")) return true;
+    const raw = JSON.stringify(it);
+    return raw.includes('"ref":"event"');
+}
+
+function formatFromPath(path: string): string | null {
+    if (!path.startsWith("event.")) return null;
+    const segs = path.split(".").slice(1);
+    if (segs.every((s) => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(s))) {
+        return `(e as any)?.${segs.join("?.")}`;
+    }
+    return null;
+}
+
+function formatIntentToJs(it: Record<string, unknown>, ctx: EjectCtx): string | null {
     if (typeof it.set === "string") {
         const sigVar = identSafe(it.set);
-        if (it.from !== undefined) {
-            return `elurIntent(${JSON.stringify(it)})`;
+        if (typeof it.from === "string") {
+            const fromJs = formatFromPath(it.from);
+            if (fromJs && ctx.signalNames.has(it.set)) {
+                return `${sigVar}.value = ${fromJs}`;
+            }
         }
-        if (signalNames.has(it.set)) {
-            const valJs = formatExprToJs(it.value ?? null, signalNames, false);
+        if (ctx.signalNames.has(it.set)) {
+            const valJs = formatExprToJs(it.value ?? null, ctx);
             return `${sigVar}.value = ${valJs}`;
         }
-        return `elurIntent(${JSON.stringify(it)})`;
+        return null;
     }
     if (typeof it.emit === "string") {
         return `props.onEmit?.(${JSON.stringify(it.emit)}, ${JSON.stringify(it.args ?? {})})`;
@@ -246,46 +307,68 @@ function formatIntentToJs(it: Record<string, unknown>, signalNames: Set<string>)
     if (it.send && typeof it.send === "object") {
         const s = it.send as { machine?: string; event?: string };
         if (typeof s.machine === "string" && typeof s.event === "string") {
+            const mIdent = identSafe(s.machine);
+            if (ctx.machineNames.has(s.machine)) {
+                return `${mIdent}.send(${JSON.stringify(s.event)}); props.onSend?.(${JSON.stringify(s.machine)}, ${JSON.stringify(s.event)})`;
+            }
             return `props.onSend?.(${JSON.stringify(s.machine)}, ${JSON.stringify(s.event)})`;
         }
     }
     if (typeof it.module === "string") {
         return `props.onModule?.(${JSON.stringify(it.module)}, ${JSON.stringify(it.args ?? {})})`;
     }
-    return `elurIntent(${JSON.stringify(it)})`;
+    return null;
 }
 
 function renderNodeToUi(
     node: RichNode,
     indent: string,
-    signalNames: Set<string>,
-    docHandlers?: Record<string, unknown>,
+    ctx: EjectCtx,
 ): string {
+    // Wrapper condicional `when`: baja a `display` reactivo (mismo contrato
+    // que `lower.ts` mode:"live", sin backticks anidados).
+    if (node.when !== undefined && node.then) {
+        const condJs = formatExprToJs(node.when, ctx);
+        const thenBlock = `${indent}<view style=\${{ "display": () => (${condJs}) ? "flex" : "none" }}>\n` +
+            `${renderNodeToUi(node.then, indent + "  ", ctx)}\n${indent}</view>`;
+        if (node.else) {
+            const elseBlock = `${indent}<view style=\${{ "display": () => (${condJs}) ? "none" : "flex" }}>\n` +
+                `${renderNodeToUi(node.else, indent + "  ", ctx)}\n${indent}</view>`;
+            return `${indent}<column>\n${thenBlock}\n${elseBlock}\n${indent}</column>`;
+        }
+        return thenBlock;
+    }
+
     const tag = node.type || "view";
     const attrs: string[] = [];
     if (node.id) attrs.push(`id=${JSON.stringify(node.id)}`);
     if (node.style && Object.keys(node.style).length > 0) {
-        attrs.push(`style=\${${JSON.stringify(node.style)}}`);
+        attrs.push(formatStyleAttr(node.style as Record<string, unknown>, ctx));
     }
     if (node.props) {
         const pks = Object.keys(node.props);
         for (let i = 0; i < pks.length; i++) {
             const k = pks[i];
-            attrs.push(`${k}=${formatAttrValue(node.props[k], signalNames)}`);
+            attrs.push(`${k}=${formatAttrValue(node.props[k], ctx)}`);
         }
     }
-    const evMap = extractNodeEvents(node, docHandlers);
+    const evMap = extractNodeEvents(node, ctx.docHandlers);
     const evNames = Object.keys(evMap);
     for (let i = 0; i < evNames.length; i++) {
         const evName = evNames[i];
         const intents = evMap[evName];
         const stmts: string[] = [];
+        let needsEventArg = false;
         for (let j = 0; j < intents.length; j++) {
-            const stmt = formatIntentToJs(intents[j] as Record<string, unknown>, signalNames);
+            const it = intents[j] as Record<string, unknown>;
+            if (intentUsesEvent(it)) needsEventArg = true;
+            const stmt = formatIntentToJs(it, ctx);
             if (stmt) stmts.push(stmt);
         }
         const body = stmts.length > 0 ? stmts.join("; ") : "/* noop */";
-        attrs.push(`on:${evName}=\${() => { ${body}; }}`);
+        const param = needsEventArg ? "(e: unknown)" : "()";
+        // Sintaxis nativa real del parser `ui`: `@evento=${fn}` (ADR-0025 / ui.ts).
+        attrs.push(`@${evName}=\${${param} => { ${body}; }}`);
     }
 
     const openAttr = attrs.length > 0 ? " " + attrs.join(" ") : "";
@@ -298,24 +381,25 @@ function renderNodeToUi(
     if (!hasChildren && hasText) {
         const txt = typeof node.text === "string"
             ? node.text
-            : formatRichValue(node.text!, signalNames);
+            : formatRichValue(node.text!, ctx);
         return `${indent}<${tag}${openAttr}>${txt}</${tag}>`;
     }
     const inner: string[] = [];
     if (hasText) {
         const txt = typeof node.text === "string"
             ? node.text
-            : formatRichValue(node.text!, signalNames);
+            : formatRichValue(node.text!, ctx);
         inner.push(`${indent}  ${txt}`);
     }
     for (let i = 0; i < (node.children?.length ?? 0); i++) {
-        inner.push(renderNodeToUi(node.children![i], indent + "  ", signalNames, docHandlers));
+        inner.push(renderNodeToUi(node.children![i], indent + "  ", ctx));
     }
     return `${indent}<${tag}${openAttr}>\n${inner.join("\n")}\n${indent}</${tag}>`;
 }
 
-/** Convierte un `SduiEnvelope` a código TypeScript idiomático de Elur
- *  (`signal`, `ui\`...\``, interfaz de emits) listo para versionar en Git. */
+/** Convierte un `SduiEnvelope` a código TypeScript idiomático y directamente
+ *  ejecutable en Elur (`signal`, `ui\`...\``, `@press`/`@input`, `elurMachine`,
+ *  `elurExpr`, interfaz de emits) listo para versionar en Git. */
 export function ejectEnvelopeToTs(env: SduiEnvelope, opts?: EjectOpts): string {
     const name = identSafe(opts?.componentName ?? env.docId ?? "EjectedScreen");
     const includeImports = opts?.includeImports !== false;
@@ -325,12 +409,28 @@ export function ejectEnvelopeToTs(env: SduiEnvelope, opts?: EjectOpts): string {
 
     const signalKeys = Object.keys(env.signals ?? {});
     const machineKeys = Object.keys(env.doc.machines ?? {});
-    const allSigNames = new Set<string>([...signalKeys, ...machineKeys]);
+    const allScopeNames = [...signalKeys, ...machineKeys];
+    const ctx: EjectCtx = {
+        signalNames: new Set<string>(allScopeNames),
+        machineNames: new Set<string>(machineKeys),
+        allScopeNames,
+        docHandlers,
+        usesElurExpr: false,
+        usesElurMachine: machineKeys.length > 0,
+    };
+
+    const renderedTree = env.doc.root
+        ? renderNodeToUi(env.doc.root, "      ", ctx)
+        : "";
+
+    const imports = ["signal", "ui"];
+    if (ctx.usesElurMachine) imports.push("elurMachine");
+    if (ctx.usesElurExpr) imports.push("elurExpr");
 
     const lines: string[] = [];
     lines.push(`// Generado por \`elur sdui eject\` (ADR-0237) — docId: ${env.docId ?? "screen"}`);
     if (includeImports) {
-        lines.push(`import { signal, ui } from "@elurjs/universal";`);
+        lines.push(`import { ${imports.join(", ")} } from "@elurjs/universal";`);
         lines.push("");
     }
     if (emits.size > 0) {
@@ -355,12 +455,10 @@ export function ejectEnvelopeToTs(env: SduiEnvelope, opts?: EjectOpts): string {
     }
     if (signalKeys.length > 0 || machineKeys.length > 0) lines.push("");
     lines.push("    const view = ui`");
-    if (env.doc.root) {
-        lines.push(renderNodeToUi(env.doc.root, "      ", allSigNames, docHandlers));
-    }
+    if (renderedTree) lines.push(renderedTree);
     lines.push("    `;");
     lines.push("");
-    const retKeys = [...signalKeys, ...machineKeys].map((k) => identSafe(k));
+    const retKeys = allScopeNames.map((k) => identSafe(k));
     lines.push(
         retKeys.length > 0
             ? `    return { view, signals: { ${retKeys.join(", ")} } };`
@@ -551,22 +649,27 @@ function stripOuterParens(s: string): string {
 }
 
 /** Parsea una expresión JS declarativa (`count.value + 1`, `!flag.value`,
- *  literales JSON o `elurExpr(...)`) al AST `Expr` de SDUI. */
+ *  `() => ...`, literales JSON o `elurExpr(expr, scope)`) al AST `Expr`. */
 function parseJsExprToSdui(
     raw: string,
     signalNames: Set<string>,
 ): { ok: true; expr: Expr } | { ok: false } {
-    const s = stripOuterParens(raw);
+    let s = stripOuterParens(raw);
     if (!s) return { ok: false };
+
+    // Desenvuelve thunk reactivo `() => <expr>` usado por `ui`
+    const thunkMatch = /^\(\s*\)\s*=>\s*([\s\S]+)$/.exec(s);
+    if (thunkMatch) {
+        s = stripOuterParens(thunkMatch[1]);
+    }
 
     if (s.startsWith("elurExpr(") && s.endsWith(")")) {
         const inner = s.slice("elurExpr(".length, -1);
-        const parsed = parseJsonLiteral(inner);
+        const parts = splitTopLevel(inner, ",");
+        const parsed = parseJsonLiteral(parts[0] ?? "");
         return parsed.ok ? { ok: true, expr: parsed.value as Expr } : { ok: false };
     }
 
-    // Buscar operadores binarios de menor a mayor precedencia (derecha a izquierda
-    // para asociatividad izquierda).
     for (let lvl = 0; lvl < PRECEDENCE_LEVELS.length; lvl++) {
         const ops = PRECEDENCE_LEVELS[lvl];
         let depthParen = 0;
@@ -596,7 +699,6 @@ function parseJsExprToSdui(
                 const startIdx = i - token.length + 1;
                 if (startIdx <= 0) continue;
                 if (s.slice(startIdx, i + 1) !== token) continue;
-                // Evitar coincidencia parcial (p.ej. `=` dentro de `===`, `<` dentro de `<=`).
                 const prevCh = s[startIdx - 1];
                 const nextCh = s[i + 1];
                 if ((token === "<" || token === ">") && nextCh === "=") continue;
@@ -615,13 +717,11 @@ function parseJsExprToSdui(
         }
     }
 
-    // Operador unario `!`
     if (s.startsWith("!") && !s.startsWith("!=")) {
         const inner = parseJsExprToSdui(s.slice(1), signalNames);
         if (inner.ok) return { ok: true, expr: { not: inner.expr } as Expr };
     }
 
-    // Referencia a signal: `count.value` o `count`
     const sigValMatch = /^([A-Za-z_$][A-Za-z0-9_$]*)\.value$/.exec(s);
     if (sigValMatch) {
         return { ok: true, expr: { ref: sigValMatch[1] } as Expr };
@@ -630,7 +730,6 @@ function parseJsExprToSdui(
         return { ok: true, expr: { ref: s } as Expr };
     }
 
-    // Literal JSON
     const lit = parseJsonLiteral(s);
     if (lit.ok) {
         return { ok: true, expr: lit.value as Expr };
@@ -639,8 +738,46 @@ function parseJsExprToSdui(
     return { ok: false };
 }
 
-/** Parsea el cuerpo de `() => { ... }` preservando el orden exacto de los
- *  intents y fallando cerrado si alguna sentencia no es traducible. */
+/** Parsea un objeto `style` que puede mezclar literales y valores reactivos
+ *  (`{ padding: 16, opacity: op, color: () => ... }`). */
+function parseStyleObject(
+    raw: string,
+    signalNames: Set<string>,
+): { ok: true; value: Record<string, unknown> } | { ok: false } {
+    const lit = parseJsonLiteral(raw);
+    if (lit.ok && lit.value && typeof lit.value === "object" && !Array.isArray(lit.value)) {
+        return { ok: true, value: lit.value as Record<string, unknown> };
+    }
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return { ok: false };
+    const inner = trimmed.slice(1, -1).trim();
+    if (!inner) return { ok: true, value: {} };
+    const out: Record<string, unknown> = {};
+    const pairs = splitTopLevel(inner, ",").map((p) => p.trim()).filter(Boolean);
+    for (let i = 0; i < pairs.length; i++) {
+        const colonIdx = pairs[i].indexOf(":");
+        if (colonIdx < 0) return { ok: false };
+        const rawKey = pairs[i].slice(0, colonIdx).trim();
+        const rawVal = pairs[i].slice(colonIdx + 1).trim();
+        const keyLit = parseJsonLiteral(rawKey);
+        const key = keyLit.ok && typeof keyLit.value === "string"
+            ? keyLit.value
+            : (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(rawKey) ? rawKey : null);
+        if (!key) return { ok: false };
+        const valLit = parseJsonLiteral(rawVal);
+        if (valLit.ok) {
+            out[key] = valLit.value;
+        } else {
+            const parsed = parseJsExprToSdui(rawVal, signalNames);
+            if (!parsed.ok) return { ok: false };
+            out[key] = { expr: parsed.expr };
+        }
+    }
+    return { ok: true, value: out };
+}
+
+/** Parsea el cuerpo de `() => { ... }` / `(e) => { ... }` preservando el orden
+ *  exacto de los intents y fallando cerrado ante cualquier sentencia imperativa. */
 function parseOnHandlerExpr(
     expr: string,
     signalNames: Set<string>,
@@ -666,17 +803,7 @@ function parseOnHandlerExpr(
     for (let i = 0; i < stmts.length; i++) {
         const st = stmts[i];
 
-        // 1. elurIntent(<json>)
-        if (st.startsWith("elurIntent(") && st.endsWith(")")) {
-            const p = parseJsonLiteral(st.slice("elurIntent(".length, -1));
-            if (p.ok && p.value && typeof p.value === "object") {
-                intents.push(p.value as Intent);
-                continue;
-            }
-            return { ok: false, unsupportedStmt: st };
-        }
-
-        // 2. props.onEmit?.("name", args) / onEmit("name", args)
+        // 1. props.onEmit?.("name", args) / onEmit("name", args)
         const emitCall = /^(?:props\.)?onEmit(?:\?\.)?\(([\s\S]*)\)$/.exec(st);
         if (emitCall) {
             const parts = splitTopLevel(emitCall[1], ",").map((p) => p.trim()).filter(Boolean);
@@ -696,7 +823,7 @@ function parseOnHandlerExpr(
             continue;
         }
 
-        // 3. props.onNav?.("/ruta") / props.onNav?.({...})
+        // 2. props.onNav?.("/ruta") / props.onNav?.({...})
         const navCall = /^(?:props\.)?onNav(?:\?\.)?\(([\s\S]*)\)$/.exec(st);
         if (navCall) {
             const target = parseJsonLiteral(navCall[1]);
@@ -707,7 +834,34 @@ function parseOnHandlerExpr(
             return { ok: false, unsupportedStmt: st };
         }
 
-        // 4. props.onSend?.("machine", "event")
+        // 3a. machine.send("event") (transición local en componente TS)
+        const localSend = /^([A-Za-z_$][A-Za-z0-9_$]*)\.send\(([\s\S]*)\)$/.exec(st);
+        if (localSend) {
+            const ev = parseJsonLiteral(localSend[2]);
+            if (ev.ok && typeof ev.value === "string") {
+                const mName = localSend[1];
+                const evName = ev.value;
+                // Si la siguiente sentencia es el callback espejo `props.onSend?.(mName, evName)`,
+                // colapsamos ambas en un único intent `{ send }`.
+                const nextSt = stmts[i + 1];
+                if (nextSt) {
+                    const mirror = /^(?:props\.)?onSend(?:\?\.)?\(([\s\S]*)\)$/.exec(nextSt);
+                    if (mirror) {
+                        const mp = splitTopLevel(mirror[1], ",").map((p) => p.trim());
+                        const mm = mp[0] ? parseJsonLiteral(mp[0]) : { ok: false as const };
+                        const me = mp[1] ? parseJsonLiteral(mp[1]) : { ok: false as const };
+                        if (mm.ok && mm.value === mName && me.ok && me.value === evName) {
+                            i++;
+                        }
+                    }
+                }
+                intents.push({ send: { machine: mName, event: evName } } as Intent);
+                continue;
+            }
+            return { ok: false, unsupportedStmt: st };
+        }
+
+        // 3b. props.onSend?.("machine", "event")
         const sendCall = /^(?:props\.)?onSend(?:\?\.)?\(([\s\S]*)\)$/.exec(st);
         if (sendCall) {
             const parts = splitTopLevel(sendCall[1], ",").map((p) => p.trim());
@@ -720,7 +874,7 @@ function parseOnHandlerExpr(
             return { ok: false, unsupportedStmt: st };
         }
 
-        // 5. props.onModule?.("mod.cmd", args)
+        // 4. props.onModule?.("mod.cmd", args)
         const modCall = /^(?:props\.)?onModule(?:\?\.)?\(([\s\S]*)\)$/.exec(st);
         if (modCall) {
             const parts = splitTopLevel(modCall[1], ",").map((p) => p.trim()).filter(Boolean);
@@ -740,10 +894,17 @@ function parseOnHandlerExpr(
             continue;
         }
 
-        // 6. sig.value = <expr>
+        // 5. sig.value = (e as any)?.data?.text | <expr>
         const setAssign = /^([A-Za-z_$][A-Za-z0-9_$]*)\.value\s*=\s*([\s\S]+)$/.exec(st);
         if (setAssign) {
-            const rhs = parseJsExprToSdui(setAssign[2], signalNames);
+            const rhsTrim = setAssign[2].trim();
+            const evPathMatch = /^\(?\s*e(?:\s+as\s+any)?\s*\)?\??\.([A-Za-z0-9_$.?]+)$/.exec(rhsTrim);
+            if (evPathMatch) {
+                const cleanPath = "event." + evPathMatch[1].replace(/\?\./g, ".");
+                intents.push({ set: setAssign[1], from: cleanPath } as unknown as Intent);
+                continue;
+            }
+            const rhs = parseJsExprToSdui(rhsTrim, signalNames);
             if (rhs.ok) {
                 intents.push({ set: setAssign[1], value: rhs.expr } as Intent);
                 continue;
@@ -751,7 +912,7 @@ function parseOnHandlerExpr(
             return { ok: false, unsupportedStmt: st };
         }
 
-        // Cualquier otra sentencia imperativa falla cerrado (nunca se descarta silenciosamente)
+        // Cualquier otra sentencia imperativa falla cerrado
         return { ok: false, unsupportedStmt: st };
     }
 
@@ -760,7 +921,8 @@ function parseOnHandlerExpr(
 
 /** Analiza un archivo/fragmento TypeScript con `signal(...)` y `ui\`...\``
  *  y lo promueve a un `SduiEnvelope` v2 semilla. Fail-closed ante lógica
- *  imperativa no serializable. */
+ *  imperativa no serializable. Soporta `@evento` (canónico de `ui`) y
+ *  `on:evento` (compatibilidad). */
 export function promoteUiSourceToEnvelope(
     source: string,
     opts?: { docId?: string; aud?: string; seq?: number },
@@ -859,7 +1021,7 @@ export function promoteUiSourceToEnvelope(
                 break;
             }
             const attrStart = pos;
-            while (pos < len && /[A-Za-z0-9_:-]/.test(tpl[pos])) pos++;
+            while (pos < len && /[A-Za-z0-9_:@.-]/.test(tpl[pos])) pos++;
             const attrName = tpl.slice(attrStart, pos);
             if (!attrName) {
                 pos++;
@@ -887,30 +1049,44 @@ export function promoteUiSourceToEnvelope(
                         return null;
                     }
                     pos = br.end + 1;
-                    if (attrName.startsWith("on:")) {
+                    const isAtEvent = attrName.startsWith("@");
+                    const isLegacyOn = attrName.startsWith("on:");
+                    if (isAtEvent || isLegacyOn) {
+                        const evName = isAtEvent ? attrName.slice(1).split(".")[0] : attrName.slice(3);
                         const parsedOn = parseOnHandlerExpr(br.content, signalNames);
                         if (parsedOn.ok) {
                             if (parsedOn.intents.length > 0) {
-                                events[attrName.slice(3)] = { do: parsedOn.intents };
+                                events[evName] = { do: parsedOn.intents };
                             }
                         } else {
                             diags.push(diagnostic("sdui.promote.unsupported_handler", "schema", "error",
                                 `handler imperativo en "${attrName}" no traducible a intents SDUI: ${parsedOn.unsupportedStmt}`,
-                                { hint: "usa props.onEmit('nombre', {}), props.onNav('/ruta'), props.onSend('m', 'ev') o sig.value = expr" }));
+                                { hint: "usa @press=${() => { props.onEmit?.('nombre', {}); props.onNav?.('/ruta'); sig.value = expr; }}" }));
                         }
                         continue;
                     }
-                    const lit = parseJsonLiteral(br.content);
-                    if (lit.ok) {
-                        rawVal = lit.value;
-                    } else {
-                        const parsedExpr = parseJsExprToSdui(br.content, signalNames);
-                        if (parsedExpr.ok) {
-                            rawVal = { expr: parsedExpr.expr };
+                    if (attrName === "style") {
+                        const parsedStyle = parseStyleObject(br.content, signalNames);
+                        if (parsedStyle.ok) {
+                            rawVal = parsedStyle.value;
                         } else {
                             diags.push(diagnostic("sdui.promote.unsupported_expr", "schema", "error",
-                                `expresión dinámica no serializable en "${attrName}"`));
+                                `estilo dinámico no serializable en "style"`));
                             continue;
+                        }
+                    } else {
+                        const lit = parseJsonLiteral(br.content);
+                        if (lit.ok) {
+                            rawVal = lit.value;
+                        } else {
+                            const parsedExpr = parseJsExprToSdui(br.content, signalNames);
+                            if (parsedExpr.ok) {
+                                rawVal = { expr: parsedExpr.expr };
+                            } else {
+                                diags.push(diagnostic("sdui.promote.unsupported_expr", "schema", "error",
+                                    `expresión dinámica no serializable en "${attrName}"`));
+                                continue;
+                            }
                         }
                     }
                 }
@@ -1063,20 +1239,35 @@ function summarizeIrTree(
     };
 }
 
-/** Verifica equivalencia **estructural y conductual** del round-trip
- *  `envelope → eject → promote → IR + simulateEnvelope` (ADR-0237 §A8).
- *  Rechaza cualquier pérdida silenciosa de eventos, señales, emits o
- *  navegación aunque el árbol visual sea idéntico. */
+/** Verifica equivalencia **estructural, sintáctica de `ui` y conductual** del
+ *  round-trip `envelope → eject → promote → IR + simulateEnvelope` (ADR-0237 §A8).
+ *  Rechaza sintaxis de eventos incompatible con `` ui`...` `` (`on:evento`)
+ *  así como cualquier pérdida silenciosa de señales, emits o navegación. */
 export function checkEjectPromoteEquivalence(
     env: SduiEnvelope,
     events?: readonly SimulatedEvent[],
 ): EquivalenceResult {
     const code = ejectEnvelopeToTs(env);
+    const diagnostics: Diagnostic[] = [];
+
+    // Guardrail: el parser real `ui` solo registra eventos con `@evento=${...}`.
+    // Un atributo `on:evento=${...}` se ejecutaría como computed al montar.
+    if (/\bon:[A-Za-z0-9_-]+\s*=\s*\$\{/.test(code)) {
+        diagnostics.push(diagnostic(
+            "sdui.equivalence.invalid_ui_event_syntax",
+            "schema",
+            "error",
+            "el código TS exportado contiene `on:<evento>` en vez de `@<evento>`, lo cual ejecuta el handler al montar en `ui`",
+        ));
+    }
+
     const promoted = promoteUiSourceToEnvelope(code, {
         docId: env.docId,
         aud: env.aud,
         seq: env.seq,
     });
+    diagnostics.push(...promoted.diagnostics);
+
     if (!promoted.ok || !promoted.envelope) {
         return {
             equivalent: false,
@@ -1089,7 +1280,7 @@ export function checkEjectPromoteEquivalence(
                 regressions: [],
             },
             code,
-            diagnostics: promoted.diagnostics,
+            diagnostics,
         };
     }
 
@@ -1108,7 +1299,6 @@ export function checkEjectPromoteEquivalence(
     const behavior = compareBehavior(env, promoted.envelope, events);
     const behavioralEquivalent = behavior.equivalent;
 
-    const diagnostics = [...promoted.diagnostics];
     if (!structuralEquivalent) {
         diagnostics.push(diagnostic(
             "sdui.equivalence.structure_mismatch",
@@ -1129,8 +1319,9 @@ export function checkEjectPromoteEquivalence(
         }
     }
 
+    const hasSyntaxError = diagnostics.some((d) => d.rule === "sdui.equivalence.invalid_ui_event_syntax");
     return {
-        equivalent: structuralEquivalent && behavioralEquivalent,
+        equivalent: !hasSyntaxError && structuralEquivalent && behavioralEquivalent,
         structuralEquivalent,
         behavioralEquivalent,
         behavior,

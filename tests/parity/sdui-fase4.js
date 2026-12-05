@@ -73,6 +73,10 @@ var env = {
 };
 var eq = S.checkEjectPromoteEquivalence(env);
 check("eject/promote equivalence", eq.equivalent === true && eq.behavioralEquivalent === true && eq.behavior.probesRun >= 1);
+check("eject emits @press native ui syntax", eq.code.indexOf("@press=") !== -1 && eq.code.indexOf("on:press=") === -1);
+var m = S.elurMachine("flow", { initial: "idle", states: { idle: { on: { go: "done" } }, done: {} } });
+check("elurMachine transitions", m.value === "idle" && m.send("go") === "done" && m.value === "done");
+check("elurExpr evaluates concat", S.elurExpr({ concat: ["v=", { ref: "flow" }] }, { flow: m }) === "v=done");
 var badProm = S.promoteUiSourceToEnvelope("while (true) {} const v = ui`<text>x</text>`;");
 check("promote imperative rejected", badProm.ok === false);
 

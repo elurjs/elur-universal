@@ -11,6 +11,27 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.3.3] — 2026-12-04
+
+### Added
+
+- **Helpers de runtime DOM-free para código exportado** (`src/sdui/codegenRuntime.ts`, exportados en `@elurjs/universal` y `@elurjs/universal/sdui`):
+  - `elurMachine(name, spec)` — `Signal<string>` reactiva con `.send(event)` real para statecharts exportados (`doc.machines`), directamente interpolable en `` ui`...` ``.
+  - `elurExpr(expr, scope)` — evaluador reactivo de AST `Expr` complejos (`concat`, `if`, `get`, `len`, `clamp`, `interpolate`) dentro de thunks `() => ...` de `` ui`...` ``.
+- **Verificación ejecutable de 3 carriles (`SDUI remoto` · `TS exportado en ui + Web DOM` · `promote`)**:
+  - Prueba real en `tests/unit/test-sdui-behavioral-and-o1.test.ts` compilando el TypeScript generado con `esbuild`, ejecutándolo contra el `` ui`...` `` real y montándolo en `jsdom` con `renderIR`: verifica **0 efectos al montar** y **exactamente 1 ejecución tras cada clic real en el `<button>` DOM** (estado, `elurExpr`, transición de `elurMachine`, `emit` y `nav`), idéntico al envelope SDUI remoto.
+  - Escenario #11 añadido al benchmark `benchmarks/sdui-maintenance-bench.mjs` (**11/11 PASS**) + cobertura QuickJS-ng en `tests/parity/sdui-fase4.js` (**63/63 OK**).
+
+### Fixed
+
+- **Eventos `@press` en `ejectEnvelopeToTs` (ejecución real en `` ui`...` ``)**:
+  - Corregido el bug por el cual `ejectEnvelopeToTs` emitía `on:press=${...}` en vez de `@press=${...}`: el parser real `ui` solo registra eventos con prefijo `@` y trataba `on:press` como prop computada (disparando el handler al montar la pantalla antes de cualquier clic).
+  - `checkEjectPromoteEquivalence` añade guardrail fail-closed (`sdui.equivalence.invalid_ui_event_syntax`) que rechaza cualquier atributo `on:<ev>=` en el código exportado.
+- **Reactividad real en texto/props/estilos derivados, `send`, `from` y `when` en `eject`/`promote`** (`src/sdui/codegen.ts`):
+  - Expresiones derivadas se emiten como thunks reactivos `${() => ...}` y estilos con `{ expr }` preservan reactividad por clave en `ui`.
+  - Intents `{ send }` ahora transicionan la máquina local (`flow.send("submit")`) además de notificar `props.onSend`, y `{ set, from: "event.*" }` recibe el parámetro `(e: unknown)` en el handler.
+  - Wrappers `when` se materializan mediante `display` reactivo (mismo contrato que `lower.ts` `mode:"live"`), e `import { ... } from "@elurjs/universal"` incluye exactamente los helpers utilizados.
+
 ## [0.3.2] — 2026-12-04
 
 ### Added

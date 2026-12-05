@@ -79,6 +79,10 @@ export {
     promoteUiSourceToEnvelope,
 } from "./codegen";
 export type { EjectOpts, EquivalenceResult, PromoteResult } from "./codegen";
+export { elurExpr, elurMachine } from "./codegenRuntime";
+export type {
+    ElurMachineSignal, ElurMachineSpec, ElurMachineTransition,
+} from "./codegenRuntime";
 export {
     buildA2aAgentCard, createAguiAdapter, verifyA2aAgentCardSupport,
 } from "./interop";

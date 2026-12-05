@@ -14,11 +14,15 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { transformSync } from "esbuild";
+import { signal } from "@elurjs/core/signals";
+import { ui } from "../src/ir/ui.ts";
 import { createReconciler } from "../src/reconciler/reconciler.ts";
 import { A2UI_BASIC_CATALOG_V1 } from "../src/sdui/a2ui.ts";
 import { createA2uiSurface } from "../src/sdui/a2uiSurface.ts";
 import { fetchServed } from "../src/sdui/client.ts";
 import { checkEjectPromoteEquivalence } from "../src/sdui/codegen.ts";
+import { elurExpr, elurMachine } from "../src/sdui/codegenRuntime.ts";
 import {
     mountEnvelope,
     SDUI_VERSION,
@@ -397,12 +401,64 @@ record(10, "Publicación final v2 firmada y validada sobre floor seq=5", finalSe
     seq: finalServed.envelope?.seq,
 });
 
+// 11. Ejecución real del TypeScript exportado con `ui` + reconciliador:
+// 0 disparos al montar, exactamente 1 disparo tras gesto real del usuario.
+const t11 = performance.now();
+const strippedTs = eq.code
+    .replace(/^import\s+\{[^}]+\}\s+from\s+"@elurjs\/universal";\s*$/m, "")
+    .replace(/\bexport\s+(?=(?:function|const|interface|type)\b)/g, "");
+const compiledJs = transformSync(strippedTs, { loader: "ts", target: "es2022" }).code;
+const ejectedFactory = new Function(
+    "signal", "ui", "elurMachine", "elurExpr",
+    `${compiledJs}\nreturn ops_counter;`,
+);
+const EjectedComp = ejectedFactory(signal, ui, elurMachine, elurExpr);
+const ejectedEmits = [];
+const ejectedNavs = [];
+const ejectedInst = EjectedComp({
+    onEmit: (name, args) => ejectedEmits.push({ name, args }),
+    onNav: (to) => ejectedNavs.push(to),
+});
+const ejectedRec = createReconciler({
+    ir: ejectedInst.view.document,
+    signals: ejectedInst.view.signals,
+    handlers: ejectedInst.view.handlers,
+    emit: () => {},
+});
+const mountZeroEffects = ejectedInst.signals.count.value === 0 &&
+    ejectedEmits.length === 0 &&
+    ejectedNavs.length === 0;
+const findPressHandler = (node) => {
+    if (!node || typeof node !== "object") return null;
+    if (node.id === "btn-inc" && node.events?.press?.handler) return node.events.press.handler;
+    for (const c of node.children ?? []) {
+        const found = findPressHandler(c);
+        if (found) return found;
+    }
+    return null;
+};
+const pressH = findPressHandler(ejectedInst.view.document.root);
+if (pressH && ejectedInst.view.handlers[pressH]) {
+    ejectedInst.view.handlers[pressH]({ type: "press", data: {} });
+}
+const gestureExactOnce = ejectedInst.signals.count.value === 1 &&
+    ejectedEmits.length === 1 &&
+    ejectedEmits[0].name === "contador.cambio" &&
+    ejectedNavs.length === 1 &&
+    ejectedNavs[0] === "/asignaciones";
+ejectedRec.dispose();
+record(11, "Ejecución real del TS exportado con `ui` (0 al montar, 1 tras gesto)", mountZeroEffects && gestureExactOnce, {
+    ms: +(performance.now() - t11).toFixed(3),
+    mountZeroEffects,
+    gestureExactOnce,
+});
+
 surface.destroy();
 
 const passed = steps.filter((s) => s.ok).length;
 const report = {
     benchmark: "elur-sdui-iterative-maintenance-v1",
-    version: "0.3.2",
+    version: "0.3.3",
     passed,
     total: steps.length,
     allPassed: passed === steps.length,
