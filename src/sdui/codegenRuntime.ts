@@ -1,19 +1,30 @@
 // src/sdui/codegenRuntime.ts — helpers de runtime DOM-free usados por el
 // código TypeScript generado por `elur sdui eject` (ADR-0237 §A8).
-// Permiten que un componente exportado con `doc.machines` o expresiones
-// `Expr` complejas se importe y ejecute directamente en Web, Android, Linux
-// y Windows sobre el mismo `signal`/`ui` de `@elurjs/universal`.
+// Reutilizan el mismo evaluador de expresiones (`evalExpr`) y el mismo
+// motor de intents (`runIntents`) que SDUI remoto para garantizar paridad
+// exacta de guardas `cond`, efectos `do`, encadenamiento `send` y cota
+// anti-loop (16) en Web, Android, Linux y Windows.
 
 import { signal, type Signal } from "@elurjs/core/signals";
 import { evalExpr, type Expr } from "./expr";
+import { runIntents, type IntentContext } from "./intents";
+import type { MachineInstance, SduiMachine, SduiTransition } from "./machines";
 
-export type ElurMachineTransition =
-    | string
-    | { target: string; cond?: Expr };
+export type ElurMachineTransition = string | SduiTransition;
 
-export type ElurMachineSpec = {
-    initial: string;
-    states: Record<string, { on?: Record<string, ElurMachineTransition> }>;
+export type ElurMachineSpec = SduiMachine;
+
+export type ElurMachineRuntimeCtx = {
+    signals?: Record<string, Signal<unknown>>;
+    machines?: Record<string, ElurMachineSignal>;
+    onEmit?: (name: string, args: Record<string, unknown>) => void;
+    onNav?: (
+        path: string | Record<string, unknown>,
+        params?: Record<string, unknown>,
+        opts?: unknown,
+    ) => void;
+    onModule?: (cmd: string, args: Record<string, unknown>) => unknown;
+    actions?: Record<string, (args: Record<string, unknown>) => void>;
 };
 
 export type ElurMachineSignal = Signal<string> & {
@@ -24,23 +35,61 @@ export type ElurMachineSignal = Signal<string> & {
 
 /** Crea una `Signal<string>` reactiva respaldada por una máquina de estados
  *  declarativa (compatible con `${machine}` en `` ui`...` `` y con `.send(ev)`
- *  en handlers `@press`/`@change`). */
+ *  en handlers `@press`/`@change`). Evalúa guardas `cond` y ejecuta efectos
+ *  `do` con el mismo motor `runIntents` que SDUI remoto. */
 export function elurMachine(
     name: string,
     spec: ElurMachineSpec,
+    getCtx?: () => ElurMachineRuntimeCtx,
 ): ElurMachineSignal {
     const s = signal<string>(spec.initial) as ElurMachineSignal;
+    const selfInst: MachineInstance = {
+        machine: name,
+        chart: spec,
+        state: s as Signal<unknown>,
+    };
+
     Object.defineProperties(s, {
         machineName: { value: name, enumerable: false },
         spec: { value: spec, enumerable: false },
         send: {
             value: (event: string): string => {
-                const cur = s.value;
-                const tr = spec.states?.[cur]?.on?.[event];
-                const next = typeof tr === "string" ? tr : tr?.target;
-                if (next && spec.states?.[next]) {
-                    s.value = next;
+                const rawCtx = getCtx ? getCtx() : undefined;
+                const signals: Record<string, Signal<unknown>> = {
+                    ...(rawCtx?.signals ?? {}),
+                    [name]: s as Signal<unknown>,
+                };
+                const machines: Record<string, MachineInstance> = {
+                    [name]: selfInst,
+                };
+                if (rawCtx?.machines) {
+                    for (const [mName, mSig] of Object.entries(rawCtx.machines)) {
+                        if (mSig && mSig.spec) {
+                            machines[mName] = {
+                                machine: mName,
+                                chart: mSig.spec,
+                                state: mSig as Signal<unknown>,
+                            };
+                            signals[mName] = mSig as Signal<unknown>;
+                        }
+                    }
                 }
+                const intentCtx: IntentContext = {
+                    signals,
+                    machines,
+                    actions: rawCtx?.actions,
+                    onEmit: rawCtx?.onEmit,
+                    nav: rawCtx?.onNav
+                        ? (path, params, opts) => {
+                            rawCtx.onNav!(path, params, opts);
+                        }
+                        : undefined,
+                    invoke: rawCtx?.onModule
+                        ? async (mod, cmd, args) =>
+                            rawCtx.onModule!(`${mod}.${cmd}`, args)
+                        : undefined,
+                };
+                void runIntents([{ send: { machine: name, event } }], intentCtx);
                 return s.value;
             },
             enumerable: false,

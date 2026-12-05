@@ -7,7 +7,9 @@ import { createReconciler } from "../reconciler/reconciler";
 import type { DisplayOp } from "../transport/format";
 import type { Diagnostic } from "./diagnostics";
 import { mountEnvelope, validateEnvelope, type SduiEnvelope } from "./envelope";
+import { runIntents, type IntentContext } from "./intents";
 import type { RichNode } from "./lower";
+import type { MachineInstance } from "./machines";
 
 /** Nodo posicionado (salida combinada de `yoga_oracle` + metadatos IR) para
  *  renderizar wireframes SVG deterministas sin navegador headless. */
@@ -184,17 +186,31 @@ export function simulateEnvelope(
     };
     walkIr(mounted.document.root as unknown as Parameters<typeof walkIr>[0]);
 
+    const simMachines: Record<string, MachineInstance> = {};
+    if (env.doc.machines) {
+        for (const [mName, chart] of Object.entries(env.doc.machines)) {
+            const st = mounted.signals[mName];
+            if (st) simMachines[mName] = { machine: mName, chart, state: st };
+        }
+    }
+    const simIntentCtx: IntentContext = {
+        signals: mounted.signals,
+        machines: simMachines,
+        onEmit: (name, args) => {
+            emittedIntents.push({ name, args });
+        },
+        nav: (to) => {
+            navigatedTo.push(to);
+        },
+    };
+
     for (let i = 0; i < events.length; i++) {
         const ev = events[i];
         if (ev.kind === "send") {
-            const sig = mounted.signals[ev.machine];
-            const mach = env.doc.machines?.[ev.machine];
-            if (sig && mach) {
-                const cur = String(sig.value);
-                const trans = mach.states[cur]?.on?.[ev.event];
-                const next = typeof trans === "string" ? trans : trans?.target;
-                if (next && mach.states[next]) sig.value = next;
-            }
+            void runIntents(
+                [{ send: { machine: ev.machine, event: ev.event } }],
+                simIntentCtx,
+            );
             continue;
         }
         const evMap = nodeEvents.get(ev.nodeId);

@@ -8,13 +8,19 @@
 // `compareBehavior` / `simulateEnvelope`.
 // 100 % DOM-free.
 
+import { signal, type Signal } from "@elurjs/core/signals";
 import type { IRNodeType } from "../ir/schema";
+import { ui, type UIResult } from "../ir/ui";
+import { createReconciler } from "../reconciler/reconciler";
 import { createA2uiRenderer, type A2uiMessage } from "./a2ui";
+import { elurExpr, elurMachine, type ElurMachineSignal } from "./codegenRuntime";
 import { diagnostic, type Diagnostic } from "./diagnostics";
 import { mountEnvelope, SDUI_VERSION, type SduiEnvelope } from "./envelope";
-import type { Expr } from "./expr";
+import { collectRefs, type Expr } from "./expr";
 import {
     compareBehavior,
+    deriveInteractiveProbes,
+    simulateEnvelope,
     type BehavioralComparison,
     type SimulatedEvent,
 } from "./feedback";
@@ -26,10 +32,22 @@ export type EjectOpts = {
     includeImports?: boolean;
 };
 
+export type EquivalenceOpts = {
+    /** Escenarios adicionales de señales iniciales a verificar en los 3 carriles
+     *  (se suman al estado inicial del documento y a las ramas booleanas
+     *  auto-derivadas de `cond` en `doc.machines`). */
+    initialStates?: Array<Record<string, unknown>>;
+    /** Ejecuta realmente el componente TypeScript exportado sobre el parser
+     *  `` ui`...` `` y `createReconciler` (default: `true`). */
+    verifyEjectedRuntime?: boolean;
+};
+
 export type EquivalenceResult = {
     equivalent: boolean;
     structuralEquivalent: boolean;
     behavioralEquivalent: boolean;
+    ejectedRuntimeEquivalent: boolean;
+    scenariosRun: number;
     behavior: BehavioralComparison;
     code: string;
     diagnostics: Diagnostic[];
@@ -120,6 +138,27 @@ function collectEmits(
     if (node.default) collectEmits(node.default, docHandlers, out);
     if (node.list?.renderItem && typeof node.list.renderItem === "object") {
         collectEmits(node.list.renderItem as RichNode, docHandlers, out);
+    }
+}
+
+function collectMachineEmits(
+    machines: SduiEnvelope["doc"]["machines"],
+    out: Set<string>,
+): void {
+    if (!machines || typeof machines !== "object") return;
+    for (const m of Object.values(machines)) {
+        if (!m?.states) continue;
+        for (const st of Object.values(m.states)) {
+            if (!st?.on) continue;
+            for (const tr of Object.values(st.on)) {
+                if (tr && typeof tr === "object" && Array.isArray(tr.do)) {
+                    for (let i = 0; i < tr.do.length; i++) {
+                        const it = tr.do[i] as Record<string, unknown> | null;
+                        if (it && typeof it.emit === "string") out.add(it.emit);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -406,6 +445,7 @@ export function ejectEnvelopeToTs(env: SduiEnvelope, opts?: EjectOpts): string {
     const docHandlers = env.doc?.handlers as Record<string, unknown> | undefined;
     const emits = new Set<string>();
     collectEmits(env.doc.root, docHandlers, emits);
+    collectMachineEmits(env.doc.machines, emits);
 
     const signalKeys = Object.keys(env.signals ?? {});
     const machineKeys = Object.keys(env.doc.machines ?? {});
@@ -449,9 +489,24 @@ export function ejectEnvelopeToTs(env: SduiEnvelope, opts?: EjectOpts): string {
         const k = signalKeys[i];
         lines.push(`    const ${identSafe(k)} = signal(${JSON.stringify(env.signals![k])});`);
     }
+    if (machineKeys.length > 0) {
+        const sigEntries = allScopeNames.map((k) =>
+            identSafe(k) === k ? k : `${JSON.stringify(k)}: ${identSafe(k)}`,
+        );
+        const machEntries = machineKeys.map((k) =>
+            identSafe(k) === k ? k : `${JSON.stringify(k)}: ${identSafe(k)}`,
+        );
+        lines.push(`    const __elurCtx = () => ({`);
+        lines.push(`        signals: { ${sigEntries.join(", ")} },`);
+        lines.push(`        machines: { ${machEntries.join(", ")} },`);
+        lines.push(`        onEmit: props.onEmit,`);
+        lines.push(`        onNav: props.onNav,`);
+        lines.push(`        onModule: props.onModule,`);
+        lines.push(`    });`);
+    }
     for (let i = 0; i < machineKeys.length; i++) {
         const k = machineKeys[i];
-        lines.push(`    const ${identSafe(k)} = elurMachine(${JSON.stringify(k)}, ${JSON.stringify(env.doc.machines![k])});`);
+        lines.push(`    const ${identSafe(k)} = elurMachine(${JSON.stringify(k)}, ${JSON.stringify(env.doc.machines![k])}, __elurCtx);`);
     }
     if (signalKeys.length > 0 || machineKeys.length > 0) lines.push("");
     lines.push("    const view = ui`");
@@ -965,7 +1020,7 @@ export function promoteUiSourceToEnvelope(
         if (!m) continue;
         const parts = splitTopLevel(m.content, ",");
         const nameLit = parts[0] ? parseJsonLiteral(parts[0]) : { ok: false as const };
-        const specLit = parts[1] ? parseJsonLiteral(parts.slice(1).join(",")) : { ok: false as const };
+        const specLit = parts[1] ? parseJsonLiteral(parts[1]) : { ok: false as const };
         if (nameLit.ok && typeof nameLit.value === "string" && specLit.ok && specLit.value && typeof specLit.value === "object") {
             machines[nameLit.value] = specLit.value as (typeof machines)[string];
         }
@@ -1239,15 +1294,259 @@ function summarizeIrTree(
     };
 }
 
-/** Verifica equivalencia **estructural, sintáctica de `ui` y conductual** del
- *  round-trip `envelope → eject → promote → IR + simulateEnvelope` (ADR-0237 §A8).
- *  Rechaza sintaxis de eventos incompatible con `` ui`...` `` (`on:evento`)
- *  así como cualquier pérdida silenciosa de señales, emits o navegación. */
+type EjectedComponentInstance = {
+    view: UIResult;
+    signals?: Record<string, Signal<unknown>>;
+};
+
+type EjectedComponentFn = (props?: {
+    onEmit?: (name: string, args: Record<string, unknown>) => void;
+    onNav?: (path: string | Record<string, unknown>) => void;
+    onSend?: (machine: string, event: string) => void;
+    onModule?: (cmd: string, args: Record<string, unknown>) => unknown;
+}) => EjectedComponentInstance;
+
+/** Quita únicamente las anotaciones TypeScript del subconjunto generado por
+ *  `ejectEnvelopeToTs` para poder ejecutar el componente directamente en
+ *  Node, Bun, navegadores y QuickJS-ng sin depender de `esbuild`. */
+function stripEjectedTsToJs(code: string): string {
+    return code
+        .replace(/^import\s+\{[^}]+\}\s+from\s+"@elurjs\/universal";\s*$/gm, "")
+        .replace(/^export\s+type\s+[A-Za-z0-9_$]+\s*=\s*[^;]+;\s*$/gm, "")
+        .replace(/^export\s+interface\s+[A-Za-z0-9_$]+\s*\{[\s\S]*?^\}\s*$/gm, "")
+        .replace(/\bexport\s+function\s+([A-Za-z0-9_$]+)\(\s*props\s*:\s*[A-Za-z0-9_$]+\s*=\s*\{\}\s*\)/g, "function $1(props = {})")
+        .replace(/\(e:\s*unknown\)\s*=>/g, "(e) =>")
+        .replace(/\(e\s+as\s+any\)/g, "(e)");
+}
+
+function compileEjectedComponent(
+    code: string,
+    componentName: string,
+): { ok: true; fn: EjectedComponentFn } | { ok: false; error: string } {
+    try {
+        const js = stripEjectedTsToJs(code);
+        const factory = new Function(
+            "signal", "ui", "elurMachine", "elurExpr",
+            `${js}\nreturn ${componentName};`,
+        ) as (
+            s: typeof signal,
+            u: typeof ui,
+            m: typeof elurMachine,
+            e: typeof elurExpr,
+        ) => EjectedComponentFn;
+        const fn = factory(signal, ui, elurMachine, elurExpr);
+        if (typeof fn !== "function") {
+            return { ok: false, error: `el componente exportado "${componentName}" no es una función` };
+        }
+        return { ok: true, fn };
+    } catch (err) {
+        return {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+        };
+    }
+}
+
+function runEjectedProbe(
+    compFn: EjectedComponentFn,
+    env: SduiEnvelope,
+    events: readonly SimulatedEvent[],
+    signalOverrides?: Record<string, unknown>,
+): {
+    mountEmits: Array<{ name: string; args: Record<string, unknown> }>;
+    mountNavs: string[];
+    finalSignals: Record<string, unknown>;
+    emittedIntents: Array<{ name: string; args: Record<string, unknown> }>;
+    navigatedTo: string[];
+} {
+    const emittedIntents: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const navigatedTo: string[] = [];
+
+    const inst = compFn({
+        onEmit: (name, args) => {
+            emittedIntents.push({ name, args });
+        },
+        onNav: (to) => {
+            navigatedTo.push(typeof to === "string" ? to : String((to as { path?: unknown })?.path ?? ""));
+        },
+    });
+    const rec = createReconciler({
+        ir: inst.view.document,
+        signals: inst.view.signals,
+        handlers: inst.view.handlers,
+        emit: () => {},
+    });
+
+    // Invariante de montaje: efectos disparados ANTES de cualquier gesto.
+    const mountEmits = emittedIntents.slice();
+    const mountNavs = navigatedTo.slice();
+
+    // Aplicar overrides del escenario (equivalente a `env.signals` mutado antes del gesto).
+    if (signalOverrides && inst.signals) {
+        for (const [k, v] of Object.entries(signalOverrides)) {
+            const ident = identSafe(k);
+            const sig = inst.signals[ident] ?? inst.signals[k];
+            if (sig) sig.value = v;
+        }
+    }
+
+    // Mapa nodeId → event → handlerId en el IR real producido por `ui`.
+    const nodeEvents = new Map<string, Record<string, string>>();
+    const walkIr = (node: { id?: string; events?: Record<string, { handler?: string }>; children?: unknown[] }) => {
+        if (!node || typeof node !== "object") return;
+        if (typeof node.id === "string" && node.events) {
+            const evMap: Record<string, string> = {};
+            for (const [evName, desc] of Object.entries(node.events)) {
+                if (desc && typeof desc.handler === "string") {
+                    evMap[evName] = desc.handler;
+                }
+            }
+            nodeEvents.set(node.id, evMap);
+        }
+        if (Array.isArray(node.children)) {
+            for (let i = 0; i < node.children.length; i++) {
+                walkIr(node.children[i] as typeof node);
+            }
+        }
+    };
+    walkIr(inst.view.document.root as unknown as Parameters<typeof walkIr>[0]);
+
+    for (let i = 0; i < events.length; i++) {
+        const ev = events[i];
+        if (ev.kind === "send") {
+            const mSig = inst.signals?.[identSafe(ev.machine)] as ElurMachineSignal | undefined;
+            if (mSig && typeof mSig.send === "function") {
+                mSig.send(ev.event);
+            }
+            continue;
+        }
+        const evMap = nodeEvents.get(ev.nodeId);
+        if (!evMap) continue;
+        if (ev.kind === "press" && evMap.press && inst.view.handlers[evMap.press]) {
+            inst.view.handlers[evMap.press]({ type: "press", data: ev.data ?? {} });
+        } else if (ev.kind === "input") {
+            const hName = evMap.input ?? evMap.change;
+            if (hName && inst.view.handlers[hName]) {
+                const data = typeof ev.value === "number"
+                    ? { progress: ev.value, value: ev.value }
+                    : { text: ev.value, value: ev.value };
+                inst.view.handlers[hName]({ type: "input", data });
+            }
+        } else if (ev.kind === "toggle") {
+            const hName = evMap.change ?? evMap.press;
+            if (hName && inst.view.handlers[hName]) {
+                inst.view.handlers[hName]({
+                    type: "change",
+                    data: { checked: ev.checked ?? true },
+                });
+            }
+        }
+    }
+
+    const finalSignals: Record<string, unknown> = {};
+    const allKeys = [
+        ...Object.keys(env.signals ?? {}),
+        ...Object.keys(env.doc.machines ?? {}),
+    ];
+    for (let i = 0; i < allKeys.length; i++) {
+        const k = allKeys[i];
+        const sig = inst.signals?.[identSafe(k)] ?? inst.signals?.[k];
+        if (sig) finalSignals[k] = sig.value;
+    }
+
+    rec.dispose();
+    return {
+        mountEmits,
+        mountNavs,
+        finalSignals,
+        emittedIntents,
+        navigatedTo,
+    };
+}
+
+/** Auto-deriva escenarios adicionales volteando señales booleanas referenciadas
+ *  en guardas `cond` de `doc.machines` para que ambas ramas (guarda rechazada y
+ *  guarda aceptada) se verifiquen automáticamente en los 3 carriles. */
+function deriveGuardBranchOverrides(
+    env: SduiEnvelope,
+    extraStates?: Array<Record<string, unknown>>,
+): Array<Record<string, unknown>> {
+    const scenarios: Array<Record<string, unknown>> = [{}];
+    const seen = new Set<string>(["{}"]);
+    const push = (ov: Record<string, unknown>) => {
+        const k = stableJson(ov);
+        if (!seen.has(k)) {
+            seen.add(k);
+            scenarios.push(ov);
+        }
+    };
+
+    const condRefs = new Set<string>();
+    if (env.doc.machines) {
+        for (const m of Object.values(env.doc.machines)) {
+            if (!m?.states) continue;
+            for (const st of Object.values(m.states)) {
+                if (!st?.on) continue;
+                for (const tr of Object.values(st.on)) {
+                    if (tr && typeof tr === "object" && tr.cond !== undefined) {
+                        for (const r of collectRefs(tr.cond)) condRefs.add(r);
+                    }
+                }
+            }
+        }
+    }
+    for (const ref of Array.from(condRefs).sort()) {
+        if (env.signals && typeof env.signals[ref] === "boolean") {
+            push({ [ref]: !env.signals[ref] });
+        }
+    }
+    if (extraStates) {
+        for (let i = 0; i < extraStates.length; i++) {
+            push(extraStates[i]);
+        }
+    }
+    return scenarios;
+}
+
+function applySignalOverrides(
+    env: SduiEnvelope,
+    overrides: Record<string, unknown>,
+): SduiEnvelope {
+    const keys = Object.keys(overrides);
+    if (keys.length === 0) return env;
+    return {
+        ...env,
+        signals: {
+            ...(env.signals ?? {}),
+            ...overrides,
+        },
+    };
+}
+
+function filterDeclaredSignals(
+    sigs: Record<string, unknown>,
+): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(sigs)) {
+        if (!k.startsWith("__sdui_")) out[k] = v;
+    }
+    return out;
+}
+
+/** Verifica equivalencia **estructural, sintáctica de `ui`, conductual y de
+ *  ejecución real del TypeScript exportado** en los 3 carriles:
+ *  1) `SduiEnvelope` original (`mountEnvelope` + `simulateEnvelope`)
+ *  2) Componente TypeScript exportado ejecutado sobre el parser real `` ui`...` ``
+ *     y `createReconciler` (verificando 0 efectos al montar y paridad exacta
+ *     tras cada gesto, incluyendo guardas `cond` y `do` en ambos estados)
+ *  3) `SduiEnvelope` promovido de vuelta (`promoteUiSourceToEnvelope`). */
 export function checkEjectPromoteEquivalence(
     env: SduiEnvelope,
     events?: readonly SimulatedEvent[],
+    opts?: EquivalenceOpts,
 ): EquivalenceResult {
-    const code = ejectEnvelopeToTs(env);
+    const componentName = identSafe(env.docId ?? "EjectedScreen");
+    const code = ejectEnvelopeToTs(env, { componentName });
     const diagnostics: Diagnostic[] = [];
 
     // Guardrail: el parser real `ui` solo registra eventos con `@evento=${...}`.
@@ -1273,6 +1572,8 @@ export function checkEjectPromoteEquivalence(
             equivalent: false,
             structuralEquivalent: false,
             behavioralEquivalent: false,
+            ejectedRuntimeEquivalent: false,
+            scenariosRun: 0,
             behavior: {
                 equivalent: false,
                 probesRun: 0,
@@ -1296,8 +1597,128 @@ export function checkEjectPromoteEquivalence(
     };
     const structuralEquivalent = stableJson(origSummary) === stableJson(promSummary);
 
-    const behavior = compareBehavior(env, promoted.envelope, events);
+    const scenarios = deriveGuardBranchOverrides(env, opts?.initialStates);
+    const allBehaviorChanges: BehavioralComparison["changes"] = [];
+    let totalProbesRun = 0;
+
+    for (let si = 0; si < scenarios.length; si++) {
+        const ov = scenarios[si];
+        const envScenario = applySignalOverrides(env, ov);
+        const promScenario = applySignalOverrides(promoted.envelope, ov);
+        const cmp = compareBehavior(envScenario, promScenario, events);
+        totalProbesRun += cmp.probesRun;
+        for (let ci = 0; ci < cmp.changes.length; ci++) {
+            allBehaviorChanges.push(cmp.changes[ci]);
+        }
+    }
+
+    const behavior: BehavioralComparison = {
+        equivalent: allBehaviorChanges.length === 0,
+        probesRun: totalProbesRun,
+        changes: allBehaviorChanges,
+        regressions: allBehaviorChanges.filter((c) =>
+            c.kind === "signal_regression" ||
+            c.kind === "emit_lost" ||
+            c.kind === "emit_args_changed" ||
+            c.kind === "nav_lost" ||
+            c.kind === "handler_lost" ||
+            c.kind === "validation_error",
+        ),
+    };
     const behavioralEquivalent = behavior.equivalent;
+
+    // Carril 2: ejecución REAL del TypeScript exportado sobre el parser `ui`
+    let ejectedRuntimeEquivalent = true;
+    if (opts?.verifyEjectedRuntime !== false) {
+        const compiled = compileEjectedComponent(code, componentName);
+        if (!compiled.ok) {
+            ejectedRuntimeEquivalent = false;
+            diagnostics.push(diagnostic(
+                "sdui.equivalence.ejected_runtime_mismatch",
+                "schema",
+                "error",
+                `el componente TS exportado falló al compilar/cargar: ${compiled.error}`,
+            ));
+        } else {
+            const probes: SimulatedEvent[] = [];
+            const seenP = new Set<string>();
+            const addP = (list: readonly SimulatedEvent[]) => {
+                for (let i = 0; i < list.length; i++) {
+                    const k = stableJson(list[i]);
+                    if (!seenP.has(k)) {
+                        seenP.add(k);
+                        probes.push(list[i]);
+                    }
+                }
+            };
+            addP(deriveInteractiveProbes(env));
+            if (events && events.length > 0) addP(events);
+
+            // Invariante de montaje (0 efectos antes de ningún gesto)
+            const mountCheck = runEjectedProbe(compiled.fn, env, []);
+            if (mountCheck.mountEmits.length > 0 || mountCheck.mountNavs.length > 0) {
+                ejectedRuntimeEquivalent = false;
+                diagnostics.push(diagnostic(
+                    "sdui.equivalence.ejected_runtime_mismatch",
+                    "schema",
+                    "error",
+                    `el TS exportado disparó efectos al montar antes de ningún gesto (emits=${mountCheck.mountEmits.length}, navs=${mountCheck.mountNavs.length})`,
+                ));
+            }
+
+            // Verificar cada escenario (estado inicial + ramas de guardas `cond`) × cada sonda
+            for (let si = 0; si < scenarios.length; si++) {
+                const ov = scenarios[si];
+                const scenLabel = Object.keys(ov).length === 0 ? "estado inicial" : `estado ${JSON.stringify(ov)}`;
+                const envScen = applySignalOverrides(env, ov);
+
+                const probeBatches: Array<{ label: string; list: readonly SimulatedEvent[] }> = probes.map((p) => ({
+                    label: p.kind === "send" ? `send ${p.machine}.${p.event}` : `${p.kind} en "${p.nodeId}"`,
+                    list: [p],
+                }));
+                if (events && events.length > 1) {
+                    probeBatches.push({ label: "secuencia", list: events });
+                }
+
+                for (let pi = 0; pi < probeBatches.length; pi++) {
+                    const batch = probeBatches[pi];
+                    const expected = simulateEnvelope(envScen, batch.list);
+                    if (!expected.ok) continue;
+                    const actual = runEjectedProbe(compiled.fn, envScen, batch.list, ov);
+                    const expSigs = filterDeclaredSignals(expected.finalSignals);
+                    const actSigs = filterDeclaredSignals(actual.finalSignals);
+
+                    if (stableJson(expSigs) !== stableJson(actSigs)) {
+                        ejectedRuntimeEquivalent = false;
+                        diagnostics.push(diagnostic(
+                            "sdui.equivalence.ejected_runtime_mismatch",
+                            "schema",
+                            "error",
+                            `TS exportado divergió en señales (${scenLabel}, ${batch.label}): esperado ${stableJson(expSigs)}, obtenido ${stableJson(actSigs)}`,
+                        ));
+                    }
+                    if (stableJson(expected.emittedIntents) !== stableJson(actual.emittedIntents)) {
+                        ejectedRuntimeEquivalent = false;
+                        diagnostics.push(diagnostic(
+                            "sdui.equivalence.ejected_runtime_mismatch",
+                            "schema",
+                            "error",
+                            `TS exportado divergió en emits (${scenLabel}, ${batch.label}): esperado ${stableJson(expected.emittedIntents)}, obtenido ${stableJson(actual.emittedIntents)}`,
+                        ));
+                    }
+                    if (stableJson(expected.navigatedTo) !== stableJson(actual.navigatedTo)) {
+                        ejectedRuntimeEquivalent = false;
+                        diagnostics.push(diagnostic(
+                            "sdui.equivalence.ejected_runtime_mismatch",
+                            "schema",
+                            "error",
+                            `TS exportado divergió en navegación (${scenLabel}, ${batch.label}): esperado ${stableJson(expected.navigatedTo)}, obtenido ${stableJson(actual.navigatedTo)}`,
+                        ));
+                    }
+                }
+            }
+        }
+    }
 
     if (!structuralEquivalent) {
         diagnostics.push(diagnostic(
@@ -1321,9 +1742,11 @@ export function checkEjectPromoteEquivalence(
 
     const hasSyntaxError = diagnostics.some((d) => d.rule === "sdui.equivalence.invalid_ui_event_syntax");
     return {
-        equivalent: !hasSyntaxError && structuralEquivalent && behavioralEquivalent,
+        equivalent: !hasSyntaxError && structuralEquivalent && behavioralEquivalent && ejectedRuntimeEquivalent,
         structuralEquivalent,
         behavioralEquivalent,
+        ejectedRuntimeEquivalent,
+        scenariosRun: scenarios.length,
         behavior,
         code,
         diagnostics,

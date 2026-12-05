@@ -11,6 +11,25 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.3.4] — 2026-12-04
+
+### Added
+
+- **Verificación real de 3 carriles integrada dentro de `checkEjectPromoteEquivalence`** (`src/sdui/codegen.ts`):
+  - Ahora compila y ejecuta realmente el componente TypeScript exportado sobre el parser real `` ui`...` `` + `createReconciler` (sin depender de `esbuild`, operativo en Node, Bun, navegadores y QuickJS-ng), verificando **invariante de montaje** (0 `emit`/`nav` antes de ningún gesto) y paridad exacta de señales, `emit` y `nav` frente al `SduiEnvelope` original y al promovido.
+  - **Cobertura automática de guardas `cond`**: detecta las señales booleanas referenciadas en guardas `cond` de `doc.machines` y prueba automáticamente ambas ramas (guarda rechazada y guarda aceptada), además de aceptar escenarios extra vía `opts.initialStates`.
+  - Nuevos campos `ejectedRuntimeEquivalent` y `scenariosRun` en `EquivalenceResult`, más diagnóstico fail-closed `sdui.equivalence.ejected_runtime_mismatch`.
+- **Cobertura de formulario con máquina condicionada (`cond` + `do`)**:
+  - Prueba de 3 carriles en Web DOM real (`jsdom` + `renderIR`) en `tests/unit/test-sdui-behavioral-and-o1.test.ts` (borrador incompleto → permanece en `borrador` sin emitir; borrador listo → avanza a `resumen` y emite `resumen.abierto`).
+  - Cobertura en paridad QuickJS-ng (`tests/parity/sdui-fase4.js`, 63/63 OK) y escenario #12 en `benchmarks/sdui-maintenance-bench.mjs` (**12/12 PASS**).
+
+### Fixed
+
+- **Paridad total de guardas `cond` y efectos `do` en `elurMachine` y `simulateEnvelope`** (`src/sdui/codegenRuntime.ts`, `src/sdui/codegen.ts`, `src/sdui/feedback.ts`):
+  - `elurMachine(name, spec, getCtx)` ahora ejecuta las transiciones a través del mismo motor `runIntents` que SDUI remoto: evalúa `tr.cond` contra el estado vivo de señales y ejecuta `tr.do` (`set`, `emit`, `nav`, `send` encadenado con cota anti-loop 16 y `module`).
+  - `ejectEnvelopeToTs` enlaza el contexto reactivo (`__elurCtx`) en las máquinas exportadas y recolecta también los `emit` declarados en `doc.machines[*].states[*].on[*].do` para el tipo unión `Emit`.
+  - `simulateEnvelope` ahora ejecuta eventos `{ kind: "send" }` directos mediante `runIntents` (respetando `cond` y `do`).
+
 ## [0.3.3] — 2026-12-04
 
 ### Added

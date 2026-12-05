@@ -378,6 +378,205 @@ describe("Equivalencia conductual en eject → promote y sdui_diff", () => {
             (globalThis as Record<string, unknown>).cancelAnimationFrame = prevCAF;
         }
     });
+
+    it("formulario con máquina condicionada (`cond` + `do`): los 3 carriles (SDUI original, TS exportado en jsdom, SDUI promovido) se comportan idénticos con borrador incompleto y listo", () => {
+        const guardedFormEnv: SduiEnvelope = {
+            sdui: SDUI_VERSION,
+            seq: 1,
+            docId: "form-flujo",
+            aud: "com.elur.demo",
+            signals: { ready: false },
+            doc: {
+                machines: {
+                    paso: {
+                        initial: "borrador",
+                        states: {
+                            borrador: {
+                                on: {
+                                    continuar: {
+                                        target: "resumen",
+                                        cond: { ref: "ready" },
+                                        do: [
+                                            { emit: "resumen.abierto", args: { origen: "guarda" } },
+                                        ],
+                                    },
+                                },
+                            },
+                            resumen: {},
+                        },
+                    },
+                },
+                root: {
+                    type: "column",
+                    id: "root",
+                    children: [
+                        { type: "text", id: "estado", text: { expr: { ref: "paso" } } },
+                        {
+                            type: "button",
+                            id: "btn-ready",
+                            text: "Marcar listo",
+                            events: { press: { do: [{ set: "ready", value: true }] } },
+                        },
+                        {
+                            type: "button",
+                            id: "btn-next",
+                            text: "Continuar",
+                            events: { press: { do: [{ send: { machine: "paso", event: "continuar" } }] } },
+                        },
+                    ],
+                },
+            },
+        };
+
+        // 1) Verificador integrado de 3 carriles: auto-deriva las 2 ramas de `cond` (ready=false y ready=true)
+        const eq = checkEjectPromoteEquivalence(guardedFormEnv, [
+            { kind: "press", nodeId: "btn-next" },
+            { kind: "press", nodeId: "btn-ready" },
+            { kind: "press", nodeId: "btn-next" },
+        ]);
+        expect(eq.equivalent).toBe(true);
+        expect(eq.structuralEquivalent).toBe(true);
+        expect(eq.behavioralEquivalent).toBe(true);
+        expect(eq.ejectedRuntimeEquivalent).toBe(true);
+        expect(eq.scenariosRun).toBe(2);
+        expect(eq.code).toContain("resumen.abierto");
+        expect(eq.code).toContain("__elurCtx");
+
+        // 2) Ejecución directa en Web DOM real (`jsdom` + `renderIR`) en los 3 carriles
+        const stripped = eq.code
+            .replace(/^import\s+\{[^}]+\}\s+from\s+"@elurjs\/universal";\s*$/m, "")
+            .replace(/\bexport\s+(?=(?:function|const|interface|type)\b)/g, "");
+        const js = transformSync(stripped, { loader: "ts", target: "es2022" }).code;
+        const factory = new Function(
+            "signal", "ui", "elurMachine", "elurExpr",
+            `${js}\nreturn form_flujo;`,
+        ) as (
+            s: typeof signal,
+            u: typeof ui,
+            m: typeof elurMachine,
+            e: typeof elurExpr,
+        ) => (props?: Record<string, unknown>) => {
+            view: ReturnType<typeof ui>;
+            signals: Record<string, { value: unknown }>;
+        };
+        const FormComponent = factory(signal, ui, elurMachine, elurExpr);
+        const promoted = promoteUiSourceToEnvelope(eq.code, {
+            docId: "form-flujo",
+            aud: "com.elur.demo",
+        });
+        expect(promoted.ok).toBe(true);
+
+        const dom = new JSDOM("<!doctype html><html><body></body></html>");
+        const prevDoc = globalThis.document;
+        const prevWin = globalThis.window;
+        const prevHTMLElement = globalThis.HTMLElement;
+        const prevHTMLAnchorElement = (globalThis as Record<string, unknown>).HTMLAnchorElement;
+        const prevHTMLInputElement = (globalThis as Record<string, unknown>).HTMLInputElement;
+        const prevElement = (globalThis as Record<string, unknown>).Element;
+        const prevNode = (globalThis as Record<string, unknown>).Node;
+        const prevRAF = globalThis.requestAnimationFrame;
+        const prevCAF = globalThis.cancelAnimationFrame;
+        (globalThis as Record<string, unknown>).document = dom.window.document;
+        (globalThis as Record<string, unknown>).window = dom.window;
+        (globalThis as Record<string, unknown>).HTMLElement = dom.window.HTMLElement;
+        (globalThis as Record<string, unknown>).HTMLAnchorElement = dom.window.HTMLAnchorElement;
+        (globalThis as Record<string, unknown>).HTMLInputElement = dom.window.HTMLInputElement;
+        (globalThis as Record<string, unknown>).Element = dom.window.Element;
+        (globalThis as Record<string, unknown>).Node = dom.window.Node;
+        (globalThis as Record<string, unknown>).requestAnimationFrame = (cb: FrameRequestCallback) => {
+            cb(0);
+            return 1;
+        };
+        (globalThis as Record<string, unknown>).cancelAnimationFrame = () => {};
+
+        try {
+            const runLane = (lane: "orig" | "ejected" | "promoted") => {
+                const container = dom.window.document.createElement("div");
+                dom.window.document.body.appendChild(container);
+                const emits: Array<{ name: string; args: Record<string, unknown> }> = [];
+                let handle: ReturnType<typeof renderIR>;
+                let getPaso: () => unknown;
+
+                if (lane === "ejected") {
+                    const inst = FormComponent({
+                        onEmit: (name: string, args: Record<string, unknown>) => emits.push({ name, args }),
+                    });
+                    handle = renderIR({
+                        container,
+                        ir: inst.view.document,
+                        signals: inst.view.signals,
+                        handlers: inst.view.handlers,
+                    });
+                    getPaso = () => inst.signals.paso.value;
+                } else {
+                    const env = lane === "orig" ? guardedFormEnv : promoted.envelope!;
+                    const m = mountEnvelope(env, {
+                        onEmit: (name, args) => emits.push({ name, args }),
+                    });
+                    handle = renderIR({
+                        container,
+                        ir: m.document,
+                        signals: m.signals,
+                        handlers: m.handlers,
+                    });
+                    getPaso = () => m.signals.paso.value;
+                }
+                handle.batcher.flushSync();
+                const buttons = Array.from(container.querySelectorAll("button"));
+                const btnReady = buttons[0]!;
+                const btnNext = buttons[1]!;
+
+                // 1) Con borrador incompleto: Continuar NO debe avanzar ni emitir
+                btnNext.click();
+                handle.batcher.flushSync();
+                const afterIncomplete = {
+                    paso: getPaso(),
+                    text: container.textContent,
+                    emits: emits.slice(),
+                };
+
+                // 2) Marcar listo y pulsar Continuar: avanza a resumen y emite resumen.abierto
+                btnReady.click();
+                handle.batcher.flushSync();
+                btnNext.click();
+                handle.batcher.flushSync();
+                const afterReady = {
+                    paso: getPaso(),
+                    text: container.textContent,
+                    emits: emits.slice(),
+                };
+
+                handle.unmount();
+                return { afterIncomplete, afterReady };
+            };
+
+            const orig = runLane("orig");
+            const ejected = runLane("ejected");
+            const prom = runLane("promoted");
+
+            for (const res of [orig, ejected, prom]) {
+                expect(res.afterIncomplete.paso).toBe("borrador");
+                expect(res.afterIncomplete.text).toContain("borrador");
+                expect(res.afterIncomplete.emits).toEqual([]);
+
+                expect(res.afterReady.paso).toBe("resumen");
+                expect(res.afterReady.text).toContain("resumen");
+                expect(res.afterReady.emits).toEqual([
+                    { name: "resumen.abierto", args: { origen: "guarda" } },
+                ]);
+            }
+        } finally {
+            (globalThis as Record<string, unknown>).document = prevDoc;
+            (globalThis as Record<string, unknown>).window = prevWin;
+            (globalThis as Record<string, unknown>).HTMLElement = prevHTMLElement;
+            (globalThis as Record<string, unknown>).HTMLAnchorElement = prevHTMLAnchorElement;
+            (globalThis as Record<string, unknown>).HTMLInputElement = prevHTMLInputElement;
+            (globalThis as Record<string, unknown>).Element = prevElement;
+            (globalThis as Record<string, unknown>).Node = prevNode;
+            (globalThis as Record<string, unknown>).requestAnimationFrame = prevRAF;
+            (globalThis as Record<string, unknown>).cancelAnimationFrame = prevCAF;
+        }
+    });
 });
 
 describe("Parcheo incremental O(|subárbol|) / O(1) en updateDataModel", () => {

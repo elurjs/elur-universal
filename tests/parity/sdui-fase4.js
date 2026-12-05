@@ -72,8 +72,43 @@ var env = {
     },
 };
 var eq = S.checkEjectPromoteEquivalence(env);
-check("eject/promote equivalence", eq.equivalent === true && eq.behavioralEquivalent === true && eq.behavior.probesRun >= 1);
+check("eject/promote equivalence", eq.equivalent === true && eq.behavioralEquivalent === true && eq.ejectedRuntimeEquivalent === true && eq.behavior.probesRun >= 1);
 check("eject emits @press native ui syntax", eq.code.indexOf("@press=") !== -1 && eq.code.indexOf("on:press=") === -1);
+var guardedEnv = {
+    sdui: 2,
+    seq: 1,
+    docId: "formGuard",
+    signals: { ready: false },
+    doc: {
+        machines: {
+            paso: {
+                initial: "borrador",
+                states: {
+                    borrador: {
+                        on: {
+                            continuar: {
+                                target: "resumen",
+                                cond: { ref: "ready" },
+                                do: [{ emit: "resumen.abierto", args: {} }],
+                            },
+                        },
+                    },
+                    resumen: {},
+                },
+            },
+        },
+        root: {
+            type: "column",
+            id: "root",
+            children: [
+                { type: "text", id: "st", text: { expr: { ref: "paso" } } },
+                { type: "button", id: "next", text: "Continuar", events: { press: { do: [{ send: { machine: "paso", event: "continuar" } }] } } },
+            ],
+        },
+    },
+};
+var eqGuard = S.checkEjectPromoteEquivalence(guardedEnv);
+check("guarded cond+do 3-lane equivalence in QJS", eqGuard.equivalent === true && eqGuard.ejectedRuntimeEquivalent === true && eqGuard.scenariosRun === 2);
 var m = S.elurMachine("flow", { initial: "idle", states: { idle: { on: { go: "done" } }, done: {} } });
 check("elurMachine transitions", m.value === "idle" && m.send("go") === "done" && m.value === "done");
 check("elurExpr evaluates concat", S.elurExpr({ concat: ["v=", { ref: "flow" }] }, { flow: m }) === "v=done");

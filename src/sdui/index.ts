@@ -78,10 +78,10 @@ export {
     checkEjectPromoteEquivalence, ejectA2uiToTs, ejectEnvelopeToTs,
     promoteUiSourceToEnvelope,
 } from "./codegen";
-export type { EjectOpts, EquivalenceResult, PromoteResult } from "./codegen";
+export type { EjectOpts, EquivalenceOpts, EquivalenceResult, PromoteResult } from "./codegen";
 export { elurExpr, elurMachine } from "./codegenRuntime";
 export type {
-    ElurMachineSignal, ElurMachineSpec, ElurMachineTransition,
+    ElurMachineRuntimeCtx, ElurMachineSignal, ElurMachineSpec, ElurMachineTransition,
 } from "./codegenRuntime";
 export {
     buildA2aAgentCard, createAguiAdapter, verifyA2aAgentCardSupport,

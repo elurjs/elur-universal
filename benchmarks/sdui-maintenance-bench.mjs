@@ -453,12 +453,63 @@ record(11, "Ejecución real del TS exportado con `ui` (0 al montar, 1 tras gesto
     gestureExactOnce,
 });
 
+// 12. Formulario con transición condicionada (`cond` + `do`) verificado
+// en los 3 carriles (borrador incompleto y borrador listo).
+const t12 = performance.now();
+const guardedFormEnv = {
+    sdui: SDUI_VERSION,
+    seq: 7,
+    docId: "ops-form",
+    aud: "com.elur.bench",
+    signals: { ready: false },
+    doc: {
+        machines: {
+            paso: {
+                initial: "borrador",
+                states: {
+                    borrador: {
+                        on: {
+                            continuar: {
+                                target: "resumen",
+                                cond: { ref: "ready" },
+                                do: [{ emit: "resumen.abierto", args: { origen: "bench" } }],
+                            },
+                        },
+                    },
+                    resumen: {},
+                },
+            },
+        },
+        root: {
+            type: "column",
+            id: "root",
+            children: [
+                { type: "text", id: "estado", text: { expr: { ref: "paso" } } },
+                {
+                    type: "button",
+                    id: "btn-next",
+                    text: "Continuar",
+                    events: { press: { do: [{ send: { machine: "paso", event: "continuar" } }] } },
+                },
+            ],
+        },
+    },
+};
+const eqGuard = checkEjectPromoteEquivalence(guardedFormEnv, [
+    { kind: "press", nodeId: "btn-next" },
+]);
+record(12, "Formulario con guarda `cond` + `do` verificado en 3 carriles (2 ramas)", eqGuard.equivalent && eqGuard.ejectedRuntimeEquivalent && eqGuard.scenariosRun === 2, {
+    ms: +(performance.now() - t12).toFixed(3),
+    scenariosRun: eqGuard.scenariosRun,
+    ejectedRuntimeEquivalent: eqGuard.ejectedRuntimeEquivalent,
+});
+
 surface.destroy();
 
 const passed = steps.filter((s) => s.ok).length;
 const report = {
     benchmark: "elur-sdui-iterative-maintenance-v1",
-    version: "0.3.3",
+    version: "0.3.4",
     passed,
     total: steps.length,
     allPassed: passed === steps.length,
