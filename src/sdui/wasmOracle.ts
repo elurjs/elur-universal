@@ -36,6 +36,9 @@ export async function createWasmOracle(
             fd_close: () => 0,
             fd_seek: () => 0,
             fd_read: () => 0,
+            fd_fdstat_get: () => 8,
+            fd_prestat_get: () => 8,
+            fd_prestat_dir_name: () => 8,
             environ_sizes_get: (countPtr: number, bufSizePtr: number) => {
                 if (memRef) {
                     const dv = new DataView(memRef.buffer);

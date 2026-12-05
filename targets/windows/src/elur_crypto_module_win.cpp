@@ -12,11 +12,13 @@
 
 #include <windows.h>
 #include <bcrypt.h>
+#include <wincrypt.h>
 #include <map>
 #include <string>
 #include <vector>
 
 #pragma comment(lib, "bcrypt.lib")
+#pragma comment(lib, "crypt32.lib")
 
 extern "C" {
 #include "ed25519/tweetnacl.h"

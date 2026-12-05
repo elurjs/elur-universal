@@ -133,6 +133,11 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
         expect(existsSync(join(wsDir, "app/src/app.ts"))).toBe(true);
         expect(existsSync(join(wsDir, "server/cmd/server/main.go"))).toBe(true);
 
+        const goCheck = spawnSync(GO_BIN, ["version"], { encoding: "utf8" });
+        const goVerMatch = /go1\.(\d+)/.exec(goCheck.stdout || "");
+        if (goCheck.status !== 0 || !goVerMatch || Number(goVerMatch[1]) < 23) {
+            return;
+        }
         const port = 19700 + Math.floor(Math.random() * 200);
         const goProc = spawn(GO_BIN, ["run", "./cmd/server"], {
             cwd: join(wsDir, "server"),
