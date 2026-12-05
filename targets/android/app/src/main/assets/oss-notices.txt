@@ -9,7 +9,8 @@ aparecen aquí.
 
 | Componente | Licencia | Dónde |
 | --- | --- | --- |
-| Yoga (vendorizado) | MIT — Facebook, Inc. and its affiliates | `native/yoga/` (`native/yoga/LICENSE`) |
+| Taffy 0.14 (motor de layout Flexbox + CSS Grid + Block) | MIT — DioxusLabs / Nico Burns & Taffy contributors | `native/layout-taffy/` (compilado en los hosts nativos y en `layout_oracle` / `layout_oracle.wasm`) |
+| Yoga (fallback temporal solo en repo, **no empaquetado por defecto**) | MIT — Facebook, Inc. and its affiliates | `native/yoga/` (`native/yoga/LICENSE`, excluido de paquetes npm y builds por defecto — ADR-0239) |
 | Hermes (binario `libhermesvm.so`) | MIT — Meta Platforms, Inc. and affiliates | `targets/android/app/src/main/cpp/hermes-libs/` (su `LICENSE` viaja junto al binario) |
 | QuickJS-NG (descargado en build, commit fijado) | MIT — F. Bellard, C. Gordon, B. Noordhuis, S. Ibarra Corretgé | `FetchContent` en `targets/*/CMakeLists.txt` |
 | idiomorph (empaquetado dentro de `@elurjs/kit`) | 0BSD | `node_modules/@elurjs/kit/dist/lib/` |
@@ -39,7 +40,33 @@ cumple.
 
 ## Textos de licencia
 
-### MIT — Yoga / Hermes
+### MIT — Taffy
+
+```text
+MIT License
+
+Copyright (c) DioxusLabs & Taffy contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### MIT — Hermes / Yoga (fallback temporal)
 
 ```text
 MIT License

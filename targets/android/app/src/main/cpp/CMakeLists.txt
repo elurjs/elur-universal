@@ -54,7 +54,7 @@ if(NOT EXISTS "${TAFFY_LIB}")
     endif()
     add_custom_command(
         OUTPUT "${TAFFY_LIB}"
-        COMMAND ${CARGO_EXECUTABLE} build --release --lib --target ${TAFFY_RUST_TRIPLE}
+        COMMAND ${CARGO_EXECUTABLE} rustc --release --lib --crate-type staticlib --target ${TAFFY_RUST_TRIPLE}
         WORKING_DIRECTORY "${ELUR_NATIVE_DIR}/layout-taffy"
         COMMENT "Compilando libelur_layout_taffy.a para ${TAFFY_RUST_TRIPLE}"
     )

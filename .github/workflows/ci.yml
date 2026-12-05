@@ -225,6 +225,11 @@ jobs:
         run: bun cli/gen-host-integration.mjs --check \
           --config examples/mareas/elur.app.json
 
+      - name: Build Taffy layout staticlib (arm64-v8a + x86_64)
+        run: |
+          rustup target add aarch64-linux-android x86_64-linux-android
+          (cd native/layout-taffy && cargo rustc --release --lib --crate-type staticlib --target aarch64-linux-android && cargo rustc --release --lib --crate-type staticlib --target x86_64-linux-android)
+
       # V16: los assets JS/HBC están gitignored — sin este paso el APK
       # compilaría sin la app que MainActivity abre. --require-hbc hace
       # el build fail-closed (sin bytecode fresco → no hay APK verde).

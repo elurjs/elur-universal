@@ -67,7 +67,7 @@ jobs:
       - name: Build Taffy layout staticlib (arm64-v8a + x86_64)
         run: |
           rustup target add aarch64-linux-android x86_64-linux-android
-          (cd native/layout-taffy && cargo build --release --lib --target aarch64-linux-android && cargo build --release --lib --target x86_64-linux-android)
+          (cd native/layout-taffy && cargo rustc --release --lib --crate-type staticlib --target aarch64-linux-android && cargo rustc --release --lib --crate-type staticlib --target x86_64-linux-android)
 
       - name: Build APK dev de Mareas (assets + host-integration)
         run: |
