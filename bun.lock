@@ -33,7 +33,7 @@
     },
     "packages/android": {
       "name": "@elurjs/android",
-      "version": "0.2.9",
+      "version": "0.3.0",
       "dependencies": {
         "@babel/core": "^8.0.5",
         "@babel/parser": "8.0.5",
@@ -43,7 +43,7 @@
         "hermes-compiler": "260318099.0.2",
       },
       "peerDependencies": {
-        "@elurjs/universal": "0.2.9",
+        "@elurjs/universal": "0.3.0",
       },
     },
     "packages/i18n": {
@@ -56,45 +56,55 @@
     },
     "packages/linux": {
       "name": "@elurjs/linux",
-      "version": "0.2.9",
+      "version": "0.3.0",
       "dependencies": {
         "@babel/core": "^8.0.5",
         "@babel/parser": "8.0.5",
         "@babel/preset-env": "^8.0.5",
       },
       "optionalDependencies": {
-        "@elurjs/linux-x64": "0.2.9",
+        "@elurjs/linux-x64": "0.3.0",
       },
       "peerDependencies": {
-        "@elurjs/universal": "0.2.9",
+        "@elurjs/universal": "0.3.0",
       },
     },
     "packages/linux-x64": {
       "name": "@elurjs/linux-x64",
-      "version": "0.2.9",
+      "version": "0.3.0",
     },
     "packages/location": {
       "name": "@elurjs/location",
       "version": "0.1.0",
     },
+    "packages/sdui-server": {
+      "name": "@elurjs/sdui-server",
+      "version": "0.3.0",
+      "peerDependencies": {
+        "@elurjs/universal": "^0.3.0",
+      },
+      "optionalPeers": [
+        "@elurjs/universal",
+      ],
+    },
     "packages/windows": {
       "name": "@elurjs/windows",
-      "version": "0.2.9",
+      "version": "0.3.0",
       "dependencies": {
         "@babel/core": "^8.0.5",
         "@babel/parser": "8.0.5",
         "@babel/preset-env": "^8.0.5",
       },
       "optionalDependencies": {
-        "@elurjs/windows-x64": "0.2.9",
+        "@elurjs/windows-x64": "0.3.0",
       },
       "peerDependencies": {
-        "@elurjs/universal": "0.2.9",
+        "@elurjs/universal": "0.3.0",
       },
     },
     "packages/windows-x64": {
       "name": "@elurjs/windows-x64",
-      "version": "0.2.9",
+      "version": "0.3.0",
     },
   },
   "packages": {
@@ -309,6 +319,8 @@
     "@elurjs/linux-x64": ["@elurjs/linux-x64@workspace:packages/linux-x64"],
 
     "@elurjs/location": ["@elurjs/location@workspace:packages/location"],
+
+    "@elurjs/sdui-server": ["@elurjs/sdui-server@workspace:packages/sdui-server"],
 
     "@elurjs/universal": ["@elurjs/universal@0.2.0", "", { "dependencies": { "@elurjs/core": "^4.0.5", "@elurjs/kit": "^2.6.1" }, "bin": { "elur": "cli/elur.mjs" } }, "sha512-bS3ftyYpCNMKqhrLva9BKpSQeG5ltaAozeOHSwZ/BuiqfhgcCdtgjngYJO4F0IEmXXWw9JFk3amUvJJSX4tMbg=="],
 

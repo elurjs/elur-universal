@@ -16,15 +16,23 @@ file(GLOB_RECURSE YOGA_SOURCES ${YOGA_DIR}/*.cpp)
 
 add_library(yogacore STATIC ${YOGA_SOURCES})
 target_include_directories(yogacore PUBLIC ${YOGA_DIR}/..)
-target_compile_options(yogacore PRIVATE -fexceptions -frtti)
+if(ELUR_BUILD_WASM)
+  target_compile_options(yogacore PRIVATE -fno-exceptions)
+else()
+  target_compile_options(yogacore PRIVATE -fexceptions -frtti)
+endif()
 
 add_library(oracle_core STATIC oracle_core.cpp ../layout/elur_layout_style.cpp)
 target_include_directories(oracle_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${YOGA_DIR}/..)
 target_link_libraries(oracle_core PUBLIC yogacore)
+if(ELUR_BUILD_WASM)
+  target_compile_options(oracle_core PRIVATE -fno-exceptions)
+endif()
 
 if(ELUR_BUILD_WASM)
   add_executable(yoga_oracle_wasm oracle_core.cpp ../layout/elur_layout_style.cpp)
   target_include_directories(yoga_oracle_wasm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${YOGA_DIR}/..)
+  target_compile_options(yoga_oracle_wasm PRIVATE -fno-exceptions)
   target_link_libraries(yoga_oracle_wasm PRIVATE yogacore)
   set_target_properties(yoga_oracle_wasm PROPERTIES
     OUTPUT_NAME "yoga_oracle"

@@ -1,6 +1,7 @@
 package elursdui
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -116,7 +117,7 @@ func TestGatewayHealthAndServe(t *testing.T) {
 	ts := httptest.NewServer(gw.Handler())
 	defer ts.Close()
 
-	rev, fh, err := gw.PublishEnvelope(t.Context(), "home", map[string]any{
+	rev, fh, err := gw.PublishEnvelope(context.Background(), "home", map[string]any{
 		"doc": map[string]any{"root": map[string]any{"type": "text", "text": "Hola desde Go"}},
 	})
 	if err != nil || rev != 1 || fh == "" {
