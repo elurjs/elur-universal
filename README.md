@@ -21,10 +21,11 @@ evolved through the ADRs in [docs/adr/](docs/adr/README.md).
 | **Universal UI runtime** | Engine-agnostic core: IR, signals, reconciler and router with zero DOM/platform imports — the same code runs on V8, QuickJS-ng and Hermes, verified by parity lanes. |
 | **Native hosts** | Kotlin/JNI shell for Android, GTK4 host for Linux, WinUI 3 host for Windows — with vendored Yoga layout, platform views, IME, a11y and prebuilt binaries on npm so no C++ toolchain is needed. |
 | **Web target** | SPA/SSG/SSR applicator with hydration-safe rendering and a reference Vite dev server. |
-| **SDUI + A2UI** | Server-driven UI layer: signed envelopes (Ed25519), rich dialect with lowering, A2UI adapter (v0.9 + v1.0), live gateway (`/serve` + `/publish` + SSE/poll) and O(1) data-model patches. |
-| **AI-native tooling** | MCP server (`elur sdui mcp`) that lets AI agents discover the vocabulary (`sdui_catalog`), validate layouts with a C++ Yoga oracle before publishing (`sdui_inspect`/`a2ui_inspect`), publish signed live UI and read user actions — an agent can build a complete multiplatform app in minutes using only the scaffolded docs. |
-| **CLI toolchain** | `elur create/add/build/dev/doctor` plus code generators (ES5, Hermes bytecode, host integration) — runs directly on Node.js 20+ with any package manager. |
-| **Open specification** | The architecture document and contracts (IR, Display List ABI, module ABI) are published CC-BY-4.0 with an OWFa 1.0 grant for implementers; compatibility is enforced by a public TCK. |
+| **SDUI + A2UI v2** | Production-grade server-driven UI (`SDUI_VERSION 2`, `A2UI_WIRE_VERSION 2`): RFC 8785 JCS + Ed25519 (plus opt-in HPKE RFC 9180, hybrid PQC `ed25519+ml-dsa-65`, Merkle audit log), `Root → Keyset → Delegation` trust chains, hash-chained frames, `SignedEpochReset` anti-rollback, PoP/WYSIWYS actions, multi-slot isolation, signed custom catalogs, offline cache and native SSE (`realtime`). |
+| **Server SDKs & TCK** | Official multi-language server SDKs — `@elurjs/sdui-server` (TS/JS Web-Standard for Node 20+, Bun, Deno, Workers) and `server-sdks/go` (Go 1.23+, zero deps) — with SQLite/Postgres/Redis/File stores, AWS/GCP/Vault KMS signers, A2A Agent Card (`/.well-known/agent.json`), AG-UI (`/interop/ag-ui`), OpenTelemetry (`traceparent`/`/metrics`) and executable Server TCK (`elur sdui tck-server`). |
+| **AI-native tooling** | MCP Streamable HTTP + stdio (`sdui_catalog`, `sdui_schema` constrained decoding for OpenAI/Anthropic/Gemini/GBNF, multi-viewport `sdui_inspect`/`a2ui_inspect` with C++/`yoga_oracle.wasm` + SVG/PNG previews, `sdui_simulate`, `sdui_diff`, `a2ui_call_renderer`, Resources/Prompts push) plus bidirectional code bridge (`elur sdui eject` / `promote`). |
+| **CLI toolchain** | `elur create [--mode universal-ai --server go\|ts\|js]`, `add`, `build`, `dev`, `doctor`, `sdui` (`schema`, `tck-server`, `eject`, `promote`, `reset-epoch`, `gateway`, `mcp`) — runs directly on Node.js 20+ with any package manager. |
+| **Open specification** | Architecture, Gateway v1 (`SDUI-GATEWAY-SPEC.md`, OpenAPI 3.1, AsyncAPI 3.0, `catalog.v1.json`) and [`spec/elur-sdui-spec/`](spec/elur-sdui-spec/README.md) published under CC-BY-4.0 + OWFa 1.0, enforced by Host TCK, Server TCK and cross-language crypto vectors (`tests/corpus/crypto-v2.json`). |
 
 Current status: [docs/ESTADO.md](docs/ESTADO.md) (living source per commit) ·
 pending and deferred work: [docs/PENDIENTES.md](docs/PENDIENTES.md) ·
@@ -44,8 +45,11 @@ src/
   adapters/      Kit integration (bridge, SSR, request, history, nav)
   ssr/           SSR applicator (createHtmlApplicator) + render-page
   hydration/     Reserved (data-elur / hydrate() pending consumer)
-  sdui/          Server-driven UI: envelope, lowering, A2UI renderer
-                 (v0.9 + v1.0), gateway live (/serve + /publish + MCP)
+  sdui/          Server-driven UI v2: RFC 8785 JCS, Crypto v2, trust chains
+                 (TUF/UCAN), SignedEpochReset, PoP/WYSIWYS, HPKE/PQC/Merkle,
+                 A2UI (v0.9 + v1.0 RPC), constrained schemas, custom catalogs,
+                 multi-slot, streaming, offline cache, realtime, eject/promote,
+                 AG-UI/A2A interop, OpenTelemetry and WASI yoga_oracle.wasm loader
   backends/      JS side of the applicators: web/ (DOM) + native/
                  (marshaling to the ElurBridge host object)
   native/        Native module contract: def/manifest, wire registry,
@@ -75,18 +79,21 @@ targets/
 
 native/          Shared host C++, platform+engine agnostic:
                  cesm/ (core + qjs/hermes adapters, host tests) and
-                 layout-oracle/ (binary against vendored Yoga)
+                 layout-oracle/ (CLI + C ABI libelur_oracle + prebuilt yoga_oracle.wasm)
 
-packages/        Workspace packages (lockstep platform targets + domain modules):
+packages/        Workspace packages (lockstep platform targets + server SDK + domain modules):
                  Platforms: @elurjs/android, @elurjs/linux (+ @elurjs/linux-x64),
                             @elurjs/windows (+ @elurjs/windows-x64)
+                 Server:    @elurjs/sdui-server (TS/JS Web-Standard SDK)
                  Modules:   @elurjs/i18n, @elurjs/kv, @elurjs/location
+
+server-sdks/     Official non-JS server SDKs: go/ (Go 1.23+, zero external deps)
 
 tests/           unit (vitest+jsdom) · parity (same tests on QuickJS-ng and
                  real Hermes) · stress · e2e (Playwright) · tck ·
-                 wire corpus · layout corpus · i18n corpus · bench
+                 wire corpus · crypto-v2 corpus · layout corpus · i18n corpus · bench
 
-docs/adr/        ADR-0013 … ADR-0223 (index in docs/adr/README.md)
+docs/adr/        ADR-0013 … ADR-0238 (index in docs/adr/README.md)
 ```
 
 ## Golden rules (from the ADRs / A.7)
@@ -117,9 +124,16 @@ required, and works with any package manager (`npm`, `bun`, `pnpm`, `yarn`) —
 `elur add` detects yours from the lockfile:
 
 ```bash
-npx @elurjs/universal@latest create my-app  # lightweight Web + Core scaffold
+npx @elurjs/universal@latest create my-app                       # lightweight Web + Core scaffold
+npx @elurjs/universal@latest create my-ai --mode universal-ai --server ts   # or --server go | js
 cd my-app && npm install
 npm run dev                               # Web dev server + SSE reload
+
+# SDUI/A2UI AI-native tooling:
+npx elur sdui schema --format openai --version 1.0
+npx elur sdui tck-server --url http://127.0.0.1:8471 --tier GW-T3
+npx elur sdui eject docs/home.envelope.json --out src/screens/Home.ts
+npx elur sdui promote src/screens/Home.ts --out docs/home.envelope.json
 
 # Add only the native platforms you need:
 npx elur add windows                      # @elurjs/windows (+ prebuilt .exe on win32-x64)

@@ -8,22 +8,35 @@ con `elur create`. Todo verificado contra `cli/elur.mjs`, `cli/add-platform.mjs`
 
 ## 1. Instalación y arquitectura de paquetes
 
-El ecosistema distribuye versiones sincronizadas (lockstep):
+El ecosistema distribuye 7 paquetes npm en versiones sincronizadas (lockstep, `0.3.x`) más el SDK de servidor en Go:
 
-- **`@elurjs/universal`** — Core + Web + SDUI/A2UI + CLI ligero (`bin: elur`).
-  No arrastra `hermes-compiler`, `@babel/*` ni plantillas nativas.
+- **`@elurjs/universal`** — Core + Web + SDUI/A2UI v2 (`<surface-slot>`,
+  oráculo `yoga_oracle.wasm` embebido) + CLI ligero (`bin: elur`). No arrastra
+  `hermes-compiler`, `@babel/*` ni plantillas nativas.
+- **`@elurjs/sdui-server`** — SDK de servidor SDUI/A2UI v2 para Node.js 20+ y
+  Bun (Gateway HTTP/SSE, Control Plane RFC 9421 / Bearer / JWT, stores
+  Memory/File/SQLite WAL/Postgres/Redis, signers PEM + AWS/GCP/Vault KMS,
+  HPKE RFC 9180, MCP Streamable HTTP `/mcp`, AG-UI y A2A).
+- **`server-sdks/go`** (`github.com/elurjs/elur-universal/server-sdks/go@v0.3.x`) —
+  SDK de servidor en Go 1.23+ con paridad de wire v2 (RFC 8785 JCS, Ed25519,
+  SSE, `/serve`, `/publish`, `/action`, certificado por el Server TCK).
 - **`@elurjs/windows`** (+ **`@elurjs/windows-x64`** automático en Windows x64) —
-  host WinUI 3 precompilado (`elur-windows.exe` + `Bootstrap.dll`, ~2.1 MB) +
-  fuentes MSBuild de respaldo.
+  host WinUI 3 precompilado (`elur-windows.exe` + `Bootstrap.dll`, incluye
+  `realtime` SSE, `crypto` v1.1 y `Slider.step`) + fuentes MSBuild de respaldo.
 - **`@elurjs/linux`** (+ **`@elurjs/linux-x64`** automático en Linux x64) —
-  host GTK4 precompilado (`elur-linux`, ~3.3 MB) + fuentes CMake de respaldo.
-- **`@elurjs/android`** — plantilla Gradle/Kotlin/JNI + `@babel/*` +
-  `hermes-compiler` (HBC 99).
+  host GTK4 + Skia precompilado (`elur-linux`, incluye `libsoup-3.0` SSE,
+  OpenSSL `crypto` v1.1 con HPKE y `Slider.step`) + fuentes CMake de respaldo.
+- **`@elurjs/android`** — plantilla Gradle/Kotlin/JNI (`OkHttp` SSE, `crypto`
+  v1.1, `Slider.step`) + `@babel/*` + `hermes-compiler` (HBC 99).
 
 ```bash
-# 1. Crear proyecto limpio (solo Core + Web de entrada):
+# 1a. Crear proyecto universal estándar (solo Core + Web de entrada):
 npx @elurjs/universal@latest create mi-app --name "Mi App" --id com.acme.miapp --scheme miapp
 cd mi-app && npm install
+
+# 1b. Crear workspace AI-Native (app cliente + servidor SDUI/A2UI v2 en TS, JS o Go):
+npx @elurjs/universal@latest create mi-app-ai \
+  --mode universal-ai --server ts --auth rfc9421 --store sqlite
 
 # 2. Añadir únicamente las plataformas nativas necesarias:
 npx elur add windows     # instala @elurjs/windows (+ prebuilt en win32-x64) y scripts *:windows
@@ -38,25 +51,25 @@ npx elur add android     # instala @elurjs/android, genera targets/android/ y sc
 > `pnpm-lock.yaml`, `yarn.lock`).
 
 `elur create <dir> [--name N] [--id com.x.app] [--scheme s]
+[--mode universal-ai|hybrid|static] [--server go|ts|js|none]
+[--auth dev-token|rfc9421|jwt] [--store memory|sqlite|postgres|redis]
 [--template default|sdui] [--platforms android,linux,windows] [--local]`
 materializa:
 
-- `package.json` — dep `@elurjs/universal` + scripts base (`doctor`, `dev`,
-  `build:web`, `gen:routes`, `sdui:catalog`). Los scripts nativos se
-  agregan con `elur add <target>` (o pasando `--platforms`).
-- `elur.app.json` — identidad T-2: `name`, `applicationId`, `bundleId`,
-  `scheme`, `engine` (`hermes` por defecto), `versionName`/`versionCode`.
-- `src/entry.ts` — composition root único (`mountApp`) y
-  `src/app.ts` — pantalla raíz con el tag `` ui` ``.
+- **En modo app (`--server none`)**: `package.json`, `elur.app.json`,
+  `src/entry.ts` (composition root `mountApp`), `src/app.ts` y `AGENTS.md`.
+  Con `--template sdui` (o `--mode universal-ai|hybrid`) añade llaves Ed25519
+  (`keys/`), `docs/home.envelope.json` firmado, configs MCP (`.mcp.json`,
+  `.vscode/mcp.json`, `.agents/mcp_config.json`, `.cursor/mcp.json`,
+  `opencode.json`), `docs/skills/elur-sdui-mcp/` y el cliente live.
+- **En modo workspace (`--server ts|js|go`)**: genera `elur.workspace.json`,
+  `contracts/` (llaves/catálogos compartidos), `app/` (shell universal con
+  `<surface-slot>`) y `server/` (servidor listo con `@elurjs/sdui-server` o
+  `server-sdks/go`, configurado con `--auth` y `--store`, y certificable vía
+  `elur sdui tck-server --url http://127.0.0.1:8471`).
 - `targets/android/` — **no** se crea en `elur create` salvo que pases
   `--platforms android`; la materializa `elur add android` (sustituyendo
   `applicationId`, `scheme` y marcadores `BEGIN/END ELUR MODULE *`).
-- `AGENTS.md` — contexto para agentes con flujo `elur add`, scripts y
-  reglas. En `sdui` además: contrato MCP completo y configs por cliente
-  (`.mcp.json`, `.agents/mcp_config.json`, `.cursor/mcp.json`,
-  `opencode.json`).
-- `--template sdui` añade llaves Ed25519, `docs/home.envelope.json`
-  firmado, configs MCP, `docs/skills/elur-sdui-mcp/` y el cliente live.
 
 `elur doctor` verifica únicamente las plataformas instaladas en el
 proyecto (`--target web|android|linux|windows` fuerza una específica). En
@@ -150,7 +163,9 @@ Scripts del scaffold (`create-app.mjs`):
 ## 5. Referencia
 
 - Toolchain completo: `node_modules/@elurjs/universal/cli/commands.mjs`
-  (catálogo de comandos y flags).
+  (catálogo de comandos y flags, incluyendo `elur sdui schema|tck-server|eject|promote|mcp|gateway`).
+- Arquitectura SDUI/A2UI v2 y producción (Control Plane, KMS, stores, HPKE):
+  `docs/SDUI-ARQUITECTURA.md` y `docs/skills/elur-sdui-mcp/SKILL.md`.
 - Loop dev y hot reload: el watcher preserva el snapshot de navegación
   y estado entre rebuilds; `--dev-fast` omite la generación de
   bytecode; web recarga sola por SSE.

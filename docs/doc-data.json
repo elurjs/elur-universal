@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-04",
+  "generated": "2026-12-05",
   "note": "generado por cli/gen-doc-data.mjs — fuente de los bloques docgen del documento maestro (check-doc-sync.mjs). No editar a mano.",
   "versions": {
     "IR_VERSION": 10,

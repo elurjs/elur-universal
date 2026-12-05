@@ -5,10 +5,47 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and versions follow [Semantic Versioning](https://semver.org/).
 
 Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
-`@elurjs/linux-x64`, `@elurjs/windows`, `@elurjs/windows-x64`) are
-released in lockstep with `@elurjs/universal` (ADR-0223).
+`@elurjs/linux-x64`, `@elurjs/windows`, `@elurjs/windows-x64`) — and since
+`0.3.0`, `@elurjs/sdui-server` — are released in lockstep with
+`@elurjs/universal` (ADR-0223, ADR-0232).
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
+
+## [0.3.1] — 2026-12-04
+
+### Added
+
+- **`yoga_oracle.wasm` prebuilt en `@elurjs/universal`** (`native/layout-oracle/prebuilt/wasm/yoga_oracle.wasm`), compilado vía WASI (`-fno-exceptions`) con paridad verificada `0.0 px` frente al binario CLI nativo (`createWasmOracle`).
+- **Binario Windows actualizado en `@elurjs/windows-x64`**: `elur-windows.exe` + `Microsoft.WindowsAppRuntime.Bootstrap.dll` y `yoga_oracle.exe` recién compilados en `build-hosts` incluyendo `ElurRealtimeModule`, `crypto` v1.1 y `Slider.step`.
+- **Tags Git sincronizados**: `v0.3.1` y `server-sdks/go/v0.3.1`.
+
+### Fixed
+
+- **Windows linker**: enlace explícito de `crypt32.lib` en `elur_crypto_module_win.cpp` para `CryptBinaryToStringA`.
+- **WASI reactor**: stubs WASI completos (`fd_fdstat_get`, `fd_prestat_get`, `fd_prestat_dir_name`) en `src/sdui/wasmOracle.ts` y `-fno-exceptions` en el target WASM de `native/layout-oracle/CMakeLists.txt`.
+- **CI**: compatibilidad Go 1.23 en `server-sdks/go/crypto_test.go`, actualización de `bun.lock` y holgura de arranque en frío de Go en `test-sdui-fase2-server-tck.test.ts`.
+
+## [0.3.0] — 2026-12-04
+
+### Added
+
+- **Criptografía SDUI/A2UI v2 (`SDUI_VERSION 2`, `A2UI_WIRE_VERSION 2`, ADR-0227..0229, 0236)**:
+  - Canonicalización normativa **RFC 8785 (JCS)** + SHA-256 DOM-free, domain separation explícita (`SIG_DOMAINS`), context binding (`aud`, `docId`, `surfaceId`, `tenant`, `sessionId`, `notBefore`/`notAfter`), Hash-Chained Frames A2UI (`prevHash`/`snapshotHash`), modo binario **CBOR/COSE_Sign1** y corpus cross-language `tests/corpus/crypto-v2.json`.
+  - Cadena de confianza **`Root → SignedKeyset (TUF M-of-N) → DelegationToken (UCAN)`** con atenuación `clientPolicy.grants ∩ delegatedGrants` y revocación sin redeploy.
+  - Anti-rollback irrompible (**`SignedEpochReset`** + `kvEpochSeqStore` durable + `elur sdui reset-epoch`), separación estricta Control Plane / Data Plane (`--data-plane-only`, `--dev-autosign` restringido a dev loopback, auth Bearer + **RFC 9421 HTTP Message Signatures**) y canal cliente→agente con **Proof-of-Possession Ed25519 + WYSIWYS (`frameHash`) + aislamiento `untrustedInputPaths`**.
+  - Confidencialidad opt-in **HPKE (RFC 9180 X25519 + HKDF-SHA256 + AES-256-GCM)**, agilidad PQC híbrida (`ed25519+ml-dsa-65`) y **Transparency Log Merkle (RFC 6962)** con pruebas de inclusión y checkpoints firmados.
+- **Especificación del Gateway v1, Server TCK y SDKs multi-lenguaje (ADR-0230..0232)**:
+  - `spec/SDUI-GATEWAY-SPEC.md`, OpenAPI 3.1 (`spec/gateway.openapi.yaml`), AsyncAPI 3.0 (`spec/gateway.asyncapi.yaml`), fuente única `spec/catalog.v1.json` (`gen:catalog-spec`/`check:catalog-sync`) y certificador **`elur sdui tck-server`** (`GW-T1`/`GW-T2`/`GW-T3`).
+  - **`@elurjs/sdui-server`** (TypeScript/JavaScript ESM standalone Web-Standard `fetch(Request) -> Response` para Node 20+, Bun, Deno y Edge Workers) y **`github.com/elurjs/elur-sdui-go`** (Go 1.23+, cero dependencias externas), ambos certificados en `GW-T3`.
+  - Stores persistentes de producción (**SQLite WAL nativo, PostgreSQL, Redis, FileStore Go**) y firmantes **AWS KMS, GCP Cloud KMS y HashiCorp Vault Transit**.
+  - Nuevo flujo **`elur create --mode universal-ai|hybrid|static --server go|ts|js|none`**.
+- **Capa AI-Native completa (ADR-0233..0235, 0237..0238)**:
+  - Constrained decoding (`elur sdui schema` y tool MCP `sdui_schema` en `json-schema`, `openai`, `anthropic`, `gemini`, `gbnf`) y catálogos personalizados firmados (`defineCatalogComponent`, `SignedCatalogManifest`, `createCatalogRegistry`).
+  - Cierre de A2UI v1.0 (`@index` en `list`, `Slider.steps` → `step` en los 4 aplicadores Web/Android/Linux/Windows, `ValidationResult.{code,severity}`, `SignerGrants.rendererFunctions`, rutas `/rpc/agent` y `/rpc/response`).
+  - MCP de nueva generación (Streamable HTTP `/mcp`, Resources suscribibles + push, Prompts, `a2ui_call_renderer`), feedback loop visual e interactivo (`sdui_inspect` multi-viewport + wireframe SVG y rasterizador **PNG** `type: "image"`, `sdui_simulate`, `sdui_diff`).
+  - Streaming progresivo autenticado (`createProgressiveFramer`, `skeletonComponent`), multi-superficie/multi-agente (`createSurfaceHost`/`createSurfaceSlot`), caché offline firmada + outbox PoP (`createSduiCacheStore`/`createActionOutbox`) y módulo nativo **`realtime`** (SSE en Android, Linux `libsoup-3.0` y Windows WinHTTP) eliminando polling de 400 ms.
+  - Puente bidireccional IA ↔ Código: **`elur sdui eject`** y **`elur sdui promote`** con equivalencia IR verificable.
+  - Interoperabilidad **A2A Agent Card (`/.well-known/agent.json`)**, adaptador **AG-UI (`POST /interop/ag-ui`)**, observabilidad **OpenTelemetry (`traceparent` + `GET /metrics`)** en TS y Go, y especificación abierta **`spec/elur-sdui-spec/`** (CC-BY-4.0 + OWFa 1.0).
 
 ## [0.2.9] — 2026-11-28
 

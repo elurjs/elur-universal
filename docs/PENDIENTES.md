@@ -1,5 +1,23 @@
 # Pendientes — checklist de auditoría documental y deuda
 
+> **Nota 2026-12-04 (`0.3.0` / `0.3.1`):** cerrados los 4 bloques del
+> estándar SDUI/A2UI v2 AI-Native (ADR-0227..0238): criptografía v2
+> (RFC 8785 JCS, domain separation, context binding, UCAN/Keyset,
+> `SignedEpochReset`, PoP/WYSIWYS, HPKE RFC 9180, PQC híbrido
+> `ed25519+ml-dsa-65`, Merkle batch), separación Control/Data Plane
+> (RFC 9421 / Bearer / JWT), SDKs multi-lenguaje (`@elurjs/sdui-server`
+> con stores SQLite/PG/Redis/File + AWS/GCP/Vault KMS + MCP Streamable
+> HTTP + AG-UI/A2A y `server-sdks/go` certificado), Server TCK
+> (`elur sdui tck-server`), `yoga_oracle.wasm` con paridad 0.0 px,
+> cierre de todos los diferidos A2UI v1.0 (`@index`, `Slider.step` en
+> los 4 aplicadores, `ValidationResult.{code,severity}`,
+> `allowedParents`/`allowedChildren`, `CatalogRegistry` firmado, RPC
+> `/rpc/agent`), `<surface-slot>`, `realtime` SSE + `crypto` v1.1 en
+> hosts nativos (Android, Linux y Windows), `elur sdui eject`/`promote`,
+> OTel y especificación independiente en `spec/elur-sdui-spec/`.
+> Además, **Windows nativo (WinUI 3)** quedó implementado (ADR-0220) y
+> distribuido con binario precompilado en `@elurjs/windows-x64`.
+>
 > **Nota 2026-11-13:** este checklist es un snapshot de 2026-10-01/17.
 > El estado vigente está en `docs/ESTADO.md`; la auditoría SOTA y el
 > progreso P0 están en `docs/AUDITORIA-STATE-OF-THE-ART-2026-11.md`.
@@ -32,9 +50,10 @@ también el documento afectado en el mismo commit.
   vendoreado, ObjC++ thin bridge, UIKit. Ejecutable sin Mac hasta
   T1–T5 vía runner `macos-*` de CI (los minutos macOS facturan ×10).
   Detalle: §5, item «Spike iOS».
-- [ ] **Windows nativo** — siguiente target (ADR-0180). El más caro:
-  WinUI 3 no cross-compila con mingw, necesita Windows real o runner
-  `windows-*`. MSIX-first, TSF evitado, PerMonitorV2. Detalle: §5.
+- [x] **Windows nativo** — implementado (ADR-0220, WinUI 3 + QuickJS-ng
+  + `realtime` SSE + `crypto` v1.1 + `Slider.step`) y publicado con
+  binario precompilado en `@elurjs/windows-x64` (`0.3.x`, compilado en
+  CI `windows-latest` con MSBuild/WinUI 3). Detalle histórico: §5.
 
 ### Pendiente por decisión/esfuerzo (viabilidad real)
 

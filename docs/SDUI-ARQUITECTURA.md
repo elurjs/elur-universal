@@ -1,111 +1,56 @@
-# Arquitectura código + superficie SDUI/A2UI
+# Arquitectura código + superficie SDUI/A2UI (v2 · `0.3.x`)
 
-Cómo conviven código TypeScript compilado y superficies server-driven
-en la misma app. Verificado contra `cli/create-app.mjs` (template sdui),
-`src/sdui/client.ts`, `src/sdui/a2ui.ts` y `src/sdui/intents.ts`
-(2026-11).
+Cómo conviven código TypeScript compilado, superficies server-driven firmadas y servidores multi-lenguaje (Go / TypeScript / JavaScript) en Elur Universal. Verificado contra `SDUI_VERSION 2`, `A2UI_WIRE_VERSION 2`, `SDUI_GATEWAY_VERSION 1` (ADR-0227..0238).
 
-## El modelo: shell compilado + región viva
+## 1. El modelo: shell compilado + N regiones vivas (`<surface-slot>`)
 
-El shell (`src/entry.ts`, `src/app.ts`) es TypeScript compilado: chrome,
-navegación, verificación de firma, estado de negocio. Dentro de él, una
-o más regiones son documento:
+El shell (`src/entry.ts`, `src/app.ts`) es TypeScript compilado: chrome, navegación, verificación criptográfica, políticas por superficie y lógica de negocio. Dentro de él conviven una o múltiples regiones vivas aisladas mediante `createSurfaceHost()` + `createSurfaceSlot()` (`src/sdui/surfaceSlot.ts`), cada una con su propia política (`trustedSigners`, `grants` acotados, `SeqStore` durable independiente y `fallback` compilado):
 
 ```ts
-let body: UIResult = ui`<column>…fallback…</column>`;   // región viva
-
-ui`
-    <column>
-        ${chrome}          // compilado: barra, tabs, estado
-        <column>${body}</column>   // vivo: se intercambia en caliente
-    </column>
-`;
+const host = createSurfaceHost();
+const promoSlot = host.register({ id: "nav-promo", policy: promoPolicy, fallback: defaultPromo });
+const copilotSlot = host.register({ id: "copilot", policy: copilotPolicy, fallback: loadingView });
 ```
 
-La interpolación `${body}` es la costura literal: el documento
-materializado monta como un sub-árbol más del árbol compilado.
+Un error o rechazo de firma en un slot nunca afecta al resto de la pantalla.
 
-## Los dos carriles vivos
+## 2. Los dos carriles vivos y streaming progresivo
 
-**SDUI** — documento completo firmado:
+- **SDUI v2 (`fetchServed` + `materializeServed`)**: documento completo firmado con RFC 8785 (JCS), domain separation (`elur.sdui.envelope.v2\0`) y context binding (`aud`, `docId`, `tenant`, `sessionId`, `notBefore`/`notAfter`).
+- **A2UI v1.0 (`mountA2uiSurface` + `verifyA2uiFrames`)**: frames incrementales encadenados criptográficamente (`prevHash` + `snapshotHash`, `elur.a2ui.frame.v2\0`):
+  - `createSurface` / `updateComponents`: remount estructural (soporta `skeletonComponent` y streaming progresivo token-a-UI con `createProgressiveFramer`).
+  - `updateDataModel` (`append: true`): parche **O(1)** in-place sobre signals sin perder foco ni scroll.
+  - **RPC bidireccional sin `eval`**: `callAgentFunction` ↔ `agentFunctionResponse` (`/rpc/agent`) y `callRendererFunction` ↔ `rendererFunctionResponse` (`/rpc/response`), protegido por `SignerGrants.rendererFunctions`.
 
-```ts
-const res = await fetchServed({
-    url: gateway, doc: "home",
-    profile: { platform, ir: IR_VERSION, sdui: SDUI_VERSION },
-    transport, verify,
-    policy: { requireSig: true, trustedSigners, seqs },
-});
-const mounted = materializeServed(res, {
-    actions: { emitAction: (args) => … },
-});
-body = mounted;   // {document, signals, handlers} — mismo shape que ui``
-```
+## 3. Seguridad de grado producción (ADR-0227..0229, 0236)
 
-**A2UI** — mensajes incrementales sobre una superficie:
+1. **Separación Control Plane / Data Plane**: el Data Plane (`/serve`, `/poll`, `/stream`) nunca necesita la llave privada; el Control Plane (`/publish`, `/actions`, `/admin/*`, `/mcp`, `/interop/ag-ui`) exige `Bearer` o **RFC 9421 HTTP Message Signatures** (`--dev-autosign` solo en desarrollo local `127.0.0.1`).
+2. **Cadena de confianza y revocación sin redeploy**: `Root Key (offline/KMS) → SignedKeyset (TUF M-of-N) → DelegationToken (UCAN efímero)` con intersección estricta `clientPolicy.grants ∩ delegatedGrants`.
+3. **Anti-rollback irrompible**: nunca se reinicia `seqStore` por metadatos sin firma; el cliente usa `kvEpochSeqStore` durable y solo acepta un **`SignedEpochReset`** firmado por la Root Key (`elur sdui reset-epoch`).
+4. **Canal de retorno cliente → agente (`POST /action`)**: firmado con **Proof-of-Possession (PoP)** por dispositivo/sesión + **`frameHash` WYSIWYS** (prueba exacta de qué UI vio el usuario) + aislamiento explícito de `untrustedInputPaths` contra Prompt Injection.
+5. **Confidencialidad, PQC y auditoría opt-in**:
+   - **HPKE RFC 9180** (`X25519 + HKDF-SHA256 + AES-256-GCM`, interoperable C++ OpenSSL ↔ Node.js) para superficies con PII.
+   - **Firmas híbridas post-cuánticas** (`ed25519+ml-dsa-65`, fail-closed si falla cualquiera de las dos componentes).
+   - **Transparency Log Merkle (RFC 6962)** con pruebas de inclusión y checkpoints firmados.
 
-```ts
-const surface = mountA2uiSurface(renderer, surfaceId, {
-    actions: a2uiActions({ onAction, onFunction }),
-    mount: (m) => { body = m; },
-});
-for (const m of msgs) surface.apply(m);
-// updateDataModel + append:true = parche O(1) in-place, sin remount;
-// updateComponents / createSurface = remount estructural.
-```
+## 4. Transporte realtime nativo y modo offline-first (ADR-0235)
 
-## Puente de datos — las dos direcciones
+El cliente usa `createRealtimeClient()` (`src/sdui/realtimeModule.ts`) con preferencia automática:
+1. Módulo nativo **`realtime`** (SSE persistente sin polling en Android, Linux `libsoup-3.0` y Windows WinHTTP).
+2. `EventSource` nativo en Web.
+3. Fallback a long-polling solo si el entorno bloquea streams.
 
-**Documento → código**: los intents `{emit:"nombre", args:{…}}`
-(`src/sdui/intents.ts` — requiere `"emit"` en `requires.intents` del
-envelope) aterrizan en `emitAction`. Ahí corre lógica real:
+Con `createSduiCacheStore()` + `createActionOutbox()` (`src/sdui/offlineCache.ts`), el último envelope/checkpoint verificado se sirve offline respetando `notAfter` y las acciones firmadas con PoP se encolan en FIFO para sincronizarse al reconectar.
 
-```ts
-emitAction: (args) => {
-    if (args.name === "ir-a") void router.push(String(args.destino));
-    if (args.name === "comprar") void checkout(args.sku);
-},
-```
+## 5. Servidores multi-lenguaje, catálogos firmados y puente `eject` / `promote`
 
-**Código → documento**: `updateDataModel` con `append:true` escribe en
-el dataModel (parche O(1); los `{ref:"path"}` del doc se repintan
-solos), o escritura directa en `mounted.signals` para señales
-declaradas del doc. El loop completo:
+- **SDKs oficiales certificados (`elur sdui tck-server` `GW-T3`)**: `@elurjs/sdui-server` (TS/JS Web-Standard para Node/Bun/Deno/Workers) y `server-sdks/go` (Go 1.23+, cero dependencias externas), con stores **SQLite WAL, PostgreSQL, Redis, FileStore**, firmantes **AWS KMS, GCP Cloud KMS, HashiCorp Vault Transit**, **A2A Agent Card** (`/.well-known/agent.json`), adaptador **AG-UI** (`POST /interop/ag-ui`) y **OpenTelemetry** (`traceparent` + `GET /metrics`).
+- **Catálogos personalizados firmados**: `defineCatalogComponent` + `SignedCatalogManifest` + `createCatalogRegistry` permiten exponer componentes de marca con `allowedParents`/`allowedChildren` y `fallback` declarativo.
+- **Sin lock-in (`elur sdui eject` / `promote`)**: cualquier envelope SDUI o superficie A2UI se congela a código TypeScript idiomático `ui\`...\`` y viceversa con equivalencia IR verificable.
+- **Oráculo determinista**: `yoga_oracle` en binario nativo, C ABI (`libelur_oracle`) y **`yoga_oracle.wasm`** (WASI, paridad 0.0 px en memoria).
 
-> doc emite → tu lógica resuelve → reescribes el dataModel del doc —
-> sin remount, sin release.
+## 6. Referencias
 
-## Patrones de composición
-
-1. **Doc como ruta entre rutas de código** — `defineRoutes` mezcla
-   componentes compilados y páginas que materializan un doc; `href`
-   navega entre ambos; el doc pide navegación por `emit` →
-   `router.push`.
-2. **Doc embebido en una página de código** — la región viva es una
-   sección (banner de campaña, card promocional) dentro de un árbol
-   compilado con sus propias signals.
-3. **N regiones vivas** — varios `doc`/`surfaceId` coexisten, cada uno
-   con su ciclo de publicación y rev.
-4. **Fallback compilado** — el body arranca como `` ui` `` estático;
-   solo se reemplaza tras verificar firma (`Ed25519 FAIL` → el shell
-   decide, eso es código).
-
-## Estado y frontera
-
-- Signals del doc (`set`/`send`/máquinas de estado) viven **dentro**
-  del documento; signals de la app viven en el código. El doc los
-  expone al código solo vía `emit` (o `mounted.signals` si el código
-  insiste — el contrato limpio es emit→acción→dataModel).
-- **El doc es dato**: solo nodos del catálogo (`sdui_catalog`) — no
-  puede contener componentes TypeScript. La composición va al revés:
-  el código contiene regiones de doc.
-- `TRUSTED_SIGNERS` + `requireSig`: el código solo monta superficies
-  firmadas por `keys/app.key` del propio proyecto. El shell es el
-  perímetro seguro; dentro de él la región cambia tantas veces como el
-  servidor (o el agente por MCP) publique.
-
-## Responsive
-
-Ver `docs/RESPONSIVE.md` — el style del doc corre en el mismo Yoga del
-host (flex/%/wrap/columns intrínsecos) y el viewport entra al doc por
-signals/`updateDataModel` alimentados desde el código.
+- Especificación del Gateway: [spec/SDUI-GATEWAY-SPEC.md](../spec/SDUI-GATEWAY-SPEC.md)
+- Estándar abierto e interoperabilidad: [spec/elur-sdui-spec/README.md](../spec/elur-sdui-spec/README.md)
+- Responsive: [docs/RESPONSIVE.md](./RESPONSIVE.md)
