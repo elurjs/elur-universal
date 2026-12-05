@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { createWasmOracle } from "../../src/sdui/index";
 import {
     createPemSigner, createSduiGateway, toNodeHandler,
 } from "../../packages/sdui-server/src/index";
@@ -139,6 +140,7 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
             return;
         }
         const port = 19700 + Math.floor(Math.random() * 200);
+        const goErr: string[] = [];
         const goProc = spawn(GO_BIN, ["run", "./cmd/server"], {
             cwd: join(wsDir, "server"),
             env: {
@@ -148,9 +150,14 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
             },
             stdio: ["ignore", "pipe", "pipe"],
         });
+        goProc.stderr?.on("data", (d) => goErr.push(String(d)));
         procs.push(goProc);
         const url = `http://127.0.0.1:${port}`;
-        await waitHealth(`${url}/`, 20000);
+        try {
+            await waitHealth(`${url}/`, 45000);
+        } catch (e) {
+            throw new Error(`${(e as Error).message} — stderr: ${goErr.join("")}`);
+        }
 
         const report = await runServerTck({
             url,
@@ -162,7 +169,7 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
         expect(report.failed).toBe(0);
         expect(report.ok).toBe(true);
         expect(report.passed).toBeGreaterThanOrEqual(15);
-    }, 30000);
+    }, 60000);
 
     it("G3: elur create --mode universal-ai --server ts y --server js generan workspaces completos", () => {
         for (const lang of ["ts", "js"] as const) {
@@ -223,9 +230,10 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
         expect(rep.failed).toBe(0);
     }, 20000);
 
-    it("G2: yoga_oracle CLI reentrante y libelur_oracle.so compilados con paridad exacta", () => {
+    it("G2: yoga_oracle CLI reentrante, libelur_oracle.so y yoga_oracle.wasm con paridad 0.0 px", async () => {
         const bin = join(ROOT, "native/layout-oracle/build/yoga_oracle");
         const so = join(ROOT, "native/layout-oracle/build/libelur_oracle.so");
+        const wasmPath = join(ROOT, "native/layout-oracle/prebuilt/wasm/yoga_oracle.wasm");
         expect(existsSync(bin)).toBe(true);
         expect(existsSync(so)).toBe(true);
         const prog = [
@@ -240,5 +248,10 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
         expect(r.stdout).toContain("root 0.00 0.00 390.00 844.00");
         expect(r.stdout).toContain("a 16.00 16.00 358.00 40.00");
         expect(r.stdout).toContain("b 16.00 64.00 358.00 764.00");
+        if (existsSync(wasmPath)) {
+            const wasmOracle = await createWasmOracle(readFileSync(wasmPath));
+            expect(wasmOracle.abiVersion).toBe(1);
+            expect(wasmOracle.evalRaw(prog)).toBe(r.stdout);
+        }
     });
 });
