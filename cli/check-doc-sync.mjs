@@ -236,8 +236,11 @@ const SPEC_INLINE_BLOCKS = {
     "semantics-v": () => String(V.SEMANTICS_VERSION),
     "hbc": () => String(V.HBC),
     "event-contract": () => String(V.EVENT_CONTRACT_VERSION),
-    "parity-lanes": () => String(C.parityLanes),
-    "parity-runs": () => `${C.parityRuns}/${C.parityRuns}`,
+    "parity-lanes": () => String(C.parityLanes + C.stressLanes),
+    "parity-runs": () => {
+        const n = (C.parityLanes + C.stressLanes) * 2;
+        return `${n}/${n}`;
+    },
     "test-counts": () => `**${C.unitFiles} files${C.unitTests ? `, ${C.unitTests} tests` : ""}**`,
     "unit-measured": () => data.unitTestsMeasured ?? "unmeasured",
     "adr-range": () =>
@@ -259,6 +262,10 @@ for (const file of targets) {
             return all;
         }
         const want = gen().trim();
+        if (/\b(?:undefined|NaN)\b/.test(want)) {
+            errors.push(`${file}: bloque '${name}' generó valor inválido '${want}'`);
+            return all;
+        }
         if (body.trim() === want) return all;
         if (!WRITE) {
             errors.push(`${file}: bloque '${name}' desincronizado — \`bun cli/check-doc-sync.mjs --write\``);
@@ -280,6 +287,10 @@ for (const file of specTargets) {
         const inlineGen = SPEC_INLINE_BLOCKS[name];
         if (inlineGen) {
             const want = inlineGen().trim();
+            if (/\b(?:undefined|NaN)\b/.test(want)) {
+                errors.push(`${file}: bloque '${name}' generó valor inválido '${want}'`);
+                return all;
+            }
             if (body.trim() === want) return all;
             if (!WRITE) {
                 errors.push(`${file}: bloque '${name}' desincronizado (esperado '${want}') — \`bun cli/check-doc-sync.mjs --write\``);

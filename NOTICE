@@ -3,8 +3,8 @@ Copyright (c) 2026 Deiver Vasquez
 
 This product includes or bundles software developed by third parties:
 
-  * Yoga (MIT) — Copyright (c) Facebook, Inc. and its affiliates.
-    Vendored in native/yoga/.
+  * Taffy 0.14 (MIT) — Copyright (c) DioxusLabs, Nico Burns and Taffy contributors.
+    Integrated in native/layout-taffy/ behind native/layout/elur_layout.h.
   * Hermes (MIT) — Copyright (c) Meta Platforms, Inc. and affiliates.
     Prebuilt runtime in targets/android/app/src/main/cpp/hermes-libs/.
   * QuickJS-NG (MIT) — Copyright (c) Fabrice Bellard, Charlie Gordon,

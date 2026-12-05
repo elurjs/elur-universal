@@ -15,7 +15,7 @@
 #include <vector>
 
 #include "dlEncoder.h"
-#include "elurYoga.h"
+#include "elurLayout.h"
 #include "rand/elur_random.h"
 
 // CESM (ADR-0055): core + adapter QuickJS desde framework/native/cesm.

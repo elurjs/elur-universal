@@ -15,17 +15,24 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python cryptography for GW-T3 TCK
+        run: python3 -m pip install --quiet cryptography
 
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: TypeScript typecheck
         run: bun run typecheck
 
-      - name: Verify catalog.v1.json & docs synchronization
+      - name: Verify catalog.v1.json, docs & first-run smoke
         run: |
           bun run check:catalog-sync
           bun run check:doc-sync
+          bun run check:first-run
 
       - name: Build layout_oracle (Taffy native CLI + WASM)
         run: |
@@ -61,6 +68,22 @@ jobs:
           go-version: "1.23"
       - name: Run Go SDK test suite
         run: go test -race -v ./...
+
+  python-sdk:
+    name: Python SDK (RFC 8785 JCS, Crypto v2, Isolation & Gateway)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server-sdks/python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install cryptography
+        run: python3 -m pip install --quiet cryptography
+      - name: Run Python SDK test suite
+        run: PYTHONPATH=. python3 -m unittest discover -s tests -v
 
   layout-oracle-wasm:
     name: Build layout_oracle.wasm (Taffy wasm32)

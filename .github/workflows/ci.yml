@@ -30,6 +30,9 @@ jobs:
       - name: Presupuesto de divergencias
         run: bun cli/check-divergences.mjs
 
+      - name: First-run clean scaffold & lockfile sync
+        run: bun run check:first-run
+
       # Antes de los unit: test-core-boundary inspecciona los bundles
       # reales (sin ellos el check de fugas DOM no tiene sobre qué correr).
       - name: Toolchain — bundles → ES5 → HBC

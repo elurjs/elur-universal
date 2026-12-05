@@ -187,6 +187,108 @@ describe("ADR-0233 — Constrained Decoding Schema Compiler & Signed Custom Cata
         expect(parsed.json_schema.strict).toBe(true);
         assertOpenAiStrict(parsed.json_schema.schema);
     });
+
+    it("A1.3: contratos estrictos por proveedor para Gemini, Anthropic y GBNF (v1.0/v0.9, compact/full y CLI)", () => {
+        const VALID_GEMINI_TYPES = new Set(["OBJECT", "ARRAY", "STRING", "NUMBER", "INTEGER", "BOOLEAN"]);
+        const assertGeminiValid = (node: unknown, path = "$"): void => {
+            expect(node && typeof node === "object" && !Array.isArray(node), `${path} debe ser objeto`).toBe(true);
+            const obj = node as Record<string, unknown>;
+            expect(Object.keys(obj).length, `${path} no puede ser esquema vacío {}`).toBeGreaterThan(0);
+            expect(obj.$schema, `${path} no debe incluir $schema`).toBeUndefined();
+            expect(obj.additionalProperties, `${path} Gemini prohíbe additionalProperties`).toBeUndefined();
+            expect(obj.oneOf, `${path} Gemini prohíbe oneOf`).toBeUndefined();
+            expect(obj.default, `${path} Gemini no soporta default`).toBeUndefined();
+            expect(obj.minLength, `${path} Gemini no soporta minLength`).toBeUndefined();
+            if (obj.anyOf) {
+                expect(Array.isArray(obj.anyOf)).toBe(true);
+                (obj.anyOf as unknown[]).forEach((v, i) => assertGeminiValid(v, `${path}.anyOf[${i}]`));
+                return;
+            }
+            expect(typeof obj.type === "string" && VALID_GEMINI_TYPES.has(obj.type), `${path} type inválido: ${String(obj.type)}`).toBe(true);
+            if (obj.type === "OBJECT") {
+                const props = obj.properties as Record<string, unknown> | undefined;
+                expect(props && Object.keys(props).length > 0, `${path} OBJECT debe tener properties no vacías`).toBe(true);
+                for (const [k, v] of Object.entries(props!)) {
+                    assertGeminiValid(v, `${path}.properties.${k}`);
+                }
+            }
+            if (obj.type === "ARRAY") {
+                assertGeminiValid(obj.items, `${path}.items`);
+            }
+        };
+
+        const assertAnthropicValid = (node: unknown, path = "$"): void => {
+            expect(node && typeof node === "object" && !Array.isArray(node), `${path} debe ser objeto`).toBe(true);
+            const obj = node as Record<string, unknown>;
+            expect(Object.keys(obj).length, `${path} no puede ser esquema vacío {}`).toBeGreaterThan(0);
+            expect(obj.$schema, `${path} no debe incluir $schema`).toBeUndefined();
+            expect(obj.oneOf, `${path} debe usar anyOf en lugar de oneOf`).toBeUndefined();
+            if (obj.properties && typeof obj.properties === "object") {
+                for (const [k, v] of Object.entries(obj.properties as Record<string, unknown>)) {
+                    assertAnthropicValid(v, `${path}.properties.${k}`);
+                }
+            }
+            if (obj.items) assertAnthropicValid(obj.items, `${path}.items`);
+            if (Array.isArray(obj.anyOf)) {
+                (obj.anyOf as unknown[]).forEach((v, i) => assertAnthropicValid(v, `${path}.anyOf[${i}]`));
+            }
+        };
+
+        const assertGbnfValid = (grammar: string, version: "1.0" | "0.9"): void => {
+            const lines = grammar.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+            const defined = new Set<string>();
+            const bodies: string[] = [];
+            for (const line of lines) {
+                const m = /^([a-z][a-z0-9-]*)\s*::=\s*(.+)$/.exec(line);
+                expect(m, `regla GBNF inválida: ${line}`).not.toBeNull();
+                defined.add(m![1]);
+                bodies.push(m![2]);
+            }
+            expect(defined.has("root")).toBe(true);
+            // Verificar que cada no-terminal referenciado fuera de literales/char-classes existe
+            for (const body of bodies) {
+                const stripped = body
+                    .replace(/"(?:\\.|[^"\\])*"/g, " ")
+                    .replace(/\[(?:\\.|[^\]\\])*\]/g, " ");
+                const refs = stripped.match(/\b[a-z][a-z0-9-]*\b/g) ?? [];
+                for (const ref of refs) {
+                    expect(defined.has(ref), `no-terminal GBNF indefinido: ${ref}`).toBe(true);
+                }
+            }
+            expect(grammar).toContain(version === "1.0" ? "@path" : "path");
+            expect(grammar).toContain("gridTemplateColumns");
+        };
+
+        for (const version of ["1.0", "0.9"] as const) {
+            for (const profile of ["compact", "full"] as const) {
+                const gem = compileSduiSchema({ format: "gemini", version, profile });
+                assertGeminiValid(gem);
+
+                const ant = compileSduiSchema({ format: "anthropic", version, profile }) as {
+                    name: string;
+                    description: string;
+                    input_schema: Record<string, unknown>;
+                };
+                expect(ant.name).toBe("elur_a2ui_publish");
+                expect(ant.input_schema.type).toBe("object");
+                assertAnthropicValid(ant.input_schema);
+
+                const gbnf = compileSduiSchema({ format: "gbnf", version, profile }) as string;
+                assertGbnfValid(gbnf, version);
+            }
+        }
+
+        // CLI live para los tres formatos
+        for (const fmt of ["gemini", "anthropic", "gbnf"] as const) {
+            const cli = spawnSync("bun", [ELUR_CLI, "sdui", "schema", "--format", fmt, "--version", "1.0"], {
+                cwd: ROOT, encoding: "utf8",
+            });
+            expect(cli.status, `CLI --format ${fmt} falló`).toBe(0);
+            if (fmt === "gemini") assertGeminiValid(JSON.parse(cli.stdout));
+            if (fmt === "anthropic") assertAnthropicValid(JSON.parse(cli.stdout).input_schema);
+            if (fmt === "gbnf") assertGbnfValid(cli.stdout, "1.0");
+        }
+    });
 });
 
 describe("ADR-0234 — A2UI v1.0 Closure, Feedback Loop Visual/Interactivo y MCP Next-Gen", () => {

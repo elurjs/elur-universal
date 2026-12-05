@@ -20,7 +20,7 @@
 #include "elur_host.h"
 #include "elur_js.h"
 #include "elur_modules.h" // jsonEscape compartido (payloads)
-#include "elur_yoga.h"
+#include "elur_layout_host.h"
 #include "native/skia-tree/elur_skia_tree.h"
 
 #include <algorithm>

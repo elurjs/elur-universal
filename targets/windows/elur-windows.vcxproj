@@ -103,7 +103,7 @@
     <ClCompile Include="src\elur_ui_module_win.cpp" />
     <ClCompile Include="src\elur_modules.cpp" />
     <ClCompile Include="src\elur_state_module.cpp" />
-    <ClCompile Include="src\elur_yoga.cpp" />
+    <ClCompile Include="src\elur_layout_host.cpp" />
     <!-- Motor de layout Taffy enlazado como elur_layout_taffy.lib via native/layout/elur_layout.h (ADR-0239) -->
     <!-- TweetNaCl vendored: código upstream, no aplicar SDL ni warnings de conversión -->
     <ClCompile Include="$(ElurNativeDir)\ed25519\tweetnacl.c">

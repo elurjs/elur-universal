@@ -37,7 +37,7 @@
     "parityLanes": 62,
     "stressLanes": 1,
     "wireCorpusCases": 12,
-    "layoutCorpusCases": 38,
+    "layoutCorpusCases": 43,
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,

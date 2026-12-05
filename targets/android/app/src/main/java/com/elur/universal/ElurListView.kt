@@ -38,7 +38,7 @@ import org.json.JSONObject
  * - `children` → recursivo.
  *
  * Layout de fila (ADR-0121): un árbol Yoga por view-holder — los nodos internos se registran al
- * inflar (`ElurRowYoga.node`/`style`) y [YogaRowScope] posiciona a las hijas por los rects del
+ * inflar (`ElurRowLayout.node`/`style`) y [ElurRowScope] posiciona a las hijas por los rects del
  * cálculo real (gap, justifyContent, alignItems, flexGrow, edges lógicos… todo el vocabulario del
  * wrapper). Las hojas miden su View real vía `measureRowNode`. La raíz ocupa MATCH_PARENT ×
  * rowHeight (fija — el contrato virtual ya exige altura fija).
@@ -77,7 +77,7 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
     private var rowHeightPx = 0
     private var rowHeightLogical = 0f
     /** Árboles Yoga vivos de los holders — se liberan en release()/template swap (ADR-0121). */
-    private val liveTrees = mutableSetOf<ElurRowYoga.RowTree>()
+    private val liveTrees = mutableSetOf<ElurRowLayout.RowTree>()
     /** Último {y,vh} reportado — dedup del layout listener (ver init). */
     private var lastReportedY = -1f
     private var lastReportedX = -1f
@@ -295,7 +295,7 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
         rowHeightLogical = rowHeight.toFloat()
         // Los holders de la plantilla previa se scrappean con ella —
         // sus árboles Yoga mueren aquí (los nuevos se crean al inflar).
-        liveTrees.forEach { ElurRowYoga.treeFree(it) }
+        liveTrees.forEach { ElurRowLayout.treeFree(it) }
         liveTrees.clear()
         val t = parseRow(template)
         indexTree(t, intArrayOf(0))
@@ -349,7 +349,7 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
 
     /** Libera los árboles Yoga de los holders — el renderer lo llama al morir el nodo lista. */
     fun release() {
-        liveTrees.forEach { ElurRowYoga.treeFree(it) }
+        liveTrees.forEach { ElurRowLayout.treeFree(it) }
         liveTrees.clear()
     }
 
@@ -472,16 +472,16 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             binds: MutableList<Pair<Set<String>, (JSONObject) -> Unit>>,
             guard: BooleanArray,
             seq: Int,
-            tree: ElurRowYoga.RowTree,
+            tree: ElurRowLayout.RowTree,
             parentKey: Int
     ): View {
         val pid = rowPseudoId(seq, t)
-        // ADR-0121: contenedores → YogaRowScope (posiciona por rects del
+        // ADR-0121: contenedores → ElurRowScope (posiciona por rects del
         // árbol); el resto sale de la fábrica común.
         val view: View =
                 when (t.type) {
                     "column", "row", "list" ->
-                            YogaRowScope(context).apply {
+                            ElurRowScope(context).apply {
                                 rowTree = tree
                                 nodeKey = pid
                             }
@@ -493,16 +493,16 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
                     }
                     else -> host.createRowView(t.type, pid)
                 }
-        ElurRowYoga.node(tree, pid, parentKey, t.type)
+        ElurRowLayout.node(tree, pid, parentKey, t.type)
         tree.views[pid] = view
         // Estilo estático: todo al nodo Yoga EXCEPTO padding en hojas —
         // ahí es visual (setPadding entra en la medida intrínseca;
         // mandarlo además a Yoga doblaría el inset). En contenedores el
         // padding es puro Yoga (el padding de la ViewGroup es inerte).
-        val isScope = view is YogaRowScope
+        val isScope = view is ElurRowScope
         for ((k, v) in t.style) {
             if (!isScope && k.startsWith("padding")) applyRowPadding(view, mapOf(k to v))
-            else ElurRowYoga.style(tree, pid, k, v)
+            else ElurRowLayout.style(tree, pid, k, v)
         }
         host.applyRowStyles(view, t.style, pid)
         if (t.props.isNotEmpty()) host.applyRowProps(view, pid, t.props)
@@ -542,7 +542,7 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
                                     if (!isScope && k.startsWith("padding")) {
                                         applyRowPadding(view, mapOf(k to v))
                                     } else {
-                                        ElurRowYoga.style(tree, pid, k, v)
+                                        ElurRowLayout.style(tree, pid, k, v)
                                     }
                                     view.requestLayout()
                                 } else {
@@ -551,7 +551,7 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
                             }
             )
         }
-        if (view is YogaRowScope) {
+        if (view is ElurRowScope) {
             for (c in t.children) {
                 val child = inflateRow(c, keyRef, binds, guard, seq, tree, pid)
                 view.addKeyedChild(child, rowPseudoId(seq, c))
@@ -837,16 +837,16 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             // estrechas que el RecyclerView).
             // ADR-0121: un árbol Yoga por holder — la plantilla se
             // registra al inflar y los binds la parchean por pseudo-id.
-            val tree = ElurRowYoga.treeCreate()
+            val tree = ElurRowLayout.treeCreate()
             liveTrees.add(tree)
             val seq = holderSeq++
             val root = inflateRow(t, keyRef, binds, guard, seq, tree, 0)
-            (root as? YogaRowScope)?.apply {
+            (root as? ElurRowScope)?.apply {
                 isTreeRoot = true
                 fixedHeightPx = if (!isHorizontal) rowHeightPx else 0
             }
             if (rowHeightLogical > 0f) {
-                ElurRowYoga.style(
+                ElurRowLayout.style(
                         tree,
                         rowPseudoId(seq, t),
                         if (isHorizontal) "width" else "height",

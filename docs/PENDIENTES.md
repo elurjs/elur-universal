@@ -210,39 +210,14 @@ reporte nuevo:
 
 ## 3. Gaps de tooling/contrato verificados en código
 
-**Abiertos — A2UI v1.0 (ADR-0222, 2026-11-24):**
+**Cerrados en `0.3.4` — A2UI v1.0 (ADR-0222 / ADR-0234):**
 
-- [ ] **`@index` sin scope de índice de fila** — la directiva v1.0 se
-  rechaza con `sdui.a2ui.directive`/`sdui.a2ui.index` porque el
-  contrato `list{items,fields,renderItem}` no expone el índice en el
-  scope de fila. Cerrarlo = contrato nuevo del dialecto en
-  `src/sdui/lower.ts` (campo reservado tipo `$index` en el scope de
-  `renderItem`), ADR + parity; **no** toca los cuatro aplicadores (la
-  expansión es lowering-side).
-- [ ] **`Slider.steps` sin prop `step`** — v1.0 la trae; el dialecto
-  `slider` solo tiene `min`/`max`/`value` → diagnóstico
-  `sdui.a2ui.component` + continuo. Cerrarlo = prop `step` en el
-  vocabulario + los cuatro aplicadores (`<input step>` web,
-  `SeekBar.incrementProgressBy` Android, `GtkAdjustment` step Linux,
-  `Slider.StepFrequency` MUXC Windows) + catálogo IR + TCK.
-- [ ] **`ValidationResult.{code,severity}`** de checks v1.0 no se
-  propagan — hoy `valid`+`message` llegan al `invalid` semántico;
-  `severity` (error/warning/info) debería teñir el mensaje y `code`
-  exponerse al host. Requiere extender el contrato semántico del
-  mensaje de checks.
-- [ ] **`allowedParents`/`allowedChildren` sin enforcement** — el
-  catálogo básico no los declara; cuando un catálogo externo los traiga
-  hay que validarlos en `nodeFor` (rechazo `sdui.a2ui.composition`).
-- [ ] **Catálogos no-básicos sin registry** — `@catalogId`/
-  `createSurface.catalogId` solo aceptan los dos básicos conocidos;
-  un catálogo externo exige fetch + validación del schema (hoy cae a
-  fallback declarativo con `sdui.a2ui.catalog`, que es lo honesto pero
-  no renderiza el componente).
-- [ ] **RPC outbound sin wiring al gateway** — `takeOutbound()`/
-  `onOutbound` existen a nivel renderer; `mountA2uiSurface` aún no
-  plombea la cola al canal `sdui_actions` para que
-  `callAgentFunction`/`rendererFunctionResponse` cierren el ciclo
-  contra un agente real por MCP/gateway.
+- [x] **`@index` en scope de fila** — implementado en `src/sdui/a2ui.ts` y `src/sdui/lower.ts` (expuesto en el scope de `renderItem` en listas).
+- [x] **`Slider.steps` / prop `step`** — implementado en el vocabulario IR, `src/sdui/a2ui.ts`, catálogo (`spec/catalog.v1.json`) y los cuatro aplicadores (Web `<input step>`, Android `SeekBar`, Linux `GtkAdjustment`, Windows `Slider.StepFrequency`).
+- [x] **`ValidationResult.{code,severity}`** — propagados desde los checks v1.0 (`error`/`warning`/`info` + `code`) en `src/sdui/a2ui.ts` y verificados en `tests/unit/test-sdui-fase3-ai-native.test.ts`.
+- [x] **`allowedParents`/`allowedChildren`** — validados en `src/sdui/a2ui.ts` con rechazo `sdui.a2ui.composition`.
+- [x] **Catálogos no-básicos con `CatalogRegistry` firmado** — implementado `CatalogRegistry` firmado por Ed25519 en `src/sdui/catalogRegistry.ts` (`ADR-0234`).
+- [x] **RPC outbound cableado al gateway (`/rpc/agent`)** — `mountA2uiSurface` cablea `callAgentFunction`/`rendererFunctionResponse` al gateway y servidor SDK (`@elurjs/sdui-server`).
 
 **Resueltos 2026-10-02 (ADR-0111):**
 

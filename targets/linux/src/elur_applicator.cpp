@@ -7,7 +7,7 @@
 #include "elur_clip.h"
 #include "elur_fonts.h"
 #include "elur_js.h"
-#include "elur_yoga.h"
+#include "elur_layout_host.h"
 #include <algorithm>
 #include <cinttypes>
 #include <cmath>

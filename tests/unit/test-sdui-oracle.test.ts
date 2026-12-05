@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-    a11yRules, irToOracleInput, layoutRules, mountEnvelope,
+    a11yRules, contrastRatio, irToOracleInput, layoutRules, mountEnvelope,
     parseOracleRects, SDUI_VERSION,
     type SduiEnvelope,
 } from "../../src/sdui/index";
@@ -315,5 +315,69 @@ describe("sdui oracle — strict flex smells (paridad con warnLayoutSmells del r
         expect(flex.length).toBe(1);
         expect(flex[0].nodeId).toBe("t");
         expect(flex[0].message).toContain("texto largo");
+    });
+});
+
+describe("sdui oracle — calidad visual automática (WCAG AA + texto truncado/comprimido)", () => {
+    it("contrastRatio calcula WCAG 2.1 exacto (negro/blanco=21, gris claro/blanco falla AA)", () => {
+        expect(contrastRatio("#000000", "#ffffff")).toBeCloseTo(21, 2);
+        expect(contrastRatio("#ffffff", "#ffffff")).toBeCloseTo(1, 2);
+        expect(contrastRatio("#999999", "#ffffff")!).toBeLessThan(4.5);
+        expect(contrastRatio("#595959", "#ffffff")!).toBeGreaterThan(4.5);
+    });
+
+    it("a11yRules detecta contraste WCAG AA bajo heredando backgroundColor del padre y respeta texto grande", () => {
+        const input = irToOracleInput({
+            type: "column", id: "card",
+            style: { backgroundColor: "#ffffff" },
+            children: [
+                { type: "text", id: "low", text: "Texto suave", style: { color: "#aaaaaa", fontSize: 14 } },
+                { type: "text", id: "ok", text: "Texto legible", style: { color: "#222222", fontSize: 14 } },
+                // #767676 sobre #ffffff ≈ 4.54:1; #8a8a8a sobre #ffffff ≈ 3.45:1 (falla normal 4.5, pasa grande 3.0)
+                { type: "text", id: "largeOk", text: "Título grande", style: { color: "#8a8a8a", fontSize: 20 } },
+            ],
+        } as never, {}, { w: 390, h: 844 });
+        const rects = {
+            card: { x: 0, y: 0, w: 390, h: 200 },
+            low: { x: 0, y: 0, w: 120, h: 20 },
+            ok: { x: 0, y: 20, w: 120, h: 20 },
+            largeOk: { x: 0, y: 40, w: 160, h: 28 },
+        };
+        const diags = a11yRules(input.nodes, rects).filter((d) => d.rule === "sdui.a11y.contrast");
+        expect(diags.map((d) => d.nodeId)).toEqual(["low"]);
+    });
+
+    it("layoutRules detecta texto truncado por maxLines y caja con height insuficiente (text-cramped)", () => {
+        const input = irToOracleInput({
+            type: "column", id: "root",
+            children: [
+                {
+                    type: "text", id: "trunc",
+                    text: "Este es un texto muy largo que definitivamente supera una sola línea en 80pt",
+                    props: { maxLines: 1 },
+                    style: { width: 80, fontSize: 16 },
+                },
+                {
+                    type: "text", id: "cramp",
+                    text: "Texto de varias líneas forzado dentro de una caja fija diminuta de doce puntos",
+                    style: { width: 80, height: 12, fontSize: 16 },
+                },
+                {
+                    type: "text", id: "ok",
+                    text: "Corto",
+                    style: { width: 200, fontSize: 16 },
+                },
+            ],
+        } as never, {}, { w: 390, h: 844 });
+        const rects = {
+            root: { x: 0, y: 0, w: 390, h: 300 },
+            trunc: { x: 0, y: 0, w: 80, h: 20 },
+            cramp: { x: 0, y: 20, w: 80, h: 12 },
+            ok: { x: 0, y: 32, w: 200, h: 20 },
+        };
+        const diags = layoutRules(input.nodes, rects, { w: 390, h: 844 });
+        expect(diags.some((d) => d.rule === "sdui.layout.text-truncated" && d.nodeId === "trunc")).toBe(true);
+        expect(diags.some((d) => d.rule === "sdui.layout.text-cramped" && d.nodeId === "cramp")).toBe(true);
+        expect(diags.some((d) => d.nodeId === "ok")).toBe(false);
     });
 });

@@ -293,13 +293,39 @@ function toOpenAiStrictSchema(node: unknown): Record<string, unknown> {
     return out;
 }
 
+/** Normaliza un JSON Schema al subconjunto aceptado por Gemini `responseSchema`
+ *  (OpenAPI 3.0 / `google.ai.generativelanguage.v1beta.Schema`):
+ *  - Tipos en MAYÚSCULAS (`OBJECT`, `ARRAY`, `STRING`, `NUMBER`, `BOOLEAN`).
+ *  - Todo `OBJECT` tiene `properties` no vacías (los mapas abiertos
+ *    `dataModel`/`context` se serializan como `STRING` JSON).
+ *  - Sin `$schema`, `additionalProperties`, `default`, `minLength` ni `oneOf`
+ *    (`oneOf` → `anyOf`; `{}` libre → `STRING` JSON). */
 function stripForGemini(node: unknown): unknown {
     if (Array.isArray(node)) return node.map(stripForGemini);
     if (!node || typeof node !== "object") return node;
     const src = node as Record<string, unknown>;
+    const keys = Object.keys(src);
+    if (keys.length === 0) {
+        return {
+            type: "STRING",
+            description: "JSON-encoded value (string, number, boolean, or null)",
+        };
+    }
+    if (src.type === "object" && (!src.properties || Object.keys(src.properties as Record<string, unknown>).length === 0)) {
+        return {
+            type: "STRING",
+            description: typeof src.description === "string"
+                ? src.description
+                : "JSON-encoded object map",
+        };
+    }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(src)) {
-        if (k === "$schema" || k === "additionalProperties" || k === "oneOf" || k === "default") {
+        if (k === "$schema" || k === "additionalProperties" || k === "default" || k === "minLength") {
+            continue;
+        }
+        if (k === "oneOf" && Array.isArray(v)) {
+            out.anyOf = v.map(stripForGemini);
             continue;
         }
         if (k === "type" && Array.isArray(v)) {
@@ -315,12 +341,60 @@ function stripForGemini(node: unknown): unknown {
     return out;
 }
 
+/** Normaliza un JSON Schema para Anthropic `tools[].input_schema`:
+ *  - Elimina `$schema`, convierte `oneOf` → `anyOf` y reemplaza `{}` libre por
+ *    unión explícita escalar/objeto/null. */
+function toAnthropicToolSchema(node: unknown): Record<string, unknown> {
+    if (!node || typeof node !== "object" || Array.isArray(node)) {
+        return {};
+    }
+    const src = node as Record<string, unknown>;
+    if (Object.keys(src).length === 0) {
+        return {
+            anyOf: [
+                { type: "string" },
+                { type: "number" },
+                { type: "boolean" },
+                { type: "object" },
+                { type: "null" },
+            ],
+        };
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(src)) {
+        if (k === "$schema") continue;
+        if (k === "oneOf" && Array.isArray(v)) {
+            out.anyOf = v.map((item) => toAnthropicToolSchema(item));
+            continue;
+        }
+        if (k === "anyOf" && Array.isArray(v)) {
+            out.anyOf = v.map((item) => toAnthropicToolSchema(item));
+            continue;
+        }
+        if (k === "items" && v && typeof v === "object") {
+            out.items = toAnthropicToolSchema(v);
+            continue;
+        }
+        if (k === "properties" && v && typeof v === "object" && !Array.isArray(v)) {
+            const props: Record<string, unknown> = {};
+            for (const [pk, pv] of Object.entries(v as Record<string, unknown>)) {
+                props[pk] = toAnthropicToolSchema(pv);
+            }
+            out.properties = props;
+            continue;
+        }
+        out[k] = v;
+    }
+    return out;
+}
+
 function buildGbnfGrammar(opts: SchemaCompileOpts): string {
     const components = collectComponents(opts);
     const styleKeys = (opts.profile ?? "compact") === "compact"
         ? COMPACT_STYLE_KEYS
         : Array.from(STRICT_FLEXBOX_KEYS).sort();
     const version = opts.version ?? "1.0";
+    const pathKey = version === "1.0" ? "@path" : "path";
     const quoteLit = (s: string) => `"\\"${s}\\""`;
     const compAlt = components.map(quoteLit).join(" | ");
     const styleAlt = styleKeys.map(quoteLit).join(" | ");
@@ -328,7 +402,7 @@ function buildGbnfGrammar(opts: SchemaCompileOpts): string {
 
     return [
         "# Elur A2UI Constrained Decoding Grammar (GBNF — ADR-0233)",
-        `root ::= "{" ws "\\"surfaceId\\"" ws ":" ws string "," ws "\\"messages\\"" ws ":" ws "[" ws message ("," ws message)* ws "]" ws "}"`,
+        `root ::= "{" ws "\\"surfaceId\\"" ws ":" ws string ("," ws "\\"append\\"" ws ":" ws boolean)? "," ws "\\"messages\\"" ws ":" ws "[" ws message ("," ws message)* ws "]" ws "}"`,
         `message ::= "{" ws "\\"version\\"" ws ":" ws ${verLit} "," ws (create-surface | update-components | update-data) ws "}"`,
         `create-surface ::= "\\"createSurface\\"" ws ":" ws "{" ws "\\"surfaceId\\"" ws ":" ws string "," ws "\\"catalogId\\"" ws ":" ws string ("," ws "\\"components\\"" ws ":" ws "[" ws comp-list ws "]")? ws "}"`,
         `update-components ::= "\\"updateComponents\\"" ws ":" ws "{" ws "\\"surfaceId\\"" ws ":" ws string "," ws "\\"components\\"" ws ":" ws "[" ws comp-list ws "]" ws "}"`,
@@ -336,7 +410,10 @@ function buildGbnfGrammar(opts: SchemaCompileOpts): string {
         `comp-list ::= component ("," ws component)*`,
         `component ::= "{" ws "\\"id\\"" ws ":" ws string "," ws "\\"component\\"" ws ":" ws component-name ("," ws comp-field)* ws "}"`,
         `component-name ::= ${compAlt}`,
-        `comp-field ::= ("\\"text\\"" | "\\"label\\"" | "\\"child\\"" | "\\"variant\\"") ws ":" ws string | "\\"children\\"" ws ":" ws "[" ws string ("," ws string)* ws "]" | "\\"style\\"" ws ":" ws style-obj | "\\"pending\\"" ws ":" ws boolean`,
+        `path-ref ::= "{" ws "\\"${pathKey}\\"" ws ":" ws string ws "}"`,
+        `dyn-string ::= string | path-ref`,
+        `comp-field ::= ("\\"text\\"" | "\\"label\\"") ws ":" ws dyn-string | ("\\"child\\"" | "\\"variant\\"") ws ":" ws string | "\\"value\\"" ws ":" ws (value | path-ref) | ("\\"minValue\\"" | "\\"maxValue\\"" | "\\"steps\\"") ws ":" ws number | "\\"children\\"" ws ":" ws "[" ws string ("," ws string)* ws "]" | "\\"style\\"" ws ":" ws style-obj | "\\"pending\\"" ws ":" ws boolean | "\\"action\\"" ws ":" ws action-obj`,
+        `action-obj ::= "{" ws "\\"event\\"" ws ":" ws "{" ws "\\"name\\"" ws ":" ws string ws "}" ws "}"`,
         `style-obj ::= "{" ws (style-kv ("," ws style-kv)*)? ws "}"`,
         `style-kv ::= style-key ws ":" ws (number | string)`,
         `style-key ::= ${styleAlt}`,
@@ -373,7 +450,7 @@ export function compileSduiSchema(
         return {
             name: "elur_a2ui_publish",
             description: base.description,
-            input_schema: base,
+            input_schema: toAnthropicToolSchema(base),
         };
     }
     if (opts.format === "gemini") {

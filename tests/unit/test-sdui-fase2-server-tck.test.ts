@@ -282,4 +282,51 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
             expect(wasmOracle.evalRaw(prog)).toBe(r.stdout);
         }
     });
+
+    it("G3-Py: elur create --mode universal-ai --server py genera workspace y server-sdks/python pasa el Server TCK GW-T3 completo", async () => {
+        const pyCheck = spawnSync("python3", ["-c", "import cryptography"], { encoding: "utf8" });
+        if (pyCheck.status !== 0) return; // Entorno sin Python cryptography
+
+        const dir = mkdtempSync(join(tmpdir(), "elur-ws-py-"));
+        dirs.push(dir);
+        const wsDir = join(dir, "app-py");
+        const r = spawnSync("bun", [
+            ELUR_CLI, "create", wsDir,
+            "--mode", "universal-ai",
+            "--server", "py",
+            "--name", "PyTckApp",
+            "--id", "com.elur.pytck",
+            "--scheme", "pytck",
+            "--local",
+        ], { cwd: ROOT, encoding: "utf8" });
+        expect(r.status).toBe(0);
+        expect(existsSync(join(wsDir, "server/src/main.py"))).toBe(true);
+        expect(existsSync(join(wsDir, "contracts/keys/app.key"))).toBe(true);
+
+        const port = 19500 + Math.floor(Math.random() * 200);
+        const pySrv = spawn("python3", ["src/main.py"], {
+            cwd: join(wsDir, "server"),
+            env: {
+                ...process.env,
+                ELUR_HOST: "127.0.0.1",
+                ELUR_PORT: String(port),
+                ELUR_PUBLISH_TOKEN: "py-tck-tok",
+            },
+            stdio: ["ignore", "pipe", "pipe"],
+        });
+        procs.push(pySrv);
+        const url = `http://127.0.0.1:${port}`;
+        await waitHealth(`${url}/`, 8000);
+
+        const rep = await runServerTck({
+            url,
+            tier: "GW-T3",
+            keyFile: join(wsDir, "contracts/keys/app.key"),
+            authToken: "py-tck-tok",
+            aud: "com.elur.pytck",
+        });
+        expect(rep.failed, JSON.stringify(rep.checks.filter((c: { ok: boolean }) => !c.ok))).toBe(0);
+        expect(rep.ok).toBe(true);
+        expect(rep.passed).toBeGreaterThanOrEqual(14);
+    }, 25000);
 });

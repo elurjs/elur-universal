@@ -17,7 +17,7 @@ export {
 export type { ServeResult, SduiProfile } from "./gateway";
 export { downlevelDocument } from "./downlevel";
 export {
-    a11yRules, irToOracleInput, layoutRules, parseOracleRects,
+    a11yRules, contrastRatio, irToOracleInput, layoutRules, parseOracleRects,
 } from "./oracle";
 export type { OracleInput, OracleNode, OracleRect } from "./oracle";
 export { createWasmOracle } from "./wasmOracle";

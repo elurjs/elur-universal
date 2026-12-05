@@ -1,19 +1,19 @@
 // src/sdui/oracle.ts — oráculo de layout para el bucle del agente
-// (ADR-0182 P2): convierte un `IRDocument` (ya bajado del dialecto) a la
-// entrada del `yoga_oracle` host-side — el MISMO Yoga vendored y la misma
-// tabla `applyStyleProp` (native/layout, ADR-0174) que usan los hosts
-// nativos. DOM-free: la conversión corre en el bundle embebido y en los
-// carriles de paridad; el binario lo invoca el CLI.
+// (ADR-0182 P2 / ADR-0239): convierte un `IRDocument` (ya bajado del
+// dialecto) a la entrada del `layout_oracle` host-side/WASM — el MISMO
+// motor Taffy 0.14 detrás de `native/layout/elur_layout.h` que usan los
+// hosts nativos. DOM-free: la conversión corre en el bundle embebido y en
+// los carriles de paridad; el binario/WASM lo invoca el CLI o el servidor.
 //
 // CONTRATO del oráculo:
-//   - Rects de CAJAS fieles (estilos → Yoga 1:1); rects marcados `est`
+//   - Rects de CAJAS fieles (estilos → Taffy 1:1); rects marcados `est`
 //     usan la medida de texto ESTIMADA de abajo — el host real remide
 //     las vistas hoja (requestLeafRemeasure) con fuentes de plataforma,
 //     el oráculo no tiene fuentes. Un `est` es guía, no certificación.
 //   - Bindings resueltos al valor vigente de la signal (como el mount
 //     inicial). Worklets/dragFx/scrollFx no viajan al oráculo (marcador
 //     estructural runtime).
-//   - `display:none` resuelto viaja tal cual — Yoga le da 0×0, mismo
+//   - `display:none` resuelto viaja tal cual — Taffy le da 0×0, mismo
 //     contrato que el host (montado pero oculto, ADR-0182 when).
 //
 // Estimación de texto (documentada, no font-shaping): ancho ≈
@@ -47,6 +47,16 @@ export type OracleNode = {
     accessible: boolean;
     /** fontSize efectivo tras herencia tipográfica (ADR-0127). */
     fontSize?: number;
+    /** fontWeight efectivo tras herencia tipográfica (para umbral WCAG AA de texto grande). */
+    fontWeight?: number | string;
+    /** Color de texto efectivo (si fue declarado explícitamente en el nodo o ancestro). */
+    color?: string;
+    /** Color de fondo efectivo (del propio nodo o ancestro opaco más cercano). */
+    backgroundColor?: string;
+    /** Métricas estimadas de texto (cuando `est === true`) para detectar truncamiento/compresión. */
+    estW?: number;
+    lineH?: number;
+    maxLines?: number;
     /** display resuelto ("none" → rect 0×0, montado pero oculto). */
     display?: string;
     /** scroll-view/list: eje en que recorta a sus hijos ("x" si
@@ -180,6 +190,7 @@ export function irToOracleInput(
         node: IRNode,
         parent: string | null,
         inherited: Record<string, unknown>,
+        inheritedBg?: string,
     ): void => {
         if (!node || typeof node !== "object") return;
         const id = node.id ?? `n${auto++}`;
@@ -189,8 +200,13 @@ export function irToOracleInput(
         const style = (node.style ?? {}) as Record<string, unknown>;
         const eff: Record<string, unknown> = { ...inherited };
         for (const k of TEXT_INHERITED_KEYS) {
-            if (style[k] !== undefined) eff[k] = style[k];
+            if (style[k] !== undefined) eff[k] = resolveBound(style[k], signals);
         }
+        const rawBg = resolveBound(style.backgroundColor, signals);
+        const effBg = mergeBackgroundColor(
+            typeof rawBg === "string" ? rawBg : undefined,
+            inheritedBg,
+        );
 
         const display = resolveBound(style.display, signals);
         const text = TEXT_BEARING.has(node.type)
@@ -236,14 +252,16 @@ export function irToOracleInput(
         // (AT_MOST envuelve, EXACTLY gana) — igual que la remedia de
         // vistas hoja del host. width:40 + texto largo → N líneas.
         let est: boolean | undefined;
+        let estW: number | undefined;
+        let lineH: number | undefined;
         let unmeasured: boolean | undefined;
         const hasChildren = (node.children?.length ?? 0) > 0;
         if ((node.type === "text" || (node.type === "button" && !hasChildren)) &&
             text !== undefined) {
             const ls = Number(eff.letterSpacing) || 0;
-            const estW = Math.max(1,
+            estW = Math.max(1,
                 text.length * (fontSize * GLYPH_ADVANCE + ls));
-            const lineH = Number(eff.lineHeight) > 0
+            lineH = Number(eff.lineHeight) > 0
                 ? Number(eff.lineHeight) : fontSize * LINE_HEIGHT_RATIO;
             props.unshift(
                 `measure=${r2(estW)}x${r2(lineH)}x${r2(lineH)}x${maxLines}`);
@@ -275,12 +293,22 @@ export function irToOracleInput(
                 signals) === true ? "x" as const : "y" as const)
             : undefined;
 
+        const effColor = typeof eff.color === "string" ? eff.color : undefined;
+        const effWeight = (typeof eff.fontWeight === "number" || typeof eff.fontWeight === "string")
+            ? eff.fontWeight : undefined;
+
         lines.push(
             `node ${id} ${parent ?? "-"} ${props.join(",")}`.trimEnd());
         nodes.push({
             id, type: node.type, parent,
             text, est, unmeasured, interactive, label, accessible,
             fontSize: TEXT_BEARING.has(node.type) ? fontSize : undefined,
+            fontWeight: TEXT_BEARING.has(node.type) ? effWeight : undefined,
+            color: TEXT_BEARING.has(node.type) ? effColor : undefined,
+            backgroundColor: effBg,
+            estW,
+            lineH,
+            maxLines: maxLines > 0 ? maxLines : undefined,
             display: typeof display === "string" ? display : undefined,
             scroll,
         });
@@ -321,14 +349,14 @@ export function irToOracleInput(
             }
         }
 
-        for (const c of node.children ?? []) walk(c, id, eff);
+        for (const c of node.children ?? []) walk(c, id, eff, effBg);
         if (node.list && typeof node.list.renderItem === "object") {
             // Fila template — muestra del item 0 (la ventana real es del host).
-            walk(node.list.renderItem as IRNode, id, eff);
+            walk(node.list.renderItem as IRNode, id, eff, effBg);
         }
     };
 
-    walk(root, null, {});
+    walk(root, null, {}, undefined);
     const rootId = nodes[0]?.id ?? "root";
     lines.push(`layout ${rootId} ${viewport.w} ${viewport.h}`);
     return { lines, nodes, diags };
@@ -400,6 +428,25 @@ export function layoutRules(
                 "sdui.layout.zero-size", "layout", "warn",
                 "nodo visible con área <1pt y contenido/interacción",
                 { nodeId: n.id }));
+        }
+        // Detección de texto truncado (maxLines) o caja insuficiente para las líneas envueltas.
+        if (n.est && n.text && n.text.length > 0 && n.estW && n.lineH && r.w > 0.5 && r.h > 0.5) {
+            const neededLines = Math.max(1, Math.ceil(n.estW / Math.max(1, r.w)));
+            if (n.maxLines && neededLines > n.maxLines) {
+                diags.push(diagnostic(
+                    "sdui.layout.text-truncated", "layout", "warn",
+                    `texto truncado por maxLines=${n.maxLines} (necesita ~${neededLines} líneas en ${r2(r.w)}pt)`,
+                    { nodeId: n.id, hint: "amplíe width, reduzca el copy o aumente maxLines" }));
+            } else {
+                const effLines = n.maxLines ? Math.min(neededLines, n.maxLines) : neededLines;
+                const neededH = effLines * n.lineH;
+                if (r.h + 1 < neededH * 0.85) {
+                    diags.push(diagnostic(
+                        "sdui.layout.text-cramped", "layout", "warn",
+                        `caja ${r2(r.w)}×${r2(r.h)}pt insuficiente para el texto (~${effLines} líneas, requiere ~${r2(neededH)}pt)`,
+                        { nodeId: n.id, hint: "elimine height fijo o aumente height/width del nodo" }));
+                }
+            }
         }
     }
     // Solapes entre hermanos visibles — warn: el solape intencional
@@ -483,6 +530,127 @@ export function a11yRules(
                 `fontSize ${n.fontSize} < ${MIN_LEGIBLE}`,
                 { nodeId: n.id }));
         }
+        if (n.text && n.color && n.backgroundColor) {
+            const ratio = contrastRatio(n.color, n.backgroundColor);
+            if (ratio !== null) {
+                const fs = n.fontSize ?? DEFAULT_FONT_SIZE;
+                const bold = n.fontWeight === "bold" || Number(n.fontWeight) >= 700;
+                const isLarge = fs >= 18 || (bold && fs >= 14);
+                const threshold = isLarge ? 3.0 : 4.5;
+                if (ratio < threshold) {
+                    diags.push(diagnostic(
+                        "sdui.a11y.contrast", "a11y", "warn",
+                        `contraste WCAG AA insuficiente: ${r2(ratio)}:1 < ${threshold}:1 (${n.color} sobre ${n.backgroundColor})`,
+                        {
+                            nodeId: n.id,
+                            hint: `aumente contraste entre color y backgroundColor a ≥${threshold}:1`,
+                        }));
+                }
+            }
+        }
     }
     return diags;
+}
+
+type Rgba = { r: number; g: number; b: number; a: number };
+
+const NAMED_COLORS: Record<string, Rgba> = {
+    black: { r: 0, g: 0, b: 0, a: 1 },
+    white: { r: 255, g: 255, b: 255, a: 1 },
+    red: { r: 255, g: 0, b: 0, a: 1 },
+    green: { r: 0, g: 128, b: 0, a: 1 },
+    blue: { r: 0, g: 0, b: 255, a: 1 },
+    gray: { r: 128, g: 128, b: 128, a: 1 },
+    grey: { r: 128, g: 128, b: 128, a: 1 },
+    yellow: { r: 255, g: 255, b: 0, a: 1 },
+    orange: { r: 255, g: 165, b: 0, a: 1 },
+    purple: { r: 128, g: 0, b: 128, a: 1 },
+    transparent: { r: 0, g: 0, b: 0, a: 0 },
+};
+
+function parseCssColor(raw: string): Rgba | null {
+    const s = raw.trim().toLowerCase();
+    if (NAMED_COLORS[s]) return NAMED_COLORS[s];
+    if (s.startsWith("#")) {
+        const hex = s.slice(1);
+        if (hex.length === 3 && /^[0-9a-f]{3}$/.test(hex)) {
+            return {
+                r: parseInt(hex[0] + hex[0], 16),
+                g: parseInt(hex[1] + hex[1], 16),
+                b: parseInt(hex[2] + hex[2], 16),
+                a: 1,
+            };
+        }
+        if (hex.length === 6 && /^[0-9a-f]{6}$/.test(hex)) {
+            return {
+                r: parseInt(hex.slice(0, 2), 16),
+                g: parseInt(hex.slice(2, 4), 16),
+                b: parseInt(hex.slice(4, 6), 16),
+                a: 1,
+            };
+        }
+        if (hex.length === 8 && /^[0-9a-f]{8}$/.test(hex)) {
+            return {
+                r: parseInt(hex.slice(0, 2), 16),
+                g: parseInt(hex.slice(2, 4), 16),
+                b: parseInt(hex.slice(4, 6), 16),
+                a: parseInt(hex.slice(6, 8), 16) / 255,
+            };
+        }
+        return null;
+    }
+    const m = /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?\s*\)$/.exec(s);
+    if (!m) return null;
+    return {
+        r: Math.min(255, Math.max(0, Number(m[1]))),
+        g: Math.min(255, Math.max(0, Number(m[2]))),
+        b: Math.min(255, Math.max(0, Number(m[3]))),
+        a: m[4] === undefined ? 1 : Math.min(1, Math.max(0, Number(m[4]))),
+    };
+}
+
+function blendOver(fg: Rgba, bg: Rgba): Rgba {
+    const a = fg.a + bg.a * (1 - fg.a);
+    if (a <= 0) return { r: 0, g: 0, b: 0, a: 0 };
+    return {
+        r: Math.round((fg.r * fg.a + bg.r * bg.a * (1 - fg.a)) / a),
+        g: Math.round((fg.g * fg.a + bg.g * bg.a * (1 - fg.a)) / a),
+        b: Math.round((fg.b * fg.a + bg.b * bg.a * (1 - fg.a)) / a),
+        a,
+    };
+}
+
+function mergeBackgroundColor(own?: string, inherited?: string): string | undefined {
+    if (!own) return inherited;
+    const c = parseCssColor(own);
+    if (!c) return inherited;
+    if (c.a <= 0.001) return inherited;
+    if (c.a >= 0.999) return own;
+    if (!inherited) return undefined;
+    const p = parseCssColor(inherited);
+    if (!p) return undefined;
+    const blended = blendOver(c, p);
+    return `rgb(${blended.r},${blended.g},${blended.b})`;
+}
+
+function relLuminance(c: Rgba): number {
+    const lin = (v: number): number => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+}
+
+/** Calcula la relación de contraste WCAG 2.1 entre dos colores CSS (`1..21`),
+ *  componiendo `fg` con alfa sobre `bg` cuando `bg` es opaco. */
+export function contrastRatio(fgRaw: string, bgRaw: string): number | null {
+    const fg = parseCssColor(fgRaw);
+    const bg = parseCssColor(bgRaw);
+    if (!fg || !bg || bg.a < 0.99) return null;
+    const comp = fg.a < 0.999 ? blendOver(fg, bg) : fg;
+    const l1 = relLuminance(comp);
+    const l2 = relLuminance(bg);
+    const hi = Math.max(l1, l2);
+    const lo = Math.min(l1, l2);
+    return (hi + 0.05) / (lo + 0.05);
 }

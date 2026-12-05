@@ -11,6 +11,24 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [Unreleased]
+
+### Added
+
+- **SDK oficial de servidor en Python (`server-sdks/python`, `elur-sdui-server`)**: implementación completa de `SDUI_GATEWAY_VERSION 1` y Crypto v2 (RFC 8785 JCS, Ed25519 con separación de dominio, anti-rollback `seqFloor`, cadena `prevHash` A2UI, PoP/WYSIWYS + aislamiento de datos no confiables, RFC 9421, SSE `/stream`, MCP Streamable HTTP `/mcp` y adaptador ASGI para FastAPI/Starlette/Uvicorn), **certificado al 100 % en GW-T3** contra `elur sdui tck-server` e integrado en `elur create --mode universal-ai --server py|python`.
+- **Auditoría visual automática en el oráculo SDUI** (`src/sdui/oracle.ts`): contraste WCAG 2.1 AA (`sdui.a11y.contrast` con herencia de `backgroundColor`, composición alfa y umbral 4.5:1 / 3.0:1 en texto grande, exportando `contrastRatio`) + detección de texto truncado (`sdui.layout.text-truncated`) y cajas con altura insuficiente (`sdui.layout.text-cramped`).
+- **Corpus CSS Grid Level 1 ampliado (7 → 12 casos, 43/43 totales)** (`tests/layout/corpus/css-grid.json`): añadidos `grid-auto-flow-dense`, `grid-nested-two-level`, `grid-auto-fill-sparse-tracks`, `grid-auto-flow-column` y `grid-minmax-zero-clamp` — **12/12 certificados contra Chromium real con 0 divergencias** y **0.00 px CLI↔WASM**.
+- **Gate CI "First-Run Smoke Test" + `--frozen-lockfile`** (`cli/smoke-first-run.mjs`, `.github/workflows/ci.yml`, `.github/workflows/sdui-standard.yml`): valida coherencia `bun.lock`↔workspace, scaffold limpio sin `--local` y arranque real con respuesta HTTP 200, además de añadir el job `python-sdk` y la certificación GW-T3 de Python en CI.
+
+### Changed / Removed
+
+- **Retiro definitivo de Meta Yoga (`native/yoga/`) y limpieza de nombres legacy**: eliminados los 58 archivos C++ de Yoga y del oráculo legacy (`native/yoga/`, `native/layout/elur_layout_style.*`, `native/layout-oracle/*.cpp`), añadida licencia `native/layout-taffy/LICENSE` (MIT) y renombrados los wrappers de host a nombres agnósticos (`elur_layout_host.{h,cpp}` en Linux y Windows; `elurLayout.{h,cpp}`, `ElurRowLayout.kt` y `ElurRowScope.kt` en Android).
+
+### Fixed
+
+- **Contratos estrictos por proveedor en `elur sdui schema`** (`src/sdui/schemaCompiler.ts`): endurecidos Gemini (`responseSchema` sin `OBJECT` vacío ni `{}` sin `type`, `oneOf` → `anyOf`), Anthropic (`input_schema` sin `$schema`/`oneOf`/`{}`) y GBNF (bindings `@path`/`path`, `append`, `value`, `minValue`/`maxValue`/`steps`, `action`), cubiertos por pruebas recursivas por proveedor en `tests/unit/test-sdui-fase3-ai-native.test.ts`.
+- **`check-doc-sync` en `spec/*.md` y `PENDIENTES.md`**: corregido `SPEC_INLINE_BLOCKS["parity-runs"]` (`126/126` en lugar de `undefined/undefined`), añadido guard que prohíbe `undefined`/`NaN` en cualquier bloque `docgen`, y marcados como cerrados `[x]` los ítems A2UI v1.0 ya implementados en `docs/PENDIENTES.md` §3.
+
 ## [0.4.1] — 2026-12-05
 
 ### Fixed

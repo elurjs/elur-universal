@@ -24,7 +24,7 @@
 using namespace facebook;
 
 #include "dlEncoder.h"
-#include "elurYoga.h"
+#include "elurLayout.h"
 #include "rand/elur_random.h"
 
 // CESM (ADR-0055): core + adapter Hermes/JSI desde framework/native/cesm.

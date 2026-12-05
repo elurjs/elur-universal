@@ -8,7 +8,7 @@
 
 #include "elur_js.h"
 #include "elur_modules.h"
-#include "elur_yoga.h"
+#include "elur_layout_host.h"
 
 #include <algorithm>
 #include <cctype>

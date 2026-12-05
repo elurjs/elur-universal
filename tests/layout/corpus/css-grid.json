@@ -169,6 +169,140 @@
         "c": [220, 0, 100, 40],
         "d": [0, 90, 100, 30]
       }
+    },
+    {
+      "name": "grid-auto-flow-dense",
+      "root": { "w": 320, "h": 150 },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "display": "grid",
+            "gridTemplateColumns": "repeat(3, 1fr)",
+            "gridAutoRows": "40px",
+            "gridAutoFlow": "row dense",
+            "alignContent": "start",
+            "gap": 10
+          }
+        },
+        { "id": "w1", "parent": "root", "style": { "gridColumn": "span 2" } },
+        { "id": "w2", "parent": "root", "style": { "gridColumn": "span 2" } },
+        { "id": "fill", "parent": "root", "style": {} }
+      ],
+      "expect": {
+        "root": [0, 0, 320, 150],
+        "w1": [0, 0, 210, 40],
+        "w2": [0, 50, 210, 40],
+        "fill": [220, 0, 100, 40]
+      }
+    },
+    {
+      "name": "grid-nested-two-level",
+      "root": { "w": 320, "h": 120 },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "display": "grid",
+            "gridTemplateColumns": "1fr 100px",
+            "alignContent": "start",
+            "gap": 10
+          }
+        },
+        {
+          "id": "inner",
+          "parent": "root",
+          "style": {
+            "display": "grid",
+            "gridTemplateColumns": "repeat(2, 1fr)",
+            "alignContent": "start",
+            "gap": 10
+          }
+        },
+        { "id": "c1", "parent": "inner", "style": { "height": 45 } },
+        { "id": "c2", "parent": "inner", "style": { "height": 45 } },
+        { "id": "c3", "parent": "inner", "style": { "height": 45, "gridColumn": "1 / span 2" } },
+        { "id": "side", "parent": "root", "style": { "height": 100 } }
+      ],
+      "expect": {
+        "root": [0, 0, 320, 120],
+        "inner": [0, 0, 210, 100],
+        "c1": [0, 0, 100, 45],
+        "c2": [110, 0, 100, 45],
+        "c3": [0, 55, 210, 45],
+        "side": [220, 0, 100, 100]
+      }
+    },
+    {
+      "name": "grid-auto-fill-sparse-tracks",
+      "root": { "w": 350, "h": 100 },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "display": "grid",
+            "gridTemplateColumns": "repeat(auto-fill, minmax(100px, 1fr))",
+            "alignContent": "start",
+            "gap": 10
+          }
+        },
+        { "id": "a", "parent": "root", "style": { "height": 40 } },
+        { "id": "b", "parent": "root", "style": { "height": 40 } }
+      ],
+      "expect": {
+        "root": [0, 0, 350, 100],
+        "a": [0, 0, 110, 40],
+        "b": [120, 0, 110, 40]
+      }
+    },
+    {
+      "name": "grid-auto-flow-column",
+      "root": { "w": 300, "h": 100 },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "display": "grid",
+            "gridTemplateRows": "40px 40px",
+            "gridAutoColumns": "90px",
+            "gridAutoFlow": "column",
+            "gap": 10
+          }
+        },
+        { "id": "a", "parent": "root", "style": {} },
+        { "id": "b", "parent": "root", "style": {} },
+        { "id": "c", "parent": "root", "style": {} },
+        { "id": "d", "parent": "root", "style": {} }
+      ],
+      "expect": {
+        "root": [0, 0, 300, 100],
+        "a": [0, 0, 90, 40],
+        "b": [0, 50, 90, 40],
+        "c": [100, 0, 90, 40],
+        "d": [100, 50, 90, 40]
+      }
+    },
+    {
+      "name": "grid-minmax-zero-clamp",
+      "root": { "w": 310, "h": 80 },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "display": "grid",
+            "gridTemplateColumns": "minmax(0, 1fr) minmax(0, 2fr)",
+            "alignContent": "start",
+            "gap": 10
+          }
+        },
+        { "id": "left", "parent": "root", "style": { "height": 40 } },
+        { "id": "right", "parent": "root", "style": { "height": 40 } }
+      ],
+      "expect": {
+        "root": [0, 0, 310, 80],
+        "left": [0, 0, 100, 40],
+        "right": [110, 0, 200, 40]
+      }
     }
   ]
 }

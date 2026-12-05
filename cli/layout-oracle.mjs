@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
-// Oráculo de layout L1 (ADR-0107): corre los casos de tests/layout/corpus/
-// contra el Yoga vendored compilado host-side (native/layout-oracle) y
-// compara con los rects esperados derivados del browser. Uso:
+// Oráculo de layout L1 + CSS Grid Level 1 (ADR-0107 / ADR-0239): corre los
+// casos de tests/layout/corpus/ contra Taffy 0.14 (`layout_oracle`) y compara
+// con los rects esperados derivados del browser. Uso:
 //   bun cli/layout-oracle.mjs            # corre todo el corpus
 //   bun cli/layout-oracle.mjs --verbose  # drift por propiedad
 // Exit 1 si algún nodo difiere más que la tolerancia (0.5pt).
@@ -15,25 +15,16 @@ const root = join(here, '..');
 const corpusDir = join(root, 'tests/layout/corpus');
 const oracleDir = join(root, 'native/layout-oracle');
 const taffyDir = join(root, 'native/layout-taffy');
-const engine = (process.env.ELUR_LAYOUT_ENGINE ?? 'taffy').toLowerCase();
-const bin = engine === 'yoga'
-  ? join(oracleDir, 'build/yoga_oracle')
-  : (existsSync(join(taffyDir, 'target/release/layout_oracle'))
-    ? join(taffyDir, 'target/release/layout_oracle')
-    : join(oracleDir, 'prebuilt/linux-x64/layout_oracle'));
+const bin = existsSync(join(taffyDir, 'target/release/layout_oracle'))
+  ? join(taffyDir, 'target/release/layout_oracle')
+  : join(oracleDir, 'prebuilt/linux-x64/layout_oracle');
 const TOL = 0.5; // pt — punto flotante f32 vs f64 del spec
 const verbose = process.argv.includes('--verbose');
 
 function buildOracle() {
   if (existsSync(bin)) return;
-  if (engine === 'yoga') {
-    console.log('[oracle] compilando yoga_oracle (yoga vendored)…');
-    execFileSync('cmake', ['-B', 'build', '-S', oracleDir], { cwd: oracleDir, stdio: 'inherit' });
-    execFileSync('cmake', ['--build', 'build'], { cwd: oracleDir, stdio: 'inherit' });
-  } else {
-    console.log('[oracle] compilando layout_oracle (Taffy Rust)…');
-    execFileSync('cargo', ['build', '--offline', '--release', '--bin', 'layout_oracle'], { cwd: taffyDir, stdio: 'inherit' });
-  }
+  console.log('[oracle] compilando layout_oracle (Taffy Rust)…');
+  execFileSync('cargo', ['build', '--offline', '--release', '--bin', 'layout_oracle'], { cwd: taffyDir, stdio: 'inherit' });
 }
 
 function propToOracle(k, v) {

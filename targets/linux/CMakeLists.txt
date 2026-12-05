@@ -170,7 +170,7 @@ add_executable(elur-linux
     src/elur_skia_app.cpp
     src/elur_skia_a11y.cpp
     src/elur_shot.cpp
-    src/elur_yoga.cpp
+    src/elur_layout_host.cpp
     src/elur_modules.cpp
     src/elur_state_module.cpp
     src/elur_http_module.cpp

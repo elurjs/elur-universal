@@ -9,8 +9,7 @@ aparecen aquí.
 
 | Componente | Licencia | Dónde |
 | --- | --- | --- |
-| Taffy 0.14 (motor de layout Flexbox + CSS Grid + Block) | MIT — DioxusLabs / Nico Burns & Taffy contributors | `native/layout-taffy/` (compilado en los hosts nativos y en `layout_oracle` / `layout_oracle.wasm`) |
-| Yoga (fallback temporal solo en repo, **no empaquetado por defecto**) | MIT — Facebook, Inc. and its affiliates | `native/yoga/` (`native/yoga/LICENSE`, excluido de paquetes npm y builds por defecto — ADR-0239) |
+| Taffy 0.14 (motor de layout Flexbox + CSS Grid + Block) | MIT — DioxusLabs / Nico Burns & Taffy contributors | `native/layout-taffy/` (`native/layout-taffy/LICENSE`, compilado en los hosts nativos y en `layout_oracle` / `layout_oracle.wasm` — ADR-0239) |
 | Hermes (binario `libhermesvm.so`) | MIT — Meta Platforms, Inc. and affiliates | `targets/android/app/src/main/cpp/hermes-libs/` (su `LICENSE` viaja junto al binario) |
 | QuickJS-NG (descargado en build, commit fijado) | MIT — F. Bellard, C. Gordon, B. Noordhuis, S. Ibarra Corretgé | `FetchContent` en `targets/*/CMakeLists.txt` |
 | idiomorph (empaquetado dentro de `@elurjs/kit`) | 0BSD | `node_modules/@elurjs/kit/dist/lib/` |

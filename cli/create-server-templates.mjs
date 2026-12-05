@@ -3,7 +3,7 @@
 // --server go|ts|js` (ADR-0232). Templates delgados que delegan todo el peso
 // protocolar/criptográfico a `@elurjs/sdui-server` o `github.com/elurjs/elur-sdui-go`.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** Genera `contracts/`, `server/` (go|ts|js), `elur.workspace.json`, `.gitignore`
@@ -102,14 +102,18 @@ export function scaffoldServerWorkspace(opts) {
         scaffoldTsServer({ dest, slug, appName, appId, sduiServerDep, universalDep });
     } else if (serverLang === "js") {
         scaffoldJsServer({ dest, slug, appName, appId, sduiServerDep, universalDep });
+    } else if (serverLang === "py") {
+        scaffoldPythonServer({ dest, root, slug, appName, appId, isLocal, pkgVersion });
     }
 
     const serverDevCmd =
         serverLang === "go"
             ? "cd server && go run ./cmd/server"
-            : serverLang === "ts"
-                ? `cd server && ${pm.run} dev`
-                : "node server/src/index.mjs";
+            : serverLang === "py"
+                ? "cd server && python3 src/main.py"
+                : serverLang === "ts"
+                    ? `cd server && ${pm.run} dev`
+                    : "node server/src/index.mjs";
 
     writeFileSync(join(dest, "package.json"), JSON.stringify({
         name: `${slug}-workspace`,
@@ -466,5 +470,89 @@ if (signer) {
 createServer(toNodeHandler(gateway)).listen(port, host, () => {
     console.log(\`[elur-js] SDUI/A2UI server escuchando en http://\${host}:\${port} (aud=${appId})\`);
 });
+`);
+}
+
+function scaffoldPythonServer({ dest, root, slug, appName, appId, isLocal, pkgVersion }) {
+    mkdirSync(join(dest, "server/src"), { recursive: true });
+    const pySdkPath = join(root, "server-sdks/python");
+    const depLine = isLocal && existsSync(pySdkPath)
+        ? `-e ${pySdkPath}`
+        : `elur-sdui-server>=${pkgVersion}`;
+
+    writeFileSync(join(dest, "server/requirements.txt"), `${depLine}\n`);
+    writeFileSync(join(dest, "server/pyproject.toml"), `[project]
+name = "${slug}-server"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = [
+    "${isLocal && existsSync(pySdkPath) ? "cryptography>=41.0.0" : `elur-sdui-server>=${pkgVersion}`}",
+]
+`);
+
+    writeFileSync(join(dest, "server/src/main.py"), `"""Servidor SDUI/A2UI en Python para ${appName} (SDUI_GATEWAY_VERSION 1)."""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+${isLocal && existsSync(pySdkPath) ? `sys.path.insert(0, ${JSON.stringify(pySdkPath)})\n` : ""}from elur_sdui_server import Ed25519Signer, Gateway, GatewayConfig
+
+
+def initial_home_surface() -> list[dict]:
+    return [
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "home",
+                "catalogId": "https://a2ui.org/specification/v1_0/basic_catalog.json",
+                "dataModel": {"clicks": 0, "status": "Listo (Python SDUI SDK)"},
+                "components": [
+                    {"id": "root", "component": "Column", "style": {"padding": 20, "gap": 12}, "children": ["title", "status"]},
+                    {"id": "title", "component": "Text", "text": "${appName}", "style": {"fontSize": 22, "fontWeight": "bold"}},
+                    {"id": "status", "component": "Text", "text": {"@path": "/status"}},
+                ],
+            },
+        }
+    ]
+
+
+def main() -> None:
+    host = os.environ.get("ELUR_HOST", "127.0.0.1")
+    port = int(os.environ.get("ELUR_PORT", "8471"))
+    key_path = Path(os.environ.get("ELUR_KEY_FILE", "../contracts/keys/app.key"))
+    pub_path = Path(os.environ.get("ELUR_PUBKEY_FILE", "../contracts/keys/app.pub"))
+
+    signer = Ed25519Signer.from_pem(key_path.read_text("utf-8"), kid="app") if key_path.exists() else None
+    pubkey = pub_path.read_text("utf-8").strip() if pub_path.exists() else (signer.public_key if signer else "")
+
+    gateway = Gateway(
+        GatewayConfig(
+            app_id="${appId}",
+            public_key=pubkey,
+            require_sig=bool(pubkey),
+            signer=signer,
+            auth_token=os.environ.get("ELUR_PUBLISH_TOKEN", ""),
+            allow_any_cors=host in ("127.0.0.1", "localhost"),
+        )
+    )
+
+    if signer is not None:
+        gateway.publish_a2ui("home", initial_home_surface(), append=False)
+
+    server = gateway.create_http_server(host, port)
+    print(f"[elur-py] SDUI/A2UI server escuchando en http://{host}:{port} (aud=${appId})", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
 `);
 }

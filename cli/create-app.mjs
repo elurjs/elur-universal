@@ -36,7 +36,7 @@ const args = process.argv.slice(2);
 if (args.includes("--help") || args.includes("-h")) {
     console.log(
         "uso: elur create <dir> [--name 'Mi App'] [--id com.x.app] [--scheme miapp]\n" +
-        "    [--mode universal-ai|hybrid|static] [--server go|ts|js|none]\n" +
+        "    [--mode universal-ai|hybrid|static] [--server go|ts|js|py|none]\n" +
         "    [--auth dev-token|rfc9421|jwt] [--store memory|sqlite|postgres|redis]\n" +
         "    [--template default|sdui] [--platforms android,linux,windows|all] [--local]",
     );
@@ -50,19 +50,20 @@ const opt = (n) => {
 
 if (!workspaceRoot) {
     console.error(
-        "uso: elur create <dir> [--name 'Mi App'] [--id com.x.app] [--scheme miapp] [--mode universal-ai|hybrid|static] [--server go|ts|js|none] [--template default|sdui]");
+        "uso: elur create <dir> [--name 'Mi App'] [--id com.x.app] [--scheme miapp] [--mode universal-ai|hybrid|static] [--server go|ts|js|py|none] [--template default|sdui]");
     process.exit(1);
 }
 const modeArg = opt("--mode");
-const serverArg = opt("--server");
+const rawServerArg = opt("--server");
+const serverArg = rawServerArg === "python" ? "py" : rawServerArg;
 const authMode = opt("--auth") ?? "rfc9421";
 const storeMode = opt("--store") ?? "memory";
 if (modeArg && !["universal-ai", "hybrid", "static"].includes(modeArg)) {
     console.error(`[create] --mode desconocido: ${modeArg} (universal-ai|hybrid|static)`);
     process.exit(1);
 }
-if (serverArg && !["go", "ts", "js", "none"].includes(serverArg)) {
-    console.error(`[create] --server desconocido: ${serverArg} (go|ts|js|none)`);
+if (serverArg && !["go", "ts", "js", "py", "none"].includes(serverArg)) {
+    console.error(`[create] --server desconocido: ${rawServerArg} (go|ts|js|py|none)`);
     process.exit(1);
 }
 if (!["dev-token", "rfc9421", "jwt"].includes(authMode)) {

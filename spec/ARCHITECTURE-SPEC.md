@@ -169,7 +169,7 @@ block
 | --- | --- | --- | --- |
 | 0 | IR vocabulary | `src/ir/schema.ts`, `src/ir/ui.ts`, `src/ir/semantics.ts` | Implemented (IR <!-- docgen:ir -->10<!-- /docgen:ir -->) |
 | 1 | Reactive runtime | `src/signals` (signals/computed/effect/batch) | Implemented, parity verified |
-| 2 | JS engine | QuickJS-ng/Hermes adapters, ES5 lowering, HBC <!-- docgen:hbc -->99<!-- /docgen:hbc --> | Implemented, parity <!-- docgen:parity-runs -->undefined/undefined<!-- /docgen:parity-runs --> |
+| 2 | JS engine | QuickJS-ng/Hermes adapters, ES5 lowering, HBC <!-- docgen:hbc -->99<!-- /docgen:hbc --> | Implemented, parity <!-- docgen:parity-runs -->126/126<!-- /docgen:parity-runs --> |
 | 3 | Bridge | `src/reconciler/`, `src/transport/`, `src/events.ts`, `src/native/` | Implemented (DL ABI <!-- docgen:dl-abi -->11<!-- /docgen:dl-abi -->) |
 | 4 | Backends | `src/backends/web`, `src/backends/native` + `targets/<p>` (android/linux/windows implemented) | Implemented (web, Android, Linux, Windows) |
 | 5 | Layout | Taffy 0.14 behind `native/layout/elur_layout.h` (ADR-0239), `native/layout-taffy/`, L1 + CSS Grid corpus + Chromium oracle | Implemented, corpus 38/38 (31 L1 + 7 CSS Grid) |
@@ -552,7 +552,7 @@ batch(() => {           // a single flush even if N signals mutate
 });
 ```
 
-Contracts verified on QuickJS-ng, Hermes and V8 (<!-- docgen:parity-runs -->undefined/undefined<!-- /docgen:parity-runs --> parity lanes):
+Contracts verified on QuickJS-ng, Hermes and V8 (<!-- docgen:parity-runs -->126/126<!-- /docgen:parity-runs --> parity lanes):
 
 - `effect()` executes synchronously on registration — the foundation of the transactional model (§5.2).
 - `batch()` groups notifications; effects fire only once.
@@ -856,7 +856,7 @@ flowchart LR
 - **Emergent deep linking**: a table with URL paths gives App Links/Universal Links 1:1 without extra configuration; on web the routes are URLs.
 - **Browser history synchronization** (`WebHistoryAdapter`, Contract A): `popstate` → router intents — each entry carries monotonic `elurIdx` + `entryId` in `history.state`; pop navigates to the **real destination** (index delta → `goto`, covers forward and `go(n)`), not a blind pop. A vetoing guard → `revert()` does `history.go(-delta)` preserving state (pushState would lose it). Hydrate mode: commits → `replaceState` (the browser is already at the URL); scroll restoration via `history.state`. The web executor (`WebNavExecutor`) degrades `nav-*` to View Transitions when available.
 
-Historical parity: router-core with full parity on V8/QuickJS-ng/Hermes (283 tests + 7,818 stress assertions in Phase 0; current lanes cover router in the <!-- docgen:parity-runs -->undefined/undefined<!-- /docgen:parity-runs --> suite).
+Historical parity: router-core with full parity on V8/QuickJS-ng/Hermes (283 tests + 7,818 stress assertions in Phase 0; current lanes cover router in the <!-- docgen:parity-runs -->126/126<!-- /docgen:parity-runs --> suite).
 
 ### 11.2 Predictive back and system gestures — Implemented, verified on device
 
@@ -897,7 +897,7 @@ Recorded decision: **there is no second Hermes runtime for worklets** — QuickJ
 
 ### 12.3 Engine parity — Verified
 
-`bun run test:parity` runs the same tests on real QuickJS-ng and Hermes: **<!-- docgen:parity-runs -->undefined/undefined<!-- /docgen:parity-runs --> runs, 0 fail** (<!-- docgen:parity-lanes -->62<!-- /docgen:parity-lanes --> files × 2 engines), including byte-exact wire-corpus 24/24, v3 events, binary codec 23 asserts, modules, router, reconciler, state and text.
+`bun run test:parity` runs the same tests on real QuickJS-ng and Hermes: **<!-- docgen:parity-runs -->126/126<!-- /docgen:parity-runs --> runs, 0 fail** (<!-- docgen:parity-lanes -->63<!-- /docgen:parity-lanes --> files × 2 engines), including byte-exact wire-corpus 24/24, v3 events, binary codec 23 asserts, modules, router, reconciler, state and text.
 
 The dev/prod divergence (QuickJS dev vs Hermes prod) is kept mandatory in CI per PR — the suite runs on both.
 

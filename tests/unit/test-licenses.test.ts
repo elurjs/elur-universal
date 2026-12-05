@@ -43,7 +43,7 @@ describe("ADR-0173 — licencias", () => {
 
     it("textos MIT viajan junto al código vendorizado y binarios", () => {
         for (const p of [
-            "native/yoga/LICENSE",
+            "native/layout-taffy/LICENSE",
             "targets/android/app/src/main/cpp/hermes-libs/LICENSE",
         ]) {
             expect(readFileSync(join(ROOT, p), "utf8"), p).toContain("MIT");
