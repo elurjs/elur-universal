@@ -76,7 +76,7 @@ function makeItems(prefix, n) {
 
 function createListIR() {
     return {
-        irVersion: 9,
+        irVersion: 10,
         root: {
             id: "root", type: "column",
             children: [{

@@ -662,6 +662,7 @@ class Gateway:
                 for k, v in resp_hdrs.items():
                     self.send_header(k, v)
                 self.send_header("Content-Length", str(len(resp_body)))
+                self.send_header("Connection", "close")
                 self.end_headers()
                 if resp_body:
                     self.wfile.write(resp_body)

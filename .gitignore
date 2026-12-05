@@ -57,3 +57,6 @@ packages/linux/host/
 packages/linux-x64/bin/
 packages/windows/host/
 packages/windows-x64/bin/
+
+__pycache__/
+*.pyc
