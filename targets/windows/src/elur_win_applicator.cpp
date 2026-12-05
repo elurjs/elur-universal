@@ -1545,10 +1545,10 @@ void WinApplicator::measureLeaf(int id, float w, int wMode, float h,
     return;
   }
   WinNode &n = it->second;
-  auto availW = (wMode == YGMeasureModeUndefined || w <= 0)
+  auto availW = (wMode == ELUR_MEASURE_UNDEFINED || w <= 0)
                     ? std::numeric_limits<float>::infinity()
                     : w;
-  auto availH = (hMode == YGMeasureModeUndefined || h <= 0)
+  auto availH = (hMode == ELUR_MEASURE_UNDEFINED || h <= 0)
                     ? std::numeric_limits<float>::infinity()
                     : h;
   if (n.input) {
@@ -1556,9 +1556,9 @@ void WinApplicator::measureLeaf(int id, float w, int wMode, float h,
     // estado de WinUIEdit (crash 0x80004005 stowed en el siguiente
     // pase de render — medido en repro mínimo). Se usa el intrínseco
     // del default style: alto 32 por línea, ancho mínimo 120.
-    ow = wMode == YGMeasureModeUndefined ? 120 : w;
+    ow = wMode == ELUR_MEASURE_UNDEFINED ? 120 : w;
     float ih = n.inputMinH > 32 ? n.inputMinH : 32;
-    oh = hMode == YGMeasureModeUndefined ? ih : h;
+    oh = hMode == ELUR_MEASURE_UNDEFINED ? ih : h;
     return;
   }
   mux::UIElement probe{nullptr};
@@ -1579,8 +1579,8 @@ void WinApplicator::measureLeaf(int id, float w, int wMode, float h,
   else if (n.image)
     probe = n.image;
   if (!probe) {
-    ow = wMode == YGMeasureModeUndefined ? 0 : w;
-    oh = hMode == YGMeasureModeUndefined ? 0 : h;
+    ow = wMode == ELUR_MEASURE_UNDEFINED ? 0 : w;
+    oh = hMode == ELUR_MEASURE_UNDEFINED ? 0 : h;
     return;
   }
   probe.Measure(Size{availW, availH});
@@ -1603,8 +1603,8 @@ void WinApplicator::measureLeaf(int id, float w, int wMode, float h,
     else if (n.image)
       d = Size{64, 64};
   }
-  ow = wMode == YGMeasureModeExactly ? w : std::min(d.Width, availW);
-  oh = hMode == YGMeasureModeExactly ? h : std::min(d.Height, availH);
+  ow = wMode == ELUR_MEASURE_EXACTLY ? w : std::min(d.Width, availW);
+  oh = hMode == ELUR_MEASURE_EXACTLY ? h : std::min(d.Height, availH);
   float pl = 0, pt = 0, pr = 0, pb = 0;
   yoga::padOf(id, pl, pt, pr, pb);
   ow += pl + pr;

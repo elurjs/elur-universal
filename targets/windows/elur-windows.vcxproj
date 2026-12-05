@@ -64,9 +64,10 @@
     <!-- quickjs-ng compilado en la máquina de build (cmake -B build).
          Sobreescribible: msbuild /p:ElurQjsDir=D:\quickjs-ng -->
     <ElurQjsDir Condition="'$(ElurQjsDir)'==''">C:\elur\src\quickjs-ng</ElurQjsDir>
-    <ElurNativeDir Condition="'$(ElurNativeDir)'=='' and Exists('$(ProjectDir)..\..\native\yoga')">$(ProjectDir)..\..\native</ElurNativeDir>
-    <ElurNativeDir Condition="'$(ElurNativeDir)'=='' and Exists('$(ProjectDir)..\..\universal\native\yoga')">$(ProjectDir)..\..\universal\native</ElurNativeDir>
+    <ElurNativeDir Condition="'$(ElurNativeDir)'=='' and Exists('$(ProjectDir)..\..\native\layout')">$(ProjectDir)..\..\native</ElurNativeDir>
+    <ElurNativeDir Condition="'$(ElurNativeDir)'=='' and Exists('$(ProjectDir)..\..\universal\native\layout')">$(ProjectDir)..\..\universal\native</ElurNativeDir>
     <ElurNativeDir Condition="'$(ElurNativeDir)'==''">$(ProjectDir)..\..\native</ElurNativeDir>
+    <ElurLayoutLibDir Condition="'$(ElurLayoutLibDir)'==''">$(ElurNativeDir)\layout-taffy\target\release</ElurLayoutLibDir>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
@@ -87,8 +88,8 @@
            pasar a Windows + fichero de log propio) -->
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>qjs.lib;qjs-libc.lib;Microsoft.WindowsAppRuntime.Bootstrap.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalLibraryDirectories>$(ElurQjsDir)\build\Release;packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\lib\native\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>qjs.lib;qjs-libc.lib;elur_layout_taffy.lib;ws2_32.lib;bcrypt.lib;userenv.lib;ntdll.lib;Microsoft.WindowsAppRuntime.Bootstrap.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(ElurQjsDir)\build\Release;$(ElurLayoutLibDir);packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\lib\native\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -103,9 +104,7 @@
     <ClCompile Include="src\elur_modules.cpp" />
     <ClCompile Include="src\elur_state_module.cpp" />
     <ClCompile Include="src\elur_yoga.cpp" />
-    <!-- Compartido: mirror Yoga + tabla estilo→Yoga (native/, ADR-0174) -->
-    <ClCompile Include="$(ElurNativeDir)\yoga\**\*.cpp" />
-    <ClCompile Include="$(ElurNativeDir)\layout\*.cpp" />
+    <!-- Motor de layout Taffy enlazado como elur_layout_taffy.lib via native/layout/elur_layout.h (ADR-0239) -->
     <!-- TweetNaCl vendored: código upstream, no aplicar SDL ni warnings de conversión -->
     <ClCompile Include="$(ElurNativeDir)\ed25519\tweetnacl.c">
       <SDLCheck>false</SDLCheck>

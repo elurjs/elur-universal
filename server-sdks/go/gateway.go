@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-// Oracle evaluates yoga_oracle layout programs (implemented by WASM/wazero or native binary).
+// Oracle evaluates layout_oracle (Taffy) layout programs (implemented by WASM/wazero or native binary).
 type Oracle interface {
 	Eval(ctx context.Context, program string) (string, error)
 }

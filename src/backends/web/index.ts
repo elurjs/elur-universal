@@ -58,7 +58,9 @@ export interface RenderOptions {
 
 const UNITLESS_CSS = new Set([
     "flexGrow", "flexShrink", "opacity", "fontWeight",
-    "lineHeight", "zIndex", "order", "zoom",
+    "lineHeight", "zIndex", "order", "zoom", "aspectRatio",
+    "gridColumn", "gridRow",
+    "gridColumnStart", "gridColumnEnd", "gridRowStart", "gridRowEnd",
 ]);
 
 // Entry point — usa el reconciler compartido

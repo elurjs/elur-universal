@@ -106,7 +106,7 @@ the current figures live in
 
 Elur Universal is **a cross-platform UI specification with reference hosts and a conformance kit** (the consumer lane is already falsified by third parties — the first external app running on web+Android+Windows native; the third-party-implemented host remains open — see [`TCK-CONFORMANCE.md`](TCK-CONFORMANCE.md)): a single declarative, immutable tree (the IR), a single reconciler, a single mutation protocol (the Display List) and a set of engines and hosts that materialize that semantics on each platform — real OS views on Android, semantic DOM on the web, and the native desktop hosts (Linux GTK4 + Windows WinUI 3); iOS remains a future target.
 
-The claim that sustains the whole project: **"100% native when you want, one codebase when you can"**. There is no WebView on the mobile path and no canvas on the web path. The web gets real semantic DOM with SSR and hydration; mobile gets OS views with Yoga, native text input, native accessibility and native navigation.
+The claim that sustains the whole project: **"100% native when you want, one codebase when you can"**. There is no WebView on the mobile path and no canvas on the web path. The web gets real semantic DOM with SSR and hydration; mobile and desktop get OS views with Taffy layout (`elur_layout.h`, Flexbox L1 + CSS Grid), native text input, native accessibility and native navigation.
 
 The developer uses a framework — `ui` templates, signals, `defineNativeModule`, `mountApp` — but "being Elur" is defined by passing the TCK at the level the host declares, not by matching a specific implementation. That distinction is what lets the same contract serve hosts that do not exist yet (iOS, desktop) without changing the semantics.
 
@@ -147,8 +147,8 @@ block
     C8["Layer 8 · SDUI — envelope · dialect · gateway"]
     C7["Layer 7 · Tooling — CLI · codegen · release · TCK"]
     C6["Layer 6 · Animations — worklets · runners"]
-    C5["Layer 5 · Layout — Yoga 3.2.1 · L1 profile"]
-    C4["Layer 4 · Backends — web DOM · Views+Yoga Android/Linux/Windows"]
+    C5["Layer 5 · Layout — Taffy 0.14 via elur_layout.h (Flexbox L1 + CSS Grid)"]
+    C4["Layer 4 · Backends — web DOM · Views+Taffy Android/Linux/Windows"]
     C3["Layer 3 · Bridge — reconciler · DL ABI 11 · modules ABI 7 · CESM"]
     C2["Layer 2 · JS engine — Hermes HBC 99 · QuickJS-ng · V8"]
     C1["Layer 1 · Runtime — signals · effect · batch"]
@@ -172,7 +172,7 @@ block
 | 2 | JS engine | QuickJS-ng/Hermes adapters, ES5 lowering, HBC <!-- docgen:hbc -->99<!-- /docgen:hbc --> | Implemented, parity <!-- docgen:parity-runs -->118/118<!-- /docgen:parity-runs --> |
 | 3 | Bridge | `src/reconciler/`, `src/transport/`, `src/events.ts`, `src/native/` | Implemented (DL ABI <!-- docgen:dl-abi -->11<!-- /docgen:dl-abi -->) |
 | 4 | Backends | `src/backends/web`, `src/backends/native` + `targets/<p>` (android/linux/windows implemented) | Implemented (web, Android, Linux, Windows) |
-| 5 | Layout | Yoga 3.2.1 vendored, `native/layout-oracle/`, L1 corpus + Chromium oracle | Implemented, corpus 31/31 |
+| 5 | Layout | Taffy 0.14 behind `native/layout/elur_layout.h` (ADR-0239), `native/layout-taffy/`, L1 + CSS Grid corpus + Chromium oracle | Implemented, corpus 38/38 (31 L1 + 7 CSS Grid) |
 | 6 | Animations | `src/animations/` (worklets, runners, gestures, compose) | Implemented with limits |
 | 7 | Tooling | `cli/` (build, dev, doctor, create, plugin, engines, debug, gen-*) | Implemented with limits |
 | 8 | SDUI | `src/sdui/`, `cli/sdui.mjs` | Implemented, verified on-device (Appendix J) |
@@ -315,7 +315,7 @@ Layer 0 is the authoring contract: what an Elur tree can express and what it can
 | 2 | Backends are agnostic to the IR's origin | The same IR can come from the `ui` template, from SDUI or from a test; the backend cannot tell. |
 | 3 | Web semantic mapping | `as="h1\|p\|nav\|main\|…"` produces real semantic HTML; on native it feeds accessibility. |
 | 4 | Hydration markers | `data-elur` on every SSR-emitted node enables exact hydration without re-render. |
-| 5 | L1 layout profile in portable mode | The portable contract is not "whatever Yoga supports" but the **L1 profile** verified against the native oracle (§9). |
+| 5 | L1 + CSS Grid layout profile in portable mode | The portable contract is the **L1 Flexbox + CSS Grid profile** verified against the Taffy native/WASM oracle and real Chromium (§9). |
 | 6 | Declarative behavior | `overflow: "scroll"` and structural behaviors are IR data; auto-detection is forbidden (measured: −43% jank vs. imperative detection). |
 | 7 | Stable identity | Every node is identified by structural position or explicit `key`; numeric wire IDs are assigned in deterministic render-pass order. |
 | 8 | Explicit semantics | Role, name, state and actions are declared (`SEMANTIC_PROPS`) or derived by normative table, never inferred in the host. |
@@ -326,7 +326,7 @@ Layer 0 is the authoring contract: what an Elur tree can express and what it can
 
 Universal node types (never native types): `column`, `row`, `text`, `button`, `image`, `text-input`, `scroll-view`, `slider`, `switch`, `platform-view`, `list`, `screen`, `shell`… The exact set lives in `src/ir/schema.ts` and grows only by ADR + `IR_VERSION` bump.
 
-Universal props: `as`, `key`, accessibility (`SEMANTIC_PROPS`), `strict-flexbox` style (L1 profile: `flexDirection`, `gap`, `padding`, `margin`, `alignItems`, `justifyContent`, `flexGrow/Shrink/Basis`, `width/height`, `min/max`, `aspectRatio`, `position:absolute`), portable color/typography.
+Universal props: `as`, `key`, accessibility (`SEMANTIC_PROPS`), `strict-flexbox` + CSS Grid style (`flexDirection`, `gap`, `padding`, `margin`, `alignItems`, `justifyContent`, `flexGrow/Shrink/Basis`, `width/height`, `min/max`, `aspectRatio`, `position:absolute`, `display:"grid"`, `gridTemplateColumns/Rows`, `gridColumn/Row`, `justifyItems/Self`), portable color/typography.
 
 Per-backend materialization (generated from `ELEMENT_CATALOG`, `src/ir/catalog.ts` — the `IRNodeType` type requires one row per element):
 
@@ -724,44 +724,39 @@ Focus/blur as vocabulary events with envelope; native focus integrated in text-i
 
 ## 9. Layout, text and adaptive environment (Layer 5)
 
-### 9.1 Vendored Yoga 3.2.1 — Implemented (ADR-0110)
+### 9.1 Unified Layout C-ABI & Taffy 0.14 — Implemented (ADR-0239)
 
-Portable layout is resolved with Yoga (Meta's Flexbox engine, C++). Current status:
+Portable layout is resolved behind an **engine-agnostic C-ABI** (`native/layout/elur_layout.h`) backed by **Taffy 0.14** (`native/layout-taffy/`, Rust `staticlib`/`cdylib` + `wasm32-unknown-unknown`). Meta Yoga 3.2.1 (`native/yoga/`, ADR-0110) remains in the repository strictly as a temporary fallback excluded from default builds and published npm bundles (`!native/yoga` in `package.json`).
 
-- **Version**: `targets/android/app/src/main/cpp/yoga/` = **pure upstream v3.2.1** — 74/74 files identical to `facebook/yoga@v3.2.1` (verified by `diff -r`), no fork, no patches. Bump from 2.0.1 executed in ADR-0110.
-- **Compilation**: C++20 (genuinely required — `enums/YogaEnums.h` uses `concept` and `<bit>`); recursive glob in CMake for the new subdirectory structure (`algorithm/`, `node/`, `style/`…).
-- **Explicit `YGConfigSetErrata(YGErrataNone)`** in bridge and oracle — the 3.2.1 default is already W3C, but pinning it shields the contract against upstream default changes.
-- **`YGConfigSetPointScaleFactor(ρ)`** (ADR-0120): with the pipeline in logical units, Yoga rounds absolute edges to the device pixel grid — snapping is engine math, not post-processing.
-- **Absorbed API change**: `YGMeasureFunc` receives `YGNodeConstRef` in 3.x — the only change in the `elurYoga.cpp` wrapper.
+- **Engine-agnostic contract**: `native/layout/elur_layout.h` exposes opaque `ElurLayoutTree*` / `ElurLayoutNode` handles, style setters/resetters (`Flexbox L1` + `CSS Grid` + `Block` + `RTL` + logical edges + `overflow`), transparent `display:contents` hoisting, leaf `ElurMeasureFn`/`ElurBaselineFn` hooks, `PointScaleFactor`, and capability introspection (`elur_layout_engine_name() == "taffy"`, `elur_layout_has_capability("flex"|"grid"|"block"|"rtl")`).
+- **Three native hosts migrated**: Linux GTK4 (`targets/linux`), Android JNI QuickJS + Hermes V1 (`targets/android`), and Windows WinUI 3 (`targets/windows`) all link `libelur_layout_taffy` through `elur_layout.h` with zero Yoga headers.
+- **L1 & W3C CSS Grid defaults**: `display: "flex"` keeps the exact L1 defaults (`flexDirection: column`, `flexShrink: 0`, `alignContent: flex-start`, `boxSizing: border-box`, L1 `aspectRatio` rule — verified 31/31 against legacy C++ Yoga within 0.5 pt); `display: "grid"` uses W3C CSS Grid defaults (`alignContent: normal`) for pixel-exact parity with Chromium/Safari/Firefox.
+- **`PointScaleFactor(ρ)`** (ADR-0120): the pipeline stays in logical units end to end, with pixel-grid snapping inside `ElurLayoutTree`.
 
-### 9.2 L1 layout profile and dual oracle — Implemented, verified (ADR-0107/0127/0144)
+### 9.2 L1 + CSS Grid layout profile and dual oracle — Implemented, verified (ADR-0107/0127/0144/0239)
 
-The portable contract is not "all of Yoga" but the **L1 profile**: a strict Flexbox subset certified against two oracles.
+The portable contract is the **L1 Flexbox profile + CSS Grid Level 1/2**, certified against two oracles:
 
-- **Native oracle**: `native/layout-oracle/` — host-side CMake binary that links **the same vendored Yoga that ships in Android** (not a parallel npm). `cli/layout-oracle.mjs` runs the corpus and compares.
-- **Chromium oracle** (ADR-0144): `cli/layout-oracle-web.mjs` executes each case as real CSS flexbox in Chromium and compares against the same `expect` — certifies that the corpus encodes browser semantics where applicable. The legitimate Yoga↔CSS divergences live documented in `tests/layout/corpus/web-divergences.json` with a reason per case; a new divergence breaks CI. Status: **29 ok, 6 documented known divergences** (the same 6 geometric ones of the budget below) (`align-content:stretch` distributes lines in CSS vs Yoga stacks; `aspect-ratio` CSS is preferred-ratio yielding to min/max/stretch; default `flex-shrink`; nested padding with flex).
+- **Native & WASM oracle (`layout_oracle`)**: `native/layout-taffy/` produces both the native CLI binary (`layout_oracle`, ~675 KB) and the zero-WASI WebAssembly oracle (`layout_oracle.wasm`, **~422 KB**, ~7× smaller than the legacy Yoga WASI build; backward-compatible aliases `yoga_oracle` / `yoga_oracle.wasm` preserved). Both share the exact same Taffy engine that runs in Android, Linux and Windows (`cli/layout-oracle.mjs` verifies 0.00 px CLI↔WASM drift).
+- **Chromium oracle** (ADR-0144): `cli/layout-oracle-web.mjs` executes every case as real CSS Flexbox / CSS Grid in Chromium and compares against `expect`. Legitimate Flexbox L1↔CSS divergences live documented in `tests/layout/corpus/web-divergences.json`; a new divergence breaks CI. Status: **36 ok, 6 documented Flexbox L1 divergences, 0 fail** — all **7/7 CSS Grid cases match Chromium with 0 divergences**.
 - **Divergence budget** (ADR-0146, v5.3): web↔native divergences live in three sources — the geometric corpus (`web-divergences.json`), the capability matrices (`PROPS_CAPABILITY`/`EVENTS_CAPABILITY`, `divergence` field in `approx`/`no` entries) and the `structural` section of `tests/divergences/manifest.json`. Each carries a `{class, adr, note}` record with class `normative` | `approximation` | `accepted-bug`. `cli/check-divergences.mjs` counts them by class and fails in CI (`core`) if the manifest budget is exceeded — <!-- docgen:divergence-budget -->approximation: 55 frozen, accepted-bug: 0, normative uncapped<!-- /docgen:divergence-budget --> (budget bumps are recorded in the manifest's `_doc`: ADR-0196, 0204, 0216, 0220); `--report` runs in android-parity nightly. Current count: <!-- docgen:divergences -->62 divergences: 7 normative, 55 approximations, 0 accepted bugs (sources: 6 geometric + 50 capability + 6 structural)<!-- /docgen:divergences -->. Raising the budget requires editing the manifest in the same PR — a trail in the diff.
-- **The web backend applies L1** (ADR-0127): `ELUR_BASE_CSS` injected by SSR/SPA/hydration (UA reset, `min-width/height:0`, `box-sizing:border-box`, `border:0 solid`, placeholder, focus, `color-scheme`); the reconciler expands the `flex` shorthand.
-- **Corpus**: `tests/layout/corpus/` — 31 cases with 0.5 pt tolerance: direction, flexDirection, wrap, justify/align, grow/shrink/basis, %, margins/padding, gap, position absolute, min/max, aspectRatio (incl. clamps), boxSizing, RTL logical edges, `display:contents`, `position:static`, baseline, per-edge borders.
-- **Result**: **31/31 on Yoga 3.2.1** — the certified L1 semantics is identical between 2.0.1 and 3.2.1; the oracle endorsed the bump without divergence.
-- **Documented normative divergence**: Elur pins `flexShrink = 0` by default (CSS says 1) — explicit decision, not a bug.
+- **The web backend applies L1 + CSS Grid** (ADR-0127/0239): `ELUR_BASE_CSS` injected by SSR/SPA/hydration (UA reset, `min-width/height:0`, `box-sizing:border-box`, `border:0 solid`, placeholder, focus, `color-scheme`); grid line keys (`gridColumn`, `gridRow`, `gridColumnStart/End`, `gridRowStart/End`) are emitted unitless in both Web DOM and SSR.
+- **Corpus**: `tests/layout/corpus/` — **38 cases** (31 L1 Flexbox/RTL/aspectRatio/contents/static + 7 CSS Grid `css-grid.json`: `repeat()`, `fr`, `minmax()`, `auto-fit`, spans, negative lines, `justifyItems`/`justifySelf`, `alignContent`, RTL, `display:contents`) with 0.5 pt tolerance.
+- **Result**: **38/38 on Taffy** (0.00 px CLI↔WASM drift) + **31/31 differential parity vs legacy C++ Yoga 3.2.1** + **36 ok / 0 fail on real Chromium**.
+- **Documented normative divergence**: Elur pins `flexShrink = 0` by default on flex items (CSS says 1) — explicit decision, not a bug.
 
-### 9.3 Adopted Yoga 3.2.1 capabilities — Implemented (ADR-0118/0120)
+### 9.3 Adopted layout capabilities — Implemented (ADR-0118/0120/0239)
 
-The engine capabilities that v5.0 listed as deferred are already in the L1 vocabulary and certified by the corpus:
+- **Flexbox L1 & logical properties**: `alignContent`, `aspectRatio`, `boxSizing`, `direction` (real RTL), `position:static`, `display:contents`, Inline/Block logical edges in padding/margin/inset, `border*Width` per edge, and baseline callback (`ElurBaselineFn`).
+- **CSS Grid Level 1/2 (ADR-0239)**: `display: "grid" | "block"`, `gridTemplateColumns`, `gridTemplateRows`, `gridAutoColumns`, `gridAutoRows`, `gridAutoFlow`, `gridColumn`, `gridRow`, `gridColumnStart`, `gridColumnEnd`, `gridRowStart`, `gridRowEnd`, `justifyItems`, `justifySelf` — validated in `src/ir/schema.ts`, exported in `spec/catalog.v1.json`, rendered natively in Web/SSR/Linux/Android/Windows and verified by `layout_oracle` CLI/WASM.
+- **`PointScaleFactor`** (ADR-0120): full pipeline in logical units — viewport ÷density, unscaled styles, `elur_layout_tree_set_scale(ρ)` rounds edges to the pixel grid, `layout` op travels logical, `applyLayout` converts.
 
-- `alignContent`, `aspectRatio` (unitless — the ratio is not multiplied by density), `boxSizing`, `direction` (real RTL), `position:static`, `display:contents` (Android: bounds = children bbox, transparent view — documented approximation), Inline/Block logical edges in padding/margin/inset, `border*Width` per edge (Yoga reserve; the visual stroke is uniform for now) and baseline callback (`baselineLeaf` → `baselineNode` with off-UI StaticLayout).
-- **`PointScaleFactor`** (ADR-0120): full pipeline in logical units — viewport ÷density, unscaled styles, `YGConfigSetPointScaleFactor(ρ)` rounds edges to the grid, `layout` op travels logical, `applyLayout` converts. On-device (ρ=2.625): every coordinate is an exact multiple of 1/ρ.
-- Vocabulary in `StyleKey`/ENUMS/dims/`STRICT_FLEXBOX_KEYS`; web receives camelCase→CSS. Corpus `yoga-3-2-features.json` + aspect-ratio — 31/31 oracle. On-device: RTL+logical padding, contents with drawn children, static vs relative, baseline 67.0, aspectRatio 105×53.
+### 9.4 Outside the L1/Grid profile — delegates implemented, the rest honest
 
-**Not adopted**: `space-evenly` and remaining properties without a consumer — incorporated by ADR + bump + re-run of the dual oracle.
-
-### 9.4 Outside the L1 profile — delegates implemented, the rest honest
-
-**Per-subtree layout delegate** (ADR-0122): the `layout` prop (StyleKey, travels via `update-style` — the tree is JsThread-confined) marks a node; since Yoga 3.2.1 forbids measure func with children, the delegate runs post-pass — `customMeasure` sets auto dims (SetWidth/Height + recalculation) and `customLayout` replaces the direct children's rects via `g_customRects`. `layoutParams` is a portable prop (web explicitly ignores it). Two verified built-in delegates:
+**Per-subtree layout delegate** (ADR-0122): the `layout` prop (StyleKey, travels via `update-style` — the tree is JsThread-confined) marks a node; the delegate runs post-pass — `customMeasure` sets auto dims and `customLayout` replaces the direct children's rects via `g_customRects`. `layoutParams` is a portable prop (web explicitly ignores it). Built-in delegates:
 
 - **`masonry`** (reference, greedy per column): on-device — 487px columns+gap21, auto box = tallest column, tail below the box.
-- **`grid`** (`columns`/`gap`): certifies the mechanism generalizes — on-device 3 cols × 321 px, rows at their children's max. Full CSS grid remains deferred: the Taffy evaluation (ADR-0124, PoC in `tests/layout/taffy-poc`) measured fr/spans/auto-placement at parity with the delegate — natural adoption is as a built-in delegate behind `layout:"grid"` when a consumer demands it.
+- **`grid`** (legacy delegate `columns`/`gap`, superseded for general 2D layouts by native `display: "grid"` in Taffy — ADR-0239).
 
 **Deferred/excluded**: `inline` remains outside the **box** model — style spans already exist as the `spans` prop on text (ADR-0147, §9.5), but mixed inline content (chips/images inside the paragraph flow) requires a text engine with line-breaking (Skia Paragraph or TextLayout) and is deferred. `flow` is covered by `wrap` + delegates. `sticky` was implemented in v5.4 as an `update-props` prop (ADR-0150): it turned out to be post-layout visual adjustment — like `transform`, it moves no siblings and Yoga needs no scroll offset knowledge — web applies native `position:sticky` and Android translates the child per scroll tick with clamp to its containing block.
 
@@ -1807,7 +1802,7 @@ Versioned `SduiEnvelope` (`sdui` = `SDUI_VERSION` 1, **independent of `IR_VERSIO
 - **Action integrity (PoP + WYSIWYS)**: `POST /action` carries Proof-of-Possession over the device key and the `frameHash` of the rendered surface state so actions bind to what the user saw.
 - **Confidentiality, PQC & batching (ADR-0236..0238)**: field-level encryption via **HPKE RFC 9180** (`X25519 + HKDF-SHA256 + ChaCha20Poly1305`, cross-verified between Node.js and native OpenSSL), **hybrid post-quantum signatures** (`ed25519+ml-dsa-65`, fail-closed when ML-DSA-65 is unavailable), and **Merkle batching** for multi-surface updates.
 - **Multi-language servers & TCK**: reference SDKs in TypeScript/JS (`@elurjs/sdui-server`, with Memory/File/SQLite WAL/Postgres/Redis stores and PEM/AWS/GCP/Vault KMS signers) and Go 1.23+ (`server-sdks/go`), certified against the language-agnostic Server TCK (`elur sdui tck-server`).
-- **Native SSE & embedded oracle**: native hosts (Android, Linux, Windows) expose `realtime` (SSE with `Last-Event-ID` reconnect, automatic fallback to `/poll`) and `crypto` v1.1 (`hash`, `hpkeSeal`, `hpkeOpen`, `verifyHybrid`); `@elurjs/universal` ships `yoga_oracle.wasm` (0.0 px parity with the native C++ Yoga CLI) and `<surface-slot>` for embedding live surfaces inside compiled shells (`elur sdui eject` / `promote` graduate screens between both worlds).
+- **Native SSE & embedded oracle**: native hosts (Android, Linux, Windows) expose `realtime` (SSE with `Last-Event-ID` reconnect, automatic fallback to `/poll`) and `crypto` v1.1 (`hash`, `hpkeSeal`, `hpkeOpen`, `verifyHybrid`); `@elurjs/universal` ships `layout_oracle.wasm` (~422 KB Taffy WASM, Flexbox + CSS Grid, 0.0 px parity with the native CLI; `yoga_oracle.wasm` alias kept) and `<surface-slot>` for embedding live surfaces inside compiled shells (`elur sdui eject` / `promote` graduate screens between both worlds).
 
 ### J.3 The rich dialect and lowering
 
@@ -1906,7 +1901,7 @@ In embedded hosts verification goes through the host module `crypto.verify` (`ve
 
 ### J.7 Consumer and A2UI adapter
 
-`examples/sdui-demo` closes the cycle on-device with full policy: negotiate (`http`+`crypto` auto-declared by import, ADR-0100) → profile with digest → `POST /serve` → `verifyEnvelopeSignature` + `checkTrustedSigner` (keyring `kid:"demo"`) → `validateEnvelope` (seq/notAfter/grants/worklet form, `grants.worklets` included) → `mountEnvelope` → reconciler (multi-root: `parentId:0` has persistent root in the Yoga mirror). The anti-replay floor is durable: `kvSeqStore(kv)` over the auto-declared kv module — a cold start does not reopen the replay window (§J.6.2). Failures → error document mounted with the `sdui.*` diagnostics — never the rejected document.
+`examples/sdui-demo` closes the cycle on-device with full policy: negotiate (`http`+`crypto` auto-declared by import, ADR-0100) → profile with digest → `POST /serve` → `verifyEnvelopeSignature` + `checkTrustedSigner` (keyring `kid:"demo"`) → `validateEnvelope` (seq/notAfter/grants/worklet form, `grants.worklets` included) → `mountEnvelope` → reconciler (multi-root: `parentId:0` has persistent root in the Taffy layout mirror). The anti-replay floor is durable: `kvSeqStore(kv)` over the auto-declared kv module — a cold start does not reopen the replay window (§J.6.2). Failures → error document mounted with the `sdui.*` diagnostics — never the rejected document.
 
 The **A2UI adapter v0.9/v1.0** (`src/sdui/a2ui.ts`, ADR-0222) translates the agent stream (`createSurface`/`updateComponents`/`updateDataModel`/`deleteSurface`) into envelopes of the same pipeline — **A2UI messages inherit exactly the same security model**: data model → signals by JSON Pointer (RFC 6901), `ChildList` with template → `list`, `action.event` → `a2ui.action` with resolved context (+ `userMessage` v1.0), `action.functionCall` → `a2ui.function` (the host decides, never eval), inputs with two-way binding. **The dialect is fixed per surface** in `createSurface` (`version` or catalog URL; no hints → 0.9): in 1.0 the directives are `@path`/`@call`/`@index`, plain `{path}`/`{call}` are **literals** (escape `@@→@`), mixins travel prefixed (`@checks` → DynamicBoolean/`ValidationResult`, `@accessibility` → semantic props, `@catalogId` → strict resolution component→surface→error, no version mixing), `createSurface` accepts `components`+`dataModel` inline, `updateDataModel` requires `value` and `null` deletes, `theme` is rejected with warn and duplicate `surfaceId` is an error. **Bidirectional RPC v1.0** without eval: `callRendererFunction` only invokes host-registered handlers → `rendererFunctionResponse`/`error{code,functionCallId}`; `callAgentFunction`/`agentFunctionResponse` travel through the `takeOutbound`/`onOutbound` queue with `callId`. Declared subset of the basic catalog in the JSDoc — without honest mapping → `sdui.a2ui.{component,function,catalog,directive}`, never silence.
 
@@ -1934,7 +1929,7 @@ Declared deferrals: downlevel steps for future `IR_VERSION` bumps (continuous ob
 | qjs/Hermes parity | `sdui-security.js` 24/24 on both engines (correct toolchain pair — `hermesc` from the same checkout, ADR-0072); HBC 99 regenerated |
 | On-device API 35 (emulator) | signature by `eddsa` provider, 304 over etag, live `list-update`/`list-splice` in RecyclerView, worklet in UI context driving `opacity` by real scroll (pixel), statechart `observando→midiendo→publicado`, A2UI surface → `a2ui.action` with context |
 | Measured security on-device | literal `while(true)` → `InternalError: interrupted`, worklet removed, app ~3% CPU; malicious IIFE → `sdui.worklet.form` without evaluating; signature from another key under `kid:"demo"` → `sdui.sig.invalid`/`untrusted` on screen |
-| Live gateway + MCP (ADR-0218 · ADR-0227..0238) | `/serve`+`/publish`+SSE+poll+`/action`+`/rpc/agent`+`/mcp`+`/interop/ag-ui`+`/.well-known/agent.json`; `elur sdui mcp` stdio with 12 tools (`sdui_catalog`/`schema`/`validate`/`lower`/`render`/`inspect`/`simulate`/`diff`/`publish`, `a2ui_inspect`/`publish`, `sdui_actions`) + MCP Resources/Prompts + PNG/SVG wireframe preview (`renderPreview: true`); native `realtime` SSE + `crypto` v1.1 verified live on Linux GTK4 (Xephyr + OpenSSL HPKE ↔ Node.js), Android unit tests, Windows CI build, and `yoga_oracle.wasm` (0.0 px parity) |
+| Live gateway + MCP (ADR-0218 · ADR-0227..0239) | `/serve`+`/publish`+SSE+poll+`/action`+`/rpc/agent`+`/mcp`+`/interop/ag-ui`+`/.well-known/agent.json`; `elur sdui mcp` stdio with 12 tools (`sdui_catalog`/`schema`/`validate`/`lower`/`render`/`inspect`/`simulate`/`diff`/`publish`, `a2ui_inspect`/`publish`, `sdui_actions`) + MCP Resources/Prompts + PNG/SVG wireframe preview (`renderPreview: true`); native `realtime` SSE + `crypto` v1.1 verified live on Linux GTK4 (Xephyr + OpenSSL HPKE ↔ Node.js), Android unit tests, Windows CI build, and Taffy `layout_oracle.wasm` (~422 KB, Flexbox + CSS Grid, 0.0 px parity) |
 | Scaffold `--mode universal-ai` / `--template sdui` | Single-app (`--server none`) or multi-language workspace (`--server ts\|js\|go`, `--auth dev-token\|rfc9421\|jwt`, `--store memory\|sqlite\|postgres\|redis`) with `elur.workspace.json`, `contracts/`, `app/` (`<surface-slot>`), `server/`, Ed25519 keys, per-client MCP configs (`.mcp.json`, `.vscode/mcp.json`, `.agents/mcp_config.json`, `.cursor/mcp.json`, `opencode.json`), `docs/skills/elur-sdui-mcp`, and `elur sdui tck-server` — published lockstep across 7 npm packages + Go SDK `server-sdks/go@v0.3.1` |
 
 ---

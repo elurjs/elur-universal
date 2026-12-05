@@ -1,0 +1,24 @@
+[package]
+name = "elur-layout-taffy"
+version = "0.4.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Elur Universal unified layout engine (Taffy — Flexbox + CSS Grid + Block) with C-ABI and WASM oracle"
+
+[lib]
+name = "elur_layout_taffy"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "layout_oracle"
+path = "src/bin/layout_oracle.rs"
+
+[dependencies]
+taffy = "0.14.0"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

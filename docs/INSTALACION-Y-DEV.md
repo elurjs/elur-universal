@@ -11,8 +11,9 @@ con `elur create`. Todo verificado contra `cli/elur.mjs`, `cli/add-platform.mjs`
 El ecosistema distribuye 7 paquetes npm en versiones sincronizadas (lockstep, `0.3.x`) más el SDK de servidor en Go:
 
 - **`@elurjs/universal`** — Core + Web + SDUI/A2UI v2 (`<surface-slot>`,
-  oráculo `yoga_oracle.wasm` embebido) + CLI ligero (`bin: elur`). No arrastra
-  `hermes-compiler`, `@babel/*` ni plantillas nativas.
+  oráculo Taffy `layout_oracle.wasm` ~422 KB con Flexbox + CSS Grid embebido;
+  alias `yoga_oracle.wasm`) + CLI ligero (`bin: elur`). No arrastra
+  `hermes-compiler`, `@babel/*`, `native/yoga/` ni plantillas nativas.
 - **`@elurjs/sdui-server`** — SDK de servidor SDUI/A2UI v2 para Node.js 20+ y
   Bun (Gateway HTTP/SSE, Control Plane RFC 9421 / Bearer / JWT, stores
   Memory/File/SQLite WAL/Postgres/Redis, signers PEM + AWS/GCP/Vault KMS,

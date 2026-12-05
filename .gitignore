@@ -19,9 +19,10 @@ targets/android/app/src/main/cpp/compile_commands.json
 # Tests nativos CESM (harness cmake local)
 native/cesm/tests/build/
 
-# Oráculo de layout (binario cmake local)
+# Oráculo de layout y motor Taffy (build local)
 native/layout-oracle/build/
 native/layout-oracle/prebuilt/
+native/layout-taffy/target/
 
 # Descarga local de artifacts CI (gh run download → stage de prebuilts/tgz)
 .artifacts/

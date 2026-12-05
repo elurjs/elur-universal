@@ -492,11 +492,10 @@ el contrato de \`node_modules/\` (es código interno, no la spec):
 
 1. \`sdui_catalog\` si no conoces el vocabulario de esta versión.
 2. Construir el envelope SDUI o los mensajes A2UI.
-3. \`sdui_inspect\` / \`a2ui_inspect\` — oráculo Yoga C++ + reglas
-   layout/a11y; corrige lo que reporte ANTES de publicar. El binario
-   ya viene compilado en el paquete (prebuilt por plataforma); si falta,
-   la primera llamada lo compila con cmake (~1-2 min) y sin toolchain
-   degrada a \`oracleAvailable:false\` + warn \`sdui.oracle.cmake_missing\`.
+3. \`sdui_inspect\` / \`a2ui_inspect\` — oráculo de layout Taffy
+   (\`layout_oracle\` / \`layout_oracle.wasm\` ~422 KB, Flexbox L1 + CSS Grid)
+   + reglas layout/a11y; corrige lo que reporte ANTES de publicar. Funciona
+   directamente en memoria vía WASM sin necesitar cmake ni toolchain nativa.
 4. \`sdui_publish\` / \`a2ui_publish\` — verás \`rev=N+1\` y
    \`Ed25519 OK\` en la barra de estado de la app.
 5. \`sdui_actions\` — polléala para leer las acciones que el usuario
@@ -1313,7 +1312,7 @@ const sduiReadme = template === "sdui" ? `## SDUI / A2UI en vivo (este template)
 \`\`\`bash
 ${pm.run} gateway           # gateway local :8471 — sirve el doc publicado + verifica Ed25519 (keys/)
 ${pm.run} sdui:catalog      # vocabulario completo: nodos IR, props, Expr, intents, A2UI
-${pm.run} sdui:inspect      # valida docs/home.envelope.json (oráculo Yoga C++ — la 1ª vez compila con cmake)
+${pm.run} sdui:inspect      # valida docs/home.envelope.json (oráculo Taffy CLI / layout_oracle.wasm, Flexbox + CSS Grid)
 \`\`\`
 
 La UI en caliente la publica tu agente de IA por MCP — \`elur-sdui\` ya

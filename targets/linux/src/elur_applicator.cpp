@@ -4251,16 +4251,8 @@ void Applicator::relayout() {
       auto ci = nodes_.find(cid);
       if (ci == nodes_.end() || ci->second.hasExplicitWidth)
         continue;
-      auto marginSide = [](int cid, YGEdge phys, YGEdge axis,
-                           YGEdge logical) {
-        float m = yoga::nodeStyleMargin(cid, phys);
-        if (m == 0.f) m = yoga::nodeStyleMargin(cid, axis);
-        if (m == 0.f) m = yoga::nodeStyleMargin(cid, logical);
-        if (m == 0.f) m = yoga::nodeStyleMargin(cid, YGEdgeAll);
-        return m;
-      };
-      float m = marginSide(cid, YGEdgeLeft, YGEdgeHorizontal, YGEdgeStart) +
-                marginSide(cid, YGEdgeRight, YGEdgeHorizontal, YGEdgeEnd);
+      float m = yoga::nodeStyleMargin(cid, ELUR_EDGE_LEFT) +
+                yoga::nodeStyleMargin(cid, ELUR_EDGE_RIGHT);
       float want = std::max(1.f, nd.layW / (float)nd.columns - m);
       if (std::abs(ci->second.colBasis - want) > 0.5f) {
         ci->second.colBasis = want;

@@ -11,6 +11,24 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.4.0] — 2026-12-05
+
+### Added
+
+- **Motor de layout unificado sobre Taffy 0.14 + C-ABI agnóstica (`ADR-0239`)**:
+  - Nueva interfaz C-ABI común sin dependencias de motor en [native/layout/elur_layout.h](native/layout/elur_layout.h) (`ElurLayoutTree`, `ElurLayoutNode`, hooks `ElurMeasureFn`/`ElurBaselineFn`, `display:contents`, RTL, `overflow`, `reset_style` e introspección `elur_layout_engine_name` / `elur_layout_has_capability`).
+  - Crate Rust [native/layout-taffy](native/layout-taffy/Cargo.toml) (`staticlib` + `cdylib` + CLI `layout_oracle` + WASM `layout_oracle.wasm` de **~422 KB**, `wasm32-unknown-unknown` sin WASI — **~7× más ligero** que el oráculo Yoga WASI de 2.9 MB).
+- **Soporte nativo completo de CSS Grid Level 1/2 en todos los backends, hosts y oráculo**:
+  - IR, validador y catálogo (`src/ir/schema.ts`, `src/ir/catalog.ts`, `spec/catalog.v1.json`): `display: "grid" | "block"`, `gridTemplateColumns`, `gridTemplateRows`, `gridAutoColumns`, `gridAutoRows`, `gridAutoFlow`, `gridColumn`, `gridRow`, `gridColumnStart`, `gridColumnEnd`, `gridRowStart`, `gridRowEnd`, `justifyItems`, `justifySelf`.
+  - Soporte completo en el aplicador Web DOM (`src/backends/web/index.ts`), SSR (`src/ssr/html-applicator.ts`), oráculo SDUI (`src/sdui/oracle.ts`, `src/sdui/wasmOracle.ts` con `engine: "taffy"` y `supportsGrid: true`) y hosts nativos Linux GTK4, Android JNI (QuickJS + Hermes V1) y Windows WinUI 3.
+  - Corpus CSS Grid (`tests/layout/corpus/css-grid.json`, **7/7 casos certificados contra Chromium real** con 0 divergencias) y suite integral `tests/unit/test-layout-taffy-grid.test.ts` + prueba en C puro `native/layout-taffy/tests/c_abi_test.c`.
+
+### Changed
+
+- **Oráculo renombrado a `layout_oracle` / `layout_oracle.wasm`** en `cli/layout-oracle.mjs`, `cli/sdui.mjs` y pipelines de CI (eliminando la descarga de 200 MB de `wasi-sdk`), conservando alias de compatibilidad `yoga_oracle` / `yoga_oracle.wasm`.
+- **Meta Yoga (`native/yoga/`) pasa a fallback temporal excluido de los paquetes npm y builds por defecto** (`!native/yoga` en `package.json`), utilizable solo en desarrollo local si se solicita explícitamente (`ELUR_LAYOUT_ENGINE=yoga`) o en la suite diferencial Yoga↔Taffy (31/31 L1 verificados ≤ 0.5 px).
+- **Migración completa de los 3 hosts nativos** (`targets/linux`, `targets/android`, `targets/windows`) a `native/layout/elur_layout.h` + `libelur_layout_taffy`.
+
 ## [0.3.4] — 2026-12-04
 
 ### Added

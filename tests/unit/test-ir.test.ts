@@ -360,7 +360,9 @@ describe("Vocabulario Yoga 3.2.1 (ADR-0118)", () => {
         expect(validateStyleValue("position", "static")).toBe(true);
         expect(validateStyleValue("position", "sticky")).toBe(false);
         expect(validateStyleValue("display", "contents")).toBe(true);
-        expect(validateStyleValue("display", "grid")).toBe(false);
+        expect(validateStyleValue("display", "grid")).toBe(true);
+        expect(validateStyleValue("display", "block")).toBe(true);
+        expect(validateStyleValue("display", "table-cell")).toBe(false);
         expect(validateStyleValue("direction", "rtl")).toBe(true);
         expect(validateStyleValue("direction", "auto")).toBe(false);
         expect(validateStyleValue("alignItems", "baseline")).toBe(true);

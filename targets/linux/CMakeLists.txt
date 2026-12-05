@@ -24,9 +24,9 @@ pkg_check_modules(LIBCRYPTO IMPORTED_TARGET libcrypto)
 
 set(ELUR_NATIVE_DIR "" CACHE PATH "directorio native compartido")
 if(NOT ELUR_NATIVE_DIR)
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/../../native/yoga)
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/../../native/layout)
         set(ELUR_NATIVE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../native)
-    elseif(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/../../universal/native/yoga)
+    elseif(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/../../universal/native/layout)
         set(ELUR_NATIVE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../universal/native)
     endif()
 endif()
@@ -62,13 +62,34 @@ target_compile_definitions(elur-quickjs PRIVATE _GNU_SOURCE)
 target_compile_definitions(elur-quickjs PRIVATE QJS_DISABLE_DEBUGGER)
 set_target_properties(elur-quickjs PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-# ── Yoga compartido (native/yoga — fase 0, ADR-0110: 3.2.1 exige C++20)
-file(GLOB_RECURSE YOGA_SOURCES ${ELUR_NATIVE_DIR}/yoga/*.cpp)
-add_library(elur-yogacore STATIC ${YOGA_SOURCES})
-target_include_directories(elur-yogacore PUBLIC ${ELUR_NATIVE_DIR})
-target_compile_options(elur-yogacore PRIVATE -fexceptions -frtti)
-set_target_properties(elur-yogacore PROPERTIES
-    CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
+# ── Motor de layout Taffy via C-ABI `native/layout/elur_layout.h` (ADR-0239)
+set(ELUR_LAYOUT_TAFFY_LIB "" CACHE FILEPATH "ruta a libelur_layout_taffy.a")
+if(NOT ELUR_LAYOUT_TAFFY_LIB)
+    if(EXISTS ${ELUR_NATIVE_DIR}/layout-taffy/target/release/libelur_layout_taffy.a)
+        set(ELUR_LAYOUT_TAFFY_LIB ${ELUR_NATIVE_DIR}/layout-taffy/target/release/libelur_layout_taffy.a)
+    endif()
+endif()
+if(NOT ELUR_LAYOUT_TAFFY_LIB OR NOT EXISTS ${ELUR_LAYOUT_TAFFY_LIB})
+    find_program(CARGO_EXECUTABLE cargo)
+    if(NOT CARGO_EXECUTABLE)
+        message(FATAL_ERROR "libelur_layout_taffy.a no encontrado y cargo no disponible")
+    endif()
+    set(ELUR_LAYOUT_TAFFY_LIB ${ELUR_NATIVE_DIR}/layout-taffy/target/release/libelur_layout_taffy.a)
+    add_custom_command(
+        OUTPUT ${ELUR_LAYOUT_TAFFY_LIB}
+        COMMAND ${CARGO_EXECUTABLE} build --release --lib
+        WORKING_DIRECTORY ${ELUR_NATIVE_DIR}/layout-taffy
+        COMMENT "Compilando libelur_layout_taffy.a (Taffy C-ABI)"
+    )
+    add_custom_target(elur-layout-taffy-build DEPENDS ${ELUR_LAYOUT_TAFFY_LIB})
+endif()
+add_library(elur-layout STATIC IMPORTED GLOBAL)
+set_target_properties(elur-layout PROPERTIES
+    IMPORTED_LOCATION ${ELUR_LAYOUT_TAFFY_LIB})
+if(TARGET elur-layout-taffy-build)
+    add_dependencies(elur-layout elur-layout-taffy-build)
+endif()
+message(STATUS "layout engine: Taffy (${ELUR_LAYOUT_TAFFY_LIB})")
 
 # ── Host ───────────────────────────────────────────────────────────
 # Módulos de paquetes (bindings.linux, ADR-0076/0103): el toolchain
@@ -150,7 +171,6 @@ add_executable(elur-linux
     src/elur_skia_a11y.cpp
     src/elur_shot.cpp
     src/elur_yoga.cpp
-    ${ELUR_NATIVE_DIR}/layout/elur_layout_style.cpp
     src/elur_modules.cpp
     src/elur_state_module.cpp
     src/elur_http_module.cpp
@@ -168,7 +188,7 @@ target_include_directories(elur-linux PRIVATE
     ${ELUR_NATIVE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 target_link_libraries(elur-linux PRIVATE
-    elur-quickjs elur-yogacore PkgConfig::GTK4 m dl pthread)
+    elur-quickjs elur-layout PkgConfig::GTK4 m dl pthread)
 if(ELUR_SKIA_LIB)
     target_include_directories(elur-linux PRIVATE
         ${ELUR_SKIA_LIBS_DIR})
@@ -187,12 +207,9 @@ endif()
 if(ELUR_TSAN)
     target_compile_options(elur-linux PRIVATE -fsanitize=thread -g)
     target_link_options(elur-linux PRIVATE -fsanitize=thread)
-    # quickjs/yoga también bajo TSan — un .o sin instrumentar deja
-    # huecos en el grafo de happens-before.
+    # quickjs también bajo TSan — un .o sin instrumentar deja huecos en el grafo.
     target_compile_options(elur-quickjs PRIVATE -fsanitize=thread -g)
-    target_compile_options(elur-yogacore PRIVATE -fsanitize=thread -g)
     target_link_libraries(elur-quickjs PRIVATE -fsanitize=thread)
-    target_link_libraries(elur-yogacore PRIVATE -fsanitize=thread)
     message(STATUS "TSan habilitado (usar con ELUR_THREAD_MODEL_D=ON)")
 endif()
 if(LIBCRYPTO_FOUND)

@@ -127,12 +127,38 @@ function resolveNodeText(
     return undefined;
 }
 
-/** Prop serializable para la línea `k=v` del oráculo: solo escalares
- *  resueltos sin caracteres del protocolo (`,` `=` espacios romperían la
- *  línea). Claves desconocidas las ignora applyStyleProp en el binario. */
+const ORACLE_STRUCTURED_KEYS = new Set([
+    "gridTemplateColumns", "gridTemplateRows",
+    "gridAutoColumns", "gridAutoRows", "gridAutoFlow",
+    "gridColumn", "gridRow",
+    "gridColumnStart", "gridColumnEnd", "gridRowStart", "gridRowEnd",
+]);
+
+function hasTopLevelComma(s: string): boolean {
+    let depth = 0;
+    for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (ch === "(") depth++;
+        else if (ch === ")" && depth > 0) depth--;
+        else if (ch === "," && depth === 0) return true;
+    }
+    return false;
+}
+
+/** Prop serializable para la línea `k=v` del oráculo: escalares resueltos sin
+ *  caracteres que rompan el protocolo (`=` o saltos de línea; las claves CSS
+ *  Grid permiten espacios y comas balanceadas dentro de paréntesis como
+ *  `repeat(3, 1fr)` o `minmax(120px, 1fr)`). */
 function oracleProp(k: string, v: unknown): string | null {
     if (typeof v !== "number" && typeof v !== "string") return null;
-    if (typeof v === "string" && /[,=\s]/.test(v)) return null;
+    if (typeof v === "string") {
+        if (/[=\r\n]/.test(v)) return null;
+        if (ORACLE_STRUCTURED_KEYS.has(k)) {
+            if (hasTopLevelComma(v)) return null;
+            return `${k}=${v.trim()}`;
+        }
+        if (/[,=\s]/.test(v)) return null;
+    }
     return `${k}=${String(v)}`;
 }
 

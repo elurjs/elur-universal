@@ -30,21 +30,49 @@ target_compile_definitions(quickjs PRIVATE QJS_DISABLE_DEBUGGER)
 # engine-agnostic y platform-agnostic; Android solo lo consume.
 set(ELUR_NATIVE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../native)
 
-# yogacore vendored (yoga 3.2.1 — ADR-0110) — árbol de layout único en
-# C++ (P1-TREE). 3.x reorganiza las fuentes en subdirs (algorithm/, node/…)
-# y exige C++20 (enums/YogaEnums.h usa concepts + <bit>).
-file(GLOB_RECURSE YOGA_SOURCES ${ELUR_NATIVE_DIR}/yoga/*.cpp)
-add_library(yogacore STATIC ${YOGA_SOURCES})
-target_include_directories(yogacore PUBLIC ${ELUR_NATIVE_DIR})
-target_compile_options(yogacore PRIVATE -fexceptions -frtti)
-set_target_properties(yogacore PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+# Motor de layout Taffy via C-ABI `native/layout/elur_layout.h` (ADR-0239).
+# Busca primero `taffy-libs/<ABI>/libelur_layout_taffy.a`, luego
+# `native/layout-taffy/target/<triple>/release/libelur_layout_taffy.a`, y si no
+# existe lo compila automáticamente con `cargo`.
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    set(TAFFY_RUST_TRIPLE "aarch64-linux-android")
+elseif(ANDROID_ABI STREQUAL "x86_64")
+    set(TAFFY_RUST_TRIPLE "x86_64-linux-android")
+elseif(ANDROID_ABI STREQUAL "armeabi-v7a")
+    set(TAFFY_RUST_TRIPLE "armv7-linux-androideabi")
+else()
+    set(TAFFY_RUST_TRIPLE "i686-linux-android")
+endif()
+set(TAFFY_LIB "${CMAKE_CURRENT_SOURCE_DIR}/taffy-libs/${ANDROID_ABI}/libelur_layout_taffy.a")
+if(NOT EXISTS "${TAFFY_LIB}")
+    set(TAFFY_LIB "${ELUR_NATIVE_DIR}/layout-taffy/target/${TAFFY_RUST_TRIPLE}/release/libelur_layout_taffy.a")
+endif()
+if(NOT EXISTS "${TAFFY_LIB}")
+    find_program(CARGO_EXECUTABLE cargo)
+    if(NOT CARGO_EXECUTABLE)
+        message(FATAL_ERROR "libelur_layout_taffy.a no encontrado para ${ANDROID_ABI} y cargo no está disponible")
+    endif()
+    add_custom_command(
+        OUTPUT "${TAFFY_LIB}"
+        COMMAND ${CARGO_EXECUTABLE} build --release --lib --target ${TAFFY_RUST_TRIPLE}
+        WORKING_DIRECTORY "${ELUR_NATIVE_DIR}/layout-taffy"
+        COMMENT "Compilando libelur_layout_taffy.a para ${TAFFY_RUST_TRIPLE}"
+    )
+    add_custom_target(elur-layout-taffy-build DEPENDS "${TAFFY_LIB}")
+endif()
+add_library(elur-layout STATIC IMPORTED)
+set_property(TARGET elur-layout PROPERTY IMPORTED_LOCATION "${TAFFY_LIB}")
+if(TARGET elur-layout-taffy-build)
+    add_dependencies(elur-layout elur-layout-taffy-build)
+endif()
+message(STATUS "Layout engine for ${ANDROID_ABI}: Taffy (${TAFFY_LIB})")
 
 add_library(elur-cesm INTERFACE)
 target_include_directories(elur-cesm INTERFACE ${ELUR_NATIVE_DIR})
 
-add_library(elur-bridge SHARED elurBridge.cpp dlEncoderQjs.cpp elurYoga.cpp elurUiWorklet.cpp ${ELUR_NATIVE_DIR}/layout/elur_layout_style.cpp)
+add_library(elur-bridge SHARED elurBridge.cpp dlEncoderQjs.cpp elurYoga.cpp elurUiWorklet.cpp)
 target_include_directories(elur-bridge PRIVATE ${ELUR_NATIVE_DIR})
-target_link_libraries(elur-bridge PRIVATE quickjs yogacore elur-cesm log)
+target_link_libraries(elur-bridge PRIVATE quickjs elur-layout elur-cesm log)
 # T-6: 16KB page size (Play, nov 2025) — los .so propios salen con
 # p_align=4096 por default del NDK; max-page-size=16384 alinea los
 # segmentos PT_LOAD para dispositivos 16KB (arm64/x86_64).
@@ -104,12 +132,12 @@ if(EXISTS "${HERMES_LIBS_DIR}/libhermesvm.so")
     set_target_properties(jsi PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
     target_link_options(jsi PRIVATE -Wl,-z,max-page-size=16384)
 
-    add_library(elur-bridge-hermes SHARED elurBridgeHermes.cpp dlEncoderJsi.cpp elurYoga.cpp ${ELUR_NATIVE_DIR}/layout/elur_layout_style.cpp)
+    add_library(elur-bridge-hermes SHARED elurBridgeHermes.cpp dlEncoderJsi.cpp elurYoga.cpp)
     target_include_directories(elur-bridge-hermes PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/hermes-libs/include ${ELUR_NATIVE_DIR})
     target_compile_options(elur-bridge-hermes PRIVATE -fexceptions -frtti)
     set_target_properties(elur-bridge-hermes PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
-    target_link_libraries(elur-bridge-hermes PRIVATE hermesvm jsi yogacore elur-cesm log)
+    target_link_libraries(elur-bridge-hermes PRIVATE hermesvm jsi elur-layout elur-cesm log)
     target_link_options(elur-bridge-hermes PRIVATE -Wl,-z,max-page-size=16384)
     message(STATUS "Hermes V1 found for ${ANDROID_ABI} — building elur-bridge-hermes")
 else()

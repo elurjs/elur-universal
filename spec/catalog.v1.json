@@ -38,15 +38,15 @@
   "elements": {
     "column": {
       "web": "`<div>` flex",
-      "android": "`FrameLayout` posicionado por Yoga",
-      "linux": "`GtkFixed` posicionado por Yoga",
-      "windows": "`Canvas` posicionado por Yoga"
+      "android": "`FrameLayout` posicionado por Taffy",
+      "linux": "`GtkFixed` posicionado por Taffy",
+      "windows": "`Canvas` posicionado por Taffy"
     },
     "row": {
       "web": "`<div>` flex",
-      "android": "`FrameLayout` posicionado por Yoga",
-      "linux": "`GtkFixed` posicionado por Yoga",
-      "windows": "`Canvas` posicionado por Yoga"
+      "android": "`FrameLayout` posicionado por Taffy",
+      "linux": "`GtkFixed` posicionado por Taffy",
+      "windows": "`Canvas` posicionado por Taffy"
     },
     "text": {
       "web": "`<span>` (o `as` semántico)",
@@ -56,7 +56,7 @@
     },
     "button": {
       "web": "`<button>`",
-      "android": "`Button` (insets de tema anulados — Yoga manda)",
+      "android": "`Button` (insets de tema anulados — Taffy manda)",
       "linux": "`GtkButton` (hijos absorbidos como label)",
       "windows": "`Button`"
     },
@@ -776,6 +776,17 @@
     "fontStyle",
     "fontWeight",
     "gap",
+    "gridAutoColumns",
+    "gridAutoFlow",
+    "gridAutoRows",
+    "gridColumn",
+    "gridColumnEnd",
+    "gridColumnStart",
+    "gridRow",
+    "gridRowEnd",
+    "gridRowStart",
+    "gridTemplateColumns",
+    "gridTemplateRows",
     "height",
     "inset",
     "insetBlockEnd",
@@ -783,6 +794,8 @@
     "insetInlineEnd",
     "insetInlineStart",
     "justifyContent",
+    "justifyItems",
+    "justifySelf",
     "layout",
     "left",
     "letterSpacing",

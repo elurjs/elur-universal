@@ -36,13 +36,17 @@ jobs:
         run: bun run gen:all
         # gen-hbc falla si hermesc no emite HBC 99 (match exacto del runtime)
 
-      # ADR-0182 P2: test-sdui-oracle spawnea el Yoga real en
-      # native/layout-oracle/build (gitignored) — sin compilarlo el
-      # spawn devuelve status null. Ubuntu-latest ya trae cmake+g++.
-      - name: Build oráculo de layout (yoga_oracle)
+      # ADR-0239: construir el oráculo de layout sobre Taffy (CLI + WASM 420 KB)
+      - name: Build oráculo de layout Taffy (CLI + WASM)
         run: |
-          cmake -S native/layout-oracle -B native/layout-oracle/build
-          cmake --build native/layout-oracle/build -j"$(nproc)"
+          rustup target add wasm32-unknown-unknown
+          (cd native/layout-taffy && cargo build --release --lib --bin layout_oracle && cargo build --release --lib --target wasm32-unknown-unknown)
+          mkdir -p native/layout-oracle/prebuilt/linux-x64 native/layout-oracle/prebuilt/wasm
+          cp native/layout-taffy/target/release/layout_oracle native/layout-oracle/prebuilt/linux-x64/layout_oracle
+          cp native/layout-taffy/target/release/layout_oracle native/layout-oracle/prebuilt/linux-x64/yoga_oracle
+          cp native/layout-taffy/target/wasm32-unknown-unknown/release/elur_layout_taffy.wasm native/layout-oracle/prebuilt/wasm/layout_oracle.wasm
+          cp native/layout-taffy/target/wasm32-unknown-unknown/release/elur_layout_taffy.wasm native/layout-oracle/prebuilt/wasm/yoga_oracle.wasm
+          bun cli/layout-oracle.mjs
 
       - name: Unit tests (vitest)
         run: bun run test
@@ -266,8 +270,9 @@ jobs:
           bun cli/gen-bundle.mjs examples/mareas/entry.ts \
             generated/elurMareas.js --platform linux
 
-      - name: Build host (QuickJS FetchContent + Yoga + GTK4)
+      - name: Build host (QuickJS FetchContent + Taffy + GTK4)
         run: |
+          (cd native/layout-taffy && cargo build --release --lib)
           cmake -B targets/linux/build -S targets/linux \
             -DCMAKE_BUILD_TYPE=Release
           cmake --build targets/linux/build -j"$(nproc)"
@@ -375,6 +380,7 @@ jobs:
           bun cli/gen-bundle.mjs tests/tck/modules.ts generated/elurTckModules.js
       - name: Build perfil D + TSan
         run: |
+          (cd native/layout-taffy && cargo build --release --lib)
           cmake -B targets/linux/build-tsan -S targets/linux \
             -DCMAKE_BUILD_TYPE=Debug \
             -DELUR_THREAD_MODEL_D=ON -DELUR_TSAN=ON

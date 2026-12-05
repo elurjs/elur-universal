@@ -4,7 +4,14 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-11-13 (P0 de integridad y release — ADR-0195/0196/0197/0198):
+Última actualización: 2026-12-05 (`0.4.0` — ADR-0239):
+- **Motor de layout unificado Taffy 0.14 + CSS Grid Level 1/2 detrás de C-ABI agnóstica (`native/layout/elur_layout.h`)**:
+  - Los 3 hosts nativos (`targets/linux` GTK4, `targets/android` JNI QuickJS + Hermes V1, `targets/windows` WinUI 3) enlazan `libelur_layout_taffy` sin dependencias de Meta Yoga. `native/yoga/` permanece solo en el repositorio como fallback temporal de contingencia y está excluido por defecto de todos los paquetes npm (`!native/yoga` en `package.json`, tarball `@elurjs/universal` reducido de 2.1 MB a **1.4 MB**).
+  - Oráculo renombrado a **`layout_oracle` / `layout_oracle.wasm`** (~422 KB sin WASI, **~7× más ligero** que Yoga WASI, con fallback automático in-process en `cli/sdui.mjs` y alias `yoga_oracle` por compatibilidad).
+  - Soporte completo de **CSS Grid** (`display: "grid" | "block"`, `gridTemplateColumns/Rows`, `gridAutoColumns/Rows/Flow`, `gridColumn/Row`, `justifyItems/Self`) en IR, catálogo (`spec/catalog.v1.json`), constrained decoding (`sdui_schema` compact y full), Web DOM, SSR, SDUI, `eject→promote` y los 3 hosts nativos.
+  - Verificación integral: **38/38** corpus Taffy (`0.00 px` CLI↔WASM), **31/31** diferencial Yoga C++ ↔ Taffy Rust (≤ 0.5 px), **36 ok / 0 fail** en Chromium real (7/7 CSS Grid con 0 divergencias), C-ABI puro (`c_abi_test.c`), smoke nativo Linux GTK4 con CSS Grid, Android Gradle `arm64-v8a`+`x86_64`, **148/148** suites Vitest, **63/63** paridad QuickJS-ng y **12/12** benchmark de mantenimiento iterativo.
+
+Anterior — 2026-11-13 (P0 de integridad y release — ADR-0195/0196/0197/0198):
 `gen-bundle` deja de externalizar `@elurjs/core` completo — solo
 `/signals` es external y context/form/store/plugins se bundlean; el
 generador aborta si queda un `__require("@elurjs/core/<subpath>")`.

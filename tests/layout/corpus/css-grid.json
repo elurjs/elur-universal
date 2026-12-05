@@ -1,0 +1,174 @@
+{
+  "comment": "Corpus CSS Grid Level 1/2 (ADR-0239 — Taffy 0.14 unificado). Verifica fr, repeat(), minmax(), auto-fit, spans, líneas negativas, auto-flow dense, alineación y RTL contra la especificación W3C CSS Grid.",
+  "cases": [
+    {
+      "name": "grid-uniform-3col-gap",
+      "root": { "w": 320, "h": 200 },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "display": "grid",
+            "gridTemplateColumns": "repeat(3, 1fr)",
+            "gap": 10
+          }
+        },
+        { "id": "a", "parent": "root", "style": { "height": 50 } },
+        { "id": "b", "parent": "root", "style": { "height": 80 } },
+        { "id": "c", "parent": "root", "style": { "height": 40 } },
+        { "id": "d", "parent": "root", "style": { "height": 30 } }
+      ],
+      "expect": {
+        "root": [0, 0, 320, 200],
+        "a": [0, 0, 100, 50],
+        "b": [110, 0, 100, 80],
+        "c": [220, 0, 100, 40],
+        "d": [0, 130, 100, 30]
+      }
+    },
+    {
+      "name": "grid-bento-mixed-px-fr-spans",
+      "root": { "w": 400, "h": 200 },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "display": "grid",
+            "gridTemplateColumns": "80px repeat(2, 1fr)",
+            "gap": 10
+          }
+        },
+        { "id": "header", "parent": "root", "style": { "height": 40, "gridColumn": "1 / span 3", "gridRow": "1" } },
+        { "id": "sidebar", "parent": "root", "style": { "gridColumn": "1", "gridRow": "2" } },
+        { "id": "main", "parent": "root", "style": { "height": 100, "gridColumn": "2 / span 2", "gridRow": "2" } },
+        { "id": "footer", "parent": "root", "style": { "height": 30, "gridColumn": "2 / -1", "gridRow": "3" } }
+      ],
+      "expect": {
+        "root": [0, 0, 400, 200],
+        "header": [0, 0, 400, 40],
+        "sidebar": [0, 53.33, 80, 103.33],
+        "main": [90, 53.33, 310, 100],
+        "footer": [90, 166.67, 310, 30]
+      }
+    },
+    {
+      "name": "grid-auto-fit-minmax",
+      "root": { "w": 350, "h": 200 },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "display": "grid",
+            "gridTemplateColumns": "repeat(auto-fit, minmax(100px, 1fr))",
+            "gap": 10
+          }
+        },
+        { "id": "a", "parent": "root", "style": { "height": 40 } },
+        { "id": "b", "parent": "root", "style": { "height": 40 } },
+        { "id": "c", "parent": "root", "style": { "height": 40 } },
+        { "id": "d", "parent": "root", "style": { "height": 40 } }
+      ],
+      "expect": {
+        "root": [0, 0, 350, 200],
+        "a": [0, 0, 110, 40],
+        "b": [120, 0, 110, 40],
+        "c": [240, 0, 110, 40],
+        "d": [0, 105, 110, 40]
+      }
+    },
+    {
+      "name": "grid-justify-align-self",
+      "root": { "w": 200, "h": 100 },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "display": "grid",
+            "gridTemplateColumns": "100px 100px",
+            "gridTemplateRows": "100px",
+            "justifyItems": "center",
+            "alignItems": "center"
+          }
+        },
+        { "id": "a", "parent": "root", "style": { "width": 40, "height": 20 } },
+        { "id": "b", "parent": "root", "style": { "width": 40, "height": 20, "justifySelf": "end", "alignSelf": "end" } }
+      ],
+      "expect": {
+        "root": [0, 0, 200, 100],
+        "a": [30, 40, 40, 20],
+        "b": [160, 80, 40, 20]
+      }
+    },
+    {
+      "name": "grid-rtl-direction",
+      "root": { "w": 300, "h": 100 },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "display": "grid",
+            "direction": "rtl",
+            "gridTemplateColumns": "80px 1fr",
+            "gap": 20
+          }
+        },
+        { "id": "first", "parent": "root", "style": { "height": 40 } },
+        { "id": "second", "parent": "root", "style": { "height": 40 } }
+      ],
+      "expect": {
+        "root": [0, 0, 300, 100],
+        "first": [220, 0, 80, 40],
+        "second": [0, 0, 200, 40]
+      }
+    },
+    {
+      "name": "grid-display-contents-hoist",
+      "root": { "w": 210, "h": 100 },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "display": "grid",
+            "gridTemplateColumns": "100px 100px",
+            "gap": 10
+          }
+        },
+        { "id": "wrap", "parent": "root", "style": { "display": "contents" } },
+        { "id": "a", "parent": "wrap", "style": { "height": 30 } },
+        { "id": "b", "parent": "wrap", "style": { "height": 30 } }
+      ],
+      "expect": {
+        "root": [0, 0, 210, 100],
+        "wrap": [0, 0, 0, 0],
+        "a": [0, 0, 100, 30],
+        "b": [110, 0, 100, 30]
+      }
+    },
+    {
+      "name": "grid-align-content-start",
+      "root": { "w": 320, "h": 200 },
+      "nodes": [
+        {
+          "id": "root",
+          "style": {
+            "display": "grid",
+            "gridTemplateColumns": "repeat(3, 1fr)",
+            "alignContent": "start",
+            "gap": 10
+          }
+        },
+        { "id": "a", "parent": "root", "style": { "height": 50 } },
+        { "id": "b", "parent": "root", "style": { "height": 80 } },
+        { "id": "c", "parent": "root", "style": { "height": 40 } },
+        { "id": "d", "parent": "root", "style": { "height": 30 } }
+      ],
+      "expect": {
+        "root": [0, 0, 320, 200],
+        "a": [0, 0, 100, 50],
+        "b": [110, 0, 100, 80],
+        "c": [220, 0, 100, 40],
+        "d": [0, 90, 100, 30]
+      }
+    }
+  ]
+}

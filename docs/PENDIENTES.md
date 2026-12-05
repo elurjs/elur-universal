@@ -1,6 +1,16 @@
 # Pendientes — checklist de auditoría documental y deuda
 
-> **Nota 2026-12-04 (`0.3.0` / `0.3.1`):** cerrados los 4 bloques del
+> **Nota 2026-12-05 (`0.4.0` — ADR-0239):** reemplazado Meta Yoga por
+> **Taffy 0.14** detrás de la C-ABI agnóstica `native/layout/elur_layout.h`
+> en todos los hosts nativos (Linux GTK4, Android JNI QuickJS+Hermes,
+> Windows WinUI 3), con soporte nativo **CSS Grid Level 1/2** extremo a
+> extremo (IR, catálogo, `sdui_schema`, Web, SSR, SDUI, `eject`/`promote`
+> y hosts) y oráculo **`layout_oracle.wasm`** (~422 KB sin WASI, 0.00 px
+> paridad CLI↔WASM, 38/38 corpus + 31/31 diferencial Yoga↔Taffy + 7/7
+> CSS Grid certificados en Chromium con 0 divergencias). `native/yoga/`
+> queda solo en el repo como fallback temporal excluido de paquetes npm.
+>
+> **Nota 2026-12-04 (`0.3.0` / `0.3.4`):** cerrados los 4 bloques del
 > estándar SDUI/A2UI v2 AI-Native (ADR-0227..0238): criptografía v2
 > (RFC 8785 JCS, domain separation, context binding, UCAN/Keyset,
 > `SignedEpochReset`, PoP/WYSIWYS, HPKE RFC 9180, PQC híbrido

@@ -1,3 +1,5 @@
 # Skia prebuilt (§5.6, ADR-0123) — artefacto local: libskia.a + headers
 # copiados desde el build del PoC (no se comitean por tamaño)
 app/src/main/cpp/skia-libs/
+# Taffy staticlib prebuilt por ABI (ADR-0239) — generado desde native/layout-taffy
+app/src/main/cpp/taffy-libs/

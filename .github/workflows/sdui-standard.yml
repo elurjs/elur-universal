@@ -27,10 +27,15 @@ jobs:
           bun run check:catalog-sync
           bun run check:doc-sync
 
-      - name: Build yoga_oracle (native CLI + libelur_oracle.so)
+      - name: Build layout_oracle (Taffy native CLI + WASM)
         run: |
-          cmake -S native/layout-oracle -B native/layout-oracle/build
-          cmake --build native/layout-oracle/build -j
+          rustup target add wasm32-unknown-unknown
+          (cd native/layout-taffy && cargo build --release --lib --bin layout_oracle && cargo build --release --lib --target wasm32-unknown-unknown)
+          mkdir -p native/layout-oracle/prebuilt/linux-x64 native/layout-oracle/prebuilt/wasm
+          cp native/layout-taffy/target/release/layout_oracle native/layout-oracle/prebuilt/linux-x64/layout_oracle
+          cp native/layout-taffy/target/release/layout_oracle native/layout-oracle/prebuilt/linux-x64/yoga_oracle
+          cp native/layout-taffy/target/wasm32-unknown-unknown/release/elur_layout_taffy.wasm native/layout-oracle/prebuilt/wasm/layout_oracle.wasm
+          cp native/layout-taffy/target/wasm32-unknown-unknown/release/elur_layout_taffy.wasm native/layout-oracle/prebuilt/wasm/yoga_oracle.wasm
 
       - name: Run SDUI / A2UI / TCK / Stores / KMS unit suites
         run: >
@@ -57,22 +62,23 @@ jobs:
       - name: Run Go SDK test suite
         run: go test -race -v ./...
 
-  yoga-oracle-wasm:
-    name: Build yoga_oracle.wasm (WASI)
+  layout-oracle-wasm:
+    name: Build layout_oracle.wasm (Taffy wasm32)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install wasi-sdk 24
+      - name: Compile layout_oracle.wasm (Taffy)
         run: |
-          curl -sSL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-24/wasi-sdk-24.0-x86_64-linux.tar.gz -o /tmp/wasi-sdk.tar.gz
-          mkdir -p /tmp/wasi-sdk
-          tar -xzf /tmp/wasi-sdk.tar.gz --strip-components=1 -C /tmp/wasi-sdk
-      - name: Compile yoga_oracle.wasm
-        env:
-          WASI_SDK_PREFIX: /tmp/wasi-sdk
-        run: bash native/layout-oracle/build-wasm.sh
-      - name: Upload yoga_oracle.wasm artifact
+          rustup target add wasm32-unknown-unknown
+          (cd native/layout-taffy && cargo build --release --lib --target wasm32-unknown-unknown)
+          mkdir -p native/layout-oracle/build-wasm
+          cp native/layout-taffy/target/wasm32-unknown-unknown/release/elur_layout_taffy.wasm native/layout-oracle/build-wasm/layout_oracle.wasm
+          cp native/layout-taffy/target/wasm32-unknown-unknown/release/elur_layout_taffy.wasm native/layout-oracle/build-wasm/yoga_oracle.wasm
+          ls -lh native/layout-oracle/build-wasm/
+      - name: Upload layout_oracle.wasm artifact
         uses: actions/upload-artifact@v4
         with:
-          name: yoga-oracle-wasm
-          path: native/layout-oracle/build-wasm/yoga_oracle.wasm
+          name: layout-oracle-wasm
+          path: |
+            native/layout-oracle/build-wasm/layout_oracle.wasm
+            native/layout-oracle/build-wasm/yoga_oracle.wasm

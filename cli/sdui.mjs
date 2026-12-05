@@ -65,7 +65,7 @@ if (!sub || sub === "help" || sub === "--help" || sub === "-h" ||
         "                                       Compila esquema para constrained decoding\n" +
         "  validate <file> [--require-sig ...]  Valida esquema, intents y firma\n" +
         "  lower <file> [--platform <p>]        Baja el envelope a IRDocument\n" +
-        "  render <file> [--viewport WxH]       Rects por nodo con yoga_oracle\n" +
+        "  render <file> [--viewport WxH]       Rects por nodo con layout_oracle (Taffy)\n" +
         "  inspect <file> [--viewport WxH]      Render + reglas layout/a11y\n" +
         "  trace <file> [--json]                Ops del Display List al montar\n" +
         "  parity <file> [--platforms ...]      Compara rects entre perfiles\n" +
@@ -525,10 +525,13 @@ function oracleBin() {
     }
     const npmPlat =
         `${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`;
-    candidates.push(join(ORACLE_DIR,
-        `prebuilt/${npmPlat}/yoga_oracle${ORACLE_EXE}`));
-    candidates.push(resolve(__dirname,
-        `../../oracle-${npmPlat}/bin/yoga_oracle${ORACLE_EXE}`));
+    // Prioridad 1: layout_oracle (Taffy — Flexbox + CSS Grid + Block, ADR-0239)
+    candidates.push(resolve(ORACLE_DIR, `../layout-taffy/target/release/layout_oracle${ORACLE_EXE}`));
+    candidates.push(join(ORACLE_DIR, `prebuilt/${npmPlat}/layout_oracle${ORACLE_EXE}`));
+    candidates.push(resolve(__dirname, `../../oracle-${npmPlat}/bin/layout_oracle${ORACLE_EXE}`));
+    // Compatibilidad retro: yoga_oracle
+    candidates.push(join(ORACLE_DIR, `prebuilt/${npmPlat}/yoga_oracle${ORACLE_EXE}`));
+    candidates.push(resolve(__dirname, `../../oracle-${npmPlat}/bin/yoga_oracle${ORACLE_EXE}`));
     for (const cfg of ["", "Debug", "Release", "RelWithDebInfo", "MinSizeRel"]) {
         candidates.push(join(ORACLE_DIR,
             cfg ? `build/${cfg}/yoga_oracle${ORACLE_EXE}` : `build/yoga_oracle${ORACLE_EXE}`));
@@ -539,46 +542,112 @@ function oracleBin() {
     return null;
 }
 
+let wasmOracleSync = undefined;
+function getSyncWasmOracle() {
+    if (wasmOracleSync !== undefined) return wasmOracleSync;
+    const wasmCandidates = [
+        join(ORACLE_DIR, "prebuilt/wasm/layout_oracle.wasm"),
+        resolve(ORACLE_DIR, "../layout-taffy/target/wasm32-unknown-unknown/release/elur_layout_taffy.wasm"),
+        join(ORACLE_DIR, "prebuilt/wasm/yoga_oracle.wasm"),
+    ];
+    const wasmPath = wasmCandidates.find((p) => existsSync(p));
+    if (!wasmPath) {
+        wasmOracleSync = null;
+        return null;
+    }
+    try {
+        const bytes = readFileSync(wasmPath);
+        const mod = new WebAssembly.Module(bytes);
+        const imports = {
+            wasi_snapshot_preview1: {
+                proc_exit: (c) => { throw new Error(`layout_oracle.wasm exit(${c})`); },
+                fd_write: () => 0,
+                fd_close: () => 0,
+                fd_seek: () => 0,
+                environ_sizes_get: () => 0,
+                environ_get: () => 0,
+                clock_time_get: () => 0,
+            },
+        };
+        const inst = new WebAssembly.Instance(mod, imports);
+        const ex = inst.exports;
+        if (typeof ex._initialize === "function") ex._initialize();
+        const enc = new TextEncoder();
+        const dec = new TextDecoder();
+        wasmOracleSync = (program) => {
+            const input = enc.encode(program);
+            const inPtr = ex.elur_oracle_alloc(input.length || 1);
+            if (!inPtr) throw new Error("layout_oracle.wasm alloc input failed");
+            new Uint8Array(ex.memory.buffer, inPtr, input.length).set(input);
+            let cap = Math.max(8192, input.length * 4);
+            let outPtr = ex.elur_oracle_alloc(cap);
+            try {
+                let n = ex.elur_oracle_eval(inPtr, input.length, outPtr, cap);
+                if (n < 0) throw new Error(`layout_oracle.wasm eval error=${n}`);
+                if (n > cap) {
+                    ex.elur_oracle_free(outPtr, cap);
+                    cap = n + 64;
+                    outPtr = ex.elur_oracle_alloc(cap);
+                    n = ex.elur_oracle_eval(inPtr, input.length, outPtr, cap);
+                    if (n < 0) throw new Error(`layout_oracle.wasm eval error=${n}`);
+                }
+                return dec.decode(new Uint8Array(ex.memory.buffer, outPtr, n));
+            } finally {
+                ex.elur_oracle_free(inPtr, input.length || 1);
+                if (outPtr) ex.elur_oracle_free(outPtr, cap);
+            }
+        };
+        return wasmOracleSync;
+    } catch {
+        wasmOracleSync = null;
+        return null;
+    }
+}
+
 function tryEnsureOracle() {
     const found = oracleBin();
     if (found) return found;
     if (oracleBuildAttempted) return null;
     oracleBuildAttempted = true;
-    const check = spawnSync("cmake", ["--version"], { encoding: "utf8" });
-    if (check.error || check.status !== 0) return null;
-    try {
-        console.error("[sdui] compilando yoga_oracle (vendored, host-side)…");
-        execFileSync("cmake", ["-B", "build", "-S", ORACLE_DIR],
-            { cwd: ORACLE_DIR, stdio: ["ignore", 2, 2] });
-        execFileSync("cmake", ["--build", "build", "--config", "Release"],
-            { cwd: ORACLE_DIR, stdio: ["ignore", 2, 2] });
-        return oracleBin();
-    } catch {
-        return null;
+    const taffyDir = resolve(ORACLE_DIR, "../layout-taffy");
+    if (existsSync(join(taffyDir, "Cargo.toml"))) {
+        const cargoCheck = spawnSync("cargo", ["--version"], { encoding: "utf8" });
+        if (!cargoCheck.error && cargoCheck.status === 0) {
+            try {
+                console.error("[sdui] compilando layout_oracle (Taffy, host-side)…");
+                execFileSync("cargo", ["build", "--release", "--bin", "layout_oracle"],
+                    { cwd: taffyDir, stdio: ["ignore", 2, 2] });
+                return oracleBin();
+            } catch { /* fallback a WASM */ }
+        }
     }
+    return null;
 }
 
 function tryRunOracle(lines) {
+    const prog = lines.join("\n") + "\n";
     const bin = tryEnsureOracle();
-    if (!bin) {
-        return { available: false, rects: {} };
+    if (bin) {
+        const r = spawnSync(bin, [], { input: prog, encoding: "utf8" });
+        if (!r.error && r.status === 0) {
+            return { available: true, rects: parseOracleRects(r.stdout) };
+        }
     }
-    const r = spawnSync(bin, [],
-        { input: lines.join("\n") + "\n", encoding: "utf8" });
-    if (r.error || r.status !== 0) {
-        return {
-            available: false,
-            rects: {},
-            error: r.stderr || r.error?.message || `exit=${r.status}`,
-        };
+    const wasmEval = getSyncWasmOracle();
+    if (wasmEval) {
+        try {
+            return { available: true, rects: parseOracleRects(wasmEval(prog)) };
+        } catch (e) {
+            return { available: false, rects: {}, error: e?.message ?? String(e) };
+        }
     }
-    return { available: true, rects: parseOracleRects(r.stdout) };
+    return { available: false, rects: {}, error: "layout_oracle CLI y layout_oracle.wasm no disponibles" };
 }
 
 function runOracle(lines) {
     const res = tryRunOracle(lines);
     if (!res.available) {
-        die(`[sdui] yoga_oracle no disponible (${res.error ?? "cmake/C++ ausente"})`);
+        die(`[sdui] layout_oracle no disponible (${res.error ?? "binario/wasm ausente"})`);
     }
     return res.rects;
 }

@@ -36,7 +36,8 @@ enlaza aquí — misma engine que Linux.
   args (`--dir/--app/--title/--width/--height/--trace`), embed QuickJS,
   expone el host object `ElurBridge` (mismo ABI que `src/backends/native`).
 - `src/elur_win_applicator.cpp` — DisplayOps → `Microsoft.UI.Xaml.Controls`.
-  Layout: misma tabla estilo→Yoga de `native/layout` (compartida).
+  Layout: **Taffy 0.14** (`elur_layout_taffy.lib`, Flexbox L1 + CSS Grid)
+  detrás de la C-ABI común `native/layout/elur_layout.h` (ADR-0239).
 - `src/elur_http_module_win.cpp` — WinHTTP (`ElurHttpModule`, 4 MiB, 10 s,
   `allowHosts`/`allowPrivate` — misma semántica que Android/Linux).
 - `src/elur_crypto_module_win.cpp` — Ed25519 verify vía BCrypt (CNG).

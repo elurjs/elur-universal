@@ -95,7 +95,7 @@ function strokeRect(
     fillRect(buf, w, h, x0 + rw - 1, y0, 1, rh, c);
 }
 
-/** Rasteriza `WireframeNode[]` (rects de `yoga_oracle`) a PNG estándar (<3 ms). */
+/** Rasteriza `WireframeNode[]` (rects de `layout_oracle`) a PNG estándar (<3 ms). */
 export function renderWireframePng(
     nodes: readonly WireframeNode[],
     opts?: { width?: number; height?: number; scale?: number },

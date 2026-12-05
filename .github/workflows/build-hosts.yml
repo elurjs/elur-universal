@@ -39,6 +39,15 @@ jobs:
           -OutputDirectory targets/windows/packages
           -NonInteractive -DirectDownload
 
+      - name: Build Taffy layout staticlib + layout_oracle (Release)
+        run: |
+          Push-Location native/layout-taffy
+          cargo build --release --lib --bin layout_oracle
+          Pop-Location
+          if (-not (Test-Path "native/layout-taffy/target/release/elur_layout_taffy.lib")) { throw "elur_layout_taffy.lib no producido" }
+          if (-not (Test-Path "native/layout-taffy/target/release/layout_oracle.exe")) { throw "layout_oracle.exe no producido" }
+          Copy-Item native/layout-taffy/target/release/layout_oracle.exe layout_oracle-windows-x64.exe
+
       - name: MSBuild elur-windows (Release x64)
         run: >
           msbuild targets/windows/elur-windows.vcxproj /restore
@@ -51,15 +60,6 @@ jobs:
           if (-not (Test-Path $exe)) { throw "elur-windows.exe no producido" }
           Get-Item $exe | Select-Object Name, Length
 
-      # Oráculo Yoga host-side (sdui_inspect) — viaja prebuilt en
-      # @elurjs/universal: native/layout-oracle/prebuilt/<plat>-<arch>/
-      - name: Build yoga_oracle (Release)
-        run: |
-          cmake -B native/layout-oracle/build -S native/layout-oracle
-          cmake --build native/layout-oracle/build --config Release
-          if (-not (Test-Path "native/layout-oracle/build/Release/yoga_oracle.exe")) { throw "yoga_oracle.exe no producido" }
-          Copy-Item native/layout-oracle/build/Release/yoga_oracle.exe yoga_oracle-windows-x64.exe
-
       - uses: actions/upload-artifact@v4
         with:
           name: elur-windows-x64
@@ -71,7 +71,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: oracle-windows-x64
-          path: yoga_oracle-windows-x64.exe
+          path: layout_oracle-windows-x64.exe
           compression-level: 9
 
   linux:
@@ -94,6 +94,13 @@ jobs:
           git fetch --depth 1 origin "$QJS_REF"
           git checkout "$QJS_REF"
 
+      - name: Build Taffy staticlib + layout_oracle (CLI + WASM)
+        run: |
+          rustup target add wasm32-unknown-unknown
+          (cd native/layout-taffy && cargo build --release --lib --bin layout_oracle && cargo build --release --lib --target wasm32-unknown-unknown)
+          strip -o layout_oracle-linux-x64 native/layout-taffy/target/release/layout_oracle
+          cp native/layout-taffy/target/wasm32-unknown-unknown/release/elur_layout_taffy.wasm layout_oracle.wasm
+
       - name: Build elur-linux
         run: |
           cmake -B targets/linux/build -S targets/linux \
@@ -109,13 +116,6 @@ jobs:
             --dir generated --app elurApp.js --shot generated/elur-linux-smoke.png
           ldd targets/linux/build/elur-linux | head -40
 
-      - name: Build yoga_oracle
-        run: |
-          cmake -B native/layout-oracle/build -S native/layout-oracle \
-            -DCMAKE_BUILD_TYPE=Release
-          cmake --build native/layout-oracle/build -j"$(nproc)"
-          strip -o yoga_oracle-linux-x64 native/layout-oracle/build/yoga_oracle
-
       - uses: actions/upload-artifact@v4
         with:
           name: elur-linux-x64
@@ -125,7 +125,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: oracle-linux-x64
-          path: yoga_oracle-linux-x64
+          path: |
+            layout_oracle-linux-x64
+            layout_oracle.wasm
           compression-level: 9
 
   # macOS no tiene host Elur pero sí necesita el oráculo (dev-tool del
@@ -144,17 +146,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build yoga_oracle
+      - name: Build layout_oracle (Taffy)
         run: |
-          cmake -B native/layout-oracle/build -S native/layout-oracle \
-            -DCMAKE_BUILD_TYPE=Release
-          cmake --build native/layout-oracle/build -j"$(sysctl -n hw.ncpu)"
-          strip -o "yoga_oracle-${{ matrix.plat }}" native/layout-oracle/build/yoga_oracle
+          (cd native/layout-taffy && cargo build --release --bin layout_oracle)
+          strip -o "layout_oracle-${{ matrix.plat }}" native/layout-taffy/target/release/layout_oracle
 
       - uses: actions/upload-artifact@v4
         with:
           name: oracle-${{ matrix.plat }}
-          path: yoga_oracle-${{ matrix.plat }}
+          path: layout_oracle-${{ matrix.plat }}
           compression-level: 9
 
   packages:
@@ -187,13 +187,15 @@ jobs:
           set -e
           for p in linux-x64 darwin-x64 darwin-arm64; do
             mkdir -p "native/layout-oracle/prebuilt/$p"
-            cp ".artifacts/oracle/yoga_oracle-$p" \
-              "native/layout-oracle/prebuilt/$p/yoga_oracle"
-            chmod +x "native/layout-oracle/prebuilt/$p/yoga_oracle"
+            cp ".artifacts/oracle/layout_oracle-$p" \
+              "native/layout-oracle/prebuilt/$p/layout_oracle"
+            chmod +x "native/layout-oracle/prebuilt/$p/layout_oracle"
           done
-          mkdir -p native/layout-oracle/prebuilt/windows-x64
-          cp .artifacts/oracle/yoga_oracle-windows-x64.exe \
-            native/layout-oracle/prebuilt/windows-x64/yoga_oracle.exe
+          mkdir -p native/layout-oracle/prebuilt/windows-x64 native/layout-oracle/prebuilt/wasm
+          cp .artifacts/oracle/layout_oracle-windows-x64.exe \
+            native/layout-oracle/prebuilt/windows-x64/layout_oracle.exe
+          cp .artifacts/oracle/layout_oracle.wasm \
+            native/layout-oracle/prebuilt/wasm/layout_oracle.wasm
           ls -lhR native/layout-oracle/prebuilt/
 
       - name: Stage modular platform packages (lockstep version)

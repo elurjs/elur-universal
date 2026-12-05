@@ -19,8 +19,8 @@
 
 #include <cstdint>
 #include <functional>
+#include <layout/elur_layout.h>
 #include <string>
-#include <yoga/Yoga.h>
 
 namespace elur::yoga {
 
@@ -82,8 +82,8 @@ void dumpRects(FILE *out);
 void padOf(int id, float &l, float &t, float &r, float &b);
 bool rectOf(int id, float &x, float &y, float &w, float &h);
 
-// Margin numérico (points) resuelto en un edge físico; 0 si pct/auto.
-float nodeStyleMargin(int id, YGEdge edge);
+// Margin numérico (points) resuelto en un edge físico (ELUR_EDGE_*); 0 si pct/auto.
+float nodeStyleMargin(int id, uint8_t edge);
 
 // La hoja con measure func necesita saber su widget — el hook recibe id.
 void setMeasureHook(MeasureHook hook);

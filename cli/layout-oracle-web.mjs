@@ -53,6 +53,8 @@ const LOGICAL = {
 const UNITLESS = new Set([
     "flexGrow", "flexShrink", "opacity", "zIndex", "fontWeight",
     "lineHeight", "aspectRatio",
+    "gridColumn", "gridRow", "gridColumnStart", "gridColumnEnd",
+    "gridRowStart", "gridRowEnd",
 ]);
 
 function styleToCss(style) {

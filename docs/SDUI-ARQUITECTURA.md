@@ -47,7 +47,7 @@ Con `createSduiCacheStore()` + `createActionOutbox()` (`src/sdui/offlineCache.ts
 - **SDKs oficiales certificados (`elur sdui tck-server` `GW-T3`)**: `@elurjs/sdui-server` (TS/JS Web-Standard para Node/Bun/Deno/Workers) y `server-sdks/go` (Go 1.23+, cero dependencias externas), con stores **SQLite WAL, PostgreSQL, Redis, FileStore**, firmantes **AWS KMS, GCP Cloud KMS, HashiCorp Vault Transit**, **A2A Agent Card** (`/.well-known/agent.json`), adaptador **AG-UI** (`POST /interop/ag-ui`) y **OpenTelemetry** (`traceparent` + `GET /metrics`).
 - **Catálogos personalizados firmados**: `defineCatalogComponent` + `SignedCatalogManifest` + `createCatalogRegistry` permiten exponer componentes de marca con `allowedParents`/`allowedChildren` y `fallback` declarativo.
 - **Sin lock-in (`elur sdui eject` / `promote`)**: cualquier envelope SDUI o superficie A2UI se congela a código TypeScript idiomático `ui\`...\`` y viceversa con equivalencia IR verificable.
-- **Oráculo determinista**: `yoga_oracle` en binario nativo, C ABI (`libelur_oracle`) y **`yoga_oracle.wasm`** (WASI, paridad 0.0 px en memoria).
+- **Oráculo determinista (ADR-0239)**: `layout_oracle` sobre **Taffy 0.14** (Flexbox L1 + CSS Grid + Block) en binario nativo, C ABI (`native/layout/elur_layout.h`) y **`layout_oracle.wasm`** (~422 KB sin WASI, paridad 0.0 px en memoria; conserva alias `yoga_oracle.wasm` por compatibilidad).
 
 ## 6. Referencias
 

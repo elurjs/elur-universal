@@ -16,15 +16,15 @@ export const ELEMENT_CATALOG: Readonly<Record<IRNodeType, {
 }>> = {
     column: {
         web: "`<div>` flex",
-        android: "`FrameLayout` posicionado por Yoga",
-        linux: "`GtkFixed` posicionado por Yoga",
-        windows: "`Canvas` posicionado por Yoga",
+        android: "`FrameLayout` posicionado por Taffy",
+        linux: "`GtkFixed` posicionado por Taffy",
+        windows: "`Canvas` posicionado por Taffy",
     },
     row: {
         web: "`<div>` flex",
-        android: "`FrameLayout` posicionado por Yoga",
-        linux: "`GtkFixed` posicionado por Yoga",
-        windows: "`Canvas` posicionado por Yoga",
+        android: "`FrameLayout` posicionado por Taffy",
+        linux: "`GtkFixed` posicionado por Taffy",
+        windows: "`Canvas` posicionado por Taffy",
     },
     text: {
         web: "`<span>` (o `as` semántico)",
@@ -34,7 +34,7 @@ export const ELEMENT_CATALOG: Readonly<Record<IRNodeType, {
     },
     button: {
         web: "`<button>`",
-        android: "`Button` (insets de tema anulados — Yoga manda)",
+        android: "`Button` (insets de tema anulados — Taffy manda)",
         linux: "`GtkButton` (hijos absorbidos como label)",
         windows: "`Button`",
     },
@@ -97,7 +97,7 @@ export const ELEMENT_CATALOG: Readonly<Record<IRNodeType, {
 export interface StyleKeyGroup {
     group: string;
     keys: readonly StyleKey[];
-    /** Quién la resuelve: Yoga (layout), CSS (web), aplicador o compositor. */
+    /** Quién la resuelve: Taffy (layout), CSS (web), aplicador o compositor. */
     route: string;
     note?: string;
 }
@@ -107,20 +107,28 @@ export const STYLE_KEY_GROUPS: readonly StyleKeyGroup[] = [
     {
         group: "Dimensiones",
         keys: ["width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight", "boxSizing", "direction"],
-        route: "Yoga / CSS",
-        note: "`boxSizing` border-box por defecto (W3C); `direction` resuelve bordes lógicos e invierte el flex (ADR-0118)",
+        route: "Taffy / CSS",
+        note: "`boxSizing` border-box por defecto (W3C); `direction` resuelve bordes lógicos e invierte flex/grid (ADR-0118, ADR-0239)",
     },
     {
         group: "Flexbox",
         keys: ["flexDirection", "flexWrap", "alignItems", "alignSelf", "justifyContent", "alignContent",
             "flexGrow", "flexShrink", "flexBasis", "gap", "rowGap", "columnGap", "flex"],
-        route: "Yoga / CSS",
+        route: "Taffy / CSS",
         note: "`flex` es shorthand: el reconciler lo expande a longhands, nunca viaja al wire (ADR-0127)",
+    },
+    {
+        group: "CSS Grid",
+        keys: ["gridTemplateColumns", "gridTemplateRows", "gridAutoColumns", "gridAutoRows",
+            "gridAutoFlow", "gridColumn", "gridRow", "gridColumnStart", "gridColumnEnd",
+            "gridRowStart", "gridRowEnd", "justifyItems", "justifySelf"],
+        route: "Taffy / CSS",
+        note: "CSS Grid Level 1/2 nativo (`fr`, `minmax`, `repeat(auto-fit|auto-fill)`, `span`, líneas negativas) con `display:\"grid\"` (ADR-0239)",
     },
     {
         group: "Aspecto",
         keys: ["aspectRatio"],
-        route: "Yoga / CSS",
+        route: "Taffy / CSS",
         note: "con min/max respetuosos (ADR-0118)",
     },
     {
@@ -131,7 +139,7 @@ export const STYLE_KEY_GROUPS: readonly StyleKeyGroup[] = [
             "margin", "marginTop", "marginRight", "marginBottom", "marginLeft",
             "marginInline", "marginInlineStart", "marginInlineEnd",
             "marginBlock", "marginBlockStart", "marginBlockEnd"],
-        route: "Yoga / CSS",
+        route: "Taffy / CSS",
         note: "físicos + lógicos `Inline*`/`Block*` resueltos por `direction`",
     },
     {
@@ -139,7 +147,7 @@ export const STYLE_KEY_GROUPS: readonly StyleKeyGroup[] = [
         keys: ["position", "top", "right", "bottom", "left", "zIndex",
             "inset", "insetInlineStart", "insetInlineEnd", "insetBlockStart", "insetBlockEnd",
             "display", "overflow"],
-        route: "Yoga + aplicador",
+        route: "Taffy + aplicador",
         note: "`position:static` = en flujo sin offsets",
     },
     {
@@ -169,13 +177,13 @@ export const STYLE_KEY_GROUPS: readonly StyleKeyGroup[] = [
             "borderWidth", "borderColor", "borderStyle",
             "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth",
             "borderInlineStartWidth", "borderInlineEndWidth", "borderBlockStartWidth", "borderBlockEndWidth"],
-        route: "Yoga + aplicador",
-        note: "Yoga reserva el ancho por lado; Android dibuja con `ElurBoxDrawable` (ADR-0131)",
+        route: "Taffy + aplicador",
+        note: "Taffy reserva el ancho por lado; Android dibuja con `ElurBoxDrawable` (ADR-0131)",
     },
     {
         group: "Transforms",
         keys: ["translateX", "translateY", "scaleX", "scaleY", "rotate"],
         route: "compositor",
-        note: "post-layout, no pasan por Yoga; `translateX/Y` en unidades lógicas, `rotate` en grados. R6.1: un valor animado por worklet no debe escribirse también por update-style (último escritor gana; no detectado aún)",
+        note: "post-layout, no pasan por Taffy; `translateX/Y` en unidades lógicas, `rotate` en grados. R6.1: un valor animado por worklet no debe escribirse también por update-style (último escritor gana; no detectado aún)",
     },
 ];

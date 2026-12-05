@@ -2,7 +2,8 @@
 
 Host de referencia Linux para Elur Universal (§19.4 del documento
 maestro): QuickJS-ng embebido in-process, aplicador GTK4 sobre rects
-de Yoga compartido (`native/yoga`), medida por el propio widget
+de **Taffy 0.14** detrás de la C-ABI común (`native/layout/elur_layout.h`,
+Flexbox L1 + CSS Grid — ADR-0239), medida por el propio widget
 (`gtk_widget_measure` → Pango).
 
 ## Estado (fases 1–2 implementadas)
@@ -411,10 +412,11 @@ Env de ambiente (mismo rol que los extras del intent en Android):
   points `__elurCallHandler(WithString)`/`__elurFlush`/`__elurFlush` +
   eval source/`.qjsc` + drain de jobs. Port de `elurBridge.cpp`
   (Android) sin JNI.
-- `src/elur_yoga.{h,cpp}` — árbol Yoga espejo del Display List
-  (create/insert/remove/move/delete/update-style + hojas con measure
-  func + absorb de hijos de button). Port de `elurYoga.cpp` sin JNI
-  ni row-trees (cap `native-list` ausente → filas como nodos).
+- `src/elur_yoga.{h,cpp}` — árbol de layout espejo del Display List
+  sobre `native/layout/elur_layout.h` + `libelur_layout_taffy.a`
+  (Flexbox L1 + CSS Grid, create/insert/remove/move/delete/update-style +
+  hojas con measure hook + absorb de hijos de button). Sin dependencia de
+  Yoga (ADR-0239).
 - `src/elur_applicator.{h,cpp}` — ops → widgets GTK4 + CSS visual +
   eventos → envelopes v3 + relayout (`gtk_fixed_move` +
   `size_request`).

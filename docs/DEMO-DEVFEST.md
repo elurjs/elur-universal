@@ -24,7 +24,7 @@ segunda:
 En el modo vivo el agente no toca archivos ni corre comandos a mano:
 usa las tools del servidor MCP `elur-sdui`, que el scaffold deja
 registrado en las configs del proyecto. El agente valida con
-`sdui_inspect`/`a2ui_inspect` (el oráculo Yoga en C++ mide geometría
+`sdui_inspect`/`a2ui_inspect` (el oráculo de layout Taffy CLI/WASM mide geometría
 real y reglas de accesibilidad) y solo entonces publica con
 `sdui_publish`/`a2ui_publish`.
 
@@ -139,7 +139,7 @@ Lo que ocurre en los siguientes segundos, sin intervención:
    (nodos, props, ops Expr, componentes A2UI) y las capacidades por
    plataforma.
 2. Arma los mensajes A2UI (`createSurface` + `updateComponents`).
-3. Llama `a2ui_inspect` → el oráculo Yoga C++ mide rects reales:
+3. Llama `a2ui_inspect` → el oráculo de layout Taffy mide rects reales:
    desbordes, áreas táctiles pequeñas, labels accesibles ausentes. Si
    hay errores, el agente corrige su JSON y repite hasta cero.
 4. Llama `a2ui_publish` → `POST /publish` al gateway.
@@ -188,7 +188,7 @@ pide la interfaz es el usuario final, no el programador:
         ▼
 [ tu backend ]
   1. Consulta al modelo con las tools de @elurjs/universal/sdui
-  2. Valida layout/a11y con yoga_oracle + reglas estáticas
+  2. Valida layout/a11y con layout_oracle (Taffy) + reglas estáticas
   3. Firma Ed25519 y sirve con serveEnvelope(envelope, profile)
         │  200 JSON firmado — cero JS arbitrario
         ▼

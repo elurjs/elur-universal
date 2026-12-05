@@ -6,6 +6,7 @@
 
 import { describe, it, expect } from "vitest";
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -16,7 +17,11 @@ import {
 import type { IRNode } from "../../src/ir/schema";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const BIN = join(here, "../../native/layout-oracle/build/yoga_oracle");
+const BIN = [
+    join(here, "../../native/layout-oracle/prebuilt/linux-x64/layout_oracle"),
+    join(here, "../../native/layout-taffy/target/release/layout_oracle"),
+    join(here, "../../native/layout-oracle/build/yoga_oracle"),
+].find((p) => existsSync(p)) ?? join(here, "../../native/layout-oracle/build/yoga_oracle");
 
 function env(root: IRNode, signals?: Record<string, unknown>): SduiEnvelope {
     return { sdui: SDUI_VERSION, doc: { root }, signals };

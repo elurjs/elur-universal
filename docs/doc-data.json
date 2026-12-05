@@ -32,17 +32,17 @@
     "propsCapability": 64,
     "eventsCapability": 22,
     "universalEvents": 21,
-    "unitFiles": 147,
+    "unitFiles": 148,
     "unitTests": 1494,
     "parityLanes": 62,
     "stressLanes": 1,
     "wireCorpusCases": 12,
-    "layoutCorpusCases": 31,
+    "layoutCorpusCases": 38,
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 238,
-      "count": 226
+      "max": 239,
+      "count": 227
     }
   },
   "hostAbi": {
@@ -1359,15 +1359,15 @@
   "elements": {
     "column": {
       "web": "`<div>` flex",
-      "android": "`FrameLayout` posicionado por Yoga",
-      "linux": "`GtkFixed` posicionado por Yoga",
-      "windows": "`Canvas` posicionado por Yoga"
+      "android": "`FrameLayout` posicionado por Taffy",
+      "linux": "`GtkFixed` posicionado por Taffy",
+      "windows": "`Canvas` posicionado por Taffy"
     },
     "row": {
       "web": "`<div>` flex",
-      "android": "`FrameLayout` posicionado por Yoga",
-      "linux": "`GtkFixed` posicionado por Yoga",
-      "windows": "`Canvas` posicionado por Yoga"
+      "android": "`FrameLayout` posicionado por Taffy",
+      "linux": "`GtkFixed` posicionado por Taffy",
+      "windows": "`Canvas` posicionado por Taffy"
     },
     "text": {
       "web": "`<span>` (o `as` semántico)",
@@ -1377,7 +1377,7 @@
     },
     "button": {
       "web": "`<button>`",
-      "android": "`Button` (insets de tema anulados — Yoga manda)",
+      "android": "`Button` (insets de tema anulados — Taffy manda)",
       "linux": "`GtkButton` (hijos absorbidos como label)",
       "windows": "`Button`"
     },
@@ -1449,8 +1449,8 @@
         "boxSizing",
         "direction"
       ],
-      "route": "Yoga / CSS",
-      "note": "`boxSizing` border-box por defecto (W3C); `direction` resuelve bordes lógicos e invierte el flex (ADR-0118)"
+      "route": "Taffy / CSS",
+      "note": "`boxSizing` border-box por defecto (W3C); `direction` resuelve bordes lógicos e invierte flex/grid (ADR-0118, ADR-0239)"
     },
     {
       "group": "Flexbox",
@@ -1469,15 +1469,35 @@
         "columnGap",
         "flex"
       ],
-      "route": "Yoga / CSS",
+      "route": "Taffy / CSS",
       "note": "`flex` es shorthand: el reconciler lo expande a longhands, nunca viaja al wire (ADR-0127)"
+    },
+    {
+      "group": "CSS Grid",
+      "keys": [
+        "gridTemplateColumns",
+        "gridTemplateRows",
+        "gridAutoColumns",
+        "gridAutoRows",
+        "gridAutoFlow",
+        "gridColumn",
+        "gridRow",
+        "gridColumnStart",
+        "gridColumnEnd",
+        "gridRowStart",
+        "gridRowEnd",
+        "justifyItems",
+        "justifySelf"
+      ],
+      "route": "Taffy / CSS",
+      "note": "CSS Grid Level 1/2 nativo (`fr`, `minmax`, `repeat(auto-fit|auto-fill)`, `span`, líneas negativas) con `display:\"grid\"` (ADR-0239)"
     },
     {
       "group": "Aspecto",
       "keys": [
         "aspectRatio"
       ],
-      "route": "Yoga / CSS",
+      "route": "Taffy / CSS",
       "note": "con min/max respetuosos (ADR-0118)"
     },
     {
@@ -1506,7 +1526,7 @@
         "marginBlockStart",
         "marginBlockEnd"
       ],
-      "route": "Yoga / CSS",
+      "route": "Taffy / CSS",
       "note": "físicos + lógicos `Inline*`/`Block*` resueltos por `direction`"
     },
     {
@@ -1526,7 +1546,7 @@
         "display",
         "overflow"
       ],
-      "route": "Yoga + aplicador",
+      "route": "Taffy + aplicador",
       "note": "`position:static` = en flujo sin offsets"
     },
     {
@@ -1588,8 +1608,8 @@
         "borderBlockStartWidth",
         "borderBlockEndWidth"
       ],
-      "route": "Yoga + aplicador",
-      "note": "Yoga reserva el ancho por lado; Android dibuja con `ElurBoxDrawable` (ADR-0131)"
+      "route": "Taffy + aplicador",
+      "note": "Taffy reserva el ancho por lado; Android dibuja con `ElurBoxDrawable` (ADR-0131)"
     },
     {
       "group": "Transforms",
@@ -1601,7 +1621,7 @@
         "rotate"
       ],
       "route": "compositor",
-      "note": "post-layout, no pasan por Yoga; `translateX/Y` en unidades lógicas, `rotate` en grados. R6.1: un valor animado por worklet no debe escribirse también por update-style (último escritor gana; no detectado aún)"
+      "note": "post-layout, no pasan por Taffy; `translateX/Y` en unidades lógicas, `rotate` en grados. R6.1: un valor animado por worklet no debe escribirse también por update-style (último escritor gana; no detectado aún)"
     }
   ],
   "wireEnums": {
@@ -2789,6 +2809,10 @@
     {
       "id": "0238",
       "title": "Interoperabilidad A2A/AG-UI, Observabilidad OpenTelemetry y Estándar Abierto `elur-sdui-spec`"
+    },
+    {
+      "id": "0239",
+      "title": "Reemplazo de Yoga por Taffy tras una C-ABI agnóstica y soporte CSS Grid Level 1/2"
     }
   ],
   "wireOps": [

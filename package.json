@@ -1,6 +1,6 @@
 {
   "name": "@elurjs/universal",
-  "version": "0.3.4",
+  "version": "0.4.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/elurjs/elur-universal-framework.git"
@@ -39,7 +39,15 @@
     "!**/client.gen.ts",
     "!**/local.properties",
     "!native/cesm/tests",
+    "!native/yoga",
+    "!native/layout/elur_layout_style.h",
+    "!native/layout/elur_layout_style.cpp",
+    "!native/layout-taffy/target",
+    "!native/layout-oracle/*.cpp",
+    "!native/layout-oracle/CMakeLists.txt",
+    "!native/layout-oracle/build-wasm.sh",
     "!native/layout-oracle/build",
+    "!native/layout-oracle/build-wasm",
     "!targets/web/dist"
   ],
   "description": "Elur Universal — un IR, un reconciler, backends puros. Core + Web + SDUI/A2UI; targets nativos modulares (@elurjs/android, @elurjs/linux, @elurjs/windows).",

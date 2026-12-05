@@ -7,7 +7,7 @@ description: >
   (sdui_catalog, sdui_schema, sdui_validate, sdui_lower, sdui_render,
   sdui_inspect, a2ui_inspect, sdui_simulate, sdui_diff, sdui_publish,
   a2ui_publish, sdui_actions), MCP Resources & Prompts, the mandatory
-  inspect-before-publish flow (with Yoga C++/WASM oracle and PNG/SVG previews),
+  inspect-before-publish flow (with Taffy CLI/WASM layout oracle supporting Flexbox + CSS Grid and PNG/SVG previews),
   A2UI v0.9/v1.0 updateDataModel O(1) patches vs updateComponents remounts,
   Ed25519/v2 signing & Control Plane auth, reading user actions via
   sdui_actions, and boundaries between the live surface and compiled app shell.
@@ -17,7 +17,7 @@ license: MIT
 compatibility: windsurf, devin, opencode, cursor, claude-code, antigravity
 metadata:
   scope: project
-  version: "0.3.x"
+  version: "0.4.x"
   author: deijose
   last_updated: "2026-12"
   requires: ""
@@ -42,7 +42,7 @@ The live surface is updated **exclusively** by MCP tools. The following are
 | Desvío prohibido | Por qué no funciona / por qué es incorrecto |
 | :--- | :--- |
 | Editar `docs/*.envelope.json` o `docs/home.envelope.json` | El gateway sirve el **último documento publicado**, no el archivo del disco. Editar el fichero no cambia nada en vivo. |
-| `elur sdui sign` + `curl POST /publish` | Saltas la inspección (oráculo Yoga C++/WASM, reglas a11y), `sdui_simulate`/`sdui_diff` y la gestión de `rev`/`seq`/auth de Control Plane que ya hace el MCP. |
+| `elur sdui sign` + `curl POST /publish` | Saltas la inspección (oráculo de layout Taffy CLI/WASM, reglas a11y), `sdui_simulate`/`sdui_diff` y la gestión de `rev`/`seq`/auth de Control Plane que ya hace el MCP. |
 | Construir el envelope firmado a mano | La firma Ed25519 (RFC 8785 JCS v2), `seq`, `docId`, `aud`, `etag` y `kid` las gestiona `sdui_publish`/`a2ui_publish` con `keys/app.key` o el signer del servidor. |
 | Inventar props/nodos SDUI o mensajes A2UI | El vocabulario exacto lo dan `sdui_catalog` y `sdui_schema`. Nunca lo adivines. |
 | Ejecutar `elur sdui mcp` a mano en terminal | El MCP stdio lo lanza tu cliente de IA desde su propia config MCP (ver §Configurar el servidor MCP en `AGENTS.md`). En servidores `@elurjs/sdui-server` también existe endpoint MCP Streamable HTTP (`POST /mcp`). |
@@ -87,7 +87,8 @@ con el CLI.
 3. **Inspecciona y simula antes de publicar** — `sdui_inspect` (envelope SDUI)
    o `a2ui_inspect` (mensajes A2UI — completos o deltas `updateDataModel`/
    `updateComponents` contra una superficie ya publicada en el gateway): corre
-   el oráculo Yoga C++/WASM real (`yoga_oracle.wasm` / binario nativo) y
+   el oráculo de layout Taffy real (`layout_oracle.wasm` / binario nativo,
+   compatible con Flexbox L1 y CSS Grid; alias `yoga_oracle.wasm`) y
    devuelve diagnósticos de overflow, solapes, tamaños táctiles, legibilidad y
    labels; añade `renderPreview: true` si necesitas ver el wireframe PNG/SVG.
    Para flujos interactivos usa `sdui_simulate` (dry-run) y `sdui_diff` para

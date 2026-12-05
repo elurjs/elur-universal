@@ -6,13 +6,13 @@
 // ¿sigue haciendo lo correcto la aplicación después de 10 mutaciones
 // sucesivas (validación, rutas, formularios a medio llenar, escalado de
 // modelo, reconexión anti-replay, eject→promote, regresiones silenciosas
-// de comportamiento, overflow Yoga WASM y ataques criptográficos)?
+// de comportamiento, overflow Taffy WASM y ataques criptográficos)?
 //
 // Uso:
 //   bun benchmarks/sdui-maintenance-bench.mjs
 //   bun benchmarks/sdui-maintenance-bench.mjs --json
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { transformSync } from "esbuild";
 import { signal } from "@elurjs/core/signals";
@@ -278,7 +278,10 @@ record(6, "Regresión conductual silenciosa atrapada pre-publish (sdui_diff)", c
 
 // 7. Oráculo Yoga WASM real atrapando overflow pre-publish (390x844)
 const t7 = performance.now();
-const wasmPath = resolve(import.meta.dir, "../native/layout-oracle/prebuilt/wasm/yoga_oracle.wasm");
+const wasmPath = [
+    resolve(import.meta.dir, "../native/layout-oracle/prebuilt/wasm/layout_oracle.wasm"),
+    resolve(import.meta.dir, "../native/layout-oracle/prebuilt/wasm/yoga_oracle.wasm"),
+].find((p) => existsSync(p)) ?? resolve(import.meta.dir, "../native/layout-oracle/prebuilt/wasm/layout_oracle.wasm");
 const wasmBytes = readFileSync(wasmPath);
 const wasmOracle = await createWasmOracle(wasmBytes);
 const overflowEnv = {
@@ -301,7 +304,7 @@ const oracleIn = irToOracleInput(mountedOv.document.root, mountedOv.signals, vp)
 const rects = wasmOracle.evalRects(oracleIn.lines.join("\n"));
 const layoutDiags = [...layoutRules(oracleIn.nodes, rects, vp), ...a11yRules(oracleIn.nodes, rects)];
 const caughtOverflow = layoutDiags.some((d) => d.rule === "sdui.layout.overflow");
-record(7, "Overflow atrapado pre-publish con yoga_oracle.wasm (0.0 px)", caughtOverflow, {
+record(7, "Overflow atrapado pre-publish con layout_oracle.wasm (Taffy, 0.0 px)", caughtOverflow, {
     ms: +(performance.now() - t7).toFixed(3),
     diagnostics: layoutDiags.map((d) => d.rule),
 });

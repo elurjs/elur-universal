@@ -15,8 +15,9 @@ Windows) que el host actualiza en resize, rotación, teclado y a11y:
 | `windowInsets` | `{top, right, bottom, left, imeBottom}` — safe-area + altura del teclado |
 | `reducedMotion` | `boolean` — preferencia de sistema de reducir movimiento |
 
-No hay media queries: el modelo es **breakpoint-signal + Yoga
-flexbox**. Se consume como cualquier signal — `computed` re-evalúa y el
+No hay media queries: el modelo es **breakpoint-signal + Taffy
+(Flexbox L1 y CSS Grid Level 1/2)** detrás de `native/layout/elur_layout.h`
+(ADR-0239). Se consume como cualquier signal — `computed` re-evalúa y el
 reconciler repinta:
 
 ```ts
@@ -38,10 +39,29 @@ Bifurcación por SO: `Platform.select({android, web, …})`.
 
 ## En documentos SDUI — intrínseco (el caso común)
 
-El `style` de un documento corre en el mismo Yoga del host, con `flex`,
-`flexBasis`/`Grow`/`Shrink`, `flexWrap`, `<n>%` en `width`/`height`,
-`min`/`max`, `aspectRatio` y `columns` en `list`. La mayoría del
+El `style` de un documento corre en el mismo motor **Taffy** del host
+(Web usa CSS nativo equivalente certificado contra Chromium), con
+**Flexbox L1** (`flex`, `flexBasis`/`Grow`/`Shrink`, `flexWrap`, `<n>%`,
+`min`/`max`, `aspectRatio`), **CSS Grid** (`display: "grid"`,
+`gridTemplateColumns`/`Rows`, `fr`, `repeat(auto-fit, minmax(...))`,
+`gridColumn`/`Row` con spans) y `columns` en `list`. La mayoría del
 responsive se resuelve sin condicionales:
+
+```json
+{ "type": "column",
+  "style": {
+    "display": "grid",
+    "gridTemplateColumns": "repeat(auto-fit, minmax(240px, 1fr))",
+    "gap": 12
+  },
+  "children": [
+    { "type": "card", "style": { "minHeight": 120 } },
+    { "type": "card", "style": { "minHeight": 120 } },
+    { "type": "card", "style": { "gridColumn": "1 / -1", "minHeight": 80 } }
+  ]}
+```
+
+En móvil apila automáticamente en 1 columna; con ancho sobrante acomoda 2, 3 o más columnas idénticas en Web, Android, Linux y Windows. También sigue disponible `flexWrap: "wrap"` con `flexBasis`:
 
 ```json
 { "type": "row",

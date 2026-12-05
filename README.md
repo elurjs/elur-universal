@@ -19,11 +19,11 @@ evolved through the ADRs in [docs/adr/](docs/adr/README.md).
 | Piece | What it is |
 | --- | --- |
 | **Universal UI runtime** | Engine-agnostic core: IR, signals, reconciler and router with zero DOM/platform imports — the same code runs on V8, QuickJS-ng and Hermes, verified by parity lanes. |
-| **Native hosts** | Kotlin/JNI shell for Android, GTK4 host for Linux, WinUI 3 host for Windows — with vendored Yoga layout, platform views, IME, a11y and prebuilt binaries on npm so no C++ toolchain is needed. |
+| **Native hosts** | Kotlin/JNI shell for Android, GTK4 host for Linux, WinUI 3 host for Windows — with unified **Taffy 0.14** layout (Flexbox L1 + CSS Grid + Block) behind an engine-agnostic C-ABI (`elur_layout.h`), platform views, IME, a11y and prebuilt binaries on npm so no C++/Rust toolchain is needed. |
 | **Web target** | SPA/SSG/SSR applicator with hydration-safe rendering and a reference Vite dev server. |
 | **SDUI + A2UI v2** | Production-grade server-driven UI (`SDUI_VERSION 2`, `A2UI_WIRE_VERSION 2`): RFC 8785 JCS + Ed25519 (plus opt-in HPKE RFC 9180, hybrid PQC `ed25519+ml-dsa-65`, Merkle audit log), `Root → Keyset → Delegation` trust chains, hash-chained frames, `SignedEpochReset` anti-rollback, PoP/WYSIWYS actions, multi-slot isolation, signed custom catalogs, offline cache and native SSE (`realtime`). |
 | **Server SDKs & TCK** | Official multi-language server SDKs — `@elurjs/sdui-server` (TS/JS Web-Standard for Node 20+, Bun, Deno, Workers) and `server-sdks/go` (Go 1.23+, zero deps) — with SQLite/Postgres/Redis/File stores, AWS/GCP/Vault KMS signers, A2A Agent Card (`/.well-known/agent.json`), AG-UI (`/interop/ag-ui`), OpenTelemetry (`traceparent`/`/metrics`) and executable Server TCK (`elur sdui tck-server`). |
-| **AI-native tooling** | MCP Streamable HTTP + stdio (`sdui_catalog`, `sdui_schema` constrained decoding for OpenAI/Anthropic/Gemini/GBNF, multi-viewport `sdui_inspect`/`a2ui_inspect` with C++/`yoga_oracle.wasm` + SVG/PNG previews, `sdui_simulate`, `sdui_diff`, `a2ui_call_renderer`, Resources/Prompts push) plus bidirectional code bridge (`elur sdui eject` / `promote`). |
+| **AI-native tooling** | MCP Streamable HTTP + stdio (`sdui_catalog`, `sdui_schema` constrained decoding for OpenAI/Anthropic/Gemini/GBNF, multi-viewport `sdui_inspect`/`a2ui_inspect` with Taffy CLI / `layout_oracle.wasm` (~422 KB, Flexbox + CSS Grid) + SVG/PNG previews, `sdui_simulate`, `sdui_diff`, `a2ui_call_renderer`, Resources/Prompts push) plus bidirectional code bridge (`elur sdui eject` / `promote`). |
 | **CLI toolchain** | `elur create [--mode universal-ai --server go\|ts\|js]`, `add`, `build`, `dev`, `doctor`, `sdui` (`schema`, `tck-server`, `eject`, `promote`, `reset-epoch`, `gateway`, `mcp`) — runs directly on Node.js 20+ with any package manager. |
 | **Open specification** | Architecture, Gateway v1 (`SDUI-GATEWAY-SPEC.md`, OpenAPI 3.1, AsyncAPI 3.0, `catalog.v1.json`) and [`spec/elur-sdui-spec/`](spec/elur-sdui-spec/README.md) published under CC-BY-4.0 + OWFa 1.0, enforced by Host TCK, Server TCK and cross-language crypto vectors (`tests/corpus/crypto-v2.json`). |
 
@@ -49,7 +49,7 @@ src/
                  (TUF/UCAN), SignedEpochReset, PoP/WYSIWYS, HPKE/PQC/Merkle,
                  A2UI (v0.9 + v1.0 RPC), constrained schemas, custom catalogs,
                  multi-slot, streaming, offline cache, realtime, eject/promote,
-                 AG-UI/A2A interop, OpenTelemetry and WASI yoga_oracle.wasm loader
+                 AG-UI/A2A interop, OpenTelemetry and embedded `layout_oracle.wasm` (Taffy) loader
   backends/      JS side of the applicators: web/ (DOM) + native/
                  (marshaling to the ElurBridge host object)
   native/        Native module contract: def/manifest, wire registry,
@@ -59,7 +59,7 @@ src/
                  scroll, compositor binds, capture check
   app/           mountApp/mountEmbeddedApp, embedded host, state snapshot
   platform.ts    Escape hatch: platform({ web, native, default })
-  layout/        Reserved (the Yoga instance lives in the target)
+  layout/        Reserved (layout runs in native hosts via `native/layout/elur_layout.h` → Taffy)
 
 cli/             Toolchain: elur build/dev/doctor/create/debug/engines,
                  sdui (gateway/mcp/sign), plugin manifest|check|sync|codegen|
@@ -69,7 +69,7 @@ cli/             Toolchain: elur build/dev/doctor/create/debug/engines,
 
 targets/
   android/       Kotlin shell + JNI/C++ (QuickJS/Hermes bridges, Platform
-                 Views renderers, vendored Yoga 3.2.1, CESM glue)
+                 Views renderers, Taffy layout via `elur_layout.h`, CESM glue)
   linux/         Native GTK4 host (GtkFixed applicator, Pango measure,
                  AT-SPI a11y, platform views, packaging appimage/deb/rpm)
   windows/       Native WinUI 3 host (C++/WinRT, UIA a11y, unpackaged
@@ -77,9 +77,11 @@ targets/
   ios/           Future — spec ready (ADR-0010, requires Mac)
   web/           Reference Vite/SSR server
 
-native/          Shared host C++, platform+engine agnostic:
+native/          Shared native core, platform+engine agnostic:
+                 layout/ (engine-agnostic C-ABI `elur_layout.h`),
+                 layout-taffy/ (Rust Taffy 0.14 Flexbox + CSS Grid + `layout_oracle` CLI/WASM),
                  cesm/ (core + qjs/hermes adapters, host tests) and
-                 layout-oracle/ (CLI + C ABI libelur_oracle + prebuilt yoga_oracle.wasm)
+                 layout-oracle/ (prebuilt `layout_oracle` CLI + `layout_oracle.wasm` ~422 KB)
 
 packages/        Workspace packages (lockstep platform targets + server SDK + domain modules):
                  Platforms: @elurjs/android, @elurjs/linux (+ @elurjs/linux-x64),

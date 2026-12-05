@@ -1,4 +1,5 @@
-// src/sdui/wasmOracle.ts — cargador WebAssembly in-process para `yoga_oracle.wasm`
+// src/sdui/wasmOracle.ts — cargador WebAssembly in-process para `layout_oracle.wasm`
+// (Taffy 0.14 sin WASI ~422 KB, compatible también con `yoga_oracle.wasm` WASI)
 // (ADR-0231): ejecuta el mismo motor Yoga 3.2.1 C++ en <1 ms en Node, Bun,
 // Deno y Cloudflare Workers sin spawnSync ni subprocesos. DOM-free.
 
@@ -11,17 +12,21 @@ export type WasmOracleExports = {
     elur_oracle_alloc: (size: number) => number;
     elur_oracle_free: (ptr: number) => void;
     elur_oracle_abi_version?: () => number;
+    elur_oracle_engine_id?: () => number;
     _initialize?: () => void;
 };
 
 export type OracleEvaluator = {
     readonly abiVersion: number;
+    readonly engine: "taffy" | "yoga";
+    readonly supportsGrid: boolean;
     evalRaw(program: string): string;
     evalRects(program: string): Record<string, OracleRect>;
 };
 
-/** Instancia un evaluador in-process sobre los bytes de `yoga_oracle.wasm`
- *  (WASI reactor mínimo sin acceso a filesystem ni red — sandbox puro). */
+/** Instancia un evaluador in-process sobre los bytes de `layout_oracle.wasm`
+ *  (Taffy wasm32 sin acceso a filesystem ni red — sandbox puro; también acepta
+ *  `yoga_oracle.wasm` WASI legacy como fallback). */
 export async function createWasmOracle(
     wasmBytes: Uint8Array | ArrayBuffer,
 ): Promise<OracleEvaluator> {
@@ -30,7 +35,7 @@ export async function createWasmOracle(
     const wasiStubs = {
         wasi_snapshot_preview1: {
             proc_exit: (code: number) => {
-                throw new Error(`yoga_oracle.wasm proc_exit(${code})`);
+                throw new Error(`layout_oracle.wasm proc_exit(${code})`);
             },
             fd_write: () => 0,
             fd_close: () => 0,
@@ -73,16 +78,20 @@ export async function createWasmOracle(
     if (typeof exp._initialize === "function") exp._initialize();
     const abiVersion = typeof exp.elur_oracle_abi_version === "function"
         ? exp.elur_oracle_abi_version() : 1;
+    const engineId = typeof exp.elur_oracle_engine_id === "function"
+        ? exp.elur_oracle_engine_id() : 1;
+    const engine: "taffy" | "yoga" = engineId === 2 ? "taffy" : "yoga";
+    const supportsGrid = engine === "taffy";
 
     const evalRaw = (program: string): string => {
         const inBytes = utf8Encode(program);
         const inPtr = exp.elur_oracle_alloc(inBytes.length || 1);
-        if (!inPtr) throw new Error("yoga_oracle.wasm: alloc input falló");
+        if (!inPtr) throw new Error("layout_oracle.wasm: alloc input falló");
         let outCap = 65536;
         let outPtr = exp.elur_oracle_alloc(outCap);
         if (!outPtr) {
             exp.elur_oracle_free(inPtr);
-            throw new Error("yoga_oracle.wasm: alloc output falló");
+            throw new Error("layout_oracle.wasm: alloc output falló");
         }
         try {
             new Uint8Array(exp.memory.buffer, inPtr, inBytes.length).set(inBytes);
@@ -92,7 +101,7 @@ export async function createWasmOracle(
                 exp.elur_oracle_free(outPtr);
                 outCap = needed;
                 outPtr = exp.elur_oracle_alloc(outCap);
-                if (!outPtr) throw new Error("yoga_oracle.wasm: realloc output falló");
+                if (!outPtr) throw new Error("layout_oracle.wasm: realloc output falló");
                 written = exp.elur_oracle_eval(inPtr, inBytes.length, outPtr, outCap);
             }
             if (written <= 0) return "";
@@ -106,6 +115,8 @@ export async function createWasmOracle(
 
     return {
         abiVersion,
+        engine,
+        supportsGrid,
         evalRaw,
         evalRects: (program: string) => parseOracleRects(evalRaw(program)),
     };

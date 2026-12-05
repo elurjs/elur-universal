@@ -42,7 +42,9 @@ type VNode = {
 
 const UNITLESS_CSS = new Set([
     "flexGrow", "flexShrink", "opacity", "fontWeight",
-    "lineHeight", "zIndex", "order", "zoom",
+    "lineHeight", "zIndex", "order", "zoom", "aspectRatio",
+    "gridColumn", "gridRow",
+    "gridColumnStart", "gridColumnEnd", "gridRowStart", "gridRowEnd",
 ]);
 
 const VOID_TAGS = new Set(["input", "img", "br", "hr", "meta", "link"]);

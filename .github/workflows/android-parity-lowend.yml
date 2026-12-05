@@ -70,6 +70,11 @@ jobs:
           cmake -S /tmp/quickjs-ng -B /tmp/quickjs-ng/build -DCMAKE_BUILD_TYPE=Release
           cmake --build /tmp/quickjs-ng/build --target qjs_exe -j"$(nproc)"
 
+      - name: Build Taffy layout staticlib (arm64-v8a + x86_64)
+        run: |
+          rustup target add aarch64-linux-android x86_64-linux-android
+          (cd native/layout-taffy && cargo build --release --lib --target aarch64-linux-android && cargo build --release --lib --target x86_64-linux-android)
+
       - name: Build APK dev de Mareas (assets + host-integration)
         run: |
           QJS_BIN=/tmp/quickjs-ng/build/qjs bun cli/elur.mjs build --target android --apk \

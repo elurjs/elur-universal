@@ -79,7 +79,7 @@ if (!only || only === "android") {
                 !/[/\\]assets[/\\]elur/.test(rel) &&
                 !/[/\\]\.kotlin[/\\]/.test(rel) &&
                 !/[/\\](benchmark|engines|test|androidTest)([/\\]|$)/.test(rel) &&
-                !/[/\\]skia-libs([/\\]|$)/.test(rel) &&
+                !/[/\\](skia-libs|taffy-libs)([/\\]|$)/.test(rel) &&
                 !/compile_commands\.json$/.test(rel);
         },
     });

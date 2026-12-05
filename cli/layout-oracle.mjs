@@ -14,15 +14,26 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 const corpusDir = join(root, 'tests/layout/corpus');
 const oracleDir = join(root, 'native/layout-oracle');
-const bin = join(oracleDir, 'build/yoga_oracle');
-const TOL = 0.5; // pt — punto flotante f32 de Yoga vs f64 del spec
+const taffyDir = join(root, 'native/layout-taffy');
+const engine = (process.env.ELUR_LAYOUT_ENGINE ?? 'taffy').toLowerCase();
+const bin = engine === 'yoga'
+  ? join(oracleDir, 'build/yoga_oracle')
+  : (existsSync(join(taffyDir, 'target/release/layout_oracle'))
+    ? join(taffyDir, 'target/release/layout_oracle')
+    : join(oracleDir, 'prebuilt/linux-x64/layout_oracle'));
+const TOL = 0.5; // pt — punto flotante f32 vs f64 del spec
 const verbose = process.argv.includes('--verbose');
 
 function buildOracle() {
   if (existsSync(bin)) return;
-  console.log('[oracle] compilando yoga_oracle (yoga vendored)…');
-  execFileSync('cmake', ['-B', 'build', '-S', oracleDir], { cwd: oracleDir, stdio: 'inherit' });
-  execFileSync('cmake', ['--build', 'build'], { cwd: oracleDir, stdio: 'inherit' });
+  if (engine === 'yoga') {
+    console.log('[oracle] compilando yoga_oracle (yoga vendored)…');
+    execFileSync('cmake', ['-B', 'build', '-S', oracleDir], { cwd: oracleDir, stdio: 'inherit' });
+    execFileSync('cmake', ['--build', 'build'], { cwd: oracleDir, stdio: 'inherit' });
+  } else {
+    console.log('[oracle] compilando layout_oracle (Taffy Rust)…');
+    execFileSync('cargo', ['build', '--offline', '--release', '--bin', 'layout_oracle'], { cwd: taffyDir, stdio: 'inherit' });
+  }
 }
 
 function propToOracle(k, v) {

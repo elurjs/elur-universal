@@ -25,10 +25,11 @@ export type SchemaCompileOpts = {
 };
 
 const COMPACT_STYLE_KEYS = [
-    "flex", "flexDirection", "gap", "padding", "paddingHorizontal",
+    "display", "flex", "flexDirection", "gap", "padding", "paddingHorizontal",
     "paddingVertical", "alignItems", "justifyContent", "backgroundColor",
     "borderRadius", "borderWidth", "borderColor", "width", "height",
     "minHeight", "color", "fontSize", "fontWeight", "lineHeight",
+    "gridTemplateColumns", "gridTemplateRows", "gridAutoRows", "gridColumn", "gridRow",
 ];
 
 function collectComponents(opts: SchemaCompileOpts): string[] {

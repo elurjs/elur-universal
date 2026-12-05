@@ -230,12 +230,22 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
         expect(rep.failed).toBe(0);
     }, 20000);
 
-    it("G2: yoga_oracle CLI reentrante, libelur_oracle.so y yoga_oracle.wasm con paridad 0.0 px", async () => {
-        const bin = join(ROOT, "native/layout-oracle/build/yoga_oracle");
-        const so = join(ROOT, "native/layout-oracle/build/libelur_oracle.so");
-        const wasmPath = join(ROOT, "native/layout-oracle/prebuilt/wasm/yoga_oracle.wasm");
-        expect(existsSync(bin)).toBe(true);
-        expect(existsSync(so)).toBe(true);
+    it("G2: layout_oracle CLI reentrante, librería compartida C-ABI y layout_oracle.wasm con paridad 0.0 px", async () => {
+        const bin = [
+            join(ROOT, "native/layout-oracle/prebuilt/linux-x64/layout_oracle"),
+            join(ROOT, "native/layout-taffy/target/release/layout_oracle"),
+            join(ROOT, "native/layout-oracle/build/yoga_oracle"),
+        ].find((p) => existsSync(p))!;
+        const so = [
+            join(ROOT, "native/layout-taffy/target/release/libelur_layout_taffy.so"),
+            join(ROOT, "native/layout-oracle/build/libelur_oracle.so"),
+        ].find((p) => existsSync(p))!;
+        const wasmPath = [
+            join(ROOT, "native/layout-oracle/prebuilt/wasm/layout_oracle.wasm"),
+            join(ROOT, "native/layout-oracle/prebuilt/wasm/yoga_oracle.wasm"),
+        ].find((p) => existsSync(p))!;
+        expect(bin && existsSync(bin)).toBe(true);
+        expect(so && existsSync(so)).toBe(true);
         const prog = [
             "node root - flexDirection=column,padding=16,gap=8",
             "node a root height=40",
@@ -248,9 +258,9 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
         expect(r.stdout).toContain("root 0.00 0.00 390.00 844.00");
         expect(r.stdout).toContain("a 16.00 16.00 358.00 40.00");
         expect(r.stdout).toContain("b 16.00 64.00 358.00 764.00");
-        if (existsSync(wasmPath)) {
+        if (wasmPath && existsSync(wasmPath)) {
             const wasmOracle = await createWasmOracle(readFileSync(wasmPath));
-            expect(wasmOracle.abiVersion).toBe(1);
+            expect(wasmOracle.abiVersion).toBeGreaterThanOrEqual(1);
             expect(wasmOracle.evalRaw(prog)).toBe(r.stdout);
         }
     });

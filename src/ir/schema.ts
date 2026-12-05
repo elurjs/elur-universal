@@ -240,6 +240,12 @@ export type StyleKey =
     | "flexDirection" | "flexWrap" | "alignItems" | "alignSelf" | "justifyContent"
     | "alignContent"
     | "flexGrow" | "flexShrink" | "flexBasis" | "gap" | "rowGap" | "columnGap"
+    // CSS Grid (ADR-0239 — Taffy 0.14 unificado: Flexbox + CSS Grid + Block)
+    | "gridTemplateColumns" | "gridTemplateRows"
+    | "gridAutoColumns" | "gridAutoRows" | "gridAutoFlow"
+    | "gridColumn" | "gridRow"
+    | "gridColumnStart" | "gridColumnEnd" | "gridRowStart" | "gridRowEnd"
+    | "justifyItems" | "justifySelf"
     // ADR-0127: `flex` lo expande el reconciler a longhands antes del
     // wire (ningún backend lo interpreta): n > 0 → grow n, shrink 1,
     // basis 0; 0 → inflexible; n < 0 → shrink -n.
@@ -579,26 +585,40 @@ const NUM_ONLY = new Set([
 const STRING_FREE = new Set([
     "fontFamily", "boxShadow", "color", "backgroundColor", "backgroundGradient",
     "borderColor", "cursor", "layout", "accentColor",
+    "gridTemplateColumns", "gridTemplateRows", "gridAutoColumns", "gridAutoRows",
+]);
+const GRID_LINE_KEYS = new Set([
+    "gridColumn", "gridRow",
+    "gridColumnStart", "gridColumnEnd", "gridRowStart", "gridRowEnd",
 ]);
 const ENUMS: Record<string, ReadonlySet<string>> = {
     flexDirection: new Set(["row", "column", "row-reverse", "column-reverse"]),
-    flexWrap: new Set(["wrap", "nowrap"]),
+    flexWrap: new Set(["wrap", "nowrap", "wrap-reverse"]),
     justifyContent: new Set([
-        "flex-start", "center", "flex-end", "space-between", "space-around",
-        "space-evenly",
+        "start", "end", "flex-start", "center", "flex-end", "stretch",
+        "space-between", "space-around", "space-evenly",
     ]),
     alignItems: new Set([
-        "flex-start", "center", "flex-end", "stretch", "baseline",
+        "start", "end", "flex-start", "center", "flex-end", "stretch", "baseline",
     ]),
     alignSelf: new Set([
-        "flex-start", "center", "flex-end", "stretch", "baseline",
+        "auto", "start", "end", "flex-start", "center", "flex-end", "stretch", "baseline",
+    ]),
+    justifyItems: new Set([
+        "start", "end", "flex-start", "center", "flex-end", "stretch", "baseline",
+    ]),
+    justifySelf: new Set([
+        "auto", "start", "end", "flex-start", "center", "flex-end", "stretch", "baseline",
     ]),
     alignContent: new Set([
-        "flex-start", "center", "flex-end", "stretch", "space-between",
-        "space-around", "space-evenly", "baseline",
+        "start", "end", "flex-start", "center", "flex-end", "stretch",
+        "space-between", "space-around", "space-evenly", "baseline",
+    ]),
+    gridAutoFlow: new Set([
+        "row", "column", "dense", "row dense", "column dense",
     ]),
     position: new Set(["relative", "absolute", "static"]),
-    display: new Set(["flex", "none", "contents"]),
+    display: new Set(["flex", "grid", "block", "none", "contents"]),
     boxSizing: new Set(["border-box", "content-box"]),
     direction: new Set(["ltr", "rtl"]),
     overflow: new Set(["visible", "hidden", "scroll", "auto"]),
@@ -620,6 +640,7 @@ export function validateStyleValue(key: string, value: unknown): boolean {
         // Kotlin: "bold" o número ≥600; web: normal/bold/100..900.
         return typeof value === "number" || value === "normal" || value === "bold";
     }
+    if (GRID_LINE_KEYS.has(key)) return typeof value === "string" || typeof value === "number";
     if (DIM_AUTO.has(key)) return dimValue(value, true);
     if (DIM_NO_AUTO.has(key)) return dimValue(value, false);
     if (NUM_ONLY.has(key)) return typeof value === "number";
@@ -636,6 +657,11 @@ export const STRICT_FLEXBOX_KEYS: ReadonlySet<string> = new Set<string>([
     "flexDirection", "flexWrap", "alignItems", "alignSelf", "justifyContent",
     "alignContent",
     "flex", "flexGrow", "flexShrink", "flexBasis", "gap", "rowGap", "columnGap",
+    "gridTemplateColumns", "gridTemplateRows",
+    "gridAutoColumns", "gridAutoRows", "gridAutoFlow",
+    "gridColumn", "gridRow",
+    "gridColumnStart", "gridColumnEnd", "gridRowStart", "gridRowEnd",
+    "justifyItems", "justifySelf",
     "aspectRatio",
     "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
     "paddingInline", "paddingInlineStart", "paddingInlineEnd",
