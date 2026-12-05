@@ -11,7 +11,7 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
-## [Unreleased]
+## [0.4.2] — 2026-12-05
 
 ### Added
 

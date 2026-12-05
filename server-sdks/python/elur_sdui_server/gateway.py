@@ -553,7 +553,7 @@ class Gateway:
                         "id": rpc_id,
                         "result": {
                             "protocolVersion": "2025-03-26",
-                            "serverInfo": {"name": "elur-sdui-server-python", "version": "0.4.1"},
+                            "serverInfo": {"name": "elur-sdui-server-python", "version": "0.4.2"},
                             "capabilities": {"tools": {}, "resources": {}},
                         },
                     },
