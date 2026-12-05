@@ -123,8 +123,10 @@ export function mountA2uiSurface(
                 format: opts.format,
             }, opts.validate);
             mounted = m;
-            dataPaths = Object.keys(
-                renderer.dataSignals(surfaceId) ?? {});
+            // Drena cualquier delta previo al mount inicial: el árbol recién
+            // montado ya materializó el snapshot actual del model.
+            renderer.takeDataDelta?.(surfaceId);
+            dataPaths = [];
             mountHandle = opts.mount(m) ?? null;
             all.push(...translated, ...m.diagnostics);
             return [...translated, ...m.diagnostics];
@@ -183,22 +185,41 @@ export function mountA2uiSurface(
         // Datos: solo si ya hay un árbol montado. Si aún no, el mount
         // inicial ya leerá el model actualizado.
         if (mounted !== null && obj?.updateDataModel !== undefined) {
-            const next = renderer.dataSignals(surfaceId) ?? {};
             const sigs = mounted.signals;
-            const removed = dataPaths.filter((p) => !(p in next));
-            batch(() => {
-                for (const [name, value] of Object.entries(next)) {
-                    const s = sigs[name];
-                    if (s) s.value = value;
-                }
-                // Una clave borrada del model no puede dejar el valor
-                // viejo en una signal que un `when` sigue leyendo.
-                for (const name of removed) {
-                    const s = sigs[name];
-                    if (s) s.value = null;
-                }
-            });
-            dataPaths = Object.keys(next);
+            const delta = typeof renderer.takeDataDelta === "function"
+                ? renderer.takeDataDelta(surfaceId)
+                : null;
+            if (delta !== null) {
+                // Camino O(profundidad + |subárbol|): solo toca las signals
+                // afectadas por el JSON Pointer del parche.
+                batch(() => {
+                    for (const [name, value] of Object.entries(delta.changed)) {
+                        const s = sigs[name];
+                        if (s) s.value = value;
+                    }
+                    // Una clave borrada del model no puede dejar el valor
+                    // viejo en una signal que un `when` sigue leyendo.
+                    for (let i = 0; i < delta.removed.length; i++) {
+                        const s = sigs[delta.removed[i]];
+                        if (s) s.value = null;
+                    }
+                });
+            } else {
+                // Fallback para renderers custom sin takeDataDelta.
+                const next = renderer.dataSignals(surfaceId) ?? {};
+                const removed = dataPaths.filter((p) => !(p in next));
+                batch(() => {
+                    for (const [name, value] of Object.entries(next)) {
+                        const s = sigs[name];
+                        if (s) s.value = value;
+                    }
+                    for (const name of removed) {
+                        const s = sigs[name];
+                        if (s) s.value = null;
+                    }
+                });
+                dataPaths = Object.keys(next);
+            }
         }
         return diags;
     };

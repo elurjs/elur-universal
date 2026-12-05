@@ -11,6 +11,26 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.3.2] — 2026-12-04
+
+### Added
+
+- **Verificación de equivalencia conductual en `eject → promote` y `sdui_diff`**:
+  - Nuevas APIs `compareBehavior` y `deriveInteractiveProbes` en `src/sdui/feedback.ts` (exportadas desde `@elurjs/universal`): ejecutan sondas interactivas auto-derivadas (y guiones `events` opcionales) sobre el reconciliador real (`simulateEnvelope`) para detectar pérdidas silenciosas de mutación de señales, acciones `emit` o navegación incluso cuando el árbol visual es idéntico.
+  - `diffEnvelopes` y la tool MCP `sdui_diff` (con parámetro opcional `events`) ahora incluyen `behavior: { equivalent, probesRun, changes, regressions }`, alertando pre-publish sobre regresiones de comportamiento.
+  - `checkEjectPromoteEquivalence` verifica equivalencia estructural completa (`props`, `style`, `events`, `signals`, bindings resueltos) **y** equivalencia conductual vía `compareBehavior`, emitiendo diagnósticos `sdui.equivalence.behavior_mismatch` / `sdui.equivalence.structure_mismatch` ante cualquier divergencia.
+- **Benchmark público y reproducible de mantenimiento iterativo**: `benchmarks/sdui-maintenance-bench.mjs` (10 escenarios extremo a extremo: A2UI v1.0 + `@checks`, preservación de borrador en formulario, escalado O(1) en 100/1.000/10.000 campos, simulación, `eject→promote` conductual, regresión silenciosa atrapada por `sdui_diff`, overflow en `yoga_oracle.wasm`, outbox offline, anti-replay/tamper fail-closed y publicación v2).
+- **Suite unitaria dedicada**: `tests/unit/test-sdui-behavioral-and-o1.test.ts` + cobertura conductual en paridad QuickJS-ng (`tests/parity/sdui-fase4.js`).
+
+### Fixed
+
+- **Pérdida de comportamiento en `ejectEnvelopeToTs` / `promoteUiSourceToEnvelope`** (`src/sdui/codegen.ts`):
+  - Soporte completo del formato canónico `RichNode.events` (`{ do: Intent[] }` y `{ handler }` vía `doc.handlers`), `{ expr: Expr }`, expresiones aritméticas/lógicas (`count.value = (count.value + 1)`, `!(flag.value)`, etc.), `send`, `nav`, `module` y máquinas de estado (`elurMachine`).
+  - `promoteUiSourceToEnvelope` ahora preserva el orden exacto de intents en `node.events`, emite `{ expr: ... }` enlazables por `lowerDocument` y falla cerrado (`sdui.promote.unsupported_handler`) si una sentencia no es traducible (nunca la descarta en silencio).
+- **Escalado real O(1) por `path` en `updateDataModel`** (`src/sdui/a2ui.ts`, `src/sdui/a2uiSurface.ts`):
+  - Nuevo delta incremental `renderer.takeDataDelta(surfaceId)` que aplana únicamente el subárbol afectado por el JSON Pointer (`O(profundidad + |subárbol|)`), eliminando el recorrido completo `flattenModel` sobre claves hermanas.
+  - Parche de un campo hoja sobre 10.000 campos reducido de ~7,36 ms a **~0,007 ms** (>1.000× más rápido, tiempo constante entre 100, 1.000 y 10.000 campos manteniendo 1 montaje y 1 op de render).
+
 ## [0.3.1] — 2026-12-04
 
 ### Added

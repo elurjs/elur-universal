@@ -233,6 +233,30 @@ export function simulateEnvelope(
     };
 }
 
+export type BehaviorChange = {
+    probe: SimulatedEvent | "sequence";
+    kind:
+        | "signal_regression"
+        | "emit_lost"
+        | "emit_added"
+        | "emit_args_changed"
+        | "nav_lost"
+        | "nav_added"
+        | "handler_lost"
+        | "validation_error";
+    nodeId?: string;
+    summary: string;
+    before?: unknown;
+    after?: unknown;
+};
+
+export type BehavioralComparison = {
+    equivalent: boolean;
+    probesRun: number;
+    changes: BehaviorChange[];
+    regressions: BehaviorChange[];
+};
+
 export type EnvelopeDiff = {
     addedNodes: string[];
     removedNodes: string[];
@@ -242,10 +266,282 @@ export type EnvelopeDiff = {
     addedEmits: string[];
     removedEmits: string[];
     addedModules: string[];
+    behavior: BehavioralComparison;
 };
+
+function stableJson(v: unknown): string {
+    if (v === null || typeof v !== "object") return JSON.stringify(v);
+    if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
+    const obj = v as Record<string, unknown>;
+    const keys = Object.keys(obj).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${stableJson(obj[k])}`).join(",")}}`;
+}
+
+/** Deriva automáticamente una lista determinista de eventos sintéticos
+ *  para sondear todos los nodos interactivos y transiciones de máquinas
+ *  declaradas en un `SduiEnvelope`. */
+export function deriveInteractiveProbes(env: SduiEnvelope): SimulatedEvent[] {
+    const probes: SimulatedEvent[] = [];
+    const seen = new Set<string>();
+    const push = (ev: SimulatedEvent) => {
+        const key = stableJson(ev);
+        if (!seen.has(key)) {
+            seen.add(key);
+            probes.push(ev);
+        }
+    };
+
+    const val = validateEnvelope(env);
+    if (val.ok) {
+        const mounted = mountEnvelope(env, {});
+        const walkIr = (node: {
+            id?: string;
+            type?: string;
+            events?: Record<string, { handler?: string }>;
+            children?: unknown[];
+        }) => {
+            if (!node || typeof node !== "object") return;
+            if (typeof node.id === "string" && node.events) {
+                const evKeys = Object.keys(node.events).sort();
+                for (let i = 0; i < evKeys.length; i++) {
+                    const evName = evKeys[i];
+                    if (evName === "press") {
+                        push({ kind: "press", nodeId: node.id });
+                    } else if (evName === "input") {
+                        push({
+                            kind: "input",
+                            nodeId: node.id,
+                            value: node.type === "slider" ? 1 : "elur-probe",
+                        });
+                    } else if (evName === "change") {
+                        if (node.type === "slider") {
+                            push({ kind: "input", nodeId: node.id, value: 1 });
+                        } else if (node.type === "input") {
+                            push({ kind: "input", nodeId: node.id, value: "elur-probe" });
+                        } else {
+                            push({ kind: "toggle", nodeId: node.id, checked: true });
+                        }
+                    }
+                }
+            }
+            if (Array.isArray(node.children)) {
+                for (let i = 0; i < node.children.length; i++) {
+                    walkIr(node.children[i] as typeof node);
+                }
+            }
+        };
+        walkIr(mounted.document.root as unknown as Parameters<typeof walkIr>[0]);
+    }
+
+    if (env.doc?.machines) {
+        const mNames = Object.keys(env.doc.machines).sort();
+        for (let i = 0; i < mNames.length; i++) {
+            const mName = mNames[i];
+            const mach = env.doc.machines[mName];
+            const initOn = mach?.states?.[mach.initial]?.on;
+            if (initOn) {
+                const evs = Object.keys(initOn).sort();
+                for (let j = 0; j < evs.length; j++) {
+                    push({ kind: "send", machine: mName, event: evs[j] });
+                }
+            }
+        }
+    }
+
+    return probes;
+}
+
+function describeProbe(probe: SimulatedEvent | "sequence"): { label: string; nodeId?: string } {
+    if (probe === "sequence") return { label: "la secuencia de eventos" };
+    if (probe.kind === "send") return { label: `send "${probe.event}" a máquina "${probe.machine}"` };
+    return { label: `${probe.kind} en "${probe.nodeId}"`, nodeId: probe.nodeId };
+}
+
+function compareSimResults(
+    probe: SimulatedEvent | "sequence",
+    r1: SimulationResult,
+    r2: SimulationResult,
+    out: BehaviorChange[],
+): void {
+    const { label, nodeId } = describeProbe(probe);
+    if (!r1.ok || !r2.ok) {
+        if (r1.ok !== r2.ok) {
+            out.push({
+                probe,
+                kind: "validation_error",
+                nodeId,
+                summary: `Al ejecutar ${label}, cambió la validez de simulación (${r1.ok} → ${r2.ok})`,
+                before: r1.ok,
+                after: r2.ok,
+            });
+        }
+        return;
+    }
+
+    // 1. Signals: comparar señales declaradas (excluyendo derivadas internas __sdui_*)
+    const sigKeys = new Set<string>([
+        ...Object.keys(r1.finalSignals).filter((k) => !k.startsWith("__sdui_")),
+        ...Object.keys(r2.finalSignals).filter((k) => !k.startsWith("__sdui_")),
+    ]);
+    for (const k of Array.from(sigKeys).sort()) {
+        const bVal = r1.finalSignals[k];
+        const aVal = r2.finalSignals[k];
+        if (stableJson(bVal) !== stableJson(aVal)) {
+            out.push({
+                probe,
+                kind: "signal_regression",
+                nodeId,
+                summary: `Al ejecutar ${label}, la signal "${k}" terminó en ${JSON.stringify(aVal)} en vez de ${JSON.stringify(bVal)}`,
+                before: bVal,
+                after: aVal,
+            });
+        }
+    }
+
+    // 2. Emitted intents
+    const beforeEmits = r1.emittedIntents;
+    const afterEmits = r2.emittedIntents;
+    const afterByName = new Map<string, Array<Record<string, unknown>>>();
+    for (let i = 0; i < afterEmits.length; i++) {
+        const e = afterEmits[i];
+        const list = afterByName.get(e.name) ?? [];
+        list.push(e.args);
+        afterByName.set(e.name, list);
+    }
+    const beforeByName = new Map<string, Array<Record<string, unknown>>>();
+    for (let i = 0; i < beforeEmits.length; i++) {
+        const e = beforeEmits[i];
+        const list = beforeByName.get(e.name) ?? [];
+        list.push(e.args);
+        beforeByName.set(e.name, list);
+    }
+    for (const [name, bArgs] of beforeByName.entries()) {
+        const aArgs = afterByName.get(name);
+        if (!aArgs || aArgs.length === 0) {
+            out.push({
+                probe,
+                kind: "emit_lost",
+                nodeId,
+                summary: `Al ejecutar ${label}, se perdió la acción emitida "${name}"`,
+                before: bArgs,
+                after: null,
+            });
+        } else if (stableJson(bArgs) !== stableJson(aArgs)) {
+            out.push({
+                probe,
+                kind: "emit_args_changed",
+                nodeId,
+                summary: `Al ejecutar ${label}, cambiaron los argumentos de emit "${name}"`,
+                before: bArgs,
+                after: aArgs,
+            });
+        }
+    }
+    for (const [name, aArgs] of afterByName.entries()) {
+        if (!beforeByName.has(name)) {
+            out.push({
+                probe,
+                kind: "emit_added",
+                nodeId,
+                summary: `Al ejecutar ${label}, apareció una nueva acción emitida "${name}"`,
+                before: null,
+                after: aArgs,
+            });
+        }
+    }
+
+    // 3. Navigation
+    if (stableJson(r1.navigatedTo) !== stableJson(r2.navigatedTo)) {
+        for (const t of r1.navigatedTo) {
+            if (!r2.navigatedTo.includes(t)) {
+                out.push({
+                    probe,
+                    kind: "nav_lost",
+                    nodeId,
+                    summary: `Al ejecutar ${label}, se perdió la navegación a "${t}"`,
+                    before: r1.navigatedTo,
+                    after: r2.navigatedTo,
+                });
+            }
+        }
+        for (const t of r2.navigatedTo) {
+            if (!r1.navigatedTo.includes(t)) {
+                out.push({
+                    probe,
+                    kind: "nav_added",
+                    nodeId,
+                    summary: `Al ejecutar ${label}, se añadió navegación a "${t}"`,
+                    before: r1.navigatedTo,
+                    after: r2.navigatedTo,
+                });
+            }
+        }
+    }
+}
+
+const REGRESSION_KINDS = new Set<BehaviorChange["kind"]>([
+    "signal_regression",
+    "emit_lost",
+    "emit_args_changed",
+    "nav_lost",
+    "handler_lost",
+    "validation_error",
+]);
+
+/** Compara el comportamiento observable de dos `SduiEnvelope` ejecutando
+ *  sondas interactivas (auto-derivadas + opcionales `events`) sobre el
+ *  reconciliador real (`simulateEnvelope`). Detecta regresiones silenciosas
+ *  incluso cuando el árbol visual es idéntico. */
+export function compareBehavior(
+    prevEnv: SduiEnvelope,
+    nextEnv: SduiEnvelope,
+    events?: readonly SimulatedEvent[],
+): BehavioralComparison {
+    const probes: SimulatedEvent[] = [];
+    const seen = new Set<string>();
+    const addProbes = (list: readonly SimulatedEvent[]) => {
+        for (let i = 0; i < list.length; i++) {
+            const k = stableJson(list[i]);
+            if (!seen.has(k)) {
+                seen.add(k);
+                probes.push(list[i]);
+            }
+        }
+    };
+    addProbes(deriveInteractiveProbes(prevEnv));
+    addProbes(deriveInteractiveProbes(nextEnv));
+    if (events && events.length > 0) addProbes(events);
+
+    const changes: BehaviorChange[] = [];
+    let probesRun = 0;
+
+    for (let i = 0; i < probes.length; i++) {
+        const p = probes[i];
+        const r1 = simulateEnvelope(prevEnv, [p]);
+        const r2 = simulateEnvelope(nextEnv, [p]);
+        probesRun++;
+        compareSimResults(p, r1, r2, changes);
+    }
+
+    if (events && events.length > 1) {
+        const r1 = simulateEnvelope(prevEnv, events);
+        const r2 = simulateEnvelope(nextEnv, events);
+        probesRun++;
+        compareSimResults("sequence", r1, r2, changes);
+    }
+
+    const regressions = changes.filter((c) => REGRESSION_KINDS.has(c.kind));
+    return {
+        equivalent: changes.length === 0,
+        probesRun,
+        changes,
+        regressions,
+    };
+}
 
 function collectNodeIndex(
     root: RichNode | undefined,
+    docHandlers?: Record<string, unknown>,
 ): { nodes: Map<string, string>; emits: Set<string>; modules: Set<string> } {
     const nodes = new Map<string, string>();
     const emits = new Set<string>();
@@ -258,12 +554,24 @@ function collectNodeIndex(
             const it = list[i] as Record<string, unknown> | null;
             if (!it || typeof it !== "object") continue;
             if (typeof it.emit === "string") emits.add(it.emit);
-            if (it.module && typeof it.module === "object") {
+            if (typeof it.module === "string") {
+                modules.add(it.module);
+            } else if (it.module && typeof it.module === "object") {
                 const m = it.module as { name?: string; command?: string };
                 if (m.name && m.command) modules.add(`${m.name}.${m.command}`);
             }
         }
     };
+
+    if (docHandlers && typeof docHandlers === "object") {
+        for (const h of Object.values(docHandlers)) {
+            if (h && typeof h === "object" && "do" in h) {
+                scanIntents((h as { do?: unknown }).do);
+            } else if (h && typeof h === "object" && "intents" in h) {
+                scanIntents((h as { intents?: unknown }).intents);
+            }
+        }
+    }
 
     const walk = (n: RichNode | undefined) => {
         if (!n || typeof n !== "object") return;
@@ -273,6 +581,7 @@ function collectNodeIndex(
             text: n.text,
             style: n.style,
             props: n.props,
+            events: n.events,
         });
         nodes.set(id, sig);
         if (n.events) {
@@ -297,13 +606,16 @@ function collectNodeIndex(
 }
 
 /** Compara la revisión publicada actual contra una propuesta (nodos añadidos/
- *  eliminados/modificados, cambios en signals y nuevos intents/grants, ADR-0234 §A5). */
+ *  eliminados/modificados, cambios en signals, nuevos intents/grants y
+ *  regresiones de comportamiento verificadas en el reconciliador real,
+ *  ADR-0234 §A5). */
 export function diffEnvelopes(
     prevEnv: SduiEnvelope | null | undefined,
     nextEnv: SduiEnvelope,
+    opts?: { events?: readonly SimulatedEvent[] },
 ): EnvelopeDiff {
-    const a = collectNodeIndex(prevEnv?.doc?.root);
-    const b = collectNodeIndex(nextEnv.doc?.root);
+    const a = collectNodeIndex(prevEnv?.doc?.root, prevEnv?.doc?.handlers as Record<string, unknown> | undefined);
+    const b = collectNodeIndex(nextEnv.doc?.root, nextEnv.doc?.handlers as Record<string, unknown> | undefined);
     const addedNodes: string[] = [];
     const removedNodes: string[] = [];
     const changedNodes: string[] = [];
@@ -325,6 +637,10 @@ export function diffEnvelopes(
     const removedEmits = Array.from(a.emits).filter((k) => !b.emits.has(k));
     const addedModules = Array.from(b.modules).filter((k) => !a.modules.has(k));
 
+    const behavior: BehavioralComparison = prevEnv
+        ? compareBehavior(prevEnv, nextEnv, opts?.events)
+        : { equivalent: true, probesRun: 0, changes: [], regressions: [] };
+
     return {
         addedNodes,
         removedNodes,
@@ -334,5 +650,6 @@ export function diffEnvelopes(
         addedEmits,
         removedEmits,
         addedModules,
+        behavior,
     };
 }

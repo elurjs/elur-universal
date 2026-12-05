@@ -163,16 +163,16 @@ describe("Fase 4 — A8: Puente bidireccional eject / promote y equivalencia IR"
                 id: "root",
                 style: { padding: 16, gap: 12 },
                 children: [
-                    { type: "text", id: "heading", text: { ref: "titulo" } },
+                    { type: "text", id: "heading", text: { expr: { ref: "titulo" } } },
                     {
                         type: "button",
                         id: "cta",
                         text: "Confirmar",
-                        on: {
+                        events: {
                             press: {
-                                intents: [
+                                do: [
                                     { emit: "checkout.confirm", args: { step: 1 } },
-                                    { set: "count", value: 1 },
+                                    { set: "count", value: { add: [{ ref: "count" }, 1] } },
                                 ],
                             },
                         },

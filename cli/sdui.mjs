@@ -2057,12 +2057,17 @@ if (sub === "mcp") {
         },
         {
             name: "sdui_diff",
-            description: "Compara un envelope propuesto contra el anterior (nodos, signals e intents/grants)",
+            description: "Compara un envelope propuesto contra el anterior (nodos, signals, intents/grants y regresiones de comportamiento verificadas en el reconciliador real)",
             inputSchema: {
                 type: "object",
                 properties: {
                     previous: { type: "object" },
                     envelope: { type: "object" },
+                    events: {
+                        type: "array",
+                        description: "Guion opcional de eventos sintéticos adicionales para verificar equivalencia conductual",
+                        items: { type: "object" },
+                    },
                 },
                 required: ["envelope"],
             },
@@ -2137,7 +2142,11 @@ if (sub === "mcp") {
             return simulateEnvelope(a?.envelope, Array.isArray(a?.events) ? a.events : []);
         }
         if (name === "sdui_diff") {
-            return diffEnvelopes(a?.previous ?? null, a?.envelope);
+            return diffEnvelopes(
+                a?.previous ?? null,
+                a?.envelope,
+                Array.isArray(a?.events) ? { events: a.events } : undefined,
+            );
         }
         if (name === "a2ui_inspect") {
             const baselineMessages = await hydrateA2uiBaseline(

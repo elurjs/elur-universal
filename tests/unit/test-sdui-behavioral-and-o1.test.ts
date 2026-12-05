@@ -1,0 +1,338 @@
+// tests/unit/test-sdui-behavioral-and-o1.test.ts — verificación de:
+// 1) Round-trip conductual eject → promote (events, expresiones Expr, máquinas,
+//    orden de intents, fail-closed en handlers imperativos).
+// 2) Diff conductual automático en `diffEnvelopes` / `compareBehavior`
+//    (atrapa pérdida silenciosa de señales, emits y navegación aun con árbol
+//    visual idéntico).
+// 3) Parcheo incremental O(|subárbol|) / O(1) en `updateDataModel` para
+//    modelos de 100, 1.000 y 10.000 campos (incluyendo borrado v1.0 y
+//    contracción de arrays).
+
+import { describe, expect, it } from "vitest";
+import { createReconciler } from "../../src/reconciler/reconciler";
+import {
+    A2UI_BASIC_CATALOG_V1,
+    createA2uiRenderer,
+} from "../../src/sdui/a2ui";
+import { createA2uiSurface } from "../../src/sdui/a2uiSurface";
+import {
+    checkEjectPromoteEquivalence,
+    ejectEnvelopeToTs,
+    promoteUiSourceToEnvelope,
+} from "../../src/sdui/codegen";
+import { SDUI_VERSION, type SduiEnvelope } from "../../src/sdui/envelope";
+import {
+    compareBehavior,
+    diffEnvelopes,
+    simulateEnvelope,
+} from "../../src/sdui/feedback";
+
+describe("Equivalencia conductual en eject → promote y sdui_diff", () => {
+    const counterEnv: SduiEnvelope = {
+        sdui: SDUI_VERSION,
+        seq: 1,
+        docId: "counter",
+        aud: "com.elur.demo",
+        signals: { count: 0, active: false },
+        doc: {
+            machines: {
+                flow: {
+                    initial: "idle",
+                    states: {
+                        idle: { on: { submit: "done" } },
+                        done: {},
+                    },
+                },
+            },
+            root: {
+                type: "column",
+                id: "root",
+                style: { padding: 16, gap: 12 },
+                children: [
+                    { type: "text", id: "val", text: { expr: { ref: "count" } } },
+                    {
+                        type: "button",
+                        id: "btn-inc",
+                        text: "Incrementar",
+                        events: {
+                            press: {
+                                do: [
+                                    { set: "count", value: { add: [{ ref: "count" }, 1] } },
+                                    { set: "active", value: { not: { ref: "active" } } },
+                                    { emit: "contador.cambio", args: { origen: "btn" } },
+                                    { send: { machine: "flow", event: "submit" } },
+                                    { nav: "/resumen" },
+                                ],
+                            },
+                        },
+                    },
+                ],
+            },
+        },
+    };
+
+    it("preserva contador + emit + máquina + nav en el round-trip eject → promote → simulateEnvelope", () => {
+        const before = simulateEnvelope(counterEnv, [{ kind: "press", nodeId: "btn-inc" }]);
+        expect(before.ok).toBe(true);
+        expect(before.finalSignals.count).toBe(1);
+        expect(before.finalSignals.active).toBe(true);
+        expect(before.finalSignals.flow).toBe("done");
+        expect(before.emittedIntents).toEqual([{ name: "contador.cambio", args: { origen: "btn" } }]);
+        expect(before.navigatedTo).toEqual(["/resumen"]);
+
+        const eq = checkEjectPromoteEquivalence(counterEnv, [{ kind: "press", nodeId: "btn-inc" }]);
+        expect(eq.structuralEquivalent).toBe(true);
+        expect(eq.behavioralEquivalent).toBe(true);
+        expect(eq.equivalent).toBe(true);
+        expect(eq.behavior.probesRun).toBeGreaterThanOrEqual(1);
+        expect(eq.code).toContain("count.value = (count.value + 1)");
+        expect(eq.code).toContain("contador.cambio");
+
+        const promoted = promoteUiSourceToEnvelope(eq.code, {
+            docId: "counter",
+            aud: "com.elur.demo",
+        });
+        expect(promoted.ok).toBe(true);
+        const after = simulateEnvelope(promoted.envelope!, [{ kind: "press", nodeId: "btn-inc" }]);
+        expect(after.ok).toBe(true);
+        expect(after.finalSignals.count).toBe(1);
+        expect(after.finalSignals.active).toBe(true);
+        expect(after.finalSignals.flow).toBe("done");
+        expect(after.emittedIntents).toEqual([{ name: "contador.cambio", args: { origen: "btn" } }]);
+        expect(after.navigatedTo).toEqual(["/resumen"]);
+    });
+
+    it("diffEnvelopes y compareBehavior detectan pérdida silenciosa de acción aun con árbol visual idéntico", () => {
+        // Árbol visual idéntico, pero el botón dejó de incrementar `count` y perdió `contador.cambio`.
+        const brokenEnv: SduiEnvelope = {
+            ...counterEnv,
+            doc: {
+                ...counterEnv.doc,
+                root: {
+                    type: "column",
+                    id: "root",
+                    style: { padding: 16, gap: 12 },
+                    children: [
+                        { type: "text", id: "val", text: { expr: { ref: "count" } } },
+                        {
+                            type: "button",
+                            id: "btn-inc",
+                            text: "Incrementar",
+                            events: {
+                                press: {
+                                    do: [
+                                        { set: "active", value: { not: { ref: "active" } } },
+                                        { send: { machine: "flow", event: "submit" } },
+                                        { nav: "/resumen" },
+                                    ],
+                                },
+                            },
+                        },
+                    ],
+                },
+            },
+        };
+
+        const diff = diffEnvelopes(counterEnv, brokenEnv);
+        expect(diff.addedNodes).toEqual([]);
+        expect(diff.removedNodes).toEqual([]);
+        expect(diff.behavior.equivalent).toBe(false);
+        expect(diff.behavior.probesRun).toBeGreaterThanOrEqual(1);
+        expect(diff.behavior.regressions.some((r) => r.kind === "signal_regression" && r.summary.includes("count"))).toBe(true);
+        expect(diff.behavior.regressions.some((r) => r.kind === "emit_lost" && r.summary.includes("contador.cambio"))).toBe(true);
+        expect(diff.removedEmits).toContain("contador.cambio");
+
+        const cmp = compareBehavior(counterEnv, brokenEnv);
+        expect(cmp.equivalent).toBe(false);
+        expect(cmp.regressions.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it("promoteUiSourceToEnvelope falla cerrado si una sentencia del handler no es traducible (nunca la descarta en silencio)", () => {
+        const tsWithCustomCall = `
+            import { signal, ui } from "@elurjs/universal";
+            export function Screen(props = {}) {
+                const count = signal(0);
+                const view = ui\`
+                    <button id="b" on:press=\${() => { count.value = count.value + 1; doSideEffect(42); }}>Ok</button>
+                \`;
+                return { view, signals: { count } };
+            }
+        `;
+        const res = promoteUiSourceToEnvelope(tsWithCustomCall);
+        expect(res.ok).toBe(false);
+        expect(res.diagnostics.some((d) => d.rule === "sdui.promote.unsupported_handler")).toBe(true);
+    });
+
+    it("ejectEnvelopeToTs soporta doc.handlers referenciados por nombre desde node.events", () => {
+        const withNamedHandler: SduiEnvelope = {
+            sdui: SDUI_VERSION,
+            seq: 1,
+            signals: { n: 0 },
+            doc: {
+                handlers: {
+                    inc: {
+                        do: [
+                            { set: "n", value: { add: [{ ref: "n" }, 1] } },
+                            { emit: "named.ok", args: {} },
+                        ],
+                    } as never,
+                },
+                root: {
+                    type: "button",
+                    id: "b",
+                    text: "Go",
+                    events: { press: { handler: "inc" } as never },
+                },
+            },
+        };
+        const code = ejectEnvelopeToTs(withNamedHandler);
+        expect(code).toContain("n.value = (n.value + 1)");
+        expect(code).toContain("named.ok");
+    });
+});
+
+describe("Parcheo incremental O(|subárbol|) / O(1) en updateDataModel", () => {
+    function buildSizedSurface(fieldCount: number) {
+        const dataModel: Record<string, unknown> = { target: "v0" };
+        for (let i = 0; i < fieldCount; i++) {
+            dataModel[`f${i}`] = i;
+        }
+        let mounts = 0;
+        let opsInLastPatch = 0;
+        let rec: ReturnType<typeof createReconciler> | null = null;
+        const surface = createA2uiSurface("bench", {
+            mount: (m) => {
+                mounts++;
+                rec = createReconciler({
+                    ir: m.document,
+                    signals: m.signals,
+                    handlers: m.handlers,
+                    emit: () => {
+                        opsInLastPatch++;
+                    },
+                });
+                return {
+                    destroy: () => {
+                        rec?.dispose();
+                        rec = null;
+                    },
+                };
+            },
+        });
+        surface.apply({
+            version: "1.0",
+            createSurface: {
+                surfaceId: "bench",
+                catalogId: A2UI_BASIC_CATALOG_V1,
+                dataModel,
+                components: [
+                    { id: "root", component: "Column", children: ["t"] },
+                    { id: "t", component: "Text", text: { "@path": "/target" } },
+                ],
+            },
+        });
+        return {
+            surface,
+            getMounts: () => mounts,
+            patchTarget: (val: string) => {
+                opsInLastPatch = 0;
+                const t0 = performance.now();
+                surface.apply({
+                    version: "1.0",
+                    updateDataModel: { surfaceId: "bench", path: "/target", value: val },
+                });
+                const ms = performance.now() - t0;
+                return { ms, ops: opsInLastPatch };
+            },
+        };
+    }
+
+    it("mantiene 1 op de render, 1 montaje y tiempo sub-milisegundo constante entre 100, 1.000 y 10.000 campos", () => {
+        const s100 = buildSizedSurface(100);
+        const s1k = buildSizedSurface(1_000);
+        const s10k = buildSizedSurface(10_000);
+
+        // Warm-up
+        s100.patchTarget("w");
+        s1k.patchTarget("w");
+        s10k.patchTarget("w");
+
+        const ITERS = 50;
+        const measure = (h: ReturnType<typeof buildSizedSurface>) => {
+            let totalMs = 0;
+            let lastOps = 0;
+            for (let i = 0; i < ITERS; i++) {
+                const r = h.patchTarget(`v${i}`);
+                totalMs += r.ms;
+                lastOps = r.ops;
+            }
+            return { avgMs: totalMs / ITERS, ops: lastOps, mounts: h.getMounts() };
+        };
+
+        const m100 = measure(s100);
+        const m1k = measure(s1k);
+        const m10k = measure(s10k);
+
+        expect(m100.mounts).toBe(1);
+        expect(m1k.mounts).toBe(1);
+        expect(m10k.mounts).toBe(1);
+        expect(m100.ops).toBe(1);
+        expect(m1k.ops).toBe(1);
+        expect(m10k.ops).toBe(1);
+        // En O(1) por path, 10.000 campos debe permanecer muy por debajo de 1 ms/parche
+        // (antes del fix con flattenModel O(N) subía a ~7,36 ms/parche).
+        expect(m10k.avgMs).toBeLessThan(0.5);
+
+        s100.surface.destroy();
+        s1k.surface.destroy();
+        s10k.surface.destroy();
+    });
+
+    it("takeDataDelta limpia claves anidadas al borrar objetos (v1.0 null) o acortar arrays", () => {
+        const r = createA2uiRenderer();
+        r.apply({
+            version: "1.0",
+            createSurface: {
+                surfaceId: "s",
+                catalogId: A2UI_BASIC_CATALOG_V1,
+                dataModel: {
+                    user: { name: "Ana", role: "ops" },
+                    items: ["a", "b", "c"],
+                    untouched: 999,
+                },
+                components: [
+                    { id: "root", component: "Column", children: ["t"] },
+                    { id: "t", component: "Text", text: { "@path": "/user/name" } },
+                ],
+            },
+        });
+        r.takeDataDelta("s");
+
+        // Parche en hoja: NO toca `untouched` ni `items`
+        r.apply({
+            version: "1.0",
+            updateDataModel: { surfaceId: "s", path: "/user/name", value: "Eva" },
+        });
+        const d1 = r.takeDataDelta("s");
+        expect(d1?.changed["user.name"]).toBe("Eva");
+        expect(d1?.changed["untouched"]).toBeUndefined();
+        expect(d1?.removed).toEqual([]);
+
+        // Borrado de objeto completo en v1.0 (`value: null`) limpia hoja + sub-claves
+        r.apply({
+            version: "1.0",
+            updateDataModel: { surfaceId: "s", path: "/user", value: null },
+        });
+        const d2 = r.takeDataDelta("s");
+        expect(d2?.removed.sort()).toEqual(["user", "user.name", "user.role"]);
+
+        // Contracción de array limpia índices desaparecidos
+        r.apply({
+            version: "1.0",
+            updateDataModel: { surfaceId: "s", path: "/items", value: ["x"] },
+        });
+        const d3 = r.takeDataDelta("s");
+        expect(d3?.changed["items.0"]).toBe("x");
+        expect(d3?.removed.sort()).toEqual(["items.1", "items.2"]);
+    });
+});

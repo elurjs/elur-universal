@@ -42,22 +42,37 @@ check("merkle tampered rejected", S.verifyMerkleProof({
     auditPath: proof2.auditPath,
 }) === false);
 
-// 2. A8 — eject + promote equivalence
+// 2. A8 — eject + promote equivalence (structural + behavioral)
 var env = {
     sdui: 2,
     seq: 1,
     docId: "home",
-    signals: { msg: "Hola" },
+    signals: { msg: "Hola", count: 0 },
     doc: {
         root: {
             type: "column",
             id: "root",
-            children: [{ type: "text", id: "t1", text: { ref: "msg" } }],
+            children: [
+                { type: "text", id: "t1", text: { expr: { ref: "msg" } } },
+                {
+                    type: "button",
+                    id: "inc",
+                    text: "Sumar",
+                    events: {
+                        press: {
+                            do: [
+                                { set: "count", value: { add: [{ ref: "count" }, 1] } },
+                                { emit: "contador.cambio", args: { delta: 1 } },
+                            ],
+                        },
+                    },
+                },
+            ],
         },
     },
 };
 var eq = S.checkEjectPromoteEquivalence(env);
-check("eject/promote equivalence", eq.equivalent === true);
+check("eject/promote equivalence", eq.equivalent === true && eq.behavioralEquivalent === true && eq.behavior.probesRun >= 1);
 var badProm = S.promoteUiSourceToEnvelope("while (true) {} const v = ui`<text>x</text>`;");
 check("promote imperative rejected", badProm.ok === false);
 

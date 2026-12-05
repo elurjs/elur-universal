@@ -124,6 +124,11 @@ type ResolvedA2uiTheme = {
     dividerColor: string;
 };
 
+export type A2uiDataDelta = {
+    changed: Record<string, unknown>;
+    removed: string[];
+};
+
 type A2uiSurface = {
     surfaceId: string;
     catalogId: string;
@@ -132,6 +137,9 @@ type A2uiSurface = {
     theme: ResolvedA2uiTheme;
     components: Record<string, A2uiComponent>;
     model: Record<string, unknown>;
+    /** Delta incremental acumulado por `updateDataModel` (O(|subárbol|),
+     *  sin recorrer el modelo entero). */
+    pendingDelta: { changed: Record<string, unknown>; removed: Set<string> } | null;
     /** ADR-0207 — signal plana → JSON Pointer de los bindings two-way. */
     boundPaths: Record<string, string>;
     diags: Diagnostic[];
@@ -182,8 +190,11 @@ export type A2uiRenderer = {
     /** Snapshot del data model de la superficie (sendDataModel). */
     model(surfaceId: string): Record<string, unknown> | null;
     /** ADR-0207 — signals planas del model, sin re-traducir componentes.
-     *  Es la fuente para el parcheo O(1) de `updateDataModel`. */
+     *  Es la fuente para snapshot completo del model. */
     dataSignals(surfaceId: string): Record<string, unknown> | null;
+    /** Drena el delta incremental (claves cambiadas y borradas bajo el
+     *  `path` parcheado) del último `updateDataModel` en O(|subárbol|). */
+    takeDataDelta(surfaceId: string): A2uiDataDelta | null;
     /** ADR-0207 — bindings two-way: signal plana → JSON Pointer. */
     boundPaths(surfaceId: string): Record<string, string>;
     /** `createSurface.sendDataModel` (contrato de vuelta al agente). */
@@ -303,23 +314,51 @@ function modelPatch(
     else cur[last] = value;
 }
 
+/** Aplana un subárbol del model bajo `prefix` en `out` en O(|subárbol|). */
+function flattenSubtree(
+    v: unknown,
+    prefix: string,
+    out: Record<string, unknown>,
+): void {
+    if (prefix.length > 0) out[prefix] = v;
+    if (Array.isArray(v)) {
+        for (let i = 0; i < v.length; i++) {
+            flattenSubtree(v[i], prefix.length > 0 ? prefix + "." + i : String(i), out);
+        }
+    } else if (v !== null && typeof v === "object") {
+        const entries = Object.entries(v);
+        for (let i = 0; i < entries.length; i++) {
+            const [k, x] = entries[i];
+            flattenSubtree(x, prefix.length > 0 ? prefix + "." + k : k, out);
+        }
+    }
+}
+
+function readAtPointer(
+    model: Record<string, unknown>,
+    segs: string[],
+): { exists: boolean; value: unknown } {
+    let cur: unknown = model;
+    for (let i = 0; i < segs.length; i++) {
+        if (cur === null || typeof cur !== "object") {
+            return { exists: false, value: undefined };
+        }
+        const rec = cur as Record<string, unknown>;
+        if (!Object.prototype.hasOwnProperty.call(rec, segs[i])) {
+            return { exists: false, value: undefined };
+        }
+        cur = rec[segs[i]];
+    }
+    return { exists: true, value: cur };
+}
+
 /** Aplana el model a signals: cada path materializa — hojas con su
  *  valor, objetos/arrays como valor atómico bajo su nombre. */
 function flattenModel(
     model: Record<string, unknown>,
 ): Record<string, unknown> {
     const out: Record<string, unknown> = {};
-    const walk = (v: unknown, name: string): void => {
-        if (name.length > 0) out[name] = v;
-        if (Array.isArray(v)) {
-            v.forEach((x, i) => walk(x, name + "." + i));
-        } else if (v !== null && typeof v === "object") {
-            for (const [k, x] of Object.entries(v)) {
-                walk(x, name.length > 0 ? name + "." + k : k);
-            }
-        }
-    };
-    walk(model, "");
+    flattenSubtree(model, "", out);
     return out;
 }
 
@@ -1973,6 +2012,7 @@ export function createA2uiRenderer(opts?: A2uiRendererOpts): A2uiRenderer {
                 theme: resolveSurfaceTheme(themeRaw),
                 components: {},
                 model: {},
+                pendingDelta: null,
                 boundPaths: {},
                 diags: [],
             };
@@ -2030,10 +2070,63 @@ export function createA2uiRenderer(opts?: A2uiRendererOpts): A2uiRenderer {
             }
             // v1.0: `value:null` borra la entrada (spec); 0.9 conserva
             // el set de null. `undefined` borra en ambos.
-            if (s.spec === "1.0" && ud.value === null) {
-                modelPatch(s.model, ud.path, undefined);
+            const effectiveVal = (s.spec === "1.0" && ud.value === null)
+                ? undefined
+                : ud.value;
+            const path = ud.path;
+            const changed: Record<string, unknown> = {};
+            const removed: string[] = [];
+
+            if (path === undefined || path === "/" || path === "") {
+                // Sustitución completa del modelo raíz.
+                const oldFlat = flattenModel(s.model);
+                modelPatch(s.model, path, effectiveVal);
+                const newFlat = flattenModel(s.model);
+                for (const [k, v] of Object.entries(newFlat)) changed[k] = v;
+                for (const k of Object.keys(oldFlat)) {
+                    if (!(k in newFlat)) removed.push(k);
+                }
             } else {
-                modelPatch(s.model, ud.path, ud.value);
+                // Parcheo incremental O(profundidad + |subárbol|):
+                // nunca recorre claves hermanas del modelo.
+                const segs = path.split("/").slice(1).map(unescapeSeg);
+                const targetName = segs.filter((seg) => seg.length > 0).join(".");
+                const oldEntry = readAtPointer(s.model, segs);
+                const oldFlat: Record<string, unknown> = {};
+                if (oldEntry.exists) {
+                    flattenSubtree(oldEntry.value, targetName, oldFlat);
+                }
+
+                modelPatch(s.model, path, effectiveVal);
+
+                if (effectiveVal !== undefined) {
+                    flattenSubtree(effectiveVal, targetName, changed);
+                }
+                // Actualizar referencias de ancestros en O(profundidad)
+                let cur: unknown = s.model;
+                let ancPrefix = "";
+                for (let i = 0; i < segs.length - 1; i++) {
+                    if (cur === null || typeof cur !== "object") break;
+                    const seg = segs[i];
+                    cur = (cur as Record<string, unknown>)[seg];
+                    ancPrefix = ancPrefix.length > 0 ? `${ancPrefix}.${seg}` : seg;
+                    changed[ancPrefix] = cur;
+                }
+                for (const k of Object.keys(oldFlat)) {
+                    if (!(k in changed)) removed.push(k);
+                }
+            }
+
+            if (!s.pendingDelta) {
+                s.pendingDelta = { changed: {}, removed: new Set<string>() };
+            }
+            for (const [k, v] of Object.entries(changed)) {
+                s.pendingDelta.changed[k] = v;
+                s.pendingDelta.removed.delete(k);
+            }
+            for (let i = 0; i < removed.length; i++) {
+                delete s.pendingDelta.changed[removed[i]];
+                s.pendingDelta.removed.add(removed[i]);
             }
             return diags;
         }
@@ -2239,6 +2332,16 @@ export function createA2uiRenderer(opts?: A2uiRendererOpts): A2uiRenderer {
         dataSignals: (id) => {
             const s = surfaces[id];
             return s ? flattenModel(s.model) : null;
+        },
+        takeDataDelta: (id) => {
+            const s = surfaces[id];
+            if (!s || !s.pendingDelta) return null;
+            const out: A2uiDataDelta = {
+                changed: s.pendingDelta.changed,
+                removed: Array.from(s.pendingDelta.removed),
+            };
+            s.pendingDelta = null;
+            return out;
         },
         boundPaths: (id) => ({
             ...(surfaces[id]?.boundPaths ?? {}),

@@ -33,10 +33,12 @@ export type {
     CustomComponentRenderer, RegisteredCatalogComponent, SignedCatalogManifest,
 } from "./customCatalog";
 export {
-    diffEnvelopes, renderWireframeSvg, simulateEnvelope,
+    compareBehavior, deriveInteractiveProbes, diffEnvelopes,
+    renderWireframeSvg, simulateEnvelope,
 } from "./feedback";
 export type {
-    EnvelopeDiff, SimulatedEvent, SimulationResult, WireframeNode,
+    BehaviorChange, BehavioralComparison, EnvelopeDiff,
+    SimulatedEvent, SimulationResult, WireframeNode,
 } from "./feedback";
 export {
     createSurfaceHost, createSurfaceSlot,
@@ -76,7 +78,7 @@ export {
     checkEjectPromoteEquivalence, ejectA2uiToTs, ejectEnvelopeToTs,
     promoteUiSourceToEnvelope,
 } from "./codegen";
-export type { EjectOpts, PromoteResult } from "./codegen";
+export type { EjectOpts, EquivalenceResult, PromoteResult } from "./codegen";
 export {
     buildA2aAgentCard, createAguiAdapter, verifyA2aAgentCardSupport,
 } from "./interop";
