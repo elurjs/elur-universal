@@ -11,6 +11,12 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.4.8] — 2026-12-06
+
+### Changed
+
+- **Versiones de toolchain en scaffolds `--server ts` y `--server js`** (`cli/create-server-templates.mjs`): `--server ts` actualiza `devDependencies` a `typescript@^7.0.2` y `tsx@^4.23.13` (manteniendo `@types/node@^22.0.0` como base LTS mínima); `--server js` conserva únicamente `@types/node@^22.0.0` sin arrastrar `tsx` ni `typescript`.
+
 ## [0.4.7] — 2026-12-06
 
 ### Fixed

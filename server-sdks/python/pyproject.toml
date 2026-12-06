@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "elur-sdui-server"
-version = "0.4.7"
+version = "0.4.8"
 description = "Python SDUI/A2UI server SDK (SDUI_GATEWAY_VERSION 1, Crypto v2, MCP Streamable HTTP) for Elur Universal."
 readme = "README.md"
 license = { text = "Apache-2.0" }

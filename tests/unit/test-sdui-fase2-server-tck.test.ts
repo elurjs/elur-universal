@@ -230,9 +230,9 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
         const srvPkg = JSON.parse(readFileSync(join(prodDir, "server/package.json"), "utf8"));
         expect(srvPkg.dependencies["@elurjs/sdui-server"]).toBe(`^${rootPkg.version}`);
         expect(srvPkg.dependencies["@elurjs/sdui-server"]).not.toBe("^0.1.0");
-        expect(srvPkg.devDependencies.tsx).toBeTruthy();
-        expect(srvPkg.devDependencies.typescript).toBeTruthy();
-        expect(srvPkg.devDependencies["@types/node"]).toBeTruthy();
+        expect(srvPkg.devDependencies.tsx).toBe("^4.23.13");
+        expect(srvPkg.devDependencies.typescript).toBe("^7.0.2");
+        expect(srvPkg.devDependencies["@types/node"]).toBe("^22.0.0");
     });
 
     it("G1: CLI `elur sdui tck-server` certifica al gateway CLI en GW-T2", async () => {
