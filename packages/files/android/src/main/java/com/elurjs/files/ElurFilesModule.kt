@@ -2,6 +2,7 @@ package com.elurjs.files
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -53,30 +54,30 @@ class ElurFilesModule(private val activity: Activity) : ElurModule {
                             return@ensure
                         }
                         val camIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
-                        if (camIntent.resolveActivity(activity.packageManager) == null) {
+                        try {
+                            ElurActivityResultGate.launch(activity, camIntent) { resultCode, data ->
+                                @Suppress("DEPRECATION")
+                                val bmp = if (resultCode == Activity.RESULT_OK) data?.extras?.get("data") as? Bitmap else null
+                                if (bmp == null) {
+                                    reply.ok("{\"canceled\":true,\"files\":[]}")
+                                    return@launch
+                                }
+                                val baos = ByteArrayOutputStream()
+                                bmp.compress(Bitmap.CompressFormat.JPEG, 85, baos)
+                                val bytes = baos.toByteArray()
+                                val obj = JSONObject()
+                                    .put("name", "camera-${System.currentTimeMillis()}.jpg")
+                                    .put("mimeType", "image/jpeg")
+                                    .put("size", bytes.size)
+                                    .put("uri", "camera://capture")
+                                if (includeBase64 && bytes.size <= maxBytes) {
+                                    obj.put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                                }
+                                val filesJson = JSONArray().put(obj)
+                                reply.ok(JSONObject().put("canceled", false).put("files", filesJson).toString())
+                            }
+                        } catch (_: ActivityNotFoundException) {
                             reply.ok("{\"canceled\":true,\"files\":[]}")
-                            return@ensure
-                        }
-                        ElurActivityResultGate.launch(activity, camIntent) { resultCode, data ->
-                            @Suppress("DEPRECATION")
-                            val bmp = if (resultCode == Activity.RESULT_OK) data?.extras?.get("data") as? Bitmap else null
-                            if (bmp == null) {
-                                reply.ok("{\"canceled\":true,\"files\":[]}")
-                                return@launch
-                            }
-                            val baos = ByteArrayOutputStream()
-                            bmp.compress(Bitmap.CompressFormat.JPEG, 85, baos)
-                            val bytes = baos.toByteArray()
-                            val obj = JSONObject()
-                                .put("name", "camera-${System.currentTimeMillis()}.jpg")
-                                .put("mimeType", "image/jpeg")
-                                .put("size", bytes.size)
-                                .put("uri", "camera://capture")
-                            if (includeBase64 && bytes.size <= maxBytes) {
-                                obj.put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
-                            }
-                            val filesJson = JSONArray().put(obj)
-                            reply.ok(JSONObject().put("canceled", false).put("files", filesJson).toString())
                         }
                     }
                 }
