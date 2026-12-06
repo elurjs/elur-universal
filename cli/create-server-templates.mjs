@@ -297,7 +297,7 @@ function scaffoldTsServer({ dest, slug, appName, appId, sduiServerDep, universal
         devDependencies: {
             tsx: "^4.23.13",
             typescript: "^7.0.2",
-            "@types/node": "^26.4.1",
+            "@types/node": "^22.0.0",
         },
     }, null, 2) + "\n");
 
@@ -404,7 +404,7 @@ function scaffoldJsServer({ dest, slug, appName, appId, sduiServerDep, universal
             "@elurjs/universal": universalDep,
         },
         devDependencies: {
-            "@types/node": "^26.4.1",
+            "@types/node": "^22.0.0",
         },
     }, null, 2) + "\n");
 
