@@ -20,6 +20,10 @@ import {
 } from "../../packages/secure-storage/src/index";
 import "../../packages/secure-storage/src/web";
 import {
+    pickFiles,
+    pickedFileToElurFile,
+} from "../../packages/files/src/index";
+import {
     buildAuthorizationUrl,
     createQueryClient,
     ElurFile,
@@ -28,8 +32,6 @@ import {
     generateOAuthState,
     generatePkcePair,
     parseAuthCallback,
-    pickFiles,
-    pickedFileToElurFile,
     refreshAccessToken,
     runOAuthPkceFlow,
     setHttpAdapter,

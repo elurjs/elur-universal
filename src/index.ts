@@ -169,8 +169,8 @@ export type {
     ResponseInitDict,
 } from "./native/http";
 
-// ADR-0242 — selector nativo de archivos/imágenes, OAuth 2.0 PKCE y capa reactiva useQuery/useMutation
-export * from "./native/files";
+// ADR-0242 — OAuth 2.0 PKCE y capa reactiva useQuery/useMutation
+// (selector nativo de archivos/imágenes vive en el paquete opcional `@elurjs/files`)
 export * from "./auth";
 export * from "./data";
 

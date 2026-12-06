@@ -11,13 +11,13 @@ con `elur create`. Todo verificado contra `cli/elur.mjs`, `cli/add-platform.mjs`
 El ecosistema distribuye paquetes npm en versiones sincronizadas (lockstep, `0.5.x`), módulos nativos opcionales y los SDKs oficiales de servidor en Go y Python:
 
 - **`@elurjs/universal`** — Core + Web + SDUI/A2UI v2 (sesiones aisladas,
-  mutaciones declarativas con rollback optimista, `<surface-slot>`,
-  oráculo Taffy `layout_oracle.wasm` ~422 KB con Flexbox + CSS Grid Level 1
-  embebido y auditoría WCAG AA), OAuth 2.0 + PKCE (`src/auth/`),
-  `multipart/form-data` (`ElurFormData`/`ElurFile`) + selector nativo
-  `pickFiles`/`pickImage`, capa de datos reactiva `useQuery`/`useMutation`
-  (`src/data/`) y CLI ligero (`bin: elur`). No arrastra `hermes-compiler`,
-  `@babel/*` ni plantillas nativas.
+  mutaciones declarativas con rollback optimista, motor declarativo interno de
+  permisos y ciclo de vida `onMount`/`onFocus`/`requiresPermission`/`requestPermission`,
+  `<surface-slot>`, oráculo Taffy `layout_oracle.wasm` ~422 KB con Flexbox +
+  CSS Grid Level 1 embebido y auditoría WCAG AA), OAuth 2.0 + PKCE (`src/auth/`),
+  `multipart/form-data` (`ElurFormData`/`ElurFile`), capa de datos reactiva
+  `useQuery`/`useMutation` (`src/data/`) y CLI ligero (`bin: elur`). No arrastra
+  `hermes-compiler`, `@babel/*` ni plantillas nativas.
 - **`@elurjs/sdui-server`** — SDK de servidor SDUI/A2UI v2 para Node.js 20+ y
   Bun (Gateway HTTP/SSE con **sesiones multi-usuario aisladas**
   `(tenantId, userId, surfaceId)` + `createJwtUserAuthenticator` HS256/EdDSA,
@@ -28,6 +28,13 @@ El ecosistema distribuye paquetes npm en versiones sincronizadas (lockstep, `0.5
   almacenamiento cifrado respaldado por el SO (Android Keystore AES-256-GCM,
   Windows Credential Manager DPAPI, Linux Secret Service y WebCrypto AES-256-GCM
   en memoria).
+- **`@elurjs/permissions`** *(opcional, solo si la app/agente solicita permisos del SO)* —
+  API programática (`checkPermission`, `requestPermission`, `checkPermissions`,
+  `requestPermissions`, `openAppSettings`) y auto-registro en el motor declarativo
+  interno de SDUI/A2UI (Android, Web, Linux y Windows).
+- **`@elurjs/files`** *(opcional, solo si la app abre selector nativo de archivos/imágenes)* —
+  `pickFiles`, `pickImage` y `pickedFileToElurFile` listos para `ElurFormData`
+  (Android SAF vía `ElurActivityResultGate`, Web `<input type="file">`, Linux `zenity`, Windows `GetOpenFileNameW`).
 - **`server-sdks/go`** (`github.com/elurjs/elur-universal/server-sdks/go@v0.5.x`) —
   SDK de servidor en Go 1.23+ con paridad de wire v2 y aislamiento multi-usuario
   (`PublishA2UIScoped`, `PublishDataPatchScoped`, `AuthenticateUser`, certificado `GW-T3`).

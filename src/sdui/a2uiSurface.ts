@@ -23,6 +23,11 @@ import {
 } from "./envelope";
 import type { IntentContext } from "./intents";
 import { diagnostic, type Diagnostic } from "./diagnostics";
+import {
+    evaluatePermissionRequirement,
+    type PermissionEvaluator,
+    type PermissionStatus,
+} from "./permissions";
 
 export interface A2uiEphemeralState {
     focusedNodeId?: string | null;
@@ -76,6 +81,16 @@ export interface A2uiSurfaceHandle {
     rejectMutation(mutationId: string, error?: string): boolean;
     /** ADR-0242 — estado actual de una mutación declarativa por id. */
     mutationState(mutationId: string): A2uiMutationState | null;
+    /** ADR-0242 — notifica que la superficie recuperó foco (ejecuta `createSurface.onFocus`, ej. tras volver de Ajustes). */
+    notifyFocus(): Promise<void>;
+    /** ADR-0242 — solicita/consulta un permiso bajo demanda en esta superficie y actualiza `statusPath`. */
+    requestPermission(req: {
+        permission: string;
+        mode?: "request" | "check";
+        statusPath?: string;
+        deniedMessage?: string;
+        onResultEvent?: string;
+    }): Promise<{ allowed: boolean; status: PermissionStatus }>;
     diagnostics(): readonly Diagnostic[];
     destroy(): void;
 }
@@ -297,7 +312,40 @@ export function mountA2uiSurface(
         return out;
     };
 
-    const mountNow = (ephemeral: A2uiEphemeralState | null = null): Diagnostic[] => {
+    const handlePermissionPush = async (req: {
+        permission: string;
+        mode?: "request" | "check";
+        statusPath?: string;
+        deniedMessage?: string;
+        onResultEvent?: string;
+    }): Promise<{ allowed: boolean; status: PermissionStatus }> => {
+        const res = await evaluatePermissionRequirement(req, opts.permissions as PermissionEvaluator | null | undefined);
+        if (destroyed) return { allowed: res.allowed, status: res.status };
+        if (req.statusPath) {
+            const norm = req.statusPath.startsWith("/") ? req.statusPath : `/${req.statusPath}`;
+            batch(() => {
+                writeDataPatch(norm, res.status);
+                if (req.deniedMessage !== undefined) {
+                    writeDataPatch(`${norm}Message`, res.allowed ? null : req.deniedMessage);
+                }
+            });
+        }
+        if (req.onResultEvent) {
+            const act = actionsForMount()?.["a2ui.action"];
+            if (typeof act === "function") {
+                act({
+                    name: req.onResultEvent,
+                    surface: surfaceId,
+                    permission: req.permission,
+                    status: res.status,
+                    allowed: res.allowed,
+                });
+            }
+        }
+        return { allowed: res.allowed, status: res.status };
+    };
+
+    const mountNow = (ephemeral: A2uiEphemeralState | null = null, triggerMount = false): Diagnostic[] => {
         teardown();
         const env = renderer.envelope(surfaceId);
         if (!env) return renderer.envelopeDiagnostics(surfaceId);
@@ -310,6 +358,7 @@ export function mountA2uiSurface(
                 actions: actionsForMount(),
                 onEmit: opts.onEmit,
                 format: opts.format,
+                permissions: opts.permissions,
             }, opts.validate);
             mounted = m;
             // Drena cualquier delta previo al mount inicial: el árbol recién
@@ -323,6 +372,9 @@ export function mountA2uiSurface(
                 } catch {
                     // Un fallo al restaurar estado efímero no debe romper el mount.
                 }
+            }
+            if (triggerMount && m.runOnMount) {
+                void m.runOnMount();
             }
             all.push(...translated, ...m.diagnostics);
             return [...translated, ...m.diagnostics];
@@ -389,8 +441,31 @@ export function mountA2uiSurface(
             }
             // Sin root todavía (createSurface / updateComponents
             // parcial): no hay nada que montar aún.
-            const mountedDiags = mountNow(ephemeral);
+            const isFirstMount = mounted === null;
+            const mountedDiags = mountNow(ephemeral, isFirstMount);
             return [...diags, ...mountedDiags];
+        }
+
+        // ADR-0242: mensaje push `requestPermission` en cualquier momento del flujo del agente.
+        if (obj?.requestPermission && typeof obj.requestPermission === "object") {
+            const rp = obj.requestPermission as {
+                surfaceId?: string;
+                permission?: string;
+                mode?: "request" | "check";
+                statusPath?: string;
+                deniedMessage?: string;
+                onResultEvent?: string;
+            };
+            if ((!rp.surfaceId || rp.surfaceId === surfaceId) && typeof rp.permission === "string" && rp.permission) {
+                void handlePermissionPush({
+                    permission: rp.permission,
+                    mode: rp.mode,
+                    statusPath: rp.statusPath,
+                    deniedMessage: rp.deniedMessage,
+                    onResultEvent: rp.onResultEvent,
+                });
+            }
+            return diags;
         }
 
         // Datos: solo si ya hay un árbol montado. Si aún no, el mount
@@ -457,6 +532,12 @@ export function mountA2uiSurface(
         confirmMutation,
         rejectMutation,
         mutationState: (id: string) => mutationStates.get(id) ?? null,
+        notifyFocus: async () => {
+            if (!destroyed && mounted?.runOnFocus) {
+                await mounted.runOnFocus();
+            }
+        },
+        requestPermission: handlePermissionPush,
         diagnostics: () => all,
         destroy,
     };

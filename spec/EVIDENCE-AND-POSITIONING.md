@@ -10,7 +10,7 @@ The conformance levels themselves are defined in [`TCK-CONFORMANCE.md`](TCK-CONF
 
 | Level | What it validates | Infrastructure | State |
 | --- | --- | --- | --- |
-| Unit | IR, signals, reconciler, transport, router, modules, state | vitest + jsdom in `tests/unit/` — <!-- docgen:test-counts -->**149 files, 1494 tests**<!-- /docgen:test-counts --> | Verified (<!-- docgen:unit-measured -->2026-11-20<!-- /docgen:unit-measured -->) |
+| Unit | IR, signals, reconciler, transport, router, modules, state | vitest + jsdom in `tests/unit/` — <!-- docgen:test-counts -->**150 files, 1494 tests**<!-- /docgen:test-counts --> | Verified (<!-- docgen:unit-measured -->2026-11-20<!-- /docgen:unit-measured -->) |
 | Engine parity | The same test in QuickJS-ng and Hermes | `tests/parity/` + `tests/stress/` — **<!-- docgen:parity-runs -->126/126<!-- /docgen:parity-runs --> runs, 0 fail**; `tests/parity-negative/` meta-tests that the runner detects failures (no-marker, zero-asserts, rejects-async) | Verified |
 | Wire corpus | Byte-exact vectors of the binary transport | `cli/gen-wire-corpus.mjs` + lanes — **24/24 exact cases** on both engines | Verified |
 | Wire property tests | Arbitraries derived from `wireSchema` (P1–P4) | fast-check + mirror decoder — caught `str16` overflow | Implemented (ADR-0119) |

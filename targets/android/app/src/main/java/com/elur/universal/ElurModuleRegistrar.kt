@@ -7,9 +7,11 @@ import android.app.Activity
  *  bindings.android.class de los elur.plugin.json del grafo. */
 object ElurModuleRegistrar {
     fun registerAll(renderer: ElurHostRenderer, activity: Activity) {
+        renderer.registerModule(com.elurjs.files.ElurFilesModule(activity))
         renderer.registerModule(com.elurjs.i18n.ElurI18nModule(activity))
         renderer.registerModule(com.elurjs.kv.ElurKvModule(activity))
         renderer.registerModule(com.elurjs.location.ElurLocationModule(activity))
+        renderer.registerModule(com.elurjs.permissions.ElurPermissionsModule(activity))
         renderer.registerModule(com.elurjs.securestorage.ElurSecureStorageModule(activity))
     }
 }

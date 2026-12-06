@@ -1,0 +1,46 @@
+{
+    "name": "@elurjs/permissions",
+    "moduleName": "permissions",
+    "abiVersion": 7,
+    "version": "1.0.0",
+    "platforms": [
+        "android",
+        "web",
+        "linux",
+        "windows"
+    ],
+    "capabilities": [
+        "permissions"
+    ],
+    "exports": {
+        "commands": [
+            "check",
+            "request",
+            "openSettings"
+        ],
+        "hostObjects": [],
+        "platformViews": [],
+        "sharedMemory": [],
+        "types": []
+    },
+    "fallback": {
+        "web": "./src/web.ts"
+    },
+    "bindings": {
+        "android": {
+            "class": "com.elurjs.permissions.ElurPermissionsModule"
+        },
+        "linux": {
+            "register": "elurjs_permissions_register",
+            "sources": [
+                "linux/elur_permissions_module.cpp"
+            ]
+        },
+        "windows": {
+            "register": "elurjs_permissions_register",
+            "sources": [
+                "windows/elur_permissions_module_win.cpp"
+            ]
+        }
+    }
+}

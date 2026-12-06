@@ -1,0 +1,45 @@
+{
+    "name": "@elurjs/files",
+    "moduleName": "files",
+    "abiVersion": 7,
+    "version": "1.0.0",
+    "platforms": [
+        "android",
+        "web",
+        "linux",
+        "windows"
+    ],
+    "capabilities": [
+        "file-picker",
+        "image-picker"
+    ],
+    "exports": {
+        "commands": [
+            "pick"
+        ],
+        "hostObjects": [],
+        "platformViews": [],
+        "sharedMemory": [],
+        "types": []
+    },
+    "fallback": {
+        "web": "./src/web.ts"
+    },
+    "bindings": {
+        "android": {
+            "class": "com.elurjs.files.ElurFilesModule"
+        },
+        "linux": {
+            "register": "elurjs_files_register",
+            "sources": [
+                "linux/elur_files_module.cpp"
+            ]
+        },
+        "windows": {
+            "register": "elurjs_files_register",
+            "sources": [
+                "windows/elur_files_module_win.cpp"
+            ]
+        }
+    }
+}

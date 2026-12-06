@@ -175,6 +175,23 @@ export {
 export type { HttpRequest, HttpResponse } from "./httpModule";
 export { runIntents } from "./intents";
 export type { Intent, IntentContext } from "./intents";
+export {
+    evaluatePermissionRequirement,
+    getPermissionEvaluator,
+    normalizePermissionRequirement,
+    registerPermissionEvaluator,
+    STANDARD_PERMISSIONS,
+} from "./permissions";
+export type {
+    PermissionActionKind,
+    PermissionEvaluationResult,
+    PermissionEvaluator,
+    PermissionIntentSpec,
+    PermissionName,
+    PermissionRequirement,
+    PermissionStatus,
+    StandardPermissionName,
+} from "./permissions";
 export { diagnostic, hasErrors } from "./diagnostics";
 export type {
     Diagnostic, DiagnosticClass, DiagnosticSeverity,

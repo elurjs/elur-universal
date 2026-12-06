@@ -125,9 +125,11 @@ android {
             // emite el bloque gestionado de abajo (elur build) —
             // package dir realpath + /android/src/main/java.
             // BEGIN ELUR MODULE SOURCES (generated — do not edit)
+            java.srcDir("../../../packages/files/android/src/main/java")
             java.srcDir("../../../packages/i18n/android/src/main/java")
             java.srcDir("../../../packages/kv/android/src/main/java")
             java.srcDir("../../../packages/location/android/src/main/java")
+            java.srcDir("../../../packages/permissions/android/src/main/java")
             java.srcDir("../../../packages/secure-storage/android/src/main/java")
             // END ELUR MODULE SOURCES
         }

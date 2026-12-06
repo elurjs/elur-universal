@@ -489,10 +489,10 @@ class MainActivity : ComponentActivity() {
         if (ElurCryptoModule.isSupported()) {
             renderer.registerModule(ElurCryptoModule())
         }
-        // ADR-0242: módulo "auth_session" (OAuth 2.0 + PKCE vía Custom Tabs + deep link)
-        // y módulo "files" (selector de documentos/imágenes SAF).
+        // ADR-0242: módulo "auth_session" (OAuth 2.0 + PKCE vía Custom Tabs + deep link).
+        // Los módulos opcionales (`@elurjs/files`, `@elurjs/permissions`, `@elurjs/secure-storage`)
+        // se registran vía `ElurModuleRegistrar.registerAll(...)`.
         renderer.registerModule(ElurAuthSessionModule(this))
-        renderer.registerModule(ElurFilesModule(this))
         // ADR-0184: módulo "http" — transporte del cliente SDUI. El
         // permiso INTERNET está en el manifest; cleartext queda acotado
         // por network_security_config (10.0.2.2 = host del emulador) —
@@ -688,7 +688,7 @@ class MainActivity : ComponentActivity() {
      */
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
-        if (ElurFilesModule.handleActivityResult(this, requestCode, resultCode, data)) return
+        if (ElurActivityResultGate.dispatch(requestCode, resultCode, data)) return
         super.onActivityResult(requestCode, resultCode, data)
     }
 

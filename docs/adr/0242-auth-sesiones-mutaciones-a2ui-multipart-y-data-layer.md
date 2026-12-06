@@ -38,3 +38,9 @@ Con el núcleo multiplataforma (Taffy + CSS Grid, Web/Android/Linux/Windows) y e
 - **Android nativo (`ElurListView.kt`, `ElurImageService.kt`, `ElurRenderer.kt`, `src/backends/web/index.ts`)**:
   - `ItemTouchHelper` con `swipeActions` (`left`/`right`) en `ElurListView`, caché LRU en disco (50 MiB, SHA-256 por `src#bucket`) en `ElurImageService` y `placeholderColor` inmediato en Android y Web.
 - **Ejemplo oficial `examples/crud-ai/`**: login JWT + sesiones aisladas + CRUD SQLite + mutaciones A2UI + subida multipart + `useQuery`/`useMutation`.
+
+## Actualización `v0.5.1` — Permisos declarativos en core y extracción de `@elurjs/permissions` + `@elurjs/files`
+
+1. **Permisos declarativos y ciclo de vida en el core (`@elurjs/universal/sdui`)**: `src/sdui/permissions.ts`, `doc.onMount` / `doc.onFocus`, `createSurface.onMount` / `createSurface.onFocus` (`notifyFocus()`), `action.requiresPermission`, `action.permission`, push en vivo `requestPermission` y concesión fail-closed `grants.permissions`. Sin evaluador instalado el core falla cerrado (`"unavailable"`).
+2. **Paquete opcional `@elurjs/permissions`**: provee la capa programática (`checkPermission`, `requestPermission`, `checkPermissions`, `requestPermissions`, `openAppSettings`) + bindings en Android (`ElurPermissionGate`), Web, Linux y Windows, y se auto-registra en `registerPermissionEvaluator(...)`.
+3. **Extracción del paquete opcional `@elurjs/files`**: `pickFiles` / `pickImage` / `pickedFileToElurFile` pasan de `src/native/files.ts` a `packages/files/` (con `ElurActivityResultGate` genérico en Android para desacoplar `MainActivity.kt`), dejando únicamente `ElurFormData` / `ElurFile` / `ElurBlob` en el core.

@@ -17,7 +17,7 @@ import {
 } from "../router/transitions";
 import { diagnostic, hasErrors, type Diagnostic } from "./diagnostics";
 import { collectRefs, validateExpr, type Expr } from "./expr";
-import type { IntentContext } from "./intents";
+import { runIntents, type Intent, type IntentContext } from "./intents";
 import { lowerDocument, type LoweredDoc, type RichNode } from "./lower";
 import {
     materializeMachines, validateMachines, type SduiMachine,
@@ -72,6 +72,10 @@ export type SduiEnvelope = {
          *  (guarda `cond` Expr + `do` encadenado). Sin jerarquía ni
          *  paralelos — límite declarado del dialecto. */
         machines?: Record<string, SduiMachine>;
+        /** ADR-0242 — intents declarativos ejecutados una sola vez al montar el documento en modo `live`. */
+        onMount?: Intent[];
+        /** ADR-0242 — intents declarativos ejecutados cuando la pantalla recupera foco (ej. tras volver de Ajustes del SO). */
+        onFocus?: Intent[];
     };
     /** Signals iniciales del documento — materializadas al montar. */
     signals?: Record<string, unknown>;
@@ -108,6 +112,10 @@ export type MountedSdui = {
     signals: Record<string, Signal<unknown>>;
     handlers: Record<string, (e?: unknown) => void>;
     diagnostics: Diagnostic[];
+    /** ADR-0242 — ejecuta `doc.onMount` (si existe); invocado una vez tras montar la superficie viva. */
+    runOnMount?: () => Promise<void>;
+    /** ADR-0242 — ejecuta `doc.onFocus` (si existe); invocado al recuperar foco / volver de Ajustes del SO. */
+    runOnFocus?: () => Promise<void>;
 };
 
 // refs locales disponibles dentro de `do`-blocks (ADR-0182).
@@ -154,6 +162,8 @@ export type SignerGrants = {
     /** ADR-0234 — funciones de renderer permitidas para A2UI v1.0
      *  `callRendererFunction` (least-privilege estricto). */
     rendererFunctions?: string[] | "*";
+    /** ADR-0242 — permisos del SO permitidos para intents `permission` (`"location"`, `"camera"`, `"*"`...). */
+    permissions?: string[] | "*";
 };
 
 function walkRich(
@@ -533,6 +543,28 @@ function validateIntent(
                 "error", `nav "${navPath}" fuera de la concesión del ` +
             "firmante", { nodeId }));
         }
+    } else if ("permission" in o) {
+        const p = o.permission as Record<string, unknown> | null;
+        const validAct = p !== null && typeof p === "object" &&
+            (p.action === "check" || p.action === "request" || p.action === "openSettings");
+        if (!validAct) {
+            diags.push(diagnostic("sdui.intent.permission", "schema", "error",
+                "`permission` exige {action: 'check'|'request'|'openSettings', name?}", { nodeId }));
+        } else {
+            if (p.action !== "openSettings" && (typeof p.name !== "string" || !p.name)) {
+                diags.push(diagnostic("sdui.intent.permission", "schema", "error",
+                    `permission.${String(p.action)} exige \`name\``, { nodeId }));
+            }
+            if (typeof p.statusSignal === "string" && !declared.has(p.statusSignal)) {
+                diags.push(diagnostic("sdui.intent.permission", "schema", "error",
+                    `permission.statusSignal no declarada: ${p.statusSignal}`, { nodeId }));
+            }
+            const permTarget = p.action === "openSettings" ? "openSettings" : String(p.name ?? "");
+            if (grants?.permissions !== undefined && !grantAllows(grants.permissions, permTarget)) {
+                diags.push(diagnostic("sdui.grant.permission", "intent-auth", "error",
+                    `permiso "${permTarget}" fuera de la concesión del firmante`, { nodeId }));
+            }
+        }
     } else {
         diags.push(diagnostic("sdui.intent.unknown", "schema", "warn",
             `intent sin tipo conocido`, { nodeId }));
@@ -732,6 +764,21 @@ export function validateEnvelope(
         walkRich(e.doc.root, "/root", diags, declared, opts,
             new Set(Object.keys(wkSpecs)), machineDefs);
     }
+    for (const [hookName, list] of [
+        ["onMount", e.doc?.onMount],
+        ["onFocus", e.doc?.onFocus],
+    ] as const) {
+        if (list === undefined) continue;
+        if (!Array.isArray(list)) {
+            diags.push(diagnostic(`sdui.doc.${hookName}`, "schema", "error",
+                `doc.${hookName} debe ser un array de intents`));
+        } else {
+            for (const it of list) {
+                validateIntent(it, diags, declared, hookName,
+                    opts?.manifest, machineDefs, opts?.grants);
+            }
+        }
+    }
     return { ok: !hasErrors(diags), diagnostics: diags };
 }
 
@@ -783,6 +830,9 @@ export function mountEnvelope(
         fail("[elur/sdui] documento rechazado en lowering",
             [...diagnostics, ...mk.diagnostics, ...lowered.diagnostics]);
     }
+    const onMountIntents = Array.isArray(env.doc?.onMount) ? env.doc.onMount : undefined;
+    const onFocusIntents = Array.isArray(env.doc?.onFocus) ? env.doc.onFocus : undefined;
+    let mountedOnce = false;
     return {
         document: lowered.document,
         signals,
@@ -790,5 +840,21 @@ export function mountEnvelope(
         diagnostics: [
             ...diagnostics, ...mk.diagnostics, ...lowered.diagnostics,
         ],
+        ...(onMountIntents && opts?.mode !== "static"
+            ? {
+                runOnMount: async () => {
+                    if (mountedOnce) return;
+                    mountedOnce = true;
+                    await runIntents(onMountIntents, intents);
+                },
+            }
+            : {}),
+        ...(onFocusIntents && opts?.mode !== "static"
+            ? {
+                runOnFocus: async () => {
+                    await runIntents(onFocusIntents, intents);
+                },
+            }
+            : {}),
     };
 }

@@ -45,6 +45,12 @@ import type { SduiEnvelope } from "./envelope";
 import type { Intent } from "./intents";
 import type { IRNode } from "../ir/schema";
 import type { RichNode } from "./lower";
+import {
+    normalizePermissionRequirement,
+    type PermissionActionKind,
+    type PermissionIntentSpec,
+    type PermissionRequirement,
+} from "./permissions";
 
 /** Mensaje del stream agente→renderer (v0.9 y v1.0 comparten nombres;
  *  v1.0 añade RPC bidireccional). */
@@ -59,6 +65,20 @@ export type A2uiMessage = {
         components?: Array<{ id: string; component: string } & Record<string, unknown>>;
         dataModel?: Record<string, unknown>;
         metadata?: Record<string, unknown>;
+        /** ADR-0242 — acciones declarativas ejecutadas una vez al montar la superficie (permisos, carga inicial). */
+        onMount?: unknown[];
+        /** ADR-0242 — acciones declarativas ejecutadas cuando la superficie recupera foco (ej. tras volver de Ajustes). */
+        onFocus?: unknown[];
+    };
+    /** ADR-0242 — mensaje push del agente para consultar/pedir un permiso del SO en cualquier momento. */
+    requestPermission?: {
+        surfaceId: string;
+        permission: string;
+        mode?: "request" | "check";
+        statusPath?: string;
+        deniedMessage?: string;
+        /** Evento `a2ui.action` opcional disparado de vuelta al agente con `{ permission, status, allowed }`. */
+        onResultEvent?: string;
     };
     updateComponents?: {
         surfaceId: string;
@@ -142,6 +162,9 @@ type A2uiSurface = {
     pendingDelta: { changed: Record<string, unknown>; removed: Set<string> } | null;
     /** ADR-0207 — signal plana → JSON Pointer de los bindings two-way. */
     boundPaths: Record<string, string>;
+    /** ADR-0242 — acciones de ciclo de vida declaradas en `createSurface`. */
+    onMount?: unknown[];
+    onFocus?: unknown[];
     diags: Diagnostic[];
 };
 
@@ -824,16 +847,80 @@ function actionArgs(
     return args;
 }
 
+function a2uiPermissionToIntent(
+    rawPerm: unknown,
+    ctx: TranslateCtx,
+    where: string,
+): Intent | null {
+    if (!rawPerm || typeof rawPerm !== "object" || Array.isArray(rawPerm)) return null;
+    const p = rawPerm as Record<string, unknown>;
+    const action: PermissionActionKind | null =
+        p.action === "check" || p.action === "request" || p.action === "openSettings"
+            ? p.action
+            : null;
+    if (!action) {
+        ctx.diags.push(diagnostic("sdui.a2ui.permission", "schema", "warn",
+            `${where}.permission requiere action: "check" | "request" | "openSettings"`));
+        return null;
+    }
+    const name = typeof p.name === "string" && p.name.trim()
+        ? p.name.trim()
+        : (typeof p.permission === "string" && p.permission.trim() ? p.permission.trim() : undefined);
+    if (action !== "openSettings" && !name) {
+        ctx.diags.push(diagnostic("sdui.a2ui.permission", "schema", "warn",
+            `${where}.permission.${action} requiere name/permission`));
+        return null;
+    }
+    let statusSignal: string | undefined;
+    const rawPath = typeof p.statusPath === "string" ? p.statusPath.trim() : "";
+    if (rawPath) {
+        const norm = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
+        statusSignal = a2uiSignalName(norm);
+        if (!(statusSignal in ctx.locals)) ctx.locals[statusSignal] = "prompt";
+        ctx.boundPaths.set(statusSignal, norm);
+    }
+    const spec: PermissionIntentSpec = {
+        action,
+        ...(name ? { name } : {}),
+        ...(statusSignal ? { statusSignal } : {}),
+        ...(p.abortIfDenied === true ? { abortIfDenied: true } : {}),
+    };
+    return { permission: spec };
+}
+
 function actionToDo(
     action: unknown, surfaceId: string, ctx: TranslateCtx, where = "Button",
 ): Intent[] | undefined {
     if (action === undefined || action === null) return undefined;
     if (typeof action !== "object" || Array.isArray(action)) {
         ctx.diags.push(diagnostic("sdui.a2ui.action", "schema",
-            "warn", `${where}.action inválida — use {event:{name,context?}} o {functionCall:{call,args?}}`));
+            "warn", `${where}.action inválida — use {event:{name,context?}}, {functionCall:{call,args?}} o {permission:{action,name?}}`));
         return undefined;
     }
     const a = action as Record<string, unknown>;
+    const prefixIntents: Intent[] = [];
+    const reqPerm: PermissionRequirement | null = normalizePermissionRequirement(a.requiresPermission);
+    if (reqPerm) {
+        let statusSignal: string | undefined;
+        if (reqPerm.statusPath) {
+            statusSignal = a2uiSignalName(reqPerm.statusPath);
+            if (!(statusSignal in ctx.locals)) ctx.locals[statusSignal] = "prompt";
+            ctx.boundPaths.set(statusSignal, reqPerm.statusPath);
+        }
+        prefixIntents.push({
+            permission: {
+                action: reqPerm.mode === "check" ? "check" : "request",
+                name: reqPerm.permission,
+                ...(statusSignal ? { statusSignal } : {}),
+                abortIfDenied: true,
+            },
+        });
+    }
+    if (a.permission !== undefined && a.permission !== null) {
+        const pi = a2uiPermissionToIntent(a.permission, ctx, where);
+        if (pi) return [...prefixIntents, pi];
+        return undefined;
+    }
     if (a.event !== undefined && a.event !== null && typeof a.event === "object") {
         const ev = a.event as {
             name?: unknown; context?: unknown; userMessage?: unknown;
@@ -862,7 +949,7 @@ function actionToDo(
             if (!(pendingSig in ctx.locals)) ctx.locals[pendingSig] = false;
             if (!(errorSig in ctx.locals)) ctx.locals[errorSig] = null;
         }
-        return [{ emit: "a2ui.action", args }];
+        return [...prefixIntents, { emit: "a2ui.action", args }];
     }
     if (a.functionCall !== undefined && a.functionCall !== null && typeof a.functionCall === "object") {
         // `call`/`args`/`catalogId` de FunctionCall son campos de
@@ -874,7 +961,7 @@ function actionToDo(
                 "warn", "action.functionCall sin call — ignorado"));
             return undefined;
         }
-        return [{
+        return [...prefixIntents, {
             emit: "a2ui.function",
             args: {
                 call: { lit: fc.call },
@@ -884,7 +971,7 @@ function actionToDo(
     }
     ctx.diags.push(diagnostic("sdui.a2ui.action", "schema",
         "warn",
-        `${where}.action sin "event" ni "functionCall" (${Object.keys(a).join(",") || "vacío"}) — use {event:{name,context?}} o {functionCall:{call,args?}}`));
+        `${where}.action sin "event", "functionCall" ni "permission" (${Object.keys(a).join(",") || "vacío"})`));
     return undefined;
 }
 
@@ -2097,6 +2184,8 @@ export function createA2uiRenderer(opts?: A2uiRendererOpts): A2uiRenderer {
                 model: {},
                 pendingDelta: null,
                 boundPaths: {},
+                ...(Array.isArray(cs.onMount) ? { onMount: cs.onMount } : {}),
+                ...(Array.isArray(cs.onFocus) ? { onFocus: cs.onFocus } : {}),
                 diags: [],
             };
             // v1.0 — el create puede traer la superficie completa.
@@ -2211,6 +2300,11 @@ export function createA2uiRenderer(opts?: A2uiRendererOpts): A2uiRenderer {
                 delete s.pendingDelta.changed[removed[i]];
                 s.pendingDelta.removed.add(removed[i]);
             }
+            return diags;
+        }
+        if (m.requestPermission) {
+            // Mensaje push del agente manejado en vivo por `mountA2uiSurface` (ADR-0242);
+            // no modifica estructura ni genera diagnóstico de mensaje desconocido.
             return diags;
         }
         if (m.deleteSurface) {
@@ -2383,11 +2477,28 @@ export function createA2uiRenderer(opts?: A2uiRendererOpts): A2uiRenderer {
             for (const c of Object.values(n.cases ?? {})) scan(c);
         };
         scan(root);
+        const onMountIntents: Intent[] = [];
+        for (const a of s.onMount ?? []) {
+            const list = actionToDo(a, s.surfaceId, ctx, "createSurface.onMount");
+            if (list) onMountIntents.push(...list);
+        }
+        const onFocusIntents: Intent[] = [];
+        for (const a of s.onFocus ?? []) {
+            const list = actionToDo(a, s.surfaceId, ctx, "createSurface.onFocus");
+            if (list) onFocusIntents.push(...list);
+        }
+        for (const [k, v] of Object.entries(ctx.locals)) {
+            if (!(k in signals)) signals[k] = v;
+        }
         s.boundPaths = Object.fromEntries(boundPaths);
         return {
             sdui: 1,
             signals,
-            doc: { root },
+            doc: {
+                root,
+                ...(onMountIntents.length > 0 ? { onMount: onMountIntents } : {}),
+                ...(onFocusIntents.length > 0 ? { onFocus: onFocusIntents } : {}),
+            },
             profile: "a2ui",
         };
     };

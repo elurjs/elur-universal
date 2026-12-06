@@ -1,17 +1,19 @@
-// src/native/files.ts — selector universal de archivos e imágenes (ADR-0242).
-// Contrato DOM-free compatible con Web (`<input type="file">`), Android
-// (`ACTION_OPEN_DOCUMENT` / `ACTION_PICK` en `ElurFilesModule.kt`), Linux
-// (`zenity` / XDG Desktop Portal) y Windows (`FileOpenPicker`).
+// @elurjs/files — selector universal opcional de archivos e imágenes (ADR-0242).
+// Contrato DOM-free compatible con Android (`ACTION_OPEN_DOCUMENT` sobre
+// `ElurActivityResultGate`), Web (`<input type="file">`), Linux (`zenity`) y
+// Windows (`GetOpenFileNameW`), listo para integrarse con `ElurFormData`.
 
+import { ElurFile } from "@elurjs/universal";
+import type {
+    ModuleEntry,
+    ModuleHandle,
+    NativeModuleDef,
+} from "@elurjs/universal/native";
 import {
     declareModule,
     NATIVE_ABI_VERSION,
     resolveModule,
-    type ModuleEntry,
-    type ModuleHandle,
-    type NativeModuleDef,
-} from "./module";
-import { ElurFile } from "./http";
+} from "@elurjs/universal/native";
 
 export const FILES_MODULE = "files";
 
@@ -20,7 +22,8 @@ export const filesModuleDef: NativeModuleDef = {
     abiVersion: NATIVE_ABI_VERSION,
     version: "1.0.0",
     capabilities: ["file-picker", "image-picker"],
-    platforms: ["android", "linux", "windows", "web"],
+    platforms: ["android", "web", "linux", "windows"],
+    fallback: { web: "./src/web.ts" },
     commands: {
         pick: {
             input: {
@@ -69,7 +72,7 @@ export type PickFilesResult = {
     files: PickedFile[];
 };
 
-function base64ToBytes(b64: string): Uint8Array {
+export function base64ToBytes(b64: string): Uint8Array {
     const clean = b64.replace(/[^A-Za-z0-9+/=]/g, "");
     const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     const lookup = new Int16Array(128).fill(-1);
@@ -119,55 +122,64 @@ export async function pickFiles(opts?: PickFilesOptions): Promise<PickFilesResul
     // Fallback Web DOM (`<input type="file">`) cuando existe `document`.
     const doc = (globalThis as { document?: Document }).document;
     if (doc && typeof doc.createElement === "function") {
-        return new Promise<PickFilesResult>((resolve) => {
-            const input = doc.createElement("input");
-            input.type = "file";
-            if (opts?.accept?.length) input.accept = opts.accept.join(",");
-            if (opts?.multiple) input.multiple = true;
-            if (opts?.source === "camera") input.setAttribute("capture", "environment");
-            input.style.display = "none";
-            let settled = false;
-            const finish = (res: PickFilesResult) => {
-                if (settled) return;
-                settled = true;
-                input.remove();
-                resolve(res);
-            };
-            input.addEventListener("change", async () => {
-                const list = input.files;
-                if (!list || list.length === 0) {
-                    finish({ canceled: true, files: [] });
-                    return;
-                }
-                const out: PickedFile[] = [];
-                const wantB64 = opts?.includeBase64 !== false;
-                for (let i = 0; i < list.length; i++) {
-                    const f = list.item(i);
-                    if (!f) continue;
-                    let base64: string | undefined;
-                    if (wantB64 && typeof f.arrayBuffer === "function") {
-                        const ab = await f.arrayBuffer();
-                        const bytes = new Uint8Array(ab);
-                        let bin = "";
-                        for (let k = 0; k < bytes.length; k++) bin += String.fromCharCode(bytes[k]);
-                        base64 = typeof btoa === "function" ? btoa(bin) : undefined;
-                    }
-                    out.push({
-                        name: f.name,
-                        mimeType: f.type || "application/octet-stream",
-                        size: f.size,
-                        ...(base64 !== undefined ? { base64 } : {}),
-                    });
-                }
-                finish({ canceled: out.length === 0, files: out });
-            });
-            input.addEventListener("cancel", () => finish({ canceled: true, files: [] }));
-            doc.body?.appendChild(input);
-            input.click();
-        });
+        return pickFilesViaDom(doc, opts);
     }
 
     return { canceled: true, files: [] };
+}
+
+/** Helper DOM reutilizado tanto en fallback directo como en `@elurjs/files/web`. */
+export function pickFilesViaDom(
+    doc: Document,
+    opts?: PickFilesOptions,
+): Promise<PickFilesResult> {
+    return new Promise<PickFilesResult>((resolve) => {
+        const input = doc.createElement("input");
+        input.type = "file";
+        if (opts?.accept?.length) input.accept = opts.accept.join(",");
+        if (opts?.multiple) input.multiple = true;
+        if (opts?.source === "camera") input.setAttribute("capture", "environment");
+        input.style.display = "none";
+        let settled = false;
+        const finish = (res: PickFilesResult) => {
+            if (settled) return;
+            settled = true;
+            input.remove();
+            resolve(res);
+        };
+        input.addEventListener("change", async () => {
+            const list = input.files;
+            if (!list || list.length === 0) {
+                finish({ canceled: true, files: [] });
+                return;
+            }
+            const out: PickedFile[] = [];
+            const wantB64 = opts?.includeBase64 !== false;
+            const maxBytes = opts?.maxBytes ?? 10 * 1024 * 1024;
+            for (let i = 0; i < list.length; i++) {
+                const f = list.item(i);
+                if (!f) continue;
+                let base64: string | undefined;
+                if (wantB64 && f.size <= maxBytes && typeof f.arrayBuffer === "function") {
+                    const ab = await f.arrayBuffer();
+                    const bytes = new Uint8Array(ab);
+                    let bin = "";
+                    for (let k = 0; k < bytes.length; k++) bin += String.fromCharCode(bytes[k]);
+                    base64 = typeof btoa === "function" ? btoa(bin) : undefined;
+                }
+                out.push({
+                    name: f.name,
+                    mimeType: f.type || "application/octet-stream",
+                    size: f.size,
+                    ...(base64 !== undefined ? { base64 } : {}),
+                });
+            }
+            finish({ canceled: out.length === 0, files: out });
+        });
+        input.addEventListener("cancel", () => finish({ canceled: true, files: [] }));
+        doc.body?.appendChild(input);
+        input.click();
+    });
 }
 
 /** Conveniencia para seleccionar una o varias imágenes de galería o cámara. */

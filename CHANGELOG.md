@@ -11,6 +11,22 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.5.1] — 2026-12-06
+
+### Added
+
+- **Motor declarativo interno de permisos y ciclo de vida en SDUI v2 y A2UI v1.0** (`src/sdui/permissions.ts`, `src/sdui/intents.ts`, `src/sdui/envelope.ts`, `src/sdui/a2ui.ts`, `src/sdui/a2uiSurface.ts`):
+  - Catálogo estándar de 10 permisos (`location`, `location_precise`, `location_background`, `camera`, `microphone`, `notifications`, `photos`, `contacts`, `calendar`, `bluetooth`), puente `PermissionEvaluator` (`registerPermissionEvaluator` / `getPermissionEvaluator`, fail-closed `unavailable` sin proveedor instalado) e intent `{ permission: { action: "check" | "request" | "openSettings", name?, statusSignal?, abortIfDenied? } }`.
+  - Hooks declarativos de ciclo de vida en SDUI (`doc.onMount`, `doc.onFocus`, omitidos en `mode: "static"`) y A2UI (`createSurface.onMount`, `createSurface.onFocus` disparado vía `surface.notifyFocus()` tras volver de Ajustes del SO).
+  - Precondición `action.requiresPermission` (bloquea eventos/mutaciones optimistas si el permiso no es `"granted"`), acción `action.permission` (`check` / `request` / `openSettings`), y mensaje push en vivo `requestPermission` (con `statusPath`, `deniedMessage` y `onResultEvent` hacia el agente en cualquier momento de la conversación).
+  - Validación fail-closed `grants.permissions` (`sdui.grant.permission`) en `validateEnvelope`.
+- **Nuevo paquete opcional `@elurjs/permissions`** (`packages/permissions/`): API programática unificada (`checkPermission`, `requestPermission`, `checkPermissions`, `requestPermissions`, `openAppSettings`, `createPermissionEvaluator`, `createMemoryPermissionEvaluator`), auto-registro automático en el motor SDUI/A2UI del core, y bindings nativos en las 4 plataformas (Android `ElurPermissionsModule.kt` sobre `ElurPermissionGate`, Web Permissions/Media/Geolocation/Notification API, Linux y Windows ConsentStore + `ms-settings:privacy`).
+- **Nuevo paquete opcional `@elurjs/files` + `ElurActivityResultGate` en Android** (`packages/files/`, `targets/android/.../ElurActivityResultGate.kt`): el selector nativo de archivos e imágenes (`pickFiles`, `pickImage`, `pickedFileToElurFile`) se extrae fuera de `@elurjs/universal` core hacia `@elurjs/files` (Android SAF sobre `ElurActivityResultGate`, Web `<input type="file">`, Linux `zenity`, Windows `GetOpenFileNameW`), desacoplando `MainActivity.kt` y manteniendo en el core únicamente `ElurFormData` / `ElurFile` / `ElurBlob`.
+
+### Changed
+
+- **Core `@elurjs/universal` más ligero**: `pickFiles`, `pickImage` y `pickedFileToElurFile` pasan a importarse desde `@elurjs/files` (paquete opcional); el core conserva `ElurFormData` / `ElurFile` / `ElurBlob` en HTTP.
+
 ## [0.5.0] — 2026-12-06
 
 ### Added

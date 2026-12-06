@@ -8,6 +8,12 @@ import type { Signal } from "@elurjs/core/signals";
 import type { TransitionSpec } from "../transport/format";
 import { evalExpr, type Expr, type ExprFormatters } from "./expr";
 import type { MachineInstance } from "./machines";
+import {
+    getPermissionEvaluator,
+    type PermissionEvaluator,
+    type PermissionIntentSpec,
+    type PermissionStatus,
+} from "./permissions";
 
 export type Intent =
     | { module: string; args?: Record<string, Expr> }       // "mod.cmd"
@@ -26,7 +32,10 @@ export type Intent =
     /** Statechart (ADR-0182 §P3b+): dispara `event` sobre la máquina
      *  `machine` — la signal homónima toma el estado destino si la
      *  transición existe y su `cond` pasa; `do` encadena intents. */
-    | { send: { machine: string; event: string } };
+    | { send: { machine: string; event: string } }
+    /** ADR-0242 — permiso declarativo del SO (`check` | `request` | `openSettings`),
+     *  usable en `onMount`, `onFocus` o en cualquier `do`-block. */
+    | { permission: PermissionIntentSpec };
 
 export type IntentContext = {
     /** Signals materializadas del documento — `set` escribe por nombre. */
@@ -53,6 +62,8 @@ export type IntentContext = {
     /** Formatters inyectados por el consumidor (ADR-0211); sin ellos,
      *  `evalExpr` usa el fallback determinista. */
     format?: ExprFormatters;
+    /** ADR-0242 — evaluador de permisos inyectable (default: evaluador ambient de `@elurjs/permissions`). */
+    permissions?: PermissionEvaluator | null;
 };
 
 const warned = new Set<string>();
@@ -128,6 +139,36 @@ export async function runIntents(
                 warnOnce(ctx, "intent.module.fail." + it.module,
                     `[elur/sdui] module ${it.module} falló: ${String(e)} — ` +
                     "se aborta el resto del do-block");
+                return;
+            }
+            continue;
+        }
+        if ("permission" in it && it.permission !== null && typeof it.permission === "object") {
+            const p = it.permission;
+            const ev = ctx.permissions !== undefined ? ctx.permissions : getPermissionEvaluator();
+            let status: PermissionStatus = "unavailable";
+            try {
+                if (p.action === "openSettings") {
+                    const opened = ev?.openSettings ? await ev.openSettings() : false;
+                    result = opened;
+                    continue;
+                }
+                if (ev && typeof p.name === "string" && p.name.length > 0) {
+                    status = p.action === "request"
+                        ? await ev.request(p.name)
+                        : await ev.check(p.name);
+                }
+            } catch (e) {
+                warnOnce(ctx, `intent.permission.${p.action}.${p.name ?? ""}`,
+                    `[elur/sdui] permission ${p.action} falló: ${String(e)}`);
+                status = "unavailable";
+            }
+            result = status;
+            if (typeof p.statusSignal === "string") {
+                const sig = ctx.signals[p.statusSignal];
+                if (sig) sig.value = status;
+            }
+            if (p.abortIfDenied && status !== "granted") {
                 return;
             }
             continue;
