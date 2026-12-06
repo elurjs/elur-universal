@@ -11,6 +11,13 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.4.5] — 2026-12-05
+
+### Fixed
+
+- **Instalación de dependencias en workspaces `--mode universal-ai` / `--mode hybrid`** (`cli/create-server-templates.mjs`, `cli/create-app.mjs`, `tests/unit/test-sdui-fase2-server-tck.test.ts`): el `package.json` raíz ahora declara `"workspaces": ["app", "server"]` (en `--server ts|js`) o `["app"]` (en `--server go|py`), permitiendo que `npm install` / `bun install` desde la raíz instale todas las dependencias del workspace en un solo paso, actualiza `tck:server` a `--tier GW-T3` y corrige el comando `siguiente:` impreso por `elur create`.
+- **Documentación de instalación y desarrollo** (`docs/INSTALACION-Y-DEV.md`): actualizada a `0.4.x`, añadiendo el SDK de servidor en Python (`--server py` / `server-sdks/python`), retirando referencias obsoletas a `native/yoga/` y documentando el flujo de workspaces (`ts`, `js`, `go`, `py`).
+
 ## [0.4.4] — 2026-12-05
 
 ### Added
