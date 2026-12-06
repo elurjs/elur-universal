@@ -20,6 +20,10 @@ import {
     type MountedSdui,
     type SduiEnvelope,
 } from "../../src/sdui/index";
+import {
+    appPermissionsToAndroidRefs,
+    mergeAndroidManifestPermissions,
+} from "../../src/native/hostArtifacts";
 import { createWebModuleRuntime } from "../../src/native/webModule";
 import {
     checkPermission,
@@ -867,6 +871,16 @@ describe("@elurjs/files (paquete extraído del core) + flujos end-to-end", () =>
         expect(registrar).toContain("com.elurjs.permissions.ElurPermissionsModule(activity)");
         expect(registrar).toContain("com.elurjs.files.ElurFilesModule(activity)");
         expect(FILES_MODULE).toBe("files");
+
+        // elur.app.json permissions → AndroidManifest.xml auto-inyectado
+        const refs = appPermissionsToAndroidRefs(["location", "camera", "microphone", "android.permission.VIBRATE"]);
+        const baseXml = `<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n    <application />\n</manifest>\n`;
+        const merged = mergeAndroidManifestPermissions(baseXml, refs);
+        expect(merged).toContain('android:name="android.permission.ACCESS_COARSE_LOCATION"');
+        expect(merged).toContain('android:name="android.permission.CAMERA"');
+        expect(merged).toContain('android:name="android.permission.RECORD_AUDIO"');
+        expect(merged).toContain('android:name="android.permission.VIBRATE"');
+        expect(merged).toContain("<!-- elur.app.json -->");
     });
 
     it("12. Combinación real: botón A2UI con requiresPermission + mutation optimista (denegado NO aplica optimismo ni pending; concedido SÍ)", async () => {

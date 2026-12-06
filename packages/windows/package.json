@@ -1,6 +1,6 @@
 {
   "name": "@elurjs/windows",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -28,9 +28,9 @@
     "@babel/preset-env": "^8.0.5"
   },
   "optionalDependencies": {
-    "@elurjs/windows-x64": "0.5.3"
+    "@elurjs/windows-x64": "0.5.4"
   },
   "peerDependencies": {
-    "@elurjs/universal": "0.5.3"
+    "@elurjs/universal": "0.5.4"
   }
 }

@@ -25,6 +25,7 @@ import {
     applyAppConfigGradle,
     applyAppConfigManifestScheme,
     applyAppConfigStrings,
+    appPermissionsToAndroidRefs,
     generateAndroidModuleRegistrar,
     generateFontsManifest,
     generateLinuxModuleArtifacts,
@@ -235,7 +236,7 @@ if (target === "linux") {
     process.exit(0);
 }
 
-// 1. Permisos → AndroidManifest (ADR-0102)
+// 1. Permisos → AndroidManifest (ADR-0102 + permisos declarativos de elur.app.json)
 const perms = [];
 for (const m of manifests) {
     for (const p of m.permissions ?? []) {
@@ -243,6 +244,15 @@ for (const m of manifests) {
             perms.push({ perm: p.android, pkg: m.name });
         }
     }
+}
+const earlyCfgPath = args.includes("--app-config")
+    ? resolve(args[args.indexOf("--app-config") + 1])
+    : join(process.cwd(), "elur.app.json");
+if (existsSync(earlyCfgPath)) {
+    try {
+        const earlyCfg = JSON.parse(readFileSync(earlyCfgPath, "utf8"));
+        perms.push(...appPermissionsToAndroidRefs(earlyCfg?.permissions));
+    } catch { /* el bloque 5 reporta JSON inválido */ }
 }
 const manifestPath = join(root, MANIFEST_XML);
 const before = readFileSync(manifestPath, "utf8");

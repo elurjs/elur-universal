@@ -107,6 +107,60 @@ export type AndroidBindingRef = {
  * defaultConfig, name → strings.xml, scheme → deep-link del manifest,
  * engine → --engine por defecto en elur.mjs).
  */
+export const ANDROID_LOGICAL_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
+    location: ["android.permission.ACCESS_COARSE_LOCATION"],
+    location_precise: [
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+    ],
+    location_background: [
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+    ],
+    camera: ["android.permission.CAMERA"],
+    microphone: ["android.permission.RECORD_AUDIO"],
+    notifications: ["android.permission.POST_NOTIFICATIONS"],
+    photos: [
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_EXTERNAL_STORAGE",
+    ],
+    contacts: ["android.permission.READ_CONTACTS"],
+    calendar: ["android.permission.READ_CALENDAR"],
+    bluetooth: [
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.BLUETOOTH_SCAN",
+    ],
+};
+
+/**
+ * Traduce los permisos declarativos de `elur.app.json` (nombres lógicos estándar
+ * como `"location"`, `"camera"`, `"microphone"`, o constantes completas
+ * `"android.permission.*"`) a referencias `AndroidPermissionRef` para
+ * `mergeAndroidManifestPermissions`.
+ */
+export function appPermissionsToAndroidRefs(
+    perms?: readonly string[],
+): AndroidPermissionRef[] {
+    if (!Array.isArray(perms) || perms.length === 0) return [];
+    const out: AndroidPermissionRef[] = [];
+    const seen = new Set<string>();
+    for (const raw of perms) {
+        if (typeof raw !== "string") continue;
+        const key = raw.trim();
+        if (!key) continue;
+        const mapped = ANDROID_LOGICAL_PERMISSIONS[key] ??
+            (key.startsWith("android.permission.") ? [key] : []);
+        for (const p of mapped) {
+            if (!seen.has(p)) {
+                seen.add(p);
+                out.push({ perm: p, pkg: "elur.app.json" });
+            }
+        }
+    }
+    return out;
+}
+
 export type ElurAppConfig = {
     name?: string;
     applicationId?: string;
@@ -117,6 +171,10 @@ export type ElurAppConfig = {
     versionCode?: number;
     icon?: string;
     signing?: unknown;
+    /** Permisos declarativos del SO que requiere la app (nombres estándar como
+     *  `"location"`, `"camera"`, `"microphone"` o `"android.permission.*"`).
+     *  `gen-host-integration` los materializa en `AndroidManifest.xml`. */
+    permissions?: string[];
     /** ADR-0135 — registro de fuentes: `src` es relativa al cwd de la
      *  app (donde vive elur.app.json). El build las copia a assets
      *  Android (`fonts/`) y las sirve bajo `/_elur/fonts/` en web. */

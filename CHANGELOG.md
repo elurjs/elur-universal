@@ -11,6 +11,12 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.5.4] — 2026-12-06
+
+### Added
+
+- **Permisos declarativos en `elur.app.json` (`permissions: [...]`) auto-inyectados en `AndroidManifest.xml`** (`src/native/hostArtifacts.ts`, `cli/gen-host-integration.mjs`): declarar `"permissions": ["location", "camera", "microphone"]` (o cualquier nombre del catálogo estándar / `"android.permission.*"`) en `elur.app.json` ahora materializa automáticamente los `<uses-permission>` exactos dentro del bloque gestionado `<!-- BEGIN ELUR MODULE PERMISSIONS -->` de `AndroidManifest.xml` sin editar XML manualmente ni inyectar permisos innecesarios que rechace Google Play.
+
 ## [0.5.3] — 2026-12-06
 
 ### Fixed
