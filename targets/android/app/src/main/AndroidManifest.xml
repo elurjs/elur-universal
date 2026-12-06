@@ -16,6 +16,8 @@
 
     <!-- BEGIN ELUR MODULE PERMISSIONS (generated — do not edit) -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" /> <!-- @elurjs/location -->
+    <uses-permission android:name="android.permission.CAMERA" /> <!-- @elurjs/camera -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" /> <!-- @elurjs/microphone -->
     <!-- END ELUR MODULE PERMISSIONS -->
 
     <application

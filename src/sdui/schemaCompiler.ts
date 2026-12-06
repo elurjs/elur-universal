@@ -140,6 +140,18 @@ function buildA2uiFlatJsonSchema(opts: SchemaCompileOpts): Record<string, unknow
                             args: { type: "object" },
                         },
                     },
+                    module: {
+                        type: "object",
+                        required: ["call"],
+                        additionalProperties: false,
+                        properties: {
+                            call: { type: "string" },
+                            args: { type: "object" },
+                            resultPath: { type: "string" },
+                            statusPath: { type: "string" },
+                            onResultEvent: { type: "string" },
+                        },
+                    },
                     mutation: {
                         type: "object",
                         additionalProperties: false,

@@ -1,13 +1,29 @@
 {
   "name": "@elurjs/location",
-  "version": "0.1.0",
+  "version": "0.5.5",
+  "description": "Universal geolocation plugin for Elur Universal (Android, Web, Linux).",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/elurjs/elur-universal-framework.git",
+    "directory": "packages/location"
+  },
   "license": "Apache-2.0",
   "type": "module",
   "main": "./src/index.ts",
+  "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
     "./web": "./src/web.ts",
     "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "android",
+    "linux",
+    "elur.plugin.json"
+  ],
+  "peerDependencies": {
+    "@elurjs/universal": "^0.5.5"
   },
   "sideEffects": true
 }

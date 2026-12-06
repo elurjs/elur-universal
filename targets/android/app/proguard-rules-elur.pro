@@ -9,9 +9,11 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 # Bindings de paquetes (bindings.android.class de los plugin.json):
+-keep class com.elurjs.camera.ElurCameraModule { *; }
 -keep class com.elurjs.files.ElurFilesModule { *; }
 -keep class com.elurjs.i18n.ElurI18nModule { *; }
 -keep class com.elurjs.kv.ElurKvModule { *; }
 -keep class com.elurjs.location.ElurLocationModule { *; }
+-keep class com.elurjs.microphone.ElurMicrophoneModule { *; }
 -keep class com.elurjs.permissions.ElurPermissionsModule { *; }
 -keep class com.elurjs.securestorage.ElurSecureStorageModule { *; }

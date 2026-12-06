@@ -28,6 +28,7 @@ import {
     type PermissionEvaluator,
     type PermissionStatus,
 } from "./permissions";
+import { resolveModule } from "../native/module";
 
 export interface A2uiEphemeralState {
     focusedNodeId?: string | null;
@@ -256,16 +257,33 @@ export function mountA2uiSurface(
         )
         : renderer.model(surfaceId);
 
+    const invokeNativeModule = async (
+        modName: string,
+        cmdName: string,
+        cmdArgs: Record<string, unknown>,
+    ): Promise<unknown> => {
+        if (opts.invoke) {
+            return opts.invoke(modName, cmdName, cmdArgs);
+        }
+        const resolved = resolveModule(modName) as {
+            invoke?: (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+        } | null;
+        if (!resolved || typeof resolved.invoke !== "function") {
+            throw new Error(`[elur/sdui] módulo nativo "${modName}" no instalado o no disponible en este host`);
+        }
+        return resolved.invoke(cmdName, cmdArgs);
+    };
+
     /** Envuelve las acciones del agente para:
      *  1) gestionar el ciclo declarativo de mutaciones (`idle → pending → success | error` + rollback)
-     *  2) adjuntar `dataModel` cuando la superficie lo pidió (`sendDataModel: true`). */
+     *  2) adjuntar `dataModel` cuando la superficie lo pidió (`sendDataModel: true`)
+     *  3) ejecutar invocaciones declarativas `action.module` sobre módulos nativos instalados. */
     const actionsForMount = ():
         Record<string, (args: Record<string, unknown>) => void> | undefined => {
         const actions = opts.actions;
-        if (!actions) return undefined;
         const wantModel = renderer.sendDataModel(surfaceId);
         const out: Record<string, (args: Record<string, unknown>) => void> =
-            { ...actions };
+            actions ? { ...actions } : {};
         for (const name of ["a2ui.action", "a2ui.function"]) {
             const fn = out[name];
             if (typeof fn !== "function") continue;
@@ -309,6 +327,59 @@ export function mountA2uiSurface(
                 }
             };
         }
+        out["a2ui.module"] = (rawArgs: Record<string, unknown>) => {
+            const call = typeof rawArgs.call === "string" ? rawArgs.call : "";
+            const dot = call.lastIndexOf(".");
+            if (dot < 1 || dot === call.length - 1) return;
+            const modName = call.slice(0, dot);
+            const cmdName = call.slice(dot + 1);
+            const cmdArgs = rawArgs.args && typeof rawArgs.args === "object" && !Array.isArray(rawArgs.args)
+                ? (rawArgs.args as Record<string, unknown>)
+                : {};
+            const resultPath = typeof rawArgs.resultPath === "string" ? rawArgs.resultPath : "";
+            const statusPath = typeof rawArgs.statusPath === "string" ? rawArgs.statusPath : "";
+            const onResultEvent = typeof rawArgs.onResultEvent === "string" ? rawArgs.onResultEvent : "";
+            if (statusPath) {
+                batch(() => {
+                    writeDataPatch(statusPath, "running");
+                    writeDataPatch(`${statusPath}Error`, null);
+                });
+            }
+            void invokeNativeModule(modName, cmdName, cmdArgs).then(
+                (res) => {
+                    if (destroyed) return;
+                    const canceled = Boolean(res && typeof res === "object" && (res as { canceled?: unknown }).canceled === true);
+                    batch(() => {
+                        if (resultPath && !canceled) {
+                            writeDataPatch(resultPath, res);
+                        }
+                        if (statusPath) {
+                            writeDataPatch(statusPath, canceled ? "canceled" : "success");
+                            writeDataPatch(`${statusPath}Error`, null);
+                        }
+                    });
+                    if (onResultEvent && typeof out["a2ui.action"] === "function") {
+                        out["a2ui.action"]({
+                            name: onResultEvent,
+                            surface: surfaceId,
+                            call,
+                            canceled,
+                            result: res,
+                        });
+                    }
+                },
+                (err: unknown) => {
+                    if (destroyed) return;
+                    const msg = err instanceof Error ? err.message : String(err);
+                    if (statusPath) {
+                        batch(() => {
+                            writeDataPatch(statusPath, "error");
+                            writeDataPatch(`${statusPath}Error`, msg);
+                        });
+                    }
+                },
+            );
+        };
         return out;
     };
 
@@ -352,7 +423,7 @@ export function mountA2uiSurface(
         const translated = renderer.envelopeDiagnostics(surfaceId);
         try {
             const m = mountEnvelope(env, {
-                invoke: opts.invoke,
+                invoke: invokeNativeModule,
                 nav: opts.nav,
                 warn: opts.warn,
                 actions: actionsForMount(),

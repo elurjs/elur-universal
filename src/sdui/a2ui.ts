@@ -921,6 +921,49 @@ function actionToDo(
         if (pi) return [...prefixIntents, pi];
         return undefined;
     }
+    if (a.module !== undefined && a.module !== null && typeof a.module === "object") {
+        const modObj = a.module as {
+            call?: unknown;
+            args?: unknown;
+            resultPath?: unknown;
+            statusPath?: unknown;
+            onResultEvent?: unknown;
+        };
+        const call = typeof modObj.call === "string" ? modObj.call.trim() : "";
+        const dot = call.lastIndexOf(".");
+        if (dot < 1 || dot === call.length - 1) {
+            ctx.diags.push(diagnostic("sdui.a2ui.action", "schema",
+                "warn", `${where}.action.module.call debe tener forma "modulo.comando" (recibido: "${call}")`));
+            return undefined;
+        }
+        const emitArgs: Record<string, Expr> = {
+            call: { lit: call },
+            args: { lit: unescapeAt(modObj.args ?? {}) },
+            surface: { lit: surfaceId },
+        };
+        if (typeof modObj.resultPath === "string" && modObj.resultPath.trim().length > 0) {
+            const rp = modObj.resultPath.trim();
+            const norm = rp.startsWith("/") ? rp : `/${rp}`;
+            const sig = a2uiSignalName(norm);
+            if (!(sig in ctx.locals)) ctx.locals[sig] = null;
+            ctx.boundPaths.set(sig, norm);
+            emitArgs.resultPath = { lit: norm };
+        }
+        if (typeof modObj.statusPath === "string" && modObj.statusPath.trim().length > 0) {
+            const sp = modObj.statusPath.trim();
+            const norm = sp.startsWith("/") ? sp : `/${sp}`;
+            const sig = a2uiSignalName(norm);
+            const errSig = a2uiSignalName(`${norm}Error`);
+            if (!(sig in ctx.locals)) ctx.locals[sig] = "idle";
+            if (!(errSig in ctx.locals)) ctx.locals[errSig] = null;
+            ctx.boundPaths.set(sig, norm);
+            emitArgs.statusPath = { lit: norm };
+        }
+        if (typeof modObj.onResultEvent === "string" && modObj.onResultEvent.trim().length > 0) {
+            emitArgs.onResultEvent = { lit: modObj.onResultEvent.trim() };
+        }
+        return [...prefixIntents, { emit: "a2ui.module", args: emitArgs }];
+    }
     if (a.event !== undefined && a.event !== null && typeof a.event === "object") {
         const ev = a.event as {
             name?: unknown; context?: unknown; userMessage?: unknown;
@@ -971,7 +1014,7 @@ function actionToDo(
     }
     ctx.diags.push(diagnostic("sdui.a2ui.action", "schema",
         "warn",
-        `${where}.action sin "event", "functionCall" ni "permission" (${Object.keys(a).join(",") || "vacío"})`));
+        `${where}.action sin "event", "functionCall", "permission" ni "module" (${Object.keys(a).join(",") || "vacío"})`));
     return undefined;
 }
 

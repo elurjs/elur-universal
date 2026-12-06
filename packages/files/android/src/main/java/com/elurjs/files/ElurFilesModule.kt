@@ -1,15 +1,20 @@
 package com.elurjs.files
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
 import com.elur.universal.ElurActivityResultGate
 import com.elur.universal.ElurModule
+import com.elur.universal.ElurPermissionGate
 import com.elur.universal.ModuleReply
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 
 /**
  * ADR-0242 — binding Android del módulo opcional `files` (`@elurjs/files`).
@@ -36,8 +41,47 @@ class ElurFilesModule(private val activity: Activity) : ElurModule {
                 }
             }
             val multiple = args.optBoolean("multiple", false)
+            val source = args.optString("source", "files").trim().lowercase()
             val includeBase64 = args.optBoolean("includeBase64", true)
             val maxBytes = args.optInt("maxBytes", 10 * 1024 * 1024).coerceIn(1024, 25 * 1024 * 1024)
+
+            if (source == "camera") {
+                activity.runOnUiThread {
+                    ElurPermissionGate.ensure(activity, Manifest.permission.CAMERA) { granted ->
+                        if (!granted) {
+                            reply.err("permission_denied", "CAMERA denegado por el usuario")
+                            return@ensure
+                        }
+                        val camIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+                        if (camIntent.resolveActivity(activity.packageManager) == null) {
+                            reply.ok("{\"canceled\":true,\"files\":[]}")
+                            return@ensure
+                        }
+                        ElurActivityResultGate.launch(activity, camIntent) { resultCode, data ->
+                            @Suppress("DEPRECATION")
+                            val bmp = if (resultCode == Activity.RESULT_OK) data?.extras?.get("data") as? Bitmap else null
+                            if (bmp == null) {
+                                reply.ok("{\"canceled\":true,\"files\":[]}")
+                                return@launch
+                            }
+                            val baos = ByteArrayOutputStream()
+                            bmp.compress(Bitmap.CompressFormat.JPEG, 85, baos)
+                            val bytes = baos.toByteArray()
+                            val obj = JSONObject()
+                                .put("name", "camera-${System.currentTimeMillis()}.jpg")
+                                .put("mimeType", "image/jpeg")
+                                .put("size", bytes.size)
+                                .put("uri", "camera://capture")
+                            if (includeBase64 && bytes.size <= maxBytes) {
+                                obj.put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                            }
+                            val filesJson = JSONArray().put(obj)
+                            reply.ok(JSONObject().put("canceled", false).put("files", filesJson).toString())
+                        }
+                    }
+                }
+                return
+            }
 
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)

@@ -1,0 +1,54 @@
+{
+    "name": "@elurjs/camera",
+    "moduleName": "camera",
+    "abiVersion": 7,
+    "version": "1.0.0",
+    "platforms": [
+        "android",
+        "web",
+        "linux",
+        "windows"
+    ],
+    "capabilities": [
+        "camera"
+    ],
+    "exports": {
+        "commands": [
+            "isAvailable",
+            "capturePhoto",
+            "captureVideo"
+        ],
+        "hostObjects": [],
+        "platformViews": [],
+        "sharedMemory": [],
+        "types": []
+    },
+    "permissions": [
+        {
+            "id": "camera",
+            "required": true,
+            "android": "android.permission.CAMERA",
+            "web": "camera"
+        }
+    ],
+    "fallback": {
+        "web": "./src/web.ts"
+    },
+    "bindings": {
+        "android": {
+            "class": "com.elurjs.camera.ElurCameraModule"
+        },
+        "linux": {
+            "register": "elurjs_camera_register",
+            "sources": [
+                "linux/elur_camera_module.cpp"
+            ]
+        },
+        "windows": {
+            "register": "elurjs_camera_register",
+            "sources": [
+                "windows/elur_camera_module_win.cpp"
+            ]
+        }
+    }
+}

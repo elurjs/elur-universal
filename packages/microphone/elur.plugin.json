@@ -1,0 +1,57 @@
+{
+    "name": "@elurjs/microphone",
+    "moduleName": "microphone",
+    "abiVersion": 7,
+    "version": "1.0.0",
+    "platforms": [
+        "android",
+        "web",
+        "linux",
+        "windows"
+    ],
+    "capabilities": [
+        "microphone",
+        "audio-record"
+    ],
+    "exports": {
+        "commands": [
+            "isAvailable",
+            "start",
+            "stop",
+            "record",
+            "status"
+        ],
+        "hostObjects": [],
+        "platformViews": [],
+        "sharedMemory": [],
+        "types": []
+    },
+    "permissions": [
+        {
+            "id": "microphone",
+            "required": true,
+            "android": "android.permission.RECORD_AUDIO",
+            "web": "microphone"
+        }
+    ],
+    "fallback": {
+        "web": "./src/web.ts"
+    },
+    "bindings": {
+        "android": {
+            "class": "com.elurjs.microphone.ElurMicrophoneModule"
+        },
+        "linux": {
+            "register": "elurjs_microphone_register",
+            "sources": [
+                "linux/elur_microphone_module.cpp"
+            ]
+        },
+        "windows": {
+            "register": "elurjs_microphone_register",
+            "sources": [
+                "windows/elur_microphone_module_win.cpp"
+            ]
+        }
+    }
+}
