@@ -18,7 +18,7 @@ import { transformSync } from "esbuild";
 import { signal } from "@elurjs/core/signals";
 import { ui } from "../src/ir/ui.ts";
 import { createReconciler } from "../src/reconciler/reconciler.ts";
-import { A2UI_BASIC_CATALOG_V1 } from "../src/sdui/a2ui.ts";
+import { A2UI_BASIC_CATALOG_V1, a2uiSignalName } from "../src/sdui/a2ui.ts";
 import { createA2uiSurface } from "../src/sdui/a2uiSurface.ts";
 import { fetchServed } from "../src/sdui/client.ts";
 import { checkEjectPromoteEquivalence } from "../src/sdui/codegen.ts";
@@ -507,12 +507,69 @@ record(12, "Formulario con guarda `cond` + `do` verificado en 3 carriles (2 rama
     ejectedRuntimeEquivalent: eqGuard.ejectedRuntimeEquivalent,
 });
 
+// ─── 13. Actualización estructural `updateComponents` preserva borrador, foco y selección ───
+const t13 = performance.now();
+let focusState = { focusedNodeId: "nota-input", selectionStart: 12, selectionEnd: 18, scrollOffsets: { main: 140 } };
+let restoredState = null;
+const structSurface = createA2uiSurface("struct-form", {
+    mount: () => ({
+        captureState: () => ({ ...focusState }),
+        restoreState: (st) => { restoredState = st; },
+    }),
+});
+structSurface.apply({
+    version: "v0.9",
+    createSurface: { surfaceId: "struct-form", catalogId: "basic" },
+});
+structSurface.apply({
+    version: "v0.9",
+    updateDataModel: { surfaceId: "struct-form", path: "/", value: { nota: "inicial", alerta: "OK" } },
+});
+structSurface.apply({
+    version: "v0.9",
+    updateComponents: {
+        surfaceId: "struct-form",
+        components: [
+            { id: "root", component: "Column", children: ["alerta-txt", "nota-input"] },
+            { id: "alerta-txt", component: "Text", text: { path: "/alerta" } },
+            { id: "nota-input", component: "TextField", value: { path: "/nota" } },
+        ],
+    },
+});
+// El operador escribe un borrador local en la signal viva sin pulsar enviar todavía.
+const notaSigName = a2uiSignalName("/nota");
+structSurface.mounted().signals[notaSigName].value = "Borrador en curso — turno noche";
+// El agente reorganiza estructuralmente la pantalla (añade un banner y reordena).
+structSurface.apply({
+    version: "v0.9",
+    updateComponents: {
+        surfaceId: "struct-form",
+        components: [
+            { id: "root", component: "Column", children: ["banner-nuevo", "nota-input", "alerta-txt"] },
+            { id: "banner-nuevo", component: "Text", text: "Aviso operativo en vivo" },
+            { id: "alerta-txt", component: "Text", text: { path: "/alerta" } },
+            { id: "nota-input", component: "TextField", value: { path: "/nota" } },
+        ],
+    },
+});
+const draftPreserved = structSurface.mounted()?.signals[notaSigName]?.value === "Borrador en curso — turno noche";
+const focusPreserved = restoredState?.focusedNodeId === "nota-input"
+    && restoredState?.selectionStart === 12
+    && restoredState?.selectionEnd === 18
+    && restoredState?.scrollOffsets?.main === 140;
+structSurface.destroy();
+record(13, "Reorganización estructural `updateComponents` preserva borrador, foco y selección", draftPreserved && focusPreserved, {
+    ms: +(performance.now() - t13).toFixed(3),
+    draftPreserved,
+    focusPreserved,
+});
+
 surface.destroy();
 
 const passed = steps.filter((s) => s.ok).length;
 const report = {
     benchmark: "elur-sdui-iterative-maintenance-v1",
-    version: "0.3.4",
+    version: "0.4.3",
     passed,
     total: steps.length,
     allPassed: passed === steps.length,

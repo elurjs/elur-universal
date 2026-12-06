@@ -28,4 +28,5 @@ export function runServerTck(opts: {
     kid?: string;
     publishKeyPem?: string;
     publishKid?: string;
+    verifyTools?: boolean;
 }): Promise<ServerTckReport>;

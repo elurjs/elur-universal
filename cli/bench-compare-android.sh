@@ -222,26 +222,39 @@ def parse_flutter_timings(path):
     lines = [l.strip() for l in open(path, errors="replace") if "[FLUTTER_TIMINGS]" in l]
     if not lines:
         return None
-    # Pick the largest burst (the actual scroll/mutation burst, ignoring tiny settle bursts)
-    best = None
+    bursts = []
     for l in lines:
         m = {k: v for k, v in re.findall(r"(\w+)=([\d.]+)", l)}
         if not m:
             continue
-        cnt = int(m.get("count", 0))
-        if best is None or cnt > best["totalFrames"]:
-            best = {
-                "totalFrames": cnt,
-                "jankyFrames": int(m.get("jank", 0)),
-                "jankPct": float(m.get("jankPct", 0.0)),
-                "p50Ms": float(m.get("p50", 0.0)),
-                "p90Ms": float(m.get("p90", 0.0)),
-                "p95Ms": float(m.get("p95", 0.0)),
-                "p99Ms": float(m.get("p99", 0.0)),
-                "buildP50Ms": float(m.get("buildP50", 0.0)),
-                "rasterP50Ms": float(m.get("rasterP50", 0.0)),
-            }
-    return best
+        bursts.append({
+            "totalFrames": int(m.get("count", 0)),
+            "jankyFrames": int(m.get("jank", 0)),
+            "jankPct": float(m.get("jankPct", 0.0)),
+            "p50Ms": float(m.get("p50", 0.0)),
+            "p90Ms": float(m.get("p90", 0.0)),
+            "p95Ms": float(m.get("p95", 0.0)),
+            "p99Ms": float(m.get("p99", 0.0)),
+            "buildP50Ms": float(m.get("buildP50", 0.0)),
+            "rasterP50Ms": float(m.get("rasterP50", 0.0)),
+        })
+    if not bursts:
+        return None
+    total_frames = sum(b["totalFrames"] for b in bursts)
+    janky_frames = sum(b["jankyFrames"] for b in bursts)
+    return {
+        "totalFrames": total_frames,
+        "jankyFrames": janky_frames,
+        "jankPct": round(janky_frames * 100.0 / max(1, total_frames), 2),
+        "p50MsRange": [min(b["p50Ms"] for b in bursts), max(b["p50Ms"] for b in bursts)],
+        "p90MsRange": [min(b["p90Ms"] for b in bursts), max(b["p90Ms"] for b in bursts)],
+        "p95MsRange": [min(b["p95Ms"] for b in bursts), max(b["p95Ms"] for b in bursts)],
+        "p99MsRange": [min(b["p99Ms"] for b in bursts), max(b["p99Ms"] for b in bursts)],
+        "buildP50MsRange": [min(b["buildP50Ms"] for b in bursts), max(b["buildP50Ms"] for b in bursts)],
+        "rasterP50MsRange": [min(b["rasterP50Ms"] for b in bursts), max(b["rasterP50Ms"] for b in bursts)],
+        "burstCount": len(bursts),
+        "bursts": bursts,
+    }
 
 def analyze_png_blanking(path):
     """Pure-stdlib PNG analyzer for list viewport (y=520..2150): detects large

@@ -639,6 +639,7 @@ The ADRs live in `docs/adr/` (ADR-0002…0012 exist as index entries of the v4.1
 | 0238 | A2A Agent Card (`/.well-known/agent.json`), AG-UI adapter (`/interop/ag-ui`), OpenTelemetry (`traceparent`/`/metrics`) and `spec/elur-sdui-spec/` |
 | 0239 | Replacement of Meta Yoga with Taffy 0.14 behind engine-agnostic C-ABI (`native/layout/elur_layout.h`), CSS Grid Level 1 across hosts/web/SSR/SDUI, and `layout_oracle.wasm` (~426 KB without WASI) |
 | 0240 | Full Taffy eligibility in Android `ElurListView` (`RecyclerView` with `flexShrink`/`flexBasis`/`min*`/`max*`/`rowGap`/`columnGap`, button `styleBinds`, dirty-leaf re-measure on recycle), flash-free cold start (`drainMeasureBatch` null-filter, Debug `declaredEngine`, skip `.js` on HBC, pre-draw gate + `reportFullyDrawn()`), and R8 keep rules for `fbjni`/`SoLoader` |
+| 0241 | Hardened `GW-T3` conformance (`tck-server.mjs` executing MCP `initialize`/`tools`/`resources`/`prompts`, A2A, AG-UI + optional `--verify-tools`; full parity in Go & Python SDKs + HTTP `413` socket drain), structural `updateComponents` draft/focus/selection preservation (`a2uiSurface.ts` + maintenance scenario #13), and JSON↔Markdown benchmark audit gate (`check-bench-json.mjs`) |
 <!-- /docgen:adr-registry -->
 
 ---

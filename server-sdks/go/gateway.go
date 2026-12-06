@@ -1104,7 +1104,11 @@ func (g *Gateway) handleMCP(w http.ResponseWriter, r *http.Request) {
 			"result": map[string]any{
 				"protocolVersion": "2025-03-26",
 				"serverInfo":      map[string]any{"name": "elur-sdui-go", "version": strconv.Itoa(SDUIVersion)},
-				"capabilities":    map[string]any{"tools": map[string]any{}},
+				"capabilities": map[string]any{
+					"tools":     map[string]any{},
+					"resources": map[string]any{},
+					"prompts":   map[string]any{},
+				},
 			},
 		})
 	case "ping":
@@ -1118,6 +1122,47 @@ func (g *Gateway) handleMCP(w http.ResponseWriter, r *http.Request) {
 					{"name": "sdui_actions", "description": "List recent client actions"},
 					{"name": "sdui_publish", "description": "Publish signed SDUI envelope"},
 					{"name": "a2ui_publish", "description": "Publish signed A2UI frame"},
+				},
+			},
+		})
+	case "resources/list":
+		g.writeJSON(w, r, http.StatusOK, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      id,
+			"result": map[string]any{
+				"resources": []map[string]any{
+					{"uri": "elur://surfaces", "name": "surfaces", "mimeType": "application/json"},
+					{"uri": "elur://actions/recent", "name": "actions", "mimeType": "application/json"},
+				},
+			},
+		})
+	case "prompts/list":
+		g.writeJSON(w, r, http.StatusOK, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      id,
+			"result": map[string]any{
+				"prompts": []map[string]any{
+					{"name": "design_screen", "description": "Design a responsive and accessible A2UI v1.0 surface"},
+					{"name": "build_form", "description": "Build an A2UI v1.0 form with @checks and @path bindings"},
+					{"name": "patch_data", "description": "Emit an O(1) updateDataModel patch without remount"},
+				},
+			},
+		})
+	case "prompts/get":
+		params, _ := msg["params"].(map[string]any)
+		pname, _ := params["name"].(string)
+		text := "Generate a flat A2UI v1.0 surface with camelCase style keys and >=44px touch targets."
+		if pname == "build_form" {
+			text = "Use A2UI v1.0 with @path bindings on inputs and validate with @checks."
+		} else if pname == "patch_data" {
+			text = "Emit updateDataModel with append:true and chained prevHash for O(1) updates."
+		}
+		g.writeJSON(w, r, http.StatusOK, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      id,
+			"result": map[string]any{
+				"messages": []map[string]any{
+					{"role": "user", "content": map[string]any{"type": "text", "text": text}},
 				},
 			},
 		})

@@ -107,10 +107,11 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
             keyFile: `${keyPfx}.key`,
             authToken: "ts-tck-token",
             aud: "com.elur.tck.ts",
+            verifyTools: true,
         });
         expect(report.failed).toBe(0);
         expect(report.ok).toBe(true);
-        expect(report.passed).toBeGreaterThanOrEqual(15);
+        expect(report.passed).toBeGreaterThanOrEqual(22);
         expect(hookCalled).toBe(true);
     }, 20000);
 
@@ -263,7 +264,10 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
             join(ROOT, "native/layout-oracle/prebuilt/wasm/yoga_oracle.wasm"),
         ].find((p) => existsSync(p))!;
         expect(bin && existsSync(bin)).toBe(true);
-        expect(so && existsSync(so)).toBe(true);
+        expect(existsSync(join(ROOT, "native/layout/elur_layout.h"))).toBe(true);
+        if (existsSync(join(ROOT, "native/layout-taffy/target/release"))) {
+            expect(so && existsSync(so)).toBe(true);
+        }
         const prog = [
             "node root - flexDirection=column,padding=16,gap=8",
             "node a root height=40",

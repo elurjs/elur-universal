@@ -21,8 +21,20 @@ import {
 import type { IntentContext } from "./intents";
 import { diagnostic, type Diagnostic } from "./diagnostics";
 
+export interface A2uiEphemeralState {
+    focusedNodeId?: string | null;
+    selectionStart?: number | null;
+    selectionEnd?: number | null;
+    scrollOffsets?: Record<string, number>;
+    custom?: Record<string, unknown>;
+}
+
 export interface A2uiMountHandle {
     destroy?(): void;
+    /** Captura estado efímero (foco, selección, scroll) antes de un remount por `updateComponents`. */
+    captureState?(): A2uiEphemeralState | null;
+    /** Restaura el estado efímero tras aplicar `updateComponents`. */
+    restoreState?(state: A2uiEphemeralState): void;
 }
 
 export interface MountA2uiSurfaceOptions
@@ -30,6 +42,11 @@ export interface MountA2uiSurfaceOptions
     /** Monta (o re-monta) el documento en el backend/reconciler. */
     mount: (mounted: MountedSdui) => A2uiMountHandle | void;
     validate?: ValidateOpts;
+    /**
+     * Preserva borradores two-way de signals vivas al recibir un `updateComponents`
+     * estructural (default: `true`).
+     */
+    preserveDrafts?: boolean;
 }
 
 export interface A2uiSurfaceHandle {
@@ -108,7 +125,7 @@ export function mountA2uiSurface(
         return out;
     };
 
-    const mountNow = (): Diagnostic[] => {
+    const mountNow = (ephemeral: A2uiEphemeralState | null = null): Diagnostic[] => {
         teardown();
         const env = renderer.envelope(surfaceId);
         if (!env) return renderer.envelopeDiagnostics(surfaceId);
@@ -128,6 +145,13 @@ export function mountA2uiSurface(
             renderer.takeDataDelta?.(surfaceId);
             dataPaths = [];
             mountHandle = opts.mount(m) ?? null;
+            if (ephemeral !== null) {
+                try {
+                    mountHandle?.restoreState?.(ephemeral);
+                } catch {
+                    // Un fallo al restaurar estado efímero no debe romper el mount.
+                }
+            }
             all.push(...translated, ...m.diagnostics);
             return [...translated, ...m.diagnostics];
         } catch (e) {
@@ -168,6 +192,21 @@ export function mountA2uiSurface(
             }
         }
         const structural = obj !== null && isStructural(obj);
+        const isUpdateComponents = obj !== null && obj.updateComponents !== undefined;
+        let ephemeral: A2uiEphemeralState | null = null;
+        if (isUpdateComponents && mounted !== null) {
+            // Sincroniza borradores locales (signals two-way) al dataModel del
+            // renderer ANTES de desmontar para que un cambio estructural del
+            // agente no borre lo que el operador estaba escribiendo.
+            if (opts.preserveDrafts !== false) {
+                sync();
+            }
+            try {
+                ephemeral = mountHandle?.captureState?.() ?? null;
+            } catch {
+                ephemeral = null;
+            }
+        }
         const diags = renderer.apply(obj ?? msg);
         all.push(...diags);
 
@@ -178,7 +217,7 @@ export function mountA2uiSurface(
             }
             // Sin root todavía (createSurface / updateComponents
             // parcial): no hay nada que montar aún.
-            const mountedDiags = mountNow();
+            const mountedDiags = mountNow(ephemeral);
             return [...diags, ...mountedDiags];
         }
 

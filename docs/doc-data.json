@@ -2817,6 +2817,10 @@
     {
       "id": "0240",
       "title": "Elegibilidad Taffy en `ElurListView` (`RecyclerView`), Arranque Sin Flash Esqueleto (TTFD real) y Reglas R8 de `fbjni`/`SoLoader`"
+    },
+    {
+      "id": "0241",
+      "title": "Endurecimiento de Conformidad `GW-T3` (`tck-server`), Preservación de Estado en `updateComponents` y Auditoría JSON↔Markdown de Benchmarks"
     }
   ],
   "wireOps": [

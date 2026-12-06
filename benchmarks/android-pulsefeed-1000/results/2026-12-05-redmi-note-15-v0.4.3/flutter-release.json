@@ -45,15 +45,24 @@
     "p99Ms": 4950.0
   },
   "flutterScroll": {
-    "totalFrames": 61,
-    "jankyFrames": 0,
-    "jankPct": 0.0,
-    "p50Ms": 5.86,
-    "p90Ms": 7.35,
-    "p95Ms": 9.46,
-    "p99Ms": 10.31,
-    "buildP50Ms": 1.51,
-    "rasterP50Ms": 3.4
+    "totalFrames": 367,
+    "jankyFrames": 2,
+    "jankPct": 0.54,
+    "p50MsRange": [4.97, 6.81],
+    "p90MsRange": [6.11, 10.09],
+    "p95MsRange": [6.51, 11.7],
+    "p99MsRange": [6.76, 16.42],
+    "buildP50MsRange": [0.5, 1.77],
+    "rasterP50MsRange": [3.33, 3.94],
+    "burstCount": 6,
+    "bursts": [
+      { "totalFrames": 62, "jankyFrames": 1, "jankPct": 1.61, "p50Ms": 6.45, "p90Ms": 10.09, "p95Ms": 11.08, "p99Ms": 16.42, "buildP50Ms": 1.66, "rasterP50Ms": 3.94 },
+      { "totalFrames": 61, "jankyFrames": 0, "jankPct": 0.0, "p50Ms": 6.81, "p90Ms": 9.85, "p95Ms": 11.7, "p99Ms": 12.72, "buildP50Ms": 1.77, "rasterP50Ms": 3.92 },
+      { "totalFrames": 61, "jankyFrames": 0, "jankPct": 0.0, "p50Ms": 5.85, "p90Ms": 7.9, "p95Ms": 9.92, "p99Ms": 11.11, "buildP50Ms": 1.59, "rasterP50Ms": 3.38 },
+      { "totalFrames": 61, "jankyFrames": 0, "jankPct": 0.0, "p50Ms": 5.89, "p90Ms": 8.7, "p95Ms": 9.21, "p99Ms": 11.02, "buildP50Ms": 1.55, "rasterP50Ms": 3.35 },
+      { "totalFrames": 61, "jankyFrames": 1, "jankPct": 1.64, "p50Ms": 5.95, "p90Ms": 10.05, "p95Ms": 10.77, "p99Ms": 13.19, "buildP50Ms": 1.55, "rasterP50Ms": 3.45 },
+      { "totalFrames": 61, "jankyFrames": 0, "jankPct": 0.0, "p50Ms": 4.97, "p90Ms": 6.11, "p95Ms": 6.51, "p99Ms": 6.76, "buildP50Ms": 0.5, "rasterP50Ms": 3.33 }
+    ]
   },
   "mutateGfx": {
     "totalFrames": 4,

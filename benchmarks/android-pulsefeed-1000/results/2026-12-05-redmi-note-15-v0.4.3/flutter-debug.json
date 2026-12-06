@@ -44,7 +44,21 @@
     "p95Ms": 4950.0,
     "p99Ms": 4950.0
   },
-  "flutterScroll": null,
+  "flutterScroll": {
+    "totalFrames": 356,
+    "jankyFrames": 4,
+    "jankPct": 1.12,
+    "p50MsRange": [10.06, 10.06],
+    "p90MsRange": [12.2, 12.2],
+    "p95MsRange": [13.41, 13.41],
+    "p99MsRange": [15.99, 15.99],
+    "buildP50MsRange": [5.67, 5.67],
+    "rasterP50MsRange": [3.52, 3.52],
+    "burstCount": 1,
+    "bursts": [
+      { "totalFrames": 356, "jankyFrames": 4, "jankPct": 1.12, "p50Ms": 10.06, "p90Ms": 12.2, "p95Ms": 13.41, "p99Ms": 15.99, "buildP50Ms": 5.67, "rasterP50Ms": 3.52 }
+    ]
+  },
   "mutateGfx": {
     "totalFrames": 4,
     "jankyFrames": 0,

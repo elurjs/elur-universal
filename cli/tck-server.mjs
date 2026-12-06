@@ -452,8 +452,21 @@ export async function runServerTck(opts) {
         }
     }
 
-    // ─── GW-T3: SSE Streaming + MCP Streamable HTTP ───
+    // ─── GW-T3: SSE Streaming + MCP Streamable HTTP + A2A + AG-UI ───
     if (tier === "GW-T3") {
+        const mcpPost = async (id, method, params = {}) => {
+            const body = JSON.stringify({ jsonrpc: "2.0", id, method, params });
+            const r = await fetch(`${baseUrl}/mcp`, {
+                method: "POST",
+                headers: await ctrlHeaders("POST", "/mcp", body),
+                body,
+            });
+            assert(r.status === 200, `POST /mcp (${method}) status=${r.status}`);
+            const j = await r.json();
+            assert(!j.error, `POST /mcp (${method}) returned JSON-RPC error: ${JSON.stringify(j.error)}`);
+            return j.result;
+        };
+
         await runCheck("t3.sse_stream_initial_event", "GW-T3", async () => {
             const ctrl = new AbortController();
             const timer = setTimeout(() => ctrl.abort(), 3000);
@@ -472,22 +485,79 @@ export async function runServerTck(opts) {
             }
         });
 
-        await runCheck("t3.mcp_streamable_http", "GW-T3", async () => {
+        await runCheck("t3.mcp_initialize", "GW-T3", async () => {
+            const res = await mcpPost(1, "initialize", {});
+            assert(res?.serverInfo?.name, "MCP initialize missing serverInfo.name");
+            assert(res?.capabilities && typeof res.capabilities === "object", "MCP initialize missing capabilities");
+        });
+
+        let listedTools = [];
+        await runCheck("t3.mcp_tools_list", "GW-T3", async () => {
+            const res = await mcpPost(2, "tools/list", {});
+            assert(Array.isArray(res?.tools) && res.tools.length > 0, "MCP tools/list must return >=1 tool");
+            assert(res.tools.every((t) => typeof t?.name === "string" && t.name.length > 0),
+                "every MCP tool must declare a non-empty name");
+            listedTools = res.tools.map((t) => t.name);
+        });
+
+        await runCheck("t3.mcp_resources_list", "GW-T3", async () => {
+            const res = await mcpPost(3, "resources/list", {});
+            assert(Array.isArray(res?.resources), "MCP resources/list must return resources array");
+        });
+
+        let firstPrompt = "";
+        await runCheck("t3.mcp_prompts_list", "GW-T3", async () => {
+            const res = await mcpPost(4, "prompts/list", {});
+            assert(Array.isArray(res?.prompts) && res.prompts.length > 0, "MCP prompts/list must return >=1 prompt");
+            assert(typeof res.prompts[0]?.name === "string" && res.prompts[0].name.length > 0,
+                "first MCP prompt must have a non-empty name");
+            firstPrompt = res.prompts[0].name;
+        });
+
+        await runCheck("t3.mcp_prompts_get", "GW-T3", async () => {
+            const res = await mcpPost(5, "prompts/get", { name: firstPrompt || "design_screen" });
+            assert(Array.isArray(res?.messages) && res.messages.length > 0,
+                "MCP prompts/get must return >=1 message");
+        });
+
+        await runCheck("t3.a2a_agent_card", "GW-T3", async () => {
+            const r = await fetch(`${baseUrl}/.well-known/agent.json`);
+            assert(r.status === 200, `GET /.well-known/agent.json status=${r.status}`);
+            const card = await r.json();
+            assert(typeof card?.name === "string" && card.name.length > 0, "Agent Card missing name");
+            assert(card?.capabilities && typeof card.capabilities === "object", "Agent Card missing capabilities");
+        });
+
+        await runCheck("t3.agui_interop", "GW-T3", async () => {
             const body = JSON.stringify({
-                jsonrpc: "2.0",
-                id: 1,
-                method: "initialize",
-                params: {},
+                surfaceId: "tck-agui",
+                events: [{ type: "TEXT_MESSAGE_CONTENT", messageId: "tck-1", delta: "ok" }],
             });
-            const r = await fetch(`${baseUrl}/mcp`, {
+            const r = await fetch(`${baseUrl}/interop/ag-ui`, {
                 method: "POST",
-                headers: await ctrlHeaders("POST", "/mcp", body),
+                headers: await ctrlHeaders("POST", "/interop/ag-ui", body),
                 body,
             });
-            assert(r.status === 200, `POST /mcp status=${r.status}`);
+            assert(r.status === 200, `POST /interop/ag-ui status=${r.status}`);
             const j = await r.json();
-            assert(j.result?.serverInfo?.name, "MCP initialize missing serverInfo");
+            assert(j?.ok === true, "POST /interop/ag-ui expected ok:true");
         });
+
+        if (opts.verifyTools) {
+            await runCheck("t3.verify_tools_declared", "GW-T3+verify", async () => {
+                for (const reqTool of ["sdui_schema", "sdui_simulate", "sdui_diff"]) {
+                    assert(listedTools.includes(reqTool), `missing GW-T3+verify tool: ${reqTool}`);
+                }
+            });
+            await runCheck("t3.verify_sdui_schema_call", "GW-T3+verify", async () => {
+                const res = await mcpPost(6, "tools/call", {
+                    name: "sdui_schema",
+                    arguments: { format: "json-schema", version: "1.0" },
+                });
+                assert(Array.isArray(res?.content) && res.content.length > 0,
+                    "sdui_schema tool call returned empty content");
+            });
+        }
     }
 
     const passed = checks.filter((c) => c.ok).length;
@@ -523,6 +593,7 @@ if (resolve(process.argv[1] ?? "") === resolve(import.meta.filename ?? "")) {
         kid: flag("kid") ?? "app",
         authToken: flag("auth-token"),
         aud: flag("aud") ?? "com.elur.tck",
+        verifyTools: argv.includes("--verify-tools"),
     });
     const outFile = flag("out");
     if (outFile) writeFileSync(resolve(outFile), JSON.stringify(report, null, 2) + "\n");

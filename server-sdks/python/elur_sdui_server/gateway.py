@@ -554,7 +554,7 @@ class Gateway:
                         "result": {
                             "protocolVersion": "2025-03-26",
                             "serverInfo": {"name": "elur-sdui-server-python", "version": "0.4.3"},
-                            "capabilities": {"tools": {}, "resources": {}},
+                            "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
                         },
                     },
                 )
@@ -621,10 +621,98 @@ class Gateway:
                         },
                     },
                 )
+            if rpc_method == "prompts/list":
+                return json_resp(
+                    200,
+                    {
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "result": {
+                            "prompts": [
+                                {"name": "design_screen", "description": "Design a responsive and accessible A2UI v1.0 surface"},
+                                {"name": "build_form", "description": "Build an A2UI v1.0 form with @checks and @path bindings"},
+                                {"name": "patch_data", "description": "Emit an O(1) updateDataModel patch without remount"},
+                            ]
+                        },
+                    },
+                )
+            if rpc_method == "prompts/get":
+                pname = str(params.get("name", ""))
+                if pname == "build_form":
+                    ptext = "Use A2UI v1.0 with @path bindings on inputs and validate with @checks."
+                elif pname == "patch_data":
+                    ptext = "Emit updateDataModel with append:true and chained prevHash for O(1) updates."
+                else:
+                    ptext = "Generate a flat A2UI v1.0 surface with camelCase style keys and >=44px touch targets."
+                return json_resp(
+                    200,
+                    {
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "result": {
+                            "messages": [
+                                {"role": "user", "content": {"type": "text", "text": ptext}}
+                            ]
+                        },
+                    },
+                )
             return json_resp(
                 200,
                 {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": "Method not found"}},
             )
+
+        if method == "GET" and path == "/.well-known/agent.json":
+            host_hdr = lower_hdrs.get("host", "127.0.0.1:8471")
+            origin = f"http://{host_hdr}"
+            return json_resp(
+                200,
+                {
+                    "name": self.cfg.app_id or "elur-sdui-server-python",
+                    "description": "Elur Universal SDUI/A2UI Gateway (Python SDK)",
+                    "version": "0.4.3",
+                    "url": origin,
+                    "capabilities": {
+                        "streaming": True,
+                        "mcp": True,
+                        "a2ui": "1.0",
+                        "agui": True,
+                    },
+                    "endpoints": {
+                        "serve": f"{origin}/serve",
+                        "stream": f"{origin}/stream",
+                        "mcp": f"{origin}/mcp",
+                        "agui": f"{origin}/interop/ag-ui",
+                    },
+                },
+            )
+
+        if method == "POST" and path == "/interop/ag-ui":
+            ok, err = self._check_control_auth(method, path, body_text, lower_hdrs)
+            if not ok:
+                return json_resp(401, {"ok": False, "error": err})
+            try:
+                payload = json.loads(body_text or "{}")
+            except json.JSONDecodeError:
+                return json_resp(400, {"ok": False, "error": "invalid json"})
+            sid = str(payload.get("surfaceId") or "agui")
+            ev_list = payload.get("events")
+            if not isinstance(ev_list, list):
+                ev_list = [payload["event"]] if isinstance(payload.get("event"), dict) else []
+            patches: dict[str, Any] = {}
+            for ev in ev_list:
+                if not isinstance(ev, dict):
+                    continue
+                etype = str(ev.get("type", ""))
+                if etype == "TEXT_MESSAGE_CONTENT":
+                    mid = str(ev.get("messageId") or "msg")
+                    patches[f"agui.{mid}"] = str(ev.get("delta") or "")
+                elif etype == "STATE_SNAPSHOT" and isinstance(ev.get("snapshot"), dict):
+                    patches.update(ev["snapshot"])
+            published = None
+            if patches:
+                rev, fh = self.publish_data_patch(sid, patches)
+                published = {"rev": rev, "frameHash": fh}
+            return json_resp(200, {"ok": True, "surfaceId": sid, "events": len(ev_list), "published": published})
 
         return json_resp(404, {"ok": False, "error": "not found"})
 
@@ -644,7 +732,15 @@ class Gateway:
                     return b""
                 n = int(cl)
                 if n > gateway.cfg.max_body_bytes:
-                    # Drain up to cap+1 and let handle_request return 413
+                    # Actually drain the incoming request body (up to 8 MB cap) before
+                    # writing 413 so HTTP/1.1 clients (Node/Bun fetch) read 413 cleanly
+                    # instead of receiving TCP RST (ECONNRESET / fetch failed).
+                    remaining = min(n, 8 * 1024 * 1024)
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(remaining, 65536))
+                        if not chunk:
+                            break
+                        remaining -= len(chunk)
                     return b"x" * (gateway.cfg.max_body_bytes + 1)
                 return self.rfile.read(n) if n > 0 else b""
 
