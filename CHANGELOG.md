@@ -11,6 +11,15 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.4.7] — 2026-12-06
+
+### Fixed
+
+- **Binario `elur` en workspaces bajo Bun/pnpm isolated linker** (`cli/create-server-templates.mjs`): el `package.json` raíz del workspace ahora declara `"devDependencies": { "@elurjs/universal": "^0.4.7" }`, garantizando que `node_modules/.bin/elur` quede enlazado en la raíz del workspace (además de `app/`) para que `bun run tck:server` y `bun run keys:rotate` funcionen out-of-the-box con los 4 servidores (`ts`, `js`, `go`, `py`) bajo Bun, npm, pnpm y yarn.
+- **Dependencias de ejecución en `--server ts`** (`cli/create-server-templates.mjs`): `server/package.json` ahora incluye `tsx`, `typescript` y `@types/node` en `devDependencies`, evitando `tsx: command not found` al ejecutar `bun run dev:server` / `npm run dev:server`.
+- **Directorio de trabajo en `--server js`** (`cli/create-server-templates.mjs`): `dev:server` ahora ejecuta `cd server && <pm> run dev` en lugar de `node server/src/index.mjs` desde la raíz, asegurando que `../contracts/keys/app.key` y `app.pub` se resuelvan correctamente.
+- **Instalación directa en `--server py`** (`cli/create-server-templates.mjs`): `server/requirements.txt` apunta al subdirectorio oficial del tag en GitHub (`elur-sdui-server @ git+https://github.com/elurjs/elur-universal.git@v0.4.7#subdirectory=server-sdks/python`) para que `pip install -r server/requirements.txt` funcione sin esperar a PyPI.
+
 ## [0.4.6] — 2026-12-06
 
 ### Fixed

@@ -205,6 +205,9 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
             expect(existsSync(join(wsDir, `server/src/surfaces.${ext}`))).toBe(true);
             expect(existsSync(join(wsDir, `server/src/agent.${ext}`))).toBe(true);
             expect(existsSync(join(wsDir, "app/src/app.ts"))).toBe(true);
+            const wsRootPkg = JSON.parse(readFileSync(join(wsDir, "package.json"), "utf8"));
+            expect(wsRootPkg.scripts["dev:server"]).toMatch(/^cd server && /);
+            expect(wsRootPkg.devDependencies["@elurjs/universal"]).toBeTruthy();
         }
 
         // Regresión: sin --local, server/package.json debe pedir @elurjs/sdui-server@^<pkgVersion> (nunca ^0.1.0)
@@ -223,9 +226,13 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
         expect(prodRes.status).toBe(0);
         const prodRootPkg = JSON.parse(readFileSync(join(prodDir, "package.json"), "utf8"));
         expect(prodRootPkg.workspaces).toEqual(["app", "server"]);
+        expect(prodRootPkg.devDependencies["@elurjs/universal"]).toBe(`^${rootPkg.version}`);
         const srvPkg = JSON.parse(readFileSync(join(prodDir, "server/package.json"), "utf8"));
         expect(srvPkg.dependencies["@elurjs/sdui-server"]).toBe(`^${rootPkg.version}`);
         expect(srvPkg.dependencies["@elurjs/sdui-server"]).not.toBe("^0.1.0");
+        expect(srvPkg.devDependencies.tsx).toBeTruthy();
+        expect(srvPkg.devDependencies.typescript).toBeTruthy();
+        expect(srvPkg.devDependencies["@types/node"]).toBeTruthy();
     });
 
     it("G1: CLI `elur sdui tck-server` certifica al gateway CLI en GW-T2", async () => {

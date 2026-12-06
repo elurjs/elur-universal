@@ -111,9 +111,7 @@ export function scaffoldServerWorkspace(opts) {
             ? "cd server && go mod tidy && go run ./cmd/server"
             : serverLang === "py"
                 ? "cd server && python3 src/main.py"
-                : serverLang === "ts"
-                    ? `cd server && ${pm.run} dev`
-                    : "node server/src/index.mjs";
+                : `cd server && ${pm.run} dev`;
 
     const workspaces = (serverLang === "ts" || serverLang === "js")
         ? ["app", "server"]
@@ -124,6 +122,9 @@ export function scaffoldServerWorkspace(opts) {
         private: true,
         type: "module",
         workspaces,
+        devDependencies: {
+            "@elurjs/universal": universalDep,
+        },
         scripts: {
             "dev:server": serverDevCmd,
             "dev:app": `cd app && ${pm.run} dev`,
@@ -293,6 +294,11 @@ function scaffoldTsServer({ dest, slug, appName, appId, sduiServerDep, universal
             "@elurjs/sdui-server": sduiServerDep,
             "@elurjs/universal": universalDep,
         },
+        devDependencies: {
+            tsx: "^4.19.0",
+            typescript: "^5.7.0",
+            "@types/node": "^22.0.0",
+        },
     }, null, 2) + "\n");
 
     writeFileSync(join(dest, "server/tsconfig.json"), JSON.stringify({
@@ -397,6 +403,11 @@ function scaffoldJsServer({ dest, slug, appName, appId, sduiServerDep, universal
             "@elurjs/sdui-server": sduiServerDep,
             "@elurjs/universal": universalDep,
         },
+        devDependencies: {
+            tsx: "^4.19.0",
+            typescript: "^5.7.0",
+            "@types/node": "^22.0.0",
+        },
     }, null, 2) + "\n");
 
     writeFileSync(join(dest, "server/src/surfaces.mjs"), `// @ts-check
@@ -483,7 +494,7 @@ function scaffoldPythonServer({ dest, root, slug, appName, appId, isLocal, pkgVe
     const pySdkPath = join(root, "server-sdks/python");
     const depLine = isLocal && existsSync(pySdkPath)
         ? `-e ${pySdkPath}`
-        : `elur-sdui-server>=${pkgVersion}`;
+        : `elur-sdui-server @ git+https://github.com/elurjs/elur-universal.git@v${pkgVersion}#subdirectory=server-sdks/python`;
 
     writeFileSync(join(dest, "server/requirements.txt"), `${depLine}\n`);
     writeFileSync(join(dest, "server/pyproject.toml"), `[project]
