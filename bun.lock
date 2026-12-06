@@ -33,7 +33,7 @@
     },
     "packages/android": {
       "name": "@elurjs/android",
-      "version": "0.4.8",
+      "version": "0.4.9",
       "dependencies": {
         "@babel/core": "^8.0.5",
         "@babel/parser": "8.0.5",
@@ -43,7 +43,7 @@
         "hermes-compiler": "260318099.0.2",
       },
       "peerDependencies": {
-        "@elurjs/universal": "0.4.8",
+        "@elurjs/universal": "0.4.9",
       },
     },
     "packages/i18n": {
@@ -56,22 +56,22 @@
     },
     "packages/linux": {
       "name": "@elurjs/linux",
-      "version": "0.4.8",
+      "version": "0.4.9",
       "dependencies": {
         "@babel/core": "^8.0.5",
         "@babel/parser": "8.0.5",
         "@babel/preset-env": "^8.0.5",
       },
       "optionalDependencies": {
-        "@elurjs/linux-x64": "0.4.8",
+        "@elurjs/linux-x64": "0.4.9",
       },
       "peerDependencies": {
-        "@elurjs/universal": "0.4.8",
+        "@elurjs/universal": "0.4.9",
       },
     },
     "packages/linux-x64": {
       "name": "@elurjs/linux-x64",
-      "version": "0.4.8",
+      "version": "0.4.9",
     },
     "packages/location": {
       "name": "@elurjs/location",
@@ -79,9 +79,9 @@
     },
     "packages/sdui-server": {
       "name": "@elurjs/sdui-server",
-      "version": "0.4.8",
+      "version": "0.4.9",
       "peerDependencies": {
-        "@elurjs/universal": "^0.4.8",
+        "@elurjs/universal": "^0.4.9",
       },
       "optionalPeers": [
         "@elurjs/universal",
@@ -89,22 +89,22 @@
     },
     "packages/windows": {
       "name": "@elurjs/windows",
-      "version": "0.4.8",
+      "version": "0.4.9",
       "dependencies": {
         "@babel/core": "^8.0.5",
         "@babel/parser": "8.0.5",
         "@babel/preset-env": "^8.0.5",
       },
       "optionalDependencies": {
-        "@elurjs/windows-x64": "0.4.8",
+        "@elurjs/windows-x64": "0.4.9",
       },
       "peerDependencies": {
-        "@elurjs/universal": "0.4.8",
+        "@elurjs/universal": "0.4.9",
       },
     },
     "packages/windows-x64": {
       "name": "@elurjs/windows-x64",
-      "version": "0.4.8",
+      "version": "0.4.9",
     },
   },
   "packages": {

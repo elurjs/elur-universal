@@ -11,6 +11,12 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.4.9] — 2026-12-06
+
+### Fixed
+
+- **Base mínima `@types/node@^22.0.0` en scaffolds `--server ts` y `--server js`** (`cli/create-server-templates.mjs`): se publica el paquete con `@types/node@^22.0.0` (LTS mínimo) alineado con el test de conformidad `G3`.
+
 ## [0.4.8] — 2026-12-06
 
 ### Changed

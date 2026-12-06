@@ -1,6 +1,6 @@
 {
   "name": "@elurjs/linux",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -28,9 +28,9 @@
     "@babel/preset-env": "^8.0.5"
   },
   "optionalDependencies": {
-    "@elurjs/linux-x64": "0.4.8"
+    "@elurjs/linux-x64": "0.4.9"
   },
   "peerDependencies": {
-    "@elurjs/universal": "0.4.8"
+    "@elurjs/universal": "0.4.9"
   }
 }
