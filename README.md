@@ -158,8 +158,8 @@ the permission merge and the sourceSets (ADR-0102/0103).
 
 ## Benchmarks
 
+- Public reproducible benchmarks hub (source apps, runner, JSON results & mid-scroll screenshots): [**`benchmarks/`**](benchmarks/README.md) · [**Android `PulseFeed 1000` (Elur `0.4.3` vs React Native `0.88.1` vs Flutter `3.47.0`)**](benchmarks/android-pulsefeed-1000/README.md).
 - Canonical multi-platform suite (`P1`–`P8` on Linux GTK4, physical Android, Windows 11 WinUI 3, Taffy WASM and SDUI): [docs/PERFORMANCE-SUITE.md](docs/PERFORMANCE-SUITE.md) · [2026-12-05-perf-suite-v0.4.2.md](docs/benchmarks/2026-12-05-perf-suite-v0.4.2.md).
-- Head-to-head physical Android benchmark (`PulseFeed 1000`, Elur `0.4.3` vs React Native `0.88.1` vs Flutter `3.47.0`, Debug & Release): [2026-12-05-android-head-to-head-elur-vs-rn-vs-flutter.md](docs/benchmarks/2026-12-05-android-head-to-head-elur-vs-rn-vs-flutter.md).
 
 ## License
 

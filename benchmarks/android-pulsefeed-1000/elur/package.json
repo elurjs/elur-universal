@@ -1,0 +1,16 @@
+{
+    "name": "pulsefeed-1000",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "doctor": "elur doctor",
+        "dev": "elur dev --target web --app src/entry.ts --dev-fast",
+        "build:web": "elur build --target web --app src/entry.ts",
+        "gen:routes": "elur gen-routes --app src/app",
+        "sdui:catalog": "elur sdui catalog"
+    },
+    "dependencies": {
+        "@elurjs/universal": "^0.4.3",
+        "@elurjs/android": "^0.4.3"
+    }
+}

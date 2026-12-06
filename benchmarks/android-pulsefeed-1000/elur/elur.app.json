@@ -1,0 +1,10 @@
+{
+    "name": "PulseFeed 1000",
+    "applicationId": "com.bench.elurpulsefeed",
+    "bundleId": "com.bench.elurpulsefeed",
+    "scheme": "elurpulse",
+    "engine": "hermes",
+    "surface": "native",
+    "versionName": "1.0.0",
+    "versionCode": 1
+}

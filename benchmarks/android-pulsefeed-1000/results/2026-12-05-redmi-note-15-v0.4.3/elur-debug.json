@@ -1,0 +1,102 @@
+{
+  "label": "elur-debug",
+  "package": "com.bench.elurpulsefeed.dev",
+  "apkMB": 13.04,
+  "arm64LibsMB": {
+    "libc++_shared.so": 1.23,
+    "libfbjni.so": 0.17,
+    "libhermesvm.so": 2.57,
+    "libjsi.so": 0.25,
+    "libelur-bridge-hermes.so": 3.2,
+    "libelur-bridge.so": 4.05
+  },
+  "verifiedUiInit": true,
+  "verifiedFilterAlta334": true,
+  "hasRecyclerView": true,
+  "jsFallbackWarnings": 0,
+  "rectZeroWarnings": 5,
+  "coldTtidMs": {
+    "n": 5,
+    "min": 2074.0,
+    "p50": 2178.0,
+    "p95": 2592.0,
+    "max": 2592.0,
+    "mean": 2296.4
+  },
+  "coldTtfdMs": {
+    "n": 5,
+    "min": 2074.0,
+    "p50": 2178.0,
+    "p95": 2626.0,
+    "max": 2626.0,
+    "mean": 2311.0
+  },
+  "warmStartMs": {
+    "n": 5,
+    "min": 91.0,
+    "p50": 94.0,
+    "p95": 102.0,
+    "max": 102.0,
+    "mean": 95.4
+  },
+  "scrollGfx": {
+    "totalFrames": 70,
+    "jankyFrames": 27,
+    "jankPct": 38.57,
+    "p50Ms": 38.0,
+    "p90Ms": 61.0,
+    "p95Ms": 65.0,
+    "p99Ms": 73.0
+  },
+  "flutterScroll": null,
+  "mutateGfx": {
+    "totalFrames": 208,
+    "jankyFrames": 7,
+    "jankPct": 3.37,
+    "p50Ms": 9.0,
+    "p90Ms": 14.0,
+    "p95Ms": 150.0,
+    "p99Ms": 300.0
+  },
+  "flutterMutate": null,
+  "idleBlankCheck": {
+    "maxBlankBandPx": 52,
+    "contentRowPct": 65.0,
+    "blankingDetected": false
+  },
+  "midScrollBlankChecks": [
+    {
+      "maxBlankBandPx": 52,
+      "contentRowPct": 63.4,
+      "blankingDetected": false
+    },
+    {
+      "maxBlankBandPx": 52,
+      "contentRowPct": 62.3,
+      "blankingDetected": false
+    },
+    {
+      "maxBlankBandPx": 52,
+      "contentRowPct": 64.4,
+      "blankingDetected": false
+    }
+  ],
+  "anyScrollBlanking": false,
+  "memIdle": {
+    "totalPssMB": 123.61,
+    "nativeHeapMB": 14.21,
+    "dalvikHeapMB": 15.46,
+    "glMtrackMB": 23.61,
+    "eglMtrackMB": 23.61,
+    "graphicsMB": null
+  },
+  "memPost": {
+    "totalPssMB": 145.95,
+    "nativeHeapMB": 19.92,
+    "dalvikHeapMB": 16.34,
+    "glMtrackMB": 23.61,
+    "eglMtrackMB": 23.61,
+    "graphicsMB": null
+  },
+  "deltaPssMB": 22.34
+}

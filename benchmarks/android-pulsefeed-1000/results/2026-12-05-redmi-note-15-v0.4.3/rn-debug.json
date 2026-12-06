@@ -1,0 +1,107 @@
+{
+  "label": "rn-debug",
+  "package": "com.bench.rnpulsefeed",
+  "apkMB": 37.65,
+  "arm64LibsMB": {
+    "libappmodules.so": 0.51,
+    "libc++_shared.so": 1.23,
+    "libfbjni.so": 0.17,
+    "libhermestooling.so": 0.54,
+    "libhermesvm.so": 3.83,
+    "libimagepipeline.so": 0.01,
+    "libjsi.so": 0.9,
+    "libnative-filters.so": 0.26,
+    "libnative-imagetranscoder.so": 0.56,
+    "libreact_codegen_safeareacontext.so": 0.53,
+    "libreactnative.so": 22.95
+  },
+  "verifiedUiInit": true,
+  "verifiedFilterAlta334": true,
+  "hasRecyclerView": false,
+  "jsFallbackWarnings": 0,
+  "rectZeroWarnings": 0,
+  "coldTtidMs": {
+    "n": 5,
+    "min": 1029.0,
+    "p50": 1130.0,
+    "p95": 1281.0,
+    "max": 1281.0,
+    "mean": 1137.8
+  },
+  "coldTtfdMs": {
+    "n": 5,
+    "min": 3942.0,
+    "p50": 4145.0,
+    "p95": 4508.0,
+    "max": 4508.0,
+    "mean": 4216.4
+  },
+  "warmStartMs": {
+    "n": 5,
+    "min": 123.0,
+    "p50": 131.0,
+    "p95": 155.0,
+    "max": 155.0,
+    "mean": 134.0
+  },
+  "scrollGfx": {
+    "totalFrames": 758,
+    "jankyFrames": 1,
+    "jankPct": 0.13,
+    "p50Ms": 15.0,
+    "p90Ms": 31.0,
+    "p95Ms": 105.0,
+    "p99Ms": 250.0
+  },
+  "flutterScroll": null,
+  "mutateGfx": {
+    "totalFrames": 68,
+    "jankyFrames": 1,
+    "jankPct": 1.47,
+    "p50Ms": 15.0,
+    "p90Ms": 17.0,
+    "p95Ms": 450.0,
+    "p99Ms": 500.0
+  },
+  "flutterMutate": null,
+  "idleBlankCheck": {
+    "maxBlankBandPx": 113,
+    "contentRowPct": 55.8,
+    "blankingDetected": false
+  },
+  "midScrollBlankChecks": [
+    {
+      "maxBlankBandPx": 1622,
+      "contentRowPct": 0.5,
+      "blankingDetected": true
+    },
+    {
+      "maxBlankBandPx": 502,
+      "contentRowPct": 41.6,
+      "blankingDetected": true
+    },
+    {
+      "maxBlankBandPx": 818,
+      "contentRowPct": 29.1,
+      "blankingDetected": true
+    }
+  ],
+  "anyScrollBlanking": true,
+  "memIdle": {
+    "totalPssMB": 213.88,
+    "nativeHeapMB": 76.89,
+    "dalvikHeapMB": 18.01,
+    "glMtrackMB": 23.61,
+    "eglMtrackMB": 23.61,
+    "graphicsMB": null
+  },
+  "memPost": {
+    "totalPssMB": 291.08,
+    "nativeHeapMB": 130.76,
+    "dalvikHeapMB": 17.9,
+    "glMtrackMB": 23.61,
+    "eglMtrackMB": 23.61,
+    "graphicsMB": null
+  },
+  "deltaPssMB": 77.2
+}
