@@ -11,6 +11,14 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.5.3] — 2026-12-06
+
+### Fixed
+
+- **Compilación Android (`ElurRenderer.kt` + CMake en workspaces)** (`targets/android/app/src/main/java/com/elur/universal/ElurRenderer.kt`, `cli/lib-platforms.mjs`):
+  - Corregida la invocación de `callEventHandler` en `wireSwipeActionTarget` (`swipeActions`) con firma completa `(handler, "swipeAction", "user", data, ch.continuous, ch.payload, "node:$id")`.
+  - `scaffoldAndroidTarget` genera `CMakeLists.txt` con resolución automática de `ELUR_NATIVE_DIR` tanto en apps standalone (`app/node_modules/@elurjs/universal/native`) como en workspaces npm/bun (`../node_modules/@elurjs/universal/native`), permitiendo compilar `libelur_layout_taffy.a` y el APK con `elur build --target android --apk` sin intervención manual.
+
 ## [0.5.2] — 2026-12-06
 
 ### Fixed

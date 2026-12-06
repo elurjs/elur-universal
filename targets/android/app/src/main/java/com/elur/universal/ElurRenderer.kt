@@ -5546,7 +5546,15 @@ class ElurRenderer(
                 "\"action\":${org.json.JSONObject.quote(actionId)}," +
                 "\"actionId\":${org.json.JSONObject.quote(actionId)}," +
                 "\"direction\":${org.json.JSONObject.quote(direction)}}"
-            callEventHandler(ch.handler, "swipeAction", data, ch.payload)
+            callEventHandler(
+                    ch.handler,
+                    "swipeAction",
+                    "user",
+                    data,
+                    ch.continuous,
+                    ch.payload,
+                    "node:$id",
+            )
         }
     }
 

@@ -418,9 +418,13 @@ object ElurModuleRegistrar {
 
     const cmakePath = join(out, "app/src/main/cpp/CMakeLists.txt");
     writeFileSync(cmakePath, readFileSync(cmakePath, "utf8")
-        .replace("${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../native",
-            "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../node_modules/" +
-            "@elurjs/universal/native"));
+        .replace(
+            "set(ELUR_NATIVE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../native)",
+            "set(ELUR_NATIVE_DIR \"${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../node_modules/@elurjs/universal/native\")\n" +
+            "if(NOT EXISTS \"${ELUR_NATIVE_DIR}/layout/elur_layout.h\")\n" +
+            "    set(ELUR_NATIVE_DIR \"${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../../node_modules/@elurjs/universal/native\")\n" +
+            "endif()",
+        ));
 
     const sdkCandidate = [
         process.env.ANDROID_HOME,
