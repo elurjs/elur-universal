@@ -4,7 +4,11 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-12-05 (`0.4.3` — ADR-0239 / ADR-0240):
+Última actualización: 2026-12-05 (`0.4.4` — ADR-0239 / ADR-0240 / ADR-0241):
+- **Conformidad `GW-T3` estricta, preservación de estado en `updateComponents` y hub público `benchmarks/` (`ADR-0241`)**:
+  - `cli/tck-server.mjs` verifica los 8 checks obligatorios de `GW-T3` (SSE, MCP `initialize`/`tools`/`resources`/`prompts`, A2A, AG-UI) + extensión opcional `--verify-tools` (`GW-T3+verify`), certificados al 100 % en los 3 SDKs (TS/JS, Go y Python con drenaje real HTTP `413`).
+  - `src/sdui/a2uiSurface.ts` preserva borradores two-way (`preserveDrafts: true`) y foco/selección/scroll (`captureState`/`restoreState`) ante reorganizaciones estructurales `updateComponents` (**13/13 PASS** en `benchmarks/sdui-maintenance-bench.mjs`).
+  - Hub público [benchmarks/README.md](../benchmarks/README.md) con [benchmarks/android-pulsefeed-1000/](../benchmarks/android-pulsefeed-1000/README.md) y gate `cli/check-bench-json.mjs`.
 - **Android `ElurListView` (`RecyclerView` + Taffy completo), arranque sin flash esqueleto y R8 Hermes (`ADR-0240`)**:
   - `src/reconciler/reconciler.ts`, `ElurListView.kt` y `elurLayout.cpp`: elegibilidad nativa para `flexShrink`/`flexBasis`/`min*`/`max*`/`rowGap`/`columnGap`, `styleBinds` en hijos `<text>` de `<button>` y marcado dirty de hojas medidas al reciclar holders.
   - `ElurRenderer.kt` y `MainActivity.kt`: `drainMeasureBatch()` filtra `views[id] != null` (elimina 3 latches + 3 pasadas en vacío), `declaredEngine` respetado en Debug, skip de lectura `.js` bajo bytecode `.hbc`/`.qjsc`, pre-draw gate hasta primer contenido real y `reportFullyDrawn()` en `onFirstApply`. Reglas R8 `-keep` para `com.facebook.jni.**` y `com.facebook.soloader.**` en `proguard-rules-elur.pro`.

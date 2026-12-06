@@ -11,6 +11,20 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.4.4] — 2026-12-05
+
+### Added
+
+- **`ADR-0241`** ([docs/adr/0241-tck-gw-t3-estricto-preservacion-estado-a2ui-y-bench-audit.md](docs/adr/0241-tck-gw-t3-estricto-preservacion-estado-a2ui-y-bench-audit.md)): endurecimiento de conformidad `GW-T3`, preservación de estado efímero en `updateComponents` y auditoría JSON↔Markdown de benchmarks.
+- **Hub público de benchmarks reproducibles (`benchmarks/`)**: [benchmarks/README.md](benchmarks/README.md) y [benchmarks/android-pulsefeed-1000/](benchmarks/android-pulsefeed-1000/README.md) con el código fuente de las 3 apps (`Elur`, `React Native 0.88.1`, `Flutter 3.47.0`), resultados JSON crudos (incluyendo todas las ráfagas `bursts[]` de Flutter) y capturas `mid-scroll`, verificados automáticamente por `cli/check-bench-json.mjs`.
+- **Preservación de borradores, foco y selección en `updateComponents`** (`src/sdui/a2uiSurface.ts`): `preserveDrafts: true` por defecto sincroniza signals two-way vivas antes del remount estructural, y `A2uiMountHandle.{captureState,restoreState}` preserva `focusedNodeId`, `selectionStart`/`selectionEnd` y `scrollOffsets` (verificado por el nuevo escenario #13 en `benchmarks/sdui-maintenance-bench.mjs` — **13/13 PASS**).
+
+### Fixed
+
+- **Conformidad `GW-T3` verificada punto por punto** (`spec/elur-sdui-spec/CONFORMANCE.md`, `cli/tck-server.mjs`): separados los 8 checks obligatorios de `GW-T3` (SSE, MCP `initialize`/`tools/list`/`resources/list`/`prompts/list`/`prompts/get`, `GET /.well-known/agent.json`, `POST /interop/ag-ui`) de la extensión opcional `GW-T3+verify` (`--verify-tools`: `sdui_schema`, `sdui_simulate`, `sdui_diff`).
+- **Paridad completa `GW-T3` en SDKs Go y Python + fix HTTP `413` en Python** (`server-sdks/go/gateway.go`, `server-sdks/python/elur_sdui_server/gateway.py`): añadidos `resources/list`, `prompts/list` y `prompts/get` en Go; añadidos `prompts/list`, `prompts/get`, `/.well-known/agent.json` y `/interop/ag-ui` en Python; drenaje real del socket en `_read_body()` para devolver `413` limpio sin `ECONNRESET` en `fetch()`.
+- **Portabilidad del test G2 C-ABI en clones limpios** (`tests/unit/test-sdui-fase2-server-tck.test.ts`): ya no exige `.so` compilada localmente cuando corre solo contra los prebuilt `layout_oracle` y `layout_oracle.wasm`.
+
 ## [0.4.3] — 2026-12-05
 
 ### Added

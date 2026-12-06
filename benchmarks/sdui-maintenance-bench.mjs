@@ -569,7 +569,7 @@ surface.destroy();
 const passed = steps.filter((s) => s.ok).length;
 const report = {
     benchmark: "elur-sdui-iterative-maintenance-v1",
-    version: "0.4.3",
+    version: "0.4.4",
     passed,
     total: steps.length,
     allPassed: passed === steps.length,
