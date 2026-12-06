@@ -3,7 +3,7 @@
 // Consulta Windows CapabilityAccessManager ConsentStore en HKCU y abre
 // `ms-settings:privacy` vía ShellExecuteW cuando la app solicita openSettings.
 
-#include "targets/windows/src/elur_modules.h"
+#include "elur_modules.h"
 #include <windows.h>
 #include <shellapi.h>
 #include <string>
@@ -81,7 +81,7 @@ public:
 
 } // namespace
 
-extern "C" void elurjs_permissions_register() {
+void elurjs_permissions_register() {
   elur::modules::registry().registerModule(
       std::make_unique<ElurPermissionsWinModule>());
 }

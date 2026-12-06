@@ -2,7 +2,7 @@
 // `navigator.mediaDevices.getUserMedia` + overlay nativo de captura en canvas/MediaRecorder.
 
 import { registerWebModule } from "@elurjs/universal/native";
-import { CAMERA_MODULE, type CapturedPhoto, type CapturedVideo } from "./index";
+import type { CapturedPhoto, CapturedVideo } from "./index";
 
 async function capturePhotoWeb(args: {
     facing?: string;
@@ -226,7 +226,7 @@ async function captureVideoWeb(args: {
 
 export function registerCameraWebModule(): void {
     registerWebModule({
-        name: CAMERA_MODULE,
+        name: "camera",
         onCommand(_callId, command, argsJson, reply) {
             const args = (argsJson ? JSON.parse(argsJson) : {}) as Record<string, unknown>;
             const run = async (): Promise<unknown> => {

@@ -1,7 +1,7 @@
 // elur_microphone_module_win.cpp — binding Windows del módulo opcional "microphone"
 // (@elurjs/microphone) usando WinMM (`waveInGetNumDevs` + `mciSendStringW`).
 
-#include "targets/windows/src/elur_modules.h"
+#include "elur_modules.h"
 #include <windows.h>
 #include <mmsystem.h>
 #include <fstream>
@@ -87,7 +87,7 @@ private:
 
 } // namespace
 
-extern "C" void elurjs_microphone_register() {
+void elurjs_microphone_register() {
   elur::modules::registry().registerModule(
       std::make_unique<ElurMicrophoneWinModule>());
 }

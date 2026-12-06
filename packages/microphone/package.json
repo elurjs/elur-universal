@@ -1,6 +1,6 @@
 {
   "name": "@elurjs/microphone",
-  "version": "0.5.5",
+  "version": "0.5.8",
   "description": "Universal native microphone audio recording plugin for Elur Universal (Android, Web, Linux, Windows) with start/stop/record and SDUI/A2UI action.module support.",
   "repository": {
     "type": "git",

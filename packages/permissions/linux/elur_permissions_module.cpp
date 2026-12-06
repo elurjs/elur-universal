@@ -4,7 +4,7 @@
 // expone estado conservador por capacidad y permite abrir los ajustes de privacidad
 // del entorno de escritorio (`gnome-control-center privacy` / `systemsettings`).
 
-#include "targets/linux/src/elur_modules.h"
+#include "elur_modules.h"
 #include <glib.h>
 #include <string>
 
@@ -70,7 +70,7 @@ public:
 
 } // namespace
 
-extern "C" void elurjs_permissions_register() {
+void elurjs_permissions_register() {
   elur::modules::registry().registerModule(
       std::make_unique<ElurPermissionsModule>());
 }

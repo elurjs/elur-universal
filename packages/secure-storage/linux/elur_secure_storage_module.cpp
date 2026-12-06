@@ -4,9 +4,10 @@
 // cuando está disponible, con fallback seguro a fichero 0600 en
 // $XDG_DATA_HOME/elur/<appId>/vault.json solo si no hay daemon Secret Service.
 
-#include "targets/linux/src/elur_modules.h"
+#include "elur_modules.h"
 #include <glib.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -163,7 +164,7 @@ public:
 
 } // namespace
 
-extern "C" void elurjs_secure_storage_register() {
+void elurjs_secure_storage_register() {
   elur::modules::registry().registerModule(
       std::make_unique<ElurSecureStorageModule>());
 }

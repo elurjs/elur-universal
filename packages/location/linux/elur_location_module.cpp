@@ -12,7 +12,7 @@
 // DesktopId "elur" — el agente GeoClue decide autorización (no hay
 // runtime-prompt; permission.request del registry devuelve granted).
 
-#include "targets/linux/src/elur_modules.h"
+#include "elur_modules.h"
 #include <gio/gio.h>
 #include <string>
 #include <unordered_map>

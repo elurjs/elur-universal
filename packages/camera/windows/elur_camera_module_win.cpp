@@ -2,7 +2,7 @@
 // (@elurjs/camera). Detecta disponibilidad de webcam vía CapabilityAccessManager
 // y captura foto cuando ffmpeg está disponible, con degradación fail-closed.
 
-#include "targets/windows/src/elur_modules.h"
+#include "elur_modules.h"
 #include <windows.h>
 #include <string>
 
@@ -36,7 +36,7 @@ public:
 
 } // namespace
 
-extern "C" void elurjs_camera_register() {
+void elurjs_camera_register() {
   elur::modules::registry().registerModule(
       std::make_unique<ElurCameraWinModule>());
 }

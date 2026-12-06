@@ -2,7 +2,7 @@
 // `navigator.mediaDevices.getUserMedia({ audio: true })` y `MediaRecorder`.
 
 import { registerWebModule } from "@elurjs/universal/native";
-import { MICROPHONE_MODULE, type RecordedAudio } from "./index";
+import type { RecordedAudio } from "./index";
 
 type ActiveSession = {
     stream: MediaStream;
@@ -89,7 +89,7 @@ async function webRecord(args: { durationMs?: number; includeBase64?: boolean; m
 
 export function registerMicrophoneWebModule(): void {
     registerWebModule({
-        name: MICROPHONE_MODULE,
+        name: "microphone",
         onCommand(_callId, command, argsJson, reply) {
             const args = (argsJson ? JSON.parse(argsJson) : {}) as Record<string, unknown>;
             const run = async (): Promise<unknown> => {

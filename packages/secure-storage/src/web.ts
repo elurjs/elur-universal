@@ -4,7 +4,6 @@
 // en localStorage).
 
 import { registerWebModule } from "@elurjs/universal/native";
-import { SECURE_STORAGE_MODULE } from "./index";
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -35,7 +34,7 @@ function fullKey(ns: unknown, key: unknown): string {
 
 export function registerSecureStorageWebModule(): void {
     registerWebModule({
-        name: SECURE_STORAGE_MODULE,
+        name: "secure_storage",
         onCommand(_callId, command, argsJson, reply) {
             const args = (argsJson ? JSON.parse(argsJson) : {}) as Record<string, unknown>;
             const subtle = globalThis.crypto?.subtle;

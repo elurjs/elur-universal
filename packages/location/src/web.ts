@@ -6,7 +6,6 @@
 // contrato (permission_denied / unavailable / timeout).
 
 import { registerWebModule } from "@elurjs/universal/native";
-import { LOCATION_MODULE } from "./index";
 
 declare const navigator: {
     geolocation?: {
@@ -25,7 +24,7 @@ declare const navigator: {
 } | undefined;
 
 registerWebModule({
-    name: LOCATION_MODULE,
+    name: "location",
     onCommand(_callId, command, _argsJson, reply) {
         if (command !== "locate") {
             reply.err("unknown_command", command);

@@ -8,8 +8,7 @@
 // app. Backend: localStorage (ausente en workers/tests → Map en
 // memoria, mismo contrato).
 
-import { registerWebModule } from "../../../src/native/webModule";
-import { KV_MODULE } from "./index";
+import { registerWebModule } from "@elurjs/universal/native";
 
 declare const localStorage: {
     getItem(k: string): string | null;
@@ -54,7 +53,7 @@ const BACKEND = typeof localStorage !== "undefined" && localStorage
 let emit: (event: string, dataJson: string) => void = () => { };
 
 registerWebModule({
-    name: KV_MODULE,
+    name: "kv",
     attach(e) { emit = e; },
     onCommand(_callId, command, argsJson, reply) {
         const args = argsJson ? JSON.parse(argsJson) : {};

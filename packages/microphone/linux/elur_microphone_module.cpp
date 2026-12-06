@@ -1,17 +1,37 @@
 // elur_microphone_module.cpp — binding Linux del módulo opcional "microphone"
-// (@elurjs/microphone). Graba audio WAV real usando `arecord` o `pw-record`.
+// (@elurjs/microphone). Graba audio WAV real usando `arecord` o `pw-record`
+// de forma asíncrona (sin bloquear la UI GTK4).
 
-#include "targets/linux/src/elur_modules.h"
+#include "elur_modules.h"
 #include <glib.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
 
 using namespace elur::modules;
+
+struct ReplyPayload {
+  Reply reply;
+  bool ok;
+  std::string body;
+};
+
+gboolean dispatchReplyOnMain(gpointer data) {
+  auto *p = static_cast<ReplyPayload *>(data);
+  if (p->reply) p->reply(p->ok, p->body);
+  delete p;
+  return G_SOURCE_REMOVE;
+}
+
+void postReply(Reply reply, bool ok, std::string body) {
+  auto *p = new ReplyPayload{std::move(reply), ok, std::move(body)};
+  g_idle_add(dispatchReplyOnMain, p);
+}
 
 std::string findAudioRecorder() {
   if (gchar *p = g_find_program_in_path("arecord")) {
@@ -161,8 +181,8 @@ public:
 
     if (command == "record") {
       std::string tool = findAudioRecorder();
-      if (tool != "arecord") {
-        reply(false, "{\"code\":\"unavailable\",\"message\":\"record acotado requiere arecord en Linux\"}");
+      if (tool.empty()) {
+        reply(false, "{\"code\":\"unavailable\",\"message\":\"arecord/pw-record no encontrado\"}");
         return;
       }
       const Json *d = args.get("durationMs");
@@ -178,32 +198,36 @@ public:
                             ? static_cast<size_t>(mb->num)
                             : (10 * 1024 * 1024);
 
-      gchar *tmpPath = g_strdup_printf("/tmp/elur-mic-%" G_GINT64_FORMAT ".wav", g_get_monotonic_time());
-      std::string path(tmpPath);
-      g_free(tmpPath);
-      std::string secStr = std::to_string(sec);
-      std::vector<gchar *> argv = {
-          const_cast<gchar *>("arecord"),
-          const_cast<gchar *>("-q"),
-          const_cast<gchar *>("-f"),
-          const_cast<gchar *>("cd"),
-          const_cast<gchar *>("-t"),
-          const_cast<gchar *>("wav"),
-          const_cast<gchar *>("-d"),
-          const_cast<gchar *>(secStr.c_str()),
-          const_cast<gchar *>(path.c_str()),
-          nullptr,
-      };
-      gint status = 0;
-      if (!g_spawn_sync(nullptr, argv.data(), nullptr,
-                        static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL |
-                                                 G_SPAWN_STDERR_TO_DEV_NULL),
-                        nullptr, nullptr, nullptr, nullptr, &status, nullptr) ||
-          status != 0) {
-        reply(true, "{\"canceled\":true}");
-        return;
-      }
-      reply(true, readRecordedJson(path, sec * 1000, includeBase64, maxBytes));
+      std::thread([sec, includeBase64, maxBytes, reply = std::move(reply)]() mutable {
+        gchar *tmpPath = g_strdup_printf("/tmp/elur-mic-%" G_GINT64_FORMAT ".wav", g_get_monotonic_time());
+        std::string path(tmpPath);
+        g_free(tmpPath);
+        std::string secStr = std::to_string(sec);
+        gint64 t0 = g_get_monotonic_time();
+        std::vector<gchar *> argv = {
+            const_cast<gchar *>("arecord"),
+            const_cast<gchar *>("-q"),
+            const_cast<gchar *>("-f"),
+            const_cast<gchar *>("cd"),
+            const_cast<gchar *>("-t"),
+            const_cast<gchar *>("wav"),
+            const_cast<gchar *>("-d"),
+            const_cast<gchar *>(secStr.c_str()),
+            const_cast<gchar *>(path.c_str()),
+            nullptr,
+        };
+        gint status = 0;
+        if (!g_spawn_sync(nullptr, argv.data(), nullptr,
+                          static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL |
+                                                   G_SPAWN_STDERR_TO_DEV_NULL),
+                          nullptr, nullptr, nullptr, nullptr, &status, nullptr) ||
+            status != 0) {
+          postReply(std::move(reply), true, "{\"canceled\":true}");
+          return;
+        }
+        gint64 elapsed = (g_get_monotonic_time() - t0) / 1000;
+        postReply(std::move(reply), true, readRecordedJson(path, elapsed, includeBase64, maxBytes));
+      }).detach();
       return;
     }
 
@@ -218,7 +242,7 @@ private:
 
 } // namespace
 
-extern "C" void elurjs_microphone_register() {
+void elurjs_microphone_register() {
   elur::modules::registry().registerModule(
       std::make_unique<ElurMicrophoneModule>());
 }

@@ -2,7 +2,7 @@
 // (@elurjs/files, ADR-0242). Abre el diálogo nativo Win32 `GetOpenFileNameW`
 // y devuelve metadata + Base64 (vía CryptBinaryToStringA) hasta `maxBytes`.
 
-#include "targets/windows/src/elur_modules.h"
+#include "elur_modules.h"
 #include <windows.h>
 #include <commdlg.h>
 #include <wincrypt.h>
@@ -130,7 +130,7 @@ public:
 
 } // namespace
 
-extern "C" void elurjs_files_register() {
+void elurjs_files_register() {
   elur::modules::registry().registerModule(
       std::make_unique<ElurFilesWinModule>());
 }

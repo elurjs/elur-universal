@@ -3,7 +3,7 @@
 // Geolocation API y `navigator.mediaDevices.getUserMedia`.
 
 import { registerWebModule } from "@elurjs/universal/native";
-import { PERMISSIONS_MODULE, type PermissionStatus } from "./index";
+import type { PermissionStatus } from "./index";
 
 const WEB_PERMISSION_MAP: Record<string, string> = {
     location: "geolocation",
@@ -113,7 +113,7 @@ async function webRequest(permission: string): Promise<PermissionStatus> {
 
 export function registerPermissionsWebModule(): void {
     registerWebModule({
-        name: PERMISSIONS_MODULE,
+        name: "permissions",
         onCommand(_callId, command, argsJson, reply) {
             const args = (argsJson ? JSON.parse(argsJson) : {}) as Record<string, unknown>;
             const perm = typeof args.permission === "string" ? args.permission.trim() : "";

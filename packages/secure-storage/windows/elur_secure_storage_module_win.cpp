@@ -3,7 +3,7 @@
 // Respaldado por Windows Credential Manager (`CredWriteW`, `CredReadW`,
 // `CredDeleteW`, `CredEnumerateW` en Advapi32 / DPAPI por usuario).
 
-#include "targets/windows/src/elur_modules.h"
+#include "elur_modules.h"
 #include <windows.h>
 #include <wincred.h>
 #include <string>
@@ -113,7 +113,7 @@ public:
 
 } // namespace
 
-extern "C" void elurjs_secure_storage_register() {
+void elurjs_secure_storage_register() {
   elur::modules::registry().registerModule(
       std::make_unique<ElurSecureStorageWinModule>());
 }

@@ -1,11 +1,11 @@
 // @elurjs/files/web — binding Web del módulo "files" sobre `<input type="file">`.
 
 import { registerWebModule } from "@elurjs/universal/native";
-import { FILES_MODULE, pickFilesViaDom, type PickFileSource } from "./index";
+import { pickFilesViaDom, type PickFileSource } from "./index";
 
 export function registerFilesWebModule(): void {
     registerWebModule({
-        name: FILES_MODULE,
+        name: "files",
         onCommand(_callId, command, argsJson, reply) {
             if (command !== "pick") {
                 reply.err("unsupported", `comando files desconocido: ${command}`);
