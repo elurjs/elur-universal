@@ -1,6 +1,6 @@
 {
   "name": "@elurjs/location",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "description": "Universal geolocation plugin for Elur Universal (Android, Web, Linux).",
   "repository": {
     "type": "git",

@@ -25,8 +25,8 @@ import type {
     ModuleEntry,
     ModuleHandle,
     NativeModuleDef,
-} from "../../../src/native/module";
-import { declareModule, NATIVE_ABI_VERSION, resolveModule } from "../../../src/native/module";
+} from "@elurjs/universal/native";
+import { declareModule, NATIVE_ABI_VERSION, resolveModule } from "@elurjs/universal/native";
 
 export const LOCATION_MODULE = "location";
 

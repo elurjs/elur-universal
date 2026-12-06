@@ -5,7 +5,7 @@
 // permission Android; PositionError.code se mapea al vocabulario del
 // contrato (permission_denied / unavailable / timeout).
 
-import { registerWebModule } from "../../../src/native/webModule";
+import { registerWebModule } from "@elurjs/universal/native";
 import { LOCATION_MODULE } from "./index";
 
 declare const navigator: {
