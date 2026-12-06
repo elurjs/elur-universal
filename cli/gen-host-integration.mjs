@@ -20,7 +20,7 @@ import {
 import { resolve, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { copyFontLicenses } from "./font-license.mjs";
-import { findLinuxHostSource } from "./lib-platforms.mjs";
+import { findLinuxHostSource, findWorkspaceBoundary } from "./lib-platforms.mjs";
 import {
     applyAppConfigGradle,
     applyAppConfigManifestScheme,
@@ -107,8 +107,8 @@ function collectManifests() {
             push(join(pkgDir, d, "elur.plugin.json"));
         }
     }
-    const nm = join(root, "node_modules");
-    if (existsSync(nm)) {
+    const scanNodeModules = (nm) => {
+        if (!existsSync(nm)) return;
         for (const d of readdirSync(nm)) {
             if (d.startsWith("@")) {
                 const scopeDir = join(nm, d);
@@ -119,6 +119,11 @@ function collectManifests() {
                 push(join(nm, d, "elur.plugin.json"));
             }
         }
+    };
+    scanNodeModules(join(root, "node_modules"));
+    const wsBoundary = findWorkspaceBoundary(root);
+    if (wsBoundary !== resolve(root)) {
+        scanNodeModules(join(wsBoundary, "node_modules"));
     }
     return files;
 }

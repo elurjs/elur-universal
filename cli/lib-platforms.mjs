@@ -112,17 +112,49 @@ function walkNodeModules(startDir, subPath) {
 }
 
 /**
+ * Encuentra la raíz del workspace más cercana que contiene `project` (un directorio
+ * padre con `elur.workspace.json` o `package.json` con `"workspaces"`). Permite
+ * resolver paquetes hoisted en workspaces npm/bun/pnpm/yarn sin cruzar a repos
+ * padres no relacionados.
+ */
+export function findWorkspaceBoundary(project) {
+    let cur = resolve(project);
+    let boundary = cur;
+    for (let depth = 0; depth < 4; depth++) {
+        const parent = dirname(cur);
+        if (parent === cur) break;
+        if (existsSync(join(parent, "elur.workspace.json"))) {
+            boundary = parent;
+            break;
+        }
+        const pj = join(parent, "package.json");
+        if (existsSync(pj)) {
+            try {
+                const parsed = JSON.parse(readFileSync(pj, "utf8"));
+                if (parsed && (Array.isArray(parsed.workspaces) || (parsed.workspaces && typeof parsed.workspaces === "object"))) {
+                    boundary = parent;
+                    break;
+                }
+            } catch { }
+        }
+        cur = parent;
+    }
+    return boundary;
+}
+
+/**
  * Devuelve el directorio instalado de `@elurjs/<name>` si está presente en
- * `project` (o en `root` cuando se corre dentro del monorepo).
+ * `project` (o hoisted en la raíz del workspace, o en `root` dentro del monorepo).
  */
 export function resolveElurPkgDir(name, project, root) {
     const isMonorepo = resolve(project) === resolve(root);
     const localDirect = join(project, "node_modules/@elurjs", name);
     if (existsSync(join(localDirect, "package.json"))) return localDirect;
     if (!isMonorepo) {
+        const boundary = findWorkspaceBoundary(project);
         const hoisted = walkNodeModules(project, join("@elurjs", name, "package.json"));
-        // Evitar cruzar accidentalmente a node_modules de otro repo padre no relacionado
-        if (hoisted && hoisted.startsWith(resolve(project))) {
+        // Permitir hoisting dentro del proyecto o su workspace raíz sin cruzar a repos ajenos
+        if (hoisted && (hoisted.startsWith(boundary + "/") || hoisted.startsWith(boundary + "\\") || hoisted === boundary)) {
             return dirname(hoisted);
         }
         return null;
@@ -148,8 +180,6 @@ export async function importToolchainModule(specifier, project, root) {
     if (root) candidates.push(root);
     for (const dir of candidates) {
         if (!dir) continue;
-        const nm = join(dir, "node_modules");
-        if (!existsSync(nm)) continue;
         const pj = join(dir, "package.json");
         if (!existsSync(pj)) continue;
         try {
@@ -176,9 +206,8 @@ export function resolveHermescBin(project, root) {
         if (!b) continue;
         const direct = join(b, "node_modules/hermes-compiler/hermesc", binSub);
         if (existsSync(direct)) return direct;
-        const nm = join(b, "node_modules");
         const pj = join(b, "package.json");
-        if (existsSync(nm) && existsSync(pj)) {
+        if (existsSync(pj)) {
             try {
                 const hcPkg = createRequire(pj).resolve("hermes-compiler/package.json");
                 const p = join(dirname(hcPkg), "hermesc", binSub);

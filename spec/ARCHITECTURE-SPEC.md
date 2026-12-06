@@ -1926,7 +1926,7 @@ Declared deferrals: downlevel steps for future `IR_VERSION` bumps (continuous ob
 
 | Lane | Result |
 | --- | --- |
-| Unit vitest | `test-sdui-security` 55 cases; full suite <!-- docgen:test-counts -->**150 files, 1494 tests**<!-- /docgen:test-counts --> |
+| Unit vitest | `test-sdui-security` 55 cases; full suite <!-- docgen:test-counts -->**151 files, 1494 tests**<!-- /docgen:test-counts --> |
 | qjs/Hermes parity | `sdui-security.js` 24/24 on both engines (correct toolchain pair — `hermesc` from the same checkout, ADR-0072); HBC 99 regenerated |
 | On-device API 35 (emulator) | signature by `eddsa` provider, 304 over etag, live `list-update`/`list-splice` in RecyclerView, worklet in UI context driving `opacity` by real scroll (pixel), statechart `observando→midiendo→publicado`, A2UI surface → `a2ui.action` with context |
 | Measured security on-device | literal `while(true)` → `InternalError: interrupted`, worklet removed, app ~3% CPU; malicious IIFE → `sdui.worklet.form` without evaluating; signature from another key under `kid:"demo"` → `sdui.sig.invalid`/`untrusted` on screen |

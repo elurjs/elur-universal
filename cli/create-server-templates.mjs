@@ -351,9 +351,10 @@ export function registerAgentHooks(gw: SduiGateway): void {
 
     writeFileSync(join(dest, "server/src/index.ts"), `import { createServer } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
 import {
-    createPemSigner, createSduiGateway, toNodeHandler,
+    createPemSigner, createSduiGateway, createWasmOracle, toNodeHandler,
 } from "@elurjs/sdui-server";
 import { registerAgentHooks } from "./agent";
 import { initialHomeSurface } from "./surfaces";
@@ -370,13 +371,24 @@ const publicKey = existsSync(pubPath)
     ? readFileSync(pubPath, "utf8").trim()
     : signer?.publicKey();
 
+let oracle = undefined;
+try {
+    const req = createRequire(import.meta.url);
+    const univDir = dirname(req.resolve("@elurjs/universal/package.json"));
+    const wasmPath = join(univDir, "native/layout-oracle/prebuilt/wasm/layout_oracle.wasm");
+    if (existsSync(wasmPath)) {
+        oracle = await createWasmOracle(readFileSync(wasmPath));
+    }
+} catch { /* oracle opcional */ }
+
 export const gateway = createSduiGateway({
     appId: "${appId}",
     publicKey,
     requireSig: Boolean(publicKey),
     signer,
+    oracle,
     authToken: process.env.ELUR_PUBLISH_TOKEN,
-    corsOrigins: host === "127.0.0.1" || host === "localhost" ? "*" : [],
+    corsOrigins: host === "127.0.0.1" || host === "localhost" || host === "0.0.0.0" ? "*" : [],
 });
 
 registerAgentHooks(gateway);
@@ -385,7 +397,7 @@ if (signer) {
 }
 
 createServer(toNodeHandler(gateway)).listen(port, host, () => {
-    console.log(\`[elur-ts] SDUI/A2UI server escuchando en http://\${host}:\${port} (aud=${appId})\`);
+    console.log(\`[elur-ts] SDUI/A2UI server escuchando en http://\${host}:\${port} (aud=${appId}, mcp=/mcp, oracle=\${oracle?.engine ?? "none"})\`);
 });
 `);
 }
@@ -449,9 +461,10 @@ export function registerAgentHooks(gw) {
     writeFileSync(join(dest, "server/src/index.mjs"), `// @ts-check
 import { createServer } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
 import {
-    createPemSigner, createSduiGateway, toNodeHandler,
+    createPemSigner, createSduiGateway, createWasmOracle, toNodeHandler,
 } from "@elurjs/sdui-server";
 import { registerAgentHooks } from "./agent.mjs";
 import { initialHomeSurface } from "./surfaces.mjs";
@@ -468,13 +481,24 @@ const publicKey = existsSync(pubPath)
     ? readFileSync(pubPath, "utf8").trim()
     : signer?.publicKey();
 
+let oracle = undefined;
+try {
+    const req = createRequire(import.meta.url);
+    const univDir = dirname(req.resolve("@elurjs/universal/package.json"));
+    const wasmPath = join(univDir, "native/layout-oracle/prebuilt/wasm/layout_oracle.wasm");
+    if (existsSync(wasmPath)) {
+        oracle = await createWasmOracle(readFileSync(wasmPath));
+    }
+} catch { /* oracle opcional */ }
+
 export const gateway = createSduiGateway({
     appId: "${appId}",
     publicKey,
     requireSig: Boolean(publicKey),
     signer,
+    oracle,
     authToken: process.env.ELUR_PUBLISH_TOKEN,
-    corsOrigins: host === "127.0.0.1" || host === "localhost" ? "*" : [],
+    corsOrigins: host === "127.0.0.1" || host === "localhost" || host === "0.0.0.0" ? "*" : [],
 });
 
 registerAgentHooks(gateway);
@@ -483,7 +507,7 @@ if (signer) {
 }
 
 createServer(toNodeHandler(gateway)).listen(port, host, () => {
-    console.log(\`[elur-js] SDUI/A2UI server escuchando en http://\${host}:\${port} (aud=${appId})\`);
+    console.log(\`[elur-js] SDUI/A2UI server escuchando en http://\${host}:\${port} (aud=${appId}, mcp=/mcp, oracle=\${oracle?.engine ?? "none"})\`);
 });
 `);
 }

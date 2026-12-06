@@ -831,22 +831,28 @@ async function reportAction(
                     ? { untrustedInputPaths } : {}),
             };
             act.clientSig = await signer.sign(actionSigPayload(act));
-            await t({
+            const resp = await t({
                 method: "POST",
                 url: base + "/action",
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify(act),
             });
+            if (resp.status >= 400) {
+                throw new Error(\`HTTP \${resp.status}: \${resp.body || "action rejected"}\`);
+            }
             return;
         }
-        await t({
+        const resp = await t({
             method: "POST",
             url: base + "/action",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ kind, platform: Platform.OS, payload }),
         });
-    } catch {
-        // Telemetría de acción best-effort.
+        if (resp.status >= 400) {
+            throw new Error(\`HTTP \${resp.status}: \${resp.body || "action rejected"}\`);
+        }
+    } catch (err) {
+        if (payload.__mutation) throw err;
     }
 }
 
@@ -1038,8 +1044,8 @@ async function applyA2uiEvent(ev: {
             activeSurfaceId = fSid;
             activeSurface = mountA2uiSurface(a2uiRenderer, fSid, {
                 actions: a2uiActions({
-                    onAction: (a) => { void reportAction("a2ui.action", a); },
-                    onFunction: (f) => { void reportAction("a2ui.function", f); },
+                    onAction: (a) => reportAction("a2ui.action", a),
+                    onFunction: (f) => reportAction("a2ui.function", f),
                 }),
                 onEmit: (name, args) => {
                     void reportAction("sdui.emit", { name, ...args });
@@ -1130,9 +1136,18 @@ async function handleGatewayEvent(ev: Record<string, unknown>): Promise<void> {
 let syncStarted = false;
 let realtimeHandle: RealtimeClientHandle | null = null;
 
+export function notifySurfaceFocus(): void {
+    void activeSurface?.notifyFocus();
+}
+
 export function startLiveSync(): void {
     if (syncStarted) return;
     syncStarted = true;
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("focus", () => {
+            notifySurfaceFocus();
+        });
+    }
     const base = gatewayUrl.value;
     realtimeHandle = createRealtimeClient({
         baseUrl: base,

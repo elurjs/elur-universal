@@ -5,6 +5,7 @@ export function pmCommands(pm: PmName): { install: string; run: string; exec: st
 export function pmBin(pm: PmName): string;
 export function resolveJsRuntime(rootDir?: string): { cmd: string; prefixArgs: string[] };
 export const TARGET_SCRIPTS: Record<string, Record<string, string>>;
+export function findWorkspaceBoundary(project: string): string;
 export function resolveElurPkgDir(name: string, project: string, root: string): string | null;
 export function importToolchainModule(specifier: string, project: string, root: string): Promise<any>;
 export function resolveHermescBin(project: string, root: string): string | null;

@@ -43,3 +43,5 @@ export type { AwsKmsClientLike, GcpKmsClientLike } from "./kms";
 export {
     makeMcpImageBlock, renderWireframePng, renderWireframePngBase64,
 } from "./previewPng";
+export { createWasmOracle } from "../../../src/sdui/wasmOracle";
+export type { OracleEvaluator } from "../../../src/sdui/wasmOracle";

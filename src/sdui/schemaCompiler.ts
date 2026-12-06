@@ -5,6 +5,7 @@
 
 import { STRICT_FLEXBOX_KEYS } from "../ir/schema";
 import { A2UI_BASIC_CATALOG_V1, A2UI_COMPONENTS } from "./a2ui";
+import { STANDARD_PERMISSIONS } from "./permissions";
 import type { SignedCatalogManifest } from "./customCatalog";
 
 export type SchemaFormat =
@@ -130,6 +131,52 @@ function buildA2uiFlatJsonSchema(opts: SchemaCompileOpts): Record<string, unknow
                             context: { type: "object" },
                         },
                     },
+                    functionCall: {
+                        type: "object",
+                        required: ["call"],
+                        additionalProperties: false,
+                        properties: {
+                            call: { type: "string" },
+                            args: { type: "object" },
+                        },
+                    },
+                    mutation: {
+                        type: "object",
+                        additionalProperties: false,
+                        properties: {
+                            id: { type: "string" },
+                            statusPath: { type: "string" },
+                            optimistic: { type: "object" },
+                            timeoutMs: { type: "number" },
+                        },
+                    },
+                    requiresPermission: {
+                        oneOf: [
+                            { type: "string", enum: [...STANDARD_PERMISSIONS] },
+                            {
+                                type: "object",
+                                required: ["permission"],
+                                additionalProperties: false,
+                                properties: {
+                                    permission: { type: "string" },
+                                    mode: { type: "string", enum: ["request", "check"] },
+                                    statusPath: { type: "string" },
+                                    deniedMessage: { type: "string" },
+                                },
+                            },
+                        ],
+                    },
+                    permission: {
+                        type: "object",
+                        required: ["action"],
+                        additionalProperties: false,
+                        properties: {
+                            action: { type: "string", enum: ["check", "request", "openSettings"] },
+                            name: { type: "string" },
+                            statusPath: { type: "string" },
+                            abortIfDenied: { type: "boolean" },
+                        },
+                    },
                 },
             },
         },
@@ -163,8 +210,25 @@ function buildA2uiFlatJsonSchema(opts: SchemaCompileOpts): Record<string, unknow
                             properties: {
                                 surfaceId: { type: "string" },
                                 catalogId: { type: "string", default: A2UI_BASIC_CATALOG_V1 },
+                                sendDataModel: { type: "boolean" },
+                                theme: { type: "object" },
+                                onMount: { type: "array", items: { type: "object" } },
+                                onFocus: { type: "array", items: { type: "object" } },
                                 dataModel: { type: "object" },
                                 components: { type: "array", items: componentItem },
+                            },
+                        },
+                        requestPermission: {
+                            type: "object",
+                            required: ["surfaceId", "permission"],
+                            additionalProperties: false,
+                            properties: {
+                                surfaceId: { type: "string" },
+                                permission: { type: "string" },
+                                mode: { type: "string", enum: ["request", "check"] },
+                                statusPath: { type: "string" },
+                                deniedMessage: { type: "string" },
+                                onResultEvent: { type: "string" },
                             },
                         },
                         updateComponents: {

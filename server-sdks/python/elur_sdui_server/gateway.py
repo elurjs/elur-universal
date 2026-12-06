@@ -725,7 +725,7 @@ class Gateway:
                         "id": rpc_id,
                         "result": {
                             "protocolVersion": "2025-03-26",
-                            "serverInfo": {"name": "elur-sdui-server-python", "version": "0.5.1"},
+                            "serverInfo": {"name": "elur-sdui-server-python", "version": "0.5.2"},
                             "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
                         },
                     },
@@ -841,7 +841,7 @@ class Gateway:
                 {
                     "name": self.cfg.app_id or "elur-sdui-server-python",
                     "description": "Elur Universal SDUI/A2UI Gateway (Python SDK)",
-                    "version": "0.5.1",
+                    "version": "0.5.2",
                     "url": origin,
                     "capabilities": {
                         "streaming": True,

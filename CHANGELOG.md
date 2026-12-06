@@ -11,6 +11,15 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.5.2] — 2026-12-06
+
+### Fixed
+
+- **Paridad completa de MCP Streamable HTTP (`POST /mcp`) en `@elurjs/sdui-server`** (`packages/sdui-server/src/gateway.ts`, `packages/sdui-server/src/index.ts`, `cli/create-server-templates.mjs`): implementadas en `tools/call` las tools `sdui_publish`, `a2ui_publish`, `a2ui_request_permission`, `sdui_catalog`, `sdui_validate`, `sdui_inspect` y `a2ui_inspect` (con evaluación geométrica Taffy 0.14 WASM + contraste WCAG AA). Los servidores `--server ts` y `--server js` cargan `layout_oracle.wasm` automáticamente en `createSduiGateway({ oracle })`.
+- **Resolución de paquetes hoisted en workspaces npm/bun/pnpm/yarn** (`cli/lib-platforms.mjs`, `cli/gen-host-integration.mjs`): `resolveElurPkgDir`, `importToolchainModule`, `resolveHermescBin` y `collectManifests` ahora reconocen la raíz del workspace (`findWorkspaceBoundary`), permitiendo `elur add android|linux|windows` y registro automático de plugins (`@elurjs/permissions`, `@elurjs/files`, `@elurjs/secure-storage`) dentro de `app/` sin duplicar `node_modules`.
+- **Shell cliente generado (`cli/create-app.mjs`)**: `onAction` propaga la promesa de `reportAction` y lanza en HTTP `>= 400` para soportar mutaciones declarativas A2UI (`action.mutation` `pending` + rollback), y conecta `window.focus` / `notifySurfaceFocus()` a `activeSurface.notifyFocus()` para `createSurface.onFocus`.
+- **Esquema MCP (`src/sdui/schemaCompiler.ts`)**: `sdui_schema` ahora expone `action.mutation`, `action.requiresPermission`, `action.permission`, `action.functionCall`, `createSurface.onMount` / `onFocus` / `theme` / `sendDataModel` y el mensaje `requestPermission`.
+
 ## [0.5.1] — 2026-12-06
 
 ### Added

@@ -4,14 +4,15 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
-    A2UI_COMPONENTS, A2UI_WIRE_VERSION, a2uiFrameHash, a2uiSnapshotHash,
+    a11yRules, A2UI_COMPONENTS, A2UI_WIRE_VERSION, a2uiFrameHash, a2uiSnapshotHash,
     buildA2aAgentCard, compileSduiSchema, createA2uiRenderer, createAguiAdapter,
     createSduiTelemetry, createTransparencyLog, diffEnvelopes, envelopeHash,
-    isolateUntrustedActionData, SDUI_VERSION, serveEnvelope,
-    signA2uiFrameWith, signEnvelopeWith, simulateEnvelope, validateEnvelope,
+    irToOracleInput, isolateUntrustedActionData, layoutRules, mountEnvelope,
+    SDUI_VERSION, serveEnvelope, signA2uiFrameWith, signEnvelopeWith,
+    simulateEnvelope, STANDARD_PERMISSIONS, validateEnvelope,
     verifyA2uiSignature, verifyEnvelopeSignature, verifyRfc9421Request,
     verifySignedAction, verifySignedEpochReset, verifySignedKeyset,
-    type A2aAgentCard, type AguiAdapter, type AguiEvent,
+    type A2aAgentCard, type AguiAdapter, type AguiEvent, type Diagnostic,
     type IsolatedActionForAgent, type OracleEvaluator, type SchemaFormat,
     type SduiEnvelope, type SduiManifest, type SduiProfile, type SduiSigner,
     type SduiTelemetry, type SignedA2uiFrame, type SignedClientAction,
@@ -1155,7 +1156,14 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                 const uri = String(msg.params?.uri ?? "");
                 let contentObj: unknown = null;
                 if (uri === "elur://catalog") {
-                    contentObj = { sdui: SDUI_VERSION, a2uiComponents: [...A2UI_COMPONENTS] };
+                    contentObj = {
+                        sdui: SDUI_VERSION,
+                        a2uiWire: A2UI_WIRE_VERSION,
+                        a2uiComponents: [...A2UI_COMPONENTS],
+                        standardPermissions: [...STANDARD_PERMISSIONS],
+                        lifecycleHooks: ["onMount", "onFocus"],
+                        features: ["action.mutation", "action.requiresPermission", "action.permission", "requestPermission"],
+                    };
                 } else if (uri === "elur://surfaces") {
                     contentObj = { rev: await store.getRev(), liveItem: await store.getLiveItem() };
                 } else if (uri === "elur://actions/recent") {
@@ -1209,13 +1217,18 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                     id: msg.id ?? null,
                     result: {
                         tools: [
-                            { name: "sdui_actions", description: "Lista acciones del cliente", inputSchema: { type: "object", properties: { clear: { type: "boolean" } } } },
-                            { name: "sdui_schema", description: "Compila gramática/Structured Output (json-schema|openai|anthropic|gemini|gbnf)", inputSchema: { type: "object", properties: { format: { type: "string" }, profile: { type: "string" }, version: { type: "string" } } } },
-                            { name: "sdui_simulate", description: "Dry-run interactivo de eventos sintéticos sobre un envelope", inputSchema: { type: "object", required: ["envelope", "events"] } },
-                            { name: "sdui_diff", description: "Compara un envelope propuesto contra el publicado", inputSchema: { type: "object", required: ["envelope"] } },
-                            { name: "a2ui_call_renderer", description: "Envía callRendererFunction A2UI v1.0 al cliente", inputSchema: { type: "object", required: ["callId", "call"] } },
-                            { name: "sdui_publish", description: "Publica un SduiEnvelope firmado", inputSchema: { type: "object", required: ["envelope"] } },
-                            { name: "a2ui_publish", description: "Publica un SignedA2uiFrame firmado", inputSchema: { type: "object", required: ["messages"] } },
+                            { name: "sdui_catalog", description: "Catálogo normativo SDUI/A2UI v2 (componentes, permisos estándar, hooks de ciclo de vida y mutaciones)", inputSchema: { type: "object", properties: {} } },
+                            { name: "sdui_schema", description: "Compila gramática/Structured Output (json-schema|openai|anthropic|gemini|gbnf)", inputSchema: { type: "object", properties: { format: { type: "string" }, profile: { type: "string" }, version: { type: "string" }, components: { type: "array", items: { type: "string" } } } } },
+                            { name: "sdui_validate", description: "Valida un SduiEnvelope v2 y devuelve diagnósticos", inputSchema: { type: "object", required: ["envelope"], properties: { envelope: { type: "object" } } } },
+                            { name: "sdui_inspect", description: "Inspecciona layout Taffy + contraste WCAG AA + diagnósticos de un SduiEnvelope en viewports", inputSchema: { type: "object", required: ["envelope"], properties: { envelope: { type: "object" }, viewport: { type: "object", properties: { w: { type: "number" }, h: { type: "number" } } } } } },
+                            { name: "a2ui_inspect", description: "Inspecciona mensajes A2UI v1.0 (layout Taffy + WCAG AA + diagnósticos) antes de publicar", inputSchema: { type: "object", required: ["messages"], properties: { surfaceId: { type: "string" }, messages: { type: "array" }, viewport: { type: "object", properties: { w: { type: "number" }, h: { type: "number" } } } } } },
+                            { name: "sdui_actions", description: "Lista acciones enviadas por clientes conectados", inputSchema: { type: "object", properties: { clear: { type: "boolean" } } } },
+                            { name: "sdui_simulate", description: "Dry-run interactivo de eventos sintéticos sobre un envelope", inputSchema: { type: "object", required: ["envelope", "events"], properties: { envelope: { type: "object" }, events: { type: "array" } } } },
+                            { name: "sdui_diff", description: "Compara un envelope propuesto contra el publicado", inputSchema: { type: "object", required: ["envelope"], properties: { doc: { type: "string" }, previous: { type: "object" }, envelope: { type: "object" } } } },
+                            { name: "a2ui_call_renderer", description: "Envía callRendererFunction A2UI v1.0 al cliente", inputSchema: { type: "object", required: ["callId", "call"], properties: { surfaceId: { type: "string" }, callId: { type: "string" }, call: { type: "string" }, args: { type: "object" } } } },
+                            { name: "a2ui_request_permission", description: "Empuja un frame firmado requestPermission al cliente en tiempo real", inputSchema: { type: "object", required: ["permission"], properties: { surfaceId: { type: "string" }, permission: { type: "string" }, mode: { type: "string", enum: ["request", "check"] }, statusPath: { type: "string" }, deniedMessage: { type: "string" }, onResultEvent: { type: "string" } } } },
+                            { name: "sdui_publish", description: "Valida, firma con Ed25519 y publica un SduiEnvelope en vivo", inputSchema: { type: "object", required: ["envelope"], properties: { doc: { type: "string" }, envelope: { type: "object" } } } },
+                            { name: "a2ui_publish", description: "Valida, firma con Ed25519 + hash-chain y publica mensajes A2UI v1.0 (superficie completa o parche O(1) con append:true)", inputSchema: { type: "object", required: ["messages"], properties: { surfaceId: { type: "string" }, append: { type: "boolean" }, messages: { type: "array" } } } },
                         ],
                     },
                 });
@@ -1228,6 +1241,106 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                     id: msg.id ?? null,
                     result: { content: [{ type: "text", text: typeof data === "string" ? data : JSON.stringify(data) }] },
                 });
+                const inspectEnvelopeGeometry = (
+                    env: SduiEnvelope,
+                    vpArg?: unknown,
+                ): { ok: boolean; engine: string; viewports: Record<string, unknown>; diagnostics: Diagnostic[] } => {
+                    const val = validateEnvelope(env);
+                    if (!val.ok) {
+                        return { ok: false, engine: config.oracle?.engine ?? "static", viewports: {}, diagnostics: val.diagnostics };
+                    }
+                    const vpObj = vpArg && typeof vpArg === "object"
+                        ? (vpArg as { w?: unknown; h?: unknown })
+                        : null;
+                    const vps: Array<{ name: string; w: number; h: number }> =
+                        vpObj && typeof vpObj.w === "number" && typeof vpObj.h === "number"
+                            ? [{ name: `${vpObj.w}x${vpObj.h}`, w: vpObj.w, h: vpObj.h }]
+                            : [
+                                { name: "phone-390x844", w: 390, h: 844 },
+                                { name: "tablet-768x1024", w: 768, h: 1024 },
+                                { name: "desktop-1280x800", w: 1280, h: 800 },
+                            ];
+                    const mounted = mountEnvelope(env, {}, { mode: "static" });
+                    const allDiags: Diagnostic[] = [...val.diagnostics, ...mounted.diagnostics];
+                    const viewports: Record<string, unknown> = {};
+                    for (const vp of vps) {
+                        const input = irToOracleInput(mounted.document.root, mounted.signals, { w: vp.w, h: vp.h });
+                        const vpDiags: Diagnostic[] = [...input.diags];
+                        let rects: Record<string, { x: number; y: number; w: number; h: number }> = {};
+                        if (config.oracle) {
+                            rects = config.oracle.evalRects(input.lines.join("\n"));
+                            vpDiags.push(...layoutRules(input.nodes, rects, { w: vp.w, h: vp.h }));
+                            vpDiags.push(...a11yRules(input.nodes, rects));
+                        }
+                        allDiags.push(...vpDiags);
+                        const errs = vpDiags.filter((d) => d.severity === "error");
+                        const warns = vpDiags.filter((d) => d.severity === "warn");
+                        viewports[vp.name] = {
+                            ok: errs.length === 0,
+                            errors: errs.length,
+                            warnings: warns.length,
+                            nodeCount: input.nodes.length,
+                            oracleEvaluated: Boolean(config.oracle),
+                            diagnostics: vpDiags,
+                        };
+                    }
+                    return {
+                        ok: allDiags.every((d) => d.severity !== "error"),
+                        engine: config.oracle?.engine ?? "static",
+                        viewports,
+                        diagnostics: allDiags,
+                    };
+                };
+                if (name === "sdui_catalog") {
+                    return replyTool({
+                        sduiVersion: SDUI_VERSION,
+                        a2uiWireVersion: A2UI_WIRE_VERSION,
+                        appId: config.appId ?? null,
+                        signed: Boolean(config.signer),
+                        oracleEngine: config.oracle?.engine ?? null,
+                        a2uiComponents: [...A2UI_COMPONENTS],
+                        standardPermissions: [...STANDARD_PERMISSIONS],
+                        lifecycleHooks: ["onMount", "onFocus"],
+                        a2uiActionExtensions: ["event", "functionCall", "mutation", "requiresPermission", "permission"],
+                        a2uiMessageTypes: ["createSurface", "updateComponents", "updateDataModel", "deleteSurface", "requestPermission"],
+                    });
+                }
+                if (name === "sdui_validate") {
+                    return replyTool(validateEnvelope(a.envelope as SduiEnvelope));
+                }
+                if (name === "sdui_inspect") {
+                    return replyTool(inspectEnvelopeGeometry(a.envelope as SduiEnvelope, a.viewport));
+                }
+                if (name === "a2ui_inspect") {
+                    const msgs = Array.isArray(a.messages) ? a.messages : [];
+                    const sid = typeof a.surfaceId === "string" && a.surfaceId
+                        ? a.surfaceId
+                        : (msgs.map((m) => {
+                            const o = m as Record<string, { surfaceId?: string } | undefined>;
+                            return o?.createSurface?.surfaceId ?? o?.updateComponents?.surfaceId ?? o?.updateDataModel?.surfaceId;
+                        }).find((s): s is string => typeof s === "string" && s.length > 0) ?? "home");
+                    const r = createA2uiRenderer();
+                    const applyDiags: Diagnostic[] = [];
+                    for (const m of msgs) applyDiags.push(...r.apply(m));
+                    const env = r.envelope(sid);
+                    const envDiags = r.envelopeDiagnostics(sid);
+                    if (!env) {
+                        return replyTool({
+                            ok: false,
+                            surfaceId: sid,
+                            diagnostics: [...applyDiags, ...envDiags],
+                        });
+                    }
+                    const report = inspectEnvelopeGeometry(env, a.viewport);
+                    const combined = [...applyDiags, ...envDiags, ...report.diagnostics];
+                    return replyTool({
+                        ok: combined.every((d) => d.severity !== "error"),
+                        surfaceId: sid,
+                        engine: report.engine,
+                        viewports: report.viewports,
+                        diagnostics: combined,
+                    });
+                }
                 if (name === "sdui_actions") {
                     return replyTool({ actions: await store.listActions(a.clear === true), rpcCalls: rpcPending });
                 }
@@ -1264,6 +1377,100 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                     };
                     broadcast({ kind: "a2ui.rpc", rev, epoch, changed: true, message: rpcMsg }, rev);
                     return replyTool({ ok: true, rev, sent: rpcMsg });
+                }
+                if (name === "sdui_publish") {
+                    if (config.dataPlaneOnly) {
+                        return replyTool({ ok: false, published: false, error: "Control Plane deshabilitado" });
+                    }
+                    const docId = typeof a.doc === "string" && a.doc ? a.doc : "home";
+                    const env = a.envelope as SduiEnvelope;
+                    const val = validateEnvelope(env);
+                    if (!val.ok) {
+                        return replyTool({ ok: false, published: false, diagnostics: val.diagnostics });
+                    }
+                    try {
+                        const res = await publishEnvelope(docId, env);
+                        return replyTool({
+                            ok: true,
+                            published: true,
+                            doc: docId,
+                            rev: res.rev,
+                            frameHash: res.frameHash,
+                            diagnostics: val.diagnostics,
+                        });
+                    } catch (err) {
+                        return replyTool({
+                            ok: false,
+                            published: false,
+                            error: err instanceof Error ? err.message : String(err),
+                        });
+                    }
+                }
+                if (name === "a2ui_publish") {
+                    if (config.dataPlaneOnly) {
+                        return replyTool({ ok: false, published: false, error: "Control Plane deshabilitado" });
+                    }
+                    const msgs = Array.isArray(a.messages) ? a.messages : [];
+                    if (msgs.length === 0) {
+                        return replyTool({ ok: false, published: false, error: "messages debe ser un array no vacío" });
+                    }
+                    const append = a.append === true;
+                    const sid = typeof a.surfaceId === "string" && a.surfaceId
+                        ? a.surfaceId
+                        : (msgs.map((m) => {
+                            const o = m as Record<string, { surfaceId?: string } | undefined>;
+                            return o?.createSurface?.surfaceId ?? o?.updateComponents?.surfaceId ?? o?.updateDataModel?.surfaceId ?? o?.requestPermission?.surfaceId;
+                        }).find((s): s is string => typeof s === "string" && s.length > 0) ?? "home");
+                    if (!append) {
+                        const r = createA2uiRenderer();
+                        const diags: Diagnostic[] = [];
+                        for (const m of msgs) diags.push(...r.apply(m));
+                        const env = r.envelope(sid);
+                        diags.push(...r.envelopeDiagnostics(sid));
+                        if (!env || diags.some((d) => d.severity === "error")) {
+                            return replyTool({ ok: false, published: false, surfaceId: sid, diagnostics: diags });
+                        }
+                    }
+                    try {
+                        const res = await publishA2ui(sid, msgs, { append });
+                        return replyTool({
+                            ok: true,
+                            published: true,
+                            surfaceId: sid,
+                            append,
+                            rev: res.rev,
+                            frameHash: res.frameHash,
+                        });
+                    } catch (err) {
+                        return replyTool({
+                            ok: false,
+                            published: false,
+                            error: err instanceof Error ? err.message : String(err),
+                        });
+                    }
+                }
+                if (name === "a2ui_request_permission") {
+                    if (config.dataPlaneOnly) {
+                        return replyTool({ ok: false, published: false, error: "Control Plane deshabilitado" });
+                    }
+                    const sid = typeof a.surfaceId === "string" && a.surfaceId ? a.surfaceId : "home";
+                    const perm = typeof a.permission === "string" ? a.permission.trim() : "";
+                    if (!perm) {
+                        return replyTool({ ok: false, published: false, error: "permission es requerido" });
+                    }
+                    const msgObj = {
+                        version: "1.0",
+                        requestPermission: {
+                            surfaceId: sid,
+                            permission: perm,
+                            mode: a.mode === "check" ? "check" : "request",
+                            ...(typeof a.statusPath === "string" ? { statusPath: a.statusPath } : {}),
+                            ...(typeof a.deniedMessage === "string" ? { deniedMessage: a.deniedMessage } : {}),
+                            ...(typeof a.onResultEvent === "string" ? { onResultEvent: a.onResultEvent } : {}),
+                        },
+                    };
+                    const res = await publishA2ui(sid, [msgObj], { append: true });
+                    return replyTool({ ok: true, published: true, surfaceId: sid, rev: res.rev, frameHash: res.frameHash, sent: msgObj });
                 }
                 return jsonRes(req, 200, {
                     jsonrpc: "2.0",

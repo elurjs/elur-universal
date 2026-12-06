@@ -1,6 +1,6 @@
 {
   "name": "@elurjs/sdui-server",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Web-Standard SDUI/A2UI server SDK (SDUI_GATEWAY_VERSION 1, ADR-0230..0239) for TypeScript and JavaScript across Node 20+, Bun, Deno, and Cloudflare Workers.",
   "repository": {
     "type": "git",
@@ -27,7 +27,7 @@
     "build": "node build.mjs && tsc -p tsconfig.build.json"
   },
   "peerDependencies": {
-    "@elurjs/universal": "^0.5.1"
+    "@elurjs/universal": "^0.5.2"
   },
   "peerDependenciesMeta": {
     "@elurjs/universal": {
