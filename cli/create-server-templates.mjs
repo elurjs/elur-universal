@@ -108,7 +108,7 @@ export function scaffoldServerWorkspace(opts) {
 
     const serverDevCmd =
         serverLang === "go"
-            ? "cd server && go run ./cmd/server"
+            ? "cd server && go mod tidy && go run ./cmd/server"
             : serverLang === "py"
                 ? "cd server && python3 src/main.py"
                 : serverLang === "ts"
@@ -127,8 +127,8 @@ export function scaffoldServerWorkspace(opts) {
         scripts: {
             "dev:server": serverDevCmd,
             "dev:app": `cd app && ${pm.run} dev`,
-            "tck:server": `cd app && elur sdui tck-server --url http://127.0.0.1:8471 --tier GW-T3 --key ../contracts/keys/app.key --aud ${appId}`,
-            "keys:rotate": "cd app && elur sdui keygen --out ../contracts/keys/app-next",
+            "tck:server": `elur sdui tck-server --url http://127.0.0.1:8471 --tier GW-T3 --key ./contracts/keys/app.key --aud ${appId}`,
+            "keys:rotate": "elur sdui keygen --out ./contracts/keys/app-next",
         },
     }, null, 2) + "\n");
 
@@ -152,10 +152,10 @@ function scaffoldGoServer({ dest, root, slug, appName, appId, isLocal, pkgVersio
         "",
         "go 1.23",
         "",
-        `require github.com/elurjs/elur-sdui-go v${pkgVersion}`,
+        `require github.com/elurjs/elur-universal/server-sdks/go v${pkgVersion}`,
     ];
     if (isLocal) {
-        goModLines.push("", `replace github.com/elurjs/elur-sdui-go => ${join(root, "server-sdks/go")}`);
+        goModLines.push("", `replace github.com/elurjs/elur-universal/server-sdks/go => ${join(root, "server-sdks/go")}`);
     }
     writeFileSync(join(dest, "server/go.mod"), goModLines.join("\n") + "\n");
 
@@ -198,7 +198,7 @@ import (
 	"fmt"
 	"sync/atomic"
 
-	elursdui "github.com/elurjs/elur-sdui-go"
+	elursdui "github.com/elurjs/elur-universal/server-sdks/go"
 )
 
 // RegisterActionHooks connects client actions to signed O(1) A2UI patches.
@@ -227,7 +227,7 @@ import (
 
 	"${slug}/server/internal/agents"
 	"${slug}/server/internal/surfaces"
-	elursdui "github.com/elurjs/elur-sdui-go"
+	elursdui "github.com/elurjs/elur-universal/server-sdks/go"
 )
 
 func main() {

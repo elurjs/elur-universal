@@ -10,6 +10,7 @@
 
 import { describe, it, expect, afterEach } from "vitest";
 import { createServer, type Server } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,6 +26,19 @@ import { runServerTck } from "../../cli/tck-server.mjs";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const ELUR_CLI = join(ROOT, "cli/elur.mjs");
 const GO_BIN = existsSync("/usr/local/go/bin/go") ? "/usr/local/go/bin/go" : "go";
+
+async function getFreePort(): Promise<number> {
+    return new Promise((res, rej) => {
+        const s = createNetServer();
+        s.unref();
+        s.on("error", rej);
+        s.listen(0, "127.0.0.1", () => {
+            const addr = s.address();
+            const port = typeof addr === "object" && addr ? addr.port : 0;
+            s.close(() => res(port));
+        });
+    });
+}
 
 async function waitHealth(url: string, timeoutMs = 15000): Promise<void> {
     const deadline = Date.now() + timeoutMs;
@@ -140,7 +154,7 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
         if (goCheck.status !== 0 || !goVerMatch || Number(goVerMatch[1]) < 23) {
             return;
         }
-        const port = 19700 + Math.floor(Math.random() * 200);
+        const port = await getFreePort();
         const goErr: string[] = [];
         const goProc = spawn(GO_BIN, ["run", "./cmd/server"], {
             cwd: join(wsDir, "server"),
@@ -222,7 +236,7 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
             cwd: ROOT,
         }).status).toBe(0);
 
-        const port = 19300 + Math.floor(Math.random() * 200);
+        const port = await getFreePort();
         const gw = spawn("bun", [
             ELUR_CLI, "sdui", "gateway",
             "--port", String(port),
@@ -309,7 +323,7 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
         expect(existsSync(join(wsDir, "server/src/main.py"))).toBe(true);
         expect(existsSync(join(wsDir, "contracts/keys/app.key"))).toBe(true);
 
-        const port = 19500 + Math.floor(Math.random() * 200);
+        const port = await getFreePort();
         const pySrv = spawn("python3", ["src/main.py"], {
             cwd: join(wsDir, "server"),
             env: {

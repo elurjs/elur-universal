@@ -46,7 +46,7 @@ import {
 } from "../src/sdui/index.ts";
 import { CAPABILITY_PLATFORMS } from "../src/ir/schema.ts";
 import { createReconciler } from "../src/reconciler/reconciler.ts";
-import { makeMcpImageBlock } from "../packages/sdui-server/src/previewPng.ts";
+import { makeMcpImageBlock } from "../src/sdui/previewPng.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);

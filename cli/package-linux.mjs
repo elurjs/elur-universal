@@ -328,6 +328,7 @@ if (FORMATS.includes("deb")) {
     for (const top of ["opt", "usr"]) cpSync(join(stage, top), join(pkg, top), { recursive: true });
     rmSync(stage, { recursive: true, force: true });
     mkdirSync(join(pkg, "DEBIAN"), { recursive: true });
+    chmodSync(join(pkg, "DEBIAN"), 0o755);
     writeFileSync(join(pkg, "DEBIAN/control"),
         `Package: elur-${NAME}
 Version: ${VERSION}

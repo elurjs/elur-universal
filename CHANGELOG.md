@@ -11,6 +11,16 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.4.6] — 2026-12-06
+
+### Fixed
+
+- **CLI `elur sdui *` en instalaciones npm (`ERR_MODULE_NOT_FOUND` de `previewPng.ts`)** (`src/sdui/previewPng.ts`, `packages/sdui-server/src/previewPng.ts`, `cli/sdui.mjs`): se movió `previewPng.ts` a `src/sdui/previewPng.ts` (incluido en el tarball publicado de `@elurjs/universal`) con re-export desde `packages/sdui-server/src/previewPng.ts`, eliminando la única importación `../packages/` del CLI público.
+- **Resolución del binario `elur` en scripts raíz del workspace** (`cli/create-server-templates.mjs`): `tck:server` y `keys:rotate` ahora invocan `elur` directamente desde la raíz del workspace (donde `node_modules/.bin/elur` está hoisted) en lugar de hacer `cd app && elur ...`, evitando `elur: command not found` bajo `bun`/`npm` workspaces.
+- **Módulo Go del SDK y `go.sum` en `--server go`** (`server-sdks/go/go.mod`, `cli/create-server-templates.mjs`): se corrigió el module path a `github.com/elurjs/elur-universal/server-sdks/go` (matching del tag `server-sdks/go/v0.4.6` en el monorepo) y `dev:server` ahora ejecuta `go mod tidy && go run ./cmd/server` para generar `go.sum` automáticamente en proyectos nuevos.
+- **Colisión de puertos en tests unitarios paralelos (`G3-Py`)** (`tests/unit/test-sdui-fase2-server-tck.test.ts`, `tests/unit/test-sdui-hardening.test.ts`): se reemplazaron los rangos aleatorios superpuestos (`19500+random`) por puertos efímeros asignados por el SO (`getFreePort()` vía `node:net`), eliminando fallos intermitentes `401`/`404` al correr la suite completa en paralelo.
+- **Permisos `DEBIAN/` en `elur package linux` bajo `umask 000`** (`cli/package-linux.mjs`): se fijan explícitamente permisos `0755` en el directorio `DEBIAN/` antes de invocar `dpkg-deb --build`.
+
 ## [0.4.5] — 2026-12-05
 
 ### Fixed

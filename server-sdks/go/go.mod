@@ -1,3 +1,3 @@
-module github.com/elurjs/elur-sdui-go
+module github.com/elurjs/elur-universal/server-sdks/go
 
 go 1.23

@@ -9,6 +9,7 @@ import {
     verify as cryptoVerify,
 } from "node:crypto";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { createServer } from "node:net";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -325,7 +326,16 @@ describe("ADR-0228 — Hardening E2E del Gateway CLI y Scaffold elur create", ()
         }).status).toBe(0);
 
         const pubSigner = makeSigner("ci-pub");
-        const port = 19500 + Math.floor(Math.random() * 400);
+        const port = await new Promise<number>((res, rej) => {
+            const s = createServer();
+            s.unref();
+            s.on("error", rej);
+            s.listen(0, "127.0.0.1", () => {
+                const a = s.address();
+                const p = typeof a === "object" && a ? a.port : 0;
+                s.close(() => res(p));
+            });
+        });
         const gwUrl = `http://127.0.0.1:${port}`;
         const gw = await startGateway(port, [
             "--pubkey", `${keyPfx}.pub`,
