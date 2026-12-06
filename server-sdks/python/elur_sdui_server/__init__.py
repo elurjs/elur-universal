@@ -27,7 +27,13 @@ from .crypto import (
     verify_signed_epoch_reset,
     verify_signed_keyset,
 )
-from .gateway import Gateway, GatewayConfig
+from .gateway import (
+    Gateway,
+    GatewayConfig,
+    SessionScope,
+    UserPrincipal,
+    format_scope_key,
+)
 from .jcs import jcs_dumps
 
 __all__ = [
@@ -38,6 +44,9 @@ __all__ = [
     "Ed25519Signer",
     "Gateway",
     "GatewayConfig",
+    "SessionScope",
+    "UserPrincipal",
+    "format_scope_key",
     "SduiSig",
     "Signer",
     "a2ui_frame_hash",

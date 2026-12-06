@@ -51,6 +51,13 @@ class ElurImageService<V : Any, B : Any>(
          * clásico HttpURLConnection+decodeSampled.
          */
         private val fetchRemoteDecoded: ((src: String, targetPx: Int) -> B?)? = null,
+        /**
+         * ADR-0242: caché en disco LRU opcional (puro JVM, sin tipos Android).
+         * Cuando se provee `diskCacheDir`, los bytes descargados por `fetchRemote`
+         * se persisten en disco (clave SHA-256 de src+bucket) con evicción LRU por mtime.
+         */
+        private val diskCacheDir: java.io.File? = null,
+        private val maxDiskCacheBytes: Long = DEFAULT_MAX_DISK_BYTES,
 ) {
     /** Clave de request/cache: src + bucket de destino. */
     private data class ReqKey(val src: String, val bucket: Int)
@@ -116,6 +123,54 @@ class ElurImageService<V : Any, B : Any>(
         }
     }
 
+    private fun diskFileFor(key: ReqKey): java.io.File? {
+        val dir = diskCacheDir ?: return null
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val digest = md.digest("${key.src}#${key.bucket}".toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }
+        return java.io.File(dir, "$hex.img")
+    }
+
+    private fun readDiskCache(key: ReqKey): ByteArray? {
+        val f = diskFileFor(key) ?: return null
+        if (!f.isFile) return null
+        return try {
+            f.setLastModified(System.currentTimeMillis())
+            val bytes = f.readBytes()
+            if (bytes.isNotEmpty() && bytes.size <= MAX_IMAGE_BYTES) bytes else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun writeDiskCache(key: ReqKey, bytes: ByteArray) {
+        val dir = diskCacheDir ?: return
+        if (bytes.isEmpty() || bytes.size > MAX_IMAGE_BYTES) return
+        try {
+            if (!dir.exists()) dir.mkdirs()
+            val target = diskFileFor(key) ?: return
+            val tmp = java.io.File(dir, "${target.name}.tmp")
+            tmp.writeBytes(bytes)
+            tmp.renameTo(target)
+            trimDiskCache(dir)
+        } catch (_: Exception) {
+            // Fallo de E/S en disco nunca rompe la entrega en memoria.
+        }
+    }
+
+    private fun trimDiskCache(dir: java.io.File) {
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".img") } ?: return
+        var total = 0L
+        for (f in files) total += f.length()
+        if (total <= maxDiskCacheBytes) return
+        files.sortBy { it.lastModified() }
+        for (f in files) {
+            if (total <= maxDiskCacheBytes) break
+            val len = f.length()
+            if (f.delete()) total -= len
+        }
+    }
+
     private fun loadRemote(holderId: Int, view: V, src: String, targetPx: Int) {
         val key = ReqKey(src, destBucket(targetPx))
         cache.get(key)?.let { bmp ->
@@ -141,13 +196,20 @@ class ElurImageService<V : Any, B : Any>(
                 var bmp: B? = null
                 var fetched = 0
                 try {
-                    if (fetchRemoteDecoded != null) {
-                        bmp = fetchRemoteDecoded.invoke(src, key.bucket)
-                    } else {
-                        val bytes = fetchRemote(src)
-                        fetched = bytes.size
-                        inFlightBytes.addAndGet(fetched)
-                        bmp = decode(bytes, key.bucket)
+                    val cachedBytes = readDiskCache(key)
+                    if (cachedBytes != null) {
+                        bmp = decode(cachedBytes, key.bucket)
+                    }
+                    if (bmp == null) {
+                        if (fetchRemoteDecoded != null) {
+                            bmp = fetchRemoteDecoded.invoke(src, key.bucket)
+                        } else {
+                            val bytes = fetchRemote(src)
+                            fetched = bytes.size
+                            inFlightBytes.addAndGet(fetched)
+                            bmp = decode(bytes, key.bucket)
+                            if (bmp != null) writeDiskCache(key, bytes)
+                        }
                     }
                     // Presión total: si las vistas ya retienen más que el
                     // presupuesto live, cachear solo degrada — se entrega
@@ -312,6 +374,8 @@ class ElurImageService<V : Any, B : Any>(
             )
 
     companion object {
+        /** Caché en disco LRU por defecto: 50 MiB (ADR-0242). */
+        const val DEFAULT_MAX_DISK_BYTES = 50L * 1024L * 1024L
         const val MAX_IMAGE_BYTES = 16 * 1024 * 1024
         const val MAX_IMAGE_SIDE = 1024
         const val MAX_IMAGE_QUEUE = 64

@@ -8,22 +8,32 @@ con `elur create`. Todo verificado contra `cli/elur.mjs`, `cli/add-platform.mjs`
 
 ## 1. Instalación y arquitectura de paquetes
 
-El ecosistema distribuye 7 paquetes npm en versiones sincronizadas (lockstep, `0.4.x`) más los SDKs oficiales de servidor en Go y Python:
+El ecosistema distribuye paquetes npm en versiones sincronizadas (lockstep, `0.5.x`), módulos nativos opcionales y los SDKs oficiales de servidor en Go y Python:
 
-- **`@elurjs/universal`** — Core + Web + SDUI/A2UI v2 (`<surface-slot>`,
+- **`@elurjs/universal`** — Core + Web + SDUI/A2UI v2 (sesiones aisladas,
+  mutaciones declarativas con rollback optimista, `<surface-slot>`,
   oráculo Taffy `layout_oracle.wasm` ~422 KB con Flexbox + CSS Grid Level 1
-  embebido y auditoría WCAG AA; alias `yoga_oracle.wasm`) + CLI ligero
-  (`bin: elur`). No arrastra `hermes-compiler`, `@babel/*` ni plantillas nativas.
+  embebido y auditoría WCAG AA), OAuth 2.0 + PKCE (`src/auth/`),
+  `multipart/form-data` (`ElurFormData`/`ElurFile`) + selector nativo
+  `pickFiles`/`pickImage`, capa de datos reactiva `useQuery`/`useMutation`
+  (`src/data/`) y CLI ligero (`bin: elur`). No arrastra `hermes-compiler`,
+  `@babel/*` ni plantillas nativas.
 - **`@elurjs/sdui-server`** — SDK de servidor SDUI/A2UI v2 para Node.js 20+ y
-  Bun (Gateway HTTP/SSE, Control Plane RFC 9421 / Bearer / JWT, stores
-  Memory/File/SQLite WAL/Postgres/Redis, signers PEM + AWS/GCP/Vault KMS,
-  HPKE RFC 9180, MCP Streamable HTTP `/mcp`, AG-UI y A2A; certificado `GW-T3+verify`).
-- **`server-sdks/go`** (`github.com/elurjs/elur-universal/server-sdks/go@v0.4.x`) —
-  SDK de servidor en Go 1.23+ con paridad de wire v2 (RFC 8785 JCS, Ed25519,
-  SSE, `/serve`, `/publish`, `/action`, `/mcp`, A2A, AG-UI; certificado `GW-T3`).
+  Bun (Gateway HTTP/SSE con **sesiones multi-usuario aisladas**
+  `(tenantId, userId, surfaceId)` + `createJwtUserAuthenticator` HS256/EdDSA,
+  Control Plane RFC 9421 / Bearer / JWT, stores Memory/File/SQLite WAL/Postgres/Redis,
+  signers PEM + AWS/GCP/Vault KMS, HPKE RFC 9180, MCP Streamable HTTP `/mcp`,
+  AG-UI y A2A; certificado `GW-T3+verify`).
+- **`@elurjs/secure-storage`** *(opcional, solo si la app guarda tokens/secretos en el dispositivo)* —
+  almacenamiento cifrado respaldado por el SO (Android Keystore AES-256-GCM,
+  Windows Credential Manager DPAPI, Linux Secret Service y WebCrypto AES-256-GCM
+  en memoria).
+- **`server-sdks/go`** (`github.com/elurjs/elur-universal/server-sdks/go@v0.5.x`) —
+  SDK de servidor en Go 1.23+ con paridad de wire v2 y aislamiento multi-usuario
+  (`PublishA2UIScoped`, `PublishDataPatchScoped`, `AuthenticateUser`, certificado `GW-T3`).
 - **`server-sdks/python`** (`elur-sdui-server`, Python 3.10+) — SDK de servidor
-  con adaptador ASGI (FastAPI/Starlette/Uvicorn) y servidor HTTP nativo, paridad
-  de wire v2 (RFC 8785 JCS, Ed25519, SSE, `/mcp`, A2A, AG-UI; certificado `GW-T3`).
+  con adaptador ASGI (FastAPI/Starlette/Uvicorn), servidor HTTP nativo y aislamiento
+  multi-usuario (`UserPrincipal`, `SessionScope`, `authenticate_user`, certificado `GW-T3`).
 - **`@elurjs/windows`** (+ **`@elurjs/windows-x64`** automático en Windows x64) —
   host WinUI 3 precompilado (`elur-windows.exe` + `Bootstrap.dll`, incluye
   `realtime` SSE, `crypto` v1.1 y `Slider.step`) + fuentes MSBuild de respaldo.
@@ -42,7 +52,8 @@ cd mi-app && npm install
 npx @elurjs/universal@latest create mi-app-ai \
   --mode universal-ai --server ts --auth rfc9421 --store sqlite
 cd mi-app-ai && npm install   # (o `bun install` — instala los workspaces app/ y server/)
-npm run dev:server            # en otra terminal: npm run dev:app
+npm run dev                   # arranca server + app juntos (`elur dev-workspace`)
+# o por separado: npm run dev:server  y  npm run dev:app
 
 # Variantes de servidor soportadas en --server:
 #   --server ts  → TypeScript (@elurjs/sdui-server + tsx)
@@ -178,8 +189,10 @@ Scripts del scaffold (`create-app.mjs`):
 
 - Toolchain completo: `node_modules/@elurjs/universal/cli/commands.mjs`
   (catálogo de comandos y flags, incluyendo `elur sdui schema|tck-server|eject|promote|mcp|gateway`).
-- Arquitectura SDUI/A2UI v2 y producción (Control Plane, KMS, stores, HPKE):
-  `docs/SDUI-ARQUITECTURA.md` y `docs/skills/elur-sdui-mcp/SKILL.md`.
+- Arquitectura SDUI/A2UI v2 y producción (Control Plane, sesiones multi-usuario, KMS, stores, HPKE):
+  `docs/SDUI-ARQUITECTURA.md`, `docs/adr/0242-auth-sesiones-mutaciones-a2ui-multipart-y-data-layer.md` y `docs/skills/elur-sdui-mcp/SKILL.md`.
+- Ejemplo de referencia full-stack CRUD (login JWT + sesiones aisladas + SQLite + mutaciones A2UI + multipart + `useQuery`/`useMutation`):
+  `examples/crud-ai/`.
 - Loop dev y hot reload: el watcher preserva el snapshot de navegación
   y estado entre rebuilds; `--dev-fast` omite la generación de
   bytecode; web recarga sola por SSE.

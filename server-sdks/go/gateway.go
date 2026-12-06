@@ -44,6 +44,59 @@ type StoredFrame struct {
 	Frame map[string]any
 }
 
+type UserPrincipal struct {
+	UserID   string         `json:"userId"`
+	TenantID string         `json:"tenantId,omitempty"`
+	Roles    []string       `json:"roles,omitempty"`
+	Claims   map[string]any `json:"claims,omitempty"`
+}
+
+type SessionScope struct {
+	UserID   string `json:"userId,omitempty"`
+	TenantID string `json:"tenantId,omitempty"`
+}
+
+// FormatScopeKey returns an isolated storage key for (tenantId, userId, id).
+func FormatScopeKey(scope *SessionScope, id string) string {
+	if scope == nil || (scope.UserID == "" && scope.TenantID == "") {
+		return id
+	}
+	t := scope.TenantID
+	if t == "" {
+		t = "_"
+	}
+	u := scope.UserID
+	if u == "" {
+		u = "_"
+	}
+	return fmt.Sprintf("u:%s:%s:%s", t, u, id)
+}
+
+func scopeMatches(target *SessionScope, sub *SessionScope) bool {
+	if target == nil || (target.UserID == "" && target.TenantID == "") {
+		return true
+	}
+	if sub == nil {
+		return false
+	}
+	if target.TenantID != "" && sub.TenantID != target.TenantID {
+		return false
+	}
+	if target.UserID != "" && sub.UserID != target.UserID {
+		return false
+	}
+	return true
+}
+
+func principalToScope(u *UserPrincipal) *SessionScope {
+	if u == nil {
+		return nil
+	}
+	return &SessionScope{UserID: u.UserID, TenantID: u.TenantID}
+}
+
+type UserAuthenticator func(r *http.Request) (*UserPrincipal, error)
+
 type ActionHandler func(ctx context.Context, entry map[string]any) error
 
 type Config struct {
@@ -60,30 +113,38 @@ type Config struct {
 	AllowAnyCORS      bool
 	MaxBodyBytes      int64
 	Oracle            Oracle
+	AuthenticateUser  UserAuthenticator
+	RequireUserAuth   bool
+}
+
+type sseClient struct {
+	ch    chan []byte
+	scope *SessionScope
 }
 
 type Gateway struct {
-	cfg            Config
-	epoch          string
-	mu             sync.RWMutex
-	rev            int64
-	seqFloor       int64
-	docs           map[string]map[string]any
-	a2uiHistory    map[string][]any
-	a2uiFrames     map[string][]StoredFrame
-	a2uiLastHash   map[string]string
-	liveItem       map[string]any
-	actions        []map[string]any
-	keyset         map[string]any
-	lastEpochReset map[string]any
-	sessions       map[string]string
-	sessionSeq     map[string]int64
-	seenNonces     map[string]bool
-	knownHashes    map[string]bool
-	handlers       map[string][]ActionHandler
+	cfg             Config
+	epoch           string
+	mu              sync.RWMutex
+	rev             int64
+	seqFloor        int64
+	docs            map[string]map[string]any
+	a2uiHistory     map[string][]any
+	a2uiFrames      map[string][]StoredFrame
+	a2uiLastHash    map[string]string
+	liveItem        map[string]any
+	scopedLiveItems map[string]map[string]any
+	actions         []map[string]any
+	keyset          map[string]any
+	lastEpochReset  map[string]any
+	sessions        map[string]string
+	sessionSeq      map[string]int64
+	seenNonces      map[string]bool
+	knownHashes     map[string]bool
+	handlers        map[string][]ActionHandler
 
 	sseMu      sync.Mutex
-	sseClients map[chan []byte]struct{}
+	sseClients map[*sseClient]struct{}
 	metrics    *GatewayMetrics
 }
 
@@ -109,20 +170,21 @@ func NewGateway(cfg Config) *Gateway {
 		cfg.RootPublicKey = cfg.PublicKey
 	}
 	return &Gateway{
-		cfg:          cfg,
-		epoch:        randomEpoch(),
-		seqFloor:     1,
-		docs:         map[string]map[string]any{},
-		a2uiHistory:  map[string][]any{},
-		a2uiFrames:   map[string][]StoredFrame{},
-		a2uiLastHash: map[string]string{},
-		sessions:     map[string]string{},
-		sessionSeq:   map[string]int64{},
-		seenNonces:   map[string]bool{},
-		knownHashes:  map[string]bool{},
-		handlers:     map[string][]ActionHandler{},
-		sseClients:   map[chan []byte]struct{}{},
-		metrics:      newGatewayMetrics(),
+		cfg:             cfg,
+		epoch:           randomEpoch(),
+		seqFloor:        1,
+		docs:            map[string]map[string]any{},
+		a2uiHistory:     map[string][]any{},
+		a2uiFrames:      map[string][]StoredFrame{},
+		a2uiLastHash:    map[string]string{},
+		scopedLiveItems: map[string]map[string]any{},
+		sessions:        map[string]string{},
+		sessionSeq:      map[string]int64{},
+		seenNonces:      map[string]bool{},
+		knownHashes:     map[string]bool{},
+		handlers:        map[string][]ActionHandler{},
+		sseClients:      map[*sseClient]struct{}{},
+		metrics:         newGatewayMetrics(),
 	}
 }
 
@@ -137,6 +199,10 @@ func (g *Gateway) Handler() http.Handler {
 }
 
 func (g *Gateway) PublishDataPatch(ctx context.Context, surfaceID string, patches map[string]any) (int64, string, error) {
+	return g.PublishDataPatchScoped(ctx, surfaceID, patches, nil)
+}
+
+func (g *Gateway) PublishDataPatchScoped(ctx context.Context, surfaceID string, patches map[string]any, scope *SessionScope) (int64, string, error) {
 	msgs := make([]any, 0, len(patches))
 	for k, v := range patches {
 		p := k
@@ -152,15 +218,20 @@ func (g *Gateway) PublishDataPatch(ctx context.Context, surfaceID string, patche
 			},
 		})
 	}
-	return g.PublishA2UI(ctx, surfaceID, msgs, true)
+	return g.PublishA2UIScoped(ctx, surfaceID, msgs, true, scope)
 }
 
-func (g *Gateway) PublishA2UI(_ context.Context, surfaceID string, messages []any, appendMode bool) (int64, string, error) {
+func (g *Gateway) PublishA2UI(ctx context.Context, surfaceID string, messages []any, appendMode bool) (int64, string, error) {
+	return g.PublishA2UIScoped(ctx, surfaceID, messages, appendMode, nil)
+}
+
+func (g *Gateway) PublishA2UIScoped(_ context.Context, surfaceID string, messages []any, appendMode bool, scope *SessionScope) (int64, string, error) {
+	storageSid := FormatScopeKey(scope, surfaceID)
 	g.mu.Lock()
 	seq := g.seqFloor
 	var prevHash any = nil
 	if appendMode {
-		if h, ok := g.a2uiLastHash[surfaceID]; ok {
+		if h, ok := g.a2uiLastHash[storageSid]; ok {
 			prevHash = h
 		}
 	}
@@ -173,6 +244,14 @@ func (g *Gateway) PublishA2UI(_ context.Context, surfaceID string, messages []an
 		"messages":  messages,
 		"seq":       seq,
 		"prevHash":  prevHash,
+	}
+	if scope != nil {
+		if scope.TenantID != "" {
+			frame["tenant"] = scope.TenantID
+		}
+		if scope.UserID != "" {
+			frame["sessionId"] = scope.UserID
+		}
 	}
 	if g.cfg.AppID != "" {
 		frame["aud"] = g.cfg.AppID
@@ -193,7 +272,7 @@ func (g *Gateway) PublishA2UI(_ context.Context, surfaceID string, messages []an
 			"sig": sig.Sig,
 		}
 	}
-	status, body := g.acceptA2UI(frame)
+	status, body := g.acceptA2UIScoped(frame, scope)
 	if status != http.StatusOK {
 		return 0, "", fmt.Errorf("publish A2UI failed (%d): %v", status, body)
 	}
@@ -202,7 +281,11 @@ func (g *Gateway) PublishA2UI(_ context.Context, surfaceID string, messages []an
 	return rev, fh, nil
 }
 
-func (g *Gateway) PublishEnvelope(_ context.Context, docID string, env map[string]any) (int64, string, error) {
+func (g *Gateway) PublishEnvelope(ctx context.Context, docID string, env map[string]any) (int64, string, error) {
+	return g.PublishEnvelopeScoped(ctx, docID, env, nil)
+}
+
+func (g *Gateway) PublishEnvelopeScoped(_ context.Context, docID string, env map[string]any, scope *SessionScope) (int64, string, error) {
 	g.mu.Lock()
 	seq := g.seqFloor
 	g.mu.Unlock()
@@ -217,6 +300,11 @@ func (g *Gateway) PublishEnvelope(_ context.Context, docID string, env map[strin
 	if g.cfg.AppID != "" {
 		if _, ok := cp["aud"]; !ok {
 			cp["aud"] = g.cfg.AppID
+		}
+	}
+	if scope != nil && scope.TenantID != "" {
+		if _, ok := cp["tenant"]; !ok {
+			cp["tenant"] = scope.TenantID
 		}
 	}
 	if _, ok := cp["seq"]; !ok {
@@ -243,7 +331,7 @@ func (g *Gateway) PublishEnvelope(_ context.Context, docID string, env map[strin
 			}
 		}
 	}
-	status, body := g.acceptSDUI(docID, cp)
+	status, body := g.acceptSDUIScoped(docID, cp, scope)
 	if status != http.StatusOK {
 		return 0, "", fmt.Errorf("publish SDUI failed (%d): %v", status, body)
 	}
@@ -252,7 +340,27 @@ func (g *Gateway) PublishEnvelope(_ context.Context, docID string, env map[strin
 	return rev, fh, nil
 }
 
-func (g *Gateway) broadcast(payload map[string]any, rev int64) {
+func (g *Gateway) resolveUser(w http.ResponseWriter, r *http.Request) (*UserPrincipal, bool) {
+	if g.cfg.AuthenticateUser == nil {
+		if g.cfg.RequireUserAuth {
+			g.writeJSON(w, r, http.StatusUnauthorized, map[string]any{"ok": false, "error": "user authentication required"})
+			return nil, false
+		}
+		return nil, true
+	}
+	u, err := g.cfg.AuthenticateUser(r)
+	if err != nil || (u == nil && g.cfg.RequireUserAuth) {
+		g.writeJSON(w, r, http.StatusUnauthorized, map[string]any{"ok": false, "error": "user not authenticated"})
+		return nil, false
+	}
+	return u, true
+}
+
+func (g *Gateway) broadcast(payload map[string]any, rev int64, targetScope ...*SessionScope) {
+	var scope *SessionScope
+	if len(targetScope) > 0 {
+		scope = targetScope[0]
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return
@@ -260,9 +368,12 @@ func (g *Gateway) broadcast(payload map[string]any, rev int64) {
 	msg := []byte(fmt.Sprintf("id: %d\ndata: %s\n\n", rev, raw))
 	g.sseMu.Lock()
 	defer g.sseMu.Unlock()
-	for ch := range g.sseClients {
+	for cl := range g.sseClients {
+		if !scopeMatches(scope, cl.scope) {
+			continue
+		}
 		select {
-		case ch <- msg:
+		case cl.ch <- msg:
 		default:
 			// Slow consumer backpressure: drop frame without blocking hub.
 		}
@@ -418,6 +529,11 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) handleServe(w http.ResponseWriter, r *http.Request) {
+	user, okAuth := g.resolveUser(w, r)
+	if !okAuth {
+		return
+	}
+	userScope := principalToScope(user)
 	raw, tooBig, err := g.readLimitedBody(r, g.cfg.MaxBodyBytes)
 	if tooBig {
 		g.writeJSON(w, r, http.StatusRequestEntityTooLarge, map[string]any{"ok": false})
@@ -438,7 +554,12 @@ func (g *Gateway) handleServe(w http.ResponseWriter, r *http.Request) {
 		env = e
 	} else if doc, ok := req0["doc"].(string); ok && docIDRe.MatchString(doc) {
 		g.mu.RLock()
-		env = g.docs[doc]
+		if userScope != nil {
+			env = g.docs[FormatScopeKey(userScope, doc)]
+		}
+		if env == nil {
+			env = g.docs[doc]
+		}
 		g.mu.RUnlock()
 	}
 	if env == nil {
@@ -494,12 +615,29 @@ func (g *Gateway) handleServe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) handlePoll(w http.ResponseWriter, r *http.Request) {
+	user, okAuth := g.resolveUser(w, r)
+	if !okAuth {
+		return
+	}
+	userScope := principalToScope(user)
 	q := r.URL.Query()
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	if sid := q.Get("surfaceId"); sid != "" {
-		if hist, ok := g.a2uiHistory[sid]; ok {
-			flist := g.a2uiFrames[sid]
+		resolvedKey := sid
+		var hist []any
+		var ok bool
+		if userScope != nil {
+			sk := FormatScopeKey(userScope, sid)
+			if h, exists := g.a2uiHistory[sk]; exists {
+				hist, ok, resolvedKey = h, true, sk
+			}
+		}
+		if !ok {
+			hist, ok = g.a2uiHistory[sid]
+		}
+		if ok {
+			flist := g.a2uiFrames[resolvedKey]
 			frames := make([]any, 0, len(flist))
 			for _, f := range flist {
 				frames = append(frames, f.Frame)
@@ -524,15 +662,30 @@ func (g *Gateway) handlePoll(w http.ResponseWriter, r *http.Request) {
 	}
 	clientEpoch := q.Get("epoch")
 	regressed := since > g.rev || (clientEpoch != "" && clientEpoch != g.epoch)
-	if (g.rev > since || regressed) && g.liveItem != nil {
-		out := cloneMap(g.liveItem)
+	var live map[string]any
+	scopedUsed := false
+	if userScope != nil {
+		if sl := g.scopedLiveItems[FormatScopeKey(userScope, "*")]; sl != nil {
+			live = sl
+			scopedUsed = true
+		}
+	}
+	if live == nil {
+		live = g.liveItem
+	}
+	if (g.rev > since || regressed) && live != nil {
+		out := cloneMap(live)
 		out["rev"] = g.rev
 		out["epoch"] = g.epoch
 		out["reset"] = regressed
 		out["changed"] = true
 		if out["kind"] == "a2ui" {
 			sid, _ := out["surfaceId"].(string)
-			flist := g.a2uiFrames[sid]
+			storageSid := sid
+			if scopedUsed && userScope != nil {
+				storageSid = FormatScopeKey(userScope, sid)
+			}
+			flist := g.a2uiFrames[storageSid]
 			full := since == 0 || regressed || (len(flist) > 0 && since < flist[0].Rev)
 			var picked []map[string]any
 			for _, item := range flist {
@@ -555,7 +708,7 @@ func (g *Gateway) handlePoll(w http.ResponseWriter, r *http.Request) {
 			out["frames"] = framesOut
 			out["append"] = allAppend
 			if full {
-				out["messages"] = g.a2uiHistory[sid]
+				out["messages"] = g.a2uiHistory[storageSid]
 			} else {
 				out["messages"] = merged
 			}
@@ -575,6 +728,11 @@ func (g *Gateway) handlePoll(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) handleStream(w http.ResponseWriter, r *http.Request) {
+	user, okAuth := g.resolveUser(w, r)
+	if !okAuth {
+		return
+	}
+	userScope := principalToScope(user)
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		g.writeJSON(w, r, http.StatusInternalServerError, map[string]any{"ok": false})
@@ -588,8 +746,15 @@ func (g *Gateway) handleStream(w http.ResponseWriter, r *http.Request) {
 	g.mu.RLock()
 	rev := g.rev
 	initial := map[string]any{"rev": rev, "epoch": g.epoch, "changed": false}
-	if g.liveItem != nil {
-		initial = cloneMap(g.liveItem)
+	var live map[string]any
+	if userScope != nil {
+		live = g.scopedLiveItems[FormatScopeKey(userScope, "*")]
+	}
+	if live == nil {
+		live = g.liveItem
+	}
+	if live != nil {
+		initial = cloneMap(live)
 		initial["rev"] = rev
 		initial["epoch"] = g.epoch
 		initial["changed"] = true
@@ -600,13 +765,13 @@ func (g *Gateway) handleStream(w http.ResponseWriter, r *http.Request) {
 	_, _ = fmt.Fprintf(w, "id: %d\ndata: %s\n\n", rev, raw)
 	flusher.Flush()
 
-	ch := make(chan []byte, 32)
+	cl := &sseClient{ch: make(chan []byte, 32), scope: userScope}
 	g.sseMu.Lock()
-	g.sseClients[ch] = struct{}{}
+	g.sseClients[cl] = struct{}{}
 	g.sseMu.Unlock()
 	defer func() {
 		g.sseMu.Lock()
-		delete(g.sseClients, ch)
+		delete(g.sseClients, cl)
 		g.sseMu.Unlock()
 	}()
 
@@ -614,7 +779,7 @@ func (g *Gateway) handleStream(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
-		case msg := <-ch:
+		case msg := <-cl.ch:
 			_, _ = w.Write(msg)
 			flusher.Flush()
 		}
@@ -622,6 +787,10 @@ func (g *Gateway) handleStream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) handleAction(w http.ResponseWriter, r *http.Request) {
+	user, okAuth := g.resolveUser(w, r)
+	if !okAuth {
+		return
+	}
 	raw, tooBig, err := g.readLimitedBody(r, 64*1024)
 	if tooBig {
 		g.writeJSON(w, r, http.StatusRequestEntityTooLarge, map[string]any{"ok": false})
@@ -691,6 +860,9 @@ func (g *Gateway) handleAction(w http.ResponseWriter, r *http.Request) {
 	}
 	if isolated != nil {
 		entry["isolated"] = isolated
+	}
+	if user != nil {
+		entry["user"] = user
 	}
 	g.mu.Lock()
 	g.actions = append(g.actions, entry)
@@ -846,6 +1018,20 @@ func (g *Gateway) handlePublish(w http.ResponseWriter, r *http.Request) {
 		g.writeJSON(w, r, http.StatusBadRequest, map[string]any{"ok": false})
 		return
 	}
+	var pubScope *SessionScope
+	if sm, ok := pub["scope"].(map[string]any); ok {
+		uid, _ := sm["userId"].(string)
+		tid, _ := sm["tenantId"].(string)
+		if uid != "" || tid != "" {
+			pubScope = &SessionScope{UserID: uid, TenantID: tid}
+		}
+	} else {
+		uid, _ := pub["targetUserId"].(string)
+		tid, _ := pub["targetTenantId"].(string)
+		if uid != "" || tid != "" {
+			pubScope = &SessionScope{UserID: uid, TenantID: tid}
+		}
+	}
 	kind, _ := pub["kind"].(string)
 	if kind == "" {
 		if _, hasMsgs := pub["messages"].([]any); hasMsgs {
@@ -855,7 +1041,7 @@ func (g *Gateway) handlePublish(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if kind == "a2ui" {
-		status, body := g.acceptA2UI(pub)
+		status, body := g.acceptA2UIScoped(pub, pubScope)
 		g.writeJSON(w, r, status, body)
 		return
 	}
@@ -868,11 +1054,15 @@ func (g *Gateway) handlePublish(w http.ResponseWriter, r *http.Request) {
 		g.writeJSON(w, r, http.StatusBadRequest, map[string]any{"ok": false})
 		return
 	}
-	status, body := g.acceptSDUI(docName, env)
+	status, body := g.acceptSDUIScoped(docName, env, pubScope)
 	g.writeJSON(w, r, status, body)
 }
 
 func (g *Gateway) acceptSDUI(docName string, env map[string]any) (int, map[string]any) {
+	return g.acceptSDUIScoped(docName, env, nil)
+}
+
+func (g *Gateway) acceptSDUIScoped(docName string, env map[string]any, scope *SessionScope) (int, map[string]any) {
 	ver, ok := toInt(env["sdui"])
 	if !ok || (ver != 1 && ver != 2) {
 		return http.StatusBadRequest, map[string]any{
@@ -918,7 +1108,8 @@ func (g *Gateway) acceptSDUI(docName string, env map[string]any) (int, map[strin
 		}
 		g.seqFloor = s + 1
 	}
-	g.docs[docName] = env
+	storageKey := FormatScopeKey(scope, docName)
+	g.docs[storageKey] = env
 	g.knownHashes[fHash] = true
 	g.rev++
 	rev := g.rev
@@ -930,13 +1121,17 @@ func (g *Gateway) acceptSDUI(docName string, env map[string]any) (int, map[strin
 		"frameHash": fHash,
 		"updatedAt": time.Now().UnixMilli(),
 	}
-	g.liveItem = item
+	if scope != nil && (scope.UserID != "" || scope.TenantID != "") {
+		g.scopedLiveItems[FormatScopeKey(scope, "*")] = item
+	} else {
+		g.liveItem = item
+	}
 	g.mu.Unlock()
 
 	bcast := cloneMap(item)
 	bcast["epoch"] = g.epoch
 	bcast["changed"] = true
-	g.broadcast(bcast, rev)
+	g.broadcast(bcast, rev, scope)
 
 	_, signed := env["sig"]
 	return http.StatusOK, map[string]any{
@@ -952,6 +1147,10 @@ func (g *Gateway) acceptSDUI(docName string, env map[string]any) (int, map[strin
 }
 
 func (g *Gateway) acceptA2UI(pub map[string]any) (int, map[string]any) {
+	return g.acceptA2UIScoped(pub, nil)
+}
+
+func (g *Gateway) acceptA2UIScoped(pub map[string]any, scope *SessionScope) (int, map[string]any) {
 	msgs, ok := pub["messages"].([]any)
 	if !ok || len(msgs) == 0 {
 		return http.StatusBadRequest, map[string]any{
@@ -1010,9 +1209,10 @@ func (g *Gateway) acceptA2UI(pub map[string]any) (int, map[string]any) {
 			}
 		}
 	}
+	storageSid := FormatScopeKey(scope, sid)
 	if ver >= 2 && appendMode {
 		if ph, exists := frame["prevHash"]; exists {
-			wantPrev := g.a2uiLastHash[sid]
+			wantPrev := g.a2uiLastHash[storageSid]
 			gotPrev, _ := ph.(string)
 			if wantPrev != "" && gotPrev != wantPrev {
 				g.mu.Unlock()
@@ -1028,17 +1228,17 @@ func (g *Gateway) acceptA2UI(pub map[string]any) (int, map[string]any) {
 	}
 	var snapshot []any
 	if appendMode {
-		snapshot = append(append([]any{}, g.a2uiHistory[sid]...), msgs...)
+		snapshot = append(append([]any{}, g.a2uiHistory[storageSid]...), msgs...)
 	} else {
 		snapshot = append([]any{}, msgs...)
-		g.a2uiFrames[sid] = nil
+		g.a2uiFrames[storageSid] = nil
 	}
-	g.a2uiHistory[sid] = snapshot
-	g.a2uiLastHash[sid] = fHash
+	g.a2uiHistory[storageSid] = snapshot
+	g.a2uiLastHash[storageSid] = fHash
 	g.knownHashes[fHash] = true
 	g.rev++
 	rev := g.rev
-	g.a2uiFrames[sid] = append(g.a2uiFrames[sid], StoredFrame{Rev: rev, Frame: frame})
+	g.a2uiFrames[storageSid] = append(g.a2uiFrames[storageSid], StoredFrame{Rev: rev, Frame: frame})
 	item := map[string]any{
 		"rev":              rev,
 		"kind":             "a2ui",
@@ -1052,14 +1252,18 @@ func (g *Gateway) acceptA2UI(pub map[string]any) (int, map[string]any) {
 		"frame":            frame,
 		"updatedAt":        time.Now().UnixMilli(),
 	}
-	g.liveItem = item
+	if scope != nil && (scope.UserID != "" || scope.TenantID != "") {
+		g.scopedLiveItems[FormatScopeKey(scope, "*")] = item
+	} else {
+		g.liveItem = item
+	}
 	g.mu.Unlock()
 
 	bcast := cloneMap(item)
 	bcast["epoch"] = g.epoch
 	bcast["frames"] = []any{frame}
 	bcast["changed"] = true
-	g.broadcast(bcast, rev)
+	g.broadcast(bcast, rev, scope)
 
 	_, signed := frame["sig"]
 	return http.StatusOK, map[string]any{

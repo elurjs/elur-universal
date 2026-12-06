@@ -10,7 +10,7 @@ The conformance levels themselves are defined in [`TCK-CONFORMANCE.md`](TCK-CONF
 
 | Level | What it validates | Infrastructure | State |
 | --- | --- | --- | --- |
-| Unit | IR, signals, reconciler, transport, router, modules, state | vitest + jsdom in `tests/unit/` — <!-- docgen:test-counts -->**148 files, 1494 tests**<!-- /docgen:test-counts --> | Verified (<!-- docgen:unit-measured -->2026-11-20<!-- /docgen:unit-measured -->) |
+| Unit | IR, signals, reconciler, transport, router, modules, state | vitest + jsdom in `tests/unit/` — <!-- docgen:test-counts -->**149 files, 1494 tests**<!-- /docgen:test-counts --> | Verified (<!-- docgen:unit-measured -->2026-11-20<!-- /docgen:unit-measured -->) |
 | Engine parity | The same test in QuickJS-ng and Hermes | `tests/parity/` + `tests/stress/` — **<!-- docgen:parity-runs -->126/126<!-- /docgen:parity-runs --> runs, 0 fail**; `tests/parity-negative/` meta-tests that the runner detects failures (no-marker, zero-asserts, rejects-async) | Verified |
 | Wire corpus | Byte-exact vectors of the binary transport | `cli/gen-wire-corpus.mjs` + lanes — **24/24 exact cases** on both engines | Verified |
 | Wire property tests | Arbitraries derived from `wireSchema` (P1–P4) | fast-check + mirror decoder — caught `str16` overflow | Implemented (ADR-0119) |
@@ -406,7 +406,7 @@ Audited dependencies (2026-10-12): none forces the choice — JS runtime MIT/0BS
 
 ## 8. Decision registry: what each ADR built
 
-The ADRs live in `docs/adr/` (ADR-0002…0012 exist as index entries of the v4.1 era; <!-- docgen:adr-range -->the formal texts run from 0013 to 0239 (227 ADRs)<!-- /docgen:adr-range -->). This table registers **what was built**, not the history — each ADR cited in the specification is normative source of the described functionality.
+The ADRs live in `docs/adr/` (ADR-0002…0012 exist as index entries of the v4.1 era; <!-- docgen:adr-range -->the formal texts run from 0013 to 0242 (230 ADRs)<!-- /docgen:adr-range -->). This table registers **what was built**, not the history — each ADR cited in the specification is normative source of the described functionality.
 
 <!-- docgen:adr-registry -->
 | ADR | Decision |
@@ -640,6 +640,7 @@ The ADRs live in `docs/adr/` (ADR-0002…0012 exist as index entries of the v4.1
 | 0239 | Replacement of Meta Yoga with Taffy 0.14 behind engine-agnostic C-ABI (`native/layout/elur_layout.h`), CSS Grid Level 1 across hosts/web/SSR/SDUI, and `layout_oracle.wasm` (~426 KB without WASI) |
 | 0240 | Full Taffy eligibility in Android `ElurListView` (`RecyclerView` with `flexShrink`/`flexBasis`/`min*`/`max*`/`rowGap`/`columnGap`, button `styleBinds`, dirty-leaf re-measure on recycle), flash-free cold start (`drainMeasureBatch` null-filter, Debug `declaredEngine`, skip `.js` on HBC, pre-draw gate + `reportFullyDrawn()`), and R8 keep rules for `fbjni`/`SoLoader` |
 | 0241 | Hardened `GW-T3` conformance (`tck-server.mjs` executing MCP `initialize`/`tools`/`resources`/`prompts`, A2A, AG-UI + optional `--verify-tools`; full parity in Go & Python SDKs + HTTP `413` socket drain), structural `updateComponents` draft/focus/selection preservation (`a2uiSurface.ts` + maintenance scenario #13), and JSON↔Markdown benchmark audit gate (`check-bench-json.mjs`) |
+| 0242 | Production app pillars: multi-user isolated sessions `(tenantId, userId, surfaceId)` + JWT Data Plane auth across TS/JS, Go, and Python gateways; optional client `@elurjs/secure-storage` (Android Keystore AES-256-GCM, Windows Credential Manager, Linux Secret Service, WebCrypto) + OAuth 2.0 PKCE (`src/auth/oauth.ts`, Android Custom Tabs); declarative A2UI mutation lifecycle (`idle→pending→success\|error` + auto button disable + optimistic rollback); RFC 7578 `multipart/form-data` uploads (`ElurFormData`/`ElurFile`/`bodyBase64`) + native file/image picker (`src/native/files.ts`, `ElurFilesModule.kt`); reactive client data layer (`useQuery`/`useMutation`/`QueryClient`); Android `ItemTouchHelper` swipe actions + 50 MiB LRU disk image cache + `placeholderColor`; unified `elur dev-workspace` command and full-stack SQLite `examples/crud-ai/` |
 <!-- /docgen:adr-registry -->
 
 ---

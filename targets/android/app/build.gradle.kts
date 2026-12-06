@@ -128,6 +128,7 @@ android {
             java.srcDir("../../../packages/i18n/android/src/main/java")
             java.srcDir("../../../packages/kv/android/src/main/java")
             java.srcDir("../../../packages/location/android/src/main/java")
+            java.srcDir("../../../packages/secure-storage/android/src/main/java")
             // END ELUR MODULE SOURCES
         }
         named("test") {

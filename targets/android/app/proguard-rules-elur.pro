@@ -12,3 +12,4 @@
 -keep class com.elurjs.i18n.ElurI18nModule { *; }
 -keep class com.elurjs.kv.ElurKvModule { *; }
 -keep class com.elurjs.location.ElurLocationModule { *; }
+-keep class com.elurjs.securestorage.ElurSecureStorageModule { *; }

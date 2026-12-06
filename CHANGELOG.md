@@ -11,6 +11,23 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.5.0] — 2026-12-06
+
+### Added
+
+- **`ADR-0242`** ([docs/adr/0242-auth-sesiones-mutaciones-a2ui-multipart-y-data-layer.md](docs/adr/0242-auth-sesiones-mutaciones-a2ui-multipart-y-data-layer.md)): pilares completos para aplicaciones reales en producción (auth/sesiones aisladas, mutaciones A2UI, multipart/files, capa de datos cliente, gestos/caché Android y CRUD de referencia).
+- **Sesiones multi-usuario aisladas en los 3 SDKs de servidor (`TS/JS`, `Go` y `Python`)**:
+  - `SduiUserPrincipal` / `SduiSessionScope` / `formatScopeKey` (`u:<tenant>:<user>:<id>`), `authenticateUser` y `requireUserAuth` sobre el Data Plane (`/poll`, `/serve`, `/stream` SSE y `/action`), aislando streams SSE e historiales por `(tenantId, userId, surfaceId)` e inyectando `user` verificado en `onAction`.
+  - Nuevo [packages/sdui-server/src/auth.ts](packages/sdui-server/src/auth.ts): `createJwtUserAuthenticator`, `signUserJwt` y `verifyUserJwt` (HS256 + EdDSA sobre WebCrypto, cero dependencias).
+  - Paridad completa en [server-sdks/go/gateway.go](server-sdks/go/gateway.go) (`PublishA2UIScoped`, `PublishDataPatchScoped`, `PublishEnvelopeScoped`) y [server-sdks/python/elur_sdui_server/gateway.py](server-sdks/python/elur_sdui_server/gateway.py).
+- **Nuevo paquete opcional cliente `@elurjs/secure-storage`** (`packages/secure-storage/`): almacenamiento cifrado de tokens y secretos respaldado por el SO (Android Keystore AES-256-GCM, Windows Credential Manager DPAPI, Linux Secret Service y WebCrypto AES-256-GCM no extractable en memoria; fail-closed cuando no está disponible).
+- **OAuth 2.0 + PKCE (RFC 7636 S256)** (`src/auth/oauth.ts`, `ElurAuthSessionModule.kt`): `generatePkcePair`, `buildAuthorizationUrl`, `parseAuthCallback`, `exchangeAuthorizationCode`, `refreshAccessToken`, `openAuthSession` (Chrome Custom Tabs + deep link en Android) y `runOAuthPkceFlow`.
+- **Ciclo declarativo de mutaciones A2UI (`idle → pending → success | error`)** (`src/sdui/a2ui.ts`, `src/sdui/a2uiSurface.ts`): `action.mutation` deshabilita el botón automáticamente mientras `pending === true`, aplica parches optimistas en `batch()` y realiza **rollback automático** exacto al valor previo si la mutación falla o expira (`timeoutMs`).
+- **Subida `multipart/form-data` y selector nativo de archivos/imágenes** (`src/native/http.ts`, `src/native/files.ts`, `ElurHttpModule.kt`, `ElurFilesModule.kt`): `ElurBlob`, `ElurFile`, `ElurFormData`, `encodeMultipartFormData`, soporte binario `bodyBase64` en `http.request`, y `pickFiles` / `pickImage` / `pickedFileToElurFile` (Android SAF `ACTION_OPEN_DOCUMENT` + fallback Web `<input type="file">`).
+- **Capa ligera de datos cliente (`useQuery` / `useMutation` / `QueryClient`)** (`src/data/index.ts`): caché reactiva sobre signals, `staleTimeMs`, deduplicación de peticiones in-flight, retry exponencial, invalidación por prefijo y mutaciones con optimismo/rollback (`onMutate` → `onError`).
+- **Gestos de lista y caché de imágenes en disco en Android** (`ElurListView.kt`, `ElurImageService.kt`, `ElurRenderer.kt`, `src/backends/web/index.ts`): `swipeActions` nativo con `ItemTouchHelper` (`left`/`right` con fondo y etiqueta), caché LRU en disco de 50 MiB por SHA-256 de `(src, bucket)` en `ElurImageService`, y `placeholderColor` inmediato en Android y Web.
+- **Comando `dev` unificado en workspaces y ejemplo oficial CRUD completo**: `elur dev-workspace` (`cli/dev-workspace.mjs`, registrado como `"dev": "elur dev-workspace"` en workspaces `--mode universal-ai` / `--mode hybrid`) y aplicación de referencia [examples/crud-ai/](examples/crud-ai/README.md) (login JWT + sesiones aisladas + SQLite + mutaciones A2UI + subida multipart + `useQuery`/`useMutation`).
+
 ## [0.4.9] — 2026-12-06
 
 ### Fixed

@@ -489,6 +489,10 @@ class MainActivity : ComponentActivity() {
         if (ElurCryptoModule.isSupported()) {
             renderer.registerModule(ElurCryptoModule())
         }
+        // ADR-0242: módulo "auth_session" (OAuth 2.0 + PKCE vía Custom Tabs + deep link)
+        // y módulo "files" (selector de documentos/imágenes SAF).
+        renderer.registerModule(ElurAuthSessionModule(this))
+        renderer.registerModule(ElurFilesModule(this))
         // ADR-0184: módulo "http" — transporte del cliente SDUI. El
         // permiso INTERNET está en el manifest; cleartext queda acotado
         // por network_security_config (10.0.2.2 = host del emulador) —
@@ -682,8 +686,17 @@ class MainActivity : ComponentActivity() {
      * Deep link → JS: "__elur_deeplink" con path+query (el host se ignora — el router navega en
      * path-space). Llamado tras init (handlers ya registrados) y en onNewIntent (singleTop).
      */
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        if (ElurFilesModule.handleActivityResult(this, requestCode, resultCode, data)) return
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
     private fun dispatchDeepLink(intent: android.content.Intent?) {
         val uri = intent?.data ?: return
+        // ADR-0242: si hay una sesión OAuth 2.0 + PKCE activa esperando este scheme://,
+        // consumimos el callback aquí sin navegar el router de la app.
+        if (ElurAuthSessionModule.handleDeepLink(uri.toString())) return
         // Ruta reservada del host: avisos OSS — nativa, no necesita sesión
         // JS viva ni una ruta de la app (ElurLicensesActivity).
         if (uri.path == "/_licenses") {

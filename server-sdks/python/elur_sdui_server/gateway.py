@@ -47,6 +47,51 @@ def _random_epoch() -> str:
 
 
 @dataclass
+class UserPrincipal:
+    user_id: str
+    tenant_id: str = ""
+    roles: list[str] = field(default_factory=list)
+    claims: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"userId": self.user_id}
+        if self.tenant_id:
+            out["tenantId"] = self.tenant_id
+        if self.roles:
+            out["roles"] = list(self.roles)
+        if self.claims:
+            out["claims"] = dict(self.claims)
+        return out
+
+
+@dataclass
+class SessionScope:
+    user_id: str = ""
+    tenant_id: str = ""
+
+
+def format_scope_key(scope: SessionScope | None, item_id: str) -> str:
+    if scope is None or (not scope.user_id and not scope.tenant_id):
+        return item_id
+    return f"u:{scope.tenant_id or '_'}:{scope.user_id or '_'}:{item_id}"
+
+
+def _scope_matches(target: SessionScope | None, sub: SessionScope | None) -> bool:
+    if target is None or (not target.user_id and not target.tenant_id):
+        return True
+    if sub is None:
+        return False
+    if target.tenant_id and sub.tenant_id != target.tenant_id:
+        return False
+    if target.user_id and sub.user_id != target.user_id:
+        return False
+    return True
+
+
+UserAuthenticator = Callable[[Mapping[str, str], str], UserPrincipal | None]
+
+
+@dataclass
 class GatewayConfig:
     app_id: str = ""
     public_key: str = ""
@@ -60,6 +105,8 @@ class GatewayConfig:
     cors_origins: list[str] = field(default_factory=list)
     allow_any_cors: bool = True
     max_body_bytes: int = 1024 * 1024
+    authenticate_user: UserAuthenticator | None = None
+    require_user_auth: bool = False
 
 
 class Gateway:
@@ -92,6 +139,7 @@ class Gateway:
         self._a2ui_frames: dict[str, list[tuple[int, dict[str, Any]]]] = {}
         self._a2ui_last_hash: dict[str, str] = {}
         self._live_item: dict[str, Any] | None = None
+        self._scoped_live_items: dict[str, dict[str, Any]] = {}
         self._actions: list[dict[str, Any]] = []
         self._keyset: dict[str, Any] | None = None
         self._keyset_version = 0
@@ -102,18 +150,23 @@ class Gateway:
         self._handlers: dict[str, list[ActionHandler]] = {}
 
         self._sse_lock = threading.Lock()
-        self._sse_clients: set[queue.Queue[bytes]] = set()
+        self._sse_clients: list[tuple[queue.Queue[bytes], SessionScope | None]] = []
 
     def on_action(self, kind: str, fn: ActionHandler) -> None:
         with self._lock:
             self._handlers.setdefault(kind, []).append(fn)
 
     def publish_a2ui(
-        self, surface_id: str, messages: list[Any], append: bool = False
+        self,
+        surface_id: str,
+        messages: list[Any],
+        append: bool = False,
+        scope: SessionScope | None = None,
     ) -> tuple[int, str]:
+        storage_sid = format_scope_key(scope, surface_id)
         with self._lock:
             seq = self._seq_floor
-            prev_hash = self._a2ui_last_hash.get(surface_id) if append else None
+            prev_hash = self._a2ui_last_hash.get(storage_sid) if append else None
         frame: dict[str, Any] = {
             "a2ui": A2UI_WIRE_VERSION,
             "surfaceId": surface_id,
@@ -122,17 +175,25 @@ class Gateway:
             "seq": seq,
             "prevHash": prev_hash,
         }
+        if scope is not None:
+            if scope.tenant_id:
+                frame["tenant"] = scope.tenant_id
+            if scope.user_id:
+                frame["sessionId"] = scope.user_id
         if self.cfg.app_id:
             frame["aud"] = self.cfg.app_id
         if self.cfg.signer is not None:
             frame["sig"] = self.cfg.signer.sign(a2ui_sig_payload(frame)).to_dict()
-        status, body = self._accept_a2ui(frame)
+        status, body = self._accept_a2ui(frame, scope=scope)
         if status != 200:
             raise RuntimeError(f"publish_a2ui failed ({status}): {body}")
         return int(body["rev"]), str(body["frameHash"])
 
     def publish_data_patch(
-        self, surface_id: str, patches: Mapping[str, Any]
+        self,
+        surface_id: str,
+        patches: Mapping[str, Any],
+        scope: SessionScope | None = None,
     ) -> tuple[int, str]:
         msgs = []
         for k, v in patches.items():
@@ -147,9 +208,14 @@ class Gateway:
                     },
                 }
             )
-        return self.publish_a2ui(surface_id, msgs, append=True)
+        return self.publish_a2ui(surface_id, msgs, append=True, scope=scope)
 
-    def publish_envelope(self, doc_id: str, env: Mapping[str, Any]) -> tuple[int, str]:
+    def publish_envelope(
+        self,
+        doc_id: str,
+        env: Mapping[str, Any],
+        scope: SessionScope | None = None,
+    ) -> tuple[int, str]:
         with self._lock:
             seq = self._seq_floor
         cp = copy.deepcopy(dict(env))
@@ -157,27 +223,52 @@ class Gateway:
         cp.setdefault("docId", doc_id)
         if self.cfg.app_id:
             cp.setdefault("aud", self.cfg.app_id)
+        if scope is not None and scope.tenant_id:
+            cp.setdefault("tenant", scope.tenant_id)
         cp.setdefault("seq", seq)
         cp.setdefault("etag", f"{doc_id}@{cp['seq']}")
         if self.cfg.signer is not None and "sig" not in cp:
             cp["sig"] = self.cfg.signer.sign(sig_payload(cp)).to_dict()
-        status, body = self._accept_sdui(doc_id, cp)
+        status, body = self._accept_sdui(doc_id, cp, scope=scope)
         if status != 200:
             raise RuntimeError(f"publish_envelope failed ({status}): {body}")
         return int(body["rev"]), str(body["frameHash"])
 
-    def _broadcast(self, payload: dict[str, Any], rev: int) -> None:
+    def _resolve_user(
+        self, headers: Mapping[str, str], raw_path: str
+    ) -> tuple[bool, UserPrincipal | None]:
+        if self.cfg.authenticate_user is None:
+            if self.cfg.require_user_auth:
+                return False, None
+            return True, None
+        u = self.cfg.authenticate_user(headers, raw_path)
+        if u is None and self.cfg.require_user_auth:
+            return False, None
+        return True, u
+
+    def _broadcast(
+        self,
+        payload: dict[str, Any],
+        rev: int,
+        scope: SessionScope | None = None,
+    ) -> None:
         raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         msg = f"id: {rev}\ndata: ".encode("utf-8") + raw + b"\n\n"
         with self._sse_lock:
-            dead: list[queue.Queue[bytes]] = []
-            for q in self._sse_clients:
+            dead: list[tuple[queue.Queue[bytes], SessionScope | None]] = []
+            for entry in self._sse_clients:
+                q, sub_scope = entry
+                if not _scope_matches(scope, sub_scope):
+                    continue
                 try:
                     q.put_nowait(msg)
                 except queue.Full:
-                    dead.append(q)
-            for q in dead:
-                self._sse_clients.discard(q)
+                    dead.append(entry)
+            for entry in dead:
+                try:
+                    self._sse_clients.remove(entry)
+                except ValueError:
+                    pass
 
     def _cors_headers(self, req_headers: Mapping[str, str]) -> dict[str, str]:
         origin = req_headers.get("origin", "")
@@ -215,7 +306,9 @@ class Gateway:
                 return True, ""
         return False, "unauthorized control plane request"
 
-    def _accept_sdui(self, doc_id: str, env: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    def _accept_sdui(
+        self, doc_id: str, env: dict[str, Any], scope: SessionScope | None = None
+    ) -> tuple[int, dict[str, Any]]:
         if not _DOC_ID_RE.match(doc_id):
             return 400, {"ok": False, "error": "invalid doc id"}
         sdui_ver = env.get("sdui")
@@ -246,13 +339,20 @@ class Gateway:
             fh = envelope_hash(env)
             self._rev += 1
             rev = self._rev
-            self._docs[doc_id] = copy.deepcopy(env)
+            storage_key = format_scope_key(scope, doc_id)
+            self._docs[storage_key] = copy.deepcopy(env)
             self._known_hashes.add(fh)
-            self._live_item = {"kind": "sdui", "doc": doc_id, "envelope": copy.deepcopy(env)}
-        self._broadcast({"kind": "sdui", "rev": rev, "doc": doc_id, "frameHash": fh}, rev)
+            item = {"kind": "sdui", "doc": doc_id, "envelope": copy.deepcopy(env)}
+            if scope is not None and (scope.user_id or scope.tenant_id):
+                self._scoped_live_items[format_scope_key(scope, "*")] = item
+            else:
+                self._live_item = item
+        self._broadcast({"kind": "sdui", "rev": rev, "doc": doc_id, "frameHash": fh}, rev, scope)
         return 200, {"ok": True, "rev": rev, "frameHash": fh, "seqFloor": self._seq_floor}
 
-    def _accept_a2ui(self, frame: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    def _accept_a2ui(
+        self, frame: dict[str, Any], scope: SessionScope | None = None
+    ) -> tuple[int, dict[str, Any]]:
         surface_id = frame.get("surfaceId")
         if not isinstance(surface_id, str) or not _DOC_ID_RE.match(surface_id):
             return 400, {"ok": False, "error": "invalid surfaceId"}
@@ -269,6 +369,7 @@ class Gateway:
 
         seq = frame.get("seq")
         append_flag = bool(frame.get("append", False))
+        storage_sid = format_scope_key(scope, surface_id)
         with self._lock:
             if isinstance(seq, int) and not isinstance(seq, bool):
                 if seq < self._seq_floor:
@@ -277,12 +378,12 @@ class Gateway:
                         "error": "sdui.replay.rollback",
                         "seqFloor": self._seq_floor,
                     }
-            if append_flag and surface_id in self._a2ui_last_hash:
-                if frame.get("prevHash") != self._a2ui_last_hash[surface_id]:
+            if append_flag and storage_sid in self._a2ui_last_hash:
+                if frame.get("prevHash") != self._a2ui_last_hash[storage_sid]:
                     return 409, {
                         "ok": False,
                         "error": "sdui.a2ui.prevHash_mismatch",
-                        "expectedPrevHash": self._a2ui_last_hash[surface_id],
+                        "expectedPrevHash": self._a2ui_last_hash[storage_sid],
                     }
             if isinstance(seq, int) and not isinstance(seq, bool):
                 self._seq_floor = seq + 1
@@ -291,15 +392,20 @@ class Gateway:
             rev = self._rev
             stored = copy.deepcopy(frame)
             if not append_flag:
-                self._a2ui_frames[surface_id] = [(rev, stored)]
+                self._a2ui_frames[storage_sid] = [(rev, stored)]
             else:
-                self._a2ui_frames.setdefault(surface_id, []).append((rev, stored))
-            self._a2ui_last_hash[surface_id] = fh
+                self._a2ui_frames.setdefault(storage_sid, []).append((rev, stored))
+            self._a2ui_last_hash[storage_sid] = fh
             self._known_hashes.add(fh)
-            self._live_item = {"kind": "a2ui", "surfaceId": surface_id, "frame": stored}
+            item = {"kind": "a2ui", "surfaceId": surface_id, "frame": stored}
+            if scope is not None and (scope.user_id or scope.tenant_id):
+                self._scoped_live_items[format_scope_key(scope, "*")] = item
+            else:
+                self._live_item = item
         self._broadcast(
             {"kind": "a2ui", "rev": rev, "surfaceId": surface_id, "frameHash": fh, "frame": stored},
             rev,
+            scope,
         )
         return 200, {"ok": True, "rev": rev, "frameHash": fh, "seqFloor": self._seq_floor}
 
@@ -351,15 +457,43 @@ class Gateway:
                 return json_resp(200, self._keyset)
 
         if method == "GET" and path == "/poll":
+            ok_u, user = self._resolve_user(lower_hdrs, raw_path)
+            if not ok_u:
+                return json_resp(401, {"ok": False, "error": "user not authenticated"})
+            user_scope = (
+                SessionScope(user_id=user.user_id, tenant_id=user.tenant_id)
+                if user is not None
+                else None
+            )
             since_raw = (qs.get("since") or ["0"])[0]
             since = int(since_raw) if since_raw.isdigit() else 0
+            q_sid = (qs.get("surfaceId") or [""])[0]
             with self._lock:
+                if q_sid:
+                    scoped_k = format_scope_key(user_scope, q_sid) if user_scope else q_sid
+                    entries = self._a2ui_frames.get(scoped_k) or self._a2ui_frames.get(q_sid) or []
+                    if entries:
+                        return json_resp(
+                            200,
+                            {
+                                "changed": True,
+                                "rev": self._rev,
+                                "epoch": self._epoch,
+                                "surfaceId": q_sid,
+                                "append": False,
+                                "frames": [frm for _, frm in entries],
+                            },
+                        )
                 if since >= self._rev:
                     return json_resp(
                         200, {"changed": False, "rev": self._rev, "epoch": self._epoch}
                     )
                 delta_frames: list[dict[str, Any]] = []
-                for entries in self._a2ui_frames.values():
+                prefix = format_scope_key(user_scope, "") if user_scope else None
+                for key, entries in self._a2ui_frames.items():
+                    if key.startswith("u:"):
+                        if not prefix or not key.startswith(prefix):
+                            continue
                     for frev, frm in entries:
                         if frev > since:
                             delta_frames.append(frm)
@@ -375,6 +509,11 @@ class Gateway:
                             "frames": delta_frames,
                         },
                     )
+                live = (
+                    self._scoped_live_items.get(format_scope_key(user_scope, "*"))
+                    if user_scope
+                    else None
+                ) or self._live_item
                 return json_resp(
                     200,
                     {
@@ -382,7 +521,7 @@ class Gateway:
                         "rev": self._rev,
                         "epoch": self._epoch,
                         "append": False,
-                        "item": self._live_item,
+                        "item": live,
                     },
                 )
 
@@ -394,6 +533,14 @@ class Gateway:
                 return json_resp(200, {"ok": True, "actions": list(self._actions)})
 
         if method == "POST" and path == "/serve":
+            ok_u, user = self._resolve_user(lower_hdrs, raw_path)
+            if not ok_u:
+                return json_resp(401, {"ok": False, "error": "user not authenticated"})
+            user_scope = (
+                SessionScope(user_id=user.user_id, tenant_id=user.tenant_id)
+                if user is not None
+                else None
+            )
             try:
                 req = json.loads(body_text or "{}")
             except json.JSONDecodeError:
@@ -407,7 +554,11 @@ class Gateway:
                         409, {"ok": False, "error": f"unsupported future ir={ir}"}
                     )
             with self._lock:
-                env = self._docs.get(doc_id)
+                env = (
+                    self._docs.get(format_scope_key(user_scope, doc_id))
+                    if user_scope
+                    else None
+                ) or self._docs.get(doc_id)
                 rev = self._rev
             if env is None:
                 return json_resp(404, {"ok": False, "error": f"doc '{doc_id}' not found"})
@@ -426,17 +577,33 @@ class Gateway:
                 return json_resp(400, {"ok": False, "error": "invalid json"})
             if not isinstance(req, dict):
                 return json_resp(400, {"ok": False, "error": "body must be object"})
+            raw_scope = req.get("scope")
+            pub_scope: SessionScope | None = None
+            if isinstance(raw_scope, dict):
+                uid = str(raw_scope.get("userId") or "")
+                tid = str(raw_scope.get("tenantId") or "")
+                if uid or tid:
+                    pub_scope = SessionScope(user_id=uid, tenant_id=tid)
+            elif req.get("targetUserId") or req.get("targetTenantId"):
+                pub_scope = SessionScope(
+                    user_id=str(req.get("targetUserId") or ""),
+                    tenant_id=str(req.get("targetTenantId") or ""),
+                )
             kind = req.get("kind")
             if kind == "sdui":
                 doc_id = str(req.get("doc") or "home")
                 env = req.get("envelope")
                 if not isinstance(env, dict):
                     return json_resp(400, {"ok": False, "error": "missing envelope"})
-                st, out = self._accept_sdui(doc_id, env)
+                st, out = self._accept_sdui(doc_id, env, scope=pub_scope)
                 return json_resp(st, out)
             if kind == "a2ui":
-                frame = {k: v for k, v in req.items() if k != "kind"}
-                st, out = self._accept_a2ui(frame)
+                frame = {
+                    k: v
+                    for k, v in req.items()
+                    if k not in ("kind", "scope", "targetUserId", "targetTenantId")
+                }
+                st, out = self._accept_a2ui(frame, scope=pub_scope)
                 return json_resp(st, out)
             return json_resp(400, {"ok": False, "error": "unknown publish kind"})
 
@@ -454,6 +621,9 @@ class Gateway:
             return json_resp(200, {"ok": True, "sessionId": sid})
 
         if method == "POST" and path == "/action":
+            ok_u, user = self._resolve_user(lower_hdrs, raw_path)
+            if not ok_u:
+                return json_resp(401, {"ok": False, "error": "user not authenticated"})
             try:
                 act = json.loads(body_text or "{}")
             except json.JSONDecodeError:
@@ -483,13 +653,15 @@ class Gateway:
                     pop_verified = True
 
             isolated = isolate_untrusted_action_data(act)
-            entry = {
+            entry: dict[str, Any] = {
                 "kind": kind,
                 "ts": act.get("ts") or int(time.time() * 1000),
                 "popVerified": pop_verified,
                 "action": act,
                 "isolated": isolated,
             }
+            if user is not None:
+                entry["user"] = user.to_dict()
             with self._lock:
                 self._actions.append(entry)
                 handlers = list(self._handlers.get(kind, [])) + list(self._handlers.get("*", []))
@@ -553,7 +725,7 @@ class Gateway:
                         "id": rpc_id,
                         "result": {
                             "protocolVersion": "2025-03-26",
-                            "serverInfo": {"name": "elur-sdui-server-python", "version": "0.4.9"},
+                            "serverInfo": {"name": "elur-sdui-server-python", "version": "0.5.0"},
                             "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
                         },
                     },
@@ -669,7 +841,7 @@ class Gateway:
                 {
                     "name": self.cfg.app_id or "elur-sdui-server-python",
                     "description": "Elur Universal SDUI/A2UI Gateway (Python SDK)",
-                    "version": "0.4.9",
+                    "version": "0.5.0",
                     "url": origin,
                     "capabilities": {
                         "streaming": True,
@@ -766,6 +938,22 @@ class Gateway:
             def _handle_sse(self) -> None:
                 hdrs = {k.lower(): v for k, v in self.headers.items()}
                 cors = gateway._cors_headers(hdrs)
+                ok_u, user = gateway._resolve_user(hdrs, self.path)
+                if not ok_u:
+                    body = b'{"ok":false,"error":"user not authenticated"}'
+                    self.send_response(401)
+                    for k, v in cors.items():
+                        self.send_header(k, v)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                user_scope = (
+                    SessionScope(user_id=user.user_id, tenant_id=user.tenant_id)
+                    if user is not None
+                    else None
+                )
                 self.send_response(200)
                 for k, v in cors.items():
                     self.send_header(k, v)
@@ -775,15 +963,21 @@ class Gateway:
                 self.end_headers()
 
                 q: queue.Queue[bytes] = queue.Queue(maxsize=64)
+                client_entry = (q, user_scope)
                 with gateway._sse_lock:
-                    gateway._sse_clients.add(q)
+                    gateway._sse_clients.append(client_entry)
                 try:
                     with gateway._lock:
+                        live = (
+                            gateway._scoped_live_items.get(format_scope_key(user_scope, "*"))
+                            if user_scope
+                            else None
+                        ) or gateway._live_item
                         hello = {
                             "kind": "hello",
                             "rev": gateway._rev,
                             "epoch": gateway._epoch,
-                            "item": gateway._live_item,
+                            "item": live,
                         }
                         rev = gateway._rev
                     init_frame = (
@@ -805,7 +999,10 @@ class Gateway:
                     pass
                 finally:
                     with gateway._sse_lock:
-                        gateway._sse_clients.discard(q)
+                        try:
+                            gateway._sse_clients.remove(client_entry)
+                        except ValueError:
+                            pass
 
             def do_GET(self) -> None:
                 self._dispatch("GET")

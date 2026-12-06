@@ -2,11 +2,16 @@
 // TypeScript y JavaScript ESM (ADR-0230 / ADR-0232).
 
 export {
-    createSduiGateway, SDUI_GATEWAY_VERSION, toNodeHandler,
+    createSduiGateway, formatScopeKey, SDUI_GATEWAY_VERSION, toNodeHandler,
 } from "./gateway";
 export type {
     ActionHandler, ActionHandlerContext, SduiGateway, SduiGatewayConfig,
+    SduiSessionScope, SduiUserPrincipal, UserAuthenticator,
 } from "./gateway";
+export {
+    createJwtUserAuthenticator, signUserJwt, verifyUserJwt,
+} from "./auth";
+export type { JwtAuthOptions } from "./auth";
 export { createMemoryStore } from "./store";
 export type {
     LiveSnapshotItem, SduiServerStore, StoredActionEntry, StoredFrameRecord,

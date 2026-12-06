@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-05",
+  "generated": "2026-12-06",
   "note": "generado por cli/gen-doc-data.mjs — fuente de los bloques docgen del documento maestro (check-doc-sync.mjs). No editar a mano.",
   "versions": {
     "IR_VERSION": 10,
@@ -32,7 +32,7 @@
     "propsCapability": 64,
     "eventsCapability": 22,
     "universalEvents": 21,
-    "unitFiles": 148,
+    "unitFiles": 149,
     "unitTests": 1494,
     "parityLanes": 62,
     "stressLanes": 1,
@@ -41,8 +41,8 @@
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 239,
-      "count": 227
+      "max": 242,
+      "count": 230
     }
   },
   "hostAbi": {
@@ -1709,6 +1709,17 @@
         ]
       },
       {
+        "cmd": "`elur dev-workspace`",
+        "fn": "Arranca `dev:server` y `dev:app` en paralelo en workspaces `--mode universal-ai` / `--mode hybrid` con logs prefijados `[server]`/`[app]` y reinicio automático del servidor al editar fuentes",
+        "estado": "Implementado (ADR-0242)",
+        "sub": [
+          "dev-workspace"
+        ],
+        "scripts": [
+          "dev-workspace.mjs"
+        ]
+      },
+      {
         "cmd": "`elur doctor`",
         "fn": "Entorno por plataforma instalada: Node.js 20+ / Bun, binarios host prebuilt (`@elurjs/{linux,windows}-x64`) o compiladores C++, Android SDK/NDK, alineación 16 KB de `.so` y estado de firma release",
         "estado": "Implementado (ADR-0223/0224)",
@@ -2821,6 +2832,10 @@
     {
       "id": "0241",
       "title": "Endurecimiento de Conformidad `GW-T3` (`tck-server`), Preservación de Estado en `updateComponents` y Auditoría JSON↔Markdown de Benchmarks"
+    },
+    {
+      "id": "0242",
+      "title": "Producción Real: Sesiones Multi-Usuario, `@elurjs/secure-storage`, OAuth PKCE, Mutaciones A2UI, Multipart/Files y Capa de Datos"
     }
   ],
   "wireOps": [

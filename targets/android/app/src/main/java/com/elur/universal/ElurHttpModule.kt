@@ -71,6 +71,7 @@ class ElurHttpModule : ElurModule {
                         a.optString("url"),
                         a.optJSONObject("headers"),
                         if (a.isNull("body")) null else a.optString("body"),
+                        if (a.isNull("bodyBase64")) null else a.optString("bodyBase64"),
                         allow,
                         a.optBoolean("allowPrivate", false),
                         reply,
@@ -87,6 +88,7 @@ class ElurHttpModule : ElurModule {
             url: String,
             headers: JSONObject?,
             body: String?,
+            bodyBase64: String?,
             allow: List<String>?,
             allowPrivate: Boolean,
             reply: ModuleReply,
@@ -97,7 +99,11 @@ class ElurHttpModule : ElurModule {
         }
         var current = url
         var currentMethod = method.uppercase()
-        var currentBody = body
+        var currentBodyBytes: ByteArray? = when {
+            !bodyBase64.isNullOrEmpty() -> android.util.Base64.decode(bodyBase64, android.util.Base64.DEFAULT)
+            body != null -> body.toByteArray(Charsets.UTF_8)
+            else -> null
+        }
         var hops = 0
         try {
             while (true) {
@@ -125,12 +131,12 @@ class ElurHttpModule : ElurModule {
                     // el hostname original (vhost/TLS) — el pin manda
                     // sobre cualquier "Host" que viniera en headers.
                     conn.setRequestProperty("Host", target.authority)
-                    if (currentBody != null) {
+                    if (currentBodyBytes != null) {
                         conn.doOutput = true
                         if (!headers?.has("content-type").let { it == true }) {
                             conn.setRequestProperty("content-type", "application/json")
                         }
-                        conn.outputStream.use { it.write(currentBody.toByteArray(Charsets.UTF_8)) }
+                        conn.outputStream.use { it.write(currentBodyBytes!!) }
                     }
                     val status = conn.responseCode
                     val location = conn.getHeaderField("Location")
@@ -152,7 +158,7 @@ class ElurHttpModule : ElurModule {
                                                 currentMethod != "HEAD")
                         ) {
                             currentMethod = "GET"
-                            currentBody = null
+                            currentBodyBytes = null
                         }
                         // Location relativo resuelve contra la URL del salto.
                         current = URL(URL(current), location).toExternalForm()

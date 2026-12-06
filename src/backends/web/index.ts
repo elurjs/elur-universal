@@ -1878,6 +1878,8 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
                         setImageSrc(el, value == null ? "" : String(value));
                     } else if (key === "fallbackSrc" && el instanceof HTMLImageElement) {
                         setImageFallback(el, value == null ? null : String(value));
+                    } else if (key === "placeholderColor" && el instanceof HTMLImageElement) {
+                        el.style.backgroundColor = value == null ? "" : String(value);
                     } else if (key === "autocomplete" && el instanceof HTMLInputElement) {
                         el.setAttribute("autocomplete", String(value));
                     } else if (key === "enterkey" && el instanceof HTMLInputElement) {

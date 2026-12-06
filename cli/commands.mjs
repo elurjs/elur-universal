@@ -32,6 +32,11 @@ export const CLI_COMMANDS = [
         estado: "Implementado (ADR-0111/0141/0213/0214/0220/0223/0224)", sub: ["dev"],
     },
     {
+        cmd: "`elur dev-workspace`",
+        fn: "Arranca `dev:server` y `dev:app` en paralelo en workspaces `--mode universal-ai` / `--mode hybrid` con logs prefijados `[server]`/`[app]` y reinicio automático del servidor al editar fuentes",
+        estado: "Implementado (ADR-0242)", sub: ["dev-workspace"], scripts: ["dev-workspace.mjs"],
+    },
+    {
         cmd: "`elur doctor`",
         fn: "Entorno por plataforma instalada: Node.js 20+ / Bun, binarios host prebuilt (`@elurjs/{linux,windows}-x64`) o compiladores C++, Android SDK/NDK, alineación 16 KB de `.so` y estado de firma release",
         estado: "Implementado (ADR-0223/0224)", sub: ["doctor"],

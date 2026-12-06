@@ -145,6 +145,10 @@ export {
     httpModuleDef,
     httpTransport,
     declareHttpModule,
+    ElurBlob,
+    ElurFile,
+    ElurFormData,
+    encodeMultipartFormData,
     ElurHeaders,
     ElurRequest,
     ElurResponse,
@@ -161,8 +165,14 @@ export type {
     HttpResponse,
     HeadersInitType,
     FetchRequestInit,
+    FormDataEntryValue,
     ResponseInitDict,
 } from "./native/http";
+
+// ADR-0242 — selector nativo de archivos/imágenes, OAuth 2.0 PKCE y capa reactiva useQuery/useMutation
+export * from "./native/files";
+export * from "./auth";
+export * from "./data";
 
 export * from "./forms";
 export * from "./store";

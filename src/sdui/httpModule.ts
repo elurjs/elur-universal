@@ -8,6 +8,10 @@ export {
     httpModuleDef,
     httpTransport,
     declareHttpModule,
+    ElurBlob,
+    ElurFile,
+    ElurFormData,
+    encodeMultipartFormData,
     ElurHeaders,
     ElurRequest,
     ElurResponse,
@@ -23,6 +27,7 @@ export type {
     HttpResponse,
     HeadersInitType,
     FetchRequestInit,
+    FormDataEntryValue,
     ResponseInitDict,
 } from "../native/http";
 

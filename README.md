@@ -21,10 +21,11 @@ evolved through the ADRs in [docs/adr/](docs/adr/README.md).
 | **Universal UI runtime** | Engine-agnostic core: IR, signals, reconciler and router with zero DOM/platform imports — the same code runs on V8, QuickJS-ng and Hermes, verified by parity lanes. |
 | **Native hosts** | Kotlin/JNI shell for Android, GTK4 host for Linux, WinUI 3 host for Windows — with unified **Taffy 0.14** layout (Flexbox L1 + CSS Grid + Block) behind an engine-agnostic C-ABI (`elur_layout.h`), platform views, IME, a11y and prebuilt binaries on npm so no C++/Rust toolchain is needed. |
 | **Web target** | SPA/SSG/SSR applicator with hydration-safe rendering and a reference Vite dev server. |
-| **SDUI + A2UI v2** | Production-grade server-driven UI (`SDUI_VERSION 2`, `A2UI_WIRE_VERSION 2`): RFC 8785 JCS + Ed25519 (plus opt-in HPKE RFC 9180, hybrid PQC `ed25519+ml-dsa-65`, Merkle audit log), `Root → Keyset → Delegation` trust chains, hash-chained frames, `SignedEpochReset` anti-rollback, PoP/WYSIWYS actions, multi-slot isolation, signed custom catalogs, offline cache and native SSE (`realtime`). |
-| **Server SDKs & TCK** | Official multi-language server SDKs — `@elurjs/sdui-server` (TS/JS Web-Standard for Node 20+, Bun, Deno, Workers) and `server-sdks/go` (Go 1.23+, zero deps) — with SQLite/Postgres/Redis/File stores, AWS/GCP/Vault KMS signers, A2A Agent Card (`/.well-known/agent.json`), AG-UI (`/interop/ag-ui`), OpenTelemetry (`traceparent`/`/metrics`) and executable Server TCK (`elur sdui tck-server`). |
+| **SDUI + A2UI v2** | Production-grade server-driven UI (`SDUI_VERSION 2`, `A2UI_WIRE_VERSION 2`): RFC 8785 JCS + Ed25519 (plus opt-in HPKE RFC 9180, hybrid PQC `ed25519+ml-dsa-65`, Merkle audit log), `Root → Keyset → Delegation` trust chains, hash-chained frames, `SignedEpochReset` anti-rollback, PoP/WYSIWYS actions, **multi-user session isolation** `(tenantId, userId, surfaceId)` + JWT Data Plane auth, **declarative A2UI mutations (`idle→pending→success\|error` + automatic optimistic rollback)**, multi-slot isolation, signed custom catalogs, offline cache and native SSE (`realtime`). |
+| **Server SDKs & TCK** | Official multi-language server SDKs — `@elurjs/sdui-server` (TS/JS Web-Standard for Node 20+, Bun, Deno, Workers), `server-sdks/go` (Go 1.23+, zero deps) and `server-sdks/python` (Python 3.10+, ASGI + stdlib HTTP) — with multi-user session isolation, SQLite/Postgres/Redis/File stores, AWS/GCP/Vault KMS signers, A2A Agent Card (`/.well-known/agent.json`), AG-UI (`/interop/ag-ui`), OpenTelemetry (`traceparent`/`/metrics`) and executable Server TCK (`elur sdui tck-server`). |
+| **App production APIs** | Reactive client data layer (`useQuery` / `useMutation` / `QueryClient`), RFC 7578 `multipart/form-data` uploads (`ElurFormData`/`ElurFile`) + native file/image picker (`pickFiles`/`pickImage`), OAuth 2.0 + PKCE (`src/auth/` + Android Custom Tabs), optional OS-backed `@elurjs/secure-storage` (Android Keystore, Windows Credential Manager, Linux Secret Service, WebCrypto), Android `swipeActions` + 50 MiB LRU disk image cache + `placeholderColor`, and full-stack SQLite CRUD reference (`examples/crud-ai/`). |
 | **AI-native tooling** | MCP Streamable HTTP + stdio (`sdui_catalog`, `sdui_schema` constrained decoding for OpenAI/Anthropic/Gemini/GBNF, multi-viewport `sdui_inspect`/`a2ui_inspect` with Taffy CLI / `layout_oracle.wasm` (~422 KB, Flexbox + CSS Grid) + SVG/PNG previews, `sdui_simulate`, `sdui_diff`, `a2ui_call_renderer`, Resources/Prompts push) plus bidirectional code bridge (`elur sdui eject` / `promote`). |
-| **CLI toolchain** | `elur create [--mode universal-ai --server go\|ts\|js]`, `add`, `build`, `dev`, `doctor`, `sdui` (`schema`, `tck-server`, `eject`, `promote`, `reset-epoch`, `gateway`, `mcp`) — runs directly on Node.js 20+ with any package manager. |
+| **CLI toolchain** | `elur create [--mode universal-ai --server go\|ts\|js\|py]`, `add`, `build`, `dev`, `dev-workspace`, `doctor`, `sdui` (`schema`, `tck-server`, `eject`, `promote`, `reset-epoch`, `gateway`, `mcp`) — runs directly on Node.js 20+ with any package manager. |
 | **Open specification** | Architecture, Gateway v1 (`SDUI-GATEWAY-SPEC.md`, OpenAPI 3.1, AsyncAPI 3.0, `catalog.v1.json`) and [`spec/elur-sdui-spec/`](spec/elur-sdui-spec/README.md) published under CC-BY-4.0 + OWFa 1.0, enforced by Host TCK, Server TCK and cross-language crypto vectors (`tests/corpus/crypto-v2.json`). |
 
 Current status: [docs/ESTADO.md](docs/ESTADO.md) (living source per commit) ·
@@ -58,6 +59,8 @@ src/
   animations/    Worklets: main-thread + UIThreadRunner, gestures,
                  scroll, compositor binds, capture check
   app/           mountApp/mountEmbeddedApp, embedded host, state snapshot
+  auth/          OAuth 2.0 + PKCE (RFC 7636 S256) + native browser session (ADR-0242)
+  data/          Reactive client data layer: QueryClient, useQuery, useMutation (ADR-0242)
   platform.ts    Escape hatch: platform({ web, native, default })
   layout/        Reserved (layout runs in native hosts via `native/layout/elur_layout.h` → Taffy)
 
@@ -87,15 +90,16 @@ packages/        Workspace packages (lockstep platform targets + server SDK + do
                  Platforms: @elurjs/android, @elurjs/linux (+ @elurjs/linux-x64),
                             @elurjs/windows (+ @elurjs/windows-x64)
                  Server:    @elurjs/sdui-server (TS/JS Web-Standard SDK)
-                 Modules:   @elurjs/i18n, @elurjs/kv, @elurjs/location
+                 Modules:   @elurjs/secure-storage, @elurjs/i18n, @elurjs/kv, @elurjs/location
 
 server-sdks/     Official non-JS server SDKs: go/ (Go 1.23+, zero external deps)
+                 and python/ (Python 3.10+, ASGI + stdlib HTTP)
 
 tests/           unit (vitest+jsdom) · parity (same tests on QuickJS-ng and
                  real Hermes) · stress · e2e (Playwright) · tck ·
                  wire corpus · crypto-v2 corpus · layout corpus · i18n corpus · bench
 
-docs/adr/        ADR-0013 … ADR-0238 (index in docs/adr/README.md)
+docs/adr/        ADR-0013 … ADR-0242 (index in docs/adr/README.md)
 ```
 
 ## Golden rules (from the ADRs / A.7)

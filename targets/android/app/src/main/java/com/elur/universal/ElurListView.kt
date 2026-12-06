@@ -1,5 +1,8 @@
 package com.elur.universal
 
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -9,6 +12,7 @@ import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.PagerSnapHelper
 import androidx.recyclerview.widget.RecyclerView
@@ -95,8 +99,22 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
     /** attach-event "scroll" del nodo lista → reporte {y,x,vh,vw,ch,cw} en unidades lógicas. */
     var onScrollReport: ((y: Float, x: Float, vh: Float, vw: Float, ch: Float, cw: Float) -> Unit)? = null
 
+    /** Acción declarativa de gesto swipe horizontal en filas (ADR-0242). */
+    data class SwipeActionSpec(
+        val id: String,
+        val label: String,
+        val color: Int,
+    )
+
+    private var swipeLeftAction: SwipeActionSpec? = null
+    private var swipeRightAction: SwipeActionSpec? = null
+    private var swipeHelper: ItemTouchHelper? = null
+
     /** attach-event "refresh" del nodo lista → gesto pull-to-refresh en borde inicial. */
     var onRefreshTrigger: (() -> Unit)? = null
+
+    /** attach-event "swipeAction" del nodo lista → gesto swipe horizontal en fila (ADR-0242). */
+    var onSwipeAction: ((itemKey: String, actionId: String, direction: String) -> Unit)? = null
 
     /**
      * ADR-0087 §scroll — reporte directo al contexto UI de worklets: el offset alimenta el signal
@@ -246,6 +264,72 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             refreshSpinner = pb
         }
         refreshSpinner?.visibility = if (refreshing) View.VISIBLE else View.GONE
+    }
+
+    /** ADR-0242 — configura acciones nativas de swipe horizontal vía `ItemTouchHelper`. */
+    fun setSwipeActions(left: SwipeActionSpec?, right: SwipeActionSpec?) {
+        swipeLeftAction = left
+        swipeRightAction = right
+        swipeHelper?.attachToRecyclerView(null)
+        swipeHelper = null
+        if (left == null && right == null) return
+        val dirs = (if (left != null) ItemTouchHelper.LEFT else 0) or
+                (if (right != null) ItemTouchHelper.RIGHT else 0)
+        val bgPaint = Paint()
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 14f * density
+            isFakeBoldText = true
+        }
+        val helper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(0, dirs) {
+            override fun onMove(
+                rv: RecyclerView,
+                vh: RecyclerView.ViewHolder,
+                target: RecyclerView.ViewHolder,
+            ): Boolean = false
+
+            override fun onSwiped(vh: RecyclerView.ViewHolder, direction: Int) {
+                val pos = vh.bindingAdapterPosition
+                val itemKey = if (pos >= 0 && pos < adapter.items.size) adapter.items[pos].key else ""
+                val spec = if (direction == ItemTouchHelper.LEFT) swipeLeftAction else swipeRightAction
+                val dirName = if (direction == ItemTouchHelper.LEFT) "left" else "right"
+                if (spec != null && itemKey.isNotEmpty()) {
+                    onSwipeAction?.invoke(itemKey, spec.id, dirName)
+                }
+                if (pos >= 0) adapter.notifyItemChanged(pos)
+            }
+
+            override fun onChildDraw(
+                c: Canvas,
+                rv: RecyclerView,
+                vh: RecyclerView.ViewHolder,
+                dX: Float,
+                dY: Float,
+                actionState: Int,
+                isCurrentlyActive: Boolean,
+            ) {
+                val iv = vh.itemView
+                val spec = if (dX < 0) swipeLeftAction else if (dX > 0) swipeRightAction else null
+                if (spec != null && kotlin.math.abs(dX) > 4f) {
+                    bgPaint.color = spec.color
+                    if (dX < 0) {
+                        c.drawRect(iv.right + dX, iv.top.toFloat(), iv.right.toFloat(), iv.bottom.toFloat(), bgPaint)
+                        val tw = textPaint.measureText(spec.label)
+                        val tx = (iv.right - 20f * density - tw).coerceAtLeast(iv.right + dX + 12f * density)
+                        val ty = iv.top + (iv.height + textPaint.textSize) / 2f - 3f * density
+                        c.drawText(spec.label, tx, ty, textPaint)
+                    } else {
+                        c.drawRect(iv.left.toFloat(), iv.top.toFloat(), iv.left + dX, iv.bottom.toFloat(), bgPaint)
+                        val tx = iv.left + 20f * density
+                        val ty = iv.top + (iv.height + textPaint.textSize) / 2f - 3f * density
+                        c.drawText(spec.label, tx, ty, textPaint)
+                    }
+                }
+                super.onChildDraw(c, rv, vh, dX, dY, actionState, isCurrentlyActive)
+            }
+        })
+        helper.attachToRecyclerView(recycler)
+        swipeHelper = helper
     }
 
     fun scrollToLogicalX(x: Float) {

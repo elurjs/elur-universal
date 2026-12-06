@@ -14,7 +14,10 @@
 // `dataModel` al payload que recibe el agente.
 
 import { batch } from "@elurjs/core/signals";
-import { createA2uiRenderer, type A2uiRenderer } from "./a2ui";
+import {
+    a2uiSignalName, createA2uiRenderer,
+    type A2uiMutationSpec, type A2uiMutationStatus, type A2uiRenderer,
+} from "./a2ui";
 import {
     mountEnvelope, type MountedSdui, type ValidateOpts,
 } from "./envelope";
@@ -49,6 +52,14 @@ export interface MountA2uiSurfaceOptions
     preserveDrafts?: boolean;
 }
 
+export interface A2uiMutationState {
+    readonly id: string;
+    readonly statusPath: string;
+    readonly status: A2uiMutationStatus;
+    readonly pending: boolean;
+    readonly error: string | null;
+}
+
 export interface A2uiSurfaceHandle {
     readonly surfaceId: string;
     readonly renderer: A2uiRenderer;
@@ -59,6 +70,12 @@ export interface A2uiSurfaceHandle {
     boundPaths(): Record<string, string>;
     /** Escribe los bindings two-way en el model y lo devuelve. */
     syncModel(): Record<string, unknown> | null;
+    /** ADR-0242 — confirma una mutación pendiente (`pending → success`). */
+    confirmMutation(mutationId: string): boolean;
+    /** ADR-0242 — rechaza una mutación pendiente (`pending → error`) y revierte parches optimistas. */
+    rejectMutation(mutationId: string, error?: string): boolean;
+    /** ADR-0242 — estado actual de una mutación declarativa por id. */
+    mutationState(mutationId: string): A2uiMutationState | null;
     diagnostics(): readonly Diagnostic[];
     destroy(): void;
 }
@@ -84,6 +101,128 @@ export function mountA2uiSurface(
     const all: Diagnostic[] = [];
     let destroyed = false;
 
+    type PendingMutation = {
+        spec: A2uiMutationSpec;
+        rollback: Array<{ path: string; hadValue: boolean; prevValue: unknown }>;
+        timer?: ReturnType<typeof setTimeout>;
+    };
+    const pendingMutations = new Map<string, PendingMutation>();
+    const mutationStates = new Map<string, A2uiMutationState>();
+
+    const readPathValue = (pointer: string): { exists: boolean; value: unknown } => {
+        const sigName = a2uiSignalName(pointer);
+        if (mounted && sigName in mounted.signals) {
+            return { exists: true, value: mounted.signals[sigName].value };
+        }
+        const m = renderer.model(surfaceId);
+        if (!m) return { exists: false, value: undefined };
+        const segs = pointer.replace(/^\/+/, "").split("/").filter(Boolean);
+        let cur: unknown = m;
+        for (const seg of segs) {
+            if (cur === null || typeof cur !== "object" || !(seg in (cur as Record<string, unknown>))) {
+                return { exists: false, value: undefined };
+            }
+            cur = (cur as Record<string, unknown>)[seg];
+        }
+        return { exists: true, value: cur };
+    };
+
+    const cloneVal = <T>(v: T): T => {
+        if (v === null || typeof v !== "object") return v;
+        try { return JSON.parse(JSON.stringify(v)) as T; } catch { return v; }
+    };
+
+    const writeDataPatch = (path: string, value: unknown): void => {
+        const normPath = path.startsWith("/") ? path : `/${path}`;
+        const specVer = renderer.specVersion(surfaceId) ?? "1.0";
+        apply({
+            version: specVer,
+            updateDataModel: {
+                surfaceId,
+                path: normPath,
+                value,
+            },
+        });
+    };
+
+    const setMutationStatus = (
+        spec: A2uiMutationSpec,
+        status: A2uiMutationStatus,
+        error: string | null,
+    ): void => {
+        const base = spec.statusPath.replace(/\/+$/, "");
+        const state: A2uiMutationState = {
+            id: spec.id,
+            statusPath: base,
+            status,
+            pending: status === "pending",
+            error,
+        };
+        mutationStates.set(spec.id, state);
+        batch(() => {
+            writeDataPatch(`${base}/status`, status);
+            writeDataPatch(`${base}/pending`, status === "pending");
+            writeDataPatch(`${base}/error`, error);
+        });
+    };
+
+    const confirmMutation = (mutationId: string): boolean => {
+        const p = pendingMutations.get(mutationId);
+        if (!p) return false;
+        if (p.timer) clearTimeout(p.timer);
+        pendingMutations.delete(mutationId);
+        setMutationStatus(p.spec, "success", null);
+        return true;
+    };
+
+    const rejectMutation = (mutationId: string, error = "mutation failed"): boolean => {
+        const p = pendingMutations.get(mutationId);
+        if (!p) return false;
+        if (p.timer) clearTimeout(p.timer);
+        pendingMutations.delete(mutationId);
+        batch(() => {
+            for (const snap of p.rollback) {
+                writeDataPatch(snap.path, snap.hadValue ? snap.prevValue : null);
+            }
+            setMutationStatus(p.spec, "error", error);
+        });
+        return true;
+    };
+
+    const beginMutation = (spec: A2uiMutationSpec): void => {
+        const existing = pendingMutations.get(spec.id);
+        if (existing?.timer) clearTimeout(existing.timer);
+        const rollback: PendingMutation["rollback"] = [];
+        if (spec.optimistic) {
+            for (const [rawPath] of Object.entries(spec.optimistic)) {
+                const normPath = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
+                const cur = readPathValue(normPath);
+                rollback.push({
+                    path: normPath,
+                    hadValue: cur.exists,
+                    prevValue: cloneVal(cur.value),
+                });
+            }
+        }
+        const entry: PendingMutation = { spec, rollback };
+        if (spec.timeoutMs && spec.timeoutMs > 0) {
+            entry.timer = setTimeout(() => {
+                if (!destroyed) {
+                    rejectMutation(spec.id, `timeout tras ${spec.timeoutMs}ms`);
+                }
+            }, spec.timeoutMs);
+        }
+        pendingMutations.set(spec.id, entry);
+        batch(() => {
+            if (spec.optimistic) {
+                for (const [rawPath, val] of Object.entries(spec.optimistic)) {
+                    writeDataPatch(rawPath, val);
+                }
+            }
+            setMutationStatus(spec, "pending", null);
+        });
+    };
+
     const teardown = (): void => {
         try {
             mountHandle?.destroy?.();
@@ -102,24 +241,57 @@ export function mountA2uiSurface(
         )
         : renderer.model(surfaceId);
 
-    /** Envuelve las acciones del agente para adjuntar `dataModel` cuando
-     *  la superficie lo pidió (`sendDataModel: true`). */
+    /** Envuelve las acciones del agente para:
+     *  1) gestionar el ciclo declarativo de mutaciones (`idle → pending → success | error` + rollback)
+     *  2) adjuntar `dataModel` cuando la superficie lo pidió (`sendDataModel: true`). */
     const actionsForMount = ():
         Record<string, (args: Record<string, unknown>) => void> | undefined => {
         const actions = opts.actions;
         if (!actions) return undefined;
-        if (!renderer.sendDataModel(surfaceId)) return actions;
+        const wantModel = renderer.sendDataModel(surfaceId);
         const out: Record<string, (args: Record<string, unknown>) => void> =
             { ...actions };
         for (const name of ["a2ui.action", "a2ui.function"]) {
             const fn = out[name];
             if (typeof fn !== "function") continue;
-            out[name] = (args: Record<string, unknown>) => {
-                const model = sync();
-                fn({
-                    ...args,
+            out[name] = (rawArgs: Record<string, unknown>) => {
+                const mutSpec = name === "a2ui.action" &&
+                    rawArgs.__mutation &&
+                    typeof rawArgs.__mutation === "object"
+                    ? (rawArgs.__mutation as A2uiMutationSpec)
+                    : null;
+                const cleanArgs: Record<string, unknown> = { ...rawArgs };
+                if (mutSpec) {
+                    delete cleanArgs.__mutation;
+                    cleanArgs.mutationId = mutSpec.id;
+                    beginMutation(mutSpec);
+                }
+                const model = wantModel ? sync() : null;
+                const finalArgs = {
+                    ...cleanArgs,
                     ...(model === null ? {} : { dataModel: model }),
-                });
+                };
+                try {
+                    const ret = fn(finalArgs) as unknown;
+                    if (mutSpec && ret && typeof (ret as PromiseLike<unknown>).then === "function") {
+                        void Promise.resolve(ret).then(
+                            () => { if (!destroyed) confirmMutation(mutSpec.id); },
+                            (err: unknown) => {
+                                if (!destroyed) {
+                                    const msg = err instanceof Error ? err.message : String(err);
+                                    rejectMutation(mutSpec.id, msg);
+                                }
+                            },
+                        );
+                    }
+                } catch (err) {
+                    if (mutSpec) {
+                        const msg = err instanceof Error ? err.message : String(err);
+                        rejectMutation(mutSpec.id, msg);
+                    } else {
+                        throw err;
+                    }
+                }
             };
         }
         return out;
@@ -266,6 +438,10 @@ export function mountA2uiSurface(
     const destroy = (): void => {
         if (destroyed) return;
         destroyed = true;
+        for (const p of pendingMutations.values()) {
+            if (p.timer) clearTimeout(p.timer);
+        }
+        pendingMutations.clear();
         teardown();
         renderer.dispose(surfaceId);
     };
@@ -278,6 +454,9 @@ export function mountA2uiSurface(
         model: () => renderer.model(surfaceId),
         boundPaths: () => renderer.boundPaths(surfaceId),
         syncModel: sync,
+        confirmMutation,
+        rejectMutation,
+        mutationState: (id: string) => mutationStates.get(id) ?? null,
         diagnostics: () => all,
         destroy,
     };

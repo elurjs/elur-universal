@@ -6,6 +6,13 @@ import type {
     SignedKeyset,
 } from "../../../src/sdui/index";
 
+export type StoredActionUser = {
+    userId: string;
+    tenantId?: string;
+    roles?: string[];
+    claims?: Record<string, unknown>;
+};
+
 export type StoredActionEntry = {
     ts: number;
     kind: string;
@@ -13,6 +20,7 @@ export type StoredActionEntry = {
     platform?: string;
     payload?: Record<string, unknown>;
     isolated?: IsolatedActionForAgent;
+    user?: StoredActionUser;
 };
 
 export type StoredFrameRecord = {

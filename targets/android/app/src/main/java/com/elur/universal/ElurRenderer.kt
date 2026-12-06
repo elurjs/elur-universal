@@ -52,8 +52,10 @@ class ElurRenderer(
      */
     private val imageEvents = mutableMapOf<Int, MutableMap<String, InputChannel>>()
     private val imageFallback = mutableMapOf<Int, String>()
+    private val imagePlaceholder = mutableMapOf<Int, Int>()
     private val sliderStep = mutableMapOf<Int, Int>()
     private val imageUsingFallback = mutableSetOf<Int>()
+    private val swipeActionChannels = mutableMapOf<Int, InputChannel>()
     private data class ScrollListCfg(
             var horizontal: Boolean = false,
             var inverted: Boolean = false,
@@ -155,6 +157,7 @@ class ElurRenderer(
                         android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
                     },
                     log = { msg, err -> Log.e("ElurImageService", msg, err) },
+                    diskCacheDir = java.io.File(container.context.cacheDir, "elur-img-cache"),
                     onDelivered = { id, view, bmp ->
                         // El bitmap llega async — cambia la medida intrínseca de la
                         // hoja. Pseudo-ids negativos (filas nativas) no existen en
@@ -3184,6 +3187,39 @@ class ElurRenderer(
                     // imagen ya falló, el próximo src/rebind lo usa.
                     imageUsingFallback.remove(id)
                 }
+                "placeholderColor" -> {
+                    val raw = if (value === org.json.JSONObject.NULL) "" else value.toString()
+                    val col = runCatching { android.graphics.Color.parseColor(raw) }.getOrNull()
+                    if (col != null) {
+                        imagePlaceholder[id] = col
+                        (view as? android.widget.ImageView)?.let { iv ->
+                            if (iv.drawable == null) {
+                                iv.setImageDrawable(android.graphics.drawable.ColorDrawable(col))
+                            }
+                        }
+                    } else {
+                        imagePlaceholder.remove(id)
+                    }
+                }
+                "swipeActions" -> {
+                    val obj = value as? org.json.JSONObject
+                    fun parseSide(o: org.json.JSONObject?): ElurListView.SwipeActionSpec? {
+                        if (o == null) return null
+                        val aid = o.optString("id", "").ifBlank { return null }
+                        val label = o.optString("label", aid)
+                        val colorStr = o.optString("color", "#EF4444")
+                        val col = runCatching { android.graphics.Color.parseColor(colorStr) }
+                            .getOrDefault(android.graphics.Color.parseColor("#EF4444"))
+                        return ElurListView.SwipeActionSpec(aid, label, col)
+                    }
+                    nativeLists[id]?.let { lv ->
+                        lv.setSwipeActions(
+                            parseSide(obj?.optJSONObject("left")),
+                            parseSide(obj?.optJSONObject("right")),
+                        )
+                        wireSwipeActionTarget(id)
+                    }
+                }
                 "url" -> (view as? android.webkit.WebView)?.loadUrl(value.toString())
                 "draw" ->
                         (view as? ElurCanvasView)?.let {
@@ -4562,6 +4598,11 @@ class ElurRenderer(
     private fun loadImage(id: Int, view: android.widget.ImageView?, src: String) {
         if (view == null) return
         view.tag = src
+        imagePlaceholder[id]?.let { col ->
+            if (view.drawable == null) {
+                view.setImageDrawable(android.graphics.drawable.ColorDrawable(col))
+            }
+        }
         imageService.load(id, view, src, maxOf(view.width, view.height))
     }
 
@@ -5017,6 +5058,11 @@ class ElurRenderer(
                 refreshChannels[id] = ch
                 wireRefreshTarget(id)
             }
+            "swipeAction" -> {
+                val ch = InputChannel(handler, continuous, payload)
+                swipeActionChannels[id] = ch
+                wireSwipeActionTarget(id)
+            }
             "endReached" -> {
                 // Sintetizado por el reconciler sobre `scroll`.
             }
@@ -5320,6 +5366,10 @@ class ElurRenderer(
                 nativeLists[id]?.onRefreshTrigger = null
                 (views[id] as? ElurScrollView)?.onRefreshTrigger = null
             }
+            "swipeAction" -> {
+                swipeActionChannels.remove(id)
+                nativeLists[id]?.onSwipeAction = null
+            }
             "endReached" -> {}
             "longPress", "pan", "hover", "pointer", "contextMenu", "contextmenu", "pinch" -> {
                 val g = gestures[id] ?: return
@@ -5487,6 +5537,17 @@ class ElurRenderer(
         views[id] = newScroller
         styleStates[id]?.let { applyStyleOnView(newScroller, it, id) }
         wireRefreshTarget(id)
+    }
+
+    private fun wireSwipeActionTarget(id: Int) {
+        val ch = swipeActionChannels[id] ?: return
+        nativeLists[id]?.onSwipeAction = { itemKey, actionId, direction ->
+            val data = "{\"key\":${org.json.JSONObject.quote(itemKey)}," +
+                "\"action\":${org.json.JSONObject.quote(actionId)}," +
+                "\"actionId\":${org.json.JSONObject.quote(actionId)}," +
+                "\"direction\":${org.json.JSONObject.quote(direction)}}"
+            callEventHandler(ch.handler, "swipeAction", data, ch.payload)
+        }
     }
 
     private fun wireRefreshTarget(id: Int) {

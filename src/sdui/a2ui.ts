@@ -257,21 +257,76 @@ export const A2UI_COMPONENTS = [
 const SUPPORTED_VERSIONS = new Set<string>(A2UI_VERSIONS);
 const BASIC_CATALOG = A2UI_BASIC_CATALOG;
 
+export type A2uiMutationStatus = "idle" | "pending" | "success" | "error";
+
+export interface A2uiMutationSpec {
+    /** Identificador lógico de la mutación (default: `action.event.name`). */
+    id: string;
+    /** JSON Pointer raíz donde se publican `/status`, `/pending` y `/error`
+     *  (default: `/__mutations/<id>`). */
+    statusPath: string;
+    /** Parches optimistas `{ "/path": valor }` aplicados al instante y revertidos
+     *  automáticamente si la mutación falla o expira. */
+    optimistic?: Record<string, unknown>;
+    /** Timeout opcional en ms para rollback automático si el servidor no confirma. */
+    timeoutMs?: number;
+    /** Deshabilitar el botón mientras `pending === true` (default: `true`). */
+    disableWhilePending?: boolean;
+}
+
+function normalizeMutationSpec(
+    raw: unknown,
+    eventName: string,
+): A2uiMutationSpec | null {
+    if (raw === undefined || raw === null || raw === false) return null;
+    if (raw === true) {
+        const id = eventName.replace(/[^A-Za-z0-9_-]/g, "_");
+        return {
+            id,
+            statusPath: `/__mutations/${id}`,
+            disableWhilePending: true,
+        };
+    }
+    if (typeof raw !== "object" || Array.isArray(raw)) return null;
+    const o = raw as Record<string, unknown>;
+    const id = typeof o.id === "string" && o.id.length > 0
+        ? o.id
+        : eventName.replace(/[^A-Za-z0-9_-]/g, "_");
+    let statusPath = typeof o.statusPath === "string" && o.statusPath.length > 0
+        ? o.statusPath
+        : `/__mutations/${id}`;
+    if (!statusPath.startsWith("/")) statusPath = "/" + statusPath;
+    const optimistic = o.optimistic && typeof o.optimistic === "object" && !Array.isArray(o.optimistic)
+        ? (o.optimistic as Record<string, unknown>)
+        : undefined;
+    const timeoutMs = typeof o.timeoutMs === "number" && o.timeoutMs > 0
+        ? o.timeoutMs
+        : undefined;
+    const disableWhilePending = o.disableWhilePending !== false;
+    return {
+        id,
+        statusPath,
+        ...(optimistic ? { optimistic } : {}),
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        disableWhilePending,
+    };
+}
+
 /** Acciones que el host debe registrar en `IntentContext.actions` —
  *  `a2ui.action` recibe `{name, surface, ...contexto resuelto}`;
  *  `a2ui.function` recibe `{call, args}` con args crudos (la
  *  interpolación ${/path} de formatString se resuelve a concat/ref,
  *  pero args arbitrarios de functionCall viajan sin resolver). */
 export function a2uiActions(handlers: {
-    onAction?: (a: Record<string, unknown>) => void;
-    onFunction?: (a: Record<string, unknown>) => void;
+    onAction?: (a: Record<string, unknown>) => unknown;
+    onFunction?: (a: Record<string, unknown>) => unknown;
 }): Record<string, (args: Record<string, unknown>) => void> {
-    const out: Record<string, (a: Record<string, unknown>) => void> = {};
+    const out: Record<string, (args: Record<string, unknown>) => void> = {};
     if (handlers.onAction) {
-        out["a2ui.action"] = handlers.onAction;
+        out["a2ui.action"] = handlers.onAction as (args: Record<string, unknown>) => void;
     }
     if (handlers.onFunction) {
-        out["a2ui.function"] = handlers.onFunction;
+        out["a2ui.function"] = handlers.onFunction as (args: Record<string, unknown>) => void;
     }
     return out;
 }
@@ -793,6 +848,19 @@ function actionToDo(
         const um = dynToExpr(ev.userMessage, ctx, `action.${ev.name}.userMessage`);
         if (um !== null) {
             args.userMessage = typeof um === "object" ? um : { lit: um };
+        }
+        const mut = normalizeMutationSpec(a.mutation, ev.name);
+        if (mut) {
+            args.__mutation = { lit: mut };
+            // Pre-registrar signals del ciclo idle → pending → success | error
+            // para que bindings en el árbol (`status`, `pending`, `error`) existan desde el primer mount.
+            const base = mut.statusPath.replace(/\/+$/, "");
+            const statusSig = a2uiSignalName(`${base}/status`);
+            const pendingSig = a2uiSignalName(`${base}/pending`);
+            const errorSig = a2uiSignalName(`${base}/error`);
+            if (!(statusSig in ctx.locals)) ctx.locals[statusSig] = "idle";
+            if (!(pendingSig in ctx.locals)) ctx.locals[pendingSig] = false;
+            if (!(errorSig in ctx.locals)) ctx.locals[errorSig] = null;
         }
         return [{ emit: "a2ui.action", args }];
     }
@@ -1362,6 +1430,21 @@ function nodeForRaw(
             node.children = child ? [child] : [];
             const intents = actionToDo(c.action, ctx.surface.surfaceId, ctx, `Button(${id})`);
             if (intents) node.events = { press: { do: intents } };
+            if (c.action && typeof c.action === "object" && !Array.isArray(c.action)) {
+                const actObj = c.action as Record<string, unknown>;
+                const evName = actObj.event && typeof actObj.event === "object" &&
+                    typeof (actObj.event as { name?: unknown }).name === "string"
+                    ? (actObj.event as { name: string }).name
+                    : id;
+                const mut = normalizeMutationSpec(actObj.mutation, evName);
+                if (mut && mut.disableWhilePending !== false) {
+                    const base = mut.statusPath.replace(/\/+$/, "");
+                    node.props = {
+                        ...(node.props ?? {}),
+                        disabled: { expr: { ref: a2uiSignalName(`${base}/pending`) } },
+                    };
+                }
+            }
             node.style = {
                 padding: 12, minHeight: 44, minWidth: 44,
                 justifyContent: "center", alignItems: "center",

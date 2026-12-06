@@ -39,6 +39,7 @@ export const httpModuleDef: NativeModuleDef = {
                 url: "string",
                 headers: "HttpHeaders|null",
                 body: "string|null",
+                bodyBase64: "string|null?",
                 allow: "string[]?",
                 allowPrivate: "boolean|null",
             },
@@ -52,6 +53,8 @@ export type HttpRequest = {
     url: string;
     headers?: Record<string, string>;
     body?: string;
+    /** Cuerpo binario codificado en Base64 estándar (p.ej. `multipart/form-data` con imágenes/archivos). */
+    bodyBase64?: string;
 };
 
 export type HttpResponse = {
@@ -98,6 +101,7 @@ export function httpTransport(
             url: req.url,
             headers: req.headers ?? null,
             body: req.body ?? null,
+            ...(req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : {}),
             allow: opts?.allowHosts,
             allowPrivate: opts?.allowPrivate ?? null,
         });
@@ -211,14 +215,181 @@ export class ElurHeaders {
     }
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let out = "";
+    for (let i = 0; i < bytes.length; i += 3) {
+        const a = bytes[i];
+        const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
+        const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+        const n = (a << 16) | (b << 8) | c;
+        out += alphabet[(n >> 18) & 63];
+        out += alphabet[(n >> 12) & 63];
+        out += i + 1 < bytes.length ? alphabet[(n >> 6) & 63] : "=";
+        out += i + 2 < bytes.length ? alphabet[n & 63] : "=";
+    }
+    return out;
+}
+
+function concatBytes(parts: Uint8Array[]): Uint8Array {
+    let total = 0;
+    for (const p of parts) total += p.length;
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const p of parts) {
+        out.set(p, offset);
+        offset += p.length;
+    }
+    return out;
+}
+
+/** Blob DOM-free compatible con QuickJS-ng, Hermes y Web (ADR-0242). */
+export class ElurBlob {
+    readonly type: string;
+    private readonly _bytes: Uint8Array;
+
+    constructor(
+        parts: Array<string | Uint8Array | ArrayBuffer | ElurBlob> = [],
+        opts?: { type?: string },
+    ) {
+        const enc = new ElurTextEncoder();
+        const chunks: Uint8Array[] = [];
+        for (const p of parts) {
+            if (typeof p === "string") chunks.push(enc.encode(p));
+            else if (p instanceof Uint8Array) chunks.push(p);
+            else if (p instanceof ElurBlob) chunks.push(p._bytes);
+            else chunks.push(new Uint8Array(p));
+        }
+        this._bytes = concatBytes(chunks);
+        this.type = (opts?.type ?? "application/octet-stream").toLowerCase();
+    }
+
+    get size(): number { return this._bytes.length; }
+    bytes(): Uint8Array { return this._bytes.slice(); }
+    async arrayBuffer(): Promise<ArrayBuffer> {
+        return this._bytes.buffer.slice(
+            this._bytes.byteOffset,
+            this._bytes.byteOffset + this._bytes.byteLength,
+        ) as ArrayBuffer;
+    }
+    async text(): Promise<string> {
+        return new ElurTextDecoder().decode(this._bytes);
+    }
+}
+
+/** File DOM-free para subidas `multipart/form-data` universales (ADR-0242). */
+export class ElurFile extends ElurBlob {
+    readonly name: string;
+    readonly lastModified: number;
+
+    constructor(
+        parts: Array<string | Uint8Array | ArrayBuffer | ElurBlob>,
+        name: string,
+        opts?: { type?: string; lastModified?: number },
+    ) {
+        super(parts, opts);
+        this.name = name;
+        this.lastModified = opts?.lastModified ?? Date.now();
+    }
+}
+
+export type FormDataEntryValue = string | ElurBlob | ElurFile;
+
+/** FormData DOM-free con serialización RFC 7578 (`multipart/form-data`, ADR-0242). */
+export class ElurFormData {
+    private readonly _entries: Array<{ name: string; value: FormDataEntryValue; filename?: string }> = [];
+
+    append(name: string, value: FormDataEntryValue, filename?: string): void {
+        const fname = filename ?? (value instanceof ElurFile ? value.name : undefined);
+        this._entries.push({ name: String(name), value, ...(fname ? { filename: fname } : {}) });
+    }
+
+    set(name: string, value: FormDataEntryValue, filename?: string): void {
+        this.delete(name);
+        this.append(name, value, filename);
+    }
+
+    delete(name: string): void {
+        const key = String(name);
+        for (let i = this._entries.length - 1; i >= 0; i--) {
+            if (this._entries[i].name === key) this._entries.splice(i, 1);
+        }
+    }
+
+    get(name: string): FormDataEntryValue | null {
+        const key = String(name);
+        const found = this._entries.find((e) => e.name === key);
+        return found ? found.value : null;
+    }
+
+    getAll(name: string): FormDataEntryValue[] {
+        const key = String(name);
+        return this._entries.filter((e) => e.name === key).map((e) => e.value);
+    }
+
+    has(name: string): boolean {
+        return this._entries.some((e) => e.name === String(name));
+    }
+
+    *entries(): IterableIterator<[string, FormDataEntryValue]> {
+        for (const e of this._entries) yield [e.name, e.value];
+    }
+
+    [Symbol.iterator](): IterableIterator<[string, FormDataEntryValue]> {
+        return this.entries();
+    }
+
+    _rawEntries(): ReadonlyArray<{ name: string; value: FormDataEntryValue; filename?: string }> {
+        return this._entries;
+    }
+}
+
+function escapeMultipartParam(s: string): string {
+    return s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r|\n/g, " ");
+}
+
+/** Codifica `ElurFormData` como `multipart/form-data` RFC 7578 (binario seguro). */
+export function encodeMultipartFormData(
+    form: ElurFormData,
+    boundary?: string,
+): { bytes: Uint8Array; bodyBase64: string; contentType: string; boundary: string } {
+    const b = boundary ?? `----ElurBoundary${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    const enc = new ElurTextEncoder();
+    const chunks: Uint8Array[] = [];
+    for (const entry of form._rawEntries()) {
+        const nameEsc = escapeMultipartParam(entry.name);
+        if (typeof entry.value === "string") {
+            chunks.push(enc.encode(
+                `--${b}\r\nContent-Disposition: form-data; name="${nameEsc}"\r\n\r\n${entry.value}\r\n`,
+            ));
+        } else {
+            const fname = escapeMultipartParam(entry.filename ?? "file");
+            const ctype = entry.value.type || "application/octet-stream";
+            chunks.push(enc.encode(
+                `--${b}\r\nContent-Disposition: form-data; name="${nameEsc}"; filename="${fname}"\r\nContent-Type: ${ctype}\r\n\r\n`,
+            ));
+            chunks.push(entry.value.bytes());
+            chunks.push(enc.encode("\r\n"));
+        }
+    }
+    chunks.push(enc.encode(`--${b}--\r\n`));
+    const bytes = concatBytes(chunks);
+    return {
+        bytes,
+        bodyBase64: bytesToBase64(bytes),
+        contentType: `multipart/form-data; boundary=${b}`,
+        boundary: b,
+    };
+}
+
 export interface FetchRequestInit {
     method?: string;
     headers?: HeadersInitType;
-    body?: string | Uint8Array | ArrayBuffer | null;
+    body?: string | Uint8Array | ArrayBuffer | ElurFormData | null;
     signal?: ElurAbortSignal | AbortSignal | null;
 }
 
-function bodyToString(body: FetchRequestInit["body"]): string | undefined {
+function bodyToString(body: string | Uint8Array | ArrayBuffer | null | undefined): string | undefined {
     if (body === undefined || body === null) return undefined;
     if (typeof body === "string") return body;
     const dec = new ElurTextDecoder();
@@ -231,6 +402,8 @@ export class ElurRequest {
     declare readonly headers: ElurHeaders;
     declare readonly signal: ElurAbortSignal;
     declare private _bodyText: string | undefined;
+    declare private _bodyBytes: Uint8Array | undefined;
+    declare private _bodyBase64: string | undefined;
     declare bodyUsed: boolean;
 
     constructor(input: string | ElurURL | ElurRequest, init?: FetchRequestInit) {
@@ -238,22 +411,56 @@ export class ElurRequest {
             this.url = resolveHttpUrl(input.url);
             this.method = (init?.method ?? input.method).toUpperCase();
             this.headers = new ElurHeaders(init?.headers ?? input.headers);
-            this._bodyText = init && "body" in init
-                ? bodyToString(init.body)
-                : input._bodyText;
+            if (init && "body" in init) {
+                this._applyBody(init.body);
+            } else {
+                this._bodyText = input._bodyText;
+                this._bodyBytes = input._bodyBytes;
+                this._bodyBase64 = input._bodyBase64;
+            }
             this.signal = (init?.signal as ElurAbortSignal | undefined) ?? input.signal;
         } else {
             this.url = resolveHttpUrl(String(input));
             this.method = (init?.method ?? "GET").toUpperCase();
             this.headers = new ElurHeaders(init?.headers);
-            this._bodyText = bodyToString(init?.body);
+            this._applyBody(init?.body);
             this.signal = (init?.signal as ElurAbortSignal | undefined) ?? new ElurAbortSignal();
         }
         this.bodyUsed = false;
     }
 
+    private _applyBody(body: FetchRequestInit["body"]): void {
+        if (body instanceof ElurFormData) {
+            const mp = encodeMultipartFormData(body);
+            this._bodyBytes = mp.bytes;
+            this._bodyBase64 = mp.bodyBase64;
+            this._bodyText = undefined;
+            if (!this.headers.has("content-type")) {
+                this.headers.set("content-type", mp.contentType);
+            }
+            return;
+        }
+        if (body instanceof Uint8Array) {
+            this._bodyBytes = body;
+            this._bodyBase64 = bytesToBase64(body);
+            this._bodyText = bodyToString(body);
+            return;
+        }
+        this._bodyBytes = undefined;
+        this._bodyBase64 = undefined;
+        this._bodyText = bodyToString(body);
+    }
+
     _rawBody(): string | undefined {
         return this._bodyText;
+    }
+
+    _rawBodyBytes(): Uint8Array | undefined {
+        return this._bodyBytes;
+    }
+
+    _rawBodyBase64(): string | undefined {
+        return this._bodyBase64;
     }
 
     async text(): Promise<string> {
@@ -457,6 +664,7 @@ export async function universalFetch(
             url: req.url,
             headers: req.headers.toRecord(),
             body: req._rawBody(),
+            ...(req._rawBodyBase64() !== undefined ? { bodyBase64: req._rawBodyBase64() } : {}),
         };
         if (customHttpAdapter) {
             return customHttpAdapter(httpReq);
@@ -479,10 +687,11 @@ export async function universalFetch(
             return transport(httpReq, sig);
         }
         if (nativeSystemFetch) {
+            const rawBytes = req._rawBodyBytes();
             const r = await nativeSystemFetch(req.url, {
                 method: req.method,
                 headers: req.headers.toRecord(),
-                body: req._rawBody(),
+                body: rawBytes !== undefined ? (rawBytes as unknown as BodyInit) : req._rawBody(),
                 signal: sig as unknown as AbortSignal,
             });
             const text = await r.text();
@@ -554,5 +763,8 @@ export function installFetchGlobals(
     if (typeof target.Headers !== "function") target.Headers = ElurHeaders;
     if (typeof target.Request !== "function") target.Request = ElurRequest;
     if (typeof target.Response !== "function") target.Response = ElurResponse;
+    if (typeof target.Blob !== "function") target.Blob = ElurBlob;
+    if (typeof target.File !== "function") target.File = ElurFile;
+    if (typeof target.FormData !== "function") target.FormData = ElurFormData;
     if (typeof target.fetch !== "function") target.fetch = universalFetch;
 }

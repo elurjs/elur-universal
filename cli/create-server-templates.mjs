@@ -126,6 +126,7 @@ export function scaffoldServerWorkspace(opts) {
             "@elurjs/universal": universalDep,
         },
         scripts: {
+            "dev": "elur dev-workspace",
             "dev:server": serverDevCmd,
             "dev:app": `cd app && ${pm.run} dev`,
             "tck:server": `elur sdui tck-server --url http://127.0.0.1:8471 --tier GW-T3 --key ./contracts/keys/app.key --aud ${appId}`,

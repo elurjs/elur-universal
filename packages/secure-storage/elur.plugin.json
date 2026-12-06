@@ -1,0 +1,49 @@
+{
+    "name": "@elurjs/secure-storage",
+    "moduleName": "secure_storage",
+    "abiVersion": 7,
+    "version": "1.0.0",
+    "platforms": [
+        "android",
+        "web",
+        "linux",
+        "windows"
+    ],
+    "capabilities": [
+        "secure-storage"
+    ],
+    "exports": {
+        "commands": [
+            "get",
+            "set",
+            "del",
+            "has",
+            "clear",
+            "info"
+        ],
+        "hostObjects": [],
+        "platformViews": [],
+        "sharedMemory": [],
+        "types": []
+    },
+    "fallback": {
+        "web": "./src/web.ts"
+    },
+    "bindings": {
+        "android": {
+            "class": "com.elurjs.securestorage.ElurSecureStorageModule"
+        },
+        "linux": {
+            "register": "elurjs_secure_storage_register",
+            "sources": [
+                "linux/elur_secure_storage_module.cpp"
+            ]
+        },
+        "windows": {
+            "register": "elurjs_secure_storage_register",
+            "sources": [
+                "windows/elur_secure_storage_module_win.cpp"
+            ]
+        }
+    }
+}

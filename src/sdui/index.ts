@@ -191,14 +191,15 @@ export {
     a2uiActions, a2uiSignalName, createA2uiRenderer,
 } from "./a2ui";
 export type {
-    A2uiMessage, A2uiRenderer, A2uiRendererFunction, A2uiRendererOpts,
-    A2uiSpec, A2uiSurfaceTheme,
+    A2uiMessage, A2uiMutationSpec, A2uiMutationStatus, A2uiRenderer,
+    A2uiRendererFunction, A2uiRendererOpts, A2uiSpec, A2uiSurfaceTheme,
 } from "./a2ui";
 export {
     createA2uiSurface, mountA2uiSurface,
 } from "./a2uiSurface";
 export type {
-    A2uiMountHandle, A2uiSurfaceHandle, MountA2uiSurfaceOptions,
+    A2uiEphemeralState, A2uiMountHandle, A2uiMutationState,
+    A2uiSurfaceHandle, MountA2uiSurfaceOptions,
 } from "./a2uiSurface";
 // Lookup de la mitad consumidora de `doc.transitions` (ADR-0165) — en
 // bundles multi-módulo el registry vive inlineado por unidad.

@@ -21,14 +21,61 @@ import {
 import { buildA2uiDataPatches, buildA2uiFrame } from "./builders";
 import { createWebCryptoVerifier } from "./signers";
 import {
-    createMemoryStore, type SduiServerStore, type StoredActionEntry,
+    createMemoryStore, type LiveSnapshotItem, type SduiServerStore,
+    type StoredActionEntry,
 } from "./store";
 
 export const SDUI_GATEWAY_VERSION = 1;
 
+export type SduiUserPrincipal = {
+    userId: string;
+    tenantId?: string;
+    roles?: string[];
+    claims?: Record<string, unknown>;
+};
+
+export type SduiSessionScope = {
+    userId?: string;
+    tenantId?: string;
+};
+
+export type UserAuthenticator = (
+    req: Request,
+) => SduiUserPrincipal | null | Promise<SduiUserPrincipal | null>;
+
+/** Construye la clave de almacenamiento aislada por `(tenantId, userId, id)` (ADR-0242). */
+export function formatScopeKey(
+    scope: SduiSessionScope | null | undefined,
+    id: string,
+): string {
+    if (!scope || (!scope.userId && !scope.tenantId)) return id;
+    return `u:${scope.tenantId ?? "_"}:${scope.userId ?? "_"}:${id}`;
+}
+
+function principalToScope(user: SduiUserPrincipal | null | undefined): SduiSessionScope | undefined {
+    if (!user) return undefined;
+    return {
+        userId: user.userId,
+        ...(user.tenantId ? { tenantId: user.tenantId } : {}),
+    };
+}
+
+function scopeMatches(
+    target: SduiSessionScope | undefined,
+    subscriber: SduiSessionScope | undefined,
+): boolean {
+    if (!target || (!target.userId && !target.tenantId)) return true;
+    if (!subscriber) return false;
+    if (target.tenantId && subscriber.tenantId !== target.tenantId) return false;
+    if (target.userId && subscriber.userId !== target.userId) return false;
+    return true;
+}
+
 export type ActionHandlerContext = {
     action: StoredActionEntry;
     isolated?: IsolatedActionForAgent;
+    /** Usuario final autenticado en el Data Plane (si `authenticateUser` está configurado). */
+    user?: SduiUserPrincipal | null;
 };
 
 export type ActionHandler = (ctx: ActionHandlerContext) => void | Promise<void>;
@@ -71,6 +118,10 @@ export type SduiGatewayConfig = {
     enableTelemetry?: boolean;
     /** Configuración opcional de la A2A Agent Card (`GET /.well-known/agent.json`). */
     agentCard?: { name?: string; description?: string; version?: string; catalogs?: string[] };
+    /** ADR-0242 — autenticador de usuario final para el Data Plane (`/poll`, `/stream`, `/action`, `/serve`). */
+    authenticateUser?: UserAuthenticator;
+    /** ADR-0242 — si es `true`, rechaza peticiones Data Plane sin usuario autenticado con HTTP 401. */
+    requireUserAuth?: boolean;
 };
 
 export type SduiGateway = {
@@ -79,15 +130,20 @@ export type SduiGateway = {
     readonly auditLog: TransparencyLog;
     fetch(request: Request): Promise<Response>;
     onAction(kind: string, handler: ActionHandler): () => void;
-    publishEnvelope(docId: string, env: SduiEnvelope): Promise<{ rev: number; frameHash: string }>;
+    publishEnvelope(
+        docId: string,
+        env: SduiEnvelope,
+        opts?: { scope?: SduiSessionScope },
+    ): Promise<{ rev: number; frameHash: string }>;
     publishA2ui(
         surfaceId: string,
         messages: unknown[],
-        opts?: { append?: boolean; snapshotData?: unknown },
+        opts?: { append?: boolean; snapshotData?: unknown; scope?: SduiSessionScope },
     ): Promise<{ rev: number; frameHash: string }>;
     publishDataPatch(
         surfaceId: string,
         patches: Record<string, unknown>,
+        opts?: { scope?: SduiSessionScope },
     ): Promise<{ rev: number; frameHash: string }>;
 };
 
@@ -132,7 +188,12 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
     const epoch = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const encoder = new TextEncoder();
 
-    const sseControllers = new Set<ReadableStreamDefaultController<Uint8Array>>();
+    type SseSubscriber = {
+        controller: ReadableStreamDefaultController<Uint8Array>;
+        scope?: SduiSessionScope;
+    };
+    const sseControllers = new Set<SseSubscriber>();
+    const scopedLiveItems = new Map<string, LiveSnapshotItem>();
     const actionHandlers = new Map<string, Set<ActionHandler>>();
     const rpcPending: Record<string, unknown>[] = [];
     const mcpSubscriptions = new Set<string>();
@@ -140,14 +201,41 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
     const telemetry = config.telemetry ?? createSduiTelemetry({ enabled: config.enableTelemetry === true });
     const auditLog = createTransparencyLog();
 
-    const broadcast = (payload: Record<string, unknown>, id?: number): void => {
+    const resolveUser = async (
+        req: Request,
+    ): Promise<{ ok: true; user: SduiUserPrincipal | null } | { ok: false; res: Response }> => {
+        if (!config.authenticateUser) {
+            if (config.requireUserAuth) {
+                return {
+                    ok: false,
+                    res: jsonRes(req, 401, { ok: false, error: "autenticación de usuario requerida" }),
+                };
+            }
+            return { ok: true, user: null };
+        }
+        const user = await config.authenticateUser(req);
+        if (!user && config.requireUserAuth) {
+            return {
+                ok: false,
+                res: jsonRes(req, 401, { ok: false, error: "usuario no autenticado" }),
+            };
+        }
+        return { ok: true, user };
+    };
+
+    const broadcast = (
+        payload: Record<string, unknown>,
+        id?: number,
+        targetScope?: SduiSessionScope,
+    ): void => {
         const prefix = id !== undefined ? `id: ${id}\n` : "";
         const chunk = encoder.encode(`${prefix}data: ${JSON.stringify(payload)}\n\n`);
-        for (const ctrl of sseControllers) {
+        for (const sub of sseControllers) {
+            if (!scopeMatches(targetScope, sub.scope)) continue;
             try {
-                ctrl.enqueue(chunk);
+                sub.controller.enqueue(chunk);
             } catch {
-                sseControllers.delete(ctrl);
+                sseControllers.delete(sub);
             }
         }
     };
@@ -250,6 +338,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
         docName: string,
         env: SduiEnvelope,
         reqManifest?: SduiManifest,
+        scope?: SduiSessionScope,
     ): Promise<{ status: number; body: Record<string, unknown> }> => {
         if (config.appId && env.aud !== config.appId) {
             return {
@@ -310,7 +399,8 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
         }
         const fHash = envelopeHash(env);
         await store.addKnownFrameHash(fHash);
-        await store.setDoc(docName, env);
+        const storageDocKey = formatScopeKey(scope, docName);
+        await store.setDoc(storageDocKey, env);
         const rev = (await store.getRev()) + 1;
         await store.setRev(rev);
         const item = {
@@ -321,8 +411,12 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
             frameHash: fHash,
             updatedAt: Date.now(),
         };
-        await store.setLiveItem(item);
-        broadcast({ ...item, epoch, changed: true }, rev);
+        if (scope && (scope.userId || scope.tenantId)) {
+            scopedLiveItems.set(formatScopeKey(scope, "*"), item);
+        } else {
+            await store.setLiveItem(item);
+        }
+        broadcast({ ...item, epoch, changed: true }, rev, scope);
         return {
             status: 200,
             body: {
@@ -341,6 +435,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
     const acceptA2uiPublish = async (
         frame: SignedA2uiFrame,
         reqManifest?: SduiManifest,
+        scope?: SduiSessionScope,
     ): Promise<{ status: number; body: Record<string, unknown> }> => {
         if (!Array.isArray(frame.messages) || frame.messages.length === 0) {
             return {
@@ -355,8 +450,9 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
             };
         }
         const surfaceId = inferA2uiSurfaceId(frame.messages, frame.surfaceId) ?? "agente";
+        const storageSid = formatScopeKey(scope, surfaceId);
         const append = frame.append === true;
-        const prevHist = append ? await store.getA2uiHistory(surfaceId) : [];
+        const prevHist = append ? await store.getA2uiHistory(storageSid) : [];
 
         const scratch = createA2uiRenderer();
         for (const bm of prevHist) scratch.apply(bm);
@@ -399,7 +495,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
         }
         const ver = frame.a2ui ?? A2UI_WIRE_VERSION;
         if (ver >= 2 && append && frame.prevHash !== undefined) {
-            const wantPrev = await store.getA2uiLastHash(surfaceId);
+            const wantPrev = await store.getA2uiLastHash(storageSid);
             if (wantPrev !== null && frame.prevHash !== wantPrev) {
                 return {
                     status: 409,
@@ -425,14 +521,14 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
             await store.setSeqFloor(frame.seq + 1);
         }
         const snapshotMessages = [...prevHist, ...frame.messages];
-        await store.setA2uiHistory(surfaceId, snapshotMessages);
+        await store.setA2uiHistory(storageSid, snapshotMessages);
         const fHash = a2uiFrameHash(frame);
-        await store.setA2uiLastHash(surfaceId, fHash);
+        await store.setA2uiLastHash(storageSid, fHash);
         await store.addKnownFrameHash(fHash);
         const rev = (await store.getRev()) + 1;
         await store.setRev(rev);
-        const prevFrames = append ? await store.getA2uiFrames(surfaceId) : [];
-        await store.setA2uiFrames(surfaceId, [...prevFrames, { rev, frame }]);
+        const prevFrames = append ? await store.getA2uiFrames(storageSid) : [];
+        await store.setA2uiFrames(storageSid, [...prevFrames, { rev, frame }]);
         const item = {
             rev,
             kind: "a2ui" as const,
@@ -446,8 +542,12 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
             frame,
             updatedAt: Date.now(),
         };
-        await store.setLiveItem(item);
-        broadcast({ ...item, epoch, frames: [frame], changed: true }, rev);
+        if (scope && (scope.userId || scope.tenantId)) {
+            scopedLiveItems.set(formatScopeKey(scope, "*"), item);
+        } else {
+            await store.setLiveItem(item);
+        }
+        broadcast({ ...item, epoch, frames: [frame], changed: true }, rev, scope);
         return {
             status: 200,
             body: {
@@ -510,12 +610,21 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
         }
 
         if (req.method === "GET" && pathname === "/poll") {
+            const u = await resolveUser(req);
+            if (!u.ok) return u.res;
+            const userScope = principalToScope(u.user);
             const rev = await store.getRev();
             const qSid = url.searchParams.get("surfaceId");
             if (qSid) {
-                const hist = await store.getA2uiHistory(qSid);
+                const scopedKey = userScope ? formatScopeKey(userScope, qSid) : null;
+                let hist = scopedKey ? await store.getA2uiHistory(scopedKey) : [];
+                let resolvedKey = scopedKey ?? qSid;
+                if (hist.length === 0) {
+                    hist = await store.getA2uiHistory(qSid);
+                    resolvedKey = qSid;
+                }
                 if (hist.length > 0) {
-                    const flist = await store.getA2uiFrames(qSid);
+                    const flist = await store.getA2uiFrames(resolvedKey);
                     return jsonRes(req, 200, {
                         rev,
                         epoch,
@@ -534,10 +643,14 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
             const clientEpoch = url.searchParams.get("epoch") ?? "";
             const regressed = rawSince > rev ||
                 (clientEpoch.length > 0 && clientEpoch !== epoch);
-            const liveItem = await store.getLiveItem();
+            const scopedLive = userScope ? (scopedLiveItems.get(formatScopeKey(userScope, "*")) ?? null) : null;
+            const liveItem = scopedLive ?? await store.getLiveItem();
+            const liveStorageSid = liveItem?.kind === "a2ui"
+                ? (scopedLive && userScope ? formatScopeKey(userScope, liveItem.surfaceId) : liveItem.surfaceId)
+                : "";
             if ((rev > since || regressed) && liveItem) {
                 if (liveItem.kind === "a2ui") {
-                    const flist = await store.getA2uiFrames(liveItem.surfaceId);
+                    const flist = await store.getA2uiFrames(liveStorageSid);
                     const full = since === 0 || regressed ||
                         (flist.length > 0 && since < flist[0].rev);
                     const picked = full
@@ -577,10 +690,17 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
         }
 
         if (req.method === "GET" && pathname === "/stream") {
+            const u = await resolveUser(req);
+            if (!u.ok) return u.res;
+            const userScope = principalToScope(u.user);
             const rev = await store.getRev();
-            const liveItem = await store.getLiveItem();
+            const scopedLive = userScope ? (scopedLiveItems.get(formatScopeKey(userScope, "*")) ?? null) : null;
+            const liveItem = scopedLive ?? await store.getLiveItem();
+            const liveStorageSid = liveItem?.kind === "a2ui"
+                ? (scopedLive && userScope ? formatScopeKey(userScope, liveItem.surfaceId) : liveItem.surfaceId)
+                : "";
             const initialFrames = liveItem?.kind === "a2ui"
-                ? (await store.getA2uiFrames(liveItem.surfaceId)).map((x) => x.frame)
+                ? (await store.getA2uiFrames(liveStorageSid)).map((x) => x.frame)
                 : [];
             const initial = liveItem
                 ? {
@@ -597,15 +717,15 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                         : {}),
                 }
                 : { rev, epoch, changed: false };
-            let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
+            let subRef: SseSubscriber | null = null;
             const stream = new ReadableStream<Uint8Array>({
                 start(controller) {
-                    controllerRef = controller;
-                    sseControllers.add(controller);
+                    subRef = { controller, ...(userScope ? { scope: userScope } : {}) };
+                    sseControllers.add(subRef);
                     controller.enqueue(encoder.encode(`id: ${rev}\ndata: ${JSON.stringify(initial)}\n\n`));
                 },
                 cancel() {
-                    if (controllerRef) sseControllers.delete(controllerRef);
+                    if (subRef) sseControllers.delete(subRef);
                 },
             });
             return new Response(stream, {
@@ -619,6 +739,8 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
         }
 
         if (req.method === "POST" && pathname === "/action") {
+            const u = await resolveUser(req);
+            if (!u.ok) return u.res;
             const rb = await readBodyText(req, maxActionBytes);
             if (!rb.ok) return jsonRes(req, rb.status, rb.body);
             let act: Record<string, unknown>;
@@ -713,6 +835,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                 ...(act.platform !== undefined ? { platform: act.platform as string } : {}),
                 ...(act.payload !== undefined ? { payload: act.payload as Record<string, unknown> } : {}),
                 ...(isolated ? { isolated } : {}),
+                ...(u.user ? { user: u.user } : {}),
             };
             const count = await store.pushAction(entry);
             const handlers = [
@@ -720,12 +843,15 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                 ...(actionHandlers.get("*") ?? []),
             ];
             for (const fn of handlers) {
-                await fn({ action: entry, isolated });
+                await fn({ action: entry, isolated, user: u.user });
             }
             return jsonRes(req, 200, { ok: true, popVerified, count });
         }
 
         if (req.method === "POST" && pathname === "/serve") {
+            const u = await resolveUser(req);
+            if (!u.ok) return u.res;
+            const userScope = principalToScope(u.user);
             const rb = await readBodyText(req, maxBodyBytes);
             if (!rb.ok) return jsonRes(req, rb.status, rb.body);
             let req0: {
@@ -744,7 +870,12 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
             }
             let env = req0.envelope ?? null;
             if (!env && typeof req0.doc === "string" && DOC_ID_RE.test(req0.doc)) {
-                env = await store.getDoc(req0.doc);
+                if (userScope) {
+                    env = await store.getDoc(formatScopeKey(userScope, req0.doc));
+                }
+                if (!env) {
+                    env = await store.getDoc(req0.doc);
+                }
             }
             if (!env) {
                 return jsonRes(req, 400, {
@@ -888,6 +1019,14 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                     }],
                 });
             }
+            const rawScope = pub.scope && typeof pub.scope === "object"
+                ? (pub.scope as SduiSessionScope)
+                : (typeof pub.targetUserId === "string" || typeof pub.targetTenantId === "string"
+                    ? {
+                        ...(typeof pub.targetUserId === "string" ? { userId: pub.targetUserId } : {}),
+                        ...(typeof pub.targetTenantId === "string" ? { tenantId: pub.targetTenantId } : {}),
+                    }
+                    : undefined);
             const kind = pub.kind ?? (Array.isArray(pub.messages) ? "a2ui" : "sdui");
             if (kind === "a2ui") {
                 const frame: SignedA2uiFrame = {
@@ -905,7 +1044,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                     ...(typeof pub.snapshotHash === "string" ? { snapshotHash: pub.snapshotHash } : {}),
                     ...(pub.sig ? { sig: pub.sig as SignedA2uiFrame["sig"] } : {}),
                 };
-                const res = await acceptA2uiPublish(frame, pub.manifest as SduiManifest | undefined);
+                const res = await acceptA2uiPublish(frame, pub.manifest as SduiManifest | undefined, rawScope);
                 return jsonRes(req, res.status, res.body);
             }
             const docName = typeof pub.doc === "string" && DOC_ID_RE.test(pub.doc)
@@ -919,7 +1058,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                     }],
                 });
             }
-            const res = await acceptSduiPublish(docName, env, pub.manifest as SduiManifest | undefined);
+            const res = await acceptSduiPublish(docName, env, pub.manifest as SduiManifest | undefined, rawScope);
             return jsonRes(req, res.status, res.body);
         }
 
@@ -1225,6 +1364,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
     const publishEnvelope = async (
         docId: string,
         env: SduiEnvelope,
+        opts?: { scope?: SduiSessionScope },
     ): Promise<{ rev: number; frameHash: string }> => {
         const nextSeq = typeof env.seq === "number" ? env.seq : await store.getSeqFloor();
         let ready: SduiEnvelope = {
@@ -1232,13 +1372,14 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
             sdui: env.sdui ?? SDUI_VERSION,
             docId: env.docId ?? docId,
             ...(config.appId && !env.aud ? { aud: config.appId } : {}),
+            ...(opts?.scope?.tenantId && !env.tenant ? { tenant: opts.scope.tenantId } : {}),
             seq: nextSeq,
             etag: env.etag ?? `${docId}@${nextSeq}`,
         };
         if (config.signer && !ready.sig) {
             ready = await signEnvelopeWith(ready, config.signer);
         }
-        const res = await acceptSduiPublish(docId, ready);
+        const res = await acceptSduiPublish(docId, ready, undefined, opts?.scope);
         if (res.status !== 200) {
             throw new Error(`publishEnvelope rechazado (${res.status}): ${JSON.stringify(res.body)}`);
         }
@@ -1248,14 +1389,17 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
     const publishA2ui = async (
         surfaceId: string,
         messages: unknown[],
-        opts?: { append?: boolean; snapshotData?: unknown },
+        opts?: { append?: boolean; snapshotData?: unknown; scope?: SduiSessionScope },
     ): Promise<{ rev: number; frameHash: string }> => {
         const append = opts?.append === true;
+        const storageSid = formatScopeKey(opts?.scope, surfaceId);
         const seq = await store.getSeqFloor();
-        const prevHash = append ? await store.getA2uiLastHash(surfaceId) : null;
+        const prevHash = append ? await store.getA2uiLastHash(storageSid) : null;
         let frame = buildA2uiFrame({
             surfaceId,
             aud: config.appId,
+            ...(opts?.scope?.tenantId ? { tenant: opts.scope.tenantId } : {}),
+            ...(opts?.scope?.userId ? { sessionId: opts.scope.userId } : {}),
             append,
             messages,
             seq,
@@ -1266,7 +1410,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
         if (config.signer) {
             frame = await signA2uiFrameWith(frame, config.signer);
         }
-        const res = await acceptA2uiPublish(frame);
+        const res = await acceptA2uiPublish(frame, undefined, opts?.scope);
         if (res.status !== 200) {
             throw new Error(`publishA2ui rechazado (${res.status}): ${JSON.stringify(res.body)}`);
         }
@@ -1289,8 +1433,11 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
         },
         publishEnvelope,
         publishA2ui,
-        publishDataPatch: (surfaceId, patches) =>
-            publishA2ui(surfaceId, buildA2uiDataPatches(surfaceId, patches), { append: true }),
+        publishDataPatch: (surfaceId, patches, opts) =>
+            publishA2ui(surfaceId, buildA2uiDataPatches(surfaceId, patches), {
+                append: true,
+                ...(opts?.scope ? { scope: opts.scope } : {}),
+            }),
     };
 }
 

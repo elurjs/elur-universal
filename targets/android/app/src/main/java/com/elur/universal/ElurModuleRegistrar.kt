@@ -10,5 +10,6 @@ object ElurModuleRegistrar {
         renderer.registerModule(com.elurjs.i18n.ElurI18nModule(activity))
         renderer.registerModule(com.elurjs.kv.ElurKvModule(activity))
         renderer.registerModule(com.elurjs.location.ElurLocationModule(activity))
+        renderer.registerModule(com.elurjs.securestorage.ElurSecureStorageModule(activity))
     }
 }

@@ -144,6 +144,11 @@ if (cmd === "dev") {
     delegate(pkg("cli/dev.mjs"), ...args.slice(1));
 }
 
+if (cmd === "dev-workspace") {
+    // ADR-0242 — levanta server + app en paralelo con logs prefijados y auto-restart del servidor.
+    delegate(pkg("cli/dev-workspace.mjs"), ...args.slice(1));
+}
+
 if (cmd === "debug") {
     // ADR-0106 — inspección del tráfico de módulos vía logcat.
     delegate(pkg("cli/debug.mjs"), ...args.slice(1));
