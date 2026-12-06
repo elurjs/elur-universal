@@ -419,6 +419,21 @@ describe("ADR-0054 — lista nativa", () => {
             expect(opsOf(ops, "set-list-template").length).toBe(1);
             expect(warn).not.toHaveBeenCalled();
         });
+
+        it("ADR-0121/0239 — flexShrink/flexBasis/minWidth/rowGap → elegibles (Taffy completo en fila nativa)", () => {
+            const tpl: IRNode = {
+                type: "row",
+                style: { gap: 10, padding: 12 },
+                children: [{
+                    type: "column",
+                    style: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, rowGap: 2 },
+                    children: [{ type: "text", text: "x" }],
+                }],
+            };
+            const { ops, warn } = harnessSig(tpl);
+            expect(opsOf(ops, "set-list-template").length).toBe(1);
+            expect(warn).not.toHaveBeenCalled();
+        });
     });
 
     // U05 / ADR-0060 — el canal de datos nativo es un patch preciso:

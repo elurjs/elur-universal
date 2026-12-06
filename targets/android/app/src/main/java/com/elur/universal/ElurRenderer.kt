@@ -823,28 +823,34 @@ class ElurRenderer(
     init {
         // P1-TREE: el árbol Yoga C++ necesita el viewport real. Se reporta
         // al primer layout y en cada resize (rotation, split-screen…).
+        var lastVpW = -1
+        var lastVpH = -1
+        var lastVpD = -1f
+        var lastVpRtl = false
         val reportViewport = {
             val w = container.width
             val h = container.height
             if (w > 0 && h > 0) {
                 val density = container.resources.displayMetrics.density
                 val fontScale = container.resources.configuration.fontScale
-                bridge.setViewport(
-                        w.toFloat(),
-                        h.toFloat(),
-                        density,
-                        container.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
-                )
-                // ADR-0197: la señal JS `viewport` usa unidades lógicas.
-                bridge.callHandlerWithString(
-                        "__elur_viewport",
-                        org.json.JSONObject()
-                                .put("width", w.toDouble() / density)
-                                .put("height", h.toDouble() / density)
-                                .put("fontScale", fontScale.toDouble())
-                                .toString()
-                )
-                emitReducedMotion()
+                val rtl = container.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
+                if (w != lastVpW || h != lastVpH || density != lastVpD || rtl != lastVpRtl) {
+                    lastVpW = w
+                    lastVpH = h
+                    lastVpD = density
+                    lastVpRtl = rtl
+                    bridge.setViewport(w.toFloat(), h.toFloat(), density, rtl)
+                    // ADR-0197: la señal JS `viewport` usa unidades lógicas.
+                    bridge.callHandlerWithString(
+                            "__elur_viewport",
+                            org.json.JSONObject()
+                                    .put("width", w.toDouble() / density)
+                                    .put("height", h.toDouble() / density)
+                                    .put("fontScale", fontScale.toDouble())
+                                    .toString()
+                    )
+                    emitReducedMotion()
+                }
             }
         }
         container.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> reportViewport() }
@@ -1251,13 +1257,18 @@ class ElurRenderer(
         val reqs = pendingMeasures.toList()
         pendingMeasures.clear()
         if (reqs.isEmpty()) return IntArray(0)
+        // Solo medir vistas que ya existen en main: los nodos creados en el
+        // batch actual todavía no aterrizaron (views[id] == null) — devolverlos
+        // aquí hacía repetir 3 rondas en vacío + 1 pasada final antes del apply.
+        val existing = reqs.filter { views[it.id] != null }
+        if (existing.isEmpty()) return IntArray(0)
         val latch = java.util.concurrent.CountDownLatch(1)
         var posted = false
         try {
             posted =
                     mainHandler.post {
                         try {
-                            for (r in reqs) {
+                            for (r in existing) {
                                 val v = views[r.id] ?: continue
                                 doMeasure(
                                         v,
@@ -1280,14 +1291,14 @@ class ElurRenderer(
         // construye un StaticLayout por hoja y en un emulador lento (o en
         // cold start con el sistema en churn) 500 ms no dan para el lote
         // entero aunque main responda. Presupuesto acotado por tamaño.
-        val budgetMs = (500L + reqs.size * 40L).coerceAtMost(5000L)
+        val budgetMs = (500L + existing.size * 40L).coerceAtMost(5000L)
         val ok = posted && latch.await(budgetMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         if (!ok) {
             measureTimeouts++
             ElurMetrics.recordMeasureTimeout()
             return null
         }
-        return reqs.map { it.id }.toIntArray()
+        return existing.map { it.id }.toIntArray()
     }
 
     @Keep
@@ -1965,6 +1976,9 @@ class ElurRenderer(
         if (dirtyLeaves.isNotEmpty()) {
             ElurMetrics.recordRemeasure(dirtyLeaves.size)
             requestRemeasure(dirtyLeaves.toIntArray())
+        } else if (!firstApplySeen && views.isNotEmpty() && pendingZero.isEmpty()) {
+            firstApplySeen = true
+            onFirstApply?.invoke()
         }
         ElurMetrics.recordCommit(
                 frame.toLong(),
@@ -2196,6 +2210,9 @@ class ElurRenderer(
         if (dirtyLeaves.isNotEmpty()) {
             ElurMetrics.recordRemeasure(dirtyLeaves.size)
             requestRemeasure(dirtyLeaves.toIntArray())
+        } else if (!firstApplySeen && views.isNotEmpty() && pendingZero.isEmpty()) {
+            firstApplySeen = true
+            onFirstApply?.invoke()
         }
     }
 

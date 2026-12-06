@@ -569,6 +569,19 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
                     binds.add(deps to { fields -> view.text = resolveText(label, fields) })
                 }
                 host.applyRowStyles(view, label.style, rowPseudoId(seq, label))
+                val labelPid = rowPseudoId(seq, label)
+                for ((k, f) in label.styleBinds) {
+                    binds.add(
+                            setOf(f) to
+                                    { fields ->
+                                        host.applyRowStyles(
+                                                view,
+                                                mapOf(k to fields.opt(f)),
+                                                labelPid
+                                        )
+                                    }
+                    )
+                }
             }
         }
         return view
@@ -582,7 +595,16 @@ class ElurListView(context: android.content.Context, private val host: ElurListH
             setOf(
                     "width",
                     "height",
+                    "minWidth",
+                    "maxWidth",
+                    "minHeight",
+                    "maxHeight",
                     "flexGrow",
+                    "flexShrink",
+                    "flexBasis",
+                    "gap",
+                    "rowGap",
+                    "columnGap",
                     "margin",
                     "marginTop",
                     "marginRight",

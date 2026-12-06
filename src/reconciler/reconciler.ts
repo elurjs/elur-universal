@@ -1605,19 +1605,14 @@ const NATIVE_ROW_TYPES: ReadonlySet<string> = new Set([
     "column", "row", "text", "image", "button", "switch", "slider",
 ]);
 
-/** Keys estructurales de STRICT_FLEXBOX que el mini-flex NO expresa:
- *  min/max, direction/wrap, shrink/basis, gaps por eje, posición y
- *  zIndex — pasarían a ignorarse en silencio. El resto del vocabulario
- *  (color, fondo, fuente, bordes, opacity, transforms, display,
- *  overflow…) es visual: viaja por `applyRowStyles`, el mismo aplicador
- *  que update-style del path JS — igual resultado, no es inelegibilidad.
- *  (U14: la regla original rechazaba cualquier key fuera del mini-flex,
- *  lo que hacía inelegible toda fila realista con estilo visual — el
- *  carril "nativo" del A/B caía a JS sin que el intent lo delatara.) */
+/** Keys estructurales fuera del perfil de fila nativa: posicionamiento
+ *  absoluto/zIndex y cambios de eje/wrap en runtime siguen degradando al
+ *  path JS. `flexShrink`/`flexBasis`/`min*`/`max*`/`rowGap`/`columnGap`
+ *  SÍ son expresables: Android `ElurRowLayout` (ADR-0121/0239) corre Taffy
+ *  completo por ViewHolder — rechazar `flexShrink` degradaba silenciosamente
+ *  cualquier fila con `flex: 1` o `flexShrink: 1` al path JS ScrollView. */
 const NATIVE_ROW_UNSUPPORTED_KEYS: ReadonlySet<string> = new Set([
-    "minWidth", "maxWidth", "minHeight", "maxHeight",
-    "flexDirection", "flexWrap", "flexShrink", "flexBasis",
-    "rowGap", "columnGap",
+    "flexDirection", "flexWrap",
     "position", "top", "right", "bottom", "left", "zIndex",
 ]);
 

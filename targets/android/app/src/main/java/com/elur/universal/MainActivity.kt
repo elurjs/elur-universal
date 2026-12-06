@@ -212,7 +212,7 @@ class MainActivity : ComponentActivity() {
         val engine =
                 if (dev)
                         intent.getStringExtra("engine")
-                                ?: prefs.getString("engine", null) ?: "quickjs"
+                                ?: prefs.getString("engine", null) ?: declaredEngine ?: "quickjs"
                 else declaredEngine!!
         // appAsset extra permite cargar bundles de verificación (p.ej.
         // elurEncParity.js para P1-ENC) sin tocar el runtime.
@@ -373,18 +373,29 @@ class MainActivity : ComponentActivity() {
         }
         val skiaLane = wantSkia && ElurSkiaTreeRenderer.isAvailable
         bootLog(if (skiaLane) "skia-tree" else "views")
-        // Último stamp de la cadena: el primer traversal real del árbol
-        // (measure+layout+draw). TTID de amortiguador — en debug loguea
-        // lo que reportFullyDrawn reportaría al sistema.
-        container.viewTreeObserver.addOnPreDrawListener(
+        // Retener el primer dibujo del container hasta que aterrice el primer
+        // contenido real con hojas medidas (TTFD real, sin flash blanco/esqueleto).
+        // Límite de seguridad de 1500 ms o fallo del motor para nunca bloquear la ventana.
+        var firstContentReady = false
+        val holdDeadline = android.os.SystemClock.uptimeMillis() + 1500L
+        val preDrawGate =
                 object : android.view.ViewTreeObserver.OnPreDrawListener {
                     override fun onPreDraw(): Boolean {
-                        container.viewTreeObserver.removeOnPreDrawListener(this)
-                        bootLog("first-frame")
-                        return true
+                        if (firstContentReady || android.os.SystemClock.uptimeMillis() >= holdDeadline) {
+                            container.viewTreeObserver.removeOnPreDrawListener(this)
+                            bootLog("first-frame")
+                            return true
+                        }
+                        return false
                     }
                 }
-        )
+        container.viewTreeObserver.addOnPreDrawListener(preDrawGate)
+        container.postDelayed({
+            if (!firstContentReady) {
+                firstContentReady = true
+                container.invalidate()
+            }
+        }, 1500L)
 
         // androidx.window: viewport inicial eager — computeCurrentWindowMetrics
         // da los bounds de la ventana en onCreate, antes del primer layout
@@ -427,15 +438,17 @@ class MainActivity : ComponentActivity() {
                 if (skiaLane) ElurSkiaTreeRenderer(container, bridge!!.jsBridge, benchmark)
                 else ElurRenderer(container, bridge!!.jsBridge, benchmark)
         container.swipeDriver = renderer
-        // TTFD real: primer batch aplicado → el traversal que lo pinta.
-        // first-frame (ventana) suele preceder — el delta entre ambos es
-        // el costo engine→píxel visible.
+        // TTFD real: primer batch con contenido y hojas medidas → liberar
+        // el pre-draw gate y reportar Fully Drawn oficial al sistema.
         renderer.onFirstApply = {
+            firstContentReady = true
+            container.invalidate()
             container.viewTreeObserver.addOnPreDrawListener(
                     object : android.view.ViewTreeObserver.OnPreDrawListener {
                         override fun onPreDraw(): Boolean {
                             container.viewTreeObserver.removeOnPreDrawListener(this)
                             bootLog("first-content")
+                            runCatching { reportFullyDrawn() }
                             return true
                         }
                     }
@@ -517,16 +530,19 @@ class MainActivity : ComponentActivity() {
         // elurSignals viaja por el mismo carril: un appAsset custom
         // puede requerir signals más nuevos que los del APK (p.ej. los
         // carriles TCK regenerados tras un cambio de theme).
+        val needSource = bridge !is EngineBridge.HermesHbc && bridge !is EngineBridge.QuickJSBc
         val tmpSignals = java.io.File("/data/local/tmp/elurSignals.js")
         val signalsSource =
-                if (dev && appAsset != "elurApp.js" && tmpSignals.canRead()) {
+                if (!needSource) ""
+                else if (dev && appAsset != "elurApp.js" && tmpSignals.canRead()) {
                     tmpSignals.bufferedReader().use { it.readText() }
                 } else {
                     assets.open("elurSignals.js").bufferedReader().use { it.readText() }
                 }
         val tmpBundle = java.io.File("/data/local/tmp/$appAsset")
         val appSource =
-                if (dev && appAsset != "elurApp.js" && tmpBundle.canRead()) {
+                if (!needSource) ""
+                else if (dev && appAsset != "elurApp.js" && tmpBundle.canRead()) {
                     tmpBundle.readText()
                 } else {
                     assets.open(appAsset).bufferedReader().use { it.readText() }
@@ -556,6 +572,8 @@ class MainActivity : ComponentActivity() {
                 } catch (e: ElurManifest.ManifestException) {
                     if (!dev) {
                         android.util.Log.e("ElurBridge", "[elur] manifest FAILED: ${e.message}")
+                        firstContentReady = true
+                        container.invalidate()
                         renderer.onEngineFailed()
                         return
                     }
@@ -570,6 +588,8 @@ class MainActivity : ComponentActivity() {
                                 "ElurBridge",
                                 "[elur] sin manifiesto en release — no se inicia"
                         )
+                        firstContentReady = true
+                        container.invalidate()
                         renderer.onEngineFailed()
                         return
                     }
@@ -602,21 +622,6 @@ class MainActivity : ComponentActivity() {
                         "engine=$currentEngine asset=$currentAsset fp=${manifestFp ?: "dev"}"
         )
 
-        // g_density se hornea en cada yogaSetStyle (C++): si el primer
-        // reporte de viewport llega tras el eval del bundle, los estilos
-        // iniciales quedan escalados ×1 (filas "achicadas" hasta su
-        // re-mount). setViewport e init corren en el mismo JsThread en
-        // FIFO → reportar antes garantiza densidad correcta desde el
-        // primer estilo. w/h de displayMetrics son aproximados; el
-        // reporte real del container corrige en el primer layout.
-        val dm = resources.displayMetrics
-        bridge!!.jsBridge.setViewport(
-                dm.widthPixels.toFloat(),
-                dm.heightPixels.toFloat(),
-                dm.density,
-                resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL ||
-                        forceRtl
-        )
         // U11: ready/failed real — un eval fallido no queda como "ready"
         // silencioso: se reporta en logcat y la sesión queda degradada
         // (el renderer no recibe ops porque el bundle no registró
@@ -629,7 +634,11 @@ class MainActivity : ComponentActivity() {
                             "[elur] engine ${if (ok) "ready" else "FAILED"} " +
                                     "(engine=$currentEngine asset=$currentAsset fp=${manifestFp ?: "dev"})"
                     )
-                    if (!ok) renderer.onEngineFailed()
+                    if (!ok) {
+                        firstContentReady = true
+                        container.invalidate()
+                        renderer.onEngineFailed()
+                    }
                 }
         bootLog("init-posted")
         reportPrevProcessExit()

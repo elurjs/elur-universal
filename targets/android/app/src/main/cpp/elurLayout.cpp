@@ -571,6 +571,14 @@ jintArray yogaRowLayout(JNIEnv *env, int treeId, float wPx, bool forceWidth) {
   } else {
     elur_layout_reset_style(tree, t->second.root, "width", 5);
   }
+  // Al reciclar un ViewHolder cambia el texto de hojas medidas (TextView/Button):
+  // marcar las hojas dirty obliga a Taffy a re-medir con el texto nuevo en vez de
+  // reusar el ancho cacheado del ítem previo.
+  for (auto &[key, node] : t->second.nodes) {
+    if (elur_layout_has_measure(tree, node)) {
+      elur_layout_mark_dirty(tree, node);
+    }
+  }
   elur_layout_compute(tree, t->second.root, wLogical, nan, g_rtl);
   jintArray out = env->NewIntArray(static_cast<jsize>(t->second.nodes.size() * 5));
   std::vector<jint> buf;
