@@ -207,6 +207,8 @@ describe("Fase 2 — Gateway Spec, catalog.v1.json, SDKs TS/JS & Go, Server TCK 
             "--scheme", "npmtest",
         ], { cwd: ROOT, encoding: "utf8" });
         expect(prodRes.status).toBe(0);
+        const prodRootPkg = JSON.parse(readFileSync(join(prodDir, "package.json"), "utf8"));
+        expect(prodRootPkg.workspaces).toEqual(["app", "server"]);
         const srvPkg = JSON.parse(readFileSync(join(prodDir, "server/package.json"), "utf8"));
         expect(srvPkg.dependencies["@elurjs/sdui-server"]).toBe(`^${rootPkg.version}`);
         expect(srvPkg.dependencies["@elurjs/sdui-server"]).not.toBe("^0.1.0");

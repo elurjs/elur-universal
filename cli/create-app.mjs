@@ -1383,5 +1383,5 @@ if (isWorkspaceMode) {
 
 console.log(`[create] ${appName} → ${workspaceRoot}`);
 console.log(`  id=${appId} scheme=${scheme}://app mode=${mode}${isWorkspaceMode ? ` server=${serverLang}` : ""}${initPlatforms.length ? ` platforms=${initPlatforms.join(",")}` : " (core + web ligero)"}`);
-console.log(`  siguiente: cd ${basename(workspaceRoot)} && ${isWorkspaceMode ? `${pm.run} dev:server` : `${pm.install} && ${pm.run} dev`}`);
+console.log(`  siguiente: cd ${basename(workspaceRoot)} && ${pm.install} && ${isWorkspaceMode ? `${pm.run} dev:server` : `${pm.run} dev`}`);
 console.log(`  nativo opcional: ${pm.exec} elur add windows | linux | android`);

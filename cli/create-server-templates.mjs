@@ -115,14 +115,19 @@ export function scaffoldServerWorkspace(opts) {
                     ? `cd server && ${pm.run} dev`
                     : "node server/src/index.mjs";
 
+    const workspaces = (serverLang === "ts" || serverLang === "js")
+        ? ["app", "server"]
+        : ["app"];
+
     writeFileSync(join(dest, "package.json"), JSON.stringify({
         name: `${slug}-workspace`,
         private: true,
         type: "module",
+        workspaces,
         scripts: {
             "dev:server": serverDevCmd,
             "dev:app": `cd app && ${pm.run} dev`,
-            "tck:server": `cd app && elur sdui tck-server --url http://127.0.0.1:8471 --tier GW-T2 --key ../contracts/keys/app.key --aud ${appId}`,
+            "tck:server": `cd app && elur sdui tck-server --url http://127.0.0.1:8471 --tier GW-T3 --key ../contracts/keys/app.key --aud ${appId}`,
             "keys:rotate": "cd app && elur sdui keygen --out ../contracts/keys/app-next",
         },
     }, null, 2) + "\n");
