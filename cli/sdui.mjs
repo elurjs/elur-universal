@@ -861,6 +861,7 @@ const DEFAULT_A2UI_MANIFEST = {
     actions: {
         "a2ui.action": {},
         "a2ui.function": {},
+        "a2ui.module": {},
     },
 };
 

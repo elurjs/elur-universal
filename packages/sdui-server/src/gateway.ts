@@ -151,7 +151,7 @@ export type SduiGateway = {
 const DOC_ID_RE = /^[A-Za-z0-9_-]+$/;
 const ACTION_KIND_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const DEFAULT_A2UI_MANIFEST: SduiManifest = {
-    actions: { "a2ui.action": {}, "a2ui.function": {} },
+    actions: { "a2ui.action": {}, "a2ui.function": {}, "a2ui.module": {} },
 };
 
 function constantTimeEqual(a: string, b: string): boolean {
