@@ -242,6 +242,8 @@ export function generateProguardKeepRules(
 # El engine llama métodos Java por JNI (postToJs/callHandler/dispatch) —
 # sin keep, R8 minificado renombra la superficie del bridge.
 -keep class com.elur.universal.** { *; }
+-keep class com.facebook.jni.** { *; }
+-keep class com.facebook.soloader.** { *; }
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
