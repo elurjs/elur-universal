@@ -61,3 +61,11 @@ Al evaluar una nueva versión frente al baseline vigente (`v0.4.2`):
 - **P6 jank on-device**: p95 de frame time bajo scroll sostenido debe mantenerse **< 16.67 ms** (presupuesto 60 Hz) y jank **< 5 %** en gama media.
 - **P7 memoria plateau**: `ΔPSS` tras scroll sostenido debe estabilizarse (sin crecimiento lineal sin cota).
 - **P8 huella WASM**: `layout_oracle.wasm` debe mantenerse **< 500 KB** sin WASI.
+
+---
+
+## 5. Comparativa head-to-head en Android (`PulseFeed 1000`)
+
+Además de la suite interna `P1`–`P8`, `cli/bench-compare-android.sh` ejecuta la misma app de 1.000 tarjetas ricas en Android físico (Debug y Release `arm64-v8a`) midiendo **TTID + TTFD real (`ActivityTaskManager: Fully drawn`)**, **12 flings agresivos de `100 ms`** con **3 capturas mid-fling** para detectar blanking visual (`maxBlankBandPx`), `dumpsys gfxinfo` (HWUI) + `SchedulerBinding.addTimingsCallback` (Flutter Impeller), mutaciones en vivo (`5× Invertir + filtros`) y `meminfo` idle/post-carga.
+
+- Reporte vigente (`v0.4.3` vs React Native `0.88.1` vs Flutter `3.47.0`): [docs/benchmarks/2026-12-05-android-head-to-head-elur-vs-rn-vs-flutter.md](benchmarks/2026-12-05-android-head-to-head-elur-vs-rn-vs-flutter.md).

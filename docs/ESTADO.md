@@ -4,12 +4,14 @@ Documento vivo por commit: los informes en `docs/benchmarks/` y la
 auditoría son snapshots fechados; este archivo refleja el estado
 **actual** del árbol. Actualizar en el commit que cambie el hecho.
 
-Última actualización: 2026-12-05 (`0.4.0` — ADR-0239):
-- **Motor de layout unificado Taffy 0.14 + CSS Grid Level 1 detrás de C-ABI agnóstica (`native/layout/elur_layout.h`)**:
-  - Los 3 hosts nativos (`targets/linux` GTK4, `targets/android` JNI QuickJS + Hermes V1, `targets/windows` WinUI 3) enlazan `libelur_layout_taffy` sin dependencias de Meta Yoga. `native/yoga/` permanece solo en el repositorio como fallback temporal de contingencia y está excluido por defecto de todos los paquetes npm (`!native/yoga` en `package.json`, tarball `@elurjs/universal` reducido de 2.1 MB a **1.4 MB**).
-  - Oráculo renombrado a **`layout_oracle` / `layout_oracle.wasm`** (~422 KB sin WASI, **~7× más ligero** que Yoga WASI, con fallback automático in-process en `cli/sdui.mjs` y alias `yoga_oracle` por compatibilidad).
-  - Soporte completo de **CSS Grid** (`display: "grid" | "block"`, `gridTemplateColumns/Rows`, `gridAutoColumns/Rows/Flow`, `gridColumn/Row`, `justifyItems/Self`) en IR, catálogo (`spec/catalog.v1.json`), constrained decoding (`sdui_schema` compact y full), Web DOM, SSR, SDUI, `eject→promote` y los 3 hosts nativos.
-  - Verificación integral: **38/38** corpus Taffy (`0.00 px` CLI↔WASM), **31/31** diferencial Yoga C++ ↔ Taffy Rust (≤ 0.5 px), **36 ok / 0 fail** en Chromium real (7/7 CSS Grid con 0 divergencias), C-ABI puro (`c_abi_test.c`), smoke nativo Linux GTK4 con CSS Grid, Android Gradle `arm64-v8a`+`x86_64`, **148/148** suites Vitest, **63/63** paridad QuickJS-ng y **12/12** benchmark de mantenimiento iterativo.
+Última actualización: 2026-12-05 (`0.4.3` — ADR-0239 / ADR-0240):
+- **Android `ElurListView` (`RecyclerView` + Taffy completo), arranque sin flash esqueleto y R8 Hermes (`ADR-0240`)**:
+  - `src/reconciler/reconciler.ts`, `ElurListView.kt` y `elurLayout.cpp`: elegibilidad nativa para `flexShrink`/`flexBasis`/`min*`/`max*`/`rowGap`/`columnGap`, `styleBinds` en hijos `<text>` de `<button>` y marcado dirty de hojas medidas al reciclar holders.
+  - `ElurRenderer.kt` y `MainActivity.kt`: `drainMeasureBatch()` filtra `views[id] != null` (elimina 3 latches + 3 pasadas en vacío), `declaredEngine` respetado en Debug, skip de lectura `.js` bajo bytecode `.hbc`/`.qjsc`, pre-draw gate hasta primer contenido real y `reportFullyDrawn()` en `onFirstApply`. Reglas R8 `-keep` para `com.facebook.jni.**` y `com.facebook.soloader.**` en `proguard-rules-elur.pro`.
+  - **Benchmarks publicados**: suite canónica `P1`–`P8` ([docs/PERFORMANCE-SUITE.md](PERFORMANCE-SUITE.md), [2026-12-05-perf-suite-v0.4.2.md](benchmarks/2026-12-05-perf-suite-v0.4.2.md)) y comparativa head-to-head Android físico `PulseFeed 1000` ([2026-12-05-android-head-to-head-elur-vs-rn-vs-flutter.md](benchmarks/2026-12-05-android-head-to-head-elur-vs-rn-vs-flutter.md)): Elur `0.4.3` **5.69 MB APK**, **585 ms TTFD**, **90 ms warm**, **0 blanking** en flings de 100 ms (`p50/p90/p95 = 10/12/13 ms`, `0.11 %` jank) y **107.1 MB PSS** (`20.0 MB` Native Heap).
+- **Motor de layout unificado Taffy 0.14 + CSS Grid Level 1 (`ADR-0239`) y SDKs GW-T3 (`0.4.0`–`0.4.2`)**:
+  - Meta Yoga (`native/yoga/`) retirado definitivamente; los 3 hosts nativos (`targets/linux`, `targets/android`, `targets/windows`) enlazan `libelur_layout_taffy` detrás de `native/layout/elur_layout.h`.
+  - Oráculo **`layout_oracle` / `layout_oracle.wasm`** (~422 KB sin WASI) con auditoría WCAG 2.1 AA + truncado de texto (`src/sdui/oracle.ts`), corpus **43/43** (31 L1 + **12/12 CSS Grid** con 0 divergencias en Chromium, `0.00 px` CLI↔WASM), contratos estrictos `elur sdui schema` para OpenAI/Anthropic/Gemini/GBNF, y SDKs de servidor certificados GW-T3 en TypeScript, Go y Python (`server-sdks/python`, `elur create --server py`).
 
 Anterior — 2026-11-13 (P0 de integridad y release — ADR-0195/0196/0197/0198):
 `gen-bundle` deja de externalizar `@elurjs/core` completo — solo

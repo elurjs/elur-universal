@@ -127,7 +127,7 @@ required, and works with any package manager (`npm`, `bun`, `pnpm`, `yarn`) —
 
 ```bash
 npx @elurjs/universal@latest create my-app                       # lightweight Web + Core scaffold
-npx @elurjs/universal@latest create my-ai --mode universal-ai --server ts   # or --server go | js
+npx @elurjs/universal@latest create my-ai --mode universal-ai --server ts   # or --server go | py | js
 cd my-app && npm install
 npm run dev                               # Web dev server + SSE reload
 
@@ -155,6 +155,11 @@ elur doctor                                # checks enabled platforms
 `npm install @elurjs/x` + `import { createX }` — the import auto-declares the
 module (ADR-0099/0100); `elur build` generates `ElurModuleRegistrar.kt`,
 the permission merge and the sourceSets (ADR-0102/0103).
+
+## Benchmarks
+
+- Canonical multi-platform suite (`P1`–`P8` on Linux GTK4, physical Android, Windows 11 WinUI 3, Taffy WASM and SDUI): [docs/PERFORMANCE-SUITE.md](docs/PERFORMANCE-SUITE.md) · [2026-12-05-perf-suite-v0.4.2.md](docs/benchmarks/2026-12-05-perf-suite-v0.4.2.md).
+- Head-to-head physical Android benchmark (`PulseFeed 1000`, Elur `0.4.3` vs React Native `0.88.1` vs Flutter `3.47.0`, Debug & Release): [2026-12-05-android-head-to-head-elur-vs-rn-vs-flutter.md](docs/benchmarks/2026-12-05-android-head-to-head-elur-vs-rn-vs-flutter.md).
 
 ## License
 

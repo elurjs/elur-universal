@@ -11,6 +11,19 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.4.3] — 2026-12-05
+
+### Added
+
+- **`ADR-0240`**: registro normativo de elegibilidad Taffy en `ElurListView` (`RecyclerView`), arranque Android sin flash blanco/esqueleto (`reportFullyDrawn()`) y preservación R8 de `fbjni`/`SoLoader` ([docs/adr/0240-android-recyclerview-taffy-first-paint-y-r8-hermes.md](docs/adr/0240-android-recyclerview-taffy-first-paint-y-r8-hermes.md)).
+- **Suite comparativa head-to-head en Android físico (`PulseFeed 1000`)**: [cli/bench-compare-android.sh](cli/bench-compare-android.sh) y reporte publicado [docs/benchmarks/2026-12-05-android-head-to-head-elur-vs-rn-vs-flutter.md](docs/benchmarks/2026-12-05-android-head-to-head-elur-vs-rn-vs-flutter.md) comparando Elur `0.4.3` (Hermes HBC 99 + `RecyclerView` + Taffy, sin Skia) vs React Native `0.88.1` y Flutter `3.47.0` en Debug y Release.
+
+### Fixed
+
+- **Elegibilidad Taffy completa en listas nativas `ElurListView` (`RecyclerView`)** (`src/reconciler/reconciler.ts`, `ElurListView.kt`, `elurLayout.cpp`, `tests/unit/test-native-list.test.ts`): habilitadas `flexShrink`, `flexBasis`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `rowGap` y `columnGap` en filas nativas (evitando la degradación silenciosa al carril JS `ScrollView` al usar `flex: 1` o `flexShrink: 1`), soporte de `styleBinds` dinámicos en hijos `<text>` de `<button>` y marcado dirty de hojas medidas al reciclar holders en `yogaRowLayout`.
+- **Arranque Android sin flash blanco/esqueleto y TTFD real** (`ElurRenderer.kt`, `MainActivity.kt`): `drainMeasureBatch()` filtra vistas aún `null` eliminando 3 latches UI + 3 pasadas Taffy en vacío; `reportViewport()` deduplicado; `MainActivity` respeta `declaredEngine` en Debug, omite leer fuentes `.js` cuando corre bytecode `.hbc`/`.qjsc`, retiene el primer `OnPreDrawListener` hasta el primer contenido medido y dispara `reportFullyDrawn()` en `onFirstApply` real.
+- **Compatibilidad R8 (`--minify`) con Hermes V1** (`src/native/hostArtifacts.ts`, `targets/android/app/proguard-rules-elur.pro`): añadidas reglas `-keep class com.facebook.jni.**` y `-keep class com.facebook.soloader.**` para evitar `ClassNotFoundException: com.facebook.jni.HybridData$Destructor` en APKs Release minificados.
+
 ## [0.4.2] — 2026-12-05
 
 ### Added
