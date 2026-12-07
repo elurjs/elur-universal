@@ -1,6 +1,6 @@
 {
   "name": "@elurjs/universal",
-  "version": "0.5.5",
+  "version": "0.5.9",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/elurjs/elur-universal-framework.git"
@@ -92,9 +92,9 @@
     "@babel/core": "^8.0.5",
     "@babel/parser": "8.0.5",
     "@babel/preset-env": "^8.0.5",
-    "@elurjs/i18n": "^0.1.0",
-    "@elurjs/kv": "^0.1.0",
-    "@elurjs/location": "^0.1.0",
+    "@elurjs/i18n": "workspace:*",
+    "@elurjs/kv": "workspace:*",
+    "@elurjs/location": "workspace:*",
     "@playwright/test": "^1.62.1",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^26.4.1",
