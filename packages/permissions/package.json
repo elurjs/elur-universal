@@ -1,6 +1,6 @@
 {
   "name": "@elurjs/permissions",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "description": "Unified programmatic OS permissions manager for Elur Universal (Android, Web, Linux, Windows) with automatic SDUI/A2UI declarative evaluator registration.",
   "repository": {
     "type": "git",

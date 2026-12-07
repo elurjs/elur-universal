@@ -1,6 +1,6 @@
 {
   "name": "@elurjs/camera",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "description": "Universal native camera capture plugin for Elur Universal (Android, Web, Linux, Windows) with photo/video capture and SDUI/A2UI action.module support.",
   "repository": {
     "type": "git",

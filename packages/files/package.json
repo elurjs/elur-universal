@@ -1,6 +1,6 @@
 {
   "name": "@elurjs/files",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "description": "Optional native file and image picker for Elur Universal (Android SAF, Web File Input, Linux zenity, Windows GetOpenFileNameW) with ElurFormData conversion.",
   "repository": {
     "type": "git",

@@ -1,6 +1,6 @@
 {
   "name": "@elurjs/secure-storage",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "description": "Encrypted OS-backed credential and token storage for Elur Universal (Android Keystore AES-GCM, Linux Secret Service, Windows Credential Manager, WebCrypto AES-GCM).",
   "repository": {
     "type": "git",
