@@ -334,7 +334,7 @@ Marcar `[x]` solo al completar implementación + test de regresión (unitario y 
 - [x] **OPS-03 · Verificar CI con `go test -race ./...` y pruebas de concurrencia/seguridad en los 3 SDKs** *(confirmado `go test -race -v ./...` en `sdui-standard.yml` y corregido nombre de `test-sdui-hardening.test.ts`)*
   - Confirmar que `.github/workflows/sdui-standard.yml` corre `go test -race ./...` (detectaría automáticamente `BUG-01`) y las nuevas pruebas de seguridad (`SEC-01`..`SEC-09`).
 
-- [~] **OPS-04 · Limpiar archivos temporales sin rastrear en el repositorio** *(`benchmarks/**/.gradle/` añadido a `.gitignore`; borrado manual de `shot-web.tmp.mjs` y `\"` pendiente de confirmación explícita del usuario)*
+- [x] **OPS-04 · Limpiar archivos temporales sin rastrear en el repositorio** *(`benchmarks/**/.gradle/` añadido a `.gitignore`; eliminados `framework/shot-web.tmp.mjs` y `\"` en la raíz del workspace)*
   - Eliminar (previa revisión) en `framework/`: `shot-web.tmp.mjs` y las carpetas `.gradle/` bajo `benchmarks/android-pulsefeed-1000/{flutter,react-native}/android/app/` (añadiéndolas a `.gitignore`).
   - Eliminar el archivo vacío accidental `\"` en la raíz `/home/deiver/Documents/Projects/javascript/elur/elur-universal/`.
 
