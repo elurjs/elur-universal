@@ -269,6 +269,8 @@ export function intersectGrants(
     out.worklets = intersectExactList(a.worklets, b.worklets, true) ?? [];
     const rf = intersectExactList(a.rendererFunctions, b.rendererFunctions, false);
     if (rf !== undefined) out.rendererFunctions = rf;
+    const perms = intersectExactList(a.permissions, b.permissions, false);
+    if (perms !== undefined) out.permissions = perms;
     return out;
 }
 
@@ -294,8 +296,14 @@ function resolveAnchorKey(
     ]);
     if (kid && revoked.has(kid)) return false;
 
-    if (matchRootKey({ alg: "ed25519", key, kid, sig: "" }, trust.rootKeys)) {
-        return true;
+    if (Array.isArray(trust.rootKeys)) {
+        if (trust.rootKeys.includes(key)) return true;
+    } else if (kid) {
+        if (trust.rootKeys[kid] === key) return true;
+    } else {
+        for (const [rkid, rval] of Object.entries(trust.rootKeys)) {
+            if (rval === key && !revoked.has(rkid)) return true;
+        }
     }
     if (trust.keyset) {
         if (nowMs > trust.keyset.expiresAt) return false;
@@ -389,6 +397,7 @@ export async function verifyTrustChain(
     let effectiveGrants: SignerGrants | undefined = undefined;
     let allowedSurfaces: string[] | "*" | undefined = "*";
     let allowedDocs: string[] | "*" | undefined = "*";
+    let parentTenant: string | undefined = undefined;
 
     for (let i = 0; i < chain.length; i++) {
         const tok = chain[i];
@@ -446,6 +455,15 @@ export async function verifyTrustChain(
                     `delegación [${i}] tenant="${tok.tenant}" !== "${ctx.tenant}"`)],
             };
         }
+        if (parentTenant !== undefined && tok.tenant !== parentTenant) {
+            return {
+                ok: false,
+                signerId,
+                diagnostics: [diagnostic("sdui.ctx.tenant", "intent-auth", "error",
+                    `delegación [${i}] altera o elimina tenant="${String(tok.tenant)}" respecto al padre "${parentTenant}"`)],
+            };
+        }
+        if (tok.tenant !== undefined) parentTenant = tok.tenant;
         const shapeErrs = checkSigShape({ sdui: 2, doc: {}, sig: tok.sig }, true);
         if (shapeErrs.length > 0) {
             return { ok: false, signerId, diagnostics: shapeErrs };

@@ -107,9 +107,9 @@ class ElurPermissionsModule(private val activity: Activity) : ElurModule {
                                 reply.ok(JSONObject().put("status", "granted").toString())
                                 return
                             }
-                            prefs.edit().putBoolean(androidPerm, true).apply()
                             activity.runOnUiThread {
                                 ElurPermissionGate.ensure(activity, androidPerm) { granted ->
+                                    prefs.edit().putBoolean(androidPerm, true).apply()
                                     val status = if (granted) {
                                         "granted"
                                     } else {

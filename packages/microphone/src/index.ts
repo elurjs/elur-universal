@@ -236,15 +236,25 @@ export async function getMicrophoneStatus(
 }
 
 function decodeBase64(b64: string): Uint8Array {
-    if (typeof atob === "function") {
-        const bin = atob(b64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        return bytes;
+    const clean = b64.replace(/[^A-Za-z0-9+/=]/g, "");
+    if (!clean.length) return new Uint8Array(0);
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const lookup = new Int16Array(128).fill(-1);
+    for (let i = 0; i < alphabet.length; i++) lookup[alphabet.charCodeAt(i)] = i;
+    const pad = clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0;
+    const out = new Uint8Array(Math.max(0, Math.floor((clean.length * 3) / 4) - pad));
+    let j = 0;
+    for (let i = 0; i < clean.length; i += 4) {
+        const a = Math.max(0, lookup[clean.charCodeAt(i)] ?? 0);
+        const b = Math.max(0, lookup[clean.charCodeAt(i + 1)] ?? 0);
+        const c = clean[i + 2] === "=" ? 0 : Math.max(0, lookup[clean.charCodeAt(i + 2)] ?? 0);
+        const d = clean[i + 3] === "=" ? 0 : Math.max(0, lookup[clean.charCodeAt(i + 3)] ?? 0);
+        const n = (a << 18) | (b << 12) | (c << 6) | d;
+        if (j < out.length) out[j++] = (n >> 16) & 0xff;
+        if (j < out.length) out[j++] = (n >> 8) & 0xff;
+        if (j < out.length) out[j++] = n & 0xff;
     }
-    const Buf = (globalThis as { Buffer?: { from(s: string, enc: string): Uint8Array } }).Buffer;
-    if (Buf) return new Uint8Array(Buf.from(b64, "base64"));
-    return new Uint8Array(0);
+    return out;
 }
 
 /** Convierte un audio grabado con `base64` en un `ElurFile` listo para `ElurFormData`. */

@@ -220,7 +220,10 @@ export async function verifyRfc9421Request(
     }
     const now = opts?.nowSec ?? Math.floor(Date.now() / 1000);
     const maxAge = opts?.maxAgeSec ?? 300;
-    if (parsed.created !== undefined && Math.abs(now - parsed.created) > maxAge) {
+    if (parsed.created === undefined || !Number.isFinite(parsed.created)) {
+        return { ok: false, error: "firma RFC 9421 sin parámetro obligatorio created" };
+    }
+    if (Math.abs(now - parsed.created) > maxAge) {
         return { ok: false, error: "firma RFC 9421 fuera de ventana temporal" };
     }
     if (parsed.expires !== undefined && now > parsed.expires) {

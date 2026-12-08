@@ -27,10 +27,15 @@ class ElurMicrophoneModule(private val activity: Activity) : ElurModule {
     override val permissions = mapOf("microphone" to Manifest.permission.RECORD_AUDIO)
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var recorder: MediaRecorder? = null
+    @Volatile private var recorder: MediaRecorder? = null
     private var outputFile: File? = null
-    private var startedAtMs: Long = 0L
+    @Volatile private var startedAtMs: Long = 0L
     private var pendingAutoStop: Runnable? = null
+    private var pendingRecordReply: ModuleReply? = null
+
+    override fun onSessionEnd() {
+        mainHandler.post { stopSilently() }
+    }
 
     private fun createRecorder(): MediaRecorder {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -67,6 +72,10 @@ class ElurMicrophoneModule(private val activity: Activity) : ElurModule {
     private fun stopSilently() {
         pendingAutoStop?.let { mainHandler.removeCallbacks(it) }
         pendingAutoStop = null
+        pendingRecordReply?.let { r ->
+            pendingRecordReply = null
+            r.ok("{\"recording\":false,\"canceled\":true}")
+        }
         val rec = recorder
         recorder = null
         if (rec != null) {
@@ -75,12 +84,18 @@ class ElurMicrophoneModule(private val activity: Activity) : ElurModule {
         }
     }
 
-    private fun finalizeRecording(includeBase64: Boolean, maxBytes: Int): JSONObject {
+    private fun finalizeRecording(includeBase64: Boolean, maxBytes: Int, cancelPendingReply: Boolean = true): JSONObject {
         val rec = recorder
         val file = outputFile
         val startTs = startedAtMs
         pendingAutoStop?.let { mainHandler.removeCallbacks(it) }
         pendingAutoStop = null
+        if (cancelPendingReply) {
+            pendingRecordReply?.let { r ->
+                pendingRecordReply = null
+                r.ok("{\"recording\":false,\"canceled\":true}")
+            }
+        }
         recorder = null
         outputFile = null
         startedAtMs = 0L
@@ -183,9 +198,12 @@ class ElurMicrophoneModule(private val activity: Activity) : ElurModule {
                             }
                             runCatching { startInternal(sampleRate, durationMs + 5_000) }
                                 .onSuccess {
+                                    pendingRecordReply = reply
                                     val stopper = Runnable {
-                                        val res = finalizeRecording(includeBase64, maxBytes)
-                                        reply.ok(res.toString())
+                                        val pending = pendingRecordReply
+                                        pendingRecordReply = null
+                                        val res = finalizeRecording(includeBase64, maxBytes, cancelPendingReply = false)
+                                        pending?.ok(res.toString())
                                     }
                                     pendingAutoStop = stopper
                                     mainHandler.postDelayed(stopper, durationMs.toLong())

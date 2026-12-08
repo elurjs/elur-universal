@@ -89,4 +89,31 @@ func TestMultiUserSessionIsolation(t *testing.T) {
 	if recA.Code != http.StatusOK || len(seenUsers) != 1 || seenUsers[0] != "t1:maria" {
 		t.Fatalf("action user failed (%d): seen=%v", recA.Code, seenUsers)
 	}
+
+	// SEC-02: Maria cannot access Juan's private surface via raw u: scope key
+	recIdor := httptest.NewRecorder()
+	reqIdor := httptest.NewRequest(http.MethodGet, "/poll?surfaceId=u:t1:juan:home", nil)
+	reqIdor.Header.Set("Authorization", "Bearer maria")
+	gw.Handler().ServeHTTP(recIdor, reqIdor)
+	if recIdor.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on IDOR surfaceId, got %d (%s)", recIdor.Code, recIdor.Body.String())
+	}
+
+	// SEC-06: POST /session rejects overwriting existing sessionId with different key
+	sBody1, _ := json.Marshal(map[string]any{"sessionId": "sess-9999", "devicePubKey": strings.Repeat("a", 43)})
+	recS1 := httptest.NewRecorder()
+	reqS1 := httptest.NewRequest(http.MethodPost, "/session", bytes.NewReader(sBody1))
+	reqS1.Header.Set("Authorization", "Bearer juan")
+	gw.Handler().ServeHTTP(recS1, reqS1)
+	if recS1.Code != http.StatusOK {
+		t.Fatalf("expected 200 on initial session, got %d", recS1.Code)
+	}
+	sBody2, _ := json.Marshal(map[string]any{"sessionId": "sess-9999", "devicePubKey": strings.Repeat("b", 43)})
+	recS2 := httptest.NewRecorder()
+	reqS2 := httptest.NewRequest(http.MethodPost, "/session", bytes.NewReader(sBody2))
+	reqS2.Header.Set("Authorization", "Bearer maria")
+	gw.Handler().ServeHTTP(recS2, reqS2)
+	if recS2.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on session overwrite, got %d", recS2.Code)
+	}
 }

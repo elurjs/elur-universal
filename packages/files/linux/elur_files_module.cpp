@@ -4,7 +4,11 @@
 
 #include "elur_modules.h"
 #include <glib.h>
+#include <algorithm>
+#include <atomic>
+#include <cctype>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -15,6 +19,7 @@ namespace {
 using namespace elur::modules;
 
 struct ReplyPayload {
+  std::shared_ptr<std::atomic<bool>> alive;
   Reply reply;
   bool ok;
   std::string body;
@@ -22,13 +27,14 @@ struct ReplyPayload {
 
 gboolean dispatchReplyOnMain(gpointer data) {
   auto *p = static_cast<ReplyPayload *>(data);
-  if (p->reply) p->reply(p->ok, p->body);
+  if (p->alive && p->alive->load() && p->reply) p->reply(p->ok, p->body);
   delete p;
   return G_SOURCE_REMOVE;
 }
 
-void postReply(Reply reply, bool ok, std::string body) {
-  auto *p = new ReplyPayload{std::move(reply), ok, std::move(body)};
+void postReply(std::shared_ptr<std::atomic<bool>> alive, Reply reply, bool ok, std::string body) {
+  if (!alive || !alive->load()) return;
+  auto *p = new ReplyPayload{std::move(alive), std::move(reply), ok, std::move(body)};
   g_idle_add(dispatchReplyOnMain, p);
 }
 
@@ -41,17 +47,25 @@ std::string guessMime(const std::string &name) {
   auto dot = name.find_last_of('.');
   if (dot == std::string::npos) return "application/octet-stream";
   std::string ext = name.substr(dot + 1);
-  if (ext == "png" || ext == "PNG") return "image/png";
-  if (ext == "jpg" || ext == "jpeg" || ext == "JPG") return "image/jpeg";
+  std::transform(ext.begin(), ext.end(), ext.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  if (ext == "png") return "image/png";
+  if (ext == "jpg" || ext == "jpeg") return "image/jpeg";
   if (ext == "webp") return "image/webp";
-  if (ext == "pdf" || ext == "PDF") return "application/pdf";
+  if (ext == "gif") return "image/gif";
+  if (ext == "svg") return "image/svg+xml";
+  if (ext == "pdf") return "application/pdf";
   if (ext == "json") return "application/json";
   if (ext == "txt") return "text/plain";
+  if (ext == "mp4") return "video/mp4";
+  if (ext == "mp3") return "audio/mpeg";
+  if (ext == "wav") return "audio/wav";
   return "application/octet-stream";
 }
 
 class ElurFilesModule : public ElurModule {
 public:
+  ~ElurFilesModule() override { alive_->store(false); }
   std::string name() const override { return "files"; }
 
   void onCommand(int, const std::string &command, const std::string &argsJson,
@@ -81,7 +95,8 @@ public:
     }
     g_free(zenity);
 
-    std::thread([multiple, includeBase64, maxBytes, reply = std::move(reply)]() mutable {
+    auto alive = alive_;
+    std::thread([alive, multiple, includeBase64, maxBytes, reply = std::move(reply)]() mutable {
       std::vector<gchar *> argv = {
           const_cast<gchar *>("zenity"),
           const_cast<gchar *>("--file-selection"),
@@ -98,7 +113,7 @@ public:
                         nullptr, nullptr, &stdoutBuf, nullptr, &status, nullptr) ||
           status != 0 || !stdoutBuf) {
         g_free(stdoutBuf);
-        postReply(std::move(reply), true, "{\"canceled\":true,\"files\":[]}");
+        postReply(alive, std::move(reply), true, "{\"canceled\":true,\"files\":[]}");
         return;
       }
 
@@ -138,12 +153,15 @@ public:
       }
       json += "]}";
       if (count == 0) {
-        postReply(std::move(reply), true, "{\"canceled\":true,\"files\":[]}");
+        postReply(alive, std::move(reply), true, "{\"canceled\":true,\"files\":[]}");
         return;
       }
-      postReply(std::move(reply), true, std::move(json));
+      postReply(alive, std::move(reply), true, std::move(json));
     }).detach();
   }
+
+private:
+  std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };
 
 } // namespace

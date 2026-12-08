@@ -117,6 +117,7 @@ async function captureVideoWeb(args: {
     facing?: string;
     maxDurationSec?: number;
     includeBase64?: boolean;
+    maxBytes?: number;
 }): Promise<CapturedVideo> {
     const nav = (globalThis as { navigator?: Navigator }).navigator;
     const doc = (globalThis as { document?: Document }).document;
@@ -193,11 +194,14 @@ async function captureVideoWeb(args: {
             const blob = new Blob(chunks, { type: recorder.mimeType || "video/webm" });
             const uri = typeof URL !== "undefined" && URL.createObjectURL ? URL.createObjectURL(blob) : undefined;
             let base64: string | undefined;
-            if (args.includeBase64) {
+            const maxBytes = typeof args.maxBytes === "number" && args.maxBytes > 0 ? args.maxBytes : 15 * 1024 * 1024;
+            if (args.includeBase64 && blob.size <= maxBytes) {
                 const buf = new Uint8Array(await blob.arrayBuffer());
-                let bin = "";
-                for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]);
-                base64 = btoa(bin);
+                const parts: string[] = [];
+                for (let i = 0; i < buf.length; i += 8192) {
+                    parts.push(String.fromCharCode(...buf.subarray(i, Math.min(i + 8192, buf.length))));
+                }
+                base64 = btoa(parts.join(""));
             }
             resolve({
                 canceled: false,

@@ -83,6 +83,16 @@ if (!only || only === "android") {
                 !/compile_commands\.json$/.test(rel);
         },
     });
+    // Retirar permisos dev del monorepo del template publicado (@elurjs/android);
+    // `elur build` materializa los permisos reales del proyecto consumidor.
+    const tplManifest = join(dst, "app/src/main/AndroidManifest.xml");
+    if (existsSync(tplManifest)) {
+        const xml = readFileSync(tplManifest, "utf8").replace(
+            /\n*[ \t]*<!-- BEGIN ELUR MODULE PERMISSIONS \(generated — do not edit\) -->[\s\S]*?<!-- END ELUR MODULE PERMISSIONS -->\n*/,
+            "\n\n",
+        );
+        writeFileSync(tplManifest, xml);
+    }
     console.log(`[sync-platforms] android → packages/android/template (v${nextVersion})`);
 }
 

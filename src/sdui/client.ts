@@ -319,10 +319,11 @@ export async function fetchServed(opts: {
                         "seq — sin monotonía no hay anti-rollback")]);
             }
             const who = envelope.sig?.kid ?? envelope.sig?.key ?? "";
+            const epochScope = `sdui:${envelope.docId ?? opts.doc}`;
             let prevState: EpochSeqState | null = null;
             let stored: number | null = null;
             if (isEpochSeqStore(policy?.seqs)) {
-                prevState = await policy.seqs.readState(who);
+                prevState = await policy.seqs.readState(epochScope);
                 stored = prevState ? prevState.seq : null;
             } else if (policy?.seqs) {
                 stored = await policy.seqs.read(who);
@@ -340,7 +341,7 @@ export async function fetchServed(opts: {
             if (envelope.sig && policy?.seqs) {
                 try {
                     if (isEpochSeqStore(policy.seqs)) {
-                        await policy.seqs.writeState(who, {
+                        await policy.seqs.writeState(epochScope, {
                             epochSeq: prevState?.epochSeq ?? 0,
                             seq: envelope.seq,
                             lastFrameHash: envHash,
@@ -495,8 +496,9 @@ export async function verifyA2uiFrames(
 
     const first = frames[0];
     const last = frames[frames.length - 1];
+    const batchSurfaceId = first?.surfaceId ?? "";
     const lastSigner = last?.sig?.kid ?? last?.sig?.key ?? "";
-    const scopeKey = `a2ui:${first?.surfaceId ?? ""}:${lastSigner}`;
+    const scopeKey = `a2ui:${batchSurfaceId}:${lastSigner}`;
 
     let storedState: EpochSeqState | null = null;
     if (isEpochSeqStore(policy?.seqs)) {
@@ -517,6 +519,12 @@ export async function verifyA2uiFrames(
                 "[elur/sdui] client: frame A2UI mal formado",
                 [diagnostic("sdui.a2ui.shape", "schema", "error",
                     "frame A2UI sin surfaceId o messages[]")]);
+        }
+        if (frame.surfaceId !== batchSurfaceId) {
+            throw new SduiClientError(
+                "[elur/sdui] client: lote A2UI mezcla múltiples surfaceId",
+                [diagnostic("sdui.ctx.surface", "intent-auth", "error",
+                    `frame[${i}] surfaceId="${frame.surfaceId}" !== "${batchSurfaceId}"`)]);
         }
         const ver = frame.a2ui ?? A2UI_WIRE_LEGACY_VERSION;
         if (!isSupportedA2uiWireVersion(ver)) {
@@ -656,11 +664,12 @@ export async function verifyA2uiFrames(
             ? (storedState ? storedState.seq : null)
             : (policy?.seqs ? await policy.seqs.read(scopeKey) : null);
         const floor = Math.max(policy?.lastSeq ?? -1, stored ?? -1);
-        if ((last.seq as number) <= floor) {
+        const minBatchSeq = first.seq as number;
+        if (minBatchSeq <= floor || (last.seq as number) <= floor) {
             throw new SduiClientError(
                 "[elur/sdui] client: rollback A2UI rechazado",
                 [diagnostic("sdui.env.rollback", "intent-auth", "error",
-                    `seq ${String(last.seq)} <= último aceptado ${floor}`,
+                    `seq ${String(minBatchSeq)} <= último aceptado ${floor}`,
                     { expected: `> ${floor}` })]);
         }
         if (last.sig && policy?.seqs) {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"time"
 )
 
@@ -22,6 +23,7 @@ type KVStore interface {
 
 // FileStore persiste estado de forma atómica (write tmp + rename) en disco.
 type FileStore struct {
+	mu   sync.Mutex
 	path string
 }
 
@@ -48,21 +50,43 @@ func (f *FileStore) loadAll() (map[string]string, error) {
 }
 
 func (f *FileStore) saveAll(m map[string]string) error {
-	if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
+	dir := filepath.Dir(f.path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}
-	tmp := f.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	tmpFile, err := os.CreateTemp(dir, ".elur-store-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, f.path)
+	tmpName := tmpFile.Name()
+	if err := tmpFile.Chmod(0o600); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if _, err := tmpFile.Write(raw); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, f.path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 func (f *FileStore) Get(_ context.Context, key string) (string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	m, err := f.loadAll()
 	if err != nil {
 		return "", false, err
@@ -72,6 +96,8 @@ func (f *FileStore) Get(_ context.Context, key string) (string, bool, error) {
 }
 
 func (f *FileStore) Set(_ context.Context, key, value string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	m, err := f.loadAll()
 	if err != nil {
 		return err
@@ -81,6 +107,8 @@ func (f *FileStore) Set(_ context.Context, key, value string) error {
 }
 
 func (f *FileStore) Delete(_ context.Context, key string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	m, err := f.loadAll()
 	if err != nil {
 		return err

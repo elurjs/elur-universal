@@ -266,6 +266,8 @@ def verify_signed_keyset(
     sigs_raw = ks.get("sigs")
     if not isinstance(sigs_raw, list) or len(sigs_raw) == 0:
         return "sdui.keyset.threshold"
+    if not root_keys:
+        return "sdui.keyset.threshold"
     payload = keyset_sig_payload(ks)
     root_set = set(root_keys)
     for sr in sigs_raw:
@@ -274,7 +276,7 @@ def verify_signed_keyset(
         sig = _extract_sig({"s": sr}, "s")
         if sig is None:
             continue
-        if root_set and sig.key not in root_set:
+        if sig.key not in root_set:
             continue
         if verify_ed25519(payload, sig):
             return None
@@ -304,7 +306,7 @@ def verify_signed_epoch_reset(
     sig = _extract_sig(reset, "sig")
     if sig is None:
         return "sdui.sig.absent"
-    if root_keys and sig.key not in root_keys:
+    if not root_keys or sig.key not in root_keys:
         return "sdui.sig.untrusted"
     if not verify_ed25519(epoch_reset_sig_payload(reset), sig):
         return "sdui.sig.invalid"
@@ -323,7 +325,7 @@ def verify_signed_action(
     sig = _extract_sig(act, "clientSig")
     if sig is None:
         return "sdui.action.sig.absent"
-    if session_pub and sig.key != session_pub:
+    if not session_pub or sig.key != session_pub:
         return "sdui.sig.untrusted"
     ts = _to_int(act.get("ts"))
     if ts is None or abs(now - ts) > 5 * 60 * 1000:
@@ -446,7 +448,9 @@ def verify_rfc9421(
     if not keyid or (alg and alg != "ed25519"):
         return None, "invalid keyid or alg"
     now = now_sec if now_sec is not None else int(time.time())
-    if created > 0 and abs(now - created) > 300:
+    if created <= 0:
+        return None, "RFC 9421 missing required created parameter"
+    if abs(now - created) > 300:
         return None, "RFC 9421 created outside window"
     if expires > 0 and now > expires:
         return None, "RFC 9421 signature expired"

@@ -3,21 +3,23 @@ name: elur-sdui-mcp
 description: >
   Rules for driving live UI in @elurjs/universal SDUI/A2UI v2 projects through
   the `elur sdui mcp` MCP server (stdio) or `@elurjs/sdui-server` Streamable
-  HTTP (`/mcp`) instead of CLI or file edits. Covers the 12 MCP tools
+  HTTP (`/mcp`) instead of CLI or file edits. Covers the 14 unified MCP tools
   (sdui_catalog, sdui_schema, sdui_validate, sdui_lower, sdui_render,
   sdui_inspect, a2ui_inspect, sdui_simulate, sdui_diff, sdui_publish,
-  a2ui_publish, sdui_actions), MCP Resources & Prompts, the mandatory
-  inspect-before-publish flow (with Taffy CLI/WASM layout oracle supporting Flexbox + CSS Grid and PNG/SVG previews),
+  a2ui_publish, a2ui_call_renderer, a2ui_request_permission, sdui_actions),
+  MCP Resources & Prompts, the mandatory inspect-before-publish flow (with Taffy
+  CLI/WASM layout oracle supporting Flexbox + CSS Grid and PNG/SVG previews),
   A2UI v0.9/v1.0 updateDataModel O(1) patches vs updateComponents remounts,
-  Ed25519/v2 signing & Control Plane auth, reading user actions via
-  sdui_actions, and boundaries between the live surface and compiled app shell.
+  declarative action.mutation/requiresPermission/permission/module, Ed25519/v2
+  signing & Control Plane auth, reading user actions via sdui_actions, and
+  boundaries between the live surface and compiled app shell.
   USE FOR: publishing/changing UI at runtime in a universal-ai / sdui-template
   project, gateway, envelope, SDUI, A2UI, live UI updates.
 license: MIT
 compatibility: windsurf, devin, opencode, cursor, claude-code, antigravity
 metadata:
   scope: project
-  version: "0.4.x"
+  version: "0.5.x"
   author: deijose
   last_updated: "2026-12"
   requires: ""
@@ -56,18 +58,24 @@ servidor MCP: `.mcp.json`, `.vscode/mcp.json`, `opencode.json`,
 y reinicia la sesión. Si ni así aparecen, dilo al usuario en vez de improvisar
 con el CLI.
 
-## Herramientas, Recursos y Prompts MCP (`0.3.x`)
+## Herramientas, Recursos y Prompts MCP (`0.5.x`)
 
-- **12 tools**:
+- **14 tools unificadas (paridad stdio ↔ Streamable HTTP `/mcp`)**:
   - Descubrimiento y constrained decoding: `sdui_catalog`, `sdui_schema`
-    (`format: "json-schema"|"gbnf"|"lark"`, `profile: "compact"|"full"`,
-    `version: "1.0"|"0.9"`, filtro opcional `components`).
+    (`format: "json-schema"|"openai"|"anthropic"|"gemini"|"gbnf"`,
+    `profile: "compact"|"full"`, `version: "1.0"|"0.9"`, filtro opcional `components`).
   - Validación, simulación y diff: `sdui_validate`, `sdui_lower`, `sdui_render`,
     `sdui_inspect`, `a2ui_inspect`, `sdui_simulate` (dry-run de eventos contra
     signals/statecharts antes de publicar), `sdui_diff` (diff semántico de
     nodos, signals y grants frente al envelope previo).
-  - Publicación y bucle interactivo: `sdui_publish`, `a2ui_publish`,
-    `sdui_actions`.
+  - Publicación, permisos, RPC y bucle interactivo: `sdui_publish`, `a2ui_publish`,
+    `a2ui_call_renderer` (RPC al renderer del cliente), `a2ui_request_permission`
+    (push en vivo de solicitud/consulta de permiso del SO), `sdui_actions`.
+- **Extensiones declarativas A2UI v1.0 (`0.5.x`, ADR-0242/0243)**:
+  - `createSurface.onMount` / `createSurface.onFocus` (hooks de ciclo de vida, ej. re-comprobar permisos al volver de Ajustes).
+  - `action.mutation`: ciclo automático `idle → pending → success | error` con parches optimistas y rollback exacto.
+  - `action.requiresPermission` y `action.permission` (`check` / `request` / `openSettings`), acotados por `grants.permissions`.
+  - `action.module`: invocación declarativa de módulos nativos (`camera.capturePhoto`, `microphone.record`, `files.pick`, `location.locate`), validada fail-closed contra `grants.modules`/`grants.hosts`/`manifest.modules` (módulos sensibles como `secure_storage`, `auth_session`, `crypto`, `kv` y `http` bloqueados por defecto sin concesión explícita).
 - **Preview visual**: pasar `renderPreview: true` a `sdui_inspect` o
   `sdui_render` devuelve `previewSvg` y un bloque MCP `type: "image"`
   (`image/png`) rasterizado para verificación visual multimodal.

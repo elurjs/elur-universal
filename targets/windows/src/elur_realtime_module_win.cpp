@@ -13,6 +13,8 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #pragma comment(lib, "winhttp.lib")
 
@@ -27,16 +29,30 @@ std::wstring utf8ToWide(const std::string &s) {
   return out;
 }
 
+std::string stripCrlf(const std::string &s) {
+  std::string out;
+  out.reserve(s.size());
+  for (char c : s) {
+    if (c != '\r' && c != '\n') out.push_back(c);
+  }
+  return out;
+}
+
+constexpr size_t kMaxSseEventBytes = 4 * 1024 * 1024;
+
 class ElurRealtimeModule : public elur::modules::ElurModule,
                            public elur::modules::ElurEventSource {
 public:
-  ~ElurRealtimeModule() override { closeAll(); }
+  ~ElurRealtimeModule() override {
+    ctx_->alive.store(false);
+    closeAll();
+  }
 
   std::string name() const override { return "realtime"; }
 
   void attachEmit(elur::modules::Emit emit) override {
-    std::lock_guard<std::mutex> lk(mu_);
-    emit_ = std::move(emit);
+    std::lock_guard<std::mutex> lk(ctx_->mu);
+    ctx_->emit = std::move(emit);
   }
 
   void onSessionEnd() override { closeAll(); }
@@ -54,17 +70,26 @@ public:
       }
       std::string lastId;
       if (auto *l = args.get("lastEventId"))
-        lastId = l->asStr();
+        lastId = stripCrlf(l->asStr());
+      std::vector<std::pair<std::string, std::string>> extraHdrs;
+      if (auto *h = args.get("headers"); h && h->kind == elur::modules::Json::Obj) {
+        for (const auto &kv : h->obj) {
+          std::string hk = stripCrlf(kv.first);
+          std::string hv = stripCrlf(kv.second.asStr());
+          if (!hk.empty()) extraHdrs.emplace_back(std::move(hk), std::move(hv));
+        }
+      }
 
       auto st = std::make_shared<StreamState>();
       {
-        std::lock_guard<std::mutex> lk(mu_);
-        st->id = "rt-" + std::to_string(++seq_);
-        streams_[st->id] = st;
+        std::lock_guard<std::mutex> lk(ctx_->mu);
+        st->id = "rt-" + std::to_string(++ctx_->seq);
+        ctx_->streams[st->id] = st;
       }
       reply(true, "{\"streamId\":" + elur::modules::jsonQuote(st->id) + "}");
-      std::thread([this, st, url, lastId]() {
-        runSse(st, url, lastId);
+      auto sharedCtx = ctx_;
+      std::thread([sharedCtx, st, url, lastId, extraHdrs = std::move(extraHdrs)]() {
+        runSse(sharedCtx, st, url, lastId, extraHdrs);
       }).detach();
       return;
     }
@@ -74,11 +99,11 @@ public:
         sid = s->asStr();
       std::shared_ptr<StreamState> st;
       {
-        std::lock_guard<std::mutex> lk(mu_);
-        auto it = streams_.find(sid);
-        if (it != streams_.end()) {
+        std::lock_guard<std::mutex> lk(ctx_->mu);
+        auto it = ctx_->streams.find(sid);
+        if (it != ctx_->streams.end()) {
           st = it->second;
-          streams_.erase(it);
+          ctx_->streams.erase(it);
         }
       }
       if (st)
@@ -105,11 +130,21 @@ private:
     }
   };
 
-  void emitSafe(const std::string &event, const std::string &json) {
+  struct SharedCtx {
+    std::atomic<bool> alive{true};
+    std::mutex mu;
+    int seq = 0;
+    elur::modules::Emit emit;
+    std::map<std::string, std::shared_ptr<StreamState>> streams;
+  };
+
+  static void emitSafe(const std::shared_ptr<SharedCtx> &ctx,
+                       const std::string &event, const std::string &json) {
+    if (!ctx->alive.load()) return;
     elur::modules::Emit fn;
     {
-      std::lock_guard<std::mutex> lk(mu_);
-      fn = emit_;
+      std::lock_guard<std::mutex> lk(ctx->mu);
+      fn = ctx->emit;
     }
     if (fn)
       fn(event, json);
@@ -118,15 +153,18 @@ private:
   void closeAll() {
     std::map<std::string, std::shared_ptr<StreamState>> copy;
     {
-      std::lock_guard<std::mutex> lk(mu_);
-      copy.swap(streams_);
+      std::lock_guard<std::mutex> lk(ctx_->mu);
+      copy.swap(ctx_->streams);
     }
     for (auto &kv : copy)
       kv.second->stop();
   }
 
-  void runSse(const std::shared_ptr<StreamState> &st, const std::string &url,
-              const std::string &lastId) {
+  static void runSse(const std::shared_ptr<SharedCtx> &ctx,
+                     const std::shared_ptr<StreamState> &st,
+                     const std::string &url,
+                     const std::string &lastId,
+                     const std::vector<std::pair<std::string, std::string>> &extraHdrs) {
     std::wstring wurl = utf8ToWide(url);
     URL_COMPONENTS uc{};
     uc.dwStructSize = sizeof(uc);
@@ -137,9 +175,9 @@ private:
     uc.lpszUrlPath = path;
     uc.dwUrlPathLength = 2048;
     if (!WinHttpCrackUrl(wurl.c_str(), (DWORD)wurl.size(), 0, &uc)) {
-      emitSafe("error", "{\"streamId\":" + elur::modules::jsonQuote(st->id) +
+      emitSafe(ctx, "error", "{\"streamId\":" + elur::modules::jsonQuote(st->id) +
                             ",\"message\":\"url inválida\"}");
-      emitSafe("closed", "{\"streamId\":" + elur::modules::jsonQuote(st->id) + "}");
+      emitSafe(ctx, "closed", "{\"streamId\":" + elur::modules::jsonQuote(st->id) + "}");
       return;
     }
     HINTERNET hSess = WinHttpOpen(L"ElurRealtime/1.0",
@@ -161,6 +199,9 @@ private:
       std::wstring hdrs = L"Accept: text/event-stream\r\nCache-Control: no-cache\r\n";
       if (!lastId.empty())
         hdrs += L"Last-Event-ID: " + utf8ToWide(lastId) + L"\r\n";
+      for (const auto &kv : extraHdrs) {
+        hdrs += utf8ToWide(kv.first) + L": " + utf8ToWide(kv.second) + L"\r\n";
+      }
       WinHttpAddRequestHeaders(hReq, hdrs.c_str(), (DWORD)hdrs.size(),
                                WINHTTP_ADDREQ_FLAG_ADD);
       if (WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
@@ -171,9 +212,14 @@ private:
         std::string evData;
         char chunk[4096];
         DWORD nRead = 0;
-        while (!st->stopped.load() &&
+        while (!st->stopped.load() && ctx->alive.load() &&
                WinHttpReadData(hReq, chunk, sizeof(chunk), &nRead) && nRead > 0) {
           buf.append(chunk, nRead);
+          if (buf.size() > kMaxSseEventBytes) {
+            emitSafe(ctx, "error", "{\"streamId\":" + elur::modules::jsonQuote(st->id) +
+                                       ",\"message\":\"evento SSE supera límite\"}");
+            break;
+          }
           size_t pos = 0;
           while ((pos = buf.find('\n')) != std::string::npos) {
             std::string line = buf.substr(0, pos);
@@ -182,7 +228,7 @@ private:
               line.pop_back();
             if (line.empty()) {
               if (!evData.empty()) {
-                emitSafe("message",
+                emitSafe(ctx, "message",
                          "{\"streamId\":" + elur::modules::jsonQuote(st->id) +
                              ",\"id\":" + elur::modules::jsonQuote(evId) +
                              ",\"data\":" + elur::modules::jsonQuote(evData) + "}");
@@ -196,6 +242,10 @@ private:
               std::string d = line.substr(5);
               if (!d.empty() && d.front() == ' ')
                 d.erase(d.begin());
+              if (evData.size() + d.size() > kMaxSseEventBytes) {
+                st->stop();
+                break;
+              }
               if (!evData.empty())
                 evData.push_back('\n');
               evData += d;
@@ -203,7 +253,7 @@ private:
           }
         }
       } else if (!st->stopped.load()) {
-        emitSafe("error", "{\"streamId\":" + elur::modules::jsonQuote(st->id) +
+        emitSafe(ctx, "error", "{\"streamId\":" + elur::modules::jsonQuote(st->id) +
                               ",\"message\":\"fallo WinHTTP SSE\"}");
       }
       st->stop();
@@ -213,16 +263,13 @@ private:
     if (hSess)
       WinHttpCloseHandle(hSess);
     {
-      std::lock_guard<std::mutex> lk(mu_);
-      streams_.erase(st->id);
+      std::lock_guard<std::mutex> lk(ctx->mu);
+      ctx->streams.erase(st->id);
     }
-    emitSafe("closed", "{\"streamId\":" + elur::modules::jsonQuote(st->id) + "}");
+    emitSafe(ctx, "closed", "{\"streamId\":" + elur::modules::jsonQuote(st->id) + "}");
   }
 
-  std::mutex mu_;
-  int seq_ = 0;
-  elur::modules::Emit emit_;
-  std::map<std::string, std::shared_ptr<StreamState>> streams_;
+  std::shared_ptr<SharedCtx> ctx_ = std::make_shared<SharedCtx>();
 };
 
 } // namespace

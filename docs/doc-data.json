@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-06",
+  "generated": "2026-12-08",
   "note": "generado por cli/gen-doc-data.mjs — fuente de los bloques docgen del documento maestro (check-doc-sync.mjs). No editar a mano.",
   "versions": {
     "IR_VERSION": 10,
@@ -32,17 +32,17 @@
     "propsCapability": 64,
     "eventsCapability": 22,
     "universalEvents": 21,
-    "unitFiles": 151,
+    "unitFiles": 153,
     "unitTests": 1494,
-    "parityLanes": 62,
+    "parityLanes": 63,
     "stressLanes": 1,
     "wireCorpusCases": 12,
     "layoutCorpusCases": 43,
     "layoutCorpusWebCases": 4,
     "adrs": {
       "min": 13,
-      "max": 242,
-      "count": 230
+      "max": 243,
+      "count": 231
     }
   },
   "hostAbi": {
@@ -1799,8 +1799,8 @@
       },
       {
         "cmd": "`cli/layout-oracle.mjs` / `cli/layout-oracle-web.mjs`",
-        "fn": "Corpus L1 contra el Yoga vendored y como CSS real en Chromium + manifiesto de divergencias",
-        "estado": "Implementado (ADR-0144)",
+        "fn": "Corpus L1 + CSS Grid contra el oráculo Taffy 0.14 (CLI/WASM) y como CSS real en Chromium + manifiesto de divergencias",
+        "estado": "Implementado (ADR-0144/0239)",
         "scripts": [
           "layout-oracle.mjs",
           "layout-oracle-web.mjs"
@@ -1885,9 +1885,9 @@
         ]
       },
       {
-        "cmd": "`elur sdui keygen|sign|validate|lower|serve|gateway|render|inspect|trace|parity|mcp`",
-        "fn": "Toolchain SDUI/A2UI: claves/firma ed25519, lowering, gateway HTTP (`POST /serve`, `/publish`, `/action`, SSE `/stream`, `/poll`) con CORS, oráculo Yoga headless (con fallback sin CMake; consciente del eje de scroll — ADR-0219) y servidor MCP stdio (9 tools SDUI+A2UI)",
-        "estado": "Implementado (ADR-0182/0218)",
+        "cmd": "`elur sdui keygen|sign|validate|lower|serve|gateway|render|inspect|trace|parity|schema|tck-server|eject|promote|reset-epoch|mcp`",
+        "fn": "Toolchain SDUI/A2UI v2: claves/firma Ed25519, lowering, gateway HTTP/SSE, Server TCK (`GW-T1`..`GW-T3`), constrained schemas, `eject`/`promote`, oráculo Taffy 0.14 CLI/WASM y servidor MCP stdio (14 tools SDUI+A2UI unificadas con `/mcp`)",
+        "estado": "Implementado (ADR-0182/0218/0230..0243)",
         "sub": [
           "sdui"
         ],
@@ -2836,6 +2836,10 @@
     {
       "id": "0242",
       "title": "Producción Real: Sesiones Multi-Usuario, `@elurjs/secure-storage`, OAuth PKCE, Mutaciones A2UI, Multipart/Files y Capa de Datos"
+    },
+    {
+      "id": "0243",
+      "title": "Plugins Multimedia (`@elurjs/camera`, `@elurjs/microphone`), Permisos en `elur.app.json`, `action.module` y Hardening Integral (`0.5.4`–`0.5.10`)"
     }
   ],
   "wireOps": [

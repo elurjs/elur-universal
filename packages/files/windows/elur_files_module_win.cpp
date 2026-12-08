@@ -76,7 +76,7 @@ public:
     ofn.lpstrFilter = L"All Files\0*.*\0";
     ofn.lpstrFile = buf.data();
     ofn.nMaxFile = static_cast<DWORD>(buf.size());
-    ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST |
+    ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR |
                 (multiple ? OFN_ALLOWMULTISELECT : 0);
 
     if (!GetOpenFileNameW(&ofn)) {
@@ -90,9 +90,10 @@ public:
     if (*p == L'\0') {
       paths.push_back(first);
     } else {
+      std::wstring sep = (!first.empty() && (first.back() == L'\\' || first.back() == L'/')) ? L"" : L"\\";
       while (*p != L'\0') {
         std::wstring fname(p);
-        paths.push_back(first + L"\\" + fname);
+        paths.push_back(first + sep + fname);
         p += fname.size() + 1;
       }
     }

@@ -11,6 +11,7 @@ import re
 import secrets
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Mapping
@@ -73,7 +74,9 @@ class SessionScope:
 def format_scope_key(scope: SessionScope | None, item_id: str) -> str:
     if scope is None or (not scope.user_id and not scope.tenant_id):
         return item_id
-    return f"u:{scope.tenant_id or '_'}:{scope.user_id or '_'}:{item_id}"
+    t = (scope.tenant_id or "_").replace(":", "_")
+    u = (scope.user_id or "_").replace(":", "_")
+    return f"u:{t}:{u}:{item_id}"
 
 
 def _scope_matches(target: SessionScope | None, sub: SessionScope | None) -> bool:
@@ -146,7 +149,9 @@ class Gateway:
         self._sessions: dict[str, str] = {}
         self._session_seq: dict[str, int] = {}
         self._seen_nonces: set[str] = set()
+        self._seen_nonce_order: deque[str] = deque()
         self._known_hashes: set[str] = set()
+        self._known_hash_order: deque[str] = deque()
         self._handlers: dict[str, list[ActionHandler]] = {}
 
         self._sse_lock = threading.Lock()
@@ -468,6 +473,8 @@ class Gateway:
             since_raw = (qs.get("since") or ["0"])[0]
             since = int(since_raw) if since_raw.isdigit() else 0
             q_sid = (qs.get("surfaceId") or [""])[0]
+            if q_sid and not _DOC_ID_RE.match(q_sid):
+                return json_resp(400, {"ok": False, "error": "invalid surfaceId"})
             with self._lock:
                 if q_sid:
                     scoped_k = format_scope_key(user_scope, q_sid) if user_scope else q_sid
@@ -526,7 +533,7 @@ class Gateway:
                 )
 
         if method == "GET" and path == "/actions":
-            ok, err = self._check_control_auth(method, path, body_text, lower_hdrs)
+            ok, err = self._check_control_auth(method, raw_path, body_text, lower_hdrs)
             if not ok:
                 return json_resp(401, {"ok": False, "error": err})
             with self._lock:
@@ -546,6 +553,8 @@ class Gateway:
             except json.JSONDecodeError:
                 return json_resp(400, {"ok": False, "error": "invalid json"})
             doc_id = str(req.get("doc") or "home")
+            if not _DOC_ID_RE.match(doc_id):
+                return json_resp(400, {"ok": False, "error": "invalid doc id"})
             profile = req.get("profile") or {}
             if isinstance(profile, dict):
                 ir = profile.get("ir")
@@ -608,16 +617,23 @@ class Gateway:
             return json_resp(400, {"ok": False, "error": "unknown publish kind"})
 
         if method == "POST" and path == "/session":
+            ok_u, _ = self._resolve_user(lower_hdrs, raw_path)
+            if not ok_u:
+                return json_resp(401, {"ok": False, "error": "user not authenticated"})
             try:
                 req = json.loads(body_text or "{}")
             except json.JSONDecodeError:
                 return json_resp(400, {"ok": False, "error": "invalid json"})
             sid = req.get("sessionId")
             pub = req.get("devicePubKey")
-            if not isinstance(sid, str) or not sid or not isinstance(pub, str) or not pub:
+            if not isinstance(sid, str) or len(sid) < 4 or not isinstance(pub, str) or len(pub) < 32:
                 return json_resp(400, {"ok": False, "error": "missing sessionId or devicePubKey"})
+            parsed_pub = parse_public_key_b64u(pub)
             with self._lock:
-                self._sessions[sid] = parse_public_key_b64u(pub)
+                existing = self._sessions.get(sid)
+                if existing is not None and existing != parsed_pub:
+                    return json_resp(409, {"ok": False, "error": "sessionId already registered"})
+                self._sessions[sid] = parsed_pub
             return json_resp(200, {"ok": True, "sessionId": sid})
 
         if method == "POST" and path == "/action":
@@ -638,18 +654,24 @@ class Gateway:
             if "clientSig" in act or self.cfg.require_action_pop:
                 sid = act.get("sessionId")
                 if not isinstance(sid, str) or not sid:
-                    return json_resp(400, {"ok": False, "error": "missing sessionId"})
+                    return json_resp(401 if self.cfg.require_action_pop else 400, {"ok": False, "error": "missing sessionId"})
                 with self._lock:
                     sess_pub = self._sessions.get(sid, "")
+                    if not sess_pub:
+                        return json_resp(401, {"ok": False, "error": "sdui.action.session_unknown"})
                     last_seq = self._session_seq.get(sid, 0)
                     err = verify_signed_action(
                         act, sess_pub, self._known_hashes, last_seq, self._seen_nonces
                     )
                     if err:
-                        st = 409 if err == "sdui.action.replay" else 400
+                        st = 409 if err == "sdui.action.replay" else 401
                         return json_resp(st, {"ok": False, "error": err})
                     self._session_seq[sid] = int(act["actionSeq"])
-                    self._seen_nonces.add(str(act["nonce"]))
+                    nonce_val = str(act["nonce"])
+                    self._seen_nonces.add(nonce_val)
+                    self._seen_nonce_order.append(nonce_val)
+                    while len(self._seen_nonce_order) > 4096:
+                        self._seen_nonces.discard(self._seen_nonce_order.popleft())
                     pop_verified = True
 
             isolated = isolate_untrusted_action_data(act)
@@ -664,6 +686,8 @@ class Gateway:
                 entry["user"] = user.to_dict()
             with self._lock:
                 self._actions.append(entry)
+                if len(self._actions) > 100:
+                    del self._actions[:-100]
                 handlers = list(self._handlers.get(kind, [])) + list(self._handlers.get("*", []))
             for fn in handlers:
                 fn(entry)
@@ -673,11 +697,13 @@ class Gateway:
             ok, err = self._check_control_auth(method, path, body_text, lower_hdrs)
             if not ok:
                 return json_resp(401, {"ok": False, "error": err})
+            if not self._root_public_key:
+                return json_resp(400, {"ok": False, "error": "root_public_key not configured"})
             try:
                 ks = json.loads(body_text or "{}")
             except json.JSONDecodeError:
                 return json_resp(400, {"ok": False, "error": "invalid json"})
-            root_keys = [self._root_public_key] if self._root_public_key else []
+            root_keys = [self._root_public_key]
             with self._lock:
                 verr = verify_signed_keyset(ks, root_keys, self.cfg.app_id, self._keyset_version)
                 if verr:
@@ -690,11 +716,13 @@ class Gateway:
             ok, err = self._check_control_auth(method, path, body_text, lower_hdrs)
             if not ok:
                 return json_resp(401, {"ok": False, "error": err})
+            if not self._root_public_key:
+                return json_resp(400, {"ok": False, "error": "root_public_key not configured"})
             try:
                 er = json.loads(body_text or "{}")
             except json.JSONDecodeError:
                 return json_resp(400, {"ok": False, "error": "invalid json"})
-            root_keys = [self._root_public_key] if self._root_public_key else []
+            root_keys = [self._root_public_key]
             with self._lock:
                 verr = verify_signed_epoch_reset(er, root_keys, self.cfg.app_id, self._epoch_seq)
                 if verr:
@@ -725,7 +753,7 @@ class Gateway:
                         "id": rpc_id,
                         "result": {
                             "protocolVersion": "2025-03-26",
-                            "serverInfo": {"name": "elur-sdui-server-python", "version": "0.5.4"},
+                            "serverInfo": {"name": "elur-sdui-server-python", "version": "0.5.10"},
                             "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
                         },
                     },
@@ -841,7 +869,7 @@ class Gateway:
                 {
                     "name": self.cfg.app_id or "elur-sdui-server-python",
                     "description": "Elur Universal SDUI/A2UI Gateway (Python SDK)",
-                    "version": "0.5.4",
+                    "version": "0.5.10",
                     "url": origin,
                     "capabilities": {
                         "streaming": True,
@@ -902,7 +930,12 @@ class Gateway:
                 cl = self.headers.get("Content-Length")
                 if cl is None:
                     return b""
-                n = int(cl)
+                try:
+                    n = int(cl)
+                except ValueError:
+                    return b""
+                if n <= 0:
+                    return b""
                 if n > gateway.cfg.max_body_bytes:
                     # Actually drain the incoming request body (up to 8 MB cap) before
                     # writing 413 so HTTP/1.1 clients (Node/Bun fetch) read 413 cleanly

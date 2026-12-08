@@ -26,6 +26,20 @@ import java.io.ByteArrayOutputStream
 class ElurFilesModule(private val activity: Activity) : ElurModule {
     override val name: String = "files"
 
+    private fun readBounded(stream: java.io.InputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val n = stream.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > maxBytes) return null
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
     override fun onCommand(id: Int, command: String, argsJson: String, reply: ModuleReply) {
         if (command != "pick") {
             reply.err("unsupported", "comando files desconocido: $command")
@@ -126,11 +140,11 @@ class ElurFilesModule(private val activity: Activity) : ElurModule {
                         .put("mimeType", mime)
                         .put("size", size)
                         .put("uri", uri.toString())
-                    if (includeBase64) {
+                    if (includeBase64 && (size <= 0L || size <= maxBytes.toLong())) {
                         try {
                             cr.openInputStream(uri)?.use { inp ->
-                                val bytes = inp.readBytes()
-                                if (bytes.size <= maxBytes) {
+                                val bytes = readBounded(inp, maxBytes)
+                                if (bytes != null) {
                                     obj.put("size", bytes.size)
                                     obj.put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
                                 }

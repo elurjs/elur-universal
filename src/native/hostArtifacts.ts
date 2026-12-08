@@ -77,10 +77,11 @@ export function mergeAndroidManifestPermissions(
         // previo → ya retirado arriba.
         return withoutBlock;
     }
+    const safeXmlComment = (s: string) => s.replace(/--/g, "- -").replace(/[<>]/g, "");
     const block =
         indent + PERMISSIONS_BLOCK_BEGIN + "\n" +
         names.map((p) =>
-            `${indent}<uses-permission android:name="${p}" /> <!-- ${wanted.get(p)} -->`)
+            `${indent}<uses-permission android:name="${p}" /> <!-- ${safeXmlComment(wanted.get(p) ?? "")} -->`)
             .join("\n") + "\n" +
         indent + PERMISSIONS_BLOCK_END + "\n\n";
     // Canonical: exactamente una línea en blanco antes del bloque —
@@ -133,6 +134,8 @@ export const ANDROID_LOGICAL_PERMISSIONS: Readonly<Record<string, readonly strin
     ],
 };
 
+const ANDROID_PERMISSION_RE = /^android\.permission\.[A-Za-z0-9_]+$/;
+
 /**
  * Traduce los permisos declarativos de `elur.app.json` (nombres lógicos estándar
  * como `"location"`, `"camera"`, `"microphone"`, o constantes completas
@@ -150,8 +153,9 @@ export function appPermissionsToAndroidRefs(
         const key = raw.trim();
         if (!key) continue;
         const mapped = ANDROID_LOGICAL_PERMISSIONS[key] ??
-            (key.startsWith("android.permission.") ? [key] : []);
+            (ANDROID_PERMISSION_RE.test(key) ? [key] : []);
         for (const p of mapped) {
+            if (!ANDROID_PERMISSION_RE.test(p)) continue;
             if (!seen.has(p)) {
                 seen.add(p);
                 out.push({ perm: p, pkg: "elur.app.json" });

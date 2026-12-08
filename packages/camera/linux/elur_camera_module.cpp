@@ -10,10 +10,13 @@
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <glib.h>
 #include <linux/videodev2.h>
+#include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <fstream>
 #include <memory>
@@ -26,6 +29,7 @@ namespace {
 using namespace elur::modules;
 
 struct ReplyPayload {
+  std::shared_ptr<std::atomic<bool>> alive;
   Reply reply;
   bool ok;
   std::string body;
@@ -33,14 +37,30 @@ struct ReplyPayload {
 
 gboolean dispatchReplyOnMain(gpointer data) {
   auto *p = static_cast<ReplyPayload *>(data);
-  if (p->reply) p->reply(p->ok, p->body);
+  if (p->alive && p->alive->load() && p->reply) p->reply(p->ok, p->body);
   delete p;
   return G_SOURCE_REMOVE;
 }
 
-void postReply(Reply reply, bool ok, std::string body) {
-  auto *p = new ReplyPayload{std::move(reply), ok, std::move(body)};
+void postReply(std::shared_ptr<std::atomic<bool>> alive, Reply reply, bool ok, std::string body) {
+  if (!alive || !alive->load()) return;
+  auto *p = new ReplyPayload{std::move(alive), std::move(reply), ok, std::move(body)};
   g_idle_add(dispatchReplyOnMain, p);
+}
+
+std::string createSecureTempFile(const char *prefix, const char *ext, int &outFd) {
+  const gchar *cacheBase = g_get_user_cache_dir();
+  std::string dir = std::string(cacheBase ? cacheBase : "/tmp") + "/elur-media";
+  g_mkdir_with_parents(dir.c_str(), 0700);
+  std::string tmpl = dir + "/" + prefix + "XXXXXX" + ext;
+  std::vector<char> buf(tmpl.begin(), tmpl.end());
+  buf.push_back('\0');
+  outFd = mkstemps(buf.data(), static_cast<int>(std::strlen(ext)));
+  if (outFd >= 0) {
+    fchmod(outFd, 0600);
+    return std::string(buf.data());
+  }
+  return "";
 }
 
 int xioctl(int fd, unsigned long req, void *arg) {
@@ -149,69 +169,76 @@ bool captureV4l2Jpeg(const std::string &devPath, int quality,
 
   struct MmapBuf { void *start = nullptr; size_t length = 0; };
   std::vector<MmapBuf> bufs(req.count);
+  auto cleanupMmap = [&]() {
+    for (auto &mb : bufs) {
+      if (mb.start) munmap(mb.start, mb.length);
+      mb.start = nullptr;
+    }
+    close(fd);
+  };
   for (uint32_t i = 0; i < req.count; i++) {
     v4l2_buffer b{};
     b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     b.memory = V4L2_MEMORY_MMAP;
     b.index = i;
     if (xioctl(fd, VIDIOC_QUERYBUF, &b) < 0) {
-      close(fd);
+      cleanupMmap();
       return false;
     }
     bufs[i].length = b.length;
     bufs[i].start = mmap(nullptr, b.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, b.m.offset);
     if (bufs[i].start == MAP_FAILED) {
       bufs[i].start = nullptr;
-      close(fd);
+      cleanupMmap();
       return false;
     }
     if (xioctl(fd, VIDIOC_QBUF, &b) < 0) {
-      close(fd);
+      cleanupMmap();
       return false;
     }
   }
 
   v4l2_buf_type type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
   if (xioctl(fd, VIDIOC_STREAMON, &type) < 0) {
-    for (auto &mb : bufs) if (mb.start) munmap(mb.start, mb.length);
-    close(fd);
+    cleanupMmap();
     return false;
   }
 
   bool captured = false;
-  // Descartar los primeros frames de calentamiento para que ajuste exposición.
+  // Descartar los primeros frames de calentamiento; conservar el último válido.
   for (int attempt = 0; attempt < 6; attempt++) {
-    fd_set fds;
-    FD_ZERO(&fds);
-    FD_SET(fd, &fds);
-    timeval tv{2, 0};
-    int sel = select(fd + 1, &fds, nullptr, nullptr, &tv);
+    pollfd pfd{};
+    pfd.fd = fd;
+    pfd.events = POLLIN;
+    int sel = poll(&pfd, 1, 2000);
     if (sel <= 0) break;
     v4l2_buffer b{};
     b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     b.memory = V4L2_MEMORY_MMAP;
     if (xioctl(fd, VIDIOC_DQBUF, &b) < 0) break;
-    if (attempt == 5 && b.bytesused > 0) {
+    if (b.index < bufs.size() && b.bytesused > 0 && b.bytesused <= bufs[b.index].length) {
       const auto *ptr = static_cast<const unsigned char *>(bufs[b.index].start);
-      if (pixfmt == V4L2_PIX_FMT_MJPEG && b.bytesused >= 2 && ptr[0] == 0xFF && ptr[1] == 0xD8) {
-        jpegOut.assign(ptr, ptr + b.bytesused);
-        captured = true;
-      } else if (pixfmt == V4L2_PIX_FMT_YUYV &&
-                 b.bytesused >= static_cast<size_t>(outW) * static_cast<size_t>(outH) * 2) {
-        captured = yuyvToJpeg(ptr, outW, outH, quality, jpegOut);
+      if (attempt >= 3 || !captured) {
+        if (pixfmt == V4L2_PIX_FMT_MJPEG && b.bytesused >= 2 && ptr[0] == 0xFF && ptr[1] == 0xD8) {
+          jpegOut.assign(ptr, ptr + b.bytesused);
+          captured = true;
+        } else if (pixfmt == V4L2_PIX_FMT_YUYV &&
+                   b.bytesused >= static_cast<size_t>(outW) * static_cast<size_t>(outH) * 2) {
+          captured = yuyvToJpeg(ptr, outW, outH, quality, jpegOut);
+        }
       }
     }
     xioctl(fd, VIDIOC_QBUF, &b);
   }
 
   xioctl(fd, VIDIOC_STREAMOFF, &type);
-  for (auto &mb : bufs) if (mb.start) munmap(mb.start, mb.length);
-  close(fd);
+  cleanupMmap();
   return captured;
 }
 
 class ElurCameraModule : public ElurModule {
 public:
+  ~ElurCameraModule() override { alive_->store(false); }
   std::string name() const override { return "camera"; }
 
   void onCommand(int, const std::string &command, const std::string &argsJson,
@@ -236,23 +263,57 @@ public:
       }
       const Json *q = args.get("quality");
       int quality = (q && q->kind == Json::Num) ? static_cast<int>(q->num) : 85;
+      const Json *md = args.get("maxDimension");
+      int maxDim = (md && md->kind == Json::Num && md->num > 0) ? static_cast<int>(md->num) : 0;
       const Json *inc = args.get("includeBase64");
       bool includeBase64 = !(inc && inc->kind == Json::Bool && !inc->b);
 
-      std::thread([dev, quality, includeBase64, reply = std::move(reply)]() mutable {
+      auto alive = alive_;
+      std::thread([alive, dev, quality, maxDim, includeBase64, reply = std::move(reply)]() mutable {
         std::vector<unsigned char> jpeg;
         int w = 0, h = 0;
         if (!captureV4l2Jpeg(dev, quality, jpeg, w, h) || jpeg.empty()) {
-          postReply(std::move(reply), false,
-                    "{\"code\":\"unavailable\",\"message\":\"falló captura V4L2 en " + dev + "\"}");
+          postReply(alive, std::move(reply), false,
+                    "{\"code\":\"unavailable\",\"message\":" + jsonQuote("falló captura V4L2 en " + dev) + "}");
           return;
         }
-        gchar *tmpPath = g_strdup_printf("/tmp/elur-cam-%" G_GINT64_FORMAT ".jpg", g_get_monotonic_time());
-        std::string outPath(tmpPath);
-        g_free(tmpPath);
-        std::ofstream out(outPath, std::ios::binary);
-        if (out) out.write(reinterpret_cast<const char *>(jpeg.data()), static_cast<std::streamsize>(jpeg.size()));
-        out.close();
+        if (maxDim > 0 && std::max(w, h) > maxDim) {
+          GInputStream *mis = g_memory_input_stream_new_from_data(jpeg.data(), static_cast<gssize>(jpeg.size()), nullptr);
+          GdkPixbuf *pb = gdk_pixbuf_new_from_stream(mis, nullptr, nullptr);
+          g_object_unref(mis);
+          if (pb) {
+            int pw = gdk_pixbuf_get_width(pb);
+            int ph = gdk_pixbuf_get_height(pb);
+            double ratio = static_cast<double>(maxDim) / static_cast<double>(std::max(pw, ph));
+            int nw = std::max(1, static_cast<int>(pw * ratio));
+            int nh = std::max(1, static_cast<int>(ph * ratio));
+            GdkPixbuf *scaled = gdk_pixbuf_scale_simple(pb, nw, nh, GDK_INTERP_BILINEAR);
+            g_object_unref(pb);
+            if (scaled) {
+              gchar *sbuf = nullptr;
+              gsize slen = 0;
+              std::string qStr = std::to_string(std::clamp(quality, 10, 100));
+              if (gdk_pixbuf_save_to_buffer(scaled, &sbuf, &slen, "jpeg", nullptr, "quality", qStr.c_str(), nullptr) && sbuf && slen > 0) {
+                jpeg.assign(reinterpret_cast<unsigned char *>(sbuf), reinterpret_cast<unsigned char *>(sbuf) + slen);
+                w = nw;
+                h = nh;
+              }
+              g_free(sbuf);
+              g_object_unref(scaled);
+            }
+          }
+        }
+        int tmpFd = -1;
+        std::string outPath = createSecureTempFile("elur-cam-", ".jpg", tmpFd);
+        if (tmpFd >= 0) {
+          size_t written = 0;
+          while (written < jpeg.size()) {
+            ssize_t n = write(tmpFd, jpeg.data() + written, jpeg.size() - written);
+            if (n <= 0) { if (errno == EINTR) continue; break; }
+            written += static_cast<size_t>(n);
+          }
+          close(tmpFd);
+        }
 
         std::string b64;
         if (includeBase64) {
@@ -271,7 +332,7 @@ public:
                  ",\"dataUri\":" + jsonQuote("data:image/jpeg;base64," + b64);
         }
         res += "}";
-        postReply(std::move(reply), true, std::move(res));
+        postReply(alive, std::move(reply), true, std::move(res));
       }).detach();
       return;
     }
@@ -283,6 +344,9 @@ public:
 
     reply(false, "{\"code\":\"unsupported\",\"message\":\"comando camera desconocido\"}");
   }
+
+private:
+  std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };
 
 } // namespace

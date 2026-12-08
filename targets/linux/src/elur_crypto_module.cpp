@@ -369,7 +369,10 @@ public:
         return;
       }
       unsigned char extraSalt[4];
-      RAND_bytes(extraSalt, 4);
+      if (RAND_bytes(extraSalt, 4) != 1) {
+        reply(false, "{\"code\":\"internal\",\"message\":\"fallo CSPRNG RAND_bytes\"}");
+        return;
+      }
       unsigned char nonce[12];
       std::copy(okm + 32, okm + 44, nonce);
       for (int i = 0; i < 4; ++i)

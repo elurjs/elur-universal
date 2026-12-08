@@ -172,6 +172,10 @@ pub fn parse_track_sizing(tok: &str) -> Option<TrackSizingFunction> {
     None
 }
 
+/// Límite defensivo de repeticiones `repeat(N, ...)` para evitar DoS por
+/// documentos SDUI maliciosos en el oráculo WASM o hosts nativos.
+pub const MAX_GRID_REPEAT_COUNT: u16 = 256;
+
 /// Parsea `gridTemplateColumns` / `gridTemplateRows`:
 /// soporta pistas sueltas, `minmax(...)`, `repeat(N, ...)`, `repeat(auto-fill, ...)`
 /// y `repeat(auto-fit, ...)`.
@@ -193,7 +197,7 @@ pub fn parse_grid_template_tracks(input: &str) -> Option<Vec<GridTemplateCompone
                 "auto-fit" => RepetitionCount::AutoFit,
                 n_str => {
                     let n = n_str.parse::<u16>().ok()?;
-                    if n == 0 {
+                    if n == 0 || n > MAX_GRID_REPEAT_COUNT {
                         return None;
                     }
                     RepetitionCount::Count(n)
@@ -298,6 +302,9 @@ mod tests {
         assert_eq!(t.len(), 4);
         let auto_fit = parse_grid_template_tracks("repeat(auto-fit, minmax(120px, 1fr))").unwrap();
         assert_eq!(auto_fit.len(), 1);
+        assert!(parse_grid_template_tracks("repeat(65535, 1fr)").is_none());
+        assert!(parse_grid_template_tracks("repeat(257, 1fr)").is_none());
+        assert!(parse_grid_template_tracks("repeat(256, 1fr)").is_some());
     }
 
     #[test]

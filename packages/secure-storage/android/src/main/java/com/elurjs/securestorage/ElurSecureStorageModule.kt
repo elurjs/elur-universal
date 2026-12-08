@@ -3,6 +3,7 @@ package com.elurjs.securestorage
 import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.elur.universal.ElurModule
@@ -12,6 +13,7 @@ import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
 /**
@@ -74,6 +76,26 @@ class ElurSecureStorageModule(private val context: Context) : ElurModule {
         }
     }
 
+    private fun nsPrefix(ns: String): String = "${ns.length}:$ns:"
+    private fun fullKey(ns: String, key: String): String = "${nsPrefix(ns)}$key"
+
+    private fun isKeyHardwareBacked(): Boolean {
+        return try {
+            val key = getOrCreateMasterKey()
+            val factory = SecretKeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
+            val info = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                info.securityLevel == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT ||
+                    info.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX
+            } else {
+                @Suppress("DEPRECATION")
+                info.isInsideSecureHardware
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     override fun onCommand(id: Int, command: String, argsJson: String, reply: ModuleReply) {
         try {
             val args = if (argsJson.isBlank()) JSONObject() else JSONObject(argsJson)
@@ -82,12 +104,12 @@ class ElurSecureStorageModule(private val context: Context) : ElurModule {
                 "info" -> {
                     val out = JSONObject()
                         .put("backend", "android-keystore-aes256-gcm")
-                        .put("hardwareBacked", Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
+                        .put("hardwareBacked", isKeyHardwareBacked())
                     reply.ok(out.toString())
                 }
                 "get" -> {
                     val key = args.optString("key", "")
-                    val full = "$ns::$key"
+                    val full = fullKey(ns, key)
                     val encVal = prefs.getString(full, null)
                     val value = if (encVal != null) decrypt(encVal, full) else null
                     val out = JSONObject().put("value", value ?: JSONObject.NULL)
@@ -96,23 +118,23 @@ class ElurSecureStorageModule(private val context: Context) : ElurModule {
                 "set" -> {
                     val key = args.optString("key", "")
                     val value = args.optString("value", "")
-                    val full = "$ns::$key"
+                    val full = fullKey(ns, key)
                     val encVal = encrypt(value, full)
                     prefs.edit().putString(full, encVal).apply()
                     reply.ok("{\"ok\":true}")
                 }
                 "del" -> {
                     val key = args.optString("key", "")
-                    prefs.edit().remove("$ns::$key").apply()
+                    prefs.edit().remove(fullKey(ns, key)).apply()
                     reply.ok("{\"ok\":true}")
                 }
                 "has" -> {
                     val key = args.optString("key", "")
-                    val exists = prefs.contains("$ns::$key")
+                    val exists = prefs.contains(fullKey(ns, key))
                     reply.ok(JSONObject().put("exists", exists).toString())
                 }
                 "clear" -> {
-                    val prefix = "$ns::"
+                    val prefix = nsPrefix(ns)
                     val ed = prefs.edit()
                     for (k in prefs.all.keys) {
                         if (k.startsWith(prefix)) ed.remove(k)

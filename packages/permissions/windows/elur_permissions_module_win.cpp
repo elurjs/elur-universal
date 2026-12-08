@@ -26,16 +26,10 @@ const wchar_t *consentKeyFor(const std::string &perm) {
   return nullptr;
 }
 
-std::string queryWindowsConsent(const std::string &perm) {
-  if (perm == "notifications") return "granted";
-  const wchar_t *cap = consentKeyFor(perm);
-  if (!cap) return "unavailable";
-  std::wstring subkey =
-      L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\";
-  subkey += cap;
+std::string readConsentValue(const std::wstring &subkey) {
   HKEY hKey = nullptr;
   if (RegOpenKeyExW(HKEY_CURRENT_USER, subkey.c_str(), 0, KEY_READ, &hKey) != ERROR_SUCCESS) {
-    return "granted";
+    return "";
   }
   wchar_t buf[64] = {};
   DWORD bufSize = sizeof(buf);
@@ -43,10 +37,25 @@ std::string queryWindowsConsent(const std::string &perm) {
   LONG rc = RegQueryValueExW(hKey, L"Value", nullptr, &type,
                              reinterpret_cast<LPBYTE>(buf), &bufSize);
   RegCloseKey(hKey);
-  if (rc != ERROR_SUCCESS || type != REG_SZ) return "granted";
+  if (rc != ERROR_SUCCESS || type != REG_SZ) return "";
   std::wstring val(buf);
   if (val == L"Allow") return "granted";
   if (val == L"Deny") return "denied";
+  return "prompt";
+}
+
+std::string queryWindowsConsent(const std::string &perm) {
+  if (perm == "notifications") return "granted";
+  const wchar_t *cap = consentKeyFor(perm);
+  if (!cap) return "unavailable";
+  std::wstring base =
+      L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\";
+  base += cap;
+  std::string top = readConsentValue(base);
+  if (top == "denied") return "denied";
+  std::string nonPkg = readConsentValue(base + L"\\NonPackaged");
+  if (nonPkg == "denied") return "denied";
+  if (top == "granted" && (nonPkg.empty() || nonPkg == "granted")) return "granted";
   return "prompt";
 }
 

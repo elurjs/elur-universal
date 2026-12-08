@@ -15,16 +15,27 @@ object ElurActivityResultGate {
     private val pending = ConcurrentHashMap<Int, (Int, Intent?) -> Unit>()
     private val seq = AtomicInteger(0)
 
-    /** Lanza `intent` en `activity` y enruta `(resultCode, data)` a `onResult`. */
+    /** Lanza `intent` en `activity` y enruta `(resultCode, data)` a `onResult`.
+     *  Si `startActivityForResult` lanza (ej. `ActivityNotFoundException`), invoca `onError` si se proveyó. */
     @Suppress("DEPRECATION")
-    fun launch(activity: Activity, intent: Intent, onResult: (Int, Intent?) -> Unit) {
+    fun launch(
+        activity: Activity,
+        intent: Intent,
+        onError: ((Throwable) -> Unit)? = null,
+        onResult: (Int, Intent?) -> Unit,
+    ) {
         val code = 8000 + seq.incrementAndGet()
         pending[code] = onResult
         activity.runOnUiThread {
             try {
                 activity.startActivityForResult(intent, code)
-            } catch (_: Throwable) {
-                pending.remove(code)?.invoke(Activity.RESULT_CANCELED, null)
+            } catch (t: Throwable) {
+                val cb = pending.remove(code)
+                if (onError != null) {
+                    onError(t)
+                } else {
+                    cb?.invoke(Activity.RESULT_CANCELED, null)
+                }
             }
         }
     }

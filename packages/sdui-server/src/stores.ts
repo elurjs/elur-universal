@@ -29,6 +29,16 @@ export function createKvBackedStore(
     };
     const setJson = (suffix: string, value: unknown): Promise<void> =>
         kv.set(k(suffix), JSON.stringify(value));
+    // Serializa operaciones read-modify-write locales por clave para evitar carreras.
+    const queues = new Map<string, Promise<unknown>>();
+    const serialized = <T>(lockKey: string, fn: () => Promise<T>): Promise<T> => {
+        const prev = queues.get(lockKey) ?? Promise.resolve();
+        const next = prev.then(fn, fn);
+        queues.set(lockKey, next.then(() => undefined, () => undefined));
+        return next;
+    };
+    const NONCE_TTL_MS = 10 * 60 * 1000;
+    const MAX_NONCES = 4096;
 
     return {
         getDoc: (docId) => getJson<SduiEnvelope | null>(`doc:${docId}`, null),
@@ -53,18 +63,21 @@ export function createKvBackedStore(
         getLiveItem: () => getJson<LiveSnapshotItem | null>("meta:liveItem", null),
         setLiveItem: (item) =>
             item === null ? kv.del(k("meta:liveItem")) : setJson("meta:liveItem", item),
-        pushAction: async (entry) => {
+        getScopedLiveItem: (sk) => getJson<LiveSnapshotItem | null>(`meta:live:${sk}`, null),
+        setScopedLiveItem: (sk, item) =>
+            item === null ? kv.del(k(`meta:live:${sk}`)) : setJson(`meta:live:${sk}`, item),
+        pushAction: (entry) => serialized("actions", async () => {
             const list = await getJson<StoredActionEntry[]>("meta:actions", []);
             list.push(entry);
             while (list.length > 100) list.shift();
             await setJson("meta:actions", list);
             return list.length;
-        },
-        listActions: async (clear) => {
+        }),
+        listActions: (clear) => serialized("actions", async () => {
             const list = await getJson<StoredActionEntry[]>("meta:actions", []);
             if (clear) await setJson("meta:actions", []);
             return list;
-        },
+        }),
         getKeyset: () => getJson<SignedKeyset | null>("meta:keyset", null),
         setKeyset: (ks) => setJson("meta:keyset", ks),
         getLastEpochReset: () => getJson<SignedEpochReset | null>("meta:epochReset", null),
@@ -76,16 +89,27 @@ export function createKvBackedStore(
             return raw === null ? null : Number(raw);
         },
         setSessionActionSeq: (sid, s) => kv.set(k(`sess:seq:${sid}`), String(s)),
-        hasNonce: async (n) => (await kv.get(k(`nonce:${n}`))) !== null,
-        recordNonce: (n) => kv.set(k(`nonce:${n}`), "1"),
-        addKnownFrameHash: async (h) => {
+        hasNonce: async (n) => {
+            const list = await getJson<Array<[string, number]>>("meta:nonces", []);
+            const now = Date.now();
+            return list.some(([id, ts]) => id === n && now - ts <= NONCE_TTL_MS);
+        },
+        recordNonce: (n) => serialized("nonces", async () => {
+            const now = Date.now();
+            const list = (await getJson<Array<[string, number]>>("meta:nonces", []))
+                .filter(([, ts]) => now - ts <= NONCE_TTL_MS);
+            if (!list.some(([id]) => id === n)) list.push([n, now]);
+            if (list.length > MAX_NONCES) list.splice(0, list.length - MAX_NONCES);
+            await setJson("meta:nonces", list);
+        }),
+        addKnownFrameHash: (h) => serialized("hashes", async () => {
             const list = await getJson<string[]>("meta:knownHashes", []);
             if (!list.includes(h)) {
                 list.push(h);
-                if (list.length > 1000) list.splice(0, list.length - 1000);
+                if (list.length > 1024) list.splice(0, list.length - 1024);
                 await setJson("meta:knownHashes", list);
             }
-        },
+        }),
         hasKnownFrameHash: async (h) => {
             const list = await getJson<string[]>("meta:knownHashes", []);
             return list.includes(h);

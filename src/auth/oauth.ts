@@ -103,16 +103,30 @@ export type AuthCallbackResult =
     | { ok: true; code: string; state: string }
     | { ok: false; error: string; errorDescription?: string };
 
-/** Valida la URL de retorno (`scheme://callback?code=...&state=...`) contra `expectedState`. */
+/** Valida la URL de retorno (`scheme://callback?code=...&state=...`) contra `expectedState`
+ *  y opcionalmente `expectedRedirectUri` (esquema + host + ruta). */
 export function parseAuthCallback(
     callbackUrl: string,
     expectedState: string,
+    expectedRedirectUri?: string,
 ): AuthCallbackResult {
     let parsed: ElurURL;
     try {
         parsed = new ElurURL(callbackUrl);
     } catch {
         return { ok: false, error: "invalid_callback_url" };
+    }
+    if (expectedRedirectUri) {
+        try {
+            const want = new ElurURL(expectedRedirectUri);
+            if (parsed.protocol !== want.protocol ||
+                parsed.host !== want.host ||
+                parsed.pathname !== want.pathname) {
+                return { ok: false, error: "redirect_uri_mismatch" };
+            }
+        } catch {
+            return { ok: false, error: "invalid_redirect_uri" };
+        }
     }
     const err = parsed.searchParams.get("error");
     if (err) {
@@ -192,7 +206,15 @@ export async function exchangeAuthorizationCode(
         },
         body: params.toString(),
     });
-    const data = (await res.json()) as Record<string, unknown>;
+    let data: Record<string, unknown> = {};
+    try {
+        data = (await res.json()) as Record<string, unknown>;
+    } catch {
+        if (!res.ok) {
+            throw new Error(`[elur/auth] token exchange failed (${res.status}): respuesta no-JSON`);
+        }
+        throw new Error("[elur/auth] token exchange: respuesta JSON inválida");
+    }
     if (!res.ok) {
         const msg = typeof data.error_description === "string"
             ? data.error_description
@@ -227,7 +249,15 @@ export async function refreshAccessToken(opts: RefreshTokenOptions): Promise<OAu
         },
         body: params.toString(),
     });
-    const data = (await res.json()) as Record<string, unknown>;
+    let data: Record<string, unknown> = {};
+    try {
+        data = (await res.json()) as Record<string, unknown>;
+    } catch {
+        if (!res.ok) {
+            throw new Error(`[elur/auth] refresh failed (${res.status}): respuesta no-JSON`);
+        }
+        throw new Error("[elur/auth] refresh: respuesta JSON inválida");
+    }
     if (!res.ok) {
         const msg = typeof data.error === "string" ? data.error : `HTTP ${res.status}`;
         throw new Error(`[elur/auth] refresh failed (${res.status}): ${msg}`);
@@ -307,7 +337,7 @@ export async function runOAuthPkceFlow(opts: RunOAuthPkceOptions): Promise<OAuth
     if (sessionRes.type !== "success") {
         throw new Error(`[elur/auth] sesión OAuth ${sessionRes.type}`);
     }
-    const cb = parseAuthCallback(sessionRes.callbackUrl, state);
+    const cb = parseAuthCallback(sessionRes.callbackUrl, state, opts.redirectUri);
     if (!cb.ok) {
         throw new Error(
             `[elur/auth] callback OAuth rechazado: ${cb.error}` +
@@ -323,7 +353,16 @@ export async function runOAuthPkceFlow(opts: RunOAuthPkceOptions): Promise<OAuth
         fetchImpl: opts.fetchImpl,
     });
     if (opts.storage) {
-        await opts.storage.set(opts.storageKey ?? "elur.oauth.tokens", JSON.stringify(tokens));
+        const persisted = {
+            accessToken: tokens.accessToken,
+            tokenType: tokens.tokenType,
+            ...(tokens.expiresIn !== undefined ? { expiresIn: tokens.expiresIn } : {}),
+            ...(tokens.expiresAtMs !== undefined ? { expiresAtMs: tokens.expiresAtMs } : {}),
+            ...(tokens.refreshToken !== undefined ? { refreshToken: tokens.refreshToken } : {}),
+            ...(tokens.idToken !== undefined ? { idToken: tokens.idToken } : {}),
+            ...(tokens.scope !== undefined ? { scope: tokens.scope } : {}),
+        };
+        await opts.storage.set(opts.storageKey ?? "elur.oauth.tokens", JSON.stringify(persisted));
     }
     return tokens;
 }

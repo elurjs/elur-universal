@@ -34,7 +34,10 @@ El ecosistema distribuye paquetes npm en versiones sincronizadas (lockstep, `0.5
   interno de SDUI/A2UI (Android, Web, Linux y Windows).
 - **`@elurjs/files`** *(opcional, solo si la app abre selector nativo de archivos/imágenes)* —
   `pickFiles`, `pickImage` y `pickedFileToElurFile` listos para `ElurFormData`
-  (Android SAF vía `ElurActivityResultGate`, Web `<input type="file">`, Linux `zenity`, Windows `GetOpenFileNameW`).
+  (Android SAF vía `ElurActivityResultGate` + captura de cámara, Web `<input type="file">`, Linux `zenity`, Windows `GetOpenFileNameW`).
+- **`@elurjs/camera`** *(opcional, captura de foto/video)* — `isCameraAvailable`, `capturePhoto`, `captureVideo`, `capturedPhotoToElurFile` y soporte declarativo A2UI `action.module` (Android `MediaStore`, Web `getUserMedia`/`MediaRecorder`, Linux V4L2 nativo, Windows).
+- **`@elurjs/microphone`** *(opcional, grabación de audio)* — `isMicrophoneAvailable`, `startRecording`, `stopRecording`, `recordAudio`, `getMicrophoneStatus`, `recordedAudioToElurFile` y soporte declarativo A2UI `action.module` (Android `MediaRecorder`, Web `MediaRecorder`, Linux `arecord`/`pw-record`, Windows WinMM).
+- **Permisos declarativos en `elur.app.json`**: declara `"permissions": ["location", "camera", "microphone"]` (o constantes `"android.permission.*"`) en `elur.app.json` y `elur build --target android` los materializa automáticamente en `AndroidManifest.xml` sin edición manual.
 - **`server-sdks/go`** (`github.com/elurjs/elur-universal/server-sdks/go@v0.5.x`) —
   SDK de servidor en Go 1.23+ con paridad de wire v2 y aislamiento multi-usuario
   (`PublishA2UIScoped`, `PublishDataPatchScoped`, `AuthenticateUser`, certificado `GW-T3`).

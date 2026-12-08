@@ -830,6 +830,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        ElurAuthSessionModule.cancelPendingIfResumed()
         if (sessionAlive()) bridge?.jsBridge?.callHandler("__elur_resume")
     }
 

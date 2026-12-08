@@ -10,8 +10,8 @@ The conformance levels themselves are defined in [`TCK-CONFORMANCE.md`](TCK-CONF
 
 | Level | What it validates | Infrastructure | State |
 | --- | --- | --- | --- |
-| Unit | IR, signals, reconciler, transport, router, modules, state | vitest + jsdom in `tests/unit/` — <!-- docgen:test-counts -->**151 files, 1494 tests**<!-- /docgen:test-counts --> | Verified (<!-- docgen:unit-measured -->2026-11-20<!-- /docgen:unit-measured -->) |
-| Engine parity | The same test in QuickJS-ng and Hermes | `tests/parity/` + `tests/stress/` — **<!-- docgen:parity-runs -->126/126<!-- /docgen:parity-runs --> runs, 0 fail**; `tests/parity-negative/` meta-tests that the runner detects failures (no-marker, zero-asserts, rejects-async) | Verified |
+| Unit | IR, signals, reconciler, transport, router, modules, state | vitest + jsdom in `tests/unit/` — <!-- docgen:test-counts -->**153 files, 1494 tests**<!-- /docgen:test-counts --> | Verified (<!-- docgen:unit-measured -->2026-11-20<!-- /docgen:unit-measured -->) |
+| Engine parity | The same test in QuickJS-ng and Hermes | `tests/parity/` + `tests/stress/` — **<!-- docgen:parity-runs -->128/128<!-- /docgen:parity-runs --> runs, 0 fail**; `tests/parity-negative/` meta-tests that the runner detects failures (no-marker, zero-asserts, rejects-async) | Verified |
 | Wire corpus | Byte-exact vectors of the binary transport | `cli/gen-wire-corpus.mjs` + lanes — **24/24 exact cases** on both engines | Verified |
 | Wire property tests | Arbitraries derived from `wireSchema` (P1–P4) | fast-check + mirror decoder — caught `str16` overflow | Implemented (ADR-0119) |
 | Native & WASM layout oracle | L1 Flexbox + CSS Grid Level 1 on Taffy 0.14 behind `native/layout/elur_layout.h` | `native/layout-taffy/` + `tests/layout/corpus/` — **43/43** (31 L1 + 12 CSS Grid, 0.00 px CLI↔WASM 422 KB drift) + C-ABI harness (`c_abi_test.c`) | Verified (ADR-0239) |
@@ -88,7 +88,7 @@ Every figure declares date and environment. States: **current**, **superseded**,
 | One IR, two backends | `counter.ir.json` in DOM and native Android unmodified | Current | 2026-08-27, emulator + web |
 | Signals without VDOM: O(node) | 1–2 ops per change; 169 ops/109 interactions | Current with precision: list reorder O(N log N) LIS | 2026-08-27 |
 | Non-chatty bridge | 1 JNI crossing per handler; flush at frame boundary | Current — single admission in `flush()`, `MAX_IN_FLIGHT=4` acks, hard bound `HARD_PENDING=65536` (ADR-0064) | 2026-08-30 |
-| DOM-free runtime in embedded engine | `@elurjs/core` unmodified in QuickJS-ng and Hermes | Current — <!-- docgen:parity-runs -->126/126<!-- /docgen:parity-runs --> lanes | Continuous (CI) |
+| DOM-free runtime in embedded engine | `@elurjs/core` unmodified in QuickJS-ng and Hermes | Current — <!-- docgen:parity-runs -->128/128<!-- /docgen:parity-runs --> lanes | Continuous (CI) |
 | Portable L1 Flexbox + CSS Grid Level 1 | Taffy 0.14 behind `elur_layout.h` certified vs Chromium | Current — **corpus 43/43 Taffy (31 L1 + 12 CSS Grid, 0.00 px CLI↔WASM); 41 ok + 0 fail in Chromium** | 2026-12, ADR-0239 |
 | Transactional model | Initial render = 1 flush/31 ops | Current | 2026-08-30 |
 | Single reconciler | Zero walker duplication (grep-verified) | Current (note: host-side list adds data interpretation in host) | 2026-08-30 |
@@ -188,7 +188,7 @@ The normative recipe itself lives in [`ARCHITECTURE-SPEC.md`](ARCHITECTURE-SPEC.
 
 `backends/android` was renamed to `backends/native` in v5.6 exactly because of this: the file contained nothing Android-specific — everything comes out through generic `ElurBridge` methods. A host implementing the complete surface **reuses the same file untouched**.
 
-**What a new platform reuses intact (zero work):** IR + reconciler + signals + router + `backends/native` + `mount.native.ts` + bundle pipeline (`gen-bundle → gen:es5 → gen:qjsc/gen:hbc` — the bytecode is arch-independent) + parity suite (<!-- docgen:parity-runs -->126/126<!-- /docgen:parity-runs --> lanes exercise the backend in qjs and hermes without host) + geometric parity harness (`ElurTrace` rects) + divergence budget + modules TCK.
+**What a new platform reuses intact (zero work):** IR + reconciler + signals + router + `backends/native` + `mount.native.ts` + bundle pipeline (`gen-bundle → gen:es5 → gen:qjsc/gen:hbc` — the bytecode is arch-independent) + parity suite (<!-- docgen:parity-runs -->128/128<!-- /docgen:parity-runs --> lanes exercise the backend in qjs and hermes without host) + geometric parity harness (`ElurTrace` rects) + divergence budget + modules TCK.
 
 **What a new platform writes** — measured on Linux (GTK4) with iOS/Windows projections:
 
@@ -304,7 +304,7 @@ Verifiable criteria, not marketing. First the real anatomy of each platform (wha
 1. **Web as first-class target without WebView or patch**: of those rendering OS views (RN, Valdi, Lynx-in-own-elements), none has real DOM + SSR + hydration; of the web-first ones (Ionic), none leaves the WebView. RSD intuitions it but it is only vocabulary.
 2. **Verifiable versioned contract**: IR <!-- docgen:ir -->10<!-- /docgen:ir --> / DL_ABI <!-- docgen:dl-abi -->11<!-- /docgen:dl-abi --> / NATIVE_ABI <!-- docgen:native-abi -->7<!-- /docgen:native-abi --> / SEMANTICS <!-- docgen:semantics-v -->3<!-- /docgen:semantics-v --> + TCK + byte-exact wire corpus — no alternative publishes conformance equivalence.
 3. **Modules as architecture, not as feature**: ambient + generated manifest + merged permissions + types DSL + absence sentinel. RN autolinking and Capacitor plugins are packaging conventions, not negotiated contract.
-4. **Triple engine with verified parity**: Hermes/QuickJS-ng/V8 with <!-- docgen:parity-runs -->126/126<!-- /docgen:parity-runs --> lanes — RN fixes Hermes/JSC, Valdi fixes QuickJS/JSC per platform, Lynx its PrimJS.
+4. **Triple engine with verified parity**: Hermes/QuickJS-ng/V8 with <!-- docgen:parity-runs -->128/128<!-- /docgen:parity-runs --> lanes — RN fixes Hermes/JSC, Valdi fixes QuickJS/JSC per platform, Lynx its PrimJS.
 5. **IR as machine-generation target**: serializable + versioned + schema-validatable — the same design A2UI (Google, Nov-2025) demands of its renderers and that SDUI has been improvising per company for years (Airbnb/Lyft/Yelp). JSX and widget-trees are syntax compiled to code, not a data format with contract.
 
 ### 5.5 What each one does better (honest)
@@ -326,7 +326,7 @@ Verifiable criteria, not marketing. First the real anatomy of each platform (wha
 
 ### 6.1 Risks closed with evidence (v4.1 → v5.4)
 
-JSON transport (binary default), Hermes integration (standalone without RN, HBC 99), dev/prod divergence (suite on both engines, <!-- docgen:parity-runs -->126/126<!-- /docgen:parity-runs --> lanes in CI per PR), children ordering (single source + transactions), native heap (verified plateau), universal router (parity + 6 modes), hydration (without re-render), CESM (ring + extended ops on-device), accessibility (dedicated op + T4 + on-device materialization + restored focus, ADR-0149), IME composition (protocol + deferral with real IME), stale Yoga (3.2.1 with dual oracle), web↔Android visual divergence (automated 168/168 geometric parity in CI), SSR theme flash (cookie/client-hint), inline text (`update-props` spans, ADR-0147), divergence accumulation (budget + CI gate, ADR-0146), opcode proliferation (enforced admission in codegen, ADR-0145), native list vs reconciler divergence (dedicated ops + generation tokens + TCK + same Yoga math), ABI drift between contracts (pinned versions + byte-exact wire corpus + fail-loud), mid-call process death (`session_reset` + state/NavState snapshots incl. scroll and focus per entry, ADR-0148/0149 — verified on device), semantic vocabulary for real forms (expanded/invalid/required states, valueMin-Max-Now-Text range, custom a11y actions and `action` as universal event — ADR-0152).
+JSON transport (binary default), Hermes integration (standalone without RN, HBC 99), dev/prod divergence (suite on both engines, <!-- docgen:parity-runs -->128/128<!-- /docgen:parity-runs --> lanes in CI per PR), children ordering (single source + transactions), native heap (verified plateau), universal router (parity + 6 modes), hydration (without re-render), CESM (ring + extended ops on-device), accessibility (dedicated op + T4 + on-device materialization + restored focus, ADR-0149), IME composition (protocol + deferral with real IME), stale Yoga (3.2.1 with dual oracle), web↔Android visual divergence (automated 168/168 geometric parity in CI), SSR theme flash (cookie/client-hint), inline text (`update-props` spans, ADR-0147), divergence accumulation (budget + CI gate, ADR-0146), opcode proliferation (enforced admission in codegen, ADR-0145), native list vs reconciler divergence (dedicated ops + generation tokens + TCK + same Yoga math), ABI drift between contracts (pinned versions + byte-exact wire corpus + fail-loud), mid-call process death (`session_reset` + state/NavState snapshots incl. scroll and focus per entry, ADR-0148/0149 — verified on device), semantic vocabulary for real forms (expanded/invalid/required states, valueMin-Max-Now-Text range, custom a11y actions and `action` as universal event — ADR-0152).
 
 ### 6.2 Open risks
 
@@ -406,7 +406,7 @@ Audited dependencies (2026-10-12): none forces the choice — JS runtime MIT/0BS
 
 ## 8. Decision registry: what each ADR built
 
-The ADRs live in `docs/adr/` (ADR-0002…0012 exist as index entries of the v4.1 era; <!-- docgen:adr-range -->the formal texts run from 0013 to 0242 (230 ADRs)<!-- /docgen:adr-range -->). This table registers **what was built**, not the history — each ADR cited in the specification is normative source of the described functionality.
+The ADRs live in `docs/adr/` (ADR-0002…0012 exist as index entries of the v4.1 era; <!-- docgen:adr-range -->the formal texts run from 0013 to 0243 (231 ADRs)<!-- /docgen:adr-range -->). This table registers **what was built**, not the history — each ADR cited in the specification is normative source of the described functionality.
 
 <!-- docgen:adr-registry -->
 | ADR | Decision |
@@ -641,6 +641,7 @@ The ADRs live in `docs/adr/` (ADR-0002…0012 exist as index entries of the v4.1
 | 0240 | Full Taffy eligibility in Android `ElurListView` (`RecyclerView` with `flexShrink`/`flexBasis`/`min*`/`max*`/`rowGap`/`columnGap`, button `styleBinds`, dirty-leaf re-measure on recycle), flash-free cold start (`drainMeasureBatch` null-filter, Debug `declaredEngine`, skip `.js` on HBC, pre-draw gate + `reportFullyDrawn()`), and R8 keep rules for `fbjni`/`SoLoader` |
 | 0241 | Hardened `GW-T3` conformance (`tck-server.mjs` executing MCP `initialize`/`tools`/`resources`/`prompts`, A2A, AG-UI + optional `--verify-tools`; full parity in Go & Python SDKs + HTTP `413` socket drain), structural `updateComponents` draft/focus/selection preservation (`a2uiSurface.ts` + maintenance scenario #13), and JSON↔Markdown benchmark audit gate (`check-bench-json.mjs`) |
 | 0242 | Production app pillars: multi-user isolated sessions `(tenantId, userId, surfaceId)` + JWT Data Plane auth across TS/JS, Go, and Python gateways; optional client `@elurjs/secure-storage` (Android Keystore AES-256-GCM, Windows Credential Manager, Linux Secret Service, WebCrypto) + OAuth 2.0 PKCE (`src/auth/oauth.ts`, Android Custom Tabs); declarative A2UI mutation lifecycle (`idle→pending→success\|error` + auto button disable + optimistic rollback); RFC 7578 `multipart/form-data` uploads (`ElurFormData`/`ElurFile`/`bodyBase64`) + native file/image picker (`src/native/files.ts`, `ElurFilesModule.kt`); reactive client data layer (`useQuery`/`useMutation`/`QueryClient`); Android `ItemTouchHelper` swipe actions + 50 MiB LRU disk image cache + `placeholderColor`; unified `elur dev-workspace` command and full-stack SQLite `examples/crud-ai/` |
+| 0243 | Media plugins (`@elurjs/camera`, `@elurjs/microphone`), declarative Android `permissions: [...]` in `elur.app.json`, fail-closed `action.module` (sensitive modules blocked by default + `grants.modules`/`hosts`/`manifest.modules`), and cross-SDK/host security hardening (`v0.5.10`: anti-IDOR in TS/Go/Python, PoP/Root fail-closed, `intersectGrants(permissions)`, RFC 9421 mandatory `created` + query binding, Go data race fix, rotated keyset verification, persisted `scopedLiveItems`, 14-tool MCP parity, Taffy FFI `repeat<=256` + `catch_unwind`, and Android/Linux/Windows/Web plugin hardening) |
 <!-- /docgen:adr-registry -->
 
 ---

@@ -30,6 +30,7 @@ native/layout-taffy/target/
 # Android / Gradle
 targets/android/.gradle/
 targets/android/**/build/
+benchmarks/**/.gradle/
 targets/linux/build*/
 targets/android/local.properties
 

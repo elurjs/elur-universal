@@ -1,6 +1,6 @@
 {
   "name": "@elurjs/universal",
-  "version": "0.5.9",
+  "version": "0.5.10",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/elurjs/elur-universal-framework.git"
@@ -35,7 +35,7 @@
     "!docs/propuestas",
     "!docs/deuda",
     "!docs/PENDIENTES.md",
-    "!docs/AUDITORIA-STATE-OF-THE-ART-2026-11.md",
+    "!docs/AUDITORIA-*.md",
     "!**/client.gen.ts",
     "!**/local.properties",
     "!native/cesm/tests",

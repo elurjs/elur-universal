@@ -14,7 +14,7 @@
 //   POST /action                   → acciones A2UI con mutaciones firmadas → SQLite CRUD
 //   POST /mcp                      → MCP Streamable HTTP para agentes IA
 
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import {
     buildA2uiSurfaceMessages,
@@ -206,10 +206,15 @@ export function buildCrudHomeSurface(user: SduiUserPrincipal, tasks: TaskRow[]) 
 
 export async function createCrudAppServer(opts?: {
     jwtSecret?: string;
+    authToken?: string;
+    corsOrigins?: string[] | "*";
     dbPath?: string;
     demoUsers?: Record<string, { password: string; tenantId?: string; roles?: string[] }>;
 }) {
-    const jwtSecret = opts?.jwtSecret ?? "elur-crud-demo-secret-change-in-prod";
+    const jwtSecret = opts?.jwtSecret ?? process.env.CRUD_JWT_SECRET ?? "elur-crud-demo-secret-change-in-prod";
+    const controlAuthToken = opts?.authToken ?? process.env.ELUR_PUBLISH_TOKEN ?? "elur-crud-dev-control-token";
+    const corsOrigins = opts?.corsOrigins ?? "*";
+    const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
     const users = opts?.demoUsers ?? {
         juan: { password: "secret", tenantId: "acme", roles: ["user"] },
         maria: { password: "secret", tenantId: "acme", roles: ["user"] },
@@ -224,9 +229,10 @@ export async function createCrudAppServer(opts?: {
         appId: "com.elur.crudai",
         signer,
         requireSig: true,
+        authToken: controlAuthToken,
         authenticateUser,
         requireUserAuth: true,
-        corsOrigins: "*",
+        corsOrigins,
     });
 
     const publishUserTasks = async (user: SduiUserPrincipal) => {
@@ -268,31 +274,57 @@ export async function createCrudAppServer(opts?: {
         }
     });
 
-    const json = (status: number, body: unknown) =>
+    const corsHdrs = (req?: Request): Record<string, string> => {
+        const base: Record<string, string> = {
+            "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS",
+            "access-control-allow-headers": "content-type, authorization",
+        };
+        if (corsOrigins === "*") {
+            return { ...base, "access-control-allow-origin": "*" };
+        }
+        const origin = req?.headers.get("origin");
+        if (origin && corsOrigins.includes(origin)) {
+            return { ...base, "access-control-allow-origin": origin, vary: "Origin" };
+        }
+        return base;
+    };
+
+    const json = (status: number, body: unknown, req?: Request) =>
         new Response(JSON.stringify(body), {
             status,
             headers: {
                 "content-type": "application/json; charset=utf-8",
-                "access-control-allow-origin": "*",
-                "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS",
-                "access-control-allow-headers": "content-type, authorization",
+                ...corsHdrs(req),
             },
         });
 
+    const passwordMatches = (expected: string, provided: string): boolean => {
+        const a = Buffer.from(expected, "utf8");
+        const b = Buffer.from(provided, "utf8");
+        return a.length === b.length && timingSafeEqual(a, b);
+    };
+
     const fetchHandler = async (req: Request): Promise<Response> => {
-        if (req.method === "OPTIONS") return new Response(null, { status: 204 });
+        if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHdrs(req) });
         const url = new URL(req.url);
         const p = url.pathname;
 
         // 1. Login normal (usuario + contraseña → JWT + siembra superficie aislada del usuario)
         if (req.method === "POST" && p === "/api/login") {
-            const body = (await req.json()) as { username?: string; password?: string };
-            const u = body.username ? users[body.username] : undefined;
-            if (!u || u.password !== body.password) {
-                return json(401, { ok: false, error: "credenciales inválidas" });
+            let body: { username?: unknown; password?: unknown };
+            try {
+                body = (await req.json()) as { username?: unknown; password?: unknown };
+            } catch {
+                return json(400, { ok: false, error: "JSON inválido" }, req);
+            }
+            const username = typeof body?.username === "string" ? body.username : "";
+            const password = typeof body?.password === "string" ? body.password : "";
+            const u = username && Object.prototype.hasOwnProperty.call(users, username) ? users[username] : undefined;
+            if (!u || !passwordMatches(u.password, password)) {
+                return json(401, { ok: false, error: "credenciales inválidas" }, req);
             }
             const principal: SduiUserPrincipal = {
-                userId: body.username!,
+                userId: username,
                 ...(u.tenantId ? { tenantId: u.tenantId } : {}),
                 ...(u.roles ? { roles: u.roles } : {}),
             };
@@ -346,15 +378,37 @@ export async function createCrudAppServer(opts?: {
             if (req.method === "POST" && p === "/api/upload") {
                 const ct = req.headers.get("content-type") ?? "";
                 if (!ct.includes("multipart/form-data")) {
-                    return json(400, { ok: false, error: "se esperaba multipart/form-data" });
+                    return json(400, { ok: false, error: "se esperaba multipart/form-data" }, req);
                 }
-                const bytes = new Uint8Array(await req.arrayBuffer());
+                const cl = Number(req.headers.get("content-length") ?? "0");
+                if (Number.isFinite(cl) && cl > MAX_UPLOAD_BYTES) {
+                    return json(413, { ok: false, error: "archivo supera el límite de 10 MiB" }, req);
+                }
+                let total = 0;
+                if (req.body) {
+                    const reader = req.body.getReader();
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+                        total += value.byteLength;
+                        if (total > MAX_UPLOAD_BYTES) {
+                            await reader.cancel();
+                            return json(413, { ok: false, error: "archivo supera el límite de 10 MiB" }, req);
+                        }
+                    }
+                } else {
+                    const bytes = new Uint8Array(await req.arrayBuffer());
+                    if (bytes.byteLength > MAX_UPLOAD_BYTES) {
+                        return json(413, { ok: false, error: "archivo supera el límite de 10 MiB" }, req);
+                    }
+                    total = bytes.byteLength;
+                }
                 return json(200, {
                     ok: true,
                     userId: user.userId,
                     contentType: ct,
-                    bytes: bytes.length,
-                });
+                    bytes: total,
+                }, req);
             }
             return json(404, { ok: false, error: "ruta /api no encontrada" });
         }

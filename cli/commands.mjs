@@ -78,8 +78,8 @@ export const CLI_COMMANDS = [
     },
     {
         cmd: "`cli/layout-oracle.mjs` / `cli/layout-oracle-web.mjs`",
-        fn: "Corpus L1 contra el Yoga vendored y como CSS real en Chromium + manifiesto de divergencias",
-        estado: "Implementado (ADR-0144)", scripts: ["layout-oracle.mjs", "layout-oracle-web.mjs"],
+        fn: "Corpus L1 + CSS Grid contra el oráculo Taffy 0.14 (CLI/WASM) y como CSS real en Chromium + manifiesto de divergencias",
+        estado: "Implementado (ADR-0144/0239)", scripts: ["layout-oracle.mjs", "layout-oracle-web.mjs"],
     },
     {
         cmd: "`cli/check-divergences.mjs`",
@@ -127,8 +127,8 @@ export const CLI_COMMANDS = [
         estado: "Implementado", scripts: ["hermes-pair.mjs"],
     },
     {
-        cmd: "`elur sdui keygen|sign|validate|lower|serve|gateway|render|inspect|trace|parity|mcp`",
-        fn: "Toolchain SDUI/A2UI: claves/firma ed25519, lowering, gateway HTTP (`POST /serve`, `/publish`, `/action`, SSE `/stream`, `/poll`) con CORS, oráculo Yoga headless (con fallback sin CMake; consciente del eje de scroll — ADR-0219) y servidor MCP stdio (9 tools SDUI+A2UI)",
-        estado: "Implementado (ADR-0182/0218)", sub: ["sdui"], scripts: ["sdui.mjs"],
+        cmd: "`elur sdui keygen|sign|validate|lower|serve|gateway|render|inspect|trace|parity|schema|tck-server|eject|promote|reset-epoch|mcp`",
+        fn: "Toolchain SDUI/A2UI v2: claves/firma Ed25519, lowering, gateway HTTP/SSE, Server TCK (`GW-T1`..`GW-T3`), constrained schemas, `eject`/`promote`, oráculo Taffy 0.14 CLI/WASM y servidor MCP stdio (14 tools SDUI+A2UI unificadas con `/mcp`)",
+        estado: "Implementado (ADR-0182/0218/0230..0243)", sub: ["sdui"], scripts: ["sdui.mjs"],
     },
 ];

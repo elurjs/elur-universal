@@ -66,6 +66,8 @@ export type SduiServerStore = {
     setSeqFloor(seqFloor: number): Promise<void>;
     getLiveItem(): Promise<LiveSnapshotItem | null>;
     setLiveItem(item: LiveSnapshotItem | null): Promise<void>;
+    getScopedLiveItem?(scopeKey: string): Promise<LiveSnapshotItem | null>;
+    setScopedLiveItem?(scopeKey: string, item: LiveSnapshotItem | null): Promise<void>;
     pushAction(entry: StoredActionEntry): Promise<number>;
     listActions(clear: boolean): Promise<StoredActionEntry[]>;
     getKeyset(): Promise<SignedKeyset | null>;
@@ -93,7 +95,10 @@ export function createMemoryStore(): SduiServerStore {
     const sessions = new Map<string, string>();
     const sessionSeqs = new Map<string, number>();
     const nonces = new Set<string>();
+    const nonceOrder: string[] = [];
     const frameHashes = new Set<string>();
+    const frameHashOrder: string[] = [];
+    const scopedLiveItems = new Map<string, LiveSnapshotItem>();
     let rev = 0;
     let seqFloor = 1;
     let liveItem: LiveSnapshotItem | null = null;
@@ -115,6 +120,19 @@ export function createMemoryStore(): SduiServerStore {
         setSeqFloor: async (v) => { seqFloor = v; },
         getLiveItem: async () => liveItem,
         setLiveItem: async (item) => { liveItem = item; },
+        getScopedLiveItem: async (sk) => scopedLiveItems.get(sk) ?? null,
+        setScopedLiveItem: async (sk, item) => {
+            if (item === null) {
+                scopedLiveItems.delete(sk);
+                return;
+            }
+            scopedLiveItems.delete(sk);
+            scopedLiveItems.set(sk, item);
+            if (scopedLiveItems.size > 2000) {
+                const oldest = scopedLiveItems.keys().next().value;
+                if (oldest !== undefined) scopedLiveItems.delete(oldest);
+            }
+        },
         pushAction: async (entry) => {
             actions.push(entry);
             if (actions.length > 100) actions.shift();
@@ -135,12 +153,24 @@ export function createMemoryStore(): SduiServerStore {
         setSessionActionSeq: async (sid, s) => { sessionSeqs.set(sid, s); },
         hasNonce: async (n) => nonces.has(n),
         recordNonce: async (n) => {
-            nonces.add(n);
-            if (nonces.size > 4000) nonces.clear();
+            if (!nonces.has(n)) {
+                nonces.add(n);
+                nonceOrder.push(n);
+                while (nonceOrder.length > 4096) {
+                    const old = nonceOrder.shift();
+                    if (old !== undefined) nonces.delete(old);
+                }
+            }
         },
         addKnownFrameHash: async (h) => {
-            frameHashes.add(h);
-            if (frameHashes.size > 1000) frameHashes.clear();
+            if (!frameHashes.has(h)) {
+                frameHashes.add(h);
+                frameHashOrder.push(h);
+                while (frameHashOrder.length > 1024) {
+                    const old = frameHashOrder.shift();
+                    if (old !== undefined) frameHashes.delete(old);
+                }
+            }
         },
         hasKnownFrameHash: async (h) => frameHashes.has(h),
         knownFrameHashCount: async () => frameHashes.size,

@@ -341,6 +341,9 @@ func VerifySignedKeyset(ks map[string]any, rootKeys []string, expectedAud string
 	if !ok || len(sigsRaw) == 0 {
 		return errors.New("sdui.keyset.threshold")
 	}
+	if len(rootKeys) == 0 {
+		return errors.New("sdui.keyset.threshold")
+	}
 	payload, err := KeysetSigPayload(ks)
 	if err != nil {
 		return err
@@ -355,7 +358,7 @@ func VerifySignedKeyset(ks map[string]any, rootKeys []string, expectedAud string
 			continue
 		}
 		sig, _ := extractSig(map[string]any{"s": sm}, "s")
-		if len(rootSet) > 0 && !rootSet[sig.Key] {
+		if !rootSet[sig.Key] {
 			continue
 		}
 		if VerifyEd25519(payload, sig) {
@@ -388,17 +391,18 @@ func VerifySignedEpochReset(reset map[string]any, rootKeys []string, expectedAud
 	if !ok {
 		return errors.New("sdui.sig.absent")
 	}
-	if len(rootKeys) > 0 {
-		matched := false
-		for _, rk := range rootKeys {
-			if rk == sig.Key {
-				matched = true
-				break
-			}
+	if len(rootKeys) == 0 {
+		return errors.New("sdui.sig.untrusted")
+	}
+	matched := false
+	for _, rk := range rootKeys {
+		if rk == sig.Key {
+			matched = true
+			break
 		}
-		if !matched {
-			return errors.New("sdui.sig.untrusted")
-		}
+	}
+	if !matched {
+		return errors.New("sdui.sig.untrusted")
 	}
 	payload, err := EpochResetSigPayload(reset)
 	if err != nil {
@@ -415,7 +419,7 @@ func VerifySignedAction(act map[string]any, sessionPub string, knownHashes map[s
 	if !ok {
 		return errors.New("sdui.action.sig.absent")
 	}
-	if sessionPub != "" && sig.Key != sessionPub {
+	if sessionPub == "" || sig.Key != sessionPub {
 		return errors.New("sdui.sig.untrusted")
 	}
 	ts, ok := toInt(act["ts"])
@@ -587,7 +591,10 @@ func VerifyRFC9421(method, path, authority, body string, headers map[string]stri
 	if nowSec == 0 {
 		nowSec = time.Now().Unix()
 	}
-	if created > 0 && math.Abs(float64(nowSec-created)) > 300 {
+	if created <= 0 {
+		return "", errors.New("RFC 9421 missing required created parameter")
+	}
+	if math.Abs(float64(nowSec-created)) > 300 {
 		return "", errors.New("RFC 9421 created outside window")
 	}
 	if expires > 0 && nowSec > expires {

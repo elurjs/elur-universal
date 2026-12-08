@@ -50,7 +50,9 @@ export function formatScopeKey(
     id: string,
 ): string {
     if (!scope || (!scope.userId && !scope.tenantId)) return id;
-    return `u:${scope.tenantId ?? "_"}:${scope.userId ?? "_"}:${id}`;
+    const t = (scope.tenantId ?? "_").replace(/:/g, "_");
+    const u = (scope.userId ?? "_").replace(/:/g, "_");
+    return `u:${t}:${u}:${id}`;
 }
 
 function principalToScope(user: SduiUserPrincipal | null | undefined): SduiSessionScope | undefined {
@@ -194,7 +196,23 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
         scope?: SduiSessionScope;
     };
     const sseControllers = new Set<SseSubscriber>();
-    const scopedLiveItems = new Map<string, LiveSnapshotItem>();
+    const fallbackScopedLive = new Map<string, LiveSnapshotItem>();
+    const getScopedLive = async (scopeKey: string): Promise<LiveSnapshotItem | null> => {
+        if (store.getScopedLiveItem) return store.getScopedLiveItem(scopeKey);
+        return fallbackScopedLive.get(scopeKey) ?? null;
+    };
+    const setScopedLive = async (scopeKey: string, item: LiveSnapshotItem): Promise<void> => {
+        if (store.setScopedLiveItem) {
+            await store.setScopedLiveItem(scopeKey, item);
+            return;
+        }
+        fallbackScopedLive.delete(scopeKey);
+        fallbackScopedLive.set(scopeKey, item);
+        if (fallbackScopedLive.size > 2000) {
+            const oldest = fallbackScopedLive.keys().next().value;
+            if (oldest !== undefined) fallbackScopedLive.delete(oldest);
+        }
+    };
     const actionHandlers = new Map<string, Set<ActionHandler>>();
     const rpcPending: Record<string, unknown>[] = [];
     const mcpSubscriptions = new Set<string>();
@@ -311,27 +329,75 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
         req: Request,
         limit: number,
     ): Promise<{ ok: true; text: string } | { ok: false; status: number; body: unknown }> => {
-        const text = await req.text();
-        if (encoder.encode(text).length > limit) {
-            return {
+        const tooLarge = () => ({
+            ok: false as const,
+            status: 413,
+            body: {
                 ok: false,
-                status: 413,
-                body: {
-                    ok: false,
-                    diagnostics: [{
-                        rule: "sdui.gateway.body_too_large",
-                        class: "schema",
-                        severity: "error",
-                        message: `body supera el límite de ${limit} bytes`,
-                    }],
-                },
-            };
+                diagnostics: [{
+                    rule: "sdui.gateway.body_too_large",
+                    class: "schema",
+                    severity: "error",
+                    message: `body supera el límite de ${limit} bytes`,
+                }],
+            },
+        });
+        const clHeader = req.headers.get("content-length");
+        if (clHeader !== null) {
+            const cl = Number(clHeader);
+            if (Number.isFinite(cl) && cl > limit) return tooLarge();
         }
+        if (req.body && typeof req.body.getReader === "function") {
+            const reader = req.body.getReader();
+            const chunks: Uint8Array[] = [];
+            let total = 0;
+            try {
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    if (value) {
+                        total += value.byteLength;
+                        if (total > limit) {
+                            await reader.cancel();
+                            return tooLarge();
+                        }
+                        chunks.push(value);
+                    }
+                }
+            } catch {
+                return tooLarge();
+            }
+            const merged = new Uint8Array(total);
+            let off = 0;
+            for (const c of chunks) {
+                merged.set(c, off);
+                off += c.byteLength;
+            }
+            return { ok: true, text: new TextDecoder().decode(merged) };
+        }
+        const text = await req.text();
+        if (encoder.encode(text).length > limit) return tooLarge();
         return { ok: true, text };
     };
 
     const verifyExpected = async (payload: string, sig: Parameters<VerifyFn>[1]) => {
-        if (expectedPub && sig.key !== expectedPub) return false;
+        const ks = await store.getKeyset();
+        if (ks && Array.isArray(ks.keys) && ks.keys.length > 0) {
+            const now = Date.now();
+            const revoked = new Set(ks.revokedKids ?? []);
+            const inKeyset = ks.keys.some((entry) =>
+                !revoked.has(entry.kid) &&
+                (!sig.kid || entry.kid === sig.kid) &&
+                entry.key === sig.key &&
+                (entry.notBefore === undefined || now >= entry.notBefore) &&
+                (entry.notAfter === undefined || now <= entry.notAfter));
+            if (inKeyset) return await verify(payload, sig);
+            if (!expectedPub || sig.key !== expectedPub || (sig.kid && revoked.has(sig.kid))) {
+                return false;
+            }
+        } else if (expectedPub && sig.key !== expectedPub) {
+            return false;
+        }
         return await verify(payload, sig);
     };
 
@@ -383,7 +449,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
             }
         }
         const val = validateEnvelope(env, {
-            manifest: reqManifest ?? config.manifest,
+            manifest: config.manifest ?? reqManifest,
             requireSig,
         });
         if (!val.ok) {
@@ -413,7 +479,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
             updatedAt: Date.now(),
         };
         if (scope && (scope.userId || scope.tenantId)) {
-            scopedLiveItems.set(formatScopeKey(scope, "*"), item);
+            await setScopedLive(formatScopeKey(scope, "*"), item);
         } else {
             await store.setLiveItem(item);
         }
@@ -462,7 +528,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
         const env = scratch.envelope(surfaceId);
         if (env) {
             const v = validateEnvelope(env, {
-                manifest: reqManifest ?? config.manifest ?? DEFAULT_A2UI_MANIFEST,
+                manifest: config.manifest ?? reqManifest ?? DEFAULT_A2UI_MANIFEST,
             });
             diags.push(...v.diagnostics);
         }
@@ -544,7 +610,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
             updatedAt: Date.now(),
         };
         if (scope && (scope.userId || scope.tenantId)) {
-            scopedLiveItems.set(formatScopeKey(scope, "*"), item);
+            await setScopedLive(formatScopeKey(scope, "*"), item);
         } else {
             await store.setLiveItem(item);
         }
@@ -590,6 +656,8 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
         }
 
         if (req.method === "POST" && pathname === "/session") {
+            const u = await resolveUser(req);
+            if (!u.ok) return u.res;
             const rb = await readBodyText(req, 16 * 1024);
             if (!rb.ok) return jsonRes(req, rb.status, rb.body);
             let body: { sessionId?: unknown; devicePubKey?: unknown };
@@ -606,6 +674,13 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                     }],
                 });
             }
+            const existing = await store.getSessionPubKey(body.sessionId);
+            if (existing !== null && existing !== body.devicePubKey) {
+                return jsonRes(req, 409, {
+                    ok: false,
+                    error: "sessionId ya registrado con otra devicePubKey",
+                });
+            }
             await store.setSessionPubKey(body.sessionId, body.devicePubKey);
             return jsonRes(req, 200, { ok: true, sessionId: body.sessionId });
         }
@@ -617,6 +692,15 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
             const rev = await store.getRev();
             const qSid = url.searchParams.get("surfaceId");
             if (qSid) {
+                if (!DOC_ID_RE.test(qSid)) {
+                    return jsonRes(req, 400, {
+                        ok: false,
+                        diagnostics: [{
+                            rule: "sdui.gateway.surfaceId", class: "schema", severity: "error",
+                            message: "surfaceId inválido",
+                        }],
+                    });
+                }
                 const scopedKey = userScope ? formatScopeKey(userScope, qSid) : null;
                 let hist = scopedKey ? await store.getA2uiHistory(scopedKey) : [];
                 let resolvedKey = scopedKey ?? qSid;
@@ -644,7 +728,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
             const clientEpoch = url.searchParams.get("epoch") ?? "";
             const regressed = rawSince > rev ||
                 (clientEpoch.length > 0 && clientEpoch !== epoch);
-            const scopedLive = userScope ? (scopedLiveItems.get(formatScopeKey(userScope, "*")) ?? null) : null;
+            const scopedLive = userScope ? await getScopedLive(formatScopeKey(userScope, "*")) : null;
             const liveItem = scopedLive ?? await store.getLiveItem();
             const liveStorageSid = liveItem?.kind === "a2ui"
                 ? (scopedLive && userScope ? formatScopeKey(userScope, liveItem.surfaceId) : liveItem.surfaceId)
@@ -695,7 +779,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
             if (!u.ok) return u.res;
             const userScope = principalToScope(u.user);
             const rev = await store.getRev();
-            const scopedLive = userScope ? (scopedLiveItems.get(formatScopeKey(userScope, "*")) ?? null) : null;
+            const scopedLive = userScope ? await getScopedLive(formatScopeKey(userScope, "*")) : null;
             const liveItem = scopedLive ?? await store.getLiveItem();
             const liveStorageSid = liveItem?.kind === "a2ui"
                 ? (scopedLive && userScope ? formatScopeKey(userScope, liveItem.surfaceId) : liveItem.surfaceId)
@@ -931,7 +1015,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
         }
 
         if (req.method === "GET" && pathname === "/actions") {
-            const auth = await checkControlPlaneAuth(req, "", pathname);
+            const auth = await checkControlPlaneAuth(req, "", pathname + url.search);
             if (!auth.ok) return jsonRes(req, 401, { ok: false, error: auth.error });
             const clear = url.searchParams.get("clear") === "1";
             return jsonRes(req, 200, { actions: await store.listActions(clear) });
@@ -1030,9 +1114,19 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                     : undefined);
             const kind = pub.kind ?? (Array.isArray(pub.messages) ? "a2ui" : "sdui");
             if (kind === "a2ui") {
+                const rawSid = typeof pub.surfaceId === "string" ? pub.surfaceId : "agente";
+                if (!DOC_ID_RE.test(rawSid)) {
+                    return jsonRes(req, 400, {
+                        ok: false,
+                        diagnostics: [{
+                            rule: "sdui.gateway.surfaceId", class: "schema", severity: "error",
+                            message: "surfaceId inválido",
+                        }],
+                    });
+                }
                 const frame: SignedA2uiFrame = {
                     a2ui: typeof pub.a2ui === "number" ? pub.a2ui : A2UI_WIRE_VERSION,
-                    surfaceId: typeof pub.surfaceId === "string" ? pub.surfaceId : "agente",
+                    surfaceId: rawSid,
                     append: pub.append === true,
                     messages: Array.isArray(pub.messages) ? pub.messages : [],
                     ...(typeof pub.aud === "string" ? { aud: pub.aud } : {}),
@@ -1065,6 +1159,9 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
 
         // ─── Bidirectional RPC A2UI v1.0 (ADR-0234 §A3) ───
         if (req.method === "POST" && pathname === "/rpc/agent") {
+            const u = await resolveUser(req);
+            if (!u.ok) return u.res;
+            const userScope = principalToScope(u.user);
             const rb = await readBodyText(req, maxActionBytes);
             if (!rb.ok) return jsonRes(req, rb.status, rb.body);
             let call: Record<string, unknown>;
@@ -1074,7 +1171,14 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
             if (typeof call.callId !== "string" || !call.callId) {
                 return jsonRes(req, 400, { ok: false, error: "callId requerido" });
             }
-            const entry = { ts: Date.now(), ...call };
+            if (config.requireActionPop) {
+                const sid = typeof call.sessionId === "string" ? call.sessionId : "";
+                const regPub = sid ? await store.getSessionPubKey(sid) : null;
+                if (!regPub || !call.clientSig) {
+                    return jsonRes(req, 401, { ok: false, error: "autenticación PoP requerida en /rpc/agent" });
+                }
+            }
+            const entry = { ts: Date.now(), ...call, ...(u.user ? { user: u.user } : {}) };
             rpcPending.push(entry);
             if (rpcPending.length > 100) rpcPending.shift();
             if (mcpSubscriptions.has("elur://actions/recent")) {
@@ -1082,7 +1186,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                     jsonrpc: "2.0",
                     method: "notifications/resources/updated",
                     params: { uri: "elur://actions/recent" },
-                });
+                }, undefined, userScope);
             }
             return jsonRes(req, 200, { ok: true, callId: call.callId });
         }
@@ -1220,6 +1324,8 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                             { name: "sdui_catalog", description: "Catálogo normativo SDUI/A2UI v2 (componentes, permisos estándar, hooks de ciclo de vida y mutaciones)", inputSchema: { type: "object", properties: {} } },
                             { name: "sdui_schema", description: "Compila gramática/Structured Output (json-schema|openai|anthropic|gemini|gbnf)", inputSchema: { type: "object", properties: { format: { type: "string" }, profile: { type: "string" }, version: { type: "string" }, components: { type: "array", items: { type: "string" } } } } },
                             { name: "sdui_validate", description: "Valida un SduiEnvelope v2 y devuelve diagnósticos", inputSchema: { type: "object", required: ["envelope"], properties: { envelope: { type: "object" } } } },
+                            { name: "sdui_lower", description: "Baja un SduiEnvelope al IRDocument vigente", inputSchema: { type: "object", required: ["envelope"], properties: { envelope: { type: "object" } } } },
+                            { name: "sdui_render", description: "Baja el envelope y calcula rects con el oráculo Taffy", inputSchema: { type: "object", required: ["envelope"], properties: { envelope: { type: "object" }, viewport: { type: "object", properties: { w: { type: "number" }, h: { type: "number" } } } } } },
                             { name: "sdui_inspect", description: "Inspecciona layout Taffy + contraste WCAG AA + diagnósticos de un SduiEnvelope en viewports", inputSchema: { type: "object", required: ["envelope"], properties: { envelope: { type: "object" }, viewport: { type: "object", properties: { w: { type: "number" }, h: { type: "number" } } } } } },
                             { name: "a2ui_inspect", description: "Inspecciona mensajes A2UI v1.0 (layout Taffy + WCAG AA + diagnósticos) antes de publicar", inputSchema: { type: "object", required: ["messages"], properties: { surfaceId: { type: "string" }, messages: { type: "array" }, viewport: { type: "object", properties: { w: { type: "number" }, h: { type: "number" } } } } } },
                             { name: "sdui_actions", description: "Lista acciones enviadas por clientes conectados", inputSchema: { type: "object", properties: { clear: { type: "boolean" } } } },
@@ -1301,12 +1407,38 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                         a2uiComponents: [...A2UI_COMPONENTS],
                         standardPermissions: [...STANDARD_PERMISSIONS],
                         lifecycleHooks: ["onMount", "onFocus"],
-                        a2uiActionExtensions: ["event", "functionCall", "mutation", "requiresPermission", "permission"],
+                        a2uiActionExtensions: ["event", "functionCall", "mutation", "requiresPermission", "permission", "module"],
                         a2uiMessageTypes: ["createSurface", "updateComponents", "updateDataModel", "deleteSurface", "requestPermission"],
                     });
                 }
                 if (name === "sdui_validate") {
                     return replyTool(validateEnvelope(a.envelope as SduiEnvelope));
+                }
+                if (name === "sdui_lower") {
+                    const env = a.envelope as SduiEnvelope;
+                    const val = validateEnvelope(env);
+                    if (!val.ok) return replyTool({ ok: false, diagnostics: val.diagnostics });
+                    const mounted = mountEnvelope(env, {}, { mode: "static" });
+                    return replyTool({ ok: true, document: mounted.document, diagnostics: mounted.diagnostics });
+                }
+                if (name === "sdui_render") {
+                    const env = a.envelope as SduiEnvelope;
+                    const val = validateEnvelope(env);
+                    if (!val.ok) return replyTool({ ok: false, diagnostics: val.diagnostics });
+                    const vpObj = a.viewport && typeof a.viewport === "object"
+                        ? (a.viewport as { w?: unknown; h?: unknown }) : null;
+                    const w = typeof vpObj?.w === "number" ? vpObj.w : 390;
+                    const h = typeof vpObj?.h === "number" ? vpObj.h : 844;
+                    const mounted = mountEnvelope(env, {}, { mode: "static" });
+                    const input = irToOracleInput(mounted.document.root, mounted.signals, { w, h });
+                    const rects = config.oracle ? config.oracle.evalRects(input.lines.join("\n")) : {};
+                    return replyTool({
+                        ok: true,
+                        engine: config.oracle?.engine ?? "static",
+                        viewport: { w, h },
+                        rects,
+                        diagnostics: [...val.diagnostics, ...mounted.diagnostics, ...input.diags],
+                    });
                 }
                 if (name === "sdui_inspect") {
                     return replyTool(inspectEnvelopeGeometry(a.envelope as SduiEnvelope, a.viewport));
@@ -1360,7 +1492,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                     ));
                 }
                 if (name === "sdui_diff") {
-                    const doc = typeof a.doc === "string" ? a.doc : "home";
+                    const doc = typeof a.doc === "string" && DOC_ID_RE.test(a.doc) ? a.doc : "home";
                     const prev = (a.previous as SduiEnvelope | undefined) ?? await store.getDoc(doc);
                     return replyTool(diffEnvelopes(prev, a.envelope as SduiEnvelope));
                 }
@@ -1383,6 +1515,9 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                         return replyTool({ ok: false, published: false, error: "Control Plane deshabilitado" });
                     }
                     const docId = typeof a.doc === "string" && a.doc ? a.doc : "home";
+                    if (!DOC_ID_RE.test(docId)) {
+                        return replyTool({ ok: false, published: false, error: "doc inválido" });
+                    }
                     const env = a.envelope as SduiEnvelope;
                     const val = validateEnvelope(env);
                     if (!val.ok) {
@@ -1649,7 +1784,8 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
 }
 
 /** Adaptador ligero para `node:http` (`createServer(toNodeHandler(gw))`). */
-export function toNodeHandler(gw: SduiGateway) {
+export function toNodeHandler(gw: SduiGateway, opts?: { maxBodyBytes?: number }) {
+    const maxBytes = Math.max(4096, opts?.maxBodyBytes ?? 2 * 1024 * 1024);
     return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
         const host = req.headers.host ?? "127.0.0.1";
         const url = `http://${host}${req.url ?? "/"}`;
@@ -1659,10 +1795,24 @@ export function toNodeHandler(gw: SduiGateway) {
             else if (Array.isArray(v)) headers.set(k, v.join(", "));
         }
         const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        let overflow = false;
         if (req.method !== "GET" && req.method !== "HEAD") {
             for await (const c of req) {
-                chunks.push(typeof c === "string" ? Buffer.from(c) : c);
+                const buf = typeof c === "string" ? Buffer.from(c) : c;
+                totalBytes += buf.byteLength;
+                if (totalBytes > maxBytes) {
+                    overflow = true;
+                    req.resume();
+                    break;
+                }
+                chunks.push(buf);
             }
+        }
+        if (overflow) {
+            res.writeHead(413, { "content-type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: `body supera ${maxBytes} bytes` }));
+            return;
         }
         const webReq = new Request(url, {
             method: req.method ?? "GET",

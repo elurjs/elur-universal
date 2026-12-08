@@ -4,8 +4,8 @@
 | --- | --- |
 | Proyecto | Elur Universal (`@elurjs/universal`) |
 | Documento | Propuesta arquitectónica, criptográfica, de servidor multi-lenguaje y estándar AI-Native |
-| Estado | Propuesta / Blueprint de ejecución (pendiente de formalización en ADRs 0227–0237) |
-| Base auditada | `spec/ARCHITECTURE-SPEC.md` (Apéndice J, `SDUI_VERSION 1`), `src/sdui/*`, `cli/sdui.mjs`, `cli/create-app.mjs`, ADR-0182/0185/0188/0189/0218/0222/0226 |
+| Estado | Completada y formalizada en ADRs 0227–0243 (`v0.5.10`) |
+| Base auditada | `spec/ARCHITECTURE-SPEC.md` (Apéndice J, `SDUI_VERSION 2`), `src/sdui/*`, `packages/sdui-server/*`, `server-sdks/{go,python}`, `cli/sdui.mjs`, `cli/create-app.mjs`, ADR-0227..0243 |
 | Fecha | 2026-12 |
 
 ---
@@ -15,8 +15,8 @@
 Elur Universal ya posee los cuatro pilares que hacen viable una interfaz de usuario generada por IA en producción nativa y que ningún framework convencional combina hoy bajo contrato verificable:
 
 1. **IR serializable, versionado y tipado** (`IR_VERSION 10`, principio P4: *everything is data*).
-2. **Paridad nativa real sin WebView ni Canvas universal** (Web DOM semántico, Android Views+Yoga, Linux GTK4, Windows WinUI 3) certificada por TCK.
-3. **Oráculo de layout determinista C++ (`yoga_oracle`)** que permite a un agente inspeccionar geometría y accesibilidad antes de publicar.
+2. **Paridad nativa real sin WebView ni Canvas universal** (Web DOM semántico, Android Views+Taffy, Linux GTK4, Windows WinUI 3) certificada por TCK.
+3. **Oráculo de layout determinista Rust/WASM (`layout_oracle` sobre Taffy 0.14)** que permite a un agente inspeccionar geometría (Flexbox L1 + CSS Grid) y accesibilidad antes de publicar.
 4. **Frontera de confianza *fail-closed***: la UI viaja como dato (nunca JS ejecutable arbitrario), firmada con Ed25519 y acotada por `SignerGrants`.
 
 El objetivo de esta propuesta es dar el salto desde **"capa SDUI/A2UI funcional de desarrollo/demo"** hasta **"el estándar abierto y de grado producción para construir, servir, asegurar y operar UI con IA"** — con servidores reales en **Go, TypeScript o JavaScript**, criptografía endurecida de principio a fin y un bucle agéntico sin fricción.
@@ -62,21 +62,21 @@ Marca cada ítem al completar implementación + tests unitarios + paridad/TCK + 
 
 ### Fase 3 — SDUI + A2UI como Estándar AI-Native (Prioridad P1)
 
-- [ ] **A1 (ADR-0233)**: Compilador de Gramáticas y Structured Outputs desde el catálogo (`json-schema`, `openai`, `anthropic`, `gemini`, `gbnf`) para *constrained decoding*.
-- [ ] **A2 (ADR-0235)**: Streaming progresivo autenticado (Token-to-UI sobre SSE/WebSocket con hash-chain + nodos `skeleton`/`pending`).
-- [ ] **A3 (ADR-0234)**: Cierre total de A2UI v1.0 y RPC bidireccional (`callAgentFunction`/`callRendererFunction` conectados al gateway + `@index`, `Slider.steps`, `ValidationResult.{code,severity}`, `allowedParents`/`allowedChildren`).
-- [ ] **A4 (ADR-0234)**: MCP de nueva generación (Streamable HTTP + `stdio`, Resources + `resources/subscribe` push en tiempo real, Prompts con design tokens).
-- [ ] **A5 (ADR-0234)**: Feedback loop visual e interactivo para IA (`inspect` multi-viewport automático, wireframe visual SVG/PNG en MCP, `sdui_simulate` dry-run y `sdui_diff`).
-- [ ] **A6 (ADR-0235)**: Multi-superficie y multi-agente (`<surface-slot>`) + catálogos personalizados firmados (`defineCatalogComponent` + Registry verificable).
-- [ ] **A7 (ADR-0235)**: Transporte realtime nativo (SSE/WebSocket en Android/Linux/Windows, eliminación del polling 400 ms) + modo Offline-First con caché firmada y cola PoP.
-- [ ] **A8 (ADR-0237)**: Puente bidireccional IA ↔ Código (`elur sdui eject` a TypeScript `ui`` ` y `elur sdui promote` de código a SDUI).
+- [x] **A1 (ADR-0233)**: Compilador de Gramáticas y Structured Outputs desde el catálogo (`json-schema`, `openai`, `anthropic`, `gemini`, `gbnf`) para *constrained decoding*.
+- [x] **A2 (ADR-0235)**: Streaming progresivo autenticado (Token-to-UI sobre SSE/WebSocket con hash-chain + nodos `skeleton`/`pending`).
+- [x] **A3 (ADR-0234)**: Cierre total de A2UI v1.0 y RPC bidireccional (`callAgentFunction`/`callRendererFunction` conectados al gateway + `@index`, `Slider.steps`, `ValidationResult.{code,severity}`, `allowedParents`/`allowedChildren`).
+- [x] **A4 (ADR-0234)**: MCP de nueva generación (Streamable HTTP + `stdio` con paridad de 14 tools, Resources + `resources/subscribe` push en tiempo real, Prompts con design tokens).
+- [x] **A5 (ADR-0234)**: Feedback loop visual e interactivo para IA (`inspect` multi-viewport automático, wireframe visual SVG/PNG en MCP, `sdui_simulate` dry-run y `sdui_diff`).
+- [x] **A6 (ADR-0235)**: Multi-superficie y multi-agente (`<surface-slot>`) + catálogos personalizados firmados (`defineCatalogComponent` + Registry verificable).
+- [x] **A7 (ADR-0235)**: Transporte realtime nativo (SSE en Android/Linux/Windows, eliminación del polling 400 ms) + modo Offline-First con caché firmada y cola PoP.
+- [x] **A8 (ADR-0237)**: Puente bidireccional IA ↔ Código (`elur sdui eject` a TypeScript `ui\`\`` y `elur sdui promote` de código a SDUI).
 
 ### Fase 4 — Diferenciación Enterprise, Post-Cuántica y Estándar Abierto (Prioridad P2)
 
-- [ ] **S7 (ADR-0236)**: Confidencialidad E2E con HPKE (RFC 9180), agilidad Post-Cuántica híbrida (`ed25519+ml-dsa-65`), ampliación de `cryptoModule` y Transparency Log de Merkle.
-- [ ] **E1 (ADR-0237)**: Adaptadores nativos A2A (Agent-to-Agent) y AG-UI hacia `elur.a2ui.v1`.
-- [ ] **E2 (ADR-0237)**: Observabilidad OpenTelemetry distribuida (prompt → inspect → sign → publish → reconciler → acción).
-- [ ] **E3 (Gobernanza)**: Publicación de `elur-sdui-spec` (RFCs abiertos + corpus TCK criptográfico y de servidor + registro de conformidad).
+- [x] **S7 (ADR-0236/0243)**: Confidencialidad E2E con ECIES (`X25519 + HKDF-SHA256 + AES-256-GCM`, Node ↔ C++ OpenSSL), agilidad Post-Cuántica híbrida (`ed25519+ml-dsa-65`), ampliación de `cryptoModule` y Transparency Log de Merkle.
+- [x] **E1 (ADR-0238)**: Adaptadores nativos A2A (Agent-to-Agent) y AG-UI hacia `elur.a2ui.v1`.
+- [x] **E2 (ADR-0238)**: Observabilidad OpenTelemetry distribuida (prompt → inspect → sign → publish → reconciler → acción).
+- [x] **E3 (ADR-0238 / Gobernanza)**: Publicación de `elur-sdui-spec` (RFCs abiertos + corpus TCK criptográfico y de servidor + conformidad `GW-T1`..`GW-T3+verify`).
 
 ---
 

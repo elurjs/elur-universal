@@ -214,11 +214,72 @@ paths:
           description: Invalid or rolled-back epoch reset
         "401":
           description: Unauthorized
+  /rpc/agent:
+    post:
+      summary: Bidirectional A2UI v1.0 client-to-agent RPC call (Data Plane)
+      security:
+        - UserJwtAuth: []
+      responses:
+        "200":
+          description: RPC call queued
+        "400":
+          description: Invalid payload
+        "401":
+          description: User auth or PoP required
+  /rpc/response:
+    post:
+      summary: Push A2UI v1.0 RPC response or callRendererFunction to clients (Control Plane)
+      security:
+        - BearerAuth: []
+        - Rfc9421Ed25519: []
+      responses:
+        "200":
+          description: RPC message broadcast
+        "401":
+          description: Unauthorized
+  /mcp:
+    post:
+      summary: MCP Streamable HTTP JSON-RPC 2.0 endpoint (Control Plane, GW-T3)
+      security:
+        - BearerAuth: []
+        - Rfc9421Ed25519: []
+      responses:
+        "200":
+          description: JSON-RPC 2.0 response
+        "401":
+          description: Unauthorized
+  /interop/ag-ui:
+    post:
+      summary: AG-UI event bridge to A2UI v1.0 (Control Plane, GW-T3)
+      security:
+        - BearerAuth: []
+        - Rfc9421Ed25519: []
+      responses:
+        "200":
+          description: Translated and published A2UI messages
+        "401":
+          description: Unauthorized
+  /.well-known/agent.json:
+    get:
+      summary: A2A Agent Card discovery document (GW-T3)
+      responses:
+        "200":
+          description: Agent Card JSON
+  /metrics:
+    get:
+      summary: OpenTelemetry metrics and Merkle audit log summary
+      responses:
+        "200":
+          description: Telemetry metrics JSON
 components:
   securitySchemes:
     BearerAuth:
       type: http
       scheme: bearer
+    UserJwtAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
     Rfc9421Ed25519:
       type: apiKey
       in: header

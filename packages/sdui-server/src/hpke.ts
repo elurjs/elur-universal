@@ -1,6 +1,10 @@
-// packages/sdui-server/src/hpke.ts — proveedor HPKE real (X25519 + HKDF-SHA256
-// + AES-256-GCM, perfil RFC 9180) sobre `node:crypto` para `@elurjs/sdui-server`
-// (ADR-0236 §S7).
+// packages/sdui-server/src/hpke.ts — proveedor de cifrado autenticado ECIES
+// compatible con el perfil de Elur (`X25519 + HKDF-SHA256 + AES-256-GCM`,
+// info `"elur-hpke-v1-aes256gcm"` + salt aleatorio de 4 bytes en nonce) sobre
+// `node:crypto` para `@elurjs/sdui-server` (ADR-0236 §S7).
+// Nota de interoperabilidad: esquema propio interoperable Node ↔ C++ OpenSSL
+// (`targets/linux/src/elur_crypto_module.cpp`); no es wire-compatible con el
+// KeySchedule `LabeledExtract`/`LabeledExpand` de RFC 9180.
 
 import {
     createCipheriv, createDecipheriv, createPrivateKey, createPublicKey,

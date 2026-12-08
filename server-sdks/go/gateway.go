@@ -61,11 +61,11 @@ func FormatScopeKey(scope *SessionScope, id string) string {
 	if scope == nil || (scope.UserID == "" && scope.TenantID == "") {
 		return id
 	}
-	t := scope.TenantID
+	t := strings.ReplaceAll(scope.TenantID, ":", "_")
 	if t == "" {
 		t = "_"
 	}
-	u := scope.UserID
+	u := strings.ReplaceAll(scope.UserID, ":", "_")
 	if u == "" {
 		u = "_"
 	}
@@ -140,7 +140,9 @@ type Gateway struct {
 	sessions        map[string]string
 	sessionSeq      map[string]int64
 	seenNonces      map[string]bool
+	seenNonceOrder  []string
 	knownHashes     map[string]bool
+	knownHashOrder  []string
 	handlers        map[string][]ActionHandler
 
 	sseMu      sync.Mutex
@@ -434,7 +436,7 @@ func (g *Gateway) checkControlPlaneAuth(r *http.Request, body []byte) error {
 				hdrs[k] = vals[0]
 			}
 		}
-		if _, err := VerifyRFC9421(r.Method, r.URL.Path, r.Host, string(body), hdrs, g.cfg.PublishPublishers, time.Now().Unix()); err == nil {
+		if _, err := VerifyRFC9421(r.Method, r.URL.RequestURI(), r.Host, string(body), hdrs, g.cfg.PublishPublishers, time.Now().Unix()); err == nil {
 			return nil
 		} else {
 			return err
@@ -505,6 +507,9 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
+	if _, okAuth := g.resolveUser(w, r); !okAuth {
+		return
+	}
 	raw, tooBig, err := g.readLimitedBody(r, 16*1024)
 	if err != nil || tooBig {
 		g.writeJSON(w, r, http.StatusBadRequest, map[string]any{"ok": false})
@@ -523,6 +528,14 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.mu.Lock()
+	if existing, exists := g.sessions[sid]; exists && existing != pub {
+		g.mu.Unlock()
+		g.writeJSON(w, r, http.StatusConflict, map[string]any{
+			"ok":    false,
+			"error": "sessionId already registered with a different devicePubKey",
+		})
+		return
+	}
 	g.sessions[sid] = pub
 	g.mu.Unlock()
 	g.writeJSON(w, r, http.StatusOK, map[string]any{"ok": true, "sessionId": sid})
@@ -624,6 +637,13 @@ func (g *Gateway) handlePoll(w http.ResponseWriter, r *http.Request) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	if sid := q.Get("surfaceId"); sid != "" {
+		if !docIDRe.MatchString(sid) {
+			g.writeJSON(w, r, http.StatusBadRequest, map[string]any{
+				"ok":          false,
+				"diagnostics": []map[string]any{{"rule": "sdui.gateway.surfaceId", "severity": "error"}},
+			})
+			return
+		}
 		resolvedKey := sid
 		var hist []any
 		var ok bool
@@ -819,32 +839,69 @@ func (g *Gateway) handleAction(w http.ResponseWriter, r *http.Request) {
 	_, hasSig := act["clientSig"]
 	if g.cfg.RequireActionPop || hasSig {
 		sid, _ := act["sessionId"].(string)
+		fh, _ := act["frameHash"].(string)
+		nonce, _ := act["nonce"].(string)
 		g.mu.RLock()
 		regPub := g.sessions[sid]
 		lastSeq := g.sessionSeq[sid]
-		known := g.knownHashes
-		nonces := g.seenNonces
+		hasAnyKnown := len(g.knownHashes) > 0
+		isKnownHash := g.knownHashes[fh]
+		isSeenNonce := nonce != "" && g.seenNonces[nonce]
 		g.mu.RUnlock()
-		if g.cfg.RequireActionPop && regPub == "" {
+		if regPub == "" {
 			g.writeJSON(w, r, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unknown session"})
 			return
 		}
-		if err := VerifySignedAction(act, regPub, known, lastSeq, nonces, time.Now().UnixMilli()); err != nil {
+		knownSnap := map[string]bool{}
+		if hasAnyKnown {
+			if isKnownHash {
+				knownSnap[fh] = true
+			} else {
+				knownSnap["__none__"] = true
+			}
+		}
+		nonceSnap := map[string]bool{}
+		if isSeenNonce {
+			nonceSnap[nonce] = true
+		}
+		if err := VerifySignedAction(act, regPub, knownSnap, lastSeq, nonceSnap, time.Now().UnixMilli()); err != nil {
 			g.writeJSON(w, r, http.StatusUnauthorized, map[string]any{
 				"ok":          false,
 				"diagnostics": []map[string]any{{"rule": err.Error(), "severity": "error"}},
 			})
 			return
 		}
-		popVerified = true
 		g.mu.Lock()
+		if nonce != "" && g.seenNonces[nonce] {
+			g.mu.Unlock()
+			g.writeJSON(w, r, http.StatusUnauthorized, map[string]any{
+				"ok":          false,
+				"diagnostics": []map[string]any{{"rule": "sdui.action.replay", "severity": "error"}},
+			})
+			return
+		}
 		if aseq, ok := toInt(act["actionSeq"]); ok && sid != "" {
+			if cur := g.sessionSeq[sid]; cur > 0 && aseq <= cur {
+				g.mu.Unlock()
+				g.writeJSON(w, r, http.StatusUnauthorized, map[string]any{
+					"ok":          false,
+					"diagnostics": []map[string]any{{"rule": "sdui.action.replay", "severity": "error"}},
+				})
+				return
+			}
 			g.sessionSeq[sid] = aseq
 		}
-		if n, _ := act["nonce"].(string); n != "" {
-			g.seenNonces[n] = true
+		if nonce != "" {
+			g.seenNonces[nonce] = true
+			g.seenNonceOrder = append(g.seenNonceOrder, nonce)
+			for len(g.seenNonceOrder) > 4096 {
+				old := g.seenNonceOrder[0]
+				g.seenNonceOrder = g.seenNonceOrder[1:]
+				delete(g.seenNonces, old)
+			}
 		}
 		g.mu.Unlock()
+		popVerified = true
 		isolated = IsolateUntrustedActionData(act)
 	}
 	entry := map[string]any{
@@ -925,10 +982,11 @@ func (g *Gateway) handleAdminKeyset(w http.ResponseWriter, r *http.Request) {
 		lastVer, _ = toInt(g.keyset["keysetVersion"])
 	}
 	g.mu.RUnlock()
-	var roots []string
-	if g.cfg.RootPublicKey != "" {
-		roots = []string{g.cfg.RootPublicKey}
+	if g.cfg.RootPublicKey == "" {
+		g.writeJSON(w, r, http.StatusBadRequest, map[string]any{"ok": false, "error": "rootPublicKey not configured"})
+		return
 	}
+	roots := []string{g.cfg.RootPublicKey}
 	if err := VerifySignedKeyset(ks, roots, g.cfg.AppID, lastVer, time.Now().UnixMilli()); err != nil {
 		g.writeJSON(w, r, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 		return
@@ -966,10 +1024,11 @@ func (g *Gateway) handleAdminEpochReset(w http.ResponseWriter, r *http.Request) 
 		curEp, _ = toInt(g.lastEpochReset["epochSeq"])
 	}
 	g.mu.RUnlock()
-	var roots []string
-	if g.cfg.RootPublicKey != "" {
-		roots = []string{g.cfg.RootPublicKey}
+	if g.cfg.RootPublicKey == "" {
+		g.writeJSON(w, r, http.StatusBadRequest, map[string]any{"ok": false, "error": "rootPublicKey not configured"})
+		return
 	}
+	roots := []string{g.cfg.RootPublicKey}
 	if err := VerifySignedEpochReset(reset, roots, g.cfg.AppID, curEp, time.Now().UnixMilli()); err != nil {
 		g.writeJSON(w, r, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 		return

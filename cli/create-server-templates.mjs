@@ -388,7 +388,7 @@ export const gateway = createSduiGateway({
     signer,
     oracle,
     authToken: process.env.ELUR_PUBLISH_TOKEN,
-    corsOrigins: host === "127.0.0.1" || host === "localhost" || host === "0.0.0.0" ? "*" : [],
+    corsOrigins: host === "127.0.0.1" || host === "localhost" ? "*" : [],
 });
 
 registerAgentHooks(gateway);
@@ -498,7 +498,7 @@ export const gateway = createSduiGateway({
     signer,
     oracle,
     authToken: process.env.ELUR_PUBLISH_TOKEN,
-    corsOrigins: host === "127.0.0.1" || host === "localhost" || host === "0.0.0.0" ? "*" : [],
+    corsOrigins: host === "127.0.0.1" || host === "localhost" ? "*" : [],
 });
 
 registerAgentHooks(gateway);

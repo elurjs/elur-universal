@@ -22,8 +22,7 @@ public:
   void onCommand(int, const std::string &command, const std::string &,
                  Reply reply) override {
     if (command == "isAvailable") {
-      bool av = hasFfmpegInPath();
-      reply(true, std::string("{\"available\":") + (av ? "true" : "false") + "}");
+      reply(true, "{\"available\":false}");
       return;
     }
     if (command == "capturePhoto" || command == "captureVideo") {

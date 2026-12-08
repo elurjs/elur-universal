@@ -19,7 +19,8 @@ import {
     type A2uiMutationSpec, type A2uiMutationStatus, type A2uiRenderer,
 } from "./a2ui";
 import {
-    mountEnvelope, type MountedSdui, type ValidateOpts,
+    grantAllows, mountEnvelope, SENSITIVE_ACTION_MODULES, urlHost,
+    type MountedSdui, type ValidateOpts,
 } from "./envelope";
 import type { IntentContext } from "./intents";
 import { diagnostic, type Diagnostic } from "./diagnostics";
@@ -339,6 +340,37 @@ export function mountA2uiSurface(
             const resultPath = typeof rawArgs.resultPath === "string" ? rawArgs.resultPath : "";
             const statusPath = typeof rawArgs.statusPath === "string" ? rawArgs.statusPath : "";
             const onResultEvent = typeof rawArgs.onResultEvent === "string" ? rawArgs.onResultEvent : "";
+            const denyModule = (reason: string) => {
+                if (statusPath) {
+                    batch(() => {
+                        writeDataPatch(statusPath, "error");
+                        writeDataPatch(`${statusPath}Error`, reason);
+                    });
+                }
+            };
+            const vManifest = opts.validate?.manifest;
+            const vGrants = opts.validate?.grants;
+            const explicitInManifest = Boolean(vManifest?.modules?.[modName]?.[cmdName]);
+            if (vManifest?.modules !== undefined && !explicitInManifest) {
+                denyModule(`módulo "${call}" fuera de manifest.modules`);
+                return;
+            }
+            if (vGrants !== undefined) {
+                if (!grantAllows(vGrants.modules ?? [], call, { dotWild: true })) {
+                    denyModule(`módulo "${call}" fuera de grants.modules`);
+                    return;
+                }
+                if (call === "http.request" && vGrants.hosts !== undefined) {
+                    const host = urlHost(cmdArgs.url);
+                    if (!host || !grantAllows(vGrants.hosts, host)) {
+                        denyModule(`egreso http.request a "${String(cmdArgs.url)}" fuera de grants.hosts`);
+                        return;
+                    }
+                }
+            } else if (SENSITIVE_ACTION_MODULES.has(modName) && !explicitInManifest) {
+                denyModule(`módulo sensible "${call}" denegado por defecto en action.module`);
+                return;
+            }
             if (statusPath) {
                 batch(() => {
                     writeDataPatch(statusPath, "running");
@@ -390,6 +422,19 @@ export function mountA2uiSurface(
         deniedMessage?: string;
         onResultEvent?: string;
     }): Promise<{ allowed: boolean; status: PermissionStatus }> => {
+        const vGrants = opts.validate?.grants;
+        if (vGrants?.permissions !== undefined && !grantAllows(vGrants.permissions, req.permission)) {
+            if (!destroyed && req.statusPath) {
+                const norm = req.statusPath.startsWith("/") ? req.statusPath : `/${req.statusPath}`;
+                batch(() => {
+                    writeDataPatch(norm, "denied");
+                    if (req.deniedMessage !== undefined) {
+                        writeDataPatch(`${norm}Message`, req.deniedMessage);
+                    }
+                });
+            }
+            return { allowed: false, status: "denied" };
+        }
         const res = await evaluatePermissionRequirement(req, opts.permissions as PermissionEvaluator | null | undefined);
         if (destroyed) return { allowed: res.allowed, status: res.status };
         if (req.statusPath) {

@@ -5,8 +5,14 @@
 #include "elur_modules.h"
 #include <glib.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
+#include <unistd.h>
+#include <atomic>
+#include <chrono>
+#include <cstring>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -16,6 +22,7 @@ namespace {
 using namespace elur::modules;
 
 struct ReplyPayload {
+  std::shared_ptr<std::atomic<bool>> alive;
   Reply reply;
   bool ok;
   std::string body;
@@ -23,14 +30,47 @@ struct ReplyPayload {
 
 gboolean dispatchReplyOnMain(gpointer data) {
   auto *p = static_cast<ReplyPayload *>(data);
-  if (p->reply) p->reply(p->ok, p->body);
+  if (p->alive && p->alive->load() && p->reply) p->reply(p->ok, p->body);
   delete p;
   return G_SOURCE_REMOVE;
 }
 
-void postReply(Reply reply, bool ok, std::string body) {
-  auto *p = new ReplyPayload{std::move(reply), ok, std::move(body)};
+void postReply(std::shared_ptr<std::atomic<bool>> alive, Reply reply, bool ok, std::string body) {
+  if (!alive || !alive->load()) return;
+  auto *p = new ReplyPayload{std::move(alive), std::move(reply), ok, std::move(body)};
   g_idle_add(dispatchReplyOnMain, p);
+}
+
+std::string createSecureWavPath() {
+  const gchar *cacheBase = g_get_user_cache_dir();
+  std::string dir = std::string(cacheBase ? cacheBase : "/tmp") + "/elur-media";
+  g_mkdir_with_parents(dir.c_str(), 0700);
+  std::string tmpl = dir + "/elur-mic-XXXXXX.wav";
+  std::vector<char> buf(tmpl.begin(), tmpl.end());
+  buf.push_back('\0');
+  int fd = mkstemps(buf.data(), 4);
+  if (fd >= 0) {
+    fchmod(fd, 0600);
+    close(fd);
+    return std::string(buf.data());
+  }
+  return "";
+}
+
+void stopChildBounded(GPid pid) {
+  if (pid <= 0) return;
+  kill(pid, SIGINT);
+  for (int i = 0; i < 30; ++i) {
+    int st = 0;
+    if (waitpid(pid, &st, WNOHANG) == pid) {
+      g_spawn_close_pid(pid);
+      return;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  kill(pid, SIGKILL);
+  waitpid(pid, nullptr, 0);
+  g_spawn_close_pid(pid);
 }
 
 std::string findAudioRecorder() {
@@ -80,10 +120,9 @@ public:
   std::string name() const override { return "microphone"; }
 
   ~ElurMicrophoneModule() override {
+    alive_->store(false);
     if (childPid_ > 0) {
-      kill(childPid_, SIGTERM);
-      waitpid(childPid_, nullptr, 0);
-      g_spawn_close_pid(childPid_);
+      stopChildBounded(childPid_);
       childPid_ = 0;
     }
   }
@@ -120,9 +159,11 @@ public:
         reply(true, "{\"recording\":true,\"uri\":" + jsonQuote("file://" + outPath_) + "}");
         return;
       }
-      gchar *tmpPath = g_strdup_printf("/tmp/elur-mic-%" G_GINT64_FORMAT ".wav", g_get_monotonic_time());
-      outPath_ = tmpPath;
-      g_free(tmpPath);
+      outPath_ = createSecureWavPath();
+      if (outPath_.empty()) {
+        reply(false, "{\"code\":\"internal\",\"message\":\"no se pudo crear archivo temporal seguro\"}");
+        return;
+      }
 
       std::vector<gchar *> argv;
       if (tool == "arecord") {
@@ -170,12 +211,15 @@ public:
       size_t maxBytes = (mb && mb->kind == Json::Num && mb->num > 0)
                             ? static_cast<size_t>(mb->num)
                             : (10 * 1024 * 1024);
-      kill(childPid_, SIGINT);
-      waitpid(childPid_, nullptr, 0);
-      g_spawn_close_pid(childPid_);
+      GPid pid = childPid_;
       childPid_ = 0;
+      std::string path = outPath_;
       gint64 dur = (g_get_monotonic_time() - startedUs_) / 1000;
-      reply(true, readRecordedJson(outPath_, dur, includeBase64, maxBytes));
+      auto alive = alive_;
+      std::thread([alive, pid, path, dur, includeBase64, maxBytes, reply = std::move(reply)]() mutable {
+        stopChildBounded(pid);
+        postReply(alive, std::move(reply), true, readRecordedJson(path, dur, includeBase64, maxBytes));
+      }).detach();
       return;
     }
 
@@ -198,35 +242,56 @@ public:
                             ? static_cast<size_t>(mb->num)
                             : (10 * 1024 * 1024);
 
-      std::thread([sec, includeBase64, maxBytes, reply = std::move(reply)]() mutable {
-        gchar *tmpPath = g_strdup_printf("/tmp/elur-mic-%" G_GINT64_FORMAT ".wav", g_get_monotonic_time());
-        std::string path(tmpPath);
-        g_free(tmpPath);
-        std::string secStr = std::to_string(sec);
-        gint64 t0 = g_get_monotonic_time();
-        std::vector<gchar *> argv = {
-            const_cast<gchar *>("arecord"),
-            const_cast<gchar *>("-q"),
-            const_cast<gchar *>("-f"),
-            const_cast<gchar *>("cd"),
-            const_cast<gchar *>("-t"),
-            const_cast<gchar *>("wav"),
-            const_cast<gchar *>("-d"),
-            const_cast<gchar *>(secStr.c_str()),
-            const_cast<gchar *>(path.c_str()),
-            nullptr,
-        };
-        gint status = 0;
-        if (!g_spawn_sync(nullptr, argv.data(), nullptr,
-                          static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL |
-                                                   G_SPAWN_STDERR_TO_DEV_NULL),
-                          nullptr, nullptr, nullptr, nullptr, &status, nullptr) ||
-            status != 0) {
-          postReply(std::move(reply), true, "{\"canceled\":true}");
+      auto alive = alive_;
+      std::thread([alive, tool, sec, includeBase64, maxBytes, reply = std::move(reply)]() mutable {
+        std::string path = createSecureWavPath();
+        if (path.empty()) {
+          postReply(alive, std::move(reply), true, "{\"canceled\":true}");
           return;
         }
+        gint64 t0 = g_get_monotonic_time();
+        if (tool == "arecord") {
+          std::string secStr = std::to_string(sec);
+          std::vector<gchar *> argv = {
+              const_cast<gchar *>("arecord"),
+              const_cast<gchar *>("-q"),
+              const_cast<gchar *>("-f"),
+              const_cast<gchar *>("cd"),
+              const_cast<gchar *>("-t"),
+              const_cast<gchar *>("wav"),
+              const_cast<gchar *>("-d"),
+              const_cast<gchar *>(secStr.c_str()),
+              const_cast<gchar *>(path.c_str()),
+              nullptr,
+          };
+          gint status = 0;
+          if (!g_spawn_sync(nullptr, argv.data(), nullptr,
+                            static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL |
+                                                     G_SPAWN_STDERR_TO_DEV_NULL),
+                            nullptr, nullptr, nullptr, nullptr, &status, nullptr) ||
+              status != 0) {
+            postReply(alive, std::move(reply), true, "{\"canceled\":true}");
+            return;
+          }
+        } else {
+          std::vector<gchar *> argv = {
+              const_cast<gchar *>("pw-record"),
+              const_cast<gchar *>(path.c_str()),
+              nullptr,
+          };
+          GPid pid = 0;
+          if (!g_spawn_async(nullptr, argv.data(), nullptr,
+                             static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD |
+                                                      G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL),
+                             nullptr, nullptr, &pid, nullptr)) {
+            postReply(alive, std::move(reply), true, "{\"canceled\":true}");
+            return;
+          }
+          std::this_thread::sleep_for(std::chrono::seconds(sec));
+          stopChildBounded(pid);
+        }
         gint64 elapsed = (g_get_monotonic_time() - t0) / 1000;
-        postReply(std::move(reply), true, readRecordedJson(path, elapsed, includeBase64, maxBytes));
+        postReply(alive, std::move(reply), true, readRecordedJson(path, elapsed, includeBase64, maxBytes));
       }).detach();
       return;
     }
@@ -235,6 +300,7 @@ public:
   }
 
 private:
+  std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
   GPid childPid_ = 0;
   gint64 startedUs_ = 0;
   std::string outPath_;

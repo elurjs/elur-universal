@@ -22,9 +22,20 @@ std::wstring utf8ToWide(const std::string &s) {
   return out;
 }
 
+std::string hexEncode(const std::string &s) {
+  static const char hex[] = "0123456789abcdef";
+  std::string out;
+  out.reserve(s.size() * 2);
+  for (unsigned char c : s) {
+    out.push_back(hex[c >> 4]);
+    out.push_back(hex[c & 0x0f]);
+  }
+  return out;
+}
+
 std::wstring targetName(const std::string &app, const std::string &ns,
                         const std::string &key) {
-  return utf8ToWide("elur:" + app + ":" + ns + ":" + key);
+  return utf8ToWide("elur:" + hexEncode(app) + ":" + hexEncode(ns) + ":" + hexEncode(key));
 }
 
 class ElurSecureStorageWinModule : public ElurModule {
@@ -53,12 +64,16 @@ public:
     }
     if (command == "set") {
       std::string val = strOf("value");
+      if (val.size() > CRED_MAX_CREDENTIAL_BLOB_SIZE) {
+        reply(false, "{\"code\":\"value_too_large\",\"message\":\"valor supera límite DPAPI Credential Manager (2560 bytes)\"}");
+        return;
+      }
       std::wstring tgt = targetName(app, ns, key);
       CREDENTIALW cred = {};
       cred.Type = CRED_TYPE_GENERIC;
       cred.TargetName = const_cast<LPWSTR>(tgt.c_str());
       cred.CredentialBlobSize = static_cast<DWORD>(val.size());
-      cred.CredentialBlob = reinterpret_cast<LPBYTE>(const_cast<char *>(val.data()));
+      cred.CredentialBlob = val.empty() ? nullptr : reinterpret_cast<LPBYTE>(const_cast<char *>(val.data()));
       cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
       if (!CredWriteW(&cred, 0)) {
         reply(false, "{\"code\":\"internal\",\"message\":\"CredWriteW falló\"}");
@@ -74,8 +89,10 @@ public:
         reply(true, "{\"value\":null}");
         return;
       }
-      std::string val(reinterpret_cast<const char *>(cred->CredentialBlob),
-                      cred->CredentialBlobSize);
+      std::string val = (cred->CredentialBlob && cred->CredentialBlobSize > 0)
+                            ? std::string(reinterpret_cast<const char *>(cred->CredentialBlob),
+                                          cred->CredentialBlobSize)
+                            : std::string();
       CredFree(cred);
       reply(true, "{\"value\":" + jsonQuote(val) + "}");
       return;
@@ -95,7 +112,7 @@ public:
       return;
     }
     if (command == "clear") {
-      std::wstring filter = utf8ToWide("elur:" + app + ":" + ns + ":*");
+      std::wstring filter = utf8ToWide("elur:" + hexEncode(app) + ":" + hexEncode(ns) + ":*");
       DWORD count = 0;
       PCREDENTIALW *creds = nullptr;
       if (CredEnumerateW(filter.c_str(), 0, &count, &creds) && creds) {

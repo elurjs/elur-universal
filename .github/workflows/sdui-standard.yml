@@ -49,7 +49,7 @@ jobs:
           bun run test -- --maxWorkers=2
           tests/unit/test-sdui-crypto-v2.test.ts
           tests/unit/test-sdui-trust.test.ts
-          tests/unit/test-sdui-security-hardening.test.ts
+          tests/unit/test-sdui-hardening.test.ts
           tests/unit/test-sdui-fase2-server-tck.test.ts
           tests/unit/test-sdui-fase3-ai-native.test.ts
           tests/unit/test-sdui-fase4-ecosystem.test.ts

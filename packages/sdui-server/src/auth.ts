@@ -2,10 +2,9 @@
 // para @elurjs/sdui-server (ADR-0242): verificación y firma JWT (HS256 / EdDSA)
 // sin dependencias externas, compatible con Node 20+, Bun, Deno y Cloudflare Workers.
 
-import { webcrypto } from "node:crypto";
 import type { SduiUserPrincipal, UserAuthenticator } from "./gateway";
 
-const subtle = (globalThis.crypto?.subtle ?? webcrypto.subtle) as SubtleCrypto;
+const subtle = globalThis.crypto?.subtle as SubtleCrypto;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
@@ -34,8 +33,10 @@ export type JwtAuthOptions = {
     audience?: string;
     /** Nombre de cookie de sesión opcional (p.ej. `"elur_session"`). */
     cookieName?: string;
-    /** Aceptar `?access_token=` en query (útil para `EventSource` SSE en navegador; default: `true`). */
-    allowQueryToken?: boolean;
+    /** Aceptar `?access_token=` en query (por defecto solo en `/stream` SSE para `EventSource`; `true` lo habilita en todas las rutas, `false` lo deshabilita). */
+    allowQueryToken?: boolean | "stream-only";
+    /** Exigir claim numérico `exp` en el JWT (default: `true`; pon `false` solo para tokens sin caducidad en tests). */
+    requireExp?: boolean;
     /** Tolerancia de reloj en segundos para `exp`/`nbf` (default: 30). */
     clockSkewSec?: number;
 };
@@ -122,8 +123,18 @@ export async function verifyUserJwt(
 
     const now = Math.floor(Date.now() / 1000);
     const skew = opts.clockSkewSec ?? 30;
-    if (typeof claims.exp === "number" && now - skew >= claims.exp) return null;
-    if (typeof claims.nbf === "number" && now + skew < claims.nbf) return null;
+    if (claims.exp !== undefined) {
+        if (typeof claims.exp !== "number" || !Number.isFinite(claims.exp) || now - skew >= claims.exp) {
+            return null;
+        }
+    } else if (opts.requireExp !== false) {
+        return null;
+    }
+    if (claims.nbf !== undefined) {
+        if (typeof claims.nbf !== "number" || !Number.isFinite(claims.nbf) || now + skew < claims.nbf) {
+            return null;
+        }
+    }
     if (opts.issuer && claims.iss !== opts.issuer) return null;
     if (opts.audience) {
         const aud = claims.aud;
@@ -157,17 +168,27 @@ function readCookie(header: string | null, name: string): string | null {
         const idx = part.indexOf("=");
         if (idx < 0) continue;
         const k = part.slice(0, idx).trim();
-        if (k === name) return decodeURIComponent(part.slice(idx + 1).trim());
+        if (k === name) {
+            let raw = part.slice(idx + 1).trim();
+            if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
+                raw = raw.slice(1, -1);
+            }
+            try {
+                return decodeURIComponent(raw);
+            } catch {
+                return null;
+            }
+        }
     }
     return null;
 }
 
 /**
  * Crea un `UserAuthenticator` listo para `createSduiGateway({ authenticateUser })`.
- * Extrae el JWT en orden: `Authorization: Bearer`, cookie opcional, `?access_token=` (SSE).
+ * Extrae el JWT en orden: `Authorization: Bearer`, cookie opcional, `?access_token=` (solo `/stream` por defecto).
  */
 export function createJwtUserAuthenticator(opts: JwtAuthOptions): UserAuthenticator {
-    const allowQuery = opts.allowQueryToken !== false;
+    const queryMode = opts.allowQueryToken ?? "stream-only";
     return async (req: Request): Promise<SduiUserPrincipal | null> => {
         let token: string | null = null;
         const auth = req.headers.get("authorization");
@@ -177,10 +198,12 @@ export function createJwtUserAuthenticator(opts: JwtAuthOptions): UserAuthentica
         if (!token && opts.cookieName) {
             token = readCookie(req.headers.get("cookie"), opts.cookieName);
         }
-        if (!token && allowQuery) {
+        if (!token && queryMode !== false) {
             try {
                 const url = new URL(req.url);
-                token = url.searchParams.get("access_token");
+                if (queryMode === true || url.pathname === "/stream") {
+                    token = url.searchParams.get("access_token");
+                }
             } catch {
                 // URL inválida
             }

@@ -556,10 +556,13 @@ pub unsafe extern "C" fn elur_layout_tree_set_scale(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn elur_layout_node_new(tree: *mut ElurLayoutTree) -> u32 {
-    match unsafe { tree.as_mut() } {
-        Some(t) => t.node_new(),
-        None => 0,
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        match unsafe { tree.as_mut() } {
+            Some(t) => t.node_new(),
+            None => 0,
+        }
+    }))
+    .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
@@ -777,9 +780,11 @@ pub unsafe extern "C" fn elur_layout_compute(
     avail_h: f32,
     rtl: bool,
 ) {
-    if let Some(t) = unsafe { tree.as_mut() } {
-        t.compute(root, avail_w, avail_h, rtl);
-    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let Some(t) = unsafe { tree.as_mut() } {
+            t.compute(root, avail_w, avail_h, rtl);
+        }
+    }));
 }
 
 #[unsafe(no_mangle)]
@@ -913,9 +918,15 @@ pub unsafe extern "C" fn elur_oracle_eval(
     }) else {
         return -1;
     };
-    let res = oracle::eval_program(program);
+    let Ok(res) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        oracle::eval_program(program)
+    })) else {
+        return -1;
+    };
     let bytes = res.as_bytes();
-    let needed = bytes.len() as i32;
+    let Ok(needed) = i32::try_from(bytes.len()) else {
+        return -1;
+    };
     if out.is_null() || out_cap < needed {
         return -needed;
     }

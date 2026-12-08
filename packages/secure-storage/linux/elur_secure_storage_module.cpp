@@ -1,20 +1,28 @@
 // elur_secure_storage_module.cpp — binding Linux del módulo "secure_storage"
 // (@elurjs/secure-storage, ADR-0242).
 // Usa el Secret Service del escritorio (GNOME Keyring / KWallet) vía `secret-tool`
-// cuando está disponible, con fallback seguro a fichero 0600 en
-// $XDG_DATA_HOME/elur/<appId>/vault.json solo si no hay daemon Secret Service.
+// con atributos saneados y degradación fail-closed (`unavailable`) si no está disponible.
 
 #include "elur_modules.h"
+#include <errno.h>
 #include <glib.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <unistd.h>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace {
 
 using namespace elur::modules;
+
+bool isSafeAttr(const std::string &s) {
+  if (s.empty() || s.front() == '-') return false;
+  for (unsigned char c : s) {
+    if (c < 0x20 || c == 0x7f) return false;
+  }
+  return true;
+}
 
 bool hasSecretTool() {
   static int cached = -1;
@@ -28,8 +36,10 @@ bool hasSecretTool() {
 
 bool secretToolLookup(const std::string &app, const std::string &ns,
                       const std::string &key, std::string &out) {
+  if (!isSafeAttr(app) || !isSafeAttr(ns) || !isSafeAttr(key)) return false;
   gchar *argv[] = {
       const_cast<gchar *>("secret-tool"), const_cast<gchar *>("lookup"),
+      const_cast<gchar *>("--"),
       const_cast<gchar *>("elur-app"), const_cast<gchar *>(app.c_str()),
       const_cast<gchar *>("elur-ns"), const_cast<gchar *>(ns.c_str()),
       const_cast<gchar *>("elur-key"), const_cast<gchar *>(key.c_str()),
@@ -49,10 +59,12 @@ bool secretToolLookup(const std::string &app, const std::string &ns,
 
 bool secretToolStore(const std::string &app, const std::string &ns,
                      const std::string &key, const std::string &value) {
+  if (!isSafeAttr(app) || !isSafeAttr(ns) || !isSafeAttr(key)) return false;
   std::string label = "Elur " + app + " (" + ns + "/" + key + ")";
   gchar *argv[] = {
       const_cast<gchar *>("secret-tool"), const_cast<gchar *>("store"),
       const_cast<gchar *>("--label"), const_cast<gchar *>(label.c_str()),
+      const_cast<gchar *>("--"),
       const_cast<gchar *>("elur-app"), const_cast<gchar *>(app.c_str()),
       const_cast<gchar *>("elur-ns"), const_cast<gchar *>(ns.c_str()),
       const_cast<gchar *>("elur-key"), const_cast<gchar *>(key.c_str()),
@@ -66,20 +78,33 @@ bool secretToolStore(const std::string &app, const std::string &ns,
           nullptr, nullptr, &pid, &stdinFd, nullptr, nullptr, nullptr)) {
     return false;
   }
+  bool writeOk = true;
   if (stdinFd >= 0) {
-    (void)write(stdinFd, value.data(), value.size());
+    size_t written = 0;
+    while (written < value.size()) {
+      ssize_t n = write(stdinFd, value.data() + written, value.size() - written);
+      if (n < 0) {
+        if (errno == EINTR) continue;
+        writeOk = false;
+        break;
+      }
+      written += static_cast<size_t>(n);
+    }
     close(stdinFd);
   }
   int st = 0;
   waitpid(pid, &st, 0);
   g_spawn_close_pid(pid);
-  return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+  return writeOk && WIFEXITED(st) && WEXITSTATUS(st) == 0;
 }
 
 bool secretToolClear(const std::string &app, const std::string &ns,
                      const std::string &key) {
+  if (!isSafeAttr(app) || !isSafeAttr(ns)) return false;
+  if (!key.empty() && !isSafeAttr(key)) return false;
   std::vector<gchar *> argv = {
       const_cast<gchar *>("secret-tool"), const_cast<gchar *>("clear"),
+      const_cast<gchar *>("--"),
       const_cast<gchar *>("elur-app"), const_cast<gchar *>(app.c_str()),
       const_cast<gchar *>("elur-ns"), const_cast<gchar *>(ns.c_str())};
   if (!key.empty()) {
@@ -118,8 +143,8 @@ public:
     if (command == "info") {
       bool st = hasSecretTool();
       reply(true, std::string("{\"backend\":") +
-                      jsonQuote(st ? "linux-libsecret" : "linux-file-0600") +
-                      ",\"hardwareBacked\":" + (st ? "true" : "false") + "}");
+                      jsonQuote(st ? "linux-libsecret" : "unavailable") +
+                      ",\"hardwareBacked\":false}");
       return;
     }
     std::string key = strOf("key");

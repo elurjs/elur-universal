@@ -2005,8 +2005,8 @@ if (sub === "mcp") {
         },
         {
             name: "sdui_render",
-            description: "Baja el envelope y lo layoutea con el Yoga " +
-                "nativo — rects por nodo + diagnósticos (est=texto " +
+            description: "Baja el envelope y lo layoutea con el oráculo Taffy " +
+                "(Flexbox L1 + CSS Grid) — rects por nodo + diagnósticos (est=texto " +
                 "estimado)",
             inputSchema: {
                 type: "object",
@@ -2037,7 +2037,7 @@ if (sub === "mcp") {
             description: "Traduce mensajes Google A2UI (v0.9/v1.0: createSurface, " +
                 "updateComponents, updateDataModel — completos o deltas sobre una " +
                 "superficie ya publicada en el gateway) al dialecto SDUI y ejecuta " +
-                "el oráculo Yoga C++ + reglas layout/a11y",
+                "el oráculo Taffy + reglas layout/a11y",
             inputSchema: {
                 type: "object",
                 properties: {
@@ -2142,6 +2142,38 @@ if (sub === "mcp") {
                 required: ["envelope"],
             },
         },
+        {
+            name: "a2ui_call_renderer",
+            description: "Envía callRendererFunction A2UI v1.0 al cliente a través del gateway",
+            inputSchema: {
+                type: "object",
+                properties: {
+                    surfaceId: { type: "string" },
+                    callId: { type: "string" },
+                    call: { type: "string" },
+                    args: { type: "object" },
+                    gateway: { type: "string" },
+                },
+                required: ["callId", "call"],
+            },
+        },
+        {
+            name: "a2ui_request_permission",
+            description: "Empuja un frame firmado requestPermission A2UI v1.0 al cliente en tiempo real",
+            inputSchema: {
+                type: "object",
+                properties: {
+                    surfaceId: { type: "string" },
+                    permission: { type: "string" },
+                    mode: { type: "string", enum: ["request", "check"] },
+                    statusPath: { type: "string" },
+                    deniedMessage: { type: "string" },
+                    onResultEvent: { type: "string" },
+                    gateway: { type: "string" },
+                },
+                required: ["permission"],
+            },
+        },
     ];
     const reply = (id, result) =>
         console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
@@ -2232,9 +2264,51 @@ if (sub === "mcp") {
         if (name === "sdui_actions") {
             const gw = String(a?.gateway ?? defaultGateway).replace(/\/+$/, "");
             const q = a?.clear ? "?clear=1" : "";
-            const hdrs = await mcpControlHeaders("GET", "/actions", "");
+            const hdrs = await mcpControlHeaders("GET", `/actions${q}`, "");
             const r = await fetch(`${gw}/actions${q}`, { headers: hdrs });
             return await r.json();
+        }
+        if (name === "a2ui_call_renderer") {
+            const gw = String(a?.gateway ?? defaultGateway).replace(/\/+$/, "");
+            const rpcMsg = {
+                version: "1.0",
+                callRendererFunction: {
+                    surfaceId: a?.surfaceId,
+                    callId: String(a?.callId ?? ""),
+                    functionCall: { call: String(a?.call ?? ""), args: a?.args ?? {} },
+                },
+            };
+            const bodyStr = JSON.stringify(rpcMsg);
+            const hdrs = await mcpControlHeaders("POST", "/rpc/response", bodyStr);
+            const r = await fetch(`${gw}/rpc/response`, {
+                method: "POST",
+                headers: hdrs,
+                body: bodyStr,
+            });
+            const data = await r.json();
+            return { ...data, sent: rpcMsg };
+        }
+        if (name === "a2ui_request_permission") {
+            const sid = typeof a?.surfaceId === "string" && a.surfaceId ? a.surfaceId : "home";
+            const perm = typeof a?.permission === "string" ? a.permission.trim() : "";
+            if (!perm) return { ok: false, published: false, error: "permission es requerido" };
+            const msgObj = {
+                version: "1.0",
+                requestPermission: {
+                    surfaceId: sid,
+                    permission: perm,
+                    mode: a?.mode === "check" ? "check" : "request",
+                    ...(typeof a?.statusPath === "string" ? { statusPath: a.statusPath } : {}),
+                    ...(typeof a?.deniedMessage === "string" ? { deniedMessage: a.deniedMessage } : {}),
+                    ...(typeof a?.onResultEvent === "string" ? { onResultEvent: a.onResultEvent } : {}),
+                },
+            };
+            return callTool("a2ui_publish", {
+                surfaceId: sid,
+                append: true,
+                messages: [msgObj],
+                ...(a?.gateway ? { gateway: a.gateway } : {}),
+            });
         }
         if (name === "a2ui_publish") {
             const append = a?.append === true;

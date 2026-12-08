@@ -11,6 +11,54 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.5.10] — 2026-12-07
+
+### Security
+
+- **`ADR-0243` — Cierre integral de seguridad y hardening (`docs/AUDITORIA-2026-12-07-CHECKLIST.md`)**:
+  - **Fail-closed en `action.module` y push `requestPermission`** (`src/sdui/envelope.ts`, `src/sdui/a2uiSurface.ts`): validación estática y en runtime contra `manifest.modules`, `grants.modules` y `grants.hosts`; módulos sensibles (`secure_storage`, `auth_session`, `crypto`, `kv`, `http`) bloqueados por defecto salvo concesión explícita; `handlePermissionPush` respeta `grants.permissions`.
+  - **Anti-IDOR cross-user/tenant en TS, Go y Python** (`packages/sdui-server/src/gateway.ts`, `server-sdks/go/gateway.go`, `server-sdks/python/elur_sdui_server/gateway.py`): validación estricta de `surfaceId`/`doc` contra `^[A-Za-z0-9_-]+$` (bloquea inyección de claves `u:<tenant>:<user>:<id>`) y saneo de `:` en `formatScopeKey`.
+  - **Cierre de bypass PoP y Root Keys vacías en Python y Go** (`server-sdks/python/elur_sdui_server/{gateway,crypto}.py`, `server-sdks/go/{gateway,crypto}.go`): `require_action_pop` exige sesión registrada (HTTP `401`) y `/admin/keyset` + `/admin/epoch-reset` rechazan fail-closed cuando `rootPublicKey` no está configurada.
+  - **Cadena de confianza y anti-rollback** (`src/sdui/trust.ts`, `src/sdui/client.ts`): `intersectGrants()` interseca `permissions`, `resolveAnchorKey` bloquea root keys revocadas aunque se omita `sig.kid`, `verifyTrustChain` preserva invariancia de `tenant` en sub-delegaciones, `verifyA2uiFrames` verifica `first.seq <= floor` y homogeneidad de `surfaceId`, y `fetchServed` aísla `EpochSeqStore` por `sdui:<docId>`.
+  - **RFC 9421, `/session`, `/publish`, `/rpc/agent`, JWT y scaffolds** (`src/sdui/signer.ts`, `packages/sdui-server/src/{gateway,auth}.ts`, `cli/create-server-templates.mjs`, `examples/crud-ai/server.ts`): `created` obligatorio y cobertura de query en `/actions` en los 3 SDKs; `POST /session` autenticado y sin sobrescritura (`409`); bloqueo de override de `config.manifest` en `/publish`; autenticación en `/rpc/agent`; `allowQueryToken` restringido a `/stream` + `exp` obligatorio + `readCookie` seguro en `auth.ts`; retirada de `corsOrigins: "*"` en `0.0.0.0`; corrección de prototype login bypass, Control Plane auth, CORS `OPTIONS` y límite de upload en `examples/crud-ai/server.ts`.
+  - **Hardening nativo, Taffy FFI y XML** (`native/layout-taffy/src/{lib,grid_parse}.rs`, `src/native/hostArtifacts.ts`, `targets/{android,linux,windows}`, `packages/*`): cota `MAX_GRID_REPEAT_COUNT = 256` y `catch_unwind` en C-ABI Taffy; regex estricta en `appPermissionsToAndroidRefs`; lectura streaming acotada contra OOM en `gateway.ts`, `toNodeHandler`, `ElurHttpModule`, `ElurFilesModule`, `ElurCameraModule` y Python `_read_body`; `https://` estricto en `ElurAuthSessionModule`; stripping de `Authorization`/`Cookie` en redirects cross-origin y guard SSRF en `ElurRealtimeModule`; archivos temporales `0600` en cache dir en Linux `camera`/`microphone`; `--` y validación de atributos en `secret-tool`; `hexEncode` anti-wildcard en Windows `secure-storage`; bloqueo CRLF en WinHTTP `realtime`; `allowBackup="false"` en Android; chequeo de `RAND_bytes` en Linux `crypto`.
+
+### Fixed
+
+- **Concurrencia y estabilidad en servidores y SDKs**: corregido data race en Go `handleAction` + mutex/temp atómico en `FileStore`; `verifyExpected` en `@elurjs/sdui-server` verifica claves activas del `SignedKeyset` rotado; `scopedLiveItems` persistido en `SduiServerStore` y evicción FIFO acotada de nonces/hashes; paridad de las 14 herramientas MCP entre stdio (`cli/sdui.mjs`) y HTTP (`/mcp`).
+- **Plugins y hosts (QuickJS/Hermes, Android, Linux, Windows, Web)**: `decodeBase64` puro JS en `@elurjs/camera` y `@elurjs/microphone`; `ElurAuthSessionModule.cancelPendingIfResumed()` en `MainActivity.onResume()`; `Content-Type` case-insensitive en `ElurHttpModule`; `onError` en `ElurActivityResultGate`; promesas y sincronización en `ElurMicrophoneModule`; `askedBefore` post-respuesta en `ElurPermissionsModule`; claves sin colisión + `KeyInfo` en `ElurSecureStorageModule`; `poll()` + RAII `mmap` + `maxDimension` en Linux V4L2; `pw-record` en `record` Linux; cierre sin UAF en `realtime` Linux/Windows; `OFN_NOCHANGEDIR` en Windows `files`; `base64` y `wpath` en Windows `microphone`; `NonPackaged` en Windows `permissions`; Base64 por chunks en Web; `expectedRedirectUri` y errores no-JSON en `src/auth/oauth.ts`.
+- **Sincronización documental y de versiones**: alineado `server-sdks/python` y todos los paquetes a `0.5.10`, actualizados `ESTADO.md`, `SECURITY.md`, `SDUI-ARQUITECTURA.md`, `PROPUESTA-SDUI-A2UI-ESTANDAR-IA.md`, `SKILL.md`, `spec/SDUI-GATEWAY-SPEC.md`, `spec/gateway.openapi.yaml`, `README.md`, `INSTALACION-Y-DEV.md`, `cli/commands.mjs`, nuevos `README.md` en los 8 plugins y nueva lane de paridad `tests/parity/sdui-audit-05x.js`.
+
+## [0.5.9] — 2026-12-06
+
+### Fixed
+
+- **Auto-registro Web de plugins opcionales (`index.web.ts`)**: añadidos barrels `src/index.web.ts` en `@elurjs/camera`, `@elurjs/files`, `@elurjs/microphone`, `@elurjs/permissions` y `@elurjs/secure-storage` para auto-registrar sus módulos en bundles `--platform web`, junto con alineación lockstep del workspace y `bun.lock`.
+
+## [0.5.8] — 2026-12-06
+
+### Fixed
+
+- **Linux V4L2, enlace C++ de registrars y auto-registro circular en Web**: captura nativa V4L2 en `packages/camera/linux/elur_camera_module.cpp`, ejecución asíncrona en hilos worker para `files` y `microphone` en Linux, corrección de enlace de registrars C++ en Linux/Windows y eliminación de ciclo de imports en `registerWebModule` en `packages/*/src/web.ts`.
+
+## [0.5.7] — 2026-12-06
+
+### Fixed
+
+- **Manifiesto A2UI por defecto (`a2ui.module`)**: añadido `"a2ui.module": {}` a `DEFAULT_A2UI_MANIFEST` en `@elurjs/sdui-server` y `cli/sdui.mjs`.
+
+## [0.5.6] — 2026-12-06
+
+### Fixed
+
+- **Captura Android sin bloqueo `resolveActivity`, `@elurjs/location` y `prepack` de `@elurjs/sdui-server`**: lanzamiento directo de intents de cámara en Android (`ElurCameraModule.kt`, `ElurFilesModule.kt`) evitando bloqueos por visibilidad de paquetes API 30+, corrección de imports en `@elurjs/location` hacia `@elurjs/universal/native`, y hook `prepack` en `packages/sdui-server/package.json`.
+
+## [0.5.5] — 2026-12-06
+
+### Added
+
+- **Nuevos paquetes opcionales `@elurjs/camera` y `@elurjs/microphone`, captura de cámara en `@elurjs/files` y `action.module` declarativo en A2UI**: soporte de captura de foto/video y grabación de audio en Android, Web, Linux y Windows más invocación declarativa `action.module` en `src/sdui/a2ui.ts`, `src/sdui/a2uiSurface.ts` y `src/sdui/schemaCompiler.ts`.
+
 ## [0.5.4] — 2026-12-06
 
 ### Added

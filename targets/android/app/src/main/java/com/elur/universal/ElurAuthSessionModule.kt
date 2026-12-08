@@ -35,10 +35,19 @@ class ElurAuthSessionModule(private val context: Context) : ElurModule {
                 reply.err("invalid_args", "url y callbackScheme son obligatorios")
                 return
             }
+            val parsed = Uri.parse(url)
+            val proto = parsed.scheme?.lowercase() ?: ""
+            val host = parsed.host?.lowercase() ?: ""
+            val allowedLocalHttp = proto == "http" &&
+                (host == "localhost" || host == "127.0.0.1" || host == "10.0.2.2")
+            if (proto != "https" && !allowedLocalHttp) {
+                reply.err("invalid_args", "url OAuth debe usar esquema https:// (o http:// loopback)")
+                return
+            }
             pending.getAndSet(PendingAuth(scheme, reply))?.let { prev ->
                 prev.reply.ok("{\"type\":\"cancel\",\"callbackUrl\":null}")
             }
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 // Protocolo estándar Custom Tabs sin requerir dependencia androidx.browser.
                 val extras = Bundle().apply {

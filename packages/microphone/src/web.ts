@@ -20,9 +20,11 @@ function stopTracks(stream: MediaStream): void {
 async function blobToBase64(blob: Blob, maxBytes: number): Promise<string | undefined> {
     if (blob.size > maxBytes) return undefined;
     const buf = new Uint8Array(await blob.arrayBuffer());
-    let bin = "";
-    for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]);
-    return btoa(bin);
+    const parts: string[] = [];
+    for (let i = 0; i < buf.length; i += 8192) {
+        parts.push(String.fromCharCode(...buf.subarray(i, Math.min(i + 8192, buf.length))));
+    }
+    return btoa(parts.join(""));
 }
 
 async function webStart(): Promise<{ recording: boolean; startedAt?: number }> {

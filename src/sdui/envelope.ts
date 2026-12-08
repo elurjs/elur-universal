@@ -406,11 +406,38 @@ function walkRich(
         walkRich(c, `${path}/c${i}`, diags, declared, opts, worklets, machines));
 }
 
+/** Módulos sensibles bloqueados por defecto en `action.module` salvo concesión explícita. */
+export const SENSITIVE_ACTION_MODULES: ReadonlySet<string> = new Set([
+    "secure_storage",
+    "auth_session",
+    "crypto",
+    "kv",
+    "http",
+]);
+
+function extractLitString(v: unknown): string {
+    if (typeof v === "string") return v;
+    if (v !== null && typeof v === "object" && "lit" in v &&
+        typeof (v as { lit?: unknown }).lit === "string") {
+        return (v as { lit: string }).lit;
+    }
+    return "";
+}
+
+function extractLitObject(v: unknown): Record<string, unknown> | undefined {
+    const raw = v !== null && typeof v === "object" && "lit" in v
+        ? (v as { lit?: unknown }).lit
+        : v;
+    return raw !== null && typeof raw === "object" && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)
+        : undefined;
+}
+
 /** ¿El grant cubre el nombre? `undefined` = clase no restringida;
  *  `"*"` = toda; array = lista cerrada. `dotWild` permite "mod.*"
  *  como comodín de prefijo de comando; `prefixed` casa por prefijo
  *  (paths nav, hosts http). */
-function grantAllows(
+export function grantAllows(
     list: string[] | "*" | undefined, value: string,
     opts?: { dotWild?: boolean; prefixed?: boolean },
 ): boolean {
@@ -423,7 +450,7 @@ function grantAllows(
 
 /** Host del url para el grant `hosts` — parseo manual (los motores
  *  embebidos no garantizan `URL`). */
-function urlHost(u: unknown): string | undefined {
+export function urlHost(u: unknown): string | undefined {
     if (typeof u !== "string") return undefined;
     const m = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/([^/?#]+)/.exec(u);
     return m ? m[1] : undefined;
@@ -482,6 +509,42 @@ function validateIntent(
             diags.push(diagnostic("sdui.grant.emit", "intent-auth",
                 "error", `emit "${o.emit}" fuera de la concesión del ` +
             "firmante", { nodeId }));
+        } else if (o.emit === "a2ui.module") {
+            const emitArgs = (o.args && typeof o.args === "object")
+                ? (o.args as Record<string, unknown>) : undefined;
+            const call = extractLitString(emitArgs?.call);
+            const dot = call.lastIndexOf(".");
+            if (dot < 1 || dot === call.length - 1) {
+                diags.push(diagnostic("sdui.intent.module", "schema", "error",
+                    `a2ui.module sin forma mod.cmd: "${call}"`, { nodeId }));
+            } else {
+                const modName = call.slice(0, dot);
+                const cmdName = call.slice(dot + 1);
+                const explicitInManifest = Boolean(manifest?.modules?.[modName]?.[cmdName]);
+                if (manifest?.modules !== undefined && !explicitInManifest) {
+                    diags.push(diagnostic("sdui.intent.module", "intent-auth", "error",
+                        `a2ui.module "${call}" fuera de manifest.modules`, { nodeId }));
+                }
+                if (grants !== undefined) {
+                    if (!grantAllows(grants.modules ?? [], call, { dotWild: true })) {
+                        diags.push(diagnostic("sdui.grant.module", "intent-auth", "error",
+                            `a2ui.module "${call}" fuera de la concesión del firmante`, { nodeId }));
+                    }
+                    if (call === "http.request" && grants.hosts !== undefined) {
+                        const modArgs = extractLitObject(emitArgs?.args);
+                        const host = urlHost(modArgs?.url);
+                        if (!host || !grantAllows(grants.hosts, host)) {
+                            diags.push(diagnostic("sdui.grant.hosts", "intent-auth", "error",
+                                `egreso a2ui.module http.request a host no concedido: ${String(modArgs?.url)}`,
+                                { nodeId }));
+                        }
+                    }
+                } else if (SENSITIVE_ACTION_MODULES.has(modName) && !explicitInManifest) {
+                    diags.push(diagnostic("sdui.grant.module", "intent-auth", "error",
+                        `módulo sensible "${call}" bloqueado por defecto en action.module (requiere grants.modules o manifest.modules explícito)`,
+                        { nodeId }));
+                }
+            }
         }
     } else if ("send" in o) {
         const t = o.send;

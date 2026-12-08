@@ -83,6 +83,30 @@ class ElurHttpModule : ElurModule {
 
     private class EgressDenied(msg: String) : Exception(msg)
 
+    private fun originOf(url: String): String {
+        return try {
+            val u = URL(url)
+            val p = if (u.port >= 0) u.port else u.defaultPort
+            "${u.protocol.lowercase()}://${u.host.lowercase()}:$p"
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun readBounded(stream: java.io.InputStream, maxBytes: Int): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val n = stream.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > maxBytes) return null
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
     private fun doRequest(
             method: String,
             url: String,
@@ -98,6 +122,7 @@ class ElurHttpModule : ElurModule {
             return
         }
         var current = url
+        val initialOrigin = originOf(url)
         var currentMethod = method.uppercase()
         var currentBodyBytes: ByteArray? = when {
             !bodyBase64.isNullOrEmpty() -> android.util.Base64.decode(bodyBase64, android.util.Base64.DEFAULT)
@@ -108,6 +133,7 @@ class ElurHttpModule : ElurModule {
         try {
             while (true) {
                 val target = pinHop(current, allow, allowPrivate)
+                val sameOrigin = originOf(current) == initialOrigin
                 val conn = URL(target.url).openConnection() as HttpURLConnection
                 try {
                     if (conn is HttpsURLConnection) {
@@ -121,8 +147,12 @@ class ElurHttpModule : ElurModule {
                     conn.requestMethod = currentMethod
                     conn.connectTimeout = TIMEOUT_MS
                     conn.readTimeout = TIMEOUT_MS
+                    var hasContentType = false
                     if (headers != null) {
                         for (k in headers.keys()) {
+                            val kl = k.lowercase()
+                            if (!sameOrigin && (kl == "authorization" || kl == "cookie")) continue
+                            if (kl == "content-type") hasContentType = true
                             conn.setRequestProperty(k, headers.optString(k))
                         }
                     }
@@ -133,7 +163,7 @@ class ElurHttpModule : ElurModule {
                     conn.setRequestProperty("Host", target.authority)
                     if (currentBodyBytes != null) {
                         conn.doOutput = true
-                        if (!headers?.has("content-type").let { it == true }) {
+                        if (!hasContentType) {
                             conn.setRequestProperty("content-type", "application/json")
                         }
                         conn.outputStream.use { it.write(currentBodyBytes!!) }
@@ -167,11 +197,11 @@ class ElurHttpModule : ElurModule {
                     val stream = if (status >= 400) conn.errorStream else conn.inputStream
                     val text =
                             stream?.let { s ->
-                                val bytes = s.readBytes()
-                                if (bytes.size > MAX_BODY) {
+                                val bytes = readBounded(s, MAX_BODY)
+                                if (bytes == null) {
                                     reply.err(
                                             "body_too_large",
-                                            "${bytes.size} > $MAX_BODY bytes",
+                                            "respuesta supera $MAX_BODY bytes",
                                     )
                                     conn.disconnect()
                                     return
