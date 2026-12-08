@@ -1347,6 +1347,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                     id: msg.id ?? null,
                     result: { content: [{ type: "text", text: typeof data === "string" ? data : JSON.stringify(data) }] },
                 });
+                try {
                 const inspectEnvelopeGeometry = (
                     env: SduiEnvelope,
                     vpArg?: unknown,
@@ -1612,6 +1613,16 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                     id: msg.id ?? null,
                     error: { code: -32601, message: `tool no soportada: ${name}` },
                 });
+                } catch (err) {
+                    return jsonRes(req, 200, {
+                        jsonrpc: "2.0",
+                        id: msg.id ?? null,
+                        error: {
+                            code: -32602,
+                            message: err instanceof Error ? err.message : String(err),
+                        },
+                    });
+                }
             }
             return jsonRes(req, 200, {
                 jsonrpc: "2.0",
@@ -1819,7 +1830,19 @@ export function toNodeHandler(gw: SduiGateway, opts?: { maxBodyBytes?: number })
             headers,
             ...(chunks.length > 0 ? { body: Buffer.concat(chunks) } : {}),
         });
-        const webRes = await gw.fetch(webReq);
+        let webRes: Response;
+        try {
+            webRes = await gw.fetch(webReq);
+        } catch (err) {
+            if (!res.headersSent) {
+                res.writeHead(500, { "content-type": "application/json; charset=utf-8" });
+                res.end(JSON.stringify({
+                    ok: false,
+                    error: err instanceof Error ? err.message : "internal error",
+                }));
+            }
+            return;
+        }
         const outHeaders: Record<string, string> = {};
         webRes.headers.forEach((v, k) => { outHeaders[k] = v; });
         res.writeHead(webRes.status, outHeaders);

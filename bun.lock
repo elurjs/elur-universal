@@ -33,7 +33,7 @@
     },
     "packages/android": {
       "name": "@elurjs/android",
-      "version": "0.5.10",
+      "version": "0.5.11",
       "dependencies": {
         "@babel/core": "^8.0.5",
         "@babel/parser": "8.0.5",
@@ -43,21 +43,21 @@
         "hermes-compiler": "260318099.0.2",
       },
       "peerDependencies": {
-        "@elurjs/universal": "0.5.10",
+        "@elurjs/universal": "0.5.11",
       },
     },
     "packages/camera": {
       "name": "@elurjs/camera",
-      "version": "0.5.10",
+      "version": "0.5.11",
       "peerDependencies": {
-        "@elurjs/universal": "^0.5.10",
+        "@elurjs/universal": "^0.5.11",
       },
     },
     "packages/files": {
       "name": "@elurjs/files",
-      "version": "0.5.10",
+      "version": "0.5.11",
       "peerDependencies": {
-        "@elurjs/universal": "^0.5.10",
+        "@elurjs/universal": "^0.5.11",
       },
     },
     "packages/i18n": {
@@ -70,49 +70,49 @@
     },
     "packages/linux": {
       "name": "@elurjs/linux",
-      "version": "0.5.10",
+      "version": "0.5.11",
       "dependencies": {
         "@babel/core": "^8.0.5",
         "@babel/parser": "8.0.5",
         "@babel/preset-env": "^8.0.5",
       },
       "optionalDependencies": {
-        "@elurjs/linux-x64": "0.5.10",
+        "@elurjs/linux-x64": "0.5.11",
       },
       "peerDependencies": {
-        "@elurjs/universal": "0.5.10",
+        "@elurjs/universal": "0.5.11",
       },
     },
     "packages/linux-x64": {
       "name": "@elurjs/linux-x64",
-      "version": "0.5.10",
+      "version": "0.5.11",
     },
     "packages/location": {
       "name": "@elurjs/location",
-      "version": "0.5.10",
+      "version": "0.5.11",
       "peerDependencies": {
-        "@elurjs/universal": "^0.5.10",
+        "@elurjs/universal": "^0.5.11",
       },
     },
     "packages/microphone": {
       "name": "@elurjs/microphone",
-      "version": "0.5.10",
+      "version": "0.5.11",
       "peerDependencies": {
-        "@elurjs/universal": "^0.5.10",
+        "@elurjs/universal": "^0.5.11",
       },
     },
     "packages/permissions": {
       "name": "@elurjs/permissions",
-      "version": "0.5.10",
+      "version": "0.5.11",
       "peerDependencies": {
-        "@elurjs/universal": "^0.5.10",
+        "@elurjs/universal": "^0.5.11",
       },
     },
     "packages/sdui-server": {
       "name": "@elurjs/sdui-server",
-      "version": "0.5.10",
+      "version": "0.5.11",
       "peerDependencies": {
-        "@elurjs/universal": "^0.5.10",
+        "@elurjs/universal": "^0.5.11",
       },
       "optionalPeers": [
         "@elurjs/universal",
@@ -120,29 +120,29 @@
     },
     "packages/secure-storage": {
       "name": "@elurjs/secure-storage",
-      "version": "0.5.10",
+      "version": "0.5.11",
       "peerDependencies": {
-        "@elurjs/universal": "^0.5.10",
+        "@elurjs/universal": "^0.5.11",
       },
     },
     "packages/windows": {
       "name": "@elurjs/windows",
-      "version": "0.5.10",
+      "version": "0.5.11",
       "dependencies": {
         "@babel/core": "^8.0.5",
         "@babel/parser": "8.0.5",
         "@babel/preset-env": "^8.0.5",
       },
       "optionalDependencies": {
-        "@elurjs/windows-x64": "0.5.10",
+        "@elurjs/windows-x64": "0.5.11",
       },
       "peerDependencies": {
-        "@elurjs/universal": "0.5.10",
+        "@elurjs/universal": "0.5.11",
       },
     },
     "packages/windows-x64": {
       "name": "@elurjs/windows-x64",
-      "version": "0.5.10",
+      "version": "0.5.11",
     },
   },
   "packages": {

@@ -88,43 +88,41 @@ class ElurCameraModule(private val activity: Activity) : ElurModule {
                                 intent.putExtra("android.intent.extras.CAMERA_FACING", 1)
                                 intent.putExtra("android.intent.extra.USE_FRONT_CAMERA", true)
                             }
-                            ElurActivityResultGate.launch(
-                                activity,
-                                intent,
-                                onError = { err ->
-                                    if (err is ActivityNotFoundException) {
-                                        reply.err("unavailable", "No hay aplicación de cámara disponible en el dispositivo")
-                                    } else {
-                                        reply.err("internal", err.message ?: "error lanzando cámara")
+                            try {
+                                ElurActivityResultGate.launch(activity, intent) { resultCode, data ->
+                                    if (resultCode != Activity.RESULT_OK || data == null) {
+                                        reply.ok("{\"canceled\":true}")
+                                        return@launch
                                     }
-                                },
-                            ) { resultCode, data ->
-                                if (resultCode != Activity.RESULT_OK || data == null) {
-                                    reply.ok("{\"canceled\":true}")
-                                    return@launch
+                                    @Suppress("DEPRECATION")
+                                    val rawBitmap = data.extras?.get("data") as? Bitmap
+                                    if (rawBitmap == null) {
+                                        reply.ok("{\"canceled\":true}")
+                                        return@launch
+                                    }
+                                    val bitmap = scaleBitmapIfNeeded(rawBitmap, maxDimension)
+                                    val baos = ByteArrayOutputStream()
+                                    bitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                                    val bytes = baos.toByteArray()
+                                    val out = JSONObject()
+                                        .put("canceled", false)
+                                        .put("mimeType", "image/jpeg")
+                                        .put("width", bitmap.width)
+                                        .put("height", bitmap.height)
+                                        .put("size", bytes.size)
+                                    if (includeBase64) {
+                                        val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                                        out.put("base64", b64)
+                                        out.put("dataUri", "data:image/jpeg;base64,$b64")
+                                    }
+                                    reply.ok(out.toString())
                                 }
-                                @Suppress("DEPRECATION")
-                                val rawBitmap = data.extras?.get("data") as? Bitmap
-                                if (rawBitmap == null) {
-                                    reply.ok("{\"canceled\":true}")
-                                    return@launch
+                            } catch (err: Throwable) {
+                                if (err is ActivityNotFoundException) {
+                                    reply.err("unavailable", "No hay aplicación de cámara disponible en el dispositivo")
+                                } else {
+                                    reply.err("internal", err.message ?: "error lanzando cámara")
                                 }
-                                val bitmap = scaleBitmapIfNeeded(rawBitmap, maxDimension)
-                                val baos = ByteArrayOutputStream()
-                                bitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-                                val bytes = baos.toByteArray()
-                                val out = JSONObject()
-                                    .put("canceled", false)
-                                    .put("mimeType", "image/jpeg")
-                                    .put("width", bitmap.width)
-                                    .put("height", bitmap.height)
-                                    .put("size", bytes.size)
-                                if (includeBase64) {
-                                    val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                                    out.put("base64", b64)
-                                    out.put("dataUri", "data:image/jpeg;base64,$b64")
-                                }
-                                reply.ok(out.toString())
                             }
                         }
                     }
@@ -144,48 +142,46 @@ class ElurCameraModule(private val activity: Activity) : ElurModule {
                             val intent = Intent(MediaStore.ACTION_VIDEO_CAPTURE).apply {
                                 putExtra(MediaStore.EXTRA_DURATION_LIMIT, maxDurationSec)
                             }
-                            ElurActivityResultGate.launch(
-                                activity,
-                                intent,
-                                onError = { err ->
-                                    if (err is ActivityNotFoundException) {
-                                        reply.err("unavailable", "No hay aplicación de video disponible en el dispositivo")
-                                    } else {
-                                        reply.err("internal", err.message ?: "error lanzando video")
+                            try {
+                                ElurActivityResultGate.launch(activity, intent) { resultCode, data ->
+                                    val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+                                    if (uri == null) {
+                                        reply.ok("{\"canceled\":true}")
+                                        return@launch
                                     }
-                                },
-                            ) { resultCode, data ->
-                                val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
-                                if (uri == null) {
-                                    reply.ok("{\"canceled\":true}")
-                                    return@launch
-                                }
-                                val cr = activity.contentResolver
-                                var size = 0L
-                                cr.query(uri, null, null, null, null)?.use { c ->
-                                    if (c.moveToFirst()) {
-                                        val idx = c.getColumnIndex(OpenableColumns.SIZE)
-                                        if (idx >= 0) size = c.getLong(idx)
+                                    val cr = activity.contentResolver
+                                    var size = 0L
+                                    cr.query(uri, null, null, null, null)?.use { c ->
+                                        if (c.moveToFirst()) {
+                                            val idx = c.getColumnIndex(OpenableColumns.SIZE)
+                                            if (idx >= 0) size = c.getLong(idx)
+                                        }
                                     }
-                                }
-                                val mime = cr.getType(uri) ?: "video/mp4"
-                                val out = JSONObject()
-                                    .put("canceled", false)
-                                    .put("mimeType", mime)
-                                    .put("uri", uri.toString())
-                                    .put("size", size)
-                                if (includeBase64 && (size <= 0L || size <= maxBytes.toLong())) {
-                                    runCatching {
-                                        cr.openInputStream(uri)?.use { inp ->
-                                            val bytes = readBounded(inp, maxBytes)
-                                            if (bytes != null) {
-                                                out.put("size", bytes.size)
-                                                out.put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                                    val mime = cr.getType(uri) ?: "video/mp4"
+                                    val out = JSONObject()
+                                        .put("canceled", false)
+                                        .put("mimeType", mime)
+                                        .put("uri", uri.toString())
+                                        .put("size", size)
+                                    if (includeBase64 && (size <= 0L || size <= maxBytes.toLong())) {
+                                        runCatching {
+                                            cr.openInputStream(uri)?.use { inp ->
+                                                val bytes = readBounded(inp, maxBytes)
+                                                if (bytes != null) {
+                                                    out.put("size", bytes.size)
+                                                    out.put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                                                }
                                             }
                                         }
                                     }
+                                    reply.ok(out.toString())
                                 }
-                                reply.ok(out.toString())
+                            } catch (err: Throwable) {
+                                if (err is ActivityNotFoundException) {
+                                    reply.err("unavailable", "No hay aplicación de video disponible en el dispositivo")
+                                } else {
+                                    reply.err("internal", err.message ?: "error lanzando video")
+                                }
                             }
                         }
                     }
