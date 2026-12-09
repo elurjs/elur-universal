@@ -206,7 +206,7 @@ jobs:
             --windows-bin-dir .artifacts/windows-x64
           mkdir -p dist/npm-packs
           npm pack --pack-destination dist/npm-packs
-          for p in android linux linux-x64 windows windows-x64; do
+          for p in android linux linux-x64 windows windows-x64 universal-ui; do
             (cd "packages/$p" && npm pack --pack-destination ../../dist/npm-packs)
           done
           ls -lh dist/npm-packs

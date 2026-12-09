@@ -11,6 +11,13 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.6.1] — 2026-12-08
+
+### Fixed
+
+- **`@elurjs/universal-ui` empaquetado npm listo para Node ESM puro, Bun y bundlers:** añadidos `build.mjs` + `tsconfig.build.json` (`prepack` compila `dist/{index,tokens,icons,components,a2ui}.mjs` + `.d.ts`), `publishConfig.access = "public"` y empaquetado automático en `.github/workflows/build-hosts.yml`.
+- **Paridad de tags Go SDK:** tag `server-sdks/go/v0.6.1` alineado con `v0.6.1`.
+
 ## [0.6.0] — 2026-12-08
 
 ### Added
