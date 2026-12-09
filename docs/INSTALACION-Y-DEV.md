@@ -8,16 +8,26 @@ con `elur create`. Todo verificado contra `cli/elur.mjs`, `cli/add-platform.mjs`
 
 ## 1. Instalación y arquitectura de paquetes
 
-El ecosistema distribuye paquetes npm en versiones sincronizadas (lockstep, `0.5.x`), módulos nativos opcionales y los SDKs oficiales de servidor en Go y Python:
+El ecosistema distribuye paquetes npm en versiones sincronizadas (lockstep, `0.6.x`), el sistema de diseño oficial **Elur Forma**, módulos nativos opcionales y los SDKs oficiales de servidor en Go y Python:
 
 - **`@elurjs/universal`** — Core + Web + SDUI/A2UI v2 (sesiones aisladas,
   mutaciones declarativas con rollback optimista, motor declarativo interno de
   permisos y ciclo de vida `onMount`/`onFocus`/`requiresPermission`/`requestPermission`,
   `<surface-slot>`, oráculo Taffy `layout_oracle.wasm` ~422 KB con Flexbox +
-  CSS Grid Level 1 embebido y auditoría WCAG AA), OAuth 2.0 + PKCE (`src/auth/`),
+  CSS Grid Level 1 embebido, `contentSize` + auditoría SafeArea / FontScale / RTL / WCAG AA), OAuth 2.0 + PKCE (`src/auth/`),
   `multipart/form-data` (`ElurFormData`/`ElurFile`), capa de datos reactiva
   `useQuery`/`useMutation` (`src/data/`) y CLI ligero (`bin: elur`). No arrastra
   `hermes-compiler`, `@babel/*` ni plantillas nativas.
+- **`@elurjs/universal-ui` (Elur Forma)** — Sistema de diseño universal
+  multiplataforma (iOS, Android, Web, Linux GTK4 + Cairo, Windows) sobre
+  Taffy 0.14 CSS Grid: tokens light/dark WCAG AA (`deriveAccentTokens`,
+  `lineHeight` unitless ADR-0140, `tabularNums`), 86 iconos vectoriales 24×24,
+  22 componentes `Elur*` (incluyendo primitivas responsive `ElurPage`,
+  `ElurGrid`, `ElurSplit`, `ElurStatGrid`, `ElurNavigationShell`, `ElurFormGrid`),
+  adaptador A2UI no-invasivo (`createUniversalUiDesignAdapter`) y catálogo
+  firmado Ed25519 `universal-ui/v1` (`registerUniversalUiCatalog`,
+  `signUniversalUiCatalogManifest`). Compila a ESM (`dist/*.mjs` + `.d.ts`)
+  para Node 20+, Bun y bundlers.
 - **`@elurjs/sdui-server`** — SDK de servidor SDUI/A2UI v2 para Node.js 20+ y
   Bun (Gateway HTTP/SSE con **sesiones multi-usuario aisladas**
   `(tenantId, userId, surfaceId)` + `createJwtUserAuthenticator` HS256/EdDSA,
@@ -38,7 +48,7 @@ El ecosistema distribuye paquetes npm en versiones sincronizadas (lockstep, `0.5
 - **`@elurjs/camera`** *(opcional, captura de foto/video)* — `isCameraAvailable`, `capturePhoto`, `captureVideo`, `capturedPhotoToElurFile` y soporte declarativo A2UI `action.module` (Android `MediaStore`, Web `getUserMedia`/`MediaRecorder`, Linux V4L2 nativo, Windows).
 - **`@elurjs/microphone`** *(opcional, grabación de audio)* — `isMicrophoneAvailable`, `startRecording`, `stopRecording`, `recordAudio`, `getMicrophoneStatus`, `recordedAudioToElurFile` y soporte declarativo A2UI `action.module` (Android `MediaRecorder`, Web `MediaRecorder`, Linux `arecord`/`pw-record`, Windows WinMM).
 - **Permisos declarativos en `elur.app.json`**: declara `"permissions": ["location", "camera", "microphone"]` (o constantes `"android.permission.*"`) en `elur.app.json` y `elur build --target android` los materializa automáticamente en `AndroidManifest.xml` sin edición manual.
-- **`server-sdks/go`** (`github.com/elurjs/elur-universal/server-sdks/go@v0.5.x`) —
+- **`server-sdks/go`** (`github.com/elurjs/elur-universal/server-sdks/go@v0.6.x`) —
   SDK de servidor en Go 1.23+ con paridad de wire v2 y aislamiento multi-usuario
   (`PublishA2UIScoped`, `PublishDataPatchScoped`, `AuthenticateUser`, certificado `GW-T3`).
 - **`server-sdks/python`** (`elur-sdui-server`, Python 3.10+) — SDK de servidor
@@ -110,6 +120,136 @@ materializa:
 proyecto (`--target web|android|linux|windows` fuerza una específica). En
 Linux y Windows, si el binario prebuilt está presente, no exige tener
 instalado CMake ni Visual Studio / MSBuild.
+
+### 1.2 Formas de crear un proyecto y elegir base de datos (`--store`)
+
+`elur create` soporta distintos modos según si construyes una app local, un cliente SDUI o un workspace full-stack con servidor y persistencia en base de datos:
+
+```bash
+# A) App cliente estándar (Core + Web, sin servidor)
+npx @elurjs/universal@latest create mi-app --name "Mi App" --id com.acme.miapp --scheme miapp
+
+# B) App cliente lista para SDUI/A2UI + configs MCP (sin carpeta server/)
+npx @elurjs/universal@latest create mi-app-sdui --template sdui
+
+# C) Workspace AI-Native en memoria (desarrollo rápido, sin DB)
+npx @elurjs/universal@latest create mi-ai --mode universal-ai --server ts --store memory
+
+# D) Workspace con SQLite WAL (recomendado para producción single-node / edge)
+npx @elurjs/universal@latest create mi-ai-sqlite \
+  --mode universal-ai --server ts --auth rfc9421 --store sqlite
+
+# E) Workspace con PostgreSQL (multi-instancia / Neon / Supabase / RDS)
+npx @elurjs/universal@latest create mi-ai-pg \
+  --mode universal-ai --server ts --auth jwt --store postgres
+
+# F) Workspace con Redis (sesiones/snapshots distribuidos / Upstash / ioredis)
+npx @elurjs/universal@latest create mi-ai-redis \
+  --mode universal-ai --server ts --auth jwt --store redis
+
+# G) Cambiar lenguaje del servidor (--server ts | js | go | py) y plataformas iniciales
+npx @elurjs/universal@latest create mi-ai-go \
+  --mode universal-ai --server go --store sqlite --platforms android,linux
+npx @elurjs/universal@latest create mi-ai-py \
+  --mode universal-ai --server py --store postgres
+```
+
+#### Cómo conectar cada base de datos en `@elurjs/sdui-server` (TS / JS)
+
+| Store | Paquete / runtime | Uso recomendado | Constructor en `@elurjs/sdui-server` |
+| --- | --- | --- | --- |
+| **Memoria** (`memory`) | Cero dependencias | Desarrollo local y tests | `createMemoryStore()` *(por defecto)* |
+| **SQLite WAL** (`sqlite`) | `node:sqlite` (Node 22+) o `bun:sqlite` (Bun) | Apps single-node, CRUD full-stack, zero-ops | `await createSqliteStore("./data/sdui.db")` |
+| **PostgreSQL** (`postgres`) | `pg` (`pg.Pool`), Neon, Supabase | Producción horizontal / multi-réplica | `createPostgresStore(pool)` + `POSTGRES_SCHEMA_SQL` |
+| **Redis** (`redis`) | `ioredis`, `node-redis`, Upstash | Caché distribuida / alta concurrencia | `createRedisStore(redisClient, { prefix: "elur:" })` |
+| **Archivo** (`file`) | `node:fs` (JSON en disco) | Prototipos persistentes sin motor SQL | `createFileStore("./data/sdui-store.json")` |
+
+Ejemplo rápido en `server/src/index.ts` cambiando entre **SQLite WAL**, **PostgreSQL** o **Redis**:
+
+```ts
+import {
+  createSduiGateway,
+  createSqliteStore,      // o createPostgresStore / createRedisStore / createFileStore
+  POSTGRES_SCHEMA_SQL,
+} from "@elurjs/sdui-server";
+
+// 1) SQLite WAL (Node 22+ o Bun, sin dependencias externas):
+const store = await createSqliteStore("./data/sdui.db");
+
+// 2) PostgreSQL (npm install pg):
+// import { Pool } from "pg";
+// const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+// await pool.query(POSTGRES_SCHEMA_SQL);
+// const store = createPostgresStore(pool);
+
+// 3) Redis (npm install ioredis):
+// import Redis from "ioredis";
+// const store = createRedisStore(new Redis(process.env.REDIS_URL), { prefix: "elur:" });
+
+export const gateway = createSduiGateway({
+  appId: "com.acme.miapp",
+  store,
+  // ...signer, oracle, catalogRegistry, designAdapter
+});
+```
+
+> Referencia completa de CRUD full-stack con SQLite + login JWT + sesiones multi-usuario + `useQuery`/`useMutation`: consulta `examples/crud-ai/`.
+
+### 1.3 Activar el Sistema de Diseño **Elur Forma** (`@elurjs/universal-ui`)
+
+Instala `@elurjs/universal-ui` (misma versión lockstep que `@elurjs/universal`, ej. `0.6.1`):
+
+```bash
+# En un proyecto app o workspace (desde la raíz o dentro de app/ y server/):
+npm install @elurjs/universal-ui
+# o con bun / pnpm:
+bun add @elurjs/universal-ui
+```
+
+#### 1) En el cliente (`app/src/app.ts`) — A2UI + catálogo firmado `universal-ui/v1`
+
+```ts
+import { createA2uiRenderer, createCatalogRegistry } from "@elurjs/universal/sdui";
+import {
+  createUniversalUiDesignAdapter,
+  registerUniversalUiCatalog,
+} from "@elurjs/universal-ui";
+
+const catalogRegistry = createCatalogRegistry();
+registerUniversalUiCatalog(catalogRegistry, { mode: "light" }); // o "dark" / accentColor / preset: "adaptive"
+
+const a2uiRenderer = createA2uiRenderer({
+  catalogRegistry,
+  designAdapter: createUniversalUiDesignAdapter({ mode: "light" }),
+});
+```
+
+#### 2) En el servidor SDUI / MCP (`server/src/index.ts`) — descubrimiento automático para agentes IA
+
+```ts
+import { createSduiGateway, createWasmOracle } from "@elurjs/sdui-server";
+import { createCatalogRegistry } from "@elurjs/universal/sdui";
+import {
+  createUniversalUiDesignAdapter,
+  registerUniversalUiCatalog,
+} from "@elurjs/universal-ui";
+
+const catalogRegistry = createCatalogRegistry();
+registerUniversalUiCatalog(catalogRegistry, { mode: "light" });
+const designAdapter = createUniversalUiDesignAdapter({ mode: "light" });
+
+export const gateway = createSduiGateway({
+  appId: "com.acme.miapp",
+  oracle,            // layout_oracle.wasm (Taffy 0.14)
+  catalogRegistry,   // expone los 22 componentes Elur* en sdui_catalog y sdui_schema
+  designAdapter,     // aplica Elur Forma + centrado maxWidth 1040 en a2ui_inspect
+});
+```
+
+Con esto:
+- `sdui_catalog` anuncia `designEngine: { name: "Elur Forma", breakpoints: { compact: 600, medium: 840, expanded: 1040 }, responsiveComponents: ["ElurPage", "ElurGrid", "ElurSplit", "ElurStatGrid", "ElurNavigationShell", "ElurFormGrid"] }` y el manifiesto completo `universal-ui/v1`.
+- `sdui_schema` (`json-schema`, `openai`, `anthropic`, `gemini`, `gbnf`) incluye automáticamente los 22 componentes `Elur*` y todas sus props responsive.
+- También puedes usar los builders directamente en TypeScript (`resolveDesignSystem`, `buildPage`, `buildSplit`, `buildStatGrid`, `buildButton`, `buildListItem`, etc.). Consulta la guía completa en [DISENO-UNIVERSAL-UI-Y-ORACULO-TAFFY.md](./DISENO-UNIVERSAL-UI-Y-ORACULO-TAFFY.md).
 
 ## 2. Prerequisitos por plataforma
 
@@ -201,6 +341,8 @@ Scripts del scaffold (`create-app.mjs`):
   (catálogo de comandos y flags, incluyendo `elur sdui schema|tck-server|eject|promote|mcp|gateway`).
 - Arquitectura SDUI/A2UI v2 y producción (Control Plane, sesiones multi-usuario, KMS, stores, HPKE):
   `docs/SDUI-ARQUITECTURA.md`, `docs/adr/0242-auth-sesiones-mutaciones-a2ui-multipart-y-data-layer.md` y `docs/skills/elur-sdui-mcp/SKILL.md`.
+- Sistema de Diseño **Elur Forma** (`@elurjs/universal-ui`), responsive Taffy Grid y Oráculo extendido:
+  `docs/DISENO-UNIVERSAL-UI-Y-ORACULO-TAFFY.md`, `docs/RESPONSIVE.md` y `docs/adr/0244-elur-forma-oraculo-extendido-canvas-linux-y-fontvariant.md`.
 - Ejemplo de referencia full-stack CRUD (login JWT + sesiones aisladas + SQLite + mutaciones A2UI + multipart + `useQuery`/`useMutation`):
   `examples/crud-ai/`.
 - Loop dev y hot reload: el watcher preserva el snapshot de navegación

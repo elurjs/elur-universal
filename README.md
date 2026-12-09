@@ -24,6 +24,7 @@ evolved through the ADRs in [docs/adr/](docs/adr/README.md).
 | **SDUI + A2UI v2** | Production-grade server-driven UI (`SDUI_VERSION 2`, `A2UI_WIRE_VERSION 2`): RFC 8785 JCS + Ed25519 (plus opt-in ECIES/HPKE, hybrid PQC `ed25519+ml-dsa-65`, Merkle audit log), `Root → Keyset → Delegation` trust chains, hash-chained frames, `SignedEpochReset` anti-rollback, PoP/WYSIWYS actions, **multi-user session isolation** `(tenantId, userId, surfaceId)` + JWT Data Plane auth, **declarative A2UI mutations (`idle→pending→success\|error` + automatic optimistic rollback)**, **declarative permissions & lifecycle hooks (`onMount`, `onFocus`, `requiresPermission`, live `requestPermission` push, fail-closed `grants.permissions`)**, **declarative `action.module` (fail-closed grants & sensitive-module blocking)**, multi-slot isolation, signed custom catalogs, offline cache and native SSE (`realtime`). |
 | **Server SDKs & TCK** | Official multi-language server SDKs — `@elurjs/sdui-server` (TS/JS Web-Standard for Node 20+, Bun, Deno, Workers), `server-sdks/go` (Go 1.23+, zero deps) and `server-sdks/python` (Python 3.10+, ASGI + stdlib HTTP) — with multi-user session isolation, SQLite/Postgres/Redis/File stores, AWS/GCP/Vault KMS signers, A2A Agent Card (`/.well-known/agent.json`), AG-UI (`/interop/ag-ui`), OpenTelemetry (`traceparent`/`/metrics`) and executable Server TCK (`elur sdui tck-server`). |
 | **App production APIs** | Reactive client data layer (`useQuery` / `useMutation` / `QueryClient`), RFC 7578 `multipart/form-data` uploads (`ElurFormData`/`ElurFile`), OAuth 2.0 + PKCE (`src/auth/` + Android Custom Tabs), declarative Android `permissions: [...]` in `elur.app.json`, optional OS-backed packages (`@elurjs/secure-storage`, `@elurjs/permissions`, `@elurjs/files`, `@elurjs/camera`, `@elurjs/microphone`, `@elurjs/location`), Android `swipeActions` + 50 MiB LRU disk image cache + `placeholderColor`, and full-stack SQLite CRUD reference (`examples/crud-ai/`). |
+| **Design System (Elur Forma)** | `@elurjs/universal-ui` (ADR-0244): multiplatform tokens (`light`/`dark` WCAG AA, unitless `lineHeight`, `tabularNums`), 86 vector icons (Web Retina / Android / Linux Cairo), 22 Taffy CSS Grid components (`ElurPage`, `ElurGrid`, `ElurSplit`, `ElurStatGrid`, `ElurNavigationShell`, `ElurListItem`, etc.), non-invasive A2UI adapter (`createUniversalUiDesignAdapter`) and signed `universal-ui/v1` catalog exposed in MCP `sdui_catalog` / `sdui_schema`. |
 | **AI-native tooling** | MCP Streamable HTTP + stdio (`sdui_catalog`, `sdui_schema` constrained decoding for OpenAI/Anthropic/Gemini/GBNF, multi-viewport `sdui_inspect`/`a2ui_inspect` with Taffy CLI / `layout_oracle.wasm` (~422 KB, Flexbox + CSS Grid) + SVG/PNG previews, `sdui_simulate`, `sdui_diff`, `a2ui_call_renderer`, Resources/Prompts push) plus bidirectional code bridge (`elur sdui eject` / `promote`). |
 | **CLI toolchain** | `elur create [--mode universal-ai --server go\|ts\|js\|py]`, `add`, `build`, `dev`, `dev-workspace`, `doctor`, `sdui` (`schema`, `tck-server`, `eject`, `promote`, `reset-epoch`, `gateway`, `mcp`) — runs directly on Node.js 20+ with any package manager. |
 | **Open specification** | Architecture, Gateway v1 (`SDUI-GATEWAY-SPEC.md`, OpenAPI 3.1, AsyncAPI 3.0, `catalog.v1.json`) and [`spec/elur-sdui-spec/`](spec/elur-sdui-spec/README.md) published under CC-BY-4.0 + OWFa 1.0, enforced by Host TCK, Server TCK and cross-language crypto vectors (`tests/corpus/crypto-v2.json`). |
@@ -90,6 +91,7 @@ packages/        Workspace packages (lockstep platform targets + server SDK + do
                  Platforms: @elurjs/android, @elurjs/linux (+ @elurjs/linux-x64),
                             @elurjs/windows (+ @elurjs/windows-x64)
                  Server:    @elurjs/sdui-server (TS/JS Web-Standard SDK)
+                 Design:    @elurjs/universal-ui (Elur Forma Design System & signed A2UI universal-ui/v1 catalog)
                  Modules:   @elurjs/secure-storage, @elurjs/permissions, @elurjs/files, @elurjs/camera, @elurjs/microphone, @elurjs/i18n, @elurjs/kv, @elurjs/location
 
 server-sdks/     Official non-JS server SDKs: go/ (Go 1.23+, zero external deps)
@@ -99,7 +101,7 @@ tests/           unit (vitest+jsdom) · parity (same tests on QuickJS-ng and
                  real Hermes) · stress · e2e (Playwright) · tck ·
                  wire corpus · crypto-v2 corpus · layout corpus · i18n corpus · bench
 
-docs/adr/        ADR-0013 … ADR-0243 (index in docs/adr/README.md)
+docs/adr/        ADR-0013 … ADR-0244 (index in docs/adr/README.md)
 ```
 
 ## Golden rules (from the ADRs / A.7)
@@ -131,9 +133,10 @@ required, and works with any package manager (`npm`, `bun`, `pnpm`, `yarn`) —
 
 ```bash
 npx @elurjs/universal@latest create my-app                       # lightweight Web + Core scaffold
-npx @elurjs/universal@latest create my-ai --mode universal-ai --server ts   # or --server go | py | js
-cd my-app && npm install
-npm run dev                               # Web dev server + SSE reload
+npx @elurjs/universal@latest create my-ai --mode universal-ai --server ts --store sqlite   # or --store memory|postgres|redis; --server go|py|js
+cd my-ai && npm install
+npm install @elurjs/universal-ui          # optional: Elur Forma design system + signed universal-ui/v1 catalog
+npm run dev                               # Server + Web dev server with SSE reload
 
 # SDUI/A2UI AI-native tooling:
 npx elur sdui schema --format openai --version 1.0
