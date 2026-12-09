@@ -975,8 +975,20 @@ export function playExitAnimation(el: HTMLElement, spec: unknown): Animation | n
 
 export function replayCanvas(canvas: HTMLCanvasElement, cmds: unknown): void {
     if (!Array.isArray(cmds)) return;
+    (canvas as HTMLCanvasElement & { __elurDraw?: unknown }).__elurDraw = cmds;
+    const w = parseFloat(canvas.style.width) || canvas.clientWidth || 0;
+    const h = parseFloat(canvas.style.height) || canvas.clientHeight || 0;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    if (w > 0 && h > 0) {
+        const dpr = (typeof window !== "undefined" && window.devicePixelRatio) ? window.devicePixelRatio : 1;
+        const bw = Math.max(1, Math.round(w * dpr));
+        const bh = Math.max(1, Math.round(h * dpr));
+        if (canvas.width !== bw) canvas.width = bw;
+        if (canvas.height !== bh) canvas.height = bh;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+    }
     for (const raw of cmds) {
         const c = raw as import("../../ir/schema").CanvasCmd;
         switch (c.op) {
@@ -1054,6 +1066,8 @@ export function replayCanvas(canvas: HTMLCanvasElement, cmds: unknown): void {
                 if (c.stroke) {
                     ctx.strokeStyle = c.stroke;
                     ctx.lineWidth = c.lineWidth ?? 1;
+                    ctx.lineCap = "round";
+                    ctx.lineJoin = "round";
                     ctx.stroke(p);
                 }
                 break;
@@ -1551,7 +1565,15 @@ export function applyDomOp(op: DisplayOp, ctx: DomApplyCtx): void {
         }
         case "update-style": {
             const el = elementMap.get(op.id);
-            if (el) applyStyle(el, op.style as any);
+            if (el) {
+                applyStyle(el, op.style as any);
+                if (el.tagName === "CANVAS" && (el as HTMLCanvasElement & { __elurDraw?: unknown }).__elurDraw) {
+                    const st = op.style as Record<string, unknown> | undefined;
+                    if (st && ("width" in st || "height" in st)) {
+                        replayCanvas(el as HTMLCanvasElement, (el as HTMLCanvasElement & { __elurDraw?: unknown }).__elurDraw);
+                    }
+                }
+            }
             break;
         }
         case "update-semantics": {

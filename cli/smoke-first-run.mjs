@@ -30,11 +30,18 @@ const rootPkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 const lockText = readFileSync(join(ROOT, "bun.lock"), "utf8");
 const wsPkgs = [
     "packages/sdui-server",
+    "packages/universal-ui",
     "packages/android",
     "packages/linux",
     "packages/linux-x64",
     "packages/windows",
     "packages/windows-x64",
+    "packages/camera",
+    "packages/files",
+    "packages/location",
+    "packages/microphone",
+    "packages/permissions",
+    "packages/secure-storage",
 ];
 for (const dir of wsPkgs) {
     const p = JSON.parse(readFileSync(join(ROOT, dir, "package.json"), "utf8"));

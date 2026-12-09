@@ -1054,9 +1054,9 @@ class ElurRenderer(
     private fun spec(v: Float, m: Int): Int =
             when (m) {
                 1 -> // YGMeasureModeExactly
-                View.MeasureSpec.makeMeasureSpec(v.toInt(), View.MeasureSpec.EXACTLY)
+                View.MeasureSpec.makeMeasureSpec(kotlin.math.ceil(v.toDouble()).toInt(), View.MeasureSpec.EXACTLY)
                 2 -> // YGMeasureModeAtMost
-                View.MeasureSpec.makeMeasureSpec(v.toInt(), View.MeasureSpec.AT_MOST)
+                View.MeasureSpec.makeMeasureSpec(kotlin.math.ceil(v.toDouble()).toInt(), View.MeasureSpec.AT_MOST)
                 else -> View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
             }
 
@@ -1090,7 +1090,7 @@ class ElurRenderer(
                     val padW = view.compoundPaddingLeft + view.compoundPaddingRight
                     val availW =
                             if (wMode == 0) UNBOUNDED_TEXT_WIDTH
-                            else (w.toInt() - padW).coerceAtLeast(0)
+                            else (kotlin.math.ceil(w.toDouble()).toInt() - padW).coerceAtLeast(0)
                     val builder =
                             android.text.StaticLayout.Builder.obtain(
                                             seq,
@@ -1147,7 +1147,10 @@ class ElurRenderer(
                             val padW = view.compoundPaddingLeft + view.compoundPaddingRight
                             var desiredW = 0f
                             for (i in 0 until layout.lineCount) {
-                                desiredW = kotlin.math.max(desiredW, layout.getLineMax(i))
+                                desiredW = kotlin.math.max(
+                                        desiredW,
+                                        kotlin.math.max(layout.getLineMax(i), layout.getLineWidth(i))
+                                )
                             }
                             // ceil, no round: round-to-nearest puede quedar
                             // hasta 0.5px por debajo del advance real del
@@ -3744,6 +3747,12 @@ class ElurRenderer(
                 "fontFamily" -> {
                     (view as? TextView)?.let {
                         ElurFontRegistry.applyFontFamily(it, value.toString())
+                    }
+                }
+                "fontVariant" -> {
+                    (view as? TextView)?.let { tv ->
+                        val s = value.toString()
+                        tv.fontFeatureSettings = if (s.contains("tabular-nums")) "tnum" else null
                     }
                 }
                 "textAlign" -> {
@@ -6390,9 +6399,26 @@ internal fun parseElurColor(value: Any?, fallback: Int): Int {
         // conversión correcta es Long→Int (trunca los 32 bits bajos).
         is Number -> value.toLong().toInt()
         is String -> {
+            val trimmed = value.trim()
+            if (trimmed.startsWith("rgba(", ignoreCase = true) ||
+                trimmed.startsWith("rgb(", ignoreCase = true)) {
+                val inner = trimmed.substringAfter("(").substringBeforeLast(")")
+                val parts = inner.split(",")
+                if (parts.size >= 3) {
+                    val r = parts[0].trim().toFloatOrNull()?.toInt()?.coerceIn(0, 255)
+                    val g = parts[1].trim().toFloatOrNull()?.toInt()?.coerceIn(0, 255)
+                    val b = parts[2].trim().toFloatOrNull()?.toInt()?.coerceIn(0, 255)
+                    val a = if (parts.size >= 4) {
+                        ((parts[3].trim().toFloatOrNull() ?: 1f).coerceIn(0f, 1f) * 255f).toInt()
+                    } else 255
+                    if (r != null && g != null && b != null) {
+                        return android.graphics.Color.argb(a, r, g, b)
+                    }
+                }
+            }
             // Color.parseColor solo acepta #RRGGBB / #AARRGGBB — el
             // vocabulario web usa #RGB/#RGBA: expandir a 6/8 dígitos.
-            var v = value
+            var v = trimmed
             if (v.length == 4 && v[0] == '#') {
                 v = "#" + v[1] + v[1] + v[2] + v[2] + v[3] + v[3]
             } else if (v.length == 5 && v[0] == '#') {

@@ -105,7 +105,7 @@
     "canvas": {
       "web": "`<canvas>` 2D",
       "android": "`ElurCanvasView` (draw-list; Skia opt-in)",
-      "linux": "— (sin superficie canvas, ADR-0177)",
+      "linux": "`GtkDrawingArea` + Cairo (parser SVG path, ADR-0244)",
       "windows": "— (sin superficie canvas)"
     },
     "shell": {
@@ -180,9 +180,9 @@
     "draw": {
       "web": "exact",
       "android": "exact",
-      "linux": "no",
+      "linux": "exact",
       "windows": "no",
-      "note": "linux: sin superficie `canvas` en el host GTK4 (pendiente declarado, ADR-0177); windows: sin wiring en el aplicador WinUI (warnOnce)",
+      "note": "linux: GtkDrawingArea + Cairo con parser SVG path completo (M/L/H/V/C/S/Q/A/Z, arcos→Bézier) desde 0.6.0 (ADR-0244); windows: sin wiring en el aplicador WinUI (warnOnce)",
       "divergence": {
         "class": "aproximacion",
         "adr": "ADR-0177"
@@ -774,6 +774,7 @@
     "fontFamily",
     "fontSize",
     "fontStyle",
+    "fontVariant",
     "fontWeight",
     "gap",
     "gridAutoColumns",

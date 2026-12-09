@@ -1547,10 +1547,10 @@ void WinApplicator::measureLeaf(int id, float w, int wMode, float h,
   WinNode &n = it->second;
   auto availW = (wMode == ELUR_MEASURE_UNDEFINED || w <= 0)
                     ? std::numeric_limits<float>::infinity()
-                    : w;
+                    : std::ceil(w);
   auto availH = (hMode == ELUR_MEASURE_UNDEFINED || h <= 0)
                     ? std::numeric_limits<float>::infinity()
-                    : h;
+                    : std::ceil(h);
   if (n.input) {
     // Measure() sobre un TextBox/RichEditBox detached corrompe el
     // estado de WinUIEdit (crash 0x80004005 stowed en el siguiente
@@ -1603,8 +1603,8 @@ void WinApplicator::measureLeaf(int id, float w, int wMode, float h,
     else if (n.image)
       d = Size{64, 64};
   }
-  ow = wMode == ELUR_MEASURE_EXACTLY ? w : std::min(d.Width, availW);
-  oh = hMode == ELUR_MEASURE_EXACTLY ? h : std::min(d.Height, availH);
+  ow = wMode == ELUR_MEASURE_EXACTLY ? w : std::min(std::ceil(d.Width), availW);
+  oh = hMode == ELUR_MEASURE_EXACTLY ? h : std::min(std::ceil(d.Height), availH);
   float pl = 0, pt = 0, pr = 0, pb = 0;
   yoga::padOf(id, pl, pt, pr, pb);
   ow += pl + pr;

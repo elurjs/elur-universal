@@ -277,6 +277,19 @@ export type StyleKey =
     | "color" | "backgroundColor" | "fontSize" | "fontWeight" | "lineHeight"
     | "fontFamily" | "fontStyle" | "textTransform" | "textAlign"
     | "textDecoration" | "letterSpacing"
+    // ADR-0244: fontVariant — variante numérica OpenType. Hoy solo
+    // "normal" | "tabular-nums" (dígitos de ancho uniforme vía feature
+    // `tnum`): cifras tabulares en KPIs/contadores no "bailan" al
+    // cambiar de valor. Mapeo por backend: web/SSR CSS
+    // `font-variant[-numeric]: tabular-nums`; Android
+    // `TextView.fontFeatureSettings = "tnum"` (idéntico en medida y
+    // render — mismo Paint); Linux CSS GTK `font-variant-numeric`
+    // (soportado en GTK4, alimenta el PangoLayout de medida y render);
+    // windows: `no` — WinUI 3 TextBlock no expone features OpenType
+    // (degrada a dígitos proporcionales, divergencia documentada).
+    // Aditivo: backends que no lo implementan lo ignoran — no requiere
+    // bump de IR_VERSION (mismo precedente que accentColor, ADR-0225).
+    | "fontVariant"
     // Visual
     | "opacity" | "boxShadow" | "objectFit" | "backgroundGradient" | "cursor"
     // ADR-0225: accentColor — tinte del control interactivo nativo
@@ -623,6 +636,7 @@ const ENUMS: Record<string, ReadonlySet<string>> = {
     direction: new Set(["ltr", "rtl"]),
     overflow: new Set(["visible", "hidden", "scroll", "auto"]),
     fontStyle: new Set(["normal", "italic"]),
+    fontVariant: new Set(["normal", "tabular-nums"]),
     textAlign: new Set(["auto", "left", "right", "center", "justify", "start", "end"]),
     textTransform: new Set(["none", "uppercase", "lowercase", "capitalize"]),
     textDecoration: new Set(["none", "underline", "line-through"]),
@@ -679,7 +693,7 @@ export const STRICT_FLEXBOX_KEYS: ReadonlySet<string> = new Set<string>([
     "display", "overflow", "layout",
     "color", "backgroundColor", "fontSize", "fontWeight", "lineHeight",
     "fontFamily", "fontStyle", "textTransform", "textAlign",
-    "textDecoration", "letterSpacing",
+    "textDecoration", "letterSpacing", "fontVariant",
     "opacity", "boxShadow", "objectFit", "backgroundGradient", "cursor",
     "accentColor",
     "borderRadius",
@@ -776,9 +790,9 @@ export const PROPS_CAPABILITY: Readonly<Record<string, CapabilityEntry>> = {
         divergence: { class: "aproximacion", adr: "doc:v4.1 §6.2.2" },
     },
     draw: {
-        web: "exact", android: "exact", linux: "no",
+        web: "exact", android: "exact", linux: "exact",
         windows: "no",
-        note: "linux: sin superficie `canvas` en el host GTK4 (pendiente declarado, ADR-0177); windows: sin wiring en el aplicador WinUI (warnOnce)",
+        note: "linux: GtkDrawingArea + Cairo con parser SVG path completo (M/L/H/V/C/S/Q/A/Z, arcos→Bézier) desde 0.6.0 (ADR-0244); windows: sin wiring en el aplicador WinUI (warnOnce)",
         divergence: { class: "aproximacion", adr: "ADR-0177" },
     },
     // ADR-0123: superficie del nodo `canvas` — "custom" elige el backend

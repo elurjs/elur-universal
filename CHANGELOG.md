@@ -11,6 +11,40 @@ Since `0.2.0`, all platform packages (`@elurjs/android`, `@elurjs/linux`,
 
 <!-- markdownlint-disable MD024 — Keep a Changelog repeats ### Added/Changed/Fixed per release -->
 
+## [0.6.0] — 2026-12-08
+
+### Added
+
+- **`ADR-0244` — Elur Forma: nuevo paquete `@elurjs/universal-ui`** (lockstep `0.6.0`, especificación en `docs/DISENO-UNIVERSAL-UI-Y-ORACULO-TAFFY.md`):
+  - **Sistema de tokens** (`packages/universal-ui/src/tokens/`): paletas semánticas light/dark calibradas a WCAG AA con derivación de acentos de marca (`deriveAccentTokens`), escala tipográfica multiplataforma con `lineHeight` unitless (ADR-0140) y `tabularNums` por rol, ritmo espacial 4pt, radios/sombras/motion, presets `elur`/`adaptive` y ergonomía por plataforma (iOS/Android/Web/Linux/Windows — alturas táctiles, SafeArea por defecto, radios).
+  - **86 iconos vectoriales 24×24** reducidos a comandos `path` del draw-list `canvas` (ADR-0020), con mapeo desde los nombres de iconos estándar A2UI.
+  - **Builders de componentes** (base/data/feedback/navigation/responsive) sobre Taffy CSS Grid real: `repeat(auto-fit, minmax(...))` intrínseco, tracks `minmax(0, 1fr)`, navigation shell sidebar/content, breakpoints canónicos `compact 600 / medium 840 / expanded 1040` y centrado desktop `maxWidth: 1040`.
+  - **Nivel A — adapter A2UI no invasivo** (`createUniversalUiDesignAdapter`, contrato `A2uiDesignAdapter` en `src/sdui/a2ui.ts`): enriquece los `RichNode` del catálogo estándar de Google sin tocar el wire ni `A2UI_COMPONENTS` — tabs con indicador de activo real, jerarquía de botones/cards/inputs, iconos a vector canvas.
+  - **Nivel B — catálogo firmado `universal-ui/v1`** (`https://elur.dev/a2ui/catalogs/universal-ui/v1/catalog.json`): 22 componentes `Elur*` (`ElurPage`, `ElurGrid`, `ElurSplit`, `ElurNavigationShell`, `ElurStatGrid`, `ElurFormGrid`, `ElurAppBar`, `ElurCard`, `ElurStatCard`, `ElurListItem`, `ElurButton`, `ElurBadge`, `ElurChip`, `ElurAvatar`, `ElurSwitch`, `ElurProgress`, `ElurSpinner`, `ElurSkeleton`, `ElurToast`, `ElurEmptyState`, `ElurSheetModal`, `ElurIcon`) con schemas, fallbacks declarativos y manifiesto Ed25519 (`signUniversalUiCatalogManifest`, `registerUniversalUiCatalog`).
+  - **Acciones y bindings en catálogos custom**: los componentes custom bajan `action` a `events.press` (incluido `action.module` con `requiresPermission`, fail-closed según ADR-0243) y respetan `{ "@path" }`/`{ "@call" }` e interpolación `${/path}`.
+  - **`sdui_schema` y MCP descubren el catálogo custom**: `compileSduiSchema` compone props/enums de catálogos registrados en los 5 formatos (json-schema/openai/anthropic/gemini/gbnf); el gateway acepta `designAdapter`/`catalogRegistry`, anuncia `customCatalogs`/`designEngine` en `sdui_catalog` y expone `checks` en `sdui_inspect`/`a2ui_inspect`.
+
+- **Oráculo Taffy extendido** (`src/sdui/oracle.ts`, `native/layout-taffy/src/oracle.rs`):
+  - Flag `+content` en el comando `layout` — columnas `cw`/`ch` de content-size real (retrocompatible con la salida de 5 columnas) que habilitan la regla `sdui.layout.clipped-by-parent` (clipping silencioso bajo `overflow:hidden`).
+  - `estimateTextWidth` por categorías de glifo (narrow/space/minúsculas/dígito tabular/mayúsculas/wide/CJK, bold ×1.06) — error típico de ±20 % a ~±7 % frente al factor plano anterior.
+  - `runExtendedOracleChecks` — pasadas multi-escenario en <3 ms (multi-viewport, SafeArea iOS, fontScale 1.35, RTL) con `designRules`/`computeDesignScore` (0–100) y `safeAreaRules`; nuevas reglas `grid-track-overflow`, `occluded-interactive` (overlap position-aware), `safe-area-intrusion`, `font-scale-break`, `touch-spacing`, `interactive-contrast`, `tab-active-distinction`, `primary-competition`, `spacing-rhythm`, `flat-bullet-wall` y `desktop-line-length`.
+
+- **`fontVariant` — nueva clave de estilo aditiva** (`src/ir/schema.ts`, `src/ir/catalog.ts`): `fontVariant: "normal" | "tabular-nums"` para dígitos de ancho uniforme vía feature OpenType `tnum` (KPIs y contadores que no "bailan"). Web/SSR por CSS `font-variant[-numeric]`, Android por `TextView.fontFeatureSettings = "tnum"`, Linux por CSS GTK `font-variant-numeric` (alimenta render y medida Pango); Windows degrada documentado (WinUI 3 no expone features OpenType). Aditivo — sin bump de `IR_VERSION` (precedente `accentColor`, ADR-0225).
+
+- **Canvas en Linux GTK4** (`targets/linux/src/elur_applicator.cpp`): nodo `canvas` con `GtkDrawingArea` + Cairo — parser SVG path completo (M/L/H/V/C/S/Q/A/Z con arcos elípticos convertidos a Bézier cúbicas), colores hex/rgb(a)/named y transforms; la prop `draw` pasa a `exact` en la matriz de capacidades.
+
+### Fixed
+
+- **Paridad de medida de texto y canvas en los 4 hosts**: `ceil()` en `MeasureSpec` de Android y `measureLeaf` de Windows (wraps subpíxel espurios), medida Pango por ancho natural en Linux (ellipsis falsos en pills `maxLines=1`), `max(lineMax, lineWidth)` en Android; `replayCanvas` web DPR-aware (backing store = css × devicePixelRatio) con repintado al cambiar width/height y caps/joins round; `ElurCanvasView` Android añade `arc`/`svgPath` y `parseElurColor` acepta `rgb()/rgba()`; `ElurScrollView.syncContentExtent()` fija `layoutParams.height` + `requestLayout()` (contenido de scroll cortado).
+- **`buildText` de `@elurjs/universal-ui` materializa `tabularNums`**: el token tipográfico del rol (`display`/`caption`/`mono`) y el opt explícito emiten `fontVariant: "tabular-nums"` al IR — antes eran código muerto y el oráculo nunca medía en tabular.
+
+## [0.5.11] — 2026-12-08
+
+### Fixed
+
+- **`@elurjs/sdui-server` — guards contra crashes en MCP y Node handler** (`packages/sdui-server/src/gateway.ts`): `tools/call` envuelto en try/catch que devuelve error JSON-RPC `-32602` en vez de tumbar la conexión, y `toNodeHandler` responde `500` JSON controlado si `gw.fetch` rechaza en vez de colgar la respuesta.
+- **`@elurjs/camera` — retrocompatibilidad Android**: `ElurCameraModule` vuelve a aceptar el `ElurActivityResultGate` de 2 argumentos de hosts integrados antes de `0.5.8`, manteniendo la variante con `onError` cuando está disponible.
+
 ## [0.5.10] — 2026-12-07
 
 ### Security

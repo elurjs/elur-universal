@@ -117,6 +117,8 @@ struct AppNode {
   // cambio de estado NO cruza el puente JS (paridad hoja gestionada
   // web / StateListDrawable Android).
   modules::Json stateStyle;
+  // ADR-0020 — `draw` de nodo `canvas` (GtkDrawingArea + Cairo).
+  modules::Json canvasDraw;
   // ADR-0038: partes de transform por clave (translateX/Y, scaleX/Y,
   // rotate) — números crudos, nunca serializados (la cadena perdería
   // el decimal bajo locale es_ES; mismo motivo que cssNum existe).

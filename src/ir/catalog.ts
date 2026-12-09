@@ -83,7 +83,7 @@ export const ELEMENT_CATALOG: Readonly<Record<IRNodeType, {
     canvas: {
         web: "`<canvas>` 2D",
         android: "`ElurCanvasView` (draw-list; Skia opt-in)",
-        linux: "— (sin superficie canvas, ADR-0177)",
+        linux: "`GtkDrawingArea` + Cairo (parser SVG path, ADR-0244)",
         windows: "— (sin superficie canvas)",
     },
     shell: {
@@ -159,9 +159,9 @@ export const STYLE_KEY_GROUPS: readonly StyleKeyGroup[] = [
     {
         group: "Texto/color",
         keys: ["color", "backgroundColor", "fontSize", "fontWeight", "lineHeight", "fontFamily",
-            "fontStyle", "textTransform", "textAlign", "textDecoration", "letterSpacing"],
+            "fontStyle", "textTransform", "textAlign", "textDecoration", "letterSpacing", "fontVariant"],
         route: "aplicador",
-        note: "`lineHeight` unitless = caja CSS exacta (ADR-0140)",
+        note: "`lineHeight` unitless = caja CSS exacta (ADR-0140); `fontVariant` \"tabular-nums\" = dígitos `tnum` de ancho uniforme — exact en web/android/linux, sin API en WinUI 3 (ADR-0244)",
     },
     {
         group: "Visual",

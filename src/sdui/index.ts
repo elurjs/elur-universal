@@ -17,9 +17,13 @@ export {
 export type { ServeResult, SduiProfile } from "./gateway";
 export { downlevelDocument } from "./downlevel";
 export {
-    a11yRules, contrastRatio, irToOracleInput, layoutRules, parseOracleRects,
+    a11yRules, computeDesignScore, contrastRatio, designRules,
+    estimateTextWidth, irToOracleInput, layoutRules, parseOracleRects,
+    runExtendedOracleChecks, safeAreaRules,
 } from "./oracle";
-export type { OracleInput, OracleNode, OracleRect } from "./oracle";
+export type {
+    ExtendedOracleChecks, OracleInput, OracleInputOptions, OracleNode, OracleRect,
+} from "./oracle";
 export { createWasmOracle } from "./wasmOracle";
 export type { OracleEvaluator, WasmOracleExports } from "./wasmOracle";
 export { compileSduiSchema } from "./schemaCompiler";
@@ -208,7 +212,8 @@ export {
     a2uiActions, a2uiSignalName, createA2uiRenderer,
 } from "./a2ui";
 export type {
-    A2uiMessage, A2uiMutationSpec, A2uiMutationStatus, A2uiRenderer,
+    A2uiDesignAdapter, A2uiDesignAdapterContext, A2uiMessage,
+    A2uiMutationSpec, A2uiMutationStatus, A2uiRenderer,
     A2uiRendererFunction, A2uiRendererOpts, A2uiSpec, A2uiSurfaceTheme,
 } from "./a2ui";
 export {

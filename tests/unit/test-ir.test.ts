@@ -451,6 +451,56 @@ describe("Vocabulario Yoga 3.2.1 (ADR-0118)", () => {
     });
 });
 
+// ADR-0244 — fontVariant: variante numérica OpenType. "tabular-nums"
+// (feature `tnum`) fija dígitos de ancho uniforme en web (CSS
+// font-variant), Android (fontFeatureSettings) y Linux (CSS GTK
+// font-variant-numeric); aditivo — no requiere bump de IR_VERSION.
+describe("fontVariant tabular-nums (ADR-0244)", () => {
+    it("validateStyleValue acepta el enum y rechaza el resto", async () => {
+        const { validateStyleValue } = await import("../../src/ir/schema");
+        expect(validateStyleValue("fontVariant", "tabular-nums")).toBe(true);
+        expect(validateStyleValue("fontVariant", "normal")).toBe(true);
+        expect(validateStyleValue("fontVariant", "small-caps")).toBe(false);
+        expect(validateStyleValue("fontVariant", 1)).toBe(false);
+        expect(validateStyleValue("fontVariant", null)).toBe(true); // retirada de parte
+    });
+
+    it("la clave está en STRICT_FLEXBOX_KEYS y en el catálogo D.4", async () => {
+        const { STYLE_KEY_GROUPS } = await import("../../src/ir/catalog");
+        expect(STRICT_FLEXBOX_KEYS.has("fontVariant")).toBe(true);
+        const textGroup = STYLE_KEY_GROUPS.find((g) => g.group === "Texto/color");
+        expect(textGroup?.keys).toContain("fontVariant");
+    });
+
+    it("update-style estricto emite fontVariant sin warnings", async () => {
+        const { createReconciler } = await import("../../src/reconciler/reconciler");
+        const ops: { op: string; style?: Record<string, unknown> }[] = [];
+        const warns: string[] = [];
+        const origWarn = console.warn;
+        console.warn = (m: string) => warns.push(m);
+        try {
+            createReconciler({
+                strictStyles: true,
+                ir: {
+                    irVersion: IR_VERSION,
+                    root: {
+                        id: "root", type: "text",
+                        style: { fontVariant: "tabular-nums" } as never,
+                    },
+                    handlers: {},
+                },
+                signals: {},
+                emit: (op) => ops.push(op as never),
+            });
+        } finally {
+            console.warn = origWarn;
+        }
+        const styleOp = ops.find((op) => op.op === "update-style");
+        expect(styleOp?.style).toEqual({ fontVariant: "tabular-nums" });
+        expect(warns).toHaveLength(0);
+    });
+});
+
 // ADR-0122 / §5.8 — delegado de layout por subárbol: `layout` es StyleKey
 // (viaja por update-style — el árbol Yoga es JsThread-confined), su valor
 // es el nombre del delegado, `layoutParams` es prop portable opaca.

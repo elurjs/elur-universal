@@ -49,7 +49,7 @@ Con `createSduiCacheStore()` + `createActionOutbox()` (`src/sdui/offlineCache.ts
 ## 5. Servidores multi-lenguaje, catálogos firmados y puente `eject` / `promote`
 
 - **SDKs oficiales certificados (`elur sdui tck-server` `GW-T3`)**: `@elurjs/sdui-server` (TS/JS Web-Standard para Node/Bun/Deno/Workers), `server-sdks/go` (Go 1.23+, cero dependencias externas) y `server-sdks/python` (Python 3.10+, ASGI + stdlib HTTP), con aislamiento multi-usuario, stores **SQLite WAL, PostgreSQL, Redis, FileStore**, firmantes **AWS KMS, GCP Cloud KMS, HashiCorp Vault Transit**, **A2A Agent Card** (`/.well-known/agent.json`), adaptador **AG-UI** (`POST /interop/ag-ui`) y **OpenTelemetry** (`traceparent` + `GET /metrics`).
-- **Catálogos personalizados firmados**: `defineCatalogComponent` + `SignedCatalogManifest` + `createCatalogRegistry` permiten exponer componentes de marca con `allowedParents`/`allowedChildren` y `fallback` declarativo.
+- **Catálogos personalizados firmados**: `defineCatalogComponent` + `SignedCatalogManifest` + `createCatalogRegistry` permiten exponer componentes de marca con `allowedParents`/`allowedChildren` y `fallback` declarativo. El motor de diseño oficial **Elur Forma** (`@elurjs/universal-ui`) provee el catálogo firmado `https://elur.dev/a2ui/catalogs/universal-ui/v1/catalog.json` (22 componentes, incluyendo primitivas responsive `ElurPage`/`ElurGrid`/`ElurSplit`/`ElurNavigationShell`) y la capa de presentación no-invasiva `createUniversalUiDesignAdapter` encima de Google A2UI, descubiertos automáticamente vía `sdui_catalog` y `sdui_schema`.
 - **Sin lock-in (`elur sdui eject` / `promote`)**: cualquier envelope SDUI o superficie A2UI se congela a código TypeScript idiomático `ui\`...\`` y viceversa con equivalencia IR verificable.
 - **Oráculo determinista (ADR-0239)**: `layout_oracle` sobre **Taffy 0.14** (Flexbox L1 + CSS Grid + Block) en binario nativo, C ABI (`native/layout/elur_layout.h`) y **`layout_oracle.wasm`** (~422 KB sin WASI, paridad 0.0 px en memoria; conserva alias `yoga_oracle.wasm` por compatibilidad).
 
@@ -58,3 +58,4 @@ Con `createSduiCacheStore()` + `createActionOutbox()` (`src/sdui/offlineCache.ts
 - Especificación del Gateway: [spec/SDUI-GATEWAY-SPEC.md](../spec/SDUI-GATEWAY-SPEC.md)
 - Estándar abierto e interoperabilidad: [spec/elur-sdui-spec/README.md](../spec/elur-sdui-spec/README.md)
 - Responsive: [docs/RESPONSIVE.md](./RESPONSIVE.md)
+- Motor de Diseño Elur Forma y Oráculo Taffy: [docs/DISENO-UNIVERSAL-UI-Y-ORACULO-TAFFY.md](./DISENO-UNIVERSAL-UI-Y-ORACULO-TAFFY.md)

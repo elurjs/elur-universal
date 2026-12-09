@@ -32,7 +32,9 @@ var ENV = {
 };
 
 var liveProfile = { platform: "web", ir: 10, sdui: SDUI_VERSION };
-var plainProfile = { platform: "linux", ir: 10 };
+// windows: perfil plano sin sdui y además sin canvas (linux materializa
+// canvas desde 0.6.0 — ADR-0244 — así que el fallback se verifica en windows)
+var plainProfile = { platform: "windows", ir: 10 };
 
 // live: el envelope viaja con dialecto intacto
 var r = serveEnvelope(ENV, liveProfile);
@@ -49,7 +51,7 @@ assert(kids.length === 2, "static: 2 hijos");
 assert(kids[0].type === "text" && kids[0].text === "no marea",
     "static: rama else evaluada");
 assert(kids[1].type === "text" && kids[1].text === "mapa off",
-    "static: fallback sustituye canvas en linux");
+    "static: fallback sustituye canvas en windows");
 
 // static + do-blocks → rechazo de intents
 var threw = false;
@@ -117,13 +119,13 @@ assert(threw === true, "ir=0 bajo el piso → downlevel.version");
 threw = false;
 try {
     serveEnvelope({ sdui: SDUI_VERSION, doc: { root: { type: "canvas" } } },
-        { platform: "linux", ir: 10, sdui: SDUI_VERSION });
+        { platform: "windows", ir: 10, sdui: SDUI_VERSION });
 } catch (e) {
     threw = e.diagnostics && e.diagnostics.some(function (d) {
-        return d.rule === "sdui.node.platform" && d.profile === "linux";
+        return d.rule === "sdui.node.platform" && d.profile === "windows";
     });
 }
-assert(threw === true, "canvas sin fallback en linux → error");
+assert(threw === true, "canvas sin fallback en windows → error");
 
 // manifestDigest estable
 var d1 = manifestDigest({ modules: { m: { c: { input: {}, output: {} } } }, nav: ["/a"] });
@@ -139,7 +141,7 @@ var fb = applyPlatformFallbacks({
         { type: "canvas", fallback: { type: "row" } },
         { when: { lit: true }, then: { type: "canvas", fallback: { type: "text" } } },
     ],
-}, "linux");
+}, "windows");
 assert(fb.children[0].type === "row", "fallback en children");
 assert(fb.children[1].then.type === "text", "fallback dentro de when");
 

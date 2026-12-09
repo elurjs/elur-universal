@@ -1471,6 +1471,18 @@ paths duales), `maxlength` UTF-16 (entry+buffer), android `pinch`
 - [ ] **`label` en `text` linux** — GTK4: accessible-name de un label
   es su propio texto; workaround posible: contenedor accesible
   envolvente (cambia árbol visual — decidir).
+- [ ] **`fontVariant`/`tabular-nums` en Windows** — diferido en la
+  v0.6.0 (ADR-0244): la clave entró al vocabulario IR con Web
+  (`font-variant-numeric` vía CSSOM), Android (`fontFeatureSettings
+  = "tnum"`) y Linux (`font-variant-numeric` en el CSS GTK del
+  nodo), pero Windows la degrada a no-op documentado. WinUI 3 no
+  expone OpenType features por API tipada en `TextBlock`/`TextBox`;
+  vías posibles: DWrite directo (`IDWriteTypography` +
+  `IDWriteTextLayout` bajando del managed layer, como ya se hace
+  para medición) o `Typography` attached props vía XAML parseado en
+  tiempo de aplicación. Hasta cerrarlo, los dígitos tabulares de
+  `ElurStatCard`/roles `display`/`caption`/`mono` de
+  `@elurjs/universal-ui` no son monoespaciados en Windows.
 
 ### Actualización 2026-11-19 — AutomationPeer + nav-* windows
 

@@ -151,7 +151,29 @@ private class ViewsCanvasImpl(context: Context) : View(context) {
                     )
                     paint.style = Paint.Style.FILL
                 }
-                "path" -> {
+                "arc" -> {
+                    val x = c.optDouble("x").toFloat()
+                    val y = c.optDouble("y").toFloat()
+                    val r = c.optDouble("r").toFloat()
+                    val startDeg = Math.toDegrees(c.optDouble("startAngle", 0.0)).toFloat()
+                    val endDeg = Math.toDegrees(c.optDouble("endAngle", Math.PI * 2)).toFloat()
+                    val sweep = endDeg - startDeg
+                    val oval = RectF(x - r, y - r, x + r, y + r)
+                    if (c.has("fill")) {
+                        paint.style = Paint.Style.FILL
+                        paint.color = parseElurColor(c.optString("fill"), Color.BLACK)
+                        canvas.drawArc(oval, startDeg, sweep, true, paint)
+                    }
+                    if (c.has("stroke")) {
+                        paint.style = Paint.Style.STROKE
+                        paint.strokeCap = Paint.Cap.ROUND
+                        paint.color = parseElurColor(c.optString("stroke"), Color.BLACK)
+                        paint.strokeWidth = c.optDouble("lineWidth", 1.0).toFloat()
+                        canvas.drawArc(oval, startDeg, sweep, false, paint)
+                        paint.style = Paint.Style.FILL
+                    }
+                }
+                "path", "svgPath" -> {
                     val p: Path? = PathParser.createPathFromPathData(c.optString("d"))
                     if (p != null) {
                         if (c.has("fill")) {
@@ -161,6 +183,8 @@ private class ViewsCanvasImpl(context: Context) : View(context) {
                         }
                         if (c.has("stroke")) {
                             paint.style = Paint.Style.STROKE
+                            paint.strokeCap = Paint.Cap.ROUND
+                            paint.strokeJoin = Paint.Join.ROUND
                             paint.color = parseElurColor(c.optString("stroke"), Color.BLACK)
                             paint.strokeWidth = c.optDouble("lineWidth", 1.0).toFloat()
                             canvas.drawPath(p, paint)

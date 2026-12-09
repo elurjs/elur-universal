@@ -9,9 +9,11 @@
 #include "elur_js.h"
 #include "elur_layout_host.h"
 #include <algorithm>
+#include <cctype>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace elur {
@@ -59,6 +61,7 @@ std::string jsonEscape(const std::string &s) {
 } // namespace
 
 static void onInsertText(GtkEditable *, gchar *, gint, gint *, gpointer);
+static void onCanvasDraw(GtkDrawingArea *, cairo_t *, int, int, gpointer);
 
 GtkWidget *Applicator::makeWidget(const std::string &type, AppNode &n) {
   GtkWidget *w;
@@ -88,6 +91,10 @@ GtkWidget *Applicator::makeWidget(const std::string &type, AppNode &n) {
   } else if (type == "image") {
     w = gtk_picture_new();
     gtk_picture_set_content_fit(GTK_PICTURE(w), GTK_CONTENT_FIT_COVER);
+  } else if (type == "canvas") {
+    w = gtk_drawing_area_new();
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(w), onCanvasDraw,
+                                   GINT_TO_POINTER(n.id), nullptr);
   } else if (type == "switch") {
     w = gtk_switch_new();
   } else if (type == "slider") {
@@ -129,6 +136,317 @@ GtkWidget *Applicator::makeWidget(const std::string &type, AppNode &n) {
   gtk_widget_add_css_class(w, "elur-node");
   gtk_widget_add_css_class(w, nodeClass(n.id).c_str());
   return w;
+}
+
+// ── Canvas draw-list (ADR-0020) sobre Cairo (GtkDrawingArea) ───────
+static bool parseCairoColor(const std::string &raw, double &r, double &g,
+                            double &b, double &a) {
+  std::string s = raw;
+  while (!s.empty() && std::isspace((unsigned char)s.front())) s.erase(s.begin());
+  while (!s.empty() && std::isspace((unsigned char)s.back())) s.pop_back();
+  if (s.empty()) return false;
+  a = 1.0;
+  if (s[0] == '#') {
+    std::string h = s.substr(1);
+    auto hex2 = [](const std::string &str, size_t off) -> int {
+      return std::stoi(str.substr(off, 2), nullptr, 16);
+    };
+    try {
+      if (h.size() == 3) {
+        r = std::stoi(std::string(2, h[0]), nullptr, 16) / 255.0;
+        g = std::stoi(std::string(2, h[1]), nullptr, 16) / 255.0;
+        b = std::stoi(std::string(2, h[2]), nullptr, 16) / 255.0;
+        return true;
+      }
+      if (h.size() == 6) {
+        r = hex2(h, 0) / 255.0;
+        g = hex2(h, 2) / 255.0;
+        b = hex2(h, 4) / 255.0;
+        return true;
+      }
+      if (h.size() == 8) {
+        r = hex2(h, 0) / 255.0;
+        g = hex2(h, 2) / 255.0;
+        b = hex2(h, 4) / 255.0;
+        a = hex2(h, 6) / 255.0;
+        return true;
+      }
+    } catch (...) {
+      return false;
+    }
+    return false;
+  }
+  if (s.rfind("rgba(", 0) == 0 || s.rfind("rgb(", 0) == 0) {
+    size_t lp = s.find('(');
+    size_t rp = s.rfind(')');
+    if (lp == std::string::npos || rp == std::string::npos || rp <= lp) return false;
+    std::string inner = s.substr(lp + 1, rp - lp - 1);
+    double vals[4] = {0, 0, 0, 1};
+    int idx = 0;
+    size_t start = 0;
+    while (idx < 4 && start < inner.size()) {
+      size_t comma = inner.find(',', start);
+      std::string tok = inner.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+      try { vals[idx++] = std::stod(tok); } catch (...) { return false; }
+      if (comma == std::string::npos) break;
+      start = comma + 1;
+    }
+    if (idx < 3) return false;
+    r = std::clamp(vals[0] / 255.0, 0.0, 1.0);
+    g = std::clamp(vals[1] / 255.0, 0.0, 1.0);
+    b = std::clamp(vals[2] / 255.0, 0.0, 1.0);
+    a = idx >= 4 ? std::clamp(vals[3], 0.0, 1.0) : 1.0;
+    return true;
+  }
+  if (s == "white") { r = g = b = 1.0; return true; }
+  if (s == "black") { r = g = b = 0.0; return true; }
+  if (s == "transparent") { r = g = b = a = 0.0; return true; }
+  return false;
+}
+
+static void addSvgArcToCairo(cairo_t *cr, double x1, double y1, double rx,
+                             double ry, double phiDeg, int largeArc, int sweep,
+                             double x2, double y2) {
+  rx = std::fabs(rx);
+  ry = std::fabs(ry);
+  if (rx < 1e-6 || ry < 1e-6 || (std::fabs(x1 - x2) < 1e-6 && std::fabs(y1 - y2) < 1e-6)) {
+    cairo_line_to(cr, x2, y2);
+    return;
+  }
+  const double pi = 3.14159265358979323846;
+  double phi = phiDeg * pi / 180.0;
+  double cp = std::cos(phi), sp = std::sin(phi);
+  double dx2 = (x1 - x2) / 2.0, dy2 = (y1 - y2) / 2.0;
+  double x1p = cp * dx2 + sp * dy2;
+  double y1p = -sp * dx2 + cp * dy2;
+  double lambda = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+  if (lambda > 1.0) {
+    double sl = std::sqrt(lambda);
+    rx *= sl;
+    ry *= sl;
+  }
+  double num = std::max(0.0, rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p);
+  double den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
+  double coef = (den > 1e-12 ? std::sqrt(num / den) : 0.0) * (largeArc == sweep ? -1.0 : 1.0);
+  double cxp = coef * (rx * y1p / ry);
+  double cyp = coef * (-ry * x1p / rx);
+  double cx = cp * cxp - sp * cyp + (x1 + x2) / 2.0;
+  double cy = sp * cxp + cp * cyp + (y1 + y2) / 2.0;
+  auto angle = [](double ux, double uy, double vx, double vy) -> double {
+    double dot = ux * vx + uy * vy;
+    double len = std::sqrt((ux * ux + uy * uy) * (vx * vx + vy * vy));
+    double c = len > 1e-12 ? std::clamp(dot / len, -1.0, 1.0) : 1.0;
+    double a = std::acos(c);
+    return (ux * vy - uy * vx < 0.0) ? -a : a;
+  };
+  double ux = (x1p - cxp) / rx, uy = (y1p - cyp) / ry;
+  double vx = (-x1p - cxp) / rx, vy = (-y1p - cyp) / ry;
+  double th1 = angle(1.0, 0.0, ux, uy);
+  double dth = angle(ux, uy, vx, vy);
+  if (!sweep && dth > 0) dth -= 2.0 * pi;
+  if (sweep && dth < 0) dth += 2.0 * pi;
+  int segs = std::max(1, (int)std::ceil(std::fabs(dth) / (pi / 4.0)));
+  double delta = dth / segs;
+  for (int i = 0; i < segs; i++) {
+    double t1 = th1 + i * delta;
+    double t2 = t1 + delta;
+    double alpha = (4.0 / 3.0) * std::tan(delta / 4.0);
+    double cos1 = std::cos(t1), sin1 = std::sin(t1);
+    double cos2 = std::cos(t2), sin2 = std::sin(t2);
+    auto mapPt = [&](double px, double py, double &ox, double &oy) {
+      ox = cx + cp * (rx * px) - sp * (ry * py);
+      oy = cy + sp * (rx * px) + cp * (ry * py);
+    };
+    double c1x, c1y, c2x, c2y, ex, ey;
+    mapPt(cos1 - alpha * sin1, sin1 + alpha * cos1, c1x, c1y);
+    mapPt(cos2 + alpha * sin2, sin2 - alpha * cos2, c2x, c2y);
+    mapPt(cos2, sin2, ex, ey);
+    cairo_curve_to(cr, c1x, c1y, c2x, c2y, ex, ey);
+  }
+}
+
+static void traceSvgPathCairo(cairo_t *cr, const std::string &d) {
+  size_t i = 0, n = d.size();
+  auto skip = [&]() {
+    while (i < n && (std::isspace((unsigned char)d[i]) || d[i] == ',')) i++;
+  };
+  auto readNum = [&](double &out) -> bool {
+    skip();
+    if (i >= n) return false;
+    const char *start = d.c_str() + i;
+    char *end = nullptr;
+    out = std::strtod(start, &end);
+    if (end == start) return false;
+    i = (size_t)(end - d.c_str());
+    return true;
+  };
+  auto readFlag = [&](int &out) -> bool {
+    skip();
+    if (i >= n || (d[i] != '0' && d[i] != '1')) return false;
+    out = d[i++] - '0';
+    return true;
+  };
+  char cmd = 0;
+  double cx = 0, cy = 0, sx = 0, sy = 0, prevC2x = 0, prevC2y = 0;
+  char prevCmd = 0;
+  while (i < n) {
+    skip();
+    if (i >= n) break;
+    if (std::isalpha((unsigned char)d[i])) {
+      cmd = d[i++];
+    } else if (!cmd) {
+      break;
+    }
+    bool rel = std::islower((unsigned char)cmd);
+    char u = (char)std::toupper((unsigned char)cmd);
+    if (u == 'M') {
+      double x, y;
+      if (!readNum(x) || !readNum(y)) break;
+      if (rel) { x += cx; y += cy; }
+      cairo_move_to(cr, x, y);
+      cx = sx = x; cy = sy = y;
+      cmd = rel ? 'l' : 'L';
+    } else if (u == 'L') {
+      double x, y;
+      if (!readNum(x) || !readNum(y)) break;
+      if (rel) { x += cx; y += cy; }
+      cairo_line_to(cr, x, y);
+      cx = x; cy = y;
+    } else if (u == 'H') {
+      double x;
+      if (!readNum(x)) break;
+      if (rel) x += cx;
+      cairo_line_to(cr, x, cy);
+      cx = x;
+    } else if (u == 'V') {
+      double y;
+      if (!readNum(y)) break;
+      if (rel) y += cy;
+      cairo_line_to(cr, cx, y);
+      cy = y;
+    } else if (u == 'C') {
+      double x1, y1, x2, y2, x, y;
+      if (!readNum(x1) || !readNum(y1) || !readNum(x2) || !readNum(y2) || !readNum(x) || !readNum(y)) break;
+      if (rel) { x1 += cx; y1 += cy; x2 += cx; y2 += cy; x += cx; y += cy; }
+      cairo_curve_to(cr, x1, y1, x2, y2, x, y);
+      prevC2x = x2; prevC2y = y2; cx = x; cy = y;
+    } else if (u == 'S') {
+      double x2, y2, x, y;
+      if (!readNum(x2) || !readNum(y2) || !readNum(x) || !readNum(y)) break;
+      double x1 = (prevCmd == 'C' || prevCmd == 'S') ? (2 * cx - prevC2x) : cx;
+      double y1 = (prevCmd == 'C' || prevCmd == 'S') ? (2 * cy - prevC2y) : cy;
+      if (rel) { x2 += cx; y2 += cy; x += cx; y += cy; }
+      cairo_curve_to(cr, x1, y1, x2, y2, x, y);
+      prevC2x = x2; prevC2y = y2; cx = x; cy = y;
+    } else if (u == 'Q') {
+      double qx, qy, x, y;
+      if (!readNum(qx) || !readNum(qy) || !readNum(x) || !readNum(y)) break;
+      if (rel) { qx += cx; qy += cy; x += cx; y += cy; }
+      double c1x = cx + (2.0 / 3.0) * (qx - cx), c1y = cy + (2.0 / 3.0) * (qy - cy);
+      double c2x = x + (2.0 / 3.0) * (qx - x), c2y = y + (2.0 / 3.0) * (qy - y);
+      cairo_curve_to(cr, c1x, c1y, c2x, c2y, x, y);
+      prevC2x = c2x; prevC2y = c2y; cx = x; cy = y;
+    } else if (u == 'A') {
+      double rx, ry, rot, x, y;
+      int la, sw;
+      if (!readNum(rx) || !readNum(ry) || !readNum(rot) || !readFlag(la) || !readFlag(sw) || !readNum(x) || !readNum(y)) break;
+      if (rel) { x += cx; y += cy; }
+      addSvgArcToCairo(cr, cx, cy, rx, ry, rot, la, sw, x, y);
+      cx = x; cy = y;
+    } else if (u == 'Z') {
+      cairo_close_path(cr);
+      cx = sx; cy = sy;
+      cmd = 0;
+    } else {
+      break;
+    }
+    prevCmd = u;
+  }
+}
+
+static void onCanvasDraw(GtkDrawingArea *, cairo_t *cr, int width, int height,
+                         gpointer userData) {
+  int id = GPOINTER_TO_INT(userData);
+  auto it = g_app.nodes_.find(id);
+  if (it == g_app.nodes_.end()) return;
+  const modules::Json &cmds = it->second.canvasDraw;
+  if (cmds.kind != modules::Json::Arr) return;
+  auto num = [](const modules::Json *j, double def) -> double {
+    return (j && j->kind == modules::Json::Num) ? j->num : def;
+  };
+  auto str = [](const modules::Json *j) -> std::string {
+    return (j && j->kind == modules::Json::Str) ? j->str : "";
+  };
+  for (const auto &c : cmds.arr) {
+    if (c.kind != modules::Json::Obj) continue;
+    std::string op = str(c.get("op"));
+    if (op == "save") {
+      cairo_save(cr);
+    } else if (op == "restore") {
+      cairo_restore(cr);
+    } else if (op == "translate") {
+      cairo_translate(cr, num(c.get("x"), 0), num(c.get("y"), 0));
+    } else if (op == "rotate") {
+      cairo_rotate(cr, num(c.get("deg"), 0) * 3.14159265358979323846 / 180.0);
+    } else if (op == "scale") {
+      double sx = num(c.get("x"), 1.0);
+      double sy = c.get("y") ? num(c.get("y"), sx) : sx;
+      cairo_scale(cr, sx, sy);
+    } else if (op == "clear") {
+      double r, g, b, a;
+      if (parseCairoColor(str(c.get("color")), r, g, b, a)) {
+        cairo_save(cr);
+        cairo_set_source_rgba(cr, r, g, b, a);
+        cairo_rectangle(cr, 0, 0, width, height);
+        cairo_fill(cr);
+        cairo_restore(cr);
+      }
+    } else if (op == "circle" || op == "arc") {
+      double x = num(c.get("x"), 0), y = num(c.get("y"), 0), rad = num(c.get("r"), 0);
+      double a0 = op == "arc" ? num(c.get("startAngle"), 0) : 0.0;
+      double a1 = op == "arc" ? num(c.get("endAngle"), 2 * 3.14159265358979323846) : 2 * 3.14159265358979323846;
+      cairo_new_sub_path(cr);
+      cairo_arc(cr, x, y, rad, a0, a1);
+      double r, g, b, a;
+      if (parseCairoColor(str(c.get("fill")), r, g, b, a)) {
+        cairo_set_source_rgba(cr, r, g, b, a);
+        if (c.get("stroke")) cairo_fill_preserve(cr); else cairo_fill(cr);
+      }
+      if (parseCairoColor(str(c.get("stroke")), r, g, b, a)) {
+        cairo_set_source_rgba(cr, r, g, b, a);
+        cairo_set_line_width(cr, num(c.get("lineWidth"), 1.0));
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_stroke(cr);
+      }
+    } else if (op == "line") {
+      double r, g, b, a;
+      if (parseCairoColor(str(c.get("stroke")), r, g, b, a)) {
+        cairo_move_to(cr, num(c.get("x1"), 0), num(c.get("y1"), 0));
+        cairo_line_to(cr, num(c.get("x2"), 0), num(c.get("y2"), 0));
+        cairo_set_source_rgba(cr, r, g, b, a);
+        cairo_set_line_width(cr, num(c.get("lineWidth"), 1.0));
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_stroke(cr);
+      }
+    } else if (op == "path" || op == "svgPath") {
+      std::string d = str(c.get("d"));
+      if (d.empty()) continue;
+      cairo_new_path(cr);
+      traceSvgPathCairo(cr, d);
+      double r, g, b, a;
+      if (parseCairoColor(str(c.get("fill")), r, g, b, a)) {
+        cairo_set_source_rgba(cr, r, g, b, a);
+        if (c.get("stroke")) cairo_fill_preserve(cr); else cairo_fill(cr);
+      }
+      if (parseCairoColor(str(c.get("stroke")), r, g, b, a)) {
+        cairo_set_source_rgba(cr, r, g, b, a);
+        cairo_set_line_width(cr, num(c.get("lineWidth"), 1.0));
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+        cairo_stroke(cr);
+      }
+    }
+  }
 }
 
 void Applicator::createNode(int id, const std::string &type) {
@@ -2509,6 +2827,12 @@ void Applicator::applyProp(int id, const std::string &key, JSValueConst v,
     n.spans =
         parsed.kind == modules::Json::Arr ? std::move(parsed) : modules::Json();
     materializeSpans(n);
+  } else if (key == "draw" && n.type == "canvas") {
+    modules::Json parsed;
+    jsToJson(ctx, v, parsed);
+    n.canvasDraw =
+        parsed.kind == modules::Json::Arr ? std::move(parsed) : modules::Json();
+    gtk_widget_queue_draw(n.w);
   } else if (key == "stateStyle") {
     // ADR-0131 — variantes por estado → reglas `.elur-n<ID>:<pseudo>`
     // en el CssProvider del nodo (applyVisualCss). El cambio de estado
@@ -2861,6 +3185,7 @@ void Applicator::applyStyle(int id, const std::string &key, bool isNum,
       "borderColor",           "borderStyle",           "fontSize",
       "fontWeight",            "fontFamily",            "fontStyle",
       "letterSpacing",         "textDecoration",        "accentColor",
+      "fontVariant",
   };
   bool isVisual = false;
   for (const char *k : VISUAL)
@@ -4087,6 +4412,12 @@ void Applicator::applyVisualCss(AppNode &n) {
     put("font-style", v);
   if (std::string v = find("letterSpacing"); !v.empty())
     put("letter-spacing", v + "px");
+  // ADR-0244: fontVariant "tabular-nums"|"normal" mapea 1:1 al
+  // numeric-spacing de CSS Fonts 3 — GTK4 lo traduce a la feature
+  // OpenType `tnum` del PangoLayout, así que render y medida del
+  // label usan los mismos avances tabulares (sin divergencia px).
+  if (std::string v = find("fontVariant"); !v.empty())
+    put("font-variant-numeric", v);
   if (std::string v = find("__pad"); !v.empty())
     put("padding", v);
   if (std::string v = find("textDecoration"); !v.empty()) {
@@ -4571,13 +4902,17 @@ static void measureTextLayout(AppNode &n, PangoLayout *real, const char *txt,
   pango_layout_set_attributes(pl, pango_layout_get_attributes(real));
   pango_layout_set_ellipsize(pl, pango_layout_get_ellipsize(real));
   pango_layout_set_wrap(pl, PANGO_WRAP_WORD_CHAR);
-  int avail = (wMode == 0) ? -1 : (int)w * PANGO_SCALE;
+  int avail = (wMode == 0) ? -1 : (int)std::ceil(w) * PANGO_SCALE;
   pango_layout_set_width(pl, avail);
   // Pango: altura negativa = máximo de líneas (mismo contrato que
   // GtkLabel.lines; el measure debe respetarlo, no solo el pintado).
   pango_layout_set_height(pl, maxLines > 0 ? -maxLines : -1);
-  int pw = 0, ph = 0;
-  pango_layout_get_pixel_size(pl, &pw, &ph);
+  // pango_layout_get_size + ceil (no get_pixel_size que redondea hacia abajo
+  // subpíxeles como 35.4 -> 35 y provoca wrap espurio en la pasada EXACTLY=35).
+  int pangoW = 0, pangoH = 0;
+  pango_layout_get_size(pl, &pangoW, &pangoH);
+  int pw = (pangoW + PANGO_SCALE - 1) / PANGO_SCALE;
+  int ph = (pangoH + PANGO_SCALE - 1) / PANGO_SCALE;
   ow = (wMode == 1) ? w : (float)pw;
   if (wMode == 2 && ow > w)
     ow = w;
@@ -4600,20 +4935,25 @@ static void measureLabel(AppNode &n, GtkLabel *lbl, float w, int wMode, float h,
     ow = oh = 0;
     return;
   }
+  // Fuerza resolución de CSS (font-family, font-weight, letter-spacing) sobre
+  // el GtkLabel y obtiene el ancho natural exacto que GTK4 necesita para
+  // pintar sin ellipsizar (pango_layout_get_attributes no incluye CSS
+  // letter-spacing, lo que causaba "+1 h..." espurio en píldoras con maxLines=1).
+  int minNat = 0, natW = 0;
+  gtk_widget_measure(GTK_WIDGET(lbl), GTK_ORIENTATION_HORIZONTAL, -1, &minNat,
+                     &natW, nullptr, nullptr);
   PangoLayout *real = gtk_label_get_layout(lbl);
-  if (!real) {
-    // Fuerza creación del layout interno del label.
-    int m = 0, nt = 0;
-    gtk_widget_measure(GTK_WIDGET(lbl), GTK_ORIENTATION_HORIZONTAL, -1, &m, &nt,
-                       nullptr, nullptr);
-    real = gtk_label_get_layout(lbl);
-  }
   if (!real) {
     ow = oh = 0;
     return;
   }
   measureTextLayout(n, real, gtk_label_get_text(lbl),
                     gtk_label_get_lines(lbl), w, wMode, h, hMode, ow, oh);
+  if (wMode == 0) {
+    float cssNatural = (float)natW + n.padL + n.padR;
+    if (cssNatural > ow)
+      ow = cssNatural;
+  }
 }
 
 // text-input: misma medida de contenido que EditText (layout off-UI +
@@ -4632,9 +4972,11 @@ static void measureEntry(AppNode &n, GtkEntry *e, float w, int wMode, float h,
     return;
   }
   pango_layout_set_wrap(pl, PANGO_WRAP_WORD_CHAR);
-  pango_layout_set_width(pl, (wMode == 0) ? -1 : (int)w * PANGO_SCALE);
-  int pw = 0, ph = 0;
-  pango_layout_get_pixel_size(pl, &pw, &ph);
+  pango_layout_set_width(pl, (wMode == 0) ? -1 : (int)std::ceil(w) * PANGO_SCALE);
+  int pangoW = 0, pangoH = 0;
+  pango_layout_get_size(pl, &pangoW, &pangoH);
+  int pw = (pangoW + PANGO_SCALE - 1) / PANGO_SCALE;
+  int ph = (pangoH + PANGO_SCALE - 1) / PANGO_SCALE;
   g_object_unref(pl);
   ow = (wMode == 1) ? w : (float)pw;
   if (wMode == 2 && ow > w)

@@ -120,7 +120,7 @@ object ElurRowLayout {
 
     /** YGMeasureMode → MeasureSpec: 0=Undefined→UNSPECIFIED, 1=Exactly, 2=AtMost. */
     private fun spec(v: Float, mode: Int): Int {
-        val size = if (v.isFinite() && v > 0) Math.round(v) else 0
+        val size = if (v.isFinite() && v > 0) kotlin.math.ceil(v.toDouble()).toInt() else 0
         return when (mode) {
             1 -> View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
             2 -> View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.AT_MOST)

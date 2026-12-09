@@ -129,7 +129,7 @@ describe("sdui gateway (ADR-0182 P1)", () => {
         }
     });
 
-    it("fallback: canvas en linux sirve el sub-árbol declarado", () => {
+    it("fallback: canvas en windows sirve el sub-árbol declarado", () => {
         const env: SduiEnvelope = {
             sdui: SDUI_VERSION,
             doc: {
@@ -139,7 +139,7 @@ describe("sdui gateway (ADR-0182 P1)", () => {
                 },
             },
         };
-        const r = serveEnvelope(env, PROFILE({ platform: "linux" }));
+        const r = serveEnvelope(env, PROFILE({ platform: "windows" }));
         expect(r.mode).toBe("live");
         if (r.mode === "live") {
             expect(r.envelope.doc.root?.type).toBe("text");
@@ -152,7 +152,7 @@ describe("sdui gateway (ADR-0182 P1)", () => {
             serveEnvelope({
                 sdui: SDUI_VERSION,
                 doc: { root: { type: "canvas" } },
-            }, PROFILE({ platform: "linux" }));
+            }, PROFILE({ platform: "windows" }));
             expect.unreachable();
         } catch (e) {
             expect(diags(e).some((d) => d.rule === "sdui.node.platform"))
@@ -170,7 +170,7 @@ describe("sdui gateway (ADR-0182 P1)", () => {
                     then: { type: "canvas", fallback: { type: "row" } },
                 },
             ],
-        }, "linux");
+        }, "windows");
         expect(n.children?.[0].type).toBe("text");
         expect(n.children?.[1].then?.type).toBe("row");
     });

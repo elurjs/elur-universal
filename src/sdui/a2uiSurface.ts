@@ -17,6 +17,7 @@ import { batch } from "@elurjs/core/signals";
 import {
     a2uiSignalName, createA2uiRenderer,
     type A2uiMutationSpec, type A2uiMutationStatus, type A2uiRenderer,
+    type A2uiRendererOpts,
 } from "./a2ui";
 import {
     grantAllows, mountEnvelope, SENSITIVE_ACTION_MODULES, urlHost,
@@ -57,6 +58,8 @@ export interface MountA2uiSurfaceOptions
      * estructural (default: `true`).
      */
     preserveDrafts?: boolean;
+    /** Opciones reenviadas al renderer A2UI (ej. `designAdapter`, `catalogRegistry`). */
+    rendererOpts?: A2uiRendererOpts;
 }
 
 export interface A2uiMutationState {
@@ -664,5 +667,5 @@ export function createA2uiSurface(
     surfaceId: string,
     opts: MountA2uiSurfaceOptions,
 ): A2uiSurfaceHandle {
-    return mountA2uiSurface(createA2uiRenderer(), surfaceId, opts);
+    return mountA2uiSurface(createA2uiRenderer(opts.rendererOpts), surfaceId, opts);
 }

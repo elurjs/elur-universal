@@ -5,19 +5,20 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
     a11yRules, A2UI_COMPONENTS, A2UI_WIRE_VERSION, a2uiFrameHash, a2uiSnapshotHash,
-    buildA2aAgentCard, compileSduiSchema, createA2uiRenderer, createAguiAdapter,
-    createSduiTelemetry, createTransparencyLog, diffEnvelopes, envelopeHash,
-    irToOracleInput, isolateUntrustedActionData, layoutRules, mountEnvelope,
-    SDUI_VERSION, serveEnvelope, signA2uiFrameWith, signEnvelopeWith,
-    simulateEnvelope, STANDARD_PERMISSIONS, validateEnvelope,
-    verifyA2uiSignature, verifyEnvelopeSignature, verifyRfc9421Request,
-    verifySignedAction, verifySignedEpochReset, verifySignedKeyset,
-    type A2aAgentCard, type AguiAdapter, type AguiEvent, type Diagnostic,
-    type IsolatedActionForAgent, type OracleEvaluator, type SchemaFormat,
-    type SduiEnvelope, type SduiManifest, type SduiProfile, type SduiSigner,
-    type SduiTelemetry, type SignedA2uiFrame, type SignedClientAction,
-    type SignedEpochReset, type SignedKeyset, type SimulatedEvent,
-    type TransparencyLog, type VerifyFn,
+    buildA2aAgentCard, compileSduiSchema, computeDesignScore, createA2uiRenderer,
+    createAguiAdapter, createSduiTelemetry, createTransparencyLog, designRules,
+    diffEnvelopes, envelopeHash, irToOracleInput, isolateUntrustedActionData,
+    layoutRules, mountEnvelope, runExtendedOracleChecks, SDUI_VERSION, serveEnvelope,
+    signA2uiFrameWith, signEnvelopeWith, simulateEnvelope, STANDARD_PERMISSIONS,
+    validateEnvelope, verifyA2uiSignature, verifyEnvelopeSignature,
+    verifyRfc9421Request, verifySignedAction, verifySignedEpochReset,
+    verifySignedKeyset,
+    type A2aAgentCard, type A2uiDesignAdapter, type AguiAdapter, type AguiEvent,
+    type CatalogRegistry, type Diagnostic, type IsolatedActionForAgent,
+    type OracleEvaluator, type SchemaFormat, type SduiEnvelope, type SduiManifest,
+    type SduiProfile, type SduiSigner, type SduiTelemetry, type SignedA2uiFrame,
+    type SignedClientAction, type SignedEpochReset, type SignedKeyset,
+    type SimulatedEvent, type TransparencyLog, type VerifyFn,
 } from "../../../src/sdui/index";
 import { buildA2uiDataPatches, buildA2uiFrame } from "./builders";
 import { createWebCryptoVerifier } from "./signers";
@@ -125,6 +126,10 @@ export type SduiGatewayConfig = {
     authenticateUser?: UserAuthenticator;
     /** ADR-0242 — si es `true`, rechaza peticiones Data Plane sin usuario autenticado con HTTP 401. */
     requireUserAuth?: boolean;
+    /** Capa de presentación no-invasiva opcional (`@elurjs/universal-ui`) para `a2ui_inspect`. */
+    designAdapter?: A2uiDesignAdapter;
+    /** Registry opcional de catálogos custom firmados (ej. `universal-ui/v1`) anunciado por MCP. */
+    catalogRegistry?: CatalogRegistry;
 };
 
 export type SduiGateway = {
@@ -1321,7 +1326,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                     id: msg.id ?? null,
                     result: {
                         tools: [
-                            { name: "sdui_catalog", description: "Catálogo normativo SDUI/A2UI v2 (componentes, permisos estándar, hooks de ciclo de vida y mutaciones)", inputSchema: { type: "object", properties: {} } },
+                            { name: "sdui_catalog", description: "Catálogo normativo SDUI/A2UI v2 + catálogos custom firmados (Elur Forma / responsive), permisos estándar, hooks de ciclo de vida y mutaciones", inputSchema: { type: "object", properties: {} } },
                             { name: "sdui_schema", description: "Compila gramática/Structured Output (json-schema|openai|anthropic|gemini|gbnf)", inputSchema: { type: "object", properties: { format: { type: "string" }, profile: { type: "string" }, version: { type: "string" }, components: { type: "array", items: { type: "string" } } } } },
                             { name: "sdui_validate", description: "Valida un SduiEnvelope v2 y devuelve diagnósticos", inputSchema: { type: "object", required: ["envelope"], properties: { envelope: { type: "object" } } } },
                             { name: "sdui_lower", description: "Baja un SduiEnvelope al IRDocument vigente", inputSchema: { type: "object", required: ["envelope"], properties: { envelope: { type: "object" } } } },
@@ -1351,7 +1356,13 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                 const inspectEnvelopeGeometry = (
                     env: SduiEnvelope,
                     vpArg?: unknown,
-                ): { ok: boolean; engine: string; viewports: Record<string, unknown>; diagnostics: Diagnostic[] } => {
+                ): {
+                    ok: boolean;
+                    engine: string;
+                    viewports: Record<string, unknown>;
+                    checks?: Record<string, unknown>;
+                    diagnostics: Diagnostic[];
+                } => {
                     const val = validateEnvelope(env);
                     if (!val.ok) {
                         return { ok: false, engine: config.oracle?.engine ?? "static", viewports: {}, diagnostics: val.diagnostics };
@@ -1370,14 +1381,18 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                     const mounted = mountEnvelope(env, {}, { mode: "static" });
                     const allDiags: Diagnostic[] = [...val.diagnostics, ...mounted.diagnostics];
                     const viewports: Record<string, unknown> = {};
+                    const includeContentSize = config.oracle?.engine === "taffy";
                     for (const vp of vps) {
-                        const input = irToOracleInput(mounted.document.root, mounted.signals, { w: vp.w, h: vp.h });
+                        const input = irToOracleInput(mounted.document.root, mounted.signals, { w: vp.w, h: vp.h }, {
+                            includeContentSize,
+                        });
                         const vpDiags: Diagnostic[] = [...input.diags];
-                        let rects: Record<string, { x: number; y: number; w: number; h: number }> = {};
+                        let rects: Record<string, { x: number; y: number; w: number; h: number; cw?: number; ch?: number }> = {};
                         if (config.oracle) {
                             rects = config.oracle.evalRects(input.lines.join("\n"));
                             vpDiags.push(...layoutRules(input.nodes, rects, { w: vp.w, h: vp.h }));
-                            vpDiags.push(...a11yRules(input.nodes, rects));
+                            vpDiags.push(...a11yRules(input.nodes, rects, { viewportWidth: vp.w }));
+                            vpDiags.push(...designRules(input.nodes, rects, { w: vp.w, h: vp.h }));
                         }
                         allDiags.push(...vpDiags);
                         const errs = vpDiags.filter((d) => d.severity === "error");
@@ -1391,14 +1406,42 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                             diagnostics: vpDiags,
                         };
                     }
+                    const primaryVp = vps[0] ?? { w: 390, h: 844 };
+                    const extChecks = config.oracle
+                        ? runExtendedOracleChecks(
+                            mounted.document.root,
+                            mounted.signals,
+                            (prog) => config.oracle!.evalRects(prog),
+                            { w: primaryVp.w, h: primaryVp.h },
+                        )
+                        : null;
+                    const checks = extChecks
+                        ? {
+                            safeArea: { ok: extChecks.safeArea.ok, warnings: extChecks.safeArea.warnings },
+                            fontScale135: { ok: extChecks.fontScale135.ok, warnings: extChecks.fontScale135.warnings },
+                            rtlParity: { ok: extChecks.rtlParity.ok, warnings: extChecks.rtlParity.warnings },
+                            design: {
+                                score: computeDesignScore(allDiags),
+                                infos: extChecks.design.infos,
+                                warnings: extChecks.design.warnings,
+                            },
+                        }
+                        : undefined;
                     return {
                         ok: allDiags.every((d) => d.severity !== "error"),
                         engine: config.oracle?.engine ?? "static",
                         viewports,
+                        ...(checks ? { checks } : {}),
                         diagnostics: allDiags,
                     };
                 };
                 if (name === "sdui_catalog") {
+                    const customCatalogManifests = config.catalogRegistry
+                        ? config.catalogRegistry.listManifests()
+                        : [];
+                    const hasUniversalUi = customCatalogManifests.some((m) =>
+                        m.catalogId.includes("universal-ui"),
+                    );
                     return replyTool({
                         sduiVersion: SDUI_VERSION,
                         a2uiWireVersion: A2UI_WIRE_VERSION,
@@ -1406,6 +1449,24 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                         signed: Boolean(config.signer),
                         oracleEngine: config.oracle?.engine ?? null,
                         a2uiComponents: [...A2UI_COMPONENTS],
+                        customCatalogs: config.catalogRegistry ? config.catalogRegistry.supportedCatalogIds() : [],
+                        customCatalogManifests,
+                        designAdapterEnabled: Boolean(config.designAdapter),
+                        designEngine: (hasUniversalUi || config.designAdapter)
+                            ? {
+                                name: "Elur Forma",
+                                package: "@elurjs/universal-ui",
+                                breakpoints: { compact: 600, medium: 840, expanded: 1040 },
+                                responsiveComponents: [
+                                    "ElurPage",
+                                    "ElurGrid",
+                                    "ElurSplit",
+                                    "ElurStatGrid",
+                                    "ElurNavigationShell",
+                                    "ElurFormGrid",
+                                ],
+                            }
+                            : null,
                         standardPermissions: [...STANDARD_PERMISSIONS],
                         lifecycleHooks: ["onMount", "onFocus"],
                         a2uiActionExtensions: ["event", "functionCall", "mutation", "requiresPermission", "permission", "module"],
@@ -1452,7 +1513,10 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                             const o = m as Record<string, { surfaceId?: string } | undefined>;
                             return o?.createSurface?.surfaceId ?? o?.updateComponents?.surfaceId ?? o?.updateDataModel?.surfaceId;
                         }).find((s): s is string => typeof s === "string" && s.length > 0) ?? "home");
-                    const r = createA2uiRenderer();
+                    const r = createA2uiRenderer({
+                        designAdapter: config.designAdapter,
+                        catalogRegistry: config.catalogRegistry,
+                    });
                     const applyDiags: Diagnostic[] = [];
                     for (const m of msgs) applyDiags.push(...r.apply(m));
                     const env = r.envelope(sid);
@@ -1471,6 +1535,7 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                         surfaceId: sid,
                         engine: report.engine,
                         viewports: report.viewports,
+                        ...(report.checks ? { checks: report.checks } : {}),
                         diagnostics: combined,
                     });
                 }
@@ -1484,6 +1549,9 @@ export function createSduiGateway(config: SduiGatewayConfig = {}): SduiGateway {
                         profile: a.profile === "full" ? "full" : "compact",
                         version: a.version === "0.9" ? "0.9" : "1.0",
                         components: Array.isArray(a.components) ? (a.components as string[]) : undefined,
+                        customCatalogs: config.catalogRegistry
+                            ? config.catalogRegistry.listManifests()
+                            : undefined,
                     }));
                 }
                 if (name === "sdui_simulate") {

@@ -70,6 +70,94 @@ function buildStyleSchema(profile: "compact" | "full"): Record<string, unknown> 
     };
 }
 
+function collectCustomPropSchemas(
+    opts: SchemaCompileOpts,
+    existingKeys: Set<string>,
+    dynamicString: Record<string, unknown>,
+): Record<string, Record<string, unknown>> {
+    const out: Record<string, Record<string, unknown>> = {};
+    if (!opts.customCatalogs || opts.customCatalogs.length === 0) return out;
+    const enumsByProp = new Map<string, Set<string>>();
+    const typeByProp = new Map<string, Set<string>>();
+    const descByProp = new Map<string, string>();
+
+    for (let i = 0; i < opts.customCatalogs.length; i++) {
+        const comps = opts.customCatalogs[i].components;
+        const compEntries = Object.entries(comps);
+        for (let j = 0; j < compEntries.length; j++) {
+            const schema = compEntries[j][1];
+            const propEntries = Object.entries(schema.props ?? {});
+            for (let k = 0; k < propEntries.length; k++) {
+                const [propName, spec] = propEntries[k];
+                if (existingKeys.has(propName)) continue;
+                let tSet = typeByProp.get(propName);
+                if (!tSet) {
+                    tSet = new Set();
+                    typeByProp.set(propName, tSet);
+                }
+                tSet.add(spec.type);
+                if (spec.description && !descByProp.has(propName)) {
+                    descByProp.set(propName, spec.description);
+                }
+                if (Array.isArray(spec.enum) && spec.enum.length > 0 && spec.type === "string") {
+                    let eSet = enumsByProp.get(propName);
+                    if (!eSet) {
+                        eSet = new Set();
+                        enumsByProp.set(propName, eSet);
+                    }
+                    for (let m = 0; m < spec.enum.length; m++) {
+                        eSet.add(String(spec.enum[m]));
+                    }
+                }
+            }
+        }
+    }
+
+    typeByProp.forEach((types, propName) => {
+        const desc = descByProp.get(propName);
+        if (types.size === 1) {
+            const only = Array.from(types)[0];
+            if (only === "string") {
+                const eSet = enumsByProp.get(propName);
+                if (eSet && eSet.size > 0) {
+                    out[propName] = {
+                        type: "string",
+                        enum: Array.from(eSet),
+                        ...(desc ? { description: desc } : {}),
+                    };
+                } else {
+                    out[propName] = desc
+                        ? { ...dynamicString, description: desc }
+                        : dynamicString;
+                }
+                return;
+            }
+            if (only === "number") {
+                out[propName] = { type: "number", ...(desc ? { description: desc } : {}) };
+                return;
+            }
+            if (only === "boolean") {
+                out[propName] = { type: "boolean", ...(desc ? { description: desc } : {}) };
+                return;
+            }
+            if (only === "array") {
+                out[propName] = {
+                    type: "array",
+                    items: {},
+                    ...(desc ? { description: desc } : {}),
+                };
+                return;
+            }
+            if (only === "object") {
+                out[propName] = { type: "object", ...(desc ? { description: desc } : {}) };
+                return;
+            }
+        }
+        out[propName] = desc ? { description: desc } : {};
+    });
+    return out;
+}
+
 function buildA2uiFlatJsonSchema(opts: SchemaCompileOpts): Record<string, unknown> {
     const profile = opts.profile ?? "compact";
     const version = opts.version ?? "1.0";
@@ -88,109 +176,118 @@ function buildA2uiFlatJsonSchema(opts: SchemaCompileOpts): Record<string, unknow
         ],
     };
 
+    const baseComponentProps: Record<string, Record<string, unknown>> = {
+        id: { type: "string", minLength: 1 },
+        component: { type: "string", enum: components },
+        text: dynamicString,
+        label: dynamicString,
+        variant: { type: "string" },
+        children: { type: "array", items: { type: "string" } },
+        child: { type: "string" },
+        value: {
+            oneOf: [
+                { type: "string" },
+                { type: "number" },
+                { type: "boolean" },
+                {
+                    type: "object",
+                    required: [pathProp],
+                    additionalProperties: false,
+                    properties: { [pathProp]: { type: "string" } },
+                },
+            ],
+        },
+        minValue: { type: "number" },
+        maxValue: { type: "number" },
+        steps: { type: "number" },
+        pending: { type: "boolean" },
+        style: buildStyleSchema(profile),
+        action: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+                event: {
+                    type: "object",
+                    required: ["name"],
+                    additionalProperties: false,
+                    properties: {
+                        name: { type: "string" },
+                        context: { type: "object" },
+                    },
+                },
+                functionCall: {
+                    type: "object",
+                    required: ["call"],
+                    additionalProperties: false,
+                    properties: {
+                        call: { type: "string" },
+                        args: { type: "object" },
+                    },
+                },
+                module: {
+                    type: "object",
+                    required: ["call"],
+                    additionalProperties: false,
+                    properties: {
+                        call: { type: "string" },
+                        args: { type: "object" },
+                        resultPath: { type: "string" },
+                        statusPath: { type: "string" },
+                        onResultEvent: { type: "string" },
+                    },
+                },
+                mutation: {
+                    type: "object",
+                    additionalProperties: false,
+                    properties: {
+                        id: { type: "string" },
+                        statusPath: { type: "string" },
+                        optimistic: { type: "object" },
+                        timeoutMs: { type: "number" },
+                    },
+                },
+                requiresPermission: {
+                    oneOf: [
+                        { type: "string", enum: [...STANDARD_PERMISSIONS] },
+                        {
+                            type: "object",
+                            required: ["permission"],
+                            additionalProperties: false,
+                            properties: {
+                                permission: { type: "string" },
+                                mode: { type: "string", enum: ["request", "check"] },
+                                statusPath: { type: "string" },
+                                deniedMessage: { type: "string" },
+                            },
+                        },
+                    ],
+                },
+                permission: {
+                    type: "object",
+                    required: ["action"],
+                    additionalProperties: false,
+                    properties: {
+                        action: { type: "string", enum: ["check", "request", "openSettings"] },
+                        name: { type: "string" },
+                        statusPath: { type: "string" },
+                        abortIfDenied: { type: "boolean" },
+                    },
+                },
+            },
+        },
+    };
+    const customProps = collectCustomPropSchemas(
+        opts,
+        new Set(Object.keys(baseComponentProps)),
+        dynamicString,
+    );
     const componentItem = {
         type: "object",
         required: ["id", "component"],
         additionalProperties: false,
         properties: {
-            id: { type: "string", minLength: 1 },
-            component: { type: "string", enum: components },
-            text: dynamicString,
-            label: dynamicString,
-            variant: { type: "string" },
-            children: { type: "array", items: { type: "string" } },
-            child: { type: "string" },
-            value: {
-                oneOf: [
-                    { type: "string" },
-                    { type: "number" },
-                    { type: "boolean" },
-                    {
-                        type: "object",
-                        required: [pathProp],
-                        additionalProperties: false,
-                        properties: { [pathProp]: { type: "string" } },
-                    },
-                ],
-            },
-            minValue: { type: "number" },
-            maxValue: { type: "number" },
-            steps: { type: "number" },
-            pending: { type: "boolean" },
-            style: buildStyleSchema(profile),
-            action: {
-                type: "object",
-                additionalProperties: false,
-                properties: {
-                    event: {
-                        type: "object",
-                        required: ["name"],
-                        additionalProperties: false,
-                        properties: {
-                            name: { type: "string" },
-                            context: { type: "object" },
-                        },
-                    },
-                    functionCall: {
-                        type: "object",
-                        required: ["call"],
-                        additionalProperties: false,
-                        properties: {
-                            call: { type: "string" },
-                            args: { type: "object" },
-                        },
-                    },
-                    module: {
-                        type: "object",
-                        required: ["call"],
-                        additionalProperties: false,
-                        properties: {
-                            call: { type: "string" },
-                            args: { type: "object" },
-                            resultPath: { type: "string" },
-                            statusPath: { type: "string" },
-                            onResultEvent: { type: "string" },
-                        },
-                    },
-                    mutation: {
-                        type: "object",
-                        additionalProperties: false,
-                        properties: {
-                            id: { type: "string" },
-                            statusPath: { type: "string" },
-                            optimistic: { type: "object" },
-                            timeoutMs: { type: "number" },
-                        },
-                    },
-                    requiresPermission: {
-                        oneOf: [
-                            { type: "string", enum: [...STANDARD_PERMISSIONS] },
-                            {
-                                type: "object",
-                                required: ["permission"],
-                                additionalProperties: false,
-                                properties: {
-                                    permission: { type: "string" },
-                                    mode: { type: "string", enum: ["request", "check"] },
-                                    statusPath: { type: "string" },
-                                    deniedMessage: { type: "string" },
-                                },
-                            },
-                        ],
-                    },
-                    permission: {
-                        type: "object",
-                        required: ["action"],
-                        additionalProperties: false,
-                        properties: {
-                            action: { type: "string", enum: ["check", "request", "openSettings"] },
-                            name: { type: "string" },
-                            statusPath: { type: "string" },
-                            abortIfDenied: { type: "boolean" },
-                        },
-                    },
-                },
-            },
+            ...baseComponentProps,
+            ...customProps,
         },
     };
 
@@ -476,6 +573,28 @@ function buildGbnfGrammar(opts: SchemaCompileOpts): string {
     const styleAlt = styleKeys.map(quoteLit).join(" | ");
     const verLit = version === "1.0" ? `"\\"1.0\\""` : `"\\"v0.9\\""`;
 
+    const customPropNames: string[] = [];
+    if (opts.customCatalogs) {
+        const core = new Set([
+            "id", "component", "text", "label", "child", "variant", "value",
+            "minValue", "maxValue", "steps", "children", "style", "pending", "action",
+        ]);
+        for (let i = 0; i < opts.customCatalogs.length; i++) {
+            const comps = Object.values(opts.customCatalogs[i].components);
+            for (let j = 0; j < comps.length; j++) {
+                const pKeys = Object.keys(comps[j].props ?? {});
+                for (let k = 0; k < pKeys.length; k++) {
+                    if (!core.has(pKeys[k]) && customPropNames.indexOf(pKeys[k]) === -1) {
+                        customPropNames.push(pKeys[k]);
+                    }
+                }
+            }
+        }
+    }
+    const customFieldRule = customPropNames.length > 0
+        ? ` | (${customPropNames.map(quoteLit).join(" | ")}) ws ":" ws (value | path-ref | "[" ws (value ("," ws value)*)? ws "]")`
+        : "";
+
     return [
         "# Elur A2UI Constrained Decoding Grammar (GBNF — ADR-0233)",
         `root ::= "{" ws "\\"surfaceId\\"" ws ":" ws string ("," ws "\\"append\\"" ws ":" ws boolean)? "," ws "\\"messages\\"" ws ":" ws "[" ws message ("," ws message)* ws "]" ws "}"`,
@@ -488,7 +607,7 @@ function buildGbnfGrammar(opts: SchemaCompileOpts): string {
         `component-name ::= ${compAlt}`,
         `path-ref ::= "{" ws "\\"${pathKey}\\"" ws ":" ws string ws "}"`,
         `dyn-string ::= string | path-ref`,
-        `comp-field ::= ("\\"text\\"" | "\\"label\\"") ws ":" ws dyn-string | ("\\"child\\"" | "\\"variant\\"") ws ":" ws string | "\\"value\\"" ws ":" ws (value | path-ref) | ("\\"minValue\\"" | "\\"maxValue\\"" | "\\"steps\\"") ws ":" ws number | "\\"children\\"" ws ":" ws "[" ws string ("," ws string)* ws "]" | "\\"style\\"" ws ":" ws style-obj | "\\"pending\\"" ws ":" ws boolean | "\\"action\\"" ws ":" ws action-obj`,
+        `comp-field ::= ("\\"text\\"" | "\\"label\\"") ws ":" ws dyn-string | ("\\"child\\"" | "\\"variant\\"") ws ":" ws string | "\\"value\\"" ws ":" ws (value | path-ref) | ("\\"minValue\\"" | "\\"maxValue\\"" | "\\"steps\\"") ws ":" ws number | "\\"children\\"" ws ":" ws "[" ws string ("," ws string)* ws "]" | "\\"style\\"" ws ":" ws style-obj | "\\"pending\\"" ws ":" ws boolean | "\\"action\\"" ws ":" ws action-obj${customFieldRule}`,
         `action-obj ::= "{" ws "\\"event\\"" ws ":" ws "{" ws "\\"name\\"" ws ":" ws string ws "}" ws "}"`,
         `style-obj ::= "{" ws (style-kv ("," ws style-kv)*)? ws "}"`,
         `style-kv ::= style-key ws ":" ws (number | string)`,

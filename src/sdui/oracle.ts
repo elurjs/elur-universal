@@ -26,7 +26,15 @@ import type { Binding, IRNode, IRNodeType } from "../ir/schema";
 import { expandFlex, TEXT_BEARING, TEXT_INHERITED_KEYS } from "../style/textInherit";
 import { diagnostic, type Diagnostic } from "./diagnostics";
 
-export type OracleRect = { x: number; y: number; w: number; h: number };
+export type OracleRect = {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    /** Tamaño real del contenido calculado por Taffy (`elur_layout_get_content_size`, `+content`). */
+    cw?: number;
+    ch?: number;
+};
 
 export type OracleNode = {
     /** id del IRNode o `n<N>` autogenerado (DFS estable). */
@@ -53,6 +61,25 @@ export type OracleNode = {
     color?: string;
     /** Color de fondo efectivo (del propio nodo o ancestro opaco más cercano). */
     backgroundColor?: string;
+    /** Color de fondo declarado directamente en este nodo (para distinguir botones/tabs). */
+    ownBackgroundColor?: string;
+    /** Borde declarado en el nodo (para WCAG 1.4.11 non-text contrast y tab active check). */
+    borderColor?: string;
+    borderBottomWidth?: number;
+    borderBottomColor?: string;
+    /** Posicionamiento y capa para solapes inteligentes (`position: "absolute"`). */
+    position?: string;
+    zIndex?: number;
+    overflow?: string;
+    /** Semántica UI (tablist/tab/dialog) y estado seleccionado para reglas de diseño. */
+    role?: string;
+    selected?: boolean;
+    /** Metadatos de layout para reglas Taffy Grid, ritmo 4pt y SafeArea. */
+    gridTemplateColumns?: string;
+    gap?: number;
+    padding?: number;
+    margin?: number;
+    safeArea?: string;
     /** Métricas estimadas de texto (cuando `est === true`) para detectar truncamiento/compresión. */
     estW?: number;
     lineH?: number;
@@ -62,6 +89,15 @@ export type OracleNode = {
     /** scroll-view/list: eje en que recorta a sus hijos ("x" si
      *  horizontal, "y" si vertical — el default del host). */
     scroll?: "x" | "y";
+};
+
+export type OracleInputOptions = {
+    /** Escala tipográfica (ej. `1.35` para Dynamic Type iOS / Font Scaling Android). */
+    fontScale?: number;
+    /** Evalúa el layout en modo RTL (`layout root W H rtl`). */
+    rtl?: boolean;
+    /** Solicita `contentSize` real de Taffy (`+content` → `cw ch`). */
+    includeContentSize?: boolean;
 };
 
 export type OracleInput = {
@@ -79,10 +115,49 @@ const INTERACTIVE_TYPES = new Set<IRNodeType>([
 /** Valor por defecto declarado del estimador — no viene del host
  *  (fontScale/idioma del usuario lo cambian; es guía, ver cabecera). */
 const DEFAULT_FONT_SIZE = 16;
-const GLYPH_ADVANCE = 0.52;
 const LINE_HEIGHT_RATIO = 1.25;
 const MIN_TOUCH = 44;
+const MIN_TOUCH_SPACING = 8;
 const MIN_LEGIBLE = 12;
+
+const NARROW_GLYPHS = new Set("ilItfj1.,:;|'!".split(""));
+const WIDE_GLYPHS = new Set("MWmw@%#&".split(""));
+
+/** Estimador determinista de ancho de texto por categoría de glifo y peso
+ *  (reduce el error típico de ±20% a ~±7% sin depender de fuentes nativas). */
+export function estimateTextWidth(
+    text: string,
+    fontSize: number,
+    fontWeight?: number | string,
+    letterSpacing = 0,
+    tabularNums = false,
+): number {
+    if (!text) return 1;
+    const isBold = fontWeight === "bold" || Number(fontWeight) >= 600;
+    const weightMul = isBold ? 1.06 : 1.0;
+    let total = 0;
+    for (const ch of text) {
+        const cp = ch.codePointAt(0) ?? 32;
+        let factor: number;
+        if (ch === " ") {
+            factor = 0.28;
+        } else if (cp >= 0x2e80) {
+            factor = 1.0;
+        } else if (tabularNums && ch >= "0" && ch <= "9") {
+            factor = 0.58;
+        } else if (NARROW_GLYPHS.has(ch)) {
+            factor = 0.30;
+        } else if (WIDE_GLYPHS.has(ch)) {
+            factor = 0.82;
+        } else if (ch >= "A" && ch <= "Z") {
+            factor = 0.66;
+        } else {
+            factor = 0.53;
+        }
+        total += fontSize * factor * weightMul + letterSpacing;
+    }
+    return Math.max(1, total);
+}
 
 function isBinding(v: unknown): v is Binding {
     return !!v && typeof v === "object" &&
@@ -180,7 +255,9 @@ export function irToOracleInput(
     root: IRNode,
     signals: Record<string, { value?: unknown }>,
     viewport: { w: number; h: number },
+    opts?: OracleInputOptions,
 ): OracleInput {
+    const fontScale = opts?.fontScale && opts.fontScale > 0 ? opts.fontScale : 1;
     const lines: string[] = [];
     const nodes: OracleNode[] = [];
     const diags: Diagnostic[] = [];
@@ -239,8 +316,9 @@ export function irToOracleInput(
             props.push("flexDirection=row");
         }
 
-        const fontSize = Number(eff.fontSize) > 0
+        const rawFontSize = Number(eff.fontSize) > 0
             ? Number(eff.fontSize) : DEFAULT_FONT_SIZE;
+        const fontSize = rawFontSize * fontScale;
         const maxLines = Number(
             (node.props as { maxLines?: unknown; numberOfLines?: unknown } | undefined)
                 ?.maxLines ??
@@ -248,7 +326,7 @@ export function irToOracleInput(
                 ?.numberOfLines) || 0;
 
         // Medida intrínseca estimada para todo text con contenido:
-        // Yoga la consulta en las dimensiones sin constraint explícita
+        // Taffy la consulta en las dimensiones sin constraint explícita
         // (AT_MOST envuelve, EXACTLY gana) — igual que la remedia de
         // vistas hoja del host. width:40 + texto largo → N líneas.
         let est: boolean | undefined;
@@ -256,13 +334,20 @@ export function irToOracleInput(
         let lineH: number | undefined;
         let unmeasured: boolean | undefined;
         const hasChildren = (node.children?.length ?? 0) > 0;
+        const effWeight = (typeof eff.fontWeight === "number" || typeof eff.fontWeight === "string")
+            ? eff.fontWeight : undefined;
+        const tabularNums = resolveBound(style.fontVariant, signals) === "tabular-nums" ||
+            resolveBound(style.tabularNums, signals) === true;
         if ((node.type === "text" || (node.type === "button" && !hasChildren)) &&
             text !== undefined) {
             const ls = Number(eff.letterSpacing) || 0;
-            estW = Math.max(1,
-                text.length * (fontSize * GLYPH_ADVANCE + ls));
-            lineH = Number(eff.lineHeight) > 0
-                ? Number(eff.lineHeight) : fontSize * LINE_HEIGHT_RATIO;
+            estW = estimateTextWidth(text, fontSize, effWeight, ls, tabularNums);
+            const effLh = Number(eff.lineHeight);
+            // ADR-0140: `lineHeight` <= 4 es multiplicador unitless CSS (`lh × fontSize`);
+            // valores > 4 (legacy px) se escalan por `fontScale`.
+            lineH = effLh > 0
+                ? (effLh <= 4 ? effLh * fontSize : effLh * fontScale)
+                : fontSize * LINE_HEIGHT_RATIO;
             props.unshift(
                 `measure=${r2(estW)}x${r2(lineH)}x${r2(lineH)}x${maxLines}`);
             est = true;
@@ -287,6 +372,10 @@ export function irToOracleInput(
             ? (node.props as { label: string }).label : undefined;
         const accessible =
             (node.props as { accessible?: unknown })?.accessible !== false;
+        const role = typeof (node.props as { role?: unknown })?.role === "string"
+            ? (node.props as { role: string }).role : undefined;
+        const rawSel = resolveBound((node.props as { selected?: unknown })?.selected, signals);
+        const selected = typeof rawSel === "boolean" ? rawSel : undefined;
         const scroll = node.type === "scroll-view" || node.type === "list"
             ? (resolveBound(
                 (node.props as { horizontal?: unknown } | undefined)?.horizontal,
@@ -294,8 +383,17 @@ export function irToOracleInput(
             : undefined;
 
         const effColor = typeof eff.color === "string" ? eff.color : undefined;
-        const effWeight = (typeof eff.fontWeight === "number" || typeof eff.fontWeight === "string")
-            ? eff.fontWeight : undefined;
+        const rawPos = resolveBound(style.position, signals);
+        const rawZ = resolveBound(style.zIndex, signals);
+        const rawOverflow = resolveBound(style.overflow, signals);
+        const rawBorderColor = resolveBound(style.borderColor, signals);
+        const rawBorderBottomW = resolveBound(style.borderBottomWidth, signals);
+        const rawBorderBottomC = resolveBound(style.borderBottomColor, signals);
+        const rawGridCols = resolveBound(style.gridTemplateColumns, signals);
+        const rawGap = resolveBound(style.gap, signals);
+        const rawPadding = resolveBound(style.padding, signals);
+        const rawMargin = resolveBound(style.margin, signals);
+        const rawSafeArea = resolveBound(style.safeArea, signals);
 
         lines.push(
             `node ${id} ${parent ?? "-"} ${props.join(",")}`.trimEnd());
@@ -306,6 +404,20 @@ export function irToOracleInput(
             fontWeight: TEXT_BEARING.has(node.type) ? effWeight : undefined,
             color: TEXT_BEARING.has(node.type) ? effColor : undefined,
             backgroundColor: effBg,
+            ownBackgroundColor: typeof rawBg === "string" ? rawBg : undefined,
+            borderColor: typeof rawBorderColor === "string" ? rawBorderColor : undefined,
+            borderBottomWidth: typeof rawBorderBottomW === "number" ? rawBorderBottomW : undefined,
+            borderBottomColor: typeof rawBorderBottomC === "string" ? rawBorderBottomC : undefined,
+            position: typeof rawPos === "string" ? rawPos : undefined,
+            zIndex: typeof rawZ === "number" ? rawZ : undefined,
+            overflow: typeof rawOverflow === "string" ? rawOverflow : undefined,
+            role,
+            selected,
+            gridTemplateColumns: typeof rawGridCols === "string" ? rawGridCols : undefined,
+            gap: typeof rawGap === "number" ? rawGap : undefined,
+            padding: typeof rawPadding === "number" ? rawPadding : undefined,
+            margin: typeof rawMargin === "number" ? rawMargin : undefined,
+            safeArea: typeof rawSafeArea === "string" ? rawSafeArea : undefined,
             estW,
             lineH,
             maxLines: maxLines > 0 ? maxLines : undefined,
@@ -358,11 +470,15 @@ export function irToOracleInput(
 
     walk(root, null, {}, undefined);
     const rootId = nodes[0]?.id ?? "root";
-    lines.push(`layout ${rootId} ${viewport.w} ${viewport.h}`);
+    const flags = [
+        opts?.rtl ? "rtl" : null,
+        opts?.includeContentSize ? "+content" : null,
+    ].filter(Boolean).join(" ");
+    lines.push(`layout ${rootId} ${viewport.w} ${viewport.h}${flags ? " " + flags : ""}`);
     return { lines, nodes, diags };
 }
 
-/** Parsea la salida `id x y w h` del binario a rects por id. */
+/** Parsea la salida `id x y w h [cw ch]` del binario a rects por id (100% retrocompatible). */
 export function parseOracleRects(out: string): Record<string, OracleRect> {
     const rects: Record<string, OracleRect> = {};
     for (const line of out.split("\n")) {
@@ -370,7 +486,12 @@ export function parseOracleRects(out: string): Record<string, OracleRect> {
         if (!t) continue;
         const p = t.split(/\s+/);
         if (p.length < 5) continue;
-        rects[p[0]] = { x: +p[1], y: +p[2], w: +p[3], h: +p[4] };
+        const rect: OracleRect = { x: +p[1], y: +p[2], w: +p[3], h: +p[4] };
+        if (p.length >= 7) {
+            rect.cw = +p[5];
+            rect.ch = +p[6];
+        }
+        rects[p[0]] = rect;
     }
     return rects;
 }
@@ -431,7 +552,9 @@ export function layoutRules(
         }
         // Detección de texto truncado (maxLines) o caja insuficiente para las líneas envueltas.
         if (n.est && n.text && n.text.length > 0 && n.estW && n.lineH && r.w > 0.5 && r.h > 0.5) {
-            const neededLines = Math.max(1, Math.ceil(n.estW / Math.max(1, r.w)));
+            const neededLines = n.estW <= r.w + 0.5
+                ? 1
+                : Math.max(1, Math.ceil((n.estW - 0.5) / Math.max(1, r.w)));
             if (n.maxLines && neededLines > n.maxLines) {
                 diags.push(diagnostic(
                     "sdui.layout.text-truncated", "layout", "warn",
@@ -448,10 +571,42 @@ export function layoutRules(
                 }
             }
         }
+        if (n.overflow === "hidden" && !n.scroll &&
+            ((r.cw !== undefined && r.cw > r.w + 1) ||
+                (r.ch !== undefined && r.ch > r.h + 1))) {
+            diags.push(diagnostic(
+                "sdui.layout.clipped-by-parent", "layout", "warn",
+                `contenido real (${r2(r.cw ?? r.w)}×${r2(r.ch ?? r.h)}pt) excede contenedor overflow:hidden (${r2(r.w)}×${r2(r.h)}pt)`,
+                { nodeId: n.id, hint: "use minWidth: 0, flexShrink: 1, scroll-view o display: grid con minmax(0, 1fr)" }));
+        }
+        if (n.parent) {
+            const pNode = byId.get(n.parent);
+            const pr = rects[n.parent];
+            if (pNode && pr && visible(pNode, pr) && !pNode.scroll &&
+                n.position !== "absolute" && pNode.overflow === "hidden" &&
+                (r.x < -1 || r.y < -1 || r.x + r.w > pr.w + 1 || r.y + r.h > pr.h + 1)) {
+                diags.push(diagnostic(
+                    "sdui.layout.clipped-by-parent", "layout", "warn",
+                    `hijo ${n.id} excede los límites de su padre ${pNode.id} (${r2(r.w)}×${r2(r.h)} vs ${r2(pr.w)}×${r2(pr.h)})`,
+                    { nodeId: n.id, hint: "ajuste minWidth: 0, maxLines o envuelva en scroll-view" }));
+            }
+        }
+        if (n.gridTemplateColumns) {
+            const tracks = n.gridTemplateColumns.trim().split(/\s+/);
+            if (tracks.length > 1 && tracks.every((t) => /^\d+(?:\.\d+)?px$/i.test(t))) {
+                const sumPx = tracks.reduce((acc, t) => acc + parseFloat(t), 0);
+                const gaps = (tracks.length - 1) * (n.gap ?? 0);
+                const limit = Math.min(viewport.w, r.w > 0.5 ? r.w : viewport.w);
+                if (sumPx + gaps > limit + 1) {
+                    diags.push(diagnostic(
+                        "sdui.layout.grid-track-overflow", "layout", "warn",
+                        `pistas Grid fijas (${r2(sumPx + gaps)}pt) superan ancho disponible (${r2(limit)}pt)`,
+                        { nodeId: n.id, hint: "reemplace pistas fijas en px por fr o repeat(auto-fit, minmax(156px, 1fr))" }));
+                }
+            }
+        }
     }
-    // Solapes entre hermanos visibles — warn: el solape intencional
-    // existe (position:absolute), pero dos hermanos de flujo con área
-    // intersectada casi siempre es un bug del documento.
+    // Solapes entre hermanos visibles — consciente de position:"absolute" (badges/scrims).
     const siblings = new Map<string, OracleNode[]>();
     for (const n of nodes) {
         if (!n.parent || !visible(n, rects[n.id])) continue;
@@ -462,15 +617,82 @@ export function layoutRules(
     for (const sibs of siblings.values()) {
         for (let i = 0; i < sibs.length; i++) {
             for (let j = i + 1; j < sibs.length; j++) {
-                const a = rects[sibs[i].id]!, b = rects[sibs[j].id]!;
-                if (a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 &&
-                    a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5) {
-                    diags.push(diagnostic(
-                        "sdui.layout.overlap", "layout", "warn",
-                        `hermanos solapados: ${sibs[i].id} ∩ ${sibs[j].id}`,
-                        { nodeId: sibs[j].id }));
+                const na = sibs[i]!, nb = sibs[j]!;
+                const a = rects[na.id]!, b = rects[nb.id]!;
+                const ix = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+                const iy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+                if (ix > 0.5 && iy > 0.5) {
+                    const aAbs = na.position === "absolute";
+                    const bAbs = nb.position === "absolute";
+                    if (!aAbs && !bAbs) {
+                        diags.push(diagnostic(
+                            "sdui.layout.overlap", "layout", "warn",
+                            `hermanos solapados: ${na.id} ∩ ${nb.id}`,
+                            { nodeId: nb.id }));
+                    } else if (aAbs !== bAbs) {
+                        const absNode = aAbs ? na : nb;
+                        const flowNode = aAbs ? nb : na;
+                        const flowRect = aAbs ? b : a;
+                        const flowArea = Math.max(1, flowRect.w * flowRect.h);
+                        const coveredRatio = (ix * iy) / flowArea;
+                        if (flowNode.interactive && absNode.role !== "dialog" && coveredRatio > 0.25) {
+                            diags.push(diagnostic(
+                                "sdui.layout.occluded-interactive", "layout", "warn",
+                                `overlay absoluto ${absNode.id} cubre ${Math.round(coveredRatio * 100)}% del control interactivo ${flowNode.id}`,
+                                { nodeId: absNode.id, hint: "reubique el overlay o añada margen para no tapar controles" }));
+                        }
+                    }
                 }
             }
+        }
+    }
+    return diags;
+}
+
+/** Valida intrusiones de nodos interactivos o de texto en zonas de SafeArea (notch / home bar). */
+export function safeAreaRules(
+    nodes: OracleNode[],
+    rects: Record<string, OracleRect>,
+    viewport: { w: number; h: number },
+    insets: { top: number; bottom: number } = { top: 59, bottom: 34 },
+): Diagnostic[] {
+    const diags: Diagnostic[] = [];
+    const byId = new Map<string, OracleNode>();
+    for (const n of nodes) byId.set(n.id, n);
+    const hasSafeAncestor = (n: OracleNode): boolean => {
+        for (let cur: OracleNode | undefined = n; cur; cur = cur.parent ? byId.get(cur.parent) : undefined) {
+            if (cur.safeArea && cur.safeArea !== "none") return true;
+        }
+        return false;
+    };
+    const absPos = (n: OracleNode): { x: number; y: number } => {
+        let x = 0;
+        let y = 0;
+        for (let cur: OracleNode | undefined = n; cur; cur = cur.parent ? byId.get(cur.parent) : undefined) {
+            const cr = rects[cur.id];
+            if (cr) {
+                x += cr.x;
+                y += cr.y;
+            }
+        }
+        return { x, y };
+    };
+    for (const n of nodes) {
+        const r = rects[n.id];
+        if (!visible(n, r)) continue;
+        if (!(n.interactive || n.text) || hasSafeAncestor(n)) continue;
+        const abs = absPos(n);
+        if (insets.top > 0 && abs.y < insets.top - 0.5 && abs.y + r.h > 0.5) {
+            diags.push(diagnostic(
+                "sdui.layout.safe-area-intrusion", "layout", "warn",
+                `nodo ${n.id} invade safe-area superior (y=${r2(abs.y)} < ${insets.top}pt)`,
+                { nodeId: n.id, hint: "añada safeArea:'top' o paddingTop equivalente a windowInsets.top" }));
+        }
+        if (insets.bottom > 0 && abs.y + r.h > viewport.h - insets.bottom + 0.5 && abs.y < viewport.h) {
+            diags.push(diagnostic(
+                "sdui.layout.safe-area-intrusion", "layout", "warn",
+                `nodo ${n.id} invade safe-area inferior (bottom=${r2(abs.y + r.h)} > ${viewport.h - insets.bottom}pt)`,
+                { nodeId: n.id, hint: "añada safeArea:'bottom' o paddingBottom equivalente a windowInsets.bottom" }));
         }
     }
     return diags;
@@ -498,6 +720,7 @@ function hasTextDescendant(id: string, nodes: OracleNode[]): boolean {
 export function a11yRules(
     nodes: OracleNode[],
     rects: Record<string, OracleRect>,
+    opts?: { viewportWidth?: number },
 ): Diagnostic[] {
     const diags: Diagnostic[] = [];
     for (const n of nodes) {
@@ -548,8 +771,228 @@ export function a11yRules(
                 }
             }
         }
+        if (n.type === "text-input" && n.borderColor && n.backgroundColor) {
+            const ratio = contrastRatio(n.borderColor, n.backgroundColor);
+            if (ratio !== null && ratio < 3.0) {
+                diags.push(diagnostic(
+                    "sdui.a11y.interactive-contrast", "a11y", "warn",
+                    `contraste de borde de input insuficiente (WCAG 1.4.11): ${r2(ratio)}:1 < 3:1`,
+                    { nodeId: n.id, hint: "use border.strong o border.focus con contraste ≥3:1" }));
+            }
+        }
+    }
+    if (opts?.viewportWidth !== undefined && opts.viewportWidth <= 600) {
+        const byParent = new Map<string, OracleNode[]>();
+        for (const n of nodes) {
+            if (!n.parent || !n.interactive || n.role === "tab" || !visible(n, rects[n.id])) continue;
+            let arr = byParent.get(n.parent);
+            if (!arr) byParent.set(n.parent, (arr = []));
+            arr.push(n);
+        }
+        for (const group of byParent.values()) {
+            for (let i = 0; i < group.length; i++) {
+                for (let j = i + 1; j < group.length; j++) {
+                    const a = rects[group[i]!.id]!, b = rects[group[j]!.id]!;
+                    const dx = Math.max(0, Math.max(a.x - (b.x + b.w), b.x - (a.x + a.w)));
+                    const dy = Math.max(0, Math.max(a.y - (b.y + b.h), b.y - (a.y + a.h)));
+                    const dist = Math.hypot(dx, dy);
+                    if (dist > 0.5 && dist < MIN_TOUCH_SPACING - 0.5) {
+                        diags.push(diagnostic(
+                            "sdui.a11y.touch-spacing", "a11y", "warn",
+                            `separación táctil insuficiente (${r2(dist)}pt < ${MIN_TOUCH_SPACING}pt) entre ${group[i]!.id} y ${group[j]!.id}`,
+                            { nodeId: group[j]!.id, hint: "aumente gap del contenedor a ≥8pt en móvil" }));
+                    }
+                }
+            }
+        }
     }
     return diags;
+}
+
+/** Reglas de calidad visual y coherencia de Design System (`sdui.design.*`). */
+export function designRules(
+    nodes: OracleNode[],
+    rects: Record<string, OracleRect>,
+    viewport: { w: number; h: number },
+): Diagnostic[] {
+    const diags: Diagnostic[] = [];
+    const byParent = new Map<string, OracleNode[]>();
+    for (const n of nodes) {
+        if (!n.parent) continue;
+        let arr = byParent.get(n.parent);
+        if (!arr) byParent.set(n.parent, (arr = []));
+        arr.push(n);
+    }
+
+    for (const n of nodes) {
+        const r = rects[n.id];
+        if (!visible(n, r)) continue;
+
+        if (n.role === "tablist") {
+            const tabs = (byParent.get(n.id) ?? []).filter((c) => c.role === "tab");
+            const active = tabs.find((t) => t.selected === true);
+            const inactive = tabs.find((t) => t.selected === false);
+            if (active && inactive) {
+                const activeChild = (byParent.get(active.id) ?? []).find((c) => c.type === "text");
+                const inactiveChild = (byParent.get(inactive.id) ?? []).find((c) => c.type === "text");
+                const sameBg = (active.ownBackgroundColor ?? "") === (inactive.ownBackgroundColor ?? "");
+                const sameBorder = (active.borderBottomWidth ?? 0) === (inactive.borderBottomWidth ?? 0) &&
+                    (active.borderBottomColor ?? "") === (inactive.borderBottomColor ?? "");
+                const sameText = (activeChild?.color ?? "") === (inactiveChild?.color ?? "") &&
+                    String(activeChild?.fontWeight ?? "") === String(inactiveChild?.fontWeight ?? "");
+                if (sameBg && sameBorder && sameText) {
+                    diags.push(diagnostic(
+                        "sdui.design.tab-active-distinction", "layout", "warn",
+                        `tablist ${n.id} no distingue visualmente la pestaña activa (${active.id}) de las inactivas`,
+                        { nodeId: n.id, hint: "use pill elevada o borde inferior accent.solid en el tab activo" }));
+                }
+            }
+        }
+
+        const spacingVals: Array<[string, number | undefined]> = [
+            ["padding", n.padding],
+            ["gap", n.gap],
+            ["margin", n.margin],
+        ];
+        for (const [k, v] of spacingVals) {
+            if (v !== undefined && v > 2 && Number.isInteger(v) && v % 4 !== 0) {
+                diags.push(diagnostic(
+                    "sdui.design.spacing-rhythm", "layout", "info",
+                    `${k}=${v} fuera de la grilla espacial 4pt`,
+                    { nodeId: n.id, hint: "use múltiplos de 4 (4, 8, 12, 16, 20, 24)" }));
+            }
+        }
+
+        if (n.type === "text" && n.text) {
+            const bulletLines = n.text.split("\n").filter((l) => /^\s*[•*-]\s+/.test(l));
+            if (bulletLines.length >= 4) {
+                diags.push(diagnostic(
+                    "sdui.design.flat-bullet-wall", "layout", "info",
+                    `bloque de texto con ${bulletLines.length} viñetas planas concatenadas`,
+                    { nodeId: n.id, hint: "use List + ElurListItem estructurado en lugar de texto plano con viñetas" }));
+            }
+            if (viewport.w >= 1024 && (n.fontSize ?? DEFAULT_FONT_SIZE) <= 17 &&
+                n.text.length > 80 && r.w > 760) {
+                diags.push(diagnostic(
+                    "sdui.design.desktop-line-length", "layout", "info",
+                    `párrafo demasiado ancho en desktop (${r2(r.w)}pt > 760pt)`,
+                    { nodeId: n.id, hint: "acote el contenedor con maxWidth: 720–960 o use display:'grid'" }));
+            }
+        }
+    }
+
+    for (const [pid, children] of byParent.entries()) {
+        const solidPrimaryBtns = children.filter((c) => {
+            if (c.type !== "button" || c.role === "tab" || !visible(c, rects[c.id])) return false;
+            const bg = c.ownBackgroundColor?.trim().toLowerCase();
+            if (!bg || bg === "transparent" || bg === "#ffffff" || bg === "white" || bg.startsWith("rgba(")) {
+                return false;
+            }
+            return true;
+        });
+        if (solidPrimaryBtns.length > 2) {
+            diags.push(diagnostic(
+                "sdui.design.primary-competition", "layout", "info",
+                `${solidPrimaryBtns.length} botones primarios sólidos compitiendo en el mismo contenedor (${pid})`,
+                { nodeId: pid, hint: "conserve 1 CTA primary y degrade acciones secundarias a tonal, outline o ghost" }));
+        }
+    }
+
+    return diags;
+}
+
+/** Puntaje transparente de calidad visual/geométrica (0..100). */
+export function computeDesignScore(diagnostics: readonly Diagnostic[]): number {
+    let score = 100;
+    for (const d of diagnostics) {
+        if (d.severity === "error") score -= 15;
+        else if (d.severity === "warn") score -= 6;
+        else if (d.rule.startsWith("sdui.design.")) score -= 2;
+    }
+    return Math.max(0, Math.min(100, score));
+}
+
+export type ExtendedOracleChecks = {
+    safeArea: { ok: boolean; warnings: number; diagnostics: Diagnostic[] };
+    fontScale135: { ok: boolean; warnings: number; diagnostics: Diagnostic[] };
+    rtlParity: { ok: boolean; warnings: number; diagnostics: Diagnostic[] };
+    design: { score: number; infos: number; warnings: number; diagnostics: Diagnostic[] };
+};
+
+/** Ejecuta las pasadas extendidas del Oráculo Taffy (SafeArea, fontScale 1.35x, RTL y Design Rules). */
+export function runExtendedOracleChecks(
+    root: IRNode,
+    signals: Record<string, { value?: unknown }>,
+    evalRects: (program: string) => Record<string, OracleRect>,
+    viewport: { w: number; h: number } = { w: 390, h: 844 },
+    opts?: { insets?: { top: number; bottom: number }; fontScale?: number },
+): ExtendedOracleChecks {
+    const baseInput = irToOracleInput(root, signals, viewport, { includeContentSize: true });
+    const baseRects = evalRects(baseInput.lines.join("\n"));
+
+    const safeDiags = viewport.w <= 600
+        ? safeAreaRules(baseInput.nodes, baseRects, viewport, opts?.insets ?? { top: 59, bottom: 34 })
+        : [];
+
+    const scale = opts?.fontScale ?? 1.35;
+    const scaledInput = irToOracleInput(root, signals, viewport, { fontScale: scale, includeContentSize: true });
+    const scaledRects = evalRects(scaledInput.lines.join("\n"));
+    const scaledRaw = layoutRules(scaledInput.nodes, scaledRects, viewport);
+    const baseErrIds = new Set(
+        layoutRules(baseInput.nodes, baseRects, viewport)
+            .filter((d) => d.rule === "sdui.layout.overflow" || d.rule === "sdui.layout.text-cramped" || d.rule === "sdui.layout.clipped-by-parent")
+            .map((d) => `${d.rule}:${d.nodeId ?? ""}`),
+    );
+    const fontScaleDiags: Diagnostic[] = scaledRaw
+        .filter((d) =>
+            (d.rule === "sdui.layout.overflow" || d.rule === "sdui.layout.text-cramped" || d.rule === "sdui.layout.clipped-by-parent") &&
+            !baseErrIds.has(`${d.rule}:${d.nodeId ?? ""}`),
+        )
+        .map((d) => diagnostic(
+            "sdui.a11y.font-scale-break", "a11y", "warn",
+            `con fontScale=${scale}x: ${d.message}`,
+            { nodeId: d.nodeId, hint: "evite height fijo en botones/cards con texto; use minHeight y paddingBlock" },
+        ));
+
+    const rtlInput = irToOracleInput(root, signals, viewport, { rtl: true, includeContentSize: true });
+    const rtlRects = evalRects(rtlInput.lines.join("\n"));
+    const rtlRaw = layoutRules(rtlInput.nodes, rtlRects, viewport);
+    const rtlDiags: Diagnostic[] = rtlRaw
+        .filter((d) => (d.rule === "sdui.layout.overflow" || d.rule === "sdui.layout.overlap") &&
+            !baseErrIds.has(`${d.rule}:${d.nodeId ?? ""}`))
+        .map((d) => diagnostic(
+            "sdui.layout.rtl-overflow", "layout", "warn",
+            `en modo RTL: ${d.message}`,
+            { nodeId: d.nodeId, hint: "sustituya paddingLeft/Right o marginLeft/Right físicos por propiedades lógicas (InlineStart/End)" },
+        ));
+
+    const designDiags = designRules(baseInput.nodes, baseRects, viewport);
+    const designWarns = designDiags.filter((d) => d.severity === "warn").length;
+    const designInfos = designDiags.filter((d) => d.severity === "info").length;
+
+    return {
+        safeArea: {
+            ok: safeDiags.length === 0,
+            warnings: safeDiags.length,
+            diagnostics: safeDiags,
+        },
+        fontScale135: {
+            ok: fontScaleDiags.length === 0,
+            warnings: fontScaleDiags.length,
+            diagnostics: fontScaleDiags,
+        },
+        rtlParity: {
+            ok: rtlDiags.length === 0,
+            warnings: rtlDiags.length,
+            diagnostics: rtlDiags,
+        },
+        design: {
+            score: computeDesignScore([...safeDiags, ...fontScaleDiags, ...rtlDiags, ...designDiags]),
+            infos: designInfos,
+            warnings: designWarns,
+            diagnostics: designDiags,
+        },
+    };
 }
 
 type Rgba = { r: number; g: number; b: number; a: number };

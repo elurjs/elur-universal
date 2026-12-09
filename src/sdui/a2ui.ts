@@ -174,6 +174,31 @@ type A2uiSurface = {
 export type A2uiRendererFunction =
     (args: Record<string, unknown>) => unknown;
 
+export type A2uiDesignAdapterContext = {
+    surfaceId: string;
+    componentId: string;
+    component: string;
+    raw: Record<string, unknown>;
+    spec: A2uiSpec;
+    isRoot: boolean;
+    theme: {
+        primaryColor?: string;
+        backgroundColor?: string;
+        dark: boolean;
+    };
+};
+
+/** Capa de presentación no-invasiva sobre A2UI estándar de Google (v0.9/v1.0).
+ *  Nunca altera el protocolo wire ni el catálogo básico: solo enriquece los
+ *  RichNodes producidos en el lowering del cliente/servidor Elur. */
+export type A2uiDesignAdapter = {
+    enhanceNode?(node: RichNode, ctx: A2uiDesignAdapterContext): RichNode;
+    resolveIcon?(
+        icon: string | { svgPath: string },
+        opts: { color?: string; size?: number; label?: string; id: string },
+    ): RichNode | null;
+};
+
 export type A2uiRendererOpts = {
     /** Funciones del renderer expuestas al agente (v1.0). */
     rendererFunctions?: Record<string, A2uiRendererFunction>;
@@ -183,6 +208,8 @@ export type A2uiRendererOpts = {
     /** ADR-0233/0234 — registry de catálogos custom firmados y validación
      *  de `allowedParents`/`allowedChildren`. */
     catalogRegistry?: CatalogRegistry;
+    /** Capa de presentación opcional (`@elurjs/universal-ui`) sobre A2UI estándar. */
+    designAdapter?: A2uiDesignAdapter;
     /** Callback push para mensajes renderer→agente (respuestas RPC,
      *  `callAgentFunction`, `error`). Opcional; `takeOutbound()` drena
      *  la cola en modo pull. */
@@ -479,7 +506,7 @@ function resolveSurfaceTheme(raw: unknown): ResolvedA2uiTheme {
             cardBg: "#FFFFFF",
             captionColor: "#666666",
             fieldBg: "#FFFFFF",
-            fieldBorder: "#C6CBD6",
+            fieldBorder: "#64748B",
             dividerColor: "#808080",
         };
     }
@@ -520,7 +547,7 @@ function resolveSurfaceTheme(raw: unknown): ResolvedA2uiTheme {
         textColor,
         captionColor,
         fieldBg: dark ? "#0F172A" : "#FFFFFF",
-        fieldBorder: border ?? "#C6CBD6",
+        fieldBorder: border ?? "#64748B",
         dividerColor: border ?? "#808080",
     };
 }
@@ -573,6 +600,8 @@ type TranslateCtx = {
     boundPaths: Map<string, string>;
     /** ADR-0233/0234 — registry opcional de catálogos custom y jerarquía. */
     catalogRegistry?: CatalogRegistry;
+    /** Capa de presentación no-invasiva (`@elurjs/universal-ui`). */
+    designAdapter?: A2uiDesignAdapter;
 };
 
 function interpFormatString(
@@ -1432,7 +1461,26 @@ function nodeFor(
     id: string, ctx: TranslateCtx, depth: number,
 ): RichNode | null {
     const n = nodeForRaw(id, ctx, depth);
-    if (n) applyA11y(n, ctx.surface.components[id], ctx, id);
+    if (!n) return null;
+    const raw = ctx.surface.components[id];
+    applyA11y(n, raw, ctx, id);
+    if (ctx.designAdapter?.enhanceNode && raw) {
+        return ctx.designAdapter.enhanceNode(n, {
+            surfaceId: ctx.surface.surfaceId,
+            componentId: id,
+            component: String(raw.component ?? ""),
+            raw,
+            spec: ctx.surface.spec,
+            isRoot: id === "root" && depth === 0,
+            theme: {
+                primaryColor: ctx.surface.theme.accent,
+                backgroundColor: ctx.surface.theme.backgroundColor,
+                dark: ctx.surface.theme.backgroundColor
+                    ? contrastOnHex(ctx.surface.theme.backgroundColor) === "#FFFFFF"
+                    : false,
+            },
+        });
+    }
     return n;
 }
 
@@ -2071,6 +2119,20 @@ function nodeForRaw(
                 },
             });
             if (typeof rawName === "string") {
+                if (ctx.designAdapter?.resolveIcon) {
+                    const resolved = ctx.designAdapter.resolveIcon(rawName, {
+                        id,
+                        color: thm.textColor,
+                        size: 20,
+                        label: rawName,
+                    });
+                    if (resolved) {
+                        if (Object.keys(weight).length > 0) {
+                            resolved.style = { ...(resolved.style ?? {}), ...weight };
+                        }
+                        return resolved;
+                    }
+                }
                 node.type = "text";
                 node.text = (ICON_GLYPHS[rawName] ?? "■") as never;
                 node.props = { role: "img", label: rawName } as never;
@@ -2089,6 +2151,19 @@ function nodeForRaw(
             }
             if (rawName !== null && typeof rawName === "object" &&
                 "svgPath" in (rawName as object)) {
+                const svgPathStr = String((rawName as { svgPath?: unknown }).svgPath ?? "");
+                if (svgPathStr && ctx.designAdapter?.resolveIcon) {
+                    const resolved = ctx.designAdapter.resolveIcon(
+                        { svgPath: svgPathStr },
+                        { id, color: thm.textColor, size: 20, label: "icon" },
+                    );
+                    if (resolved) {
+                        if (Object.keys(weight).length > 0) {
+                            resolved.style = { ...(resolved.style ?? {}), ...weight };
+                        }
+                        return resolved;
+                    }
+                }
                 ctx.diags.push(diagnostic("sdui.a2ui.icon",
                     "capability", "warn",
                     `Icon ${id}: svgPath no portable aún — glifo genérico`));
@@ -2137,8 +2212,39 @@ function nodeForRaw(
                         if (cn) renderedChildren.push(cn);
                     }
                     if (custom.render) {
-                        const rendered = custom.render(c, renderedChildren);
-                        return { ...rendered, id: rendered.id ?? id };
+                        const resolvedProps: Record<string, unknown> = {};
+                        for (const [pk, pv] of Object.entries(c)) {
+                            if (pk === "id" || pk === "component" || pk === "children" || pk === "child") {
+                                resolvedProps[pk] = pv;
+                                continue;
+                            }
+                            if (typeof pv === "string" && pv.includes("${")) {
+                                resolvedProps[pk] = dynProp(interpFormatString(pv, ctx));
+                            } else if (pv !== null && typeof pv === "object" && !Array.isArray(pv) &&
+                                ("path" in (pv as object) || "@path" in (pv as object) ||
+                                    "call" in (pv as object) || "@call" in (pv as object))) {
+                                const ex = dynToExpr(pv, ctx, `${id}.${pk}`);
+                                resolvedProps[pk] = ex !== null ? dynProp(ex) : pv;
+                            } else {
+                                resolvedProps[pk] = pv;
+                            }
+                        }
+                        const rendered = custom.render(resolvedProps, renderedChildren);
+                        const customIntents = c.action !== undefined
+                            ? actionToDo(c.action, ctx.surface.surfaceId, ctx, String(kind))
+                            : undefined;
+                        return {
+                            ...rendered,
+                            id: rendered.id ?? id,
+                            ...(customIntents
+                                ? {
+                                    events: {
+                                        ...(rendered.events ?? {}),
+                                        press: { do: customIntents },
+                                    },
+                                }
+                                : {}),
+                        };
                     }
                     if (custom.schema.fallback) {
                         return { ...custom.schema.fallback, id };
@@ -2443,6 +2549,7 @@ export function createA2uiRenderer(opts?: A2uiRendererOpts): A2uiRenderer {
             surface: s, diags, rowFields: null, depth: 0, locals,
             boundPaths,
             catalogRegistry: opts?.catalogRegistry,
+            designAdapter: opts?.designAdapter,
         };
         const root = s.components.root !== undefined
             ? nodeFor("root", ctx, 0) : null;

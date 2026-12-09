@@ -9,6 +9,7 @@ export default defineConfig({
     resolve: {
         alias: {
             "@elurjs/universal/native": resolve(__dirname, "src/native/index.ts"),
+            "@elurjs/universal/platform": resolve(__dirname, "src/platform.ts"),
             "@elurjs/universal/sdui": resolve(__dirname, "src/sdui/index.ts"),
             "@elurjs/universal": resolve(__dirname, "src/index.ts"),
         },

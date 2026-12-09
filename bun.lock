@@ -33,7 +33,7 @@
     },
     "packages/android": {
       "name": "@elurjs/android",
-      "version": "0.5.11",
+      "version": "0.6.0",
       "dependencies": {
         "@babel/core": "^8.0.5",
         "@babel/parser": "8.0.5",
@@ -43,21 +43,21 @@
         "hermes-compiler": "260318099.0.2",
       },
       "peerDependencies": {
-        "@elurjs/universal": "0.5.11",
+        "@elurjs/universal": "0.6.0",
       },
     },
     "packages/camera": {
       "name": "@elurjs/camera",
-      "version": "0.5.11",
+      "version": "0.6.0",
       "peerDependencies": {
-        "@elurjs/universal": "^0.5.11",
+        "@elurjs/universal": "^0.6.0",
       },
     },
     "packages/files": {
       "name": "@elurjs/files",
-      "version": "0.5.11",
+      "version": "0.6.0",
       "peerDependencies": {
-        "@elurjs/universal": "^0.5.11",
+        "@elurjs/universal": "^0.6.0",
       },
     },
     "packages/i18n": {
@@ -70,49 +70,49 @@
     },
     "packages/linux": {
       "name": "@elurjs/linux",
-      "version": "0.5.11",
+      "version": "0.6.0",
       "dependencies": {
         "@babel/core": "^8.0.5",
         "@babel/parser": "8.0.5",
         "@babel/preset-env": "^8.0.5",
       },
       "optionalDependencies": {
-        "@elurjs/linux-x64": "0.5.11",
+        "@elurjs/linux-x64": "0.6.0",
       },
       "peerDependencies": {
-        "@elurjs/universal": "0.5.11",
+        "@elurjs/universal": "0.6.0",
       },
     },
     "packages/linux-x64": {
       "name": "@elurjs/linux-x64",
-      "version": "0.5.11",
+      "version": "0.6.0",
     },
     "packages/location": {
       "name": "@elurjs/location",
-      "version": "0.5.11",
+      "version": "0.6.0",
       "peerDependencies": {
-        "@elurjs/universal": "^0.5.11",
+        "@elurjs/universal": "^0.6.0",
       },
     },
     "packages/microphone": {
       "name": "@elurjs/microphone",
-      "version": "0.5.11",
+      "version": "0.6.0",
       "peerDependencies": {
-        "@elurjs/universal": "^0.5.11",
+        "@elurjs/universal": "^0.6.0",
       },
     },
     "packages/permissions": {
       "name": "@elurjs/permissions",
-      "version": "0.5.11",
+      "version": "0.6.0",
       "peerDependencies": {
-        "@elurjs/universal": "^0.5.11",
+        "@elurjs/universal": "^0.6.0",
       },
     },
     "packages/sdui-server": {
       "name": "@elurjs/sdui-server",
-      "version": "0.5.11",
+      "version": "0.6.0",
       "peerDependencies": {
-        "@elurjs/universal": "^0.5.11",
+        "@elurjs/universal": "^0.6.0",
       },
       "optionalPeers": [
         "@elurjs/universal",
@@ -120,29 +120,36 @@
     },
     "packages/secure-storage": {
       "name": "@elurjs/secure-storage",
-      "version": "0.5.11",
+      "version": "0.6.0",
       "peerDependencies": {
-        "@elurjs/universal": "^0.5.11",
+        "@elurjs/universal": "^0.6.0",
+      },
+    },
+    "packages/universal-ui": {
+      "name": "@elurjs/universal-ui",
+      "version": "0.6.0",
+      "peerDependencies": {
+        "@elurjs/universal": "^0.6.0",
       },
     },
     "packages/windows": {
       "name": "@elurjs/windows",
-      "version": "0.5.11",
+      "version": "0.6.0",
       "dependencies": {
         "@babel/core": "^8.0.5",
         "@babel/parser": "8.0.5",
         "@babel/preset-env": "^8.0.5",
       },
       "optionalDependencies": {
-        "@elurjs/windows-x64": "0.5.11",
+        "@elurjs/windows-x64": "0.6.0",
       },
       "peerDependencies": {
-        "@elurjs/universal": "0.5.11",
+        "@elurjs/universal": "0.6.0",
       },
     },
     "packages/windows-x64": {
       "name": "@elurjs/windows-x64",
-      "version": "0.5.11",
+      "version": "0.6.0",
     },
   },
   "packages": {
@@ -371,6 +378,8 @@
     "@elurjs/secure-storage": ["@elurjs/secure-storage@workspace:packages/secure-storage"],
 
     "@elurjs/universal": ["@elurjs/universal@0.2.0", "", { "dependencies": { "@elurjs/core": "^4.0.5", "@elurjs/kit": "^2.6.1" }, "bin": { "elur": "cli/elur.mjs" } }, "sha512-bS3ftyYpCNMKqhrLva9BKpSQeG5ltaAozeOHSwZ/BuiqfhgcCdtgjngYJO4F0IEmXXWw9JFk3amUvJJSX4tMbg=="],
+
+    "@elurjs/universal-ui": ["@elurjs/universal-ui@workspace:packages/universal-ui"],
 
     "@elurjs/windows": ["@elurjs/windows@workspace:packages/windows"],
 

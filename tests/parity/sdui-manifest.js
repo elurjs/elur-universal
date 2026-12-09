@@ -76,13 +76,13 @@ assert(r.diagnostics.some(function (d) {
     return d.rule === "sdui.manifest.absent" && d.severity === "info";
 }), "sin manifiesto → info manifest.absent");
 
-// platform: canvas sin materialización en linux
+// platform: canvas sin materialización en windows (linux lo tiene desde 0.6.0)
 r = validateEnvelope(
     { sdui: SDUI_VERSION, doc: { root: { type: "canvas" } } },
-    { platform: "linux" });
+    { platform: "windows" });
 assert(r.ok === false && r.diagnostics.some(function (d) {
-    return d.rule === "sdui.node.platform" && d.profile === "linux";
-}), "canvas en linux → capability error");
+    return d.rule === "sdui.node.platform" && d.profile === "windows";
+}), "canvas en windows → capability error");
 
 // static lowering: when+else resuelve rama, expr evaluada, sin derivadas
 var st = mountEnvelope({

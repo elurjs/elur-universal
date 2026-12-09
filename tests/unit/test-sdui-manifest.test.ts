@@ -100,10 +100,10 @@ describe("sdui manifest (ADR-0182)", () => {
         const { ok, diagnostics } = validateEnvelope({
             sdui: SDUI_VERSION,
             doc: { root: { type: "canvas" } },
-        }, { platform: "linux" });
+        }, { platform: "windows" });
         expect(ok).toBe(false);
         expect(diagnostics.some((d) =>
-            d.rule === "sdui.node.platform" && d.profile === "linux"))
+            d.rule === "sdui.node.platform" && d.profile === "windows"))
             .toBe(true);
     });
 

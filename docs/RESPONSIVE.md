@@ -123,6 +123,17 @@ Cada resize re-escribe la signal → `when`/`switch`/Expr (`gte`/`lt`/
 `gt`/`lte`) reevalúan → la superficie se reestructura sola, sin
 republicar el documento.
 
+## En Elur Forma (`@elurjs/universal-ui`) — responsive de primera clase
+
+El motor de diseño **Elur Forma** (`@elurjs/universal-ui`, catálogo firmado A2UI v1.0 `https://elur.dev/a2ui/catalogs/universal-ui/v1/catalog.json`) integra el responsive directamente en sus componentes y en el adaptador raíz A2UI (`createUniversalUiDesignAdapter`), usando los mismos breakpoints canónicos (`compact: 600`, `medium: 840`, `expanded: 1040`):
+
+- **`ElurPage` (`buildPage`) y raíz adaptada:** envuelven la pantalla en un lienzo de ancho completo centrado a `maxWidth: 1040` en Desktop/Web (100% fluido en móvil) y garantizan margen inferior táctil (`paddingBottom >= 72` en Android/iOS) para scroll libre sobre la barra de gestos.
+- **`ElurSplit` (`buildSplit`):** sin `viewportSignal` usa Taffy CSS Grid intrínseco (`repeat(auto-fit, minmax(326px, 1fr))`), apilando en 1 columna en móvil/Linux compacto (`<= 668px`, cero desborde desde `360px`) y dividiendo en 2 columnas equilibradas en tablet/desktop/web (`>= 700px`) sin signals JS; con `viewportSignal: "vw"` soporta ratios asimétricos (`"60/40"`, `"65/35"`, `"sidebar"`).
+- **`ElurGrid` (`buildGrid`), `ElurStatGrid` (`buildStatGrid`) y `ElurFormGrid` (`buildFormGrid`):** grillas Taffy `auto-fit` / columnas fijas para tarjetas, KPIs (2×2 móvil → 4×1 desktop) y formularios.
+- **`ElurNavigationShell` (`buildNavigationShell`):** alterna automáticamente entre BottomNav móvil (`< 840px`) y Sidebar fija de `240px` en Taffy Grid (`>= 840px`).
+
+Todos estos componentes se descubren automáticamente vía MCP (`sdui_catalog` + `sdui_schema`). Consulta la especificación completa en [`DISENO-UNIVERSAL-UI-Y-ORACULO-TAFFY.md`](./DISENO-UNIVERSAL-UI-Y-ORACULO-TAFFY.md).
+
 ## Limitaciones (declaradas)
 
 - **El handshake `profile` solo lleva `platform`/`ir`/`sdui`/

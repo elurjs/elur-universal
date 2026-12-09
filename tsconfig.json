@@ -20,6 +20,7 @@
     "paths": {
       "@elurjs/universal": ["./src/index.ts"],
       "@elurjs/universal/native": ["./src/native/index.ts"],
+      "@elurjs/universal/platform": ["./src/platform.ts"],
       "@elurjs/universal/sdui": ["./src/sdui/index.ts"]
     }
   },

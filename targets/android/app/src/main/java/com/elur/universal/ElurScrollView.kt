@@ -47,9 +47,18 @@ class ElurScrollView(context: Context) : ScrollView(context) {
             if (bottom > maxBottom) maxBottom = bottom
         }
         val extent = maxBottom + padBottomPx
+        var changed = false
         if (contentView.minimumHeight != extent) {
             contentView.minimumHeight = extent
+            changed = true
         }
+        val clp = contentView.layoutParams
+        if (clp != null && extent > 0 && clp.height != extent) {
+            clp.height = extent
+            contentView.layoutParams = clp
+            changed = true
+        }
+        if (changed) contentView.requestLayout()
     }
 
     var flingTargetY: Int = -1

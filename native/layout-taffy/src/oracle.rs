@@ -142,13 +142,20 @@ pub fn eval_program(program: &str) -> String {
                 let root_id = parts[1];
                 let w = parts[2].parse::<f32>().unwrap_or(f32::NAN);
                 let h = parts[3].parse::<f32>().unwrap_or(f32::NAN);
-                let rtl = parts.get(4).map(|&d| d == "rtl").unwrap_or(false);
+                let extra = &parts[4..];
+                let rtl = extra.iter().any(|&f| f == "rtl");
+                let include_content = extra.iter().any(|&f| f == "+content");
                 if let Some(&rnid) = nodes.get(root_id) {
                     tree.compute(rnid, w, h, rtl);
                     for id in &order {
                         if let Some(&nid) = nodes.get(id) {
                             if let Some((x, y, rw, rh)) = tree.get_rect(nid) {
-                                let _ = writeln!(result, "{id} {x:.2} {y:.2} {rw:.2} {rh:.2}");
+                                if include_content {
+                                    let (cw, ch) = tree.get_content_size(nid).unwrap_or((rw, rh));
+                                    let _ = writeln!(result, "{id} {x:.2} {y:.2} {rw:.2} {rh:.2} {cw:.2} {ch:.2}");
+                                } else {
+                                    let _ = writeln!(result, "{id} {x:.2} {y:.2} {rw:.2} {rh:.2}");
+                                }
                             }
                         }
                     }
@@ -191,5 +198,36 @@ layout root 400 200
         assert_eq!(map["header"], (0.0, 0.0, 400.0, 40.0));
         assert_eq!(map["sidebar"], (0.0, 50.0, 80.0, 100.0));
         assert_eq!(map["main"], (90.0, 50.0, 310.0, 100.0));
+    }
+
+    #[test]
+    fn emits_content_size_when_requested_with_plus_content() {
+        let prog = "\
+node root - width=100,height=40,overflow=hidden
+node child root width=180,height=20
+layout root 100 40 +content
+";
+        let out = eval_program(prog);
+        let first = out.lines().next().unwrap();
+        let p: Vec<&str> = first.split_whitespace().collect();
+        assert_eq!(p.len(), 7);
+        assert_eq!(p[0], "root");
+        assert_eq!(p[3].parse::<f32>().unwrap(), 100.0);
+        assert!(p[5].parse::<f32>().unwrap() >= 180.0);
+    }
+
+    #[test]
+    fn evaluates_rtl_logical_padding_and_placement() {
+        let prog = "\
+node root - flexDirection=row,width=200,height=50,paddingInlineStart=20
+node a root width=40,height=20
+layout root 200 50 rtl
+";
+        let out = eval_program(prog);
+        let a_line = out.lines().find(|l| l.starts_with("a ")).unwrap();
+        let p: Vec<&str> = a_line.split_whitespace().collect();
+        let ax = p[1].parse::<f32>().unwrap();
+        // In RTL with paddingInlineStart=20 (right edge), child of width 40 starts at x = 200 - 20 - 40 = 140
+        assert!((ax - 140.0).abs() < 0.5, "expected RTL x=140, got {ax}");
     }
 }

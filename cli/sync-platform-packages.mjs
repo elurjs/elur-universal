@@ -31,6 +31,17 @@ const PLATFORM_PKGS = [
     "windows-x64",
 ];
 
+const LOCKSTEP_WORKSPACE_PKGS = [
+    "sdui-server",
+    "universal-ui",
+    "camera",
+    "files",
+    "location",
+    "microphone",
+    "permissions",
+    "secure-storage",
+];
+
 const rootPkgPath = join(root, "package.json");
 const rootPkg = JSON.parse(readFileSync(rootPkgPath, "utf8"));
 const nextVersion = opt("--version") ?? rootPkg.version;
@@ -41,7 +52,7 @@ if (opt("--version") && rootPkg.version !== nextVersion) {
     writeFileSync(rootPkgPath, JSON.stringify(rootPkg, null, 2) + "\n");
 }
 
-for (const name of PLATFORM_PKGS) {
+for (const name of [...PLATFORM_PKGS, ...LOCKSTEP_WORKSPACE_PKGS]) {
     const p = join(root, "packages", name, "package.json");
     if (!existsSync(p)) continue;
     const j = JSON.parse(readFileSync(p, "utf8"));
@@ -50,10 +61,12 @@ for (const name of PLATFORM_PKGS) {
         j.version = nextVersion;
         dirty = true;
     }
-    if (j.peerDependencies?.["@elurjs/universal"] &&
-        j.peerDependencies["@elurjs/universal"] !== nextVersion) {
-        j.peerDependencies["@elurjs/universal"] = nextVersion;
-        dirty = true;
+    if (j.peerDependencies?.["@elurjs/universal"]) {
+        const expectedPeer = PLATFORM_PKGS.includes(name) ? nextVersion : `^${nextVersion}`;
+        if (j.peerDependencies["@elurjs/universal"] !== expectedPeer) {
+            j.peerDependencies["@elurjs/universal"] = expectedPeer;
+            dirty = true;
+        }
     }
     for (const binDep of ["@elurjs/linux-x64", "@elurjs/windows-x64"]) {
         if (j.optionalDependencies?.[binDep] &&
